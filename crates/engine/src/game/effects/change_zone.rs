@@ -484,10 +484,12 @@ pub(crate) fn change_zone_all_origin_zones_for_reader(
 ) -> Vec<Zone> {
     let mut extracted = target.extract_zones();
     // CR 110.1 + CR 701.24c: the compound owner-shuffle population (The Great
-    // Aurora, Sway of the Stars) names private zones by `InZone` and "all
-    // permanents they own" by type alone; permanents exist only on the
-    // battlefield, so it joins the zones the private operands name.
-    if target.is_all_player_owner_shuffle_population() && !extracted.contains(&Zone::Battlefield) {
+    // Aurora, Sway of the Stars; Lich's Mirror for the controller alone) names
+    // private zones by `InZone` and "all permanents they own" by type alone;
+    // permanents exist only on the battlefield, so it joins the zones the
+    // private operands name.
+    if target.owner_shuffle_population_player().is_some() && !extracted.contains(&Zone::Battlefield)
+    {
         extracted.push(Zone::Battlefield);
     }
     if !extracted.is_empty() {

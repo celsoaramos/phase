@@ -35041,19 +35041,26 @@ impl TargetFilter {
     /// of the Stars: hand + graveyard + permanents). Ordinary private-zone
     /// wheels retain explicit origins and do not use this shape.
     pub fn is_all_player_owner_shuffle_population(&self) -> bool {
-        let TargetFilter::Or { filters } = self else {
-            return false;
-        };
-        if filters.len() < 2 {
-            return false;
-        }
+        matches!(
+            self.owner_shuffle_population_player(),
+            Some(ControllerRef::ScopedPlayer)
+        )
+    }
 
-        let is_scoped_private_zone = |filter: &TargetFilter| {
-            matches!(
-                filter,
+    /// CR 701.24c + CR 108.3: the player of a mixed-zone owner population —
+    /// one player's private zones (hand, graveyard) together with every
+    /// permanent that same player owns, at least one of each. `ScopedPlayer`
+    /// is the iterated player of a compound all-player shuffle
+    /// ([`Self::is_all_player_owner_shuffle_population`]); `You` is the
+    /// ability's controller ("shuffle your hand, your graveyard, and all
+    /// permanents you own into your library", Lich's Mirror). `None` for any
+    /// other shape, including operands naming different players.
+    pub fn owner_shuffle_population_player(&self) -> Option<&ControllerRef> {
+        fn private_zone_player(filter: &TargetFilter) -> Option<&ControllerRef> {
+            match filter {
                 TargetFilter::Typed(TypedFilter {
                     type_filters,
-                    controller: Some(ControllerRef::ScopedPlayer),
+                    controller: Some(player),
                     properties,
                 }) if type_filters.is_empty()
                     && matches!(
@@ -35061,28 +35068,47 @@ impl TargetFilter {
                         [FilterProp::InZone {
                             zone: Zone::Hand | Zone::Graveyard
                         }]
-                    )
-            )
-        };
-        let is_owned_permanent = |filter: &TargetFilter| {
-            matches!(
-                filter,
+                    ) =>
+                {
+                    Some(player)
+                }
+                _ => None,
+            }
+        }
+        fn owned_permanent_player(filter: &TargetFilter) -> Option<&ControllerRef> {
+            match filter {
                 TargetFilter::Typed(TypedFilter {
                     type_filters,
                     controller: None,
                     properties,
-                }) if type_filters.as_slice() == [TypeFilter::Permanent]
-                    && properties.as_slice() == [FilterProp::Owned {
-                        controller: ControllerRef::ScopedPlayer,
-                    }]
-            )
-        };
+                }) if type_filters.as_slice() == [TypeFilter::Permanent] => {
+                    match properties.as_slice() {
+                        [FilterProp::Owned { controller }] => Some(controller),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        }
 
-        filters
-            .iter()
-            .all(|filter| is_scoped_private_zone(filter) || is_owned_permanent(filter))
-            && filters.iter().any(is_scoped_private_zone)
-            && filters.iter().any(is_owned_permanent)
+        let TargetFilter::Or { filters } = self else {
+            return None;
+        };
+        if filters.len() < 2 {
+            return None;
+        }
+        let player = filters.iter().find_map(owned_permanent_player)?;
+        let same_player = |filter: &TargetFilter| {
+            private_zone_player(filter)
+                .or_else(|| owned_permanent_player(filter))
+                .is_some_and(|operand| operand == player)
+        };
+        (matches!(player, ControllerRef::ScopedPlayer | ControllerRef::You)
+            && filters.iter().all(same_player)
+            && filters
+                .iter()
+                .any(|filter| private_zone_player(filter).is_some()))
+        .then_some(player)
     }
 
     /// CR 508.3d + CR 508.5a: True when this filter denotes a PLAYER population

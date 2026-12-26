@@ -252,19 +252,19 @@ fn skull_raid_draws_nothing_when_two_cards_were_discarded() {
 
 // ---------------------------------------------------------------------------
 // "If you would lose the game, instead …" (CR 104.3 + CR 614.1a) — when the
-// parser can't read the whole "instead" body (Lich's Mirror's shuffle chain),
-// the replacement stays an executeless stub the engine never applies, so
-// coverage must report it.
+// parser can't read the whole "instead" body, the replacement stays an
+// executeless stub the engine never applies, so coverage must report it.
+// (Lich's Mirror's shuffle chain is read now; an unreadable body stands in.)
 // ---------------------------------------------------------------------------
 
 #[test]
 fn lose_the_game_replacement_is_reported_as_a_gap() {
     let gaps = gaps_with_subtypes(
-        "Lich's Mirror",
+        "Test Mirror",
         &[],
         &["Artifact"],
         &[],
-        "If you would lose the game, instead shuffle your hand, your graveyard, and all permanents you own into your library, then draw seven cards and your life total becomes 20.",
+        "If you would lose the game, instead the smell of rain fills your library.",
     );
     assert!(
         gaps.iter().any(|g| g == "Replacement:game_end_stub"),

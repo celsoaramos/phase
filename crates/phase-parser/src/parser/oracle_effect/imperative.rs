@@ -13482,6 +13482,9 @@ pub(super) enum SerialShuffleOperand {
     OwnedPermanents,
 }
 
+/// A zone operand may repeat the list's possessive ("your hand, your
+/// graveyard, and all permanents you own", Lich's Mirror) or leave it to the
+/// first operand ("their hand, graveyard, and …", Sway of the Stars).
 fn parse_serial_shuffle_operand(
     input: &str,
 ) -> nom::IResult<&str, SerialShuffleOperand, OracleError<'_>> {
@@ -13493,10 +13496,15 @@ fn parse_serial_shuffle_operand(
                 alt((tag("they own"), tag("you own"))),
             ),
         ),
-        value(SerialShuffleOperand::Zone(Zone::Hand), tag("hand")),
-        value(
-            SerialShuffleOperand::Zone(Zone::Graveyard),
-            tag("graveyard"),
+        preceded(
+            opt(terminated(parse_possessive_determiner, tag(" "))),
+            alt((
+                value(SerialShuffleOperand::Zone(Zone::Hand), tag("hand")),
+                value(
+                    SerialShuffleOperand::Zone(Zone::Graveyard),
+                    tag("graveyard"),
+                ),
+            )),
         ),
     ))
     .parse(input)
@@ -13561,9 +13569,16 @@ pub(super) fn continues_serial_shuffle_subjects(current: &str, remainder: &str) 
 /// uses, so `ChangeZoneAll` freezes one complete population.
 fn parse_serial_subjects_to_library(lower: &str) -> Option<TargetFilter> {
     let (input, _) = tag::<_, _, OracleError<'_>>("shuffle ").parse(lower).ok()?;
-    let (input, _) = parse_possessive_determiner(input).ok()?;
+    let (input, possessor) = parse_possessive_determiner(input).ok()?;
     let (input, _) = tag::<_, _, OracleError<'_>>(" ").parse(input).ok()?;
     let (input, operands) = parse_serial_shuffle_operands(input).ok()?;
+    // CR 108.3: "all permanents you own" names the acting player — the
+    // ability's controller for "your" (Lich's Mirror), each scoped player for
+    // "their" (Sway of the Stars, under a per-player scope).
+    let owner = match possessor {
+        TargetFilter::Controller => ControllerRef::You,
+        _ => ControllerRef::ScopedPlayer,
+    };
     let (input, _) = tag::<_, _, OracleError<'_>>(" into ").parse(input).ok()?;
     let (input, _) = parse_possessive_determiner(input).ok()?;
     let (input, _) = tag::<_, _, OracleError<'_>>(" library").parse(input).ok()?;
@@ -13583,7 +13598,7 @@ fn parse_serial_subjects_to_library(lower: &str) -> Option<TargetFilter> {
                 type_filters: vec![TypeFilter::Permanent],
                 controller: None,
                 properties: vec![FilterProp::Owned {
-                    controller: ControllerRef::ScopedPlayer,
+                    controller: owner.clone(),
                 }],
             }),
         })
@@ -34156,6 +34171,25 @@ mod tests {
     /// Regression: "shuffle their hand and graveyard into their library"
     /// (Echo of Eons after subject-stripping + deconjugation) must still route
     /// to `ChangeZoneAllToLibrary`, NOT the descriptive-target path.
+    /// CR 701.24c + CR 400.3: a serial shuffle list that repeats the
+    /// possessive on each zone ("your hand, your graveyard, and all permanents
+    /// you own", Lich's Mirror) is the same population as the bare list.
+    #[test]
+    fn serial_shuffle_operands_accept_a_repeated_possessive() {
+        let repeated = parse_serial_subjects_to_library(
+            "shuffle your hand, your graveyard, and all permanents you own into your library",
+        );
+        let bare = parse_serial_subjects_to_library(
+            "shuffle your hand, graveyard, and all permanents you own into your library",
+        );
+        assert!(repeated.is_some());
+        assert_eq!(repeated, bare);
+        assert!(parse_serial_subjects_to_library(
+            "shuffle your hand, your library, and all permanents you own into your library"
+        )
+        .is_none());
+    }
+
     #[test]
     fn parse_shuffle_their_hand_and_graveyard_into_their_library() {
         let text = "shuffle their hand and graveyard into their library";
