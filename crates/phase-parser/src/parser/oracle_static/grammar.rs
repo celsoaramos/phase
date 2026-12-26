@@ -939,6 +939,17 @@ pub(crate) fn parse_enchanted_equipped_predicate(
                                 )
                             }),
                     );
+                } else if let Some(condition) =
+                    pred_tp.split_around(" if ").and_then(|(_, after_cond)| {
+                        // CR 611.3a + CR 502.3: "Enchanted creature doesn't
+                        // untap … if it attacked during its controller's last
+                        // turn" (Tangle Kelp) — "it" is the host, not the Aura.
+                        let condition_text = after_cond.original.trim().trim_end_matches('.');
+                        super::shared::parse_recipient_pronoun_state(condition_text)
+                            .map(|condition| gate_cant_untap_condition(condition, condition_text))
+                    })
+                {
+                    def.condition = Some(condition);
                 } else if let Some(condition) = extract_cant_untap_condition(&pred_lower) {
                     def.condition = Some(condition);
                 }

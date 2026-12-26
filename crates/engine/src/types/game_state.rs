@@ -3053,6 +3053,11 @@ fn untap_declines_is_empty(ids: &[ObjectId]) -> bool {
     ids.is_empty()
 }
 
+/// Serde skip predicate for the boxed `pending_begin_game_abilities` queue.
+fn begin_game_abilities_is_empty(abilities: &[PendingBeginGameAbility]) -> bool {
+    abilities.is_empty()
+}
+
 /// Serde skip predicate for the boxed `battlefield_entries_last_turn` ledger.
 fn boxed_entry_ledger_is_empty(ledger: &im::Vector<BattlefieldEntryRecord>) -> bool {
     ledger.is_empty()
@@ -35805,6 +35810,14 @@ declare_game_state! {
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     #[serde(serialize_with = "crate::types::deterministic_serde::hash_map_of_hash_set")]
     pub attacked_defenders_last_turn: Box<HashMap<PlayerId, HashSet<PlayerId>>>,
+    /// CR 508.1a + CR 400.7: For each player, the creatures declared as
+    /// attackers during that player's MOST RECENT completed turn. Snapshotted
+    /// from `creatures_attacked_this_turn` at cleanup beside
+    /// `attacked_defenders_last_turn`, with the same keying and expiry. Powers
+    /// "if it attacked during your last turn" (Giant Turtle, Goblin Rock Sled).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    #[serde(serialize_with = "crate::types::deterministic_serde::hash_map_of_hash_set")]
+    pub creatures_attacked_last_turn: Box<HashMap<PlayerId, HashSet<ObjectId>>>,
     /// CR 508.6 + CR 508.1b: For each creature declared as an attacker this
     /// turn, the defending players it attacked. This is the source-specific
     /// counterpart to `attacked_defenders_this_turn` for text like "each player
@@ -36330,9 +36343,11 @@ declare_game_state! {
 
     /// CR 103.6: Beginning-of-game abilities queued after all players finish
     /// mulligans. Stored in reverse resolution order so `pop()` preserves APNAP
-    /// collection order without shifting.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pending_begin_game_abilities: Vec<PendingBeginGameAbility>,
+    /// collection order without shifting. Boxed to keep `GameState`'s inline
+    /// size under its stack budget (`game_state_size.rs`): it is filled only
+    /// between the end of mulligans and the first turn.
+    #[serde(default, skip_serializing_if = "begin_game_abilities_is_empty")]
+    pub pending_begin_game_abilities: Box<Vec<PendingBeginGameAbility>>,
 
     /// True while CR 103.6 beginning-of-game abilities are draining. Used by
     /// optional-choice continuations to resume the queue instead of granting
@@ -46601,6 +46616,15 @@ impl GameState {
             .is_some_and(|defenders| defenders.contains(&defender))
     }
 
+    /// CR 508.1a: True if `creature` was declared as an attacker during
+    /// `player`'s most recent completed turn (the cleanup-time snapshot
+    /// `creatures_attacked_last_turn`).
+    pub fn attacked_during_last_turn_of(&self, player: PlayerId, creature: ObjectId) -> bool {
+        self.creatures_attacked_last_turn
+            .get(&player)
+            .is_some_and(|creatures| creatures.contains(&creature))
+    }
+
     /// CR 508.6: True if `attacker` was declared attacking `defender` this turn.
     pub fn creature_attacked_player_this_turn(
         &self,
@@ -47227,6 +47251,7 @@ impl GameState {
             attacked_defenders_this_turn: HashMap::new(),
             attacked_players_directly_this_turn: HashMap::new(),
             attacked_defenders_last_turn: Box::default(),
+            creatures_attacked_last_turn: Box::default(),
             creature_attacked_defenders_this_turn: HashMap::new(),
             creature_attacked_defenders_recent_combat: Box::default(),
             creature_attacked_defenders_last_combat: Box::default(),
@@ -47305,7 +47330,7 @@ impl GameState {
             replacement_auto_choice_tail: None,
             decision_templates: Vec::new(),
             priority_yields: Vec::new(),
-            pending_begin_game_abilities: Vec::new(),
+            pending_begin_game_abilities: Box::default(),
             resolving_begin_game_abilities: false,
             last_named_choice: None,
             chosen_counter_kind_this_resolution: None,
@@ -51583,6 +51608,7 @@ impl GameState {
             attacking_creatures_this_turn: _,
             attacked_defenders_this_turn: _,
             attacked_defenders_last_turn: _,
+            creatures_attacked_last_turn: _,
             creature_attacked_defenders_this_turn: _,
             creature_attacked_defenders_recent_combat: _,
             creature_attacked_defenders_last_combat: _,
@@ -53266,6 +53292,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         attacked_defenders_this_turn: _,
         attacked_players_directly_this_turn: _,
         attacked_defenders_last_turn: _,
+        creatures_attacked_last_turn: _,
         creature_attacked_defenders_this_turn: _,
         creature_attacked_defenders_recent_combat: _,
         creature_attacked_defenders_last_combat: _,
@@ -54014,6 +54041,7 @@ impl PartialEq for GameState {
             && self.attacked_players_directly_this_turn
                 == other.attacked_players_directly_this_turn
             && self.attacked_defenders_last_turn == other.attacked_defenders_last_turn
+            && self.creatures_attacked_last_turn == other.creatures_attacked_last_turn
             && self.creature_attacked_defenders_this_turn
                 == other.creature_attacked_defenders_this_turn
             && self.creature_attacked_defenders_recent_combat

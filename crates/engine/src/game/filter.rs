@@ -416,6 +416,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -1113,6 +1114,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -1404,6 +1406,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -3519,6 +3522,7 @@ fn filter_prop_contains_input(
             | FilterProp::CardActionThisTurn { .. }
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
+            | FilterProp::AttackedDuringControllersLastTurn
             | FilterProp::FoughtThisTurn
             | FilterProp::EnlistedThisCombat
             | FilterProp::HadToAttackThisCombat
@@ -4355,6 +4359,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -4974,6 +4979,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -7800,6 +7806,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -11202,6 +11209,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::CardActionThisTurn { .. }
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
+            | FilterProp::AttackedDuringControllersLastTurn
             | FilterProp::FoughtThisTurn
             | FilterProp::EnlistedThisCombat
             | FilterProp::HadToAttackThisCombat
@@ -11852,6 +11860,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -14560,6 +14569,12 @@ fn matches_filter_prop(
                 }),
         },
         // CR 509.1a: Creature was declared as a blocker this turn.
+        // CR 508.1a + CR 400.7: declared as an attacker during its controller's
+        // most recent turn — the snapshot keyed by that controller.
+        FilterProp::AttackedDuringControllersLastTurn => state
+            .objects
+            .get(&object_id)
+            .is_some_and(|object| state.attacked_during_last_turn_of(object.controller, object_id)),
         FilterProp::BlockedThisTurn => state.creatures_blocked_this_turn.contains(&object_id),
         // CR 701.14a + CR 400.7: fought this turn, keyed by exact incarnation.
         FilterProp::FoughtThisTurn => state
@@ -15406,6 +15421,9 @@ fn zone_change_record_matches_property(
         },
         // CR 509.1a + CR 608.2h: sibling of `AttackedThisTurn` — same durable id-keyed ledger,
         // same look-back reasoning.
+        FilterProp::AttackedDuringControllersLastTurn => {
+            state.attacked_during_last_turn_of(record.controller, record.object_id)
+        }
         FilterProp::BlockedThisTurn => state.creatures_blocked_this_turn.contains(&record.object_id),
         // CR 701.14a + CR 608.2h: answer from the record's own departing
         // incarnation; a record without one fails closed.
@@ -32468,6 +32486,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::ZoneChangedThisTurn { .. }
             | FilterProp::CardActionThisTurn { .. }
             | FilterProp::BlockedThisTurn
+            | FilterProp::AttackedDuringControllersLastTurn
             | FilterProp::FoughtThisTurn
             | FilterProp::EnlistedThisCombat
             | FilterProp::HadToAttackThisCombat

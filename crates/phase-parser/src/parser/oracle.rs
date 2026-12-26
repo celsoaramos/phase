@@ -10370,8 +10370,14 @@ fn parse_normalized_oracle_ir(
                 let sl = stripped.to_lowercase();
                 has_trigger_prefix(&sl)
             });
-            let defer_to_effect_parser =
-                is_ability_word_trigger || (is_spell && should_defer_spell_to_effect(&lower));
+            // CR 601.3d + CR 702.8a: "As long as <condition>, you may cast this
+            // spell as though it had flash" (Hungering Yeti) is a casting
+            // permission on any card type, owned by Priority 8e below; its
+            // leading "as long as" must not route a permanent's line to the
+            // static parser either.
+            let defer_to_effect_parser = is_ability_word_trigger
+                || (is_spell && should_defer_spell_to_effect(&lower))
+                || crate::parser::oracle_classifier::is_leading_condition_flash_permission(&lower);
             if !defer_to_effect_parser {
                 // B7: Ability-word-prefixed static lines — strip prefix and attach condition.
                 // Must happen here (Priority 7) because Priority 9 (spell catch-all) would

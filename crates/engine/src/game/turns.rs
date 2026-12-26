@@ -1996,6 +1996,7 @@ fn expire_departed_last_turn_attack_records(
         let candidate = seat_order[idx];
         if !super::players::is_alive(state, candidate) {
             state.attacked_defenders_last_turn.remove(&candidate);
+            state.creatures_attacked_last_turn.remove(&candidate);
         }
         if candidate == next_active {
             break;
@@ -4358,6 +4359,11 @@ fn finish_cleanup_actions(state: &mut GameState, events: &mut Vec<GameEvent>) {
         .cloned()
         .unwrap_or_default();
     state.attacked_defenders_last_turn.insert(ending, this_turn);
+    // CR 508.1a: the same snapshot for the creatures themselves ("if it
+    // attacked during your last turn"). Only the active player's creatures
+    // can have attacked this turn, so the whole set is theirs.
+    let attackers = state.creatures_attacked_this_turn.clone();
+    state.creatures_attacked_last_turn.insert(ending, attackers);
 
     // CR 514.2: "all “until end of turn” and “this turn” effects end." The typed
     // `expiry` is the SINGLE authority for that window — the same authority the

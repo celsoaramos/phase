@@ -3507,22 +3507,36 @@ fn another_permanent_with_the_same_name_gates_the_target() {
 #[test]
 fn self_counter_ceiling_caps_the_up_to_placement() {
     use crate::types::ability::{QuantityExpr, QuantityRef};
-    for (name, text, cap) in [
+    for (name, keywords, text, cap) in [
         (
             "Clockwork Beast",
+            vec![],
             "This creature enters with seven +1/+0 counters on it.\nAt end of combat, if this creature attacked or blocked this combat, remove a +1/+0 counter from it.\n{X}, {T}: Put up to X +1/+0 counters on this creature. This ability can't cause the total number of +1/+0 counters on this creature to be greater than seven. Activate only during your upkeep.",
             7,
         ),
         (
             "Clockwork Swarm",
+            vec![],
             "This creature enters with four +1/+0 counters on it.\nThis creature can't be blocked by Walls.\nAt end of combat, if this creature attacked or blocked this combat, remove a +1/+0 counter from it.\n{X}, {T}: Put up to X +1/+0 counters on this creature. This ability can't cause the total number of +1/+0 counters on this creature to be greater than four. Activate only during your upkeep.",
+            4,
+        ),
+        (
+            "Clockwork Avian",
+            vec!["Flying".to_string()],
+            "Flying\nThis creature enters with four +1/+0 counters on it.\nAt end of combat, if this creature attacked or blocked this combat, remove a +1/+0 counter from it.\n{X}, {T}: Put up to X +1/+0 counters on this creature. This ability can't cause the total number of +1/+0 counters on this creature to be greater than four. Activate only during your upkeep.",
+            4,
+        ),
+        (
+            "Clockwork Steed",
+            vec![],
+            "This creature enters with four +1/+0 counters on it.\nThis creature can't be blocked by artifact creatures.\nAt end of combat, if this creature attacked or blocked this combat, remove a +1/+0 counter from it.\n{X}, {T}: Put up to X +1/+0 counters on this creature. This ability can't cause the total number of +1/+0 counters on this creature to be greater than four. Activate only during your upkeep.",
             4,
         ),
     ] {
         let parsed = crate::parser::oracle::parse_oracle_text(
             text,
             name,
-            &[],
+            &keywords,
             &["Artifact".to_string(), "Creature".to_string()],
             &[],
         );
@@ -3592,4 +3606,426 @@ fn multiplier_binds_tighter_than_a_trailing_minus() {
         matches!(inner.as_ref(), QuantityExpr::Multiply { factor: 2, .. }),
         "{name}: {amount:?}"
     );
+}
+
+/// CR 105.1 + CR 105.4: "choose black or red" is a color choice limited to the
+/// listed colors, so "the chosen color" reads it; "you or a white creature you
+/// control" keeps both damage recipients.
+#[test]
+fn color_list_choice_and_you_or_controlled_creature_recipient() {
+    use crate::types::ability::{ChoiceType, ControllerRef};
+    use crate::types::mana::ManaColor;
+    let name = "Mangara's Equity";
+    let text = "As this enchantment enters, choose black or red.\nAt the beginning of your upkeep, sacrifice this enchantment unless you pay {1}{W}.\nWhenever a creature of the chosen color deals damage to you or a white creature you control, this enchantment deals that much damage to that creature.";
+    let parsed = parse(text, name, &[], &["Enchantment"], &[]);
+    let choose = parsed.replacements[0].execute.as_deref().expect("choice");
+    let Effect::Choose { choice_type, .. } = choose.effect.as_ref() else {
+        panic!("{name}: {choose:#?}");
+    };
+    let ChoiceType::Color { excluded } = choice_type else {
+        panic!("{name}: {choice_type:?}");
+    };
+    assert_eq!(
+        excluded,
+        &vec![ManaColor::White, ManaColor::Blue, ManaColor::Green],
+        "{name}"
+    );
+    let trigger = parsed
+        .triggers
+        .iter()
+        .find(|t| t.valid_source.is_some())
+        .expect("damage trigger");
+    let Some(TargetFilter::Or { filters }) = &trigger.valid_target else {
+        panic!("{name}: {:?}", trigger.valid_target);
+    };
+    assert_eq!(filters[0], TargetFilter::Controller, "{name}");
+    let TargetFilter::Typed(creature) = &filters[1] else {
+        panic!("{name}: {filters:?}");
+    };
+    assert_eq!(creature.controller, Some(ControllerRef::You), "{name}");
+}
+
+/// CR 601.2 + CR 608.2c: after "an opponent casts", "that opponent" is the
+/// spell's caster.
+#[test]
+fn that_opponent_after_an_opponent_casts_is_the_caster() {
+    let name = "Swindler's Scheme";
+    let text = "Whenever an opponent casts a spell from their hand, you may reveal the top card of your library. If it shares a card type with that spell, counter that spell and that opponent may cast the revealed card without paying its mana cost.";
+    let parsed = parse(text, name, &[], &["Enchantment"], &[]);
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("DefendingPlayer"), "{name}: {parsed:#?}");
+    assert!(debug.contains("TriggeringPlayer"), "{name}: {parsed:#?}");
+    // CR 701.20a + CR 608.2c: "the revealed card" is the card the reveal
+    // published, not the countered spell.
+    // `LastRevealed` is both the type-sharing subject and the cast target.
+    assert!(
+        debug.matches("LastRevealed").count() >= 2,
+        "{name}: {parsed:#?}"
+    );
+}
+
+#[test]
+fn n_or_more_creatures_attacked_this_turn_is_a_typed_count() {
+    let name = "Case of the Gateway Express";
+    let text = "When this Case enters, choose target creature you don't control. Each creature you control deals 1 damage to that creature.\nTo solve — Three or more creatures attacked this turn. (If unsolved, solve at the beginning of your end step.)\nSolved — Creatures you control get +1/+0.";
+    let parsed = parse(text, name, &[], &["Enchantment"], &["Case"]);
+    let debug = format!("{parsed:?}");
+    assert!(debug.contains("AttackedThisTurn"), "{name}: {parsed:#?}");
+    assert!(!debug.contains("Text {"), "{name}: {parsed:#?}");
+}
+
+#[test]
+fn attached_subject_pronoun_state_gates_read_the_host() {
+    for (name, text) in [
+        (
+            "Spectral Cloak",
+            "Enchant creature\nEnchanted creature has shroud as long as it's untapped. (It can't be the target of spells or abilities.)",
+        ),
+        (
+            "Tahngarth's Rage",
+            "Enchant creature\nEnchanted creature gets +3/+0 as long as it's attacking. Otherwise, it gets -2/-1.",
+        ),
+    ] {
+        // The "Enchant creature" line carries the Enchant keyword itself.
+        let parsed = parse(text, name, &[], &["Enchantment"], &["Aura"]);
+        let debug = format!("{parsed:?}");
+        assert!(debug.contains("RecipientMatchesFilter"), "{name}: {parsed:#?}");
+        assert!(!debug.contains("Unrecognized"), "{name}: {parsed:#?}");
+        assert!(!debug.contains("SourceIs"), "{name}: {parsed:#?}");
+    }
+}
+
+#[test]
+fn a_typed_card_in_your_graveyard_is_controller_scoped() {
+    for (name, text, types, subtypes, kws) in [
+        (
+            "Windwright Mage",
+            "Lifelink (Damage dealt by this creature also causes you to gain that much life.)\nThis creature has flying as long as an artifact card is in your graveyard.",
+            &["Artifact", "Creature"][..],
+            &["Human", "Wizard"][..],
+            &[crate::types::keywords::Keyword::Lifelink][..],
+        ),
+        (
+            "Vengeful Firebrand",
+            "This creature has haste as long as a Warrior card is in your graveyard.\n{R}: This creature gets +1/+0 until end of turn.",
+            &["Creature"][..],
+            &["Elemental", "Warrior"][..],
+            &[][..],
+        ),
+    ] {
+        let parsed = parse(text, name, kws, types, subtypes);
+        let debug = format!("{parsed:?}");
+        assert!(!debug.contains("Unrecognized"), "{name}: {parsed:#?}");
+        assert!(
+            debug.contains("Owned { controller: You }"),
+            "{name}: {parsed:#?}"
+        );
+        assert!(debug.contains("Graveyard"), "{name}: {parsed:#?}");
+    }
+}
+
+#[test]
+fn an_opponent_owns_a_card_in_exile_is_an_owner_scoped_presence() {
+    let name = "Warden of the Beyond";
+    let text = "Vigilance (Attacking doesn't cause this creature to tap.)\nThis creature gets +2/+2 as long as an opponent owns a card in exile.";
+    let parsed = parse(
+        text,
+        name,
+        &[crate::types::keywords::Keyword::Vigilance],
+        &["Creature"],
+        &["Human", "Wizard"],
+    );
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("Unrecognized"), "{name}: {parsed:#?}");
+    assert!(
+        debug.contains("Owned { controller: Opponent }"),
+        "{name}: {parsed:#?}"
+    );
+    assert!(
+        debug.contains("InZone { zone: Exile }"),
+        "{name}: {parsed:#?}"
+    );
+}
+
+#[test]
+fn negated_pronoun_combat_gate_reads_each_affected_creature() {
+    let name = "Arcades Sabboth";
+    let text = "Flying\nAt the beginning of your upkeep, sacrifice Arcades Sabboth unless you pay {G}{W}{U}.\nEach untapped creature you control gets +0/+2 as long as it's not attacking.\n{W}: Arcades Sabboth gets +0/+1 until end of turn.";
+    let parsed = parse(
+        text,
+        name,
+        &[crate::types::keywords::Keyword::Flying],
+        &["Creature"],
+        &["Elder", "Dragon"],
+    );
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("Unrecognized"), "{name}: {parsed:#?}");
+    assert!(
+        debug.contains("RecipientMatchesFilter"),
+        "{name}: {parsed:#?}"
+    );
+    assert!(!debug.contains("SourceIsAttacking"), "{name}: {parsed:#?}");
+}
+
+#[test]
+fn conditional_grant_list_splits_into_one_gated_static_per_item() {
+    // Tribal Golem's card data lists "Regenerate" among its keywords.
+    let golem_keywords = [crate::types::keywords::Keyword::Unknown(
+        "Regenerate".to_string(),
+    )];
+    for (name, text, types, subtypes, kws, count) in [
+        (
+            "Tek",
+            "This creature gets +0/+2 as long as you control a Plains, has flying as long as you control an Island, gets +2/+0 as long as you control a Swamp, has first strike as long as you control a Mountain, and has trample as long as you control a Forest.",
+            &["Artifact", "Creature"][..],
+            &["Dragon"][..],
+            &[][..],
+            5,
+        ),
+        (
+            "Tribal Golem",
+            "This creature has trample as long as you control a Beast, haste as long as you control a Goblin, first strike as long as you control a Soldier, flying as long as you control a Wizard, and \"{B}: Regenerate this creature\" as long as you control a Zombie.",
+            &["Artifact", "Creature"][..],
+            &["Golem"][..],
+            &golem_keywords[..],
+            5,
+        ),
+    ] {
+        let parsed = parse(text, name, kws, types, subtypes);
+        let debug = format!("{parsed:?}");
+        assert!(!debug.contains("Unrecognized"), "{name}: {parsed:#?}");
+        assert_eq!(parsed.statics.len(), count, "{name}: {parsed:#?}");
+        assert!(
+            parsed.statics.iter().all(|def| def.condition.is_some()),
+            "{name}: {parsed:#?}"
+        );
+    }
+}
+
+#[test]
+fn attached_pronoun_state_conjoins_a_game_state_condition() {
+    let name = "Snow Devil";
+    let text = "Enchant creature\nEnchanted creature has flying.\nEnchanted creature has first strike as long as it's blocking and you control a snow land.";
+    let parsed = parse(text, name, &[], &["Enchantment"], &["Aura"]);
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("Unrecognized"), "{name}: {parsed:#?}");
+    assert!(debug.contains("And {"), "{name}: {parsed:#?}");
+    assert!(
+        debug.contains("RecipientMatchesFilter"),
+        "{name}: {parsed:#?}"
+    );
+    assert!(debug.contains("Snow"), "{name}: {parsed:#?}");
+}
+
+#[test]
+fn attacked_during_last_turn_is_a_typed_history_gate() {
+    use crate::types::keywords::Keyword;
+    for (name, text, types, subtypes, kws, recipient) in [
+        (
+            "Giant Turtle",
+            "This creature can't attack if it attacked during your last turn.",
+            &["Creature"][..],
+            &["Turtle"][..],
+            &[][..],
+            false,
+        ),
+        (
+            "Goblin Rock Sled",
+            "Trample\nThis creature doesn't untap during your untap step if it attacked during your last turn.\nThis creature can't attack unless defending player controls a Mountain.",
+            &["Creature"][..],
+            &["Goblin"][..],
+            &[Keyword::Trample][..],
+            false,
+        ),
+        (
+            "Tangle Kelp",
+            "Enchant creature\nWhen this Aura enters, tap enchanted creature.\nEnchanted creature doesn't untap during its controller's untap step if it attacked during its controller's last turn.",
+            &["Enchantment"][..],
+            &["Aura"][..],
+            &[][..],
+            true,
+        ),
+    ] {
+        let parsed = parse(text, name, kws, types, subtypes);
+        let debug = format!("{parsed:?}");
+        assert!(!debug.contains("Unrecognized"), "{name}: {parsed:#?}");
+        assert!(!debug.contains("SwallowedClause"), "{name}: {parsed:#?}");
+        assert!(
+            debug.contains("AttackedDuringControllersLastTurn"),
+            "{name}: {parsed:#?}"
+        );
+        assert_eq!(
+            debug.contains("RecipientMatchesFilter"),
+            recipient,
+            "{name}: {parsed:#?}"
+        );
+    }
+}
+
+#[test]
+fn an_aura_you_controlled_was_attached_to_it_is_a_leaving_object_presence() {
+    let name = "Dawn Evangel";
+    let text = "Whenever a creature dies, if an Aura you controlled was attached to it, return target creature card with mana value 2 or less from your graveyard to your hand.";
+    let parsed = parse(
+        text,
+        name,
+        &[],
+        &["Enchantment", "Creature"],
+        &["Human", "Cleric"],
+    );
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("Unimplemented"), "{name}: {parsed:#?}");
+    assert!(
+        debug.contains("AttachmentsOnLeavingObject"),
+        "{name}: {parsed:#?}"
+    );
+}
+
+#[test]
+fn a_player_puts_a_permanent_onto_the_battlefield_is_an_etb_trigger() {
+    for (name, text) in [
+        (
+            "Overburden",
+            "Whenever a player puts a nontoken creature onto the battlefield, that player returns a land they control to its owner's hand.",
+        ),
+        (
+            "Nature's Wrath",
+            "At the beginning of your upkeep, sacrifice this enchantment unless you pay {G}.\nWhenever a player puts an Island or blue permanent onto the battlefield, that player sacrifices an Island or blue permanent of their choice.\nWhenever a player puts a Swamp or black permanent onto the battlefield, that player sacrifices a Swamp or black permanent of their choice.",
+        ),
+    ] {
+        let parsed = parse(text, name, &[], &["Enchantment"], &[]);
+        let debug = format!("{parsed:?}");
+        assert!(!debug.contains("Unknown("), "{name}: {parsed:#?}");
+        assert!(!debug.contains("Unimplemented"), "{name}: {parsed:#?}");
+        assert!(debug.contains("ChangesZone"), "{name}: {parsed:#?}");
+        // "that player" is the event's player: `TriggeringPlayer` on a return,
+        // `ScopedPlayer` (bound from the trigger event) on a sacrifice.
+        assert!(
+            debug.contains("TriggeringPlayer") || debug.contains("ScopedPlayer"),
+            "{name}: {parsed:#?}"
+        );
+    }
+}
+
+#[test]
+fn unless_pays_life_equal_to_its_toughness_reads_the_target() {
+    let name = "Essence Vortex";
+    let text = "Destroy target creature unless its controller pays life equal to its toughness. A creature destroyed this way can't be regenerated.";
+    let parsed = parse(text, name, &[], &["Instant"], &[]);
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("SwallowedClause"), "{name}: {parsed:#?}");
+    assert!(!debug.contains("Unimplemented"), "{name}: {parsed:#?}");
+    assert!(debug.contains("PayLife"), "{name}: {parsed:#?}");
+    assert!(debug.contains("Toughness"), "{name}: {parsed:#?}");
+    assert!(
+        debug.contains("ParentTargetController"),
+        "{name}: {parsed:#?}"
+    );
+}
+
+#[test]
+fn leading_as_long_as_flash_permission_is_a_gated_casting_option() {
+    let name = "Hungering Yeti";
+    let text = "As long as you control a green or blue permanent, you may cast this spell as though it had flash. (You may cast it any time you could cast an instant.)";
+    let parsed = parse(text, name, &[], &["Creature"], &["Yeti"]);
+    let debug = format!("{parsed:?}");
+    assert!(parsed.statics.is_empty(), "{name}: {parsed:#?}");
+    assert!(!debug.contains("SwallowedClause"), "{name}: {parsed:#?}");
+    assert!(debug.contains("AsThoughHadFlash"), "{name}: {parsed:#?}");
+}
+
+#[test]
+fn unless_you_exile_the_top_creature_card_of_your_graveyard_is_a_typed_cost() {
+    let name = "Barrow Ghoul";
+    let text = "At the beginning of your upkeep, sacrifice this creature unless you exile the top creature card of your graveyard.";
+    let parsed = parse(text, name, &[], &["Creature"], &["Zombie"]);
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("Unimplemented"), "{name}: {parsed:#?}");
+    assert!(debug.contains("TopOfGraveyard"), "{name}: {parsed:#?}");
+    assert!(debug.contains("Exile {"), "{name}: {parsed:#?}");
+}
+
+#[test]
+fn presence_gates_on_exile_graveyard_counters_and_single_graveyard_are_typed() {
+    use crate::types::keywords::Keyword;
+    for (name, text, kws, needle) in [
+        (
+            "Howling Galefang",
+            "Vigilance\nThis creature has haste as long as you own a card in exile that has an Adventure.",
+            vec![Keyword::Vigilance],
+            "HasAdventure",
+        ),
+        (
+            "Bloodfire Enforcers",
+            "This creature has first strike and trample as long as an instant card and a sorcery card are in your graveyard.",
+            vec![],
+            "And {",
+        ),
+        (
+            "Tenacious Hunter",
+            "As long as a creature has a -1/-1 counter on it, this creature has vigilance and deathtouch.",
+            vec![],
+            "Minus1Minus1",
+        ),
+        (
+            "Swimmer in Nightmares",
+            "This creature gets +3/+0 as long as there are ten or more cards in a single graveyard.\nThis creature can't be blocked as long as you control an Ashiok planeswalker.",
+            vec![],
+            "AllPlayers",
+        ),
+    ] {
+        let parsed = parse(text, name, &kws, &["Creature"], &[]);
+        let debug = format!("{parsed:?}");
+        assert!(!debug.contains("Unrecognized"), "{name}: {parsed:#?}");
+        assert!(!debug.contains("Unimplemented"), "{name}: {parsed:#?}");
+        assert!(debug.contains(needle), "{name}: {parsed:#?}");
+    }
+}
+
+#[test]
+fn cant_attack_alone_unless_is_a_gated_combat_alone_restriction() {
+    let name = "Pipsqueak, Rebel Strongarm";
+    let text = "Pipsqueak can't attack alone unless he has a +1/+1 counter on him.";
+    let parsed = parse(
+        text,
+        name,
+        &[],
+        &["Legendary", "Creature"],
+        &["Human", "Rebel", "Ally"],
+    );
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("Unrecognized"), "{name}: {parsed:#?}");
+    assert!(!debug.contains("CantAttack"), "{name}: {parsed:#?}");
+    assert!(debug.contains("CombatAlone"), "{name}: {parsed:#?}");
+    assert!(debug.contains("Plus1Plus1"), "{name}: {parsed:#?}");
+}
+
+#[test]
+fn they_all_share_a_color_gates_on_the_whole_affected_population() {
+    let name = "Common Cause";
+    let text = "Nonartifact creatures get +2/+2 as long as they all share a color.";
+    let parsed = parse(text, name, &[], &["Enchantment"], &[]);
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("Unrecognized"), "{name}: {parsed:#?}");
+    assert!(
+        debug.contains("ObjectCountBySharedQuality"),
+        "{name}: {parsed:#?}"
+    );
+}
+
+#[test]
+fn rolled_n_or_more_dice_this_turn_counts_roll_die_actions() {
+    let name = "The Space Family Goblinson";
+    let text = "The Space Family Goblinson has trample as long as you've rolled three or more dice this turn.\nWhenever you roll a die, put a +1/+1 counter on The Space Family Goblinson.";
+    let parsed = parse(
+        text,
+        name,
+        &[],
+        &["Legendary", "Creature"],
+        &["Goblin", "Guest"],
+    );
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("Unrecognized"), "{name}: {parsed:#?}");
+    assert!(debug.contains("RollDie"), "{name}: {parsed:#?}");
+    assert!(debug.contains("value: 3"), "{name}: {parsed:#?}");
 }

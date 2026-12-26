@@ -936,7 +936,7 @@ fn queue_begin_game_abilities(state: &mut GameState) {
         .collect();
 
     begin_game.reverse();
-    state.pending_begin_game_abilities = begin_game;
+    state.pending_begin_game_abilities = Box::new(begin_game);
 }
 
 /// CR 103.6: Drain beginning-of-game abilities after mulligans, prompting for

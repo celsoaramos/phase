@@ -3034,6 +3034,17 @@ pub(crate) fn parse_subject_combat_rule_static(text: &str) -> Option<StaticDefin
     if trailing.is_empty() {
         return Some(def);
     }
+    // CR 506.5: "can't attack/block alone [unless …]" is a different restriction
+    // (attacking or blocking alone), owned by the `CombatAlone` arm. The
+    // whole-line `unless` scan below would otherwise attach the gate to a
+    // blanket `CantAttack`/`CantBlock` and drop "alone" (Pipsqueak, Rebel
+    // Strongarm), so decline and let that arm read the line.
+    if tag::<_, _, OracleError<'_>>("alone")
+        .parse(trailing)
+        .is_ok()
+    {
+        return None;
+    }
     let tp = TextPair::new(text, &lower);
     if let Some(unless_cond) =
         super::shared::parse_unless_static_condition(&tp, def.affected.as_ref())

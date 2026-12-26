@@ -265,6 +265,13 @@ pub(crate) fn should_defer_spell_to_effect(lower: &str) -> bool {
         return true;
     }
 
+    // CR 601.3d + CR 702.8a: "As long as <condition>, you may cast this spell
+    // as though it had flash" (Hungering Yeti) is the same gated casting
+    // permission as the leading-"If" form, owned by Priority 8e.
+    if is_leading_condition_flash_permission(lower) {
+        return true;
+    }
+
     // CR 611.2 + CR 109.5: "…sacrifices the rest. Each of those creatures can't
     // attack you … for as long as it has a vow counter on it" (Promise of
     // Loyalty) matches the generic "can't attack" arm of
@@ -369,6 +376,21 @@ pub(crate) fn should_defer_spell_to_effect(lower: &str) -> bool {
 /// (`parse_cant_spend_mana_restriction`, `parse_negative_self_casting_restriction`).
 fn is_self_conditional_flash_grant(lower: &str) -> bool {
     nom_primitives::parse_self_spell_has_flash_prefix(lower).is_ok()
+}
+
+/// CR 601.3d + CR 702.8a: a line opening "as long as <condition>, you may cast
+/// this spell as though it had flash" — a gated casting permission, whatever
+/// the card type.
+pub(crate) fn is_leading_condition_flash_permission(lower: &str) -> bool {
+    (
+        tag::<_, _, OracleError<'_>>("as long as "),
+        take_until(", you may cast "),
+        tag(", you may cast "),
+        alt((tag("~"), tag("this spell"))),
+        tag(" as though it had flash"),
+    )
+        .parse(lower)
+        .is_ok()
 }
 
 /// CR 502.3 + CR 611.2a: Lines on an instant or sorcery containing a "doesn't/don't untap

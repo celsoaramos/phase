@@ -8467,17 +8467,21 @@ fn resolve_ref(
         ),
         // CR 603.10a + CR 603.6e: Count attachments present on the leaving object
         // at zone-change time (look-back). Reads the `attachments` snapshot on
-        // the `ZoneChanged` event in `current_trigger_event`, filtered by kind
-        // and optional controller.
+        // the triggering `ZoneChanged` event, filtered by kind and optional
+        // controller. CR 603.4: an intervening "if an Aura you controlled was
+        // attached to it" (Dawn Evangel) is checked when the event occurs, before
+        // `current_trigger_event` is populated, so the read goes through the
+        // shared object look-back event (which falls back to the detection-time
+        // event) rather than `current_trigger_event` alone.
         QuantityRef::AttachmentsOnLeavingObject {
             kind,
             controller: ctrl,
         } => {
             use crate::types::events::GameEvent;
-            let Some(ev) = state.current_trigger_event.as_ref() else {
+            let Some(ev) = object_lookback_event(state, ability, ctx.stack_trigger_context) else {
                 return 0;
             };
-            let GameEvent::ZoneChanged { record, .. } = ev else {
+            let GameEvent::ZoneChanged { record, .. } = &ev else {
                 return 0;
             };
             usize_to_i32_saturating(

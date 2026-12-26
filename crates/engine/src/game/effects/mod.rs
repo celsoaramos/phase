@@ -38428,6 +38428,11 @@ pub(crate) fn inherited_parent_occurrences(
         // CR 608.2c: the grant consumes the mass instruction's published
         // population, not the inherited occurrences used to select it.
         || mass_selection_names_grant_referent(parent, sub)
+        // CR 303.4b + CR 608.2c: "This Aura deals 1 damage to any target. Put
+        // a -0/-1 counter on enchanted creature." (Krovikan Plague) — the
+        // child's recipient is the source's host, read from the attachment as
+        // it resolves; the parent's player or object target is not its referent.
+        || sub_recipient_is_resolution_bound_host(sub)
     {
         return Vec::new();
     }
@@ -38448,6 +38453,15 @@ pub(crate) fn inherited_parent_occurrences(
             TargetRef::Object(_) => !has_independent_target_slot,
         })
         .collect()
+}
+
+/// CR 303.4b + CR 301.5a: whether `sub` names the source's attachment host
+/// ("enchanted creature", "equipped creature") as an untargeted recipient
+/// read when it resolves, rather than a slot an earlier instruction filled.
+fn sub_recipient_is_resolution_bound_host(sub: &ResolvedAbility) -> bool {
+    sub.target_choice_timing == TargetChoiceTiming::Resolution
+        && crate::types::ability::extract_target_filter_from_effect(&sub.effect)
+            .is_some_and(TargetFilter::contains_source_attachment_host)
 }
 
 /// CR 608.2c + CR 609.3: Whether a producer already bound this node's referent

@@ -542,18 +542,20 @@ pub fn parse_spell_casting_option_line(text: &str, card_name: &str) -> Option<Sp
 fn split_leading_if_clause(text: &str) -> (Option<&str>, &str) {
     let trimmed = text.trim();
     let lower = trimmed.to_lowercase();
-    if tag::<_, _, OracleError<'_>>("if ")
-        .parse(lower.as_str())
-        .is_err()
-    {
+    // CR 601.3d: "If <condition>, …" and "As long as <condition>, …" (Hungering
+    // Yeti) both gate a casting option on a condition checked as it is cast.
+    let Some(((), after)) = nom_on_lower(trimmed, &lower, |input| {
+        value(
+            (),
+            alt((tag::<_, _, OracleError<'_>>("if "), tag("as long as "))),
+        )
+        .parse(input)
+    }) else {
         return (None, trimmed);
-    }
+    };
 
-    if let Some((condition, rest)) = trimmed.split_once(", ") {
-        return (
-            Some(condition.trim_start_matches("If ").trim()),
-            rest.trim(),
-        );
+    if let Some((condition, rest)) = after.split_once(", ") {
+        return (Some(condition.trim()), rest.trim());
     }
 
     (None, trimmed)

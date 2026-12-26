@@ -288,6 +288,12 @@
 //! both measured 16,928 B on x86_64 Linux; `GameState` is 16-byte aligned, so
 //! the net 8 B saving keeps it at 16,928 B there.
 //!
+//! The previous turn's attacking-creature snapshot
+//! (`creatures_attacked_last_turn`, `Box<HashMap<_, _>>`, 8 B inline, read by
+//! "attacked during your last turn" gates) came with boxing
+//! `pending_begin_game_abilities` (24 B → 8 B, filled only between the end of
+//! mulligans and the first turn).
+//!
 //! When one of these fires, re-run the measurement above and change the number
 //! deliberately — do not widen a ceiling to make a build pass.
 //!

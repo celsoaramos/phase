@@ -38152,7 +38152,8 @@ fn self_static_resolves_it_pronoun_combat_state_to_source() {
 fn aura_static_does_not_bind_it_pronoun_combat_state_to_source() {
     // GUARD (anaphor trap): Tahngarth's Rage shape — the Aura's "it" refers to the
     // ENCHANTED creature, not the Aura source, so it must NOT collapse to
-    // SourceIsAttacking. The ~745 SelfRef guard keeps it an honest Unrecognized gap.
+    // SourceIsAttacking. CR 611.3a: it gates on the affected (enchanted)
+    // creature's own combat state.
     let defs = parse_static_line_multi("Enchanted creature gets +3/+0 as long as it's attacking.");
     assert!(!defs.is_empty(), "expected at least one static def");
     for d in &defs {
@@ -38164,10 +38165,15 @@ fn aura_static_does_not_bind_it_pronoun_combat_state_to_source() {
         );
         assert_eq!(
             d.condition,
-            Some(StaticCondition::Unrecognized {
-                text: "it's attacking".to_string(),
+            Some(StaticCondition::RecipientMatchesFilter {
+                filter: TargetFilter::Typed(TypedFilter::creature().properties(vec![
+                    FilterProp::Attacking {
+                        scope: Default::default(),
+                        defender: None,
+                    }
+                ])),
             }),
-            "Aura combat-state gate must stay an honest Unrecognized gap, got {:?}",
+            "Aura combat-state gate must read the enchanted creature, got {:?}",
             d.condition
         );
     }

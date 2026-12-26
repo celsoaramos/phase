@@ -3590,10 +3590,30 @@ fn evaluate_condition_inner(
         // through their team's shared total, matching every other poison read.
         // The subject resolves through the same authority as the monarch
         // identity, so an unanswerable subject reads false (fail closed).
-        StaticCondition::PlayerIsPoisoned { player } => {
-            designation_player(state, player, controller, source_id, context)
-                .is_some_and(|player| crate::game::players::team_poison_total(state, player) >= 1)
-        }
+        StaticCondition::PlayerIsPoisoned { player } => match player {
+            // CR 122.1f + CR 102.2: "an opponent is poisoned" (Viridian
+            // Betrayers) asks the question of each opponent; the aggregate
+            // reads "any" (`Max`/`Sum`) or "every" (`Min`) of them.
+            PlayerScope::Opponent { aggregate } => {
+                let mut poisoned = state
+                    .players
+                    .iter()
+                    .filter(|p| crate::game::players::is_opponent(state, controller, p.id))
+                    .map(|p| crate::game::players::team_poison_total(state, p.id) >= 1);
+                match aggregate {
+                    crate::types::ability::AggregateFunction::Min => {
+                        poisoned.all(std::convert::identity)
+                    }
+                    crate::types::ability::AggregateFunction::Max
+                    | crate::types::ability::AggregateFunction::Sum
+                    | crate::types::ability::AggregateFunction::DistinctCardTypes => {
+                        poisoned.any(std::convert::identity)
+                    }
+                }
+            }
+            _ => designation_player(state, player, controller, source_id, context)
+                .is_some_and(|player| crate::game::players::team_poison_total(state, player) >= 1),
+        },
         // CR 726.3: True when the controller has the initiative.
         StaticCondition::IsInitiative => eval_is_initiative(state, controller),
         // CR 725.1: True when no player holds the monarch designation.
@@ -5958,6 +5978,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat

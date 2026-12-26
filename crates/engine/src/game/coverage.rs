@@ -1400,6 +1400,9 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                 }
                 Some(_) => parts.push("attacked scoped player this turn".into()),
             },
+            FilterProp::AttackedDuringControllersLastTurn => {
+                parts.push("attacked during its controller's last turn".into())
+            }
             FilterProp::BlockedThisTurn => parts.push("blocked this turn".into()),
             FilterProp::FoughtThisTurn => parts.push("fought this turn".into()),
             FilterProp::EnlistedThisCombat => parts.push("enlisted a creature this combat".into()),
@@ -14036,8 +14039,16 @@ fn static_condition_feature(cond: &StaticCondition) -> (&'static str, FeatureSup
         // controller") subjects, and rejects any other scope at the entry
         // gate. The unbound arm keeps a DISTINCT key so mixed scopes on one
         // card resolve by restriction rather than HashMap insertion order.
+        // CR 508.5: a `DefendingPlayer` subject binds at CantAttack like the
+        // monarch's (Chained Throatseeker); CR 102.2: an `Opponent` subject is
+        // aggregated over the opponents by the layer evaluator (Viridian
+        // Betrayers).
         StaticCondition::PlayerIsPoisoned {
-            player: PlayerScope::Controller | PlayerScope::RecipientController,
+            player:
+                PlayerScope::Controller
+                | PlayerScope::RecipientController
+                | PlayerScope::DefendingPlayer { .. }
+                | PlayerScope::Opponent { .. },
         } => ("PlayerIsPoisoned", Handled),
         StaticCondition::PlayerIsPoisoned { .. } => ("PlayerIsPoisonedUnboundScope", Unhandled),
         // CR 508.5: same scope rule as the monarch — the layers subject

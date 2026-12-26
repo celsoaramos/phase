@@ -898,8 +898,13 @@ fn parse_remaining_state_presence_conditions_tail(
         // — graveyard-presence gate for conditional continuous statics
         // (Tarmogoyf, Cairn Wanderer). Guarded by the "is in a graveyard"
         // suffix, so it never mis-claims the other presence phrases above.
-        parse_card_in_graveyard,
+        alt((
+            parse_cards_in_graveyard_conjunction,
+            parse_card_in_graveyard,
+            parse_player_owns_card_in_exile,
+        )),
         parse_permanent_on_battlefield,
+        parse_permanent_with_counters_present,
         parse_all_permanents_are_color,
     ))
     .parse(input)
@@ -916,6 +921,10 @@ fn parse_event_history_conditions(input: &str) -> OracleResult<'_, StaticConditi
         // damage-history arms require a damage predicate), so the placement is
         // order-independent.
         parse_source_attacked_this_turn,
+        parse_source_attacked_last_turn,
+        // CR 603.10a + CR 603.6e: "an Aura you controlled was attached to it"
+        // (Dawn Evangel) — look-back on the leaving object's attachments.
+        parse_attachment_you_controlled_was_attached_to_it,
         // CR 702.82b: "<self> devoured a <quality>" (Hellkite Hatchling).
         parse_source_devoured,
         parse_source_didnt_this_turn,
@@ -2201,6 +2210,10 @@ fn parse_you_own_card_in_exile_condition(input: &str) -> OracleResult<'_, Static
         tag::<_, _, OracleError<'_>>("you own "),
         alt((tag("a card"), tag("one or more cards"))),
         tag(" in exile"),
+        // CR 715.2: a trailing relative clause ("that has an Adventure" —
+        // Howling Galefang) narrows the exiled card; that form belongs to
+        // `parse_player_owns_card_in_exile`, which reads the clause.
+        not(peek(tag(" that "))),
     )
         .parse(input)?;
     Ok((
@@ -3852,8 +3865,14 @@ fn parse_counter_condition_subject(input: &str) -> OracleResult<'_, CounterCondi
         // card has no egg counters on it", Darigaaz Reincarnated).
         value(CounterConditionSubject::Source, tag("this card ")),
         // The bound pronoun "it" — the recipient/affected object, e.g. the
-        // creature controlled "for as long as it has a counter".
-        value(CounterConditionSubject::RecipientPronoun, tag("it ")),
+        // creature controlled "for as long as it has a counter". The animate
+        // "he"/"she" of a named character card (Pipsqueak, Rebel Strongarm:
+        // "unless he has a +1/+1 counter on him") binds the same way; the
+        // matching "on him/her" object form is read by the predicate below.
+        value(
+            CounterConditionSubject::RecipientPronoun,
+            alt((tag("it "), tag("he "), tag("she "))),
+        ),
         // CR 611.3a: demonstrative anaphor "that creature/land/permanent" — the
         // ParentTarget that received the counter (recipient-bound; the layer
         // system evaluates it against the affected object, not this card's
@@ -7721,6 +7740,43 @@ fn parse_source_is_only_type_in_zone(input: &str) -> OracleResult<'_, StaticCond
 /// injected. The `is in a graveyard` suffix is required, so this never mis-claims
 /// a bare "a creature card ..." presence phrase handled elsewhere.
 pub(crate) fn parse_card_in_graveyard(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (remainder, filter) = parse_graveyard_card_phrase(input)?;
+    let (after, yours) = parse_graveyard_location(remainder)?;
+    Ok((
+        after,
+        StaticCondition::IsPresent {
+            filter: Some(locate_in_graveyard(filter, yours)),
+        },
+    ))
+}
+
+/// CR 404.1 + CR 109.2: "<a/an> <type> card and <a/an> <type> card are in
+/// <graveyard>" (Bloodfire Enforcers) — each named card must be present, so it
+/// is the conjunction of one presence gate per card, sharing one location.
+fn parse_cards_in_graveyard_conjunction(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, first_text) = take_until(" and ").parse(input)?;
+    let (first_rest, first) = parse_graveyard_card_phrase(first_text)?;
+    if !first_rest.is_empty() {
+        return Err(oracle_err(input));
+    }
+    let (rest, _) = tag(" and ").parse(rest)?;
+    let (remainder, second) = parse_graveyard_card_phrase(rest)?;
+    let (after, yours) = parse_graveyard_location(remainder)?;
+    Ok((
+        after,
+        StaticCondition::And {
+            conditions: [first, second]
+                .into_iter()
+                .map(|filter| StaticCondition::IsPresent {
+                    filter: Some(locate_in_graveyard(filter, yours)),
+                })
+                .collect(),
+        },
+    ))
+}
+
+/// "<a/an> <type phrase>" naming a card for a graveyard-presence gate.
+fn parse_graveyard_card_phrase(input: &str) -> OracleResult<'_, TargetFilter> {
     // Optional leading article — `parse_type_phrase_folding` also strips it, but guard it
     // explicitly first to mirror `parse_creature_has_keyword`.
     let (rest, _) = opt(parse_article).parse(input)?;
@@ -7729,27 +7785,85 @@ pub(crate) fn parse_card_in_graveyard(input: &str) -> OracleResult<'_, StaticCon
     // `FilterProp::WithKeyword`). The remainder begins at the presence predicate.
     let (filter, remainder) = parse_type_phrase_folding(rest);
     if matches!(filter, TargetFilter::Any) {
-        return Err(nom::Err::Error(nom::error::Error::new(
-            input,
-            nom::error::ErrorKind::Fail,
-        )));
+        return Err(oracle_err(input));
     }
-    let (after, _) = (
+    Ok((remainder, filter))
+}
+
+/// "[is|are] in <a|any|your> graveyard" — `true` for "your graveyard".
+fn parse_graveyard_location(input: &str) -> OracleResult<'_, bool> {
+    let (after, (_, _, _, yours)) = (
         opt(tag(" ")),
         opt(alt((tag("is "), tag("are ")))),
         tag("in "),
         // CR 404: "a graveyard" (any player's graveyard) or "any graveyard" —
         // require the article so an ungrammatical bare "in graveyard" or a
-        // dangling "graveyards" is not loosely claimed.
-        alt((tag("a graveyard"), tag("any graveyard"))),
+        // dangling "graveyards" is not loosely claimed. CR 404.1: "your
+        // graveyard" (Windwright Mage) is the controller's own graveyard.
+        alt((
+            value(false, tag("a graveyard")),
+            value(false, tag("any graveyard")),
+            value(true, tag("your graveyard")),
+        )),
     )
-        .parse(remainder)?;
+        .parse(input)?;
+    Ok((after, yours))
+}
+
+fn locate_in_graveyard(filter: TargetFilter, yours: bool) -> TargetFilter {
     let filter = add_filter_property(
         filter,
         FilterProp::InZone {
             zone: Zone::Graveyard,
         },
     );
+    // CR 404.2: a card goes to its owner's graveyard, so "your graveyard"
+    // holds exactly the cards you own there.
+    if yours {
+        add_owned_with_props(filter, ControllerRef::You, &[])
+    } else {
+        filter
+    }
+}
+
+/// CR 406.3 + CR 108.3: "<you own | an opponent owns> a <type> card in exile"
+/// (Warden of the Beyond) — exile is a single shared zone, so the presence gate
+/// is scoped by the card's owner rather than by a per-player zone.
+fn parse_player_owns_card_in_exile(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, owner) = alt((
+        value(ControllerRef::You, tag("you own ")),
+        value(ControllerRef::Opponent, tag("an opponent owns ")),
+    ))
+    .parse(input)?;
+    let (filter, remainder) = parse_type_phrase_folding(rest);
+    let filter = match filter {
+        // A bare "a card" names no type; it is still a card in exile.
+        TargetFilter::Any => TargetFilter::Typed(TypedFilter::card()),
+        TargetFilter::Typed(typed) if typed.controller.is_none() => TargetFilter::Typed(typed),
+        _ => return Err(oracle_err(input)),
+    };
+    // The type-phrase grammar may already fold the "in exile" zone suffix into
+    // the filter; otherwise it must follow the type phrase.
+    let folded_exile = matches!(
+        &filter,
+        TargetFilter::Typed(typed) if typed.properties.iter().any(
+            |prop| matches!(prop, FilterProp::InZone { zone: Zone::Exile })
+        )
+    );
+    let (after, explicit) = opt(preceded(opt(tag(" ")), tag("in exile"))).parse(remainder)?;
+    if explicit.is_none() && !folded_exile {
+        return Err(oracle_err(input));
+    }
+    // CR 715.2: a trailing relative clause ("that has an Adventure" — Howling
+    // Galefang) narrows the exiled card through the shared "that …" grammar.
+    let (after, relative_props) =
+        match crate::parser::oracle_target::parse_that_clause_suffix(after, None) {
+            Some((props, consumed)) => (&after[consumed..], props),
+            None => (after, Vec::new()),
+        };
+    let mut props = vec![FilterProp::InZone { zone: Zone::Exile }];
+    props.extend(relative_props);
+    let filter = add_owned_with_props(filter, owner, &props);
     Ok((
         after,
         StaticCondition::IsPresent {
@@ -7771,6 +7885,41 @@ fn parse_permanent_on_battlefield(input: &str) -> OracleResult<'_, StaticConditi
         return Err(oracle_err(input));
     }
     let (rest, _) = tag(" is on the battlefield").parse(remainder)?;
+    Ok((
+        rest,
+        make_quantity_ge(
+            QuantityRef::ObjectCount {
+                filter: inject_battlefield_presence(filter),
+            },
+            1,
+        ),
+    ))
+}
+
+/// CR 122.1 + CR 109.2: "<a/an/another> <type phrase> has <N> <counter> on
+/// it" (Tenacious Hunter: "a creature has a -1/-1 counter on it") — existence
+/// of a battlefield object carrying at least that many such counters.
+fn parse_permanent_with_counters_present(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = peek(alt((tag("a "), tag("an "), tag("another ")))).parse(input)?;
+    let (filter, remainder) = parse_type_phrase_folding(rest);
+    if matches!(filter, TargetFilter::Any) {
+        return Err(oracle_err(input));
+    }
+    let (rest, _) = tag(" ").parse(remainder)?;
+    let (rest, (counters, minimum, maximum)) = parse_has_counters_predicate(rest)?;
+    if maximum.is_some() || minimum == 0 {
+        return Err(oracle_err(input));
+    }
+    let filter = add_filter_property(
+        filter,
+        FilterProp::Counters {
+            counters,
+            comparator: Comparator::GE,
+            count: QuantityExpr::Fixed {
+                value: i32::try_from(minimum).map_err(|_| oracle_err(input))?,
+            },
+        },
+    );
     Ok((
         rest,
         make_quantity_ge(
@@ -9248,6 +9397,7 @@ fn parse_event_state_conditions(input: &str) -> OracleResult<'_, StaticCondition
         parse_discard_history_condition,
         parse_combat_history_condition,
         parse_no_attacked_this_turn,
+        parse_n_or_more_attacked_this_turn,
         parse_player_action_this_turn,
         parse_played_a_land_this_turn,
         parse_spell_history_condition,
@@ -10276,6 +10426,41 @@ fn parse_no_attacked_this_turn(input: &str) -> OracleResult<'_, StaticCondition>
     ))
 }
 
+/// Parse "<N> or more <type> attacked this turn" → global AttackedThisTurn
+/// count GE N.
+///
+/// CR 508.1a + CR 603.4: the counted sibling of `parse_no_attacked_this_turn`
+/// (Case of the Gateway Express: "Three or more creatures attacked this turn").
+/// The count reads the turn's attack declarations, so attackers that left the
+/// battlefield still count.
+fn parse_n_or_more_attacked_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, count) = parse_ge_threshold(input)?;
+    let (rest, type_text) = take_until(" attacked this turn").parse(rest)?;
+    let (rest, _) = tag(" attacked this turn").parse(rest)?;
+    let (filter, leftover) = parse_type_phrase_folding(type_text.trim());
+    if !leftover.trim().is_empty() || matches!(filter, TargetFilter::Any) {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Fail,
+        )));
+    }
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::AttackedThisTurn {
+                    scope: CountScope::All,
+                    filter: Some(filter),
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed {
+                value: i32::try_from(count).unwrap_or(i32::MAX),
+            },
+        },
+    ))
+}
+
 /// History windows shared by the spell, draw, and life-loss conditions: the
 /// current turn, the previous turn, and the "since your last turn ended"
 /// window (I Bask in Your Silent Awe). Each action maps the windows it has
@@ -10559,10 +10744,45 @@ fn parse_player_action_this_turn(input: &str) -> OracleResult<'_, StaticConditio
     alt((
         parse_opponent_action_this_turn,
         preceded(parse_controller_action_history_subject, |i| {
-            parse_player_action_this_turn_body(i, PlayerScope::Controller)
+            alt((
+                |i| parse_rolled_dice_this_turn_body(i, PlayerScope::Controller),
+                |i| parse_player_action_this_turn_body(i, PlayerScope::Controller),
+            ))
+            .parse(i)
         }),
     ))
     .parse(input)
+}
+
+/// CR 706.1 + CR 603.4: "rolled N or more dice this turn" / "rolled a die this
+/// turn" / "rolled one or more dice this turn" (The Space Family Goblinson) —
+/// a count of the player's surviving die rolls this turn, each die one action.
+fn parse_rolled_dice_this_turn_body(
+    input: &str,
+    player: PlayerScope,
+) -> OracleResult<'_, StaticCondition> {
+    let (rest, minimum) = delimited(
+        tag("rolled "),
+        alt((
+            value(1, alt((tag("a die"), tag("one or more dice")))),
+            terminated(
+                parse_number,
+                (tag(" or more "), alt((tag("dice"), tag("die")))),
+            ),
+        )),
+        tag(" this turn"),
+    )
+    .parse(input)?;
+    Ok((
+        rest,
+        make_quantity_ge(
+            QuantityRef::PlayerActionsThisTurn {
+                player,
+                action: PlayerActionKind::RollDie,
+            },
+            minimum,
+        ),
+    ))
 }
 
 fn parse_controller_action_history_subject(input: &str) -> OracleResult<'_, ()> {
@@ -12484,6 +12704,61 @@ fn parse_source_attacked_this_turn(input: &str) -> OracleResult<'_, StaticCondit
     )
     .parse(rest)?;
     Ok((rest, StaticCondition::SourceMatchesFilter { filter }))
+}
+
+/// CR 603.10a + CR 603.6e: "if an Aura you controlled was attached to it"
+/// (Dawn Evangel) — the leaving object's last-known attachments include at
+/// least one of that kind you controlled. The presence twin of the count
+/// Hateful Eidolon reads ("for each Aura you controlled that was attached to
+/// it"), so both share `QuantityRef::AttachmentsOnLeavingObject`.
+fn parse_attachment_you_controlled_was_attached_to_it(
+    input: &str,
+) -> OracleResult<'_, StaticCondition> {
+    let (rest, kind) = delimited(
+        alt((tag("an "), tag("a "))),
+        alt((
+            value(AttachmentKind::Aura, tag("aura")),
+            value(AttachmentKind::Equipment, tag("equipment")),
+        )),
+        tag(" you controlled was attached to it"),
+    )
+    .parse(input)?;
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::AttachmentsOnLeavingObject {
+                    kind,
+                    controller: Some(ControllerRef::You),
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        },
+    ))
+}
+
+/// CR 508.1a + CR 400.7: "it attacked during your last turn" (Giant Turtle,
+/// Goblin Rock Sled) / "it attacked during its controller's last turn" (Tangle
+/// Kelp) — the source was declared as an attacker during the most recent turn
+/// of the player who controls it. "Your" on a permanent is its controller.
+fn parse_source_attacked_last_turn(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = alt((parse_explicit_self_source_subject, tag("it "))).parse(input)?;
+    let (rest, _) = (
+        tag("attacked during "),
+        alt((tag("your"), tag("its controller's"))),
+        tag(" last turn"),
+    )
+        .parse(rest)?;
+    Ok((
+        rest,
+        StaticCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(
+                TypedFilter::default()
+                    .properties(vec![FilterProp::AttackedDuringControllersLastTurn]),
+            ),
+        },
+    ))
 }
 
 /// CR 508.1a: the type-free "this object attacked this turn" runtime filter —

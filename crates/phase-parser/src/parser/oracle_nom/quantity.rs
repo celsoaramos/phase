@@ -4109,6 +4109,23 @@ pub(crate) fn parse_recipient_controller_graveyard_count(
     ))
 }
 
+/// CR 404.1 + CR 102.1: "cards in a single graveyard" (Swimmer in Nightmares)
+/// — every player has their own graveyard, and a threshold met "in a single
+/// graveyard" is met by the largest one, so the count is the maximum
+/// graveyard size among all players. Does not consume the leading "cards in ".
+fn parse_single_graveyard_count(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = tag("a single graveyard").parse(input)?;
+    Ok((
+        rest,
+        QuantityRef::GraveyardSize {
+            player: PlayerScope::AllPlayers {
+                aggregate: AggregateFunction::Max,
+                exclude: None,
+            },
+        },
+    ))
+}
+
 /// CR 506.2 + CR 402: Parse "defending player's hand" → defending-player hand
 /// size. Mr. Foxglove's "the number of cards in defending player's hand" — the
 /// possessive references the player being attacked (CR 506.2 defines the
@@ -4389,6 +4406,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -4698,6 +4716,9 @@ fn parse_zone_card_population<'a>(
             return Ok((after_zone, Ok(q)));
         }
         if let Ok((after_zone, q)) = parse_defending_player_hand_count(rest) {
+            return Ok((after_zone, Ok(q)));
+        }
+        if let Ok((after_zone, q)) = parse_single_graveyard_count(rest) {
             return Ok((after_zone, Ok(q)));
         }
     }

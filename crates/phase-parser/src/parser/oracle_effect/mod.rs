@@ -49282,6 +49282,11 @@ enum CastAnaphor {
     /// with no earlier object referent it names the trigger's source (see
     /// `cast_pronoun_names_trigger_source`).
     It,
+    /// "the revealed card" — CR 701.20a + CR 608.2c: names the card the
+    /// chain's reveal published (Swindler's Scheme), not the parent clause's
+    /// object, so it binds to `TargetFilter::LastRevealed` even when another
+    /// instruction ("counter that spell") sits between the reveal and the cast.
+    RevealedCard,
     /// Every other anaphor; keeps `TargetFilter::ParentTarget`.
     Other,
 }
@@ -49611,6 +49616,7 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
                 value(CastAnaphor::Other, tag("those cards")),
                 value(CastAnaphor::PluralCardsExiled, tag("cards exiled")),
                 value(CastAnaphor::Other, tag("that card")),
+                value(CastAnaphor::RevealedCard, tag("the revealed card")),
                 // Fork (MagicFinder) — CR 608.2c: "cast the card without paying
                 // its mana cost" (Master of Predicaments) names the card chosen
                 // earlier in the chain. Only this exact tail: "the card you own
@@ -49713,6 +49719,7 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
                 CastAnaphor::SingularExiledCard
                 | CastAnaphor::Other
                 | CastAnaphor::It
+                | CastAnaphor::RevealedCard
                 | CastAnaphor::OneOfLinked => without_paying,
                 CastAnaphor::PluralCardsExiled | CastAnaphor::OneOfBatch => false,
             },
@@ -49734,7 +49741,10 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
                     constraint.is_none()
                         && !without_paying
                         && mode == CardPlayMode::Cast
-                        && matches!(matched_anaphor, CastAnaphor::Other | CastAnaphor::It)
+                        && matches!(
+                            matched_anaphor,
+                            CastAnaphor::Other | CastAnaphor::It | CastAnaphor::RevealedCard
+                        )
                 }
             };
         let one_cast_window = resolves_now && without_paying;
@@ -49834,11 +49844,16 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
             CastAnaphor::PluralCardsExiled => {
                 parse_host_anchored_exiled_cards_tail(after_anaphor).is_ok()
             }
-            CastAnaphor::OneOfBatch | CastAnaphor::Other | CastAnaphor::It => false,
+            CastAnaphor::OneOfBatch
+            | CastAnaphor::Other
+            | CastAnaphor::It
+            | CastAnaphor::RevealedCard => false,
             CastAnaphor::OneOfLinked => true,
         };
         let target = if names_trigger_source {
             TargetFilter::SelfRef
+        } else if matches!(matched_anaphor, CastAnaphor::RevealedCard) {
+            TargetFilter::LastRevealed
         } else if anchors_to_source_exile_ledger {
             linked_one_of_target.unwrap_or_else(|| {
                 resolve_singular_exiled_card_target(
@@ -53007,8 +53022,30 @@ pub(crate) fn parse_named_choice_object_with_text(
         // presentation-generic; sequence lowering promotes land/nonland labels
         // only when a later "chosen kind" consumer gives them card-kind
         // semantics.
-        try_parse_labeled_choice(rest).map(|options| ChoiceType::Labeled { options })
+        try_parse_labeled_choice(rest)
+            .map(|options| color_list_choice(&options).unwrap_or(ChoiceType::Labeled { options }))
     }
+}
+
+/// CR 105.1 + CR 105.4: a choice whose every option is a color word ("choose
+/// black or red" — Mangara's Equity) is a color choice limited to those colors,
+/// so the chosen value persists as a color that "the chosen color" reads.
+/// A list naming all five colors (Unknown Event Shores' deck-building
+/// selection) stays the labeled chooser its deck-building flow reads.
+fn color_list_choice(options: &[String]) -> Option<ChoiceType> {
+    let mut listed = Vec::with_capacity(options.len());
+    for option in options {
+        let lower = option.to_lowercase();
+        let ("", color) = nom_primitives::parse_color(lower.as_str()).ok()? else {
+            return None;
+        };
+        listed.push(color);
+    }
+    let excluded: Vec<_> = crate::types::mana::ManaColor::ALL
+        .into_iter()
+        .filter(|color| !listed.contains(color))
+        .collect();
+    (!excluded.is_empty()).then_some(ChoiceType::Color { excluded })
 }
 
 /// CR 101.4 + CR 608.2c: The sentence that publishes secretly-chosen numbers —
@@ -73374,19 +73411,10 @@ fn parse_resolution_unless_cost(cost_text: &str) -> Option<AbilityCost> {
         }
     }
 
-    let (amount, after_amount) = parse_number(cost_text.trim_start())?;
-    if tag::<_, _, OracleError<'_>>("life")
-        .parse(after_amount.trim_start())
-        .is_ok()
-    {
-        return Some(AbilityCost::PayLife {
-            amount: QuantityExpr::Fixed {
-                value: amount as i32,
-            },
-        });
-    }
-
-    None
+    // CR 119.4 + CR 118.12: "N life" / "life equal to its toughness" (Essence
+    // Vortex) — the shared life-payment authority.
+    crate::parser::oracle_trigger::parse_unless_they_pay_life(cost_text.trim_start())
+        .map(|(cost, _)| cost)
 }
 
 pub(crate) fn parse_fixed_energy_unless_cost(input: &str) -> Option<(u32, &str)> {

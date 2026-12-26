@@ -3179,21 +3179,33 @@ pub(crate) fn parse_static_line_inner(
     if let Some((_, restriction, rest)) =
         nom_primitives::scan_preceded(tp.lower, parse_alone_combat_restriction)
     {
-        if rest.trim().is_empty() {
+        // CR 506.5 + CR 611.3a: a trailing "unless <condition>" (Pipsqueak,
+        // Rebel Strongarm: "can't attack alone unless he has a +1/+1 counter on
+        // him") lifts the restriction while the condition holds. The compound
+        // "attack or block alone" has no gated printing; it keeps the bare form.
+        let unless_gate = !matches!(restriction, AloneCombatRestriction::AttackOrBlock)
+            && tag::<_, _, OracleError<'_>>(" unless ").parse(rest).is_ok();
+        if rest.trim().is_empty() || unless_gate {
             let action = match restriction {
                 AloneCombatRestriction::Attack | AloneCombatRestriction::AttackOrBlock => {
                     CombatAloneAction::Attack
                 }
                 AloneCombatRestriction::Block => CombatAloneAction::Block,
             };
-            return Some(
-                StaticDefinition::new(StaticMode::CombatAlone {
-                    action,
-                    requirement: CombatAloneRequirement::NeedsCompanion,
-                })
-                .affected(TargetFilter::SelfRef)
-                .description(text.to_string()),
-            );
+            let mut def = StaticDefinition::new(StaticMode::CombatAlone {
+                action,
+                requirement: CombatAloneRequirement::NeedsCompanion,
+            })
+            .affected(TargetFilter::SelfRef)
+            .description(text.to_string());
+            if unless_gate {
+                if let Some(condition) =
+                    parse_unless_static_condition(&tp, Some(&TargetFilter::SelfRef))
+                {
+                    attach_gated_condition(&mut def, condition, rest.trim());
+                }
+            }
+            return Some(def);
         }
     }
 

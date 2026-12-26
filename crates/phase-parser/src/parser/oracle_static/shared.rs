@@ -1504,6 +1504,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -2423,6 +2424,9 @@ pub(crate) fn parse_tiered_enters_with_additional_counters_pattern(
 /// further label, so `strip_ability_word_with_name` yields `None` on the retry
 /// and the recursion terminates after a single hop.
 pub(crate) fn parse_static_line_multi_inner(text: &str) -> Vec<StaticDefinition> {
+    if let Some(defs) = parse_conditional_grant_list(text) {
+        return defs;
+    }
     let defs = parse_static_line_multi_dispatch(text);
     if !defs.is_empty() {
         return defs;
@@ -2433,6 +2437,83 @@ pub(crate) fn parse_static_line_multi_inner(text: &str) -> Vec<StaticDefinition>
         }
     }
     defs
+}
+
+/// One "<verb> <grant> as long as <condition>" item of a conditional grant
+/// list; `verb` is `None` when the item reuses the previous item's verb
+/// ("has trample as long as …, haste as long as …").
+struct ConditionalGrantItem<'a> {
+    verb: Option<&'a str>,
+    grant: &'a str,
+    condition: &'a str,
+}
+
+fn parse_conditional_grant_item(input: &str) -> OracleResult<'_, ConditionalGrantItem<'_>> {
+    let (input, verb) =
+        opt(alt((tag("gets "), tag("get "), tag("has "), tag("have ")))).parse(input)?;
+    let (input, grant) = take_until(" as long as ").parse(input)?;
+    let (input, _) = tag(" as long as ").parse(input)?;
+    let (input, condition) = is_not(",.").parse(input)?;
+    Ok((
+        input,
+        ConditionalGrantItem {
+            verb,
+            grant,
+            condition,
+        },
+    ))
+}
+
+/// CR 611.3a + CR 613.1: "~ gets +0/+2 as long as you control a Plains, has
+/// flying as long as you control an Island, …, and has trample as long as you
+/// control a Forest" (Tek; Tribal Golem elides the repeated verb). Each item is
+/// an independent continuous effect with its own condition, so the line is
+/// split into one "~ <verb> <grant> as long as <condition>." static per item
+/// and each is parsed by the ordinary static grammar. Needs at least two
+/// items; a single gated grant keeps the ordinary path.
+fn parse_conditional_grant_list(text: &str) -> Option<Vec<StaticDefinition>> {
+    let lower = text.to_lowercase();
+    if lower.len() != text.len() {
+        return None;
+    }
+    let parsed: OracleResult<'_, Vec<ConditionalGrantItem<'_>>> = preceded(
+        tag("~ "),
+        terminated(
+            separated_list1(
+                alt((tag(", and "), tag(", "))),
+                parse_conditional_grant_item,
+            ),
+            (opt(tag(".")), space0, eof),
+        ),
+    )
+    .parse(lower.as_str());
+    let (_, items) = parsed.ok()?;
+    if items.len() < 2 {
+        return None;
+    }
+    let original = |slice: &str| {
+        let start = slice.as_ptr() as usize - lower.as_ptr() as usize;
+        &text[start..start + slice.len()]
+    };
+    let mut verb = items[0].verb?;
+    let mut defs = Vec::new();
+    for item in &items {
+        if let Some(stated) = item.verb {
+            verb = stated;
+        }
+        // A conjunct naming its own subject ("~ can't be blocked as long as …")
+        // is not an elided-verb grant of this subject.
+        if item.grant.trim_start().starts_with('~') {
+            return None;
+        }
+        let line = format!(
+            "~ {verb}{} as long as {}.",
+            original(item.grant),
+            original(item.condition)
+        );
+        defs.extend(parse_static_line_multi_dispatch(&line));
+    }
+    Some(defs)
 }
 
 /// CR 611.3a + CR 702 (#5257 Rayami, First of the Fallen): "As long as an exiled
@@ -4788,7 +4869,106 @@ pub(crate) fn parse_static_condition(text: &str) -> Option<StaticCondition> {
 }
 
 pub(crate) fn parse_attached_static_condition(text: &str) -> Option<StaticCondition> {
-    parse_static_condition(text).map(rebind_source_object_quantities_to_recipient)
+    parse_recipient_pronoun_state(text)
+        .or_else(|| parse_static_condition(text).map(rebind_source_object_quantities_to_recipient))
+}
+
+/// CR 611.3a + CR 508.1k + CR 509.1g + CR 302.6: "it's [not] tapped |
+/// untapped | attacking | blocking | attacking or blocking" in the gate of a
+/// static whose subject is a typed object or population. A static applies to
+/// whatever its text indicates, so the bound "it" is each affected object —
+/// the enchanted/equipped permanent (Spectral Cloak, Tahngarth's Rage) or each
+/// member of the affected population (Arcades Sabboth) — and the state is read
+/// on that recipient, never on the static's source. Exact tail: any other
+/// predicate declines and falls to the general condition grammar.
+pub(crate) fn parse_recipient_pronoun_state(text: &str) -> Option<StaticCondition> {
+    let lower = text.trim().trim_end_matches('.').to_lowercase();
+    if lower.len() != text.trim().trim_end_matches('.').len() {
+        return None;
+    }
+    let attacking = || FilterProp::Attacking {
+        scope: Default::default(),
+        defender: None,
+    };
+    let gate = |typed: TypedFilter, prop: FilterProp| StaticCondition::RecipientMatchesFilter {
+        filter: TargetFilter::Typed(typed.properties(vec![prop])),
+    };
+    // CR 508.1a + CR 400.7: "it attacked during its controller's last turn"
+    // (Tangle Kelp) — the recipient's attack history, not the source's.
+    let attacked_last_turn = map(
+        terminated(
+            (
+                tag("it attacked during "),
+                alt((tag("your"), tag("its controller's"))),
+                tag(" last turn"),
+            ),
+            peek(alt((value((), (space0, eof)), value((), tag(" and "))))),
+        ),
+        |_| {
+            (
+                false,
+                gate(
+                    TypedFilter::creature(),
+                    FilterProp::AttackedDuringControllersLastTurn,
+                ),
+            )
+        },
+    );
+    let state_phrase = (
+        alt((
+            value(
+                true,
+                alt((tag("it's not "), tag("it is not "), tag("it isn't "))),
+            ),
+            value(false, alt((tag("it's "), tag("it is ")))),
+        )),
+        terminated(
+            alt((
+                map(tag("attacking or blocking"), |_| StaticCondition::Or {
+                    conditions: vec![
+                        gate(TypedFilter::creature(), attacking()),
+                        gate(TypedFilter::creature(), FilterProp::Blocking),
+                    ],
+                }),
+                map(tag("attacking"), |_| {
+                    gate(TypedFilter::creature(), attacking())
+                }),
+                map(tag("blocking"), |_| {
+                    gate(TypedFilter::creature(), FilterProp::Blocking)
+                }),
+                map(tag("untapped"), |_| {
+                    gate(TypedFilter::default(), FilterProp::Untapped)
+                }),
+                map(tag("tapped"), |_| {
+                    gate(TypedFilter::default(), FilterProp::Tapped)
+                }),
+            )),
+            peek(alt((value((), (space0, eof)), value((), tag(" and "))))),
+        ),
+    );
+    let parsed: OracleResult<'_, (bool, StaticCondition)> =
+        alt((attacked_last_turn, state_phrase)).parse(lower.as_str());
+    let (rest, (negated, condition)) = parsed.ok()?;
+    let state = if negated {
+        StaticCondition::Not {
+            condition: Box::new(condition),
+        }
+    } else {
+        condition
+    };
+    // CR 611.3a: "as long as it's blocking and you control a snow land" (Snow
+    // Devil) — the recipient's state AND an ordinary game-state condition.
+    let conjunct: OracleResult<'_, &str> = tag(" and ").parse(rest);
+    match conjunct {
+        Ok((other_lower, _)) => {
+            let base = text.trim().trim_end_matches('.');
+            let other = base.get(base.len().checked_sub(other_lower.len())?..)?;
+            Some(StaticCondition::And {
+                conditions: vec![state, parse_static_condition(other)?],
+            })
+        }
+        Err(_) => Some(state),
+    }
 }
 
 /// CR 611.3a + CR 702.16: Parse a multi-clause conditional protection grant —
@@ -5093,9 +5273,54 @@ pub(crate) fn parse_affected_scoped_static_condition(
     let text = text.trim().trim_end_matches('.');
     if matches!(affected, Some(TargetFilter::SelfRef)) {
         parse_static_condition(&rewrite_self_pronoun_subject(text, subject))
+    } else if matches!(affected, Some(TargetFilter::Typed(_))) {
+        // CR 611.3a: a static "applies at any given moment to whatever its text
+        // indicates", so on a typed subject the bound "it" of a state gate is
+        // each affected object — the enchanted/equipped creature ("Enchanted
+        // creature has shroud as long as it's untapped" — Spectral Cloak;
+        // CR 303.4 + CR 301.5) or each member of a population ("Each untapped
+        // creature you control gets +0/+2 as long as it's not attacking" —
+        // Arcades Sabboth). The gate is read on the recipient, never on the
+        // static's source.
+        affected
+            .and_then(|population| parse_affected_population_shares_quality(text, population))
+            .or_else(|| parse_recipient_pronoun_state(text))
+            .or_else(|| parse_static_condition(text))
     } else {
         parse_static_condition(text)
     }
+}
+
+/// CR 105.2 + CR 611.3a: "they all share a <quality>" (Common Cause:
+/// "Nonartifact creatures get +2/+2 as long as they all share a color") —
+/// "they" is the static's whole affected population, and it holds when the
+/// largest group of those objects sharing the quality is the whole population.
+/// A colorless object shares no color, so it alone breaks the gate.
+fn parse_affected_population_shares_quality(
+    text: &str,
+    population: &TargetFilter,
+) -> Option<StaticCondition> {
+    let lower = text.to_lowercase();
+    let (quality, _) = nom_on_lower(text, &lower, |input| {
+        let (rest, _) = tag::<_, _, OracleError<'_>>("they all share a ").parse(input)?;
+        let (rest, quality) = crate::parser::oracle_target::parse_shared_quality(rest)?;
+        let (rest, _) = (opt(tag(".")), space0, eof).parse(rest)?;
+        Ok((rest, quality))
+    })?;
+    let population = nom_condition::inject_battlefield_presence(population.clone());
+    Some(StaticCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCountBySharedQuality {
+                filter: population.clone(),
+                quality,
+                aggregate: crate::types::ability::AggregateFunction::Max,
+            },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount { filter: population },
+        },
+    })
 }
 
 /// CR 611.3a: classify a static's host line by its printed subject — the ONE
