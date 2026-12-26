@@ -451,18 +451,21 @@ fn outrageous_robbery_look_and_play_any_type_parses() {
     }
 }
 
-// §19 — Become Brutes. "For each of those creatures, create a Monster Role
-// token attached to it." Needs per-target iteration over the spell's chosen
-// multi-target set with a per-iteration attach binding — infrastructure beyond
-// the single-target Role-attach surface. The haste grant still parses.
+// §19 — Become Brutes (SHIPPED). "For each of those creatures, create a
+// Monster Role token attached to it" now creates one Role attached to each
+// chosen target, beside the haste grant. Runtime coverage:
+// `mf_cobertura_20261225_jog21.rs` (`become_brutes_*`).
 #[test]
-fn become_brutes_for_each_target_role_is_honestly_deferred() {
+fn become_brutes_for_each_target_role_parses() {
     const ORACLE: &str = "One or two target creatures each gain haste until end of turn. For each of those creatures, create a Monster Role token attached to it. (If you control another Role on it, put that one into the graveyard. Enchanted creature gets +1/+1 and has trample.)";
     let dbg = parsed_debug(ORACLE, "Become Brutes", &["Instant".to_string()], &[]);
     assert!(
-        dbg.contains("Unimplemented")
-            && dbg.contains("For each of those creatures, create a Monster Role token"),
-        "the for-each-target Role clause must remain an honest Unimplemented defer; got:\n{dbg}"
+        !dbg.contains("Unimplemented"),
+        "the for-each-target Role clause is now modeled; got:\n{dbg}"
+    );
+    assert!(
+        dbg.contains("Monster"),
+        "the Monster Role token parses:\n{dbg}"
     );
     assert!(
         dbg.contains("Haste"),
