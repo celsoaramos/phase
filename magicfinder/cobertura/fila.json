@@ -127,8 +127,8 @@
    "carta": "Wheel of Potential",
    "estado": "bloqueada",
    "grupo": 3,
-   "motivo": "'Each player may exile their hand and draw…' vira só o conjurador comprando e a condição 'If seven or more {E} was paid this way' é descartada.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a quantidade de energia paga vem da linha anterior (outra habilidade) e o motor não a leva adiante; além disso cada jogador compra para o controlador em vez de para si, e a condição \"If seven or more {E} was paid this way\" é descartada",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Auditore Ambush",
@@ -369,7 +369,7 @@
    "carta": "Gauntlets of Chaos",
    "estado": "bloqueada",
    "grupo": 20,
-   "motivo": "trocar o controle de uma permanente sua por uma do oponente que compartilhe um tipo, depois destruir as Auras delas: falta a troca com tipo compartilhado e a condição de troca efetuada",
+   "motivo": "trocar o controle de uma permanente sua por uma do oponente que compartilhe um tipo, depois destruir as Auras delas: falta a troca com tipo compartilhado e a condição de troca efetuada (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
@@ -512,7 +512,7 @@
    "carta": "Extract Brain",
    "estado": "bloqueada",
    "grupo": 42,
-   "motivo": "'choose X cards from their hand. Look at those cards' (oponente escolhe X cartas para você ver e conjurar) não é representável.",
+   "motivo": "'choose X cards from their hand. Look at those cards' (oponente escolhe X cartas para você ver e conjurar) não é representável. (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
@@ -596,7 +596,7 @@
    "carta": "Juxtapose",
    "estado": "bloqueada",
    "grupo": 54,
-   "motivo": "trocar o controle da criatura de maior valor de mana de cada um, depois de artefatos, com escolha em empate: o motor não tem essa troca por maior valor",
+   "motivo": "trocar o controle da criatura de maior valor de mana de cada um, depois de artefatos, com escolha em empate: o motor não tem essa troca por maior valor (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
@@ -644,7 +644,7 @@
    "carta": "Volo, Itinerant Scholar",
    "estado": "bloqueada",
    "grupo": 61,
-   "motivo": "anotar tipos de criatura no Diário e comprar por tipo anotado: o motor não guarda anotações",
+   "motivo": "anotar tipos de criatura no Diário e comprar por tipo anotado: o motor não guarda anotações (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
@@ -658,7 +658,7 @@
    "carta": "Bamboozling Beeble",
    "estado": "bloqueada",
    "grupo": 63,
-   "motivo": "Substituição 'the next time target player would roll one or more dice this turn, instead they roll that many dice plus one and you choose one to ignore' não existe.",
+   "motivo": "Substituição 'the next time target player would roll one or more dice this turn, instead they roll that many dice plus one and you choose one to ignore' não existe. (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
@@ -679,7 +679,7 @@
    "carta": "Magar of the Magic Strings",
    "estado": "bloqueada",
    "grupo": 66,
-   "motivo": "anotar o nome de um card e pô-lo virado para baixo como 3/3 com habilidades: o motor não guarda nome anotado nem cria permanente virada para baixo a partir de mágica",
+   "motivo": "anotar o nome de um card e pô-lo virado para baixo como 3/3 com habilidades: o motor não guarda nome anotado nem cria permanente virada para baixo a partir de mágica (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
@@ -693,7 +693,7 @@
    "carta": "Brutal Hordechief",
    "estado": "bloqueada",
    "grupo": 68,
-   "motivo": "'Creatures your opponents control block this turn if able' + 'you choose how those creatures block' (controlar os bloqueios do oponente) não existe.",
+   "motivo": "'Creatures your opponents control block this turn if able' + 'you choose how those creatures block' (controlar os bloqueios do oponente) não existe. (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
@@ -777,7 +777,7 @@
    "carta": "Vedalken Squirrel-Whacker",
    "estado": "bloqueada",
    "grupo": 81,
-   "motivo": "P/T base definidos por dois d6 ao entrar e a substituição de rolagem não são representáveis.",
+   "motivo": "P/T base definidos por dois d6 ao entrar e a substituição de rolagem não são representáveis. (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
@@ -805,7 +805,7 @@
    "carta": "Fortunate Few",
    "estado": "bloqueada",
    "grupo": 88,
-   "motivo": "cada jogador escolhe uma permanente não terreno que não controla e que ainda não foi escolhida; o motor não tem escolha em sequência por jogador com exclusão do já escolhido",
+   "motivo": "cada jogador escolhe uma permanente não terreno que não controla e que ainda não foi escolhida; o motor não tem escolha em sequência por jogador com exclusão do já escolhido (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
@@ -902,7 +902,7 @@
    "carta": "Sculpted Sunburst",
    "estado": "bloqueada",
    "grupo": 102,
-   "motivo": "Escolha sequencial (você escolhe uma criatura, cada oponente uma de poder igual ou menor) e exílio das não escolhidas não existe.",
+   "motivo": "Escolha sequencial (você escolhe uma criatura, cada oponente uma de poder igual ou menor) e exílio das não escolhidas não existe. (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
@@ -979,7 +979,7 @@
    "carta": "Ertai's Meddling",
    "estado": "bloqueada",
    "grupo": 113,
-   "motivo": "Marcadores de atraso no feitiço exilado e retorno à pilha não existem.",
+   "motivo": "Marcadores de atraso no feitiço exilado e retorno à pilha não existem. (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
@@ -1042,21 +1042,21 @@
    "carta": "Hostile Negotiations",
    "estado": "bloqueada",
    "grupo": 123,
-   "motivo": "a separação em pilhas existe, mas não com duas pilhas exiladas viradas para baixo, a escolha de qual pilha virar para cima e a escolha do oponente entre elas; o exílio do topo em duas pilhas também não existe.",
+   "motivo": "a separação em pilhas existe, mas não com duas pilhas exiladas viradas para baixo, a escolha de qual pilha virar para cima e a escolha do oponente entre elas; o exílio do topo em duas pilhas também não existe. (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261222-jog4"
   },
   {
    "carta": "Abstract Performance",
    "estado": "bloqueada",
    "grupo": 124,
-   "motivo": "pilha virada para baixo e pilha virada para cima, escolha de pilha pelo oponente e conjurar da outra pilha: o motor não tem pilhas de exílio separadas",
+   "motivo": "pilha virada para baixo e pilha virada para cima, escolha de pilha pelo oponente e conjurar da outra pilha: o motor não tem pilhas de exílio separadas (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Monitor Monitor",
    "estado": "bloqueada",
    "grupo": 125,
-   "motivo": "Rerolar dados pagando {1} uma vez por turno não existe.",
+   "motivo": "Rerolar dados pagando {1} uma vez por turno não existe. (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
@@ -1132,14 +1132,14 @@
    "carta": "Warp World",
    "estado": "bloqueada",
    "grupo": 138,
-   "motivo": "cada jogador embaralha suas permanentes e revela essa quantidade, pondo artefatos, criaturas e terrenos e depois encantamentos: falta a contagem por jogador e a entrada em duas levas",
+   "motivo": "cada jogador embaralha suas permanentes e revela essa quantidade, pondo artefatos, criaturas e terrenos e depois encantamentos: falta a contagem por jogador e a entrada em duas levas (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Guardian Archon",
    "estado": "bloqueada",
    "grupo": 139,
-   "motivo": "o sujeito composto \"you and target permanent\" com alvo é recusado de propósito pelo parser, e falta o custo de escolha secreta revelada.",
+   "motivo": "o sujeito composto \"you and target permanent\" com alvo é recusado de propósito pelo parser, e falta o custo de escolha secreta revelada. (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
@@ -1174,7 +1174,7 @@
    "carta": "Vault 112: Sadistic Simulation",
    "estado": "bloqueada",
    "grupo": 144,
-   "motivo": "o capítulo III precisa levar a quantidade de energia paga através do embaralhar até \"exile that many cards from the top\" (topo sem dono explícito) e abrir uma janela de jogar um desses cards de graça que também aceite terreno; nenhuma dessas três peças existe ligada hoje.",
+   "motivo": "o capítulo III precisa levar a quantidade de energia paga através do embaralhar até \"exile that many cards from the top\" (topo sem dono explícito) e abrir uma janela de jogar um desses cards de graça que também aceite terreno; nenhuma dessas três peças existe ligada hoje. (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261220-cel12"
   },
   {
@@ -1370,7 +1370,7 @@
    "carta": "Priority Boarding",
    "estado": "bloqueada",
    "grupo": 175,
-   "motivo": "\"Whenever you reveal a card with mana value less than the result this way\" vira gatilho de modo desconhecido; não há comparação entre a carta revelada e o resultado do dado",
+   "motivo": "\"Whenever you reveal a card with mana value less than the result this way\" vira gatilho de modo desconhecido; não há comparação entre a carta revelada e o resultado do dado (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
@@ -1499,15 +1499,15 @@
    "carta": "Sivriss, Nightmare Speaker",
    "estado": "bloqueada",
    "grupo": 191,
-   "motivo": "A frase 'For each opponent, you mill a card, then return that card from your graveyard to your hand unless that player pays 3 life' fica num pedaço só: sob a repetição por oponente o parser não separa o 'mill' do 'then return', e o 'unless that player pays 3 life' precisaria valer só para a devolução, com o oponente da vez como pagador. Hoje a habilidade inteira fica sem efeito.",
+   "motivo": "A frase 'For each opponent, you mill a card, then return that card from your graveyard to your hand unless that player pays 3 life' fica num pedaço só: sob a repetição por oponente o parser não separa o 'mill' do 'then return', e o 'unless that player pays 3 life' precisaria valer só para a devolução, com o oponente da vez como pagador. Hoje a habilidade inteira fica sem efeito. (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel9"
   },
   {
    "carta": "Baba Lysaga, Night Witch",
    "estado": "bloqueada",
    "grupo": 192,
-   "motivo": "o custo \"Sacrifice up to three permanents\" vira sacrifício de um só; a condição \"three or more card types among the sacrificed permanents\" não tem quantidade sobre os sacrificados como custo, e o efeito composto \"each opponent loses 3 life, you gain 3 life, and you draw three cards\" fica sem efeito (unparsed_verb_arguments).",
-   "branch": "card/mf-cobertura-20261222-jog7"
+   "motivo": "o custo \"Sacrifice up to three permanents\" é lido como sacrificar um objeto qualquer (o custo de sacrifício só tem contagem fixa, sem \"up to\") e a condição \"three or more card types among the sacrificed permanents\" não é lida",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Desert Cenote",
@@ -1597,7 +1597,7 @@
    "carta": "Mana Clash",
    "estado": "bloqueada",
    "grupo": 206,
-   "motivo": "cada um joga moeda, dano em quem tirar coroa, repetir até os dois tirarem cara juntos: o motor não tem moeda por jogador com repetição condicional",
+   "motivo": "cada um joga moeda, dano em quem tirar coroa, repetir até os dois tirarem cara juntos: o motor não tem moeda por jogador com repetição condicional (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
@@ -1632,7 +1632,7 @@
    "carta": "Urza Assembles the Titans",
    "estado": "bloqueada",
    "grupo": 211,
-   "motivo": "Ativar habilidades de lealdade duas vezes no turno ('twice this turn rather than only once') não existe.",
+   "motivo": "Ativar habilidades de lealdade duas vezes no turno ('twice this turn rather than only once') não existe. (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
@@ -1645,7 +1645,7 @@
    "carta": "Night Shift of the Living Dead",
    "estado": "bloqueada",
    "grupo": 213,
-   "motivo": "depois de rolar um dado, pagar 1 de vida para somar ou subtrair 1: o motor não tem reposição do resultado do dado",
+   "motivo": "depois de rolar um dado, pagar 1 de vida para somar ou subtrair 1: o motor não tem reposição do resultado do dado (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
@@ -1743,14 +1743,14 @@
    "carta": "Averna, the Chaos Bloom",
    "estado": "bloqueada",
    "grupo": 228,
-   "motivo": "'As you cascade, you may put a land card from among the exiled cards onto the battlefield tapped' (modificar a cascata) não existe.",
+   "motivo": "'As you cascade, you may put a land card from among the exiled cards onto the battlefield tapped' (modificar a cascata) não existe. (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
    "carta": "Vision Charm",
    "estado": "bloqueada",
    "grupo": 229,
-   "motivo": "o modo \"tipo de terreno escolhido vira o segundo tipo escolhido\" pede escolher dois tipos de terreno quaisquer (não só básicos) em ordem, e o motor não guarda um primeiro/segundo tipo de terreno escolhido",
+   "motivo": "o modo \"tipo de terreno escolhido vira o segundo tipo escolhido\" pede escolher dois tipos de terreno quaisquer (não só básicos) em ordem, e o motor não guarda um primeiro/segundo tipo de terreno escolhido (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
@@ -1827,7 +1827,7 @@
    "carta": "Worldpurge",
    "estado": "bloqueada",
    "grupo": 240,
-   "motivo": "'Each player chooses up to seven cards in their hand, then shuffles the rest' e perder mana não usada não existem.",
+   "motivo": "'Each player chooses up to seven cards in their hand, then shuffles the rest' e perder mana não usada não existem. (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
@@ -1939,7 +1939,7 @@
    "carta": "Pygmy Hippo",
    "estado": "bloqueada",
    "grupo": 256,
-   "motivo": "Forçar o defensor a ativar habilidades de mana e perder a mana, e adicionar {C} igual à mana perdida não existe.",
+   "motivo": "Forçar o defensor a ativar habilidades de mana e perder a mana, e adicionar {C} igual à mana perdida não existe. (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
@@ -1973,14 +1973,14 @@
    "carta": "Minamo's Meddling",
    "estado": "bloqueada",
    "grupo": 261,
-   "motivo": "Descartar cartas com o mesmo nome de cartas acopladas (splice) à mágica não existe.",
+   "motivo": "Descartar cartas com o mesmo nome de cartas acopladas (splice) à mágica não existe. (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
    "carta": "Game of Chaos",
    "estado": "bloqueada",
    "grupo": 262,
-   "motivo": "Repetir lançamentos de moeda com apostas dobradas e decisão de continuar por jogador não existe.",
+   "motivo": "Repetir lançamentos de moeda com apostas dobradas e decisão de continuar por jogador não existe. (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
@@ -2043,7 +2043,7 @@
    "carta": "Elvish Refueler",
    "estado": "bloqueada",
    "grupo": 271,
-   "motivo": "Permitir reativar habilidades de exaurir 'as though they haven't been activated' não existe.",
+   "motivo": "Permitir reativar habilidades de exaurir 'as though they haven't been activated' não existe. (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
@@ -2064,7 +2064,7 @@
    "carta": "Prisoner's Dilemma",
    "estado": "bloqueada",
    "grupo": 274,
-   "motivo": "escolha secreta entre silêncio e delação, revelada depois: o motor não tem escolhas secretas simultâneas",
+   "motivo": "\"Each player secretly chooses silence or snitch, then the choices are revealed\": a escolha secreta só existe para número, tipo de criatura ou nome; a escolha secreta entre duas palavras com revelação, e os resultados pelas combinações das escolhas, não são lidos (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
@@ -2113,7 +2113,7 @@
    "carta": "Confusion in the Ranks",
    "estado": "bloqueada",
    "grupo": 281,
-   "motivo": "Trocar o controle do permanente que entrou com um alvo escolhido pelo seu controlador que compartilhe tipo não é representável.",
+   "motivo": "Trocar o controle do permanente que entrou com um alvo escolhido pelo seu controlador que compartilhe tipo não é representável. (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
@@ -2197,7 +2197,7 @@
    "carta": "Guff Rewrites History",
    "estado": "bloqueada",
    "grupo": 293,
-   "motivo": "para cada jogador, escolher alvo daquele jogador, embaralhar e cada um exila até um card não terreno e o conjura: falta alvo por jogador com efeito por jogador",
+   "motivo": "para cada jogador, escolher alvo daquele jogador, embaralhar e cada um exila até um card não terreno e o conjura: falta alvo por jogador com efeito por jogador (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
@@ -2489,7 +2489,7 @@
    "carta": "Scrambleverse",
    "estado": "bloqueada",
    "grupo": 337,
-   "motivo": "o jogador sorteado não fica ligado a cada permanente: vira 'cada jogador ganha o controle de todas as permanentes' (terrenos inclusive), sem o sorteio por permanente.",
+   "motivo": "o jogador sorteado não fica ligado a cada permanente: vira 'cada jogador ganha o controle de todas as permanentes' (terrenos inclusive), sem o sorteio por permanente. (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel8"
   },
   {
@@ -2538,7 +2538,7 @@
    "carta": "Monument to Perfection",
    "estado": "bloqueada",
    "grupo": 347,
-   "motivo": "Três lacunas: a busca 'a basic, Sphere, or Locus land card' vira um filtro sem restrição (o 'basic' sozinho não entra como alternativa da lista), o 'loses all abilities' no meio da cadeia não é lido, e a restrição 'Activate only if there are nine or more lands with different names among the basic, Sphere, and Locus lands you control' não é reconhecida. A busca hoje acharia qualquer card.",
+   "motivo": "Três lacunas: a busca 'a basic, Sphere, or Locus land card' vira um filtro sem restrição (o 'basic' sozinho não entra como alternativa da lista), o 'loses all abilities' no meio da cadeia não é lido, e a restrição 'Activate only if there are nine or more lands with different names among the basic, Sphere, and Locus lands you control' não é reconhecida. A busca hoje acharia qualquer card. (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel9"
   },
   {
@@ -2654,7 +2654,7 @@
    "carta": "Bruna, Light of Alabaster",
    "estado": "bloqueada",
    "grupo": 370,
-   "motivo": "pôr no campo anexadas a ela quaisquer Auras do cemitério e/ou da mão que possam encantá-la: falta a escolha de várias Auras em duas zonas com o anexo na entrada",
+   "motivo": "pôr no campo anexadas a ela quaisquer Auras do cemitério e/ou da mão que possam encantá-la: falta a escolha de várias Auras em duas zonas com o anexo na entrada (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
@@ -2689,7 +2689,7 @@
    "carta": "Plague of Vermin",
    "estado": "bloqueada",
    "grupo": 376,
-   "motivo": "cada jogador paga qualquer quantia de vida, repetindo até ninguém pagar: o motor não tem esse laço de pagamentos",
+   "motivo": "cada jogador paga qualquer quantia de vida, repetindo até ninguém pagar: o motor não tem esse laço de pagamentos (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
@@ -2710,7 +2710,7 @@
    "carta": "Danse Macabre",
    "estado": "bloqueada",
    "grupo": 379,
-   "motivo": "cada jogador sacrifica, rolagem d20 somada à resistência do sacrificado e devolver cards \"postos no cemitério desta forma\": o motor não liga os cards sacrificados por todos à rolagem",
+   "motivo": "cada jogador sacrifica, rolagem d20 somada à resistência do sacrificado e devolver cards \"postos no cemitério desta forma\": o motor não liga os cards sacrificados por todos à rolagem (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
@@ -2773,7 +2773,7 @@
    "carta": "Speedbrood Stalker",
    "estado": "bloqueada",
    "grupo": 390,
-   "motivo": "o trecho \"Secretly choose a creature or planeswalker that player controls\" não é reconhecido pelo parser (fica sem efeito).",
+   "motivo": "o trecho \"Secretly choose a creature or planeswalker that player controls\" não é reconhecido pelo parser (fica sem efeito). (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
@@ -2815,7 +2815,7 @@
    "carta": "Whims of the Fates",
    "estado": "bloqueada",
    "grupo": 397,
-   "motivo": "cada jogador separa suas permanentes em três pilhas e sacrifica uma aleatória: o motor não tem pilhas de permanentes",
+   "motivo": "cada jogador separa suas permanentes em três pilhas e sacrifica uma aleatória: o motor não tem pilhas de permanentes (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
@@ -2871,7 +2871,7 @@
    "carta": "Invasion Plans",
    "estado": "bloqueada",
    "grupo": 406,
-   "motivo": "o trecho \"The attacking player chooses how each creature blocks each combat\" não é reconhecido pelo parser (fica sem efeito).",
+   "motivo": "o trecho \"The attacking player chooses how each creature blocks each combat\" não é reconhecido pelo parser (fica sem efeito). (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
@@ -2899,14 +2899,14 @@
    "carta": "Cruel Entertainment",
    "estado": "bloqueada",
    "grupo": 410,
-   "motivo": "o trecho \"The first player controls the second player during the second player's next turn, and…\" não é reconhecido pelo parser (fica sem efeito).",
+   "motivo": "o trecho \"The first player controls the second player during the second player's next turn, and…\" não é reconhecido pelo parser (fica sem efeito). (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
    "carta": "Chef's Kiss",
    "estado": "bloqueada",
    "grupo": 411,
-   "motivo": "\"Copy it, then reselect the targets at random for the spell and the copy. The new targets can't be you or a permanent you control.\" — o parser engole a reseleção como CopySpell com KeepOriginalTargets e a restrição vira Unimplemented. O engine não tem reseleção aleatória de alvos (RetargetScope só tem Single/All/ForcedTo, sempre escolhidos por um jogador) nem um filtro de exclusão para os novos alvos da mágica e da cópia (CR 115.7, CR 707.10).",
+   "motivo": "\"Copy it, then reselect the targets at random for the spell and the copy. The new targets can't be you or a permanent you control.\" — o parser engole a reseleção como CopySpell com KeepOriginalTargets e a restrição vira Unimplemented. O engine não tem reseleção aleatória de alvos (RetargetScope só tem Single/All/ForcedTo, sempre escolhidos por um jogador) nem um filtro de exclusão para os novos alvos da mágica e da cópia (CR 115.7, CR 707.10). (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel9"
   },
   {
@@ -2955,8 +2955,8 @@
    "carta": "Cultural Exchange",
    "estado": "bloqueada",
    "grupo": 419,
-   "motivo": "o trecho \"Those players exchange control of those creatures\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"Choose any number of creatures target player controls. Choose the same number of creatures another target player controls. Those players exchange control of those creatures\": a troca de controle existente é de um objeto por outro; trocar dois grupos do mesmo tamanho não existe",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Three-Headed Goblin",
@@ -3211,14 +3211,14 @@
    "carta": "Collision of Realms",
    "estado": "bloqueada",
    "grupo": 458,
-   "motivo": "o trecho \"who shuffled a nontoken creature into their library this way reveals cards from the top…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"Each player who shuffled a nontoken creature into their library this way reveals cards ...\": o filtro de jogador \"this way\" não distingue fichas de não fichas, e a frase não é lida",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Mages' Contest",
    "estado": "bloqueada",
    "grupo": 459,
-   "motivo": "leilão de vida entre os jogadores: o motor não tem lances",
+   "motivo": "leilão de vida entre os jogadores: o motor não tem lances (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
@@ -3232,7 +3232,7 @@
    "carta": "Master Warcraft",
    "estado": "bloqueada",
    "grupo": 461,
-   "motivo": "você escolhe quem ataca e quem bloqueia e como: o motor não transfere as declarações de ataque e bloqueio",
+   "motivo": "você escolhe quem ataca e quem bloqueia e como: o motor não transfere as declarações de ataque e bloqueio (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
@@ -3504,21 +3504,21 @@
    "carta": "Seize the Spotlight",
    "estado": "bloqueada",
    "grupo": 5,
-   "motivo": "ganho de controle distribuído por jogador conforme a escolha de cada um (lacuna fan_out_control_boundary) não tem representação",
+   "motivo": "ganho de controle distribuído por jogador conforme a escolha de cada um (lacuna fan_out_control_boundary) não tem representação (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261218-cel1"
   },
   {
    "carta": "Inniaz, the Gale Force",
    "estado": "bloqueada",
    "grupo": 5,
-   "motivo": "\"each player gains control of a nonland permanent ... controlled by the player to their right\" é troca de controle distribuída por jogador (lacuna fan_out_control_boundary), sem representação",
+   "motivo": "\"each player gains control of a nonland permanent ... controlled by the player to their right\" é troca de controle distribuída por jogador (lacuna fan_out_control_boundary), sem representação (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261218-cel1"
   },
   {
    "carta": "Sigarda's Splendor",
    "estado": "bloqueada",
    "grupo": 6,
-   "motivo": "\"note your life total\" por fonte e a comparação com o total anotado não existem; só há o número anotado do jogador",
+   "motivo": "\"note your life total\" por fonte e a comparação com o total anotado não existem; só há o número anotado do jogador (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-cel2"
   },
   {
@@ -3632,7 +3632,7 @@
   {
    "carta": "Berserker's Frenzy",
    "estado": "bloqueada",
-   "motivo": "o ignore impresso na instrução (\"roll two d20 and ignore the lower roll\") agora é lido pelo motor; segue bloqueada pelo resultado 15–20, \"you choose which creatures block and how\": um jogador controlar a declaração de bloqueio de outro não é modelado (a declaração de bloqueadores pertence sempre ao jogador defensor).",
+   "motivo": "o ignore impresso na instrução (\"roll two d20 and ignore the lower roll\") agora é lido pelo motor; segue bloqueada pelo resultado 15–20, \"you choose which creatures block and how\": um jogador controlar a declaração de bloqueio de outro não é modelado (a declaração de bloqueadores pertence sempre ao jogador defensor). (lacuna confirmada no parser atual)",
    "branch": "card/mf-cobertura-20261219-mec5",
    "grupo": 55
   },
@@ -4243,8 +4243,8 @@
   {
    "carta": "Thran Portal",
    "estado": "bloqueada",
-   "motivo": "\"Mana abilities of this land cost an additional 1 life to activate\": ImposeAdditionalCost só tem as ações Cast e CommanderTax; a ativação de habilidade de mana, a checagem de prontidão e o pagamento automático leem o custo impresso da habilidade, sem compor custo adicional imposto por estática. Falta uma ação de ativação de habilidade de mana consultada por esses três leitores (a entrada virada e a escolha do tipo básico já funcionam).",
-   "branch": "card/mf-cobertura-20261219-mec3",
+   "motivo": "\"Mana abilities of this land cost an additional 1 life to activate\": o custo adicional imposto só vale para conjurar; cobrar vida nas habilidades de mana precisaria passar também pelo pagamento automático de mana",
+   "branch": "card/mf-cobertura-20261225-jog21",
    "grupo": 461
   },
   {
@@ -4665,7 +4665,7 @@
    "carta": "Conundrum Sphinx",
    "estado": "bloqueada",
    "grupo": 12,
-   "motivo": "\"If the card a player revealed has the name they chose … If it doesn't, … bottom\": a condição dá para ler (o motor já tem o filtro de nome escolhido), mas o \"each player reveals\" move as cartas reveladas de todos num lote só, sem condição por carta, e o nome escolhido fica um só por fonte, não um por jogador. Hoje toda carta revelada vai para a mão (erro calado)"
+   "motivo": "\"If the card a player revealed has the name they chose … If it doesn't, … bottom\": a condição dá para ler (o motor já tem o filtro de nome escolhido), mas o \"each player reveals\" move as cartas reveladas de todos num lote só, sem condição por carta, e o nome escolhido fica um só por fonte, não um por jogador. Hoje toda carta revelada vai para a mão (erro calado) (lacuna confirmada no parser atual)"
   },
   {
    "carta": "Khârn the Betrayer",
@@ -5710,7 +5710,7 @@
    "carta": "Augusta, Order Returned",
    "estado": "bloqueada",
    "grupo": 688,
-   "motivo": "\"each player exiles a card … When one or more nonland cards are exiled this way\": produtor por jogador criaria um reflexo por jogador; recusado de propósito"
+   "motivo": "\"each player exiles a card … When one or more nonland cards are exiled this way\": produtor por jogador criaria um reflexo por jogador; recusado de propósito (lacuna confirmada no parser atual)"
   },
   {
    "carta": "Bloodthirsty Adversary",
@@ -5919,7 +5919,7 @@
    "carta": "Stardew Valley",
    "estado": "bloqueada",
    "grupo": 8,
-   "motivo": "'outro jogador à sua escolha PODE ganhar o controle': falta a escolha de jogador com aceite opcional dele"
+   "motivo": "'outro jogador à sua escolha PODE ganhar o controle': falta a escolha de jogador com aceite opcional dele (lacuna confirmada no parser atual)"
   },
   {
    "carta": "Pinkie Pie",
@@ -5937,7 +5937,7 @@
    "carta": "The Celestial Toymaker",
    "estado": "bloqueada",
    "grupo": 12,
-   "motivo": "perder vida por mágica que fez jogadores adivinhar/separar pilhas: o motor não registra essa contagem"
+   "motivo": "perder vida por mágica que fez jogadores adivinhar/separar pilhas: o motor não registra essa contagem (lacuna confirmada no parser atual)"
   },
   {
    "carta": "Applejack",
@@ -6484,7 +6484,8 @@
    "carta": "Mutalith Vortex Beast",
    "estado": "bloqueada",
    "grupo": 3,
-   "motivo": "\"flip a coin for each opponent you have\" vira 1 moeda só e o compra-e-dano roda sempre; precisa de um laço por oponente com \"that player\" ligado a cada moeda (o teste do upstream other_for_each_flip_clauses_keep_warning trava o aviso)."
+   "motivo": "\"flip a coin for each opponent you have ... For each flip you lose, this creature deals 3 damage to that player\": a moeda por oponente vira uma moeda só; mesmo a forma \"For each opponent, flip a coin\" repete sem ligar o oponente da vez, e \"that player\" no ramo de perda vira o jogador do gatilho (numa entrada, o próprio controlador)",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Lucy MacLean, Positively Armed",
@@ -6599,13 +6600,13 @@
    "carta": "Tivit, Seller of Secrets",
    "estado": "bloqueada",
    "grupo": 47,
-   "motivo": "o voto adicional (\"you may vote an additional time\") é obrigatório no motor; recusar exige ação nova e botão na mesa."
+   "motivo": "o voto adicional (\"you may vote an additional time\") é obrigatório no motor; recusar exige ação nova e botão na mesa. (lacuna confirmada no parser atual)"
   },
   {
    "carta": "The Valeyard",
    "estado": "bloqueada",
    "grupo": 47,
-   "motivo": "mesmo voto adicional obrigatório do Tivit (\"While voting, you may vote an additional time\")."
+   "motivo": "mesmo voto adicional obrigatório do Tivit (\"While voting, you may vote an additional time\"). (lacuna confirmada no parser atual)"
   },
   {
    "carta": "Aven Soulgazer",
@@ -7223,7 +7224,7 @@
    "carta": "Brilliant Ultimatum",
    "estado": "bloqueada",
    "grupo": 183,
-   "motivo": "a pilha escolhida vira permissão de jogar de graça; o primitivo SeparateIntoPiles só move cartas"
+   "motivo": "a pilha escolhida vira permissão de jogar de graça; o primitivo SeparateIntoPiles só move cartas (lacuna confirmada no parser atual)"
   },
   {
    "carta": "Windshaper Planetar",
@@ -7589,7 +7590,7 @@
   {
    "carta": "Sower of Discord",
    "estado": "bloqueada",
-   "motivo": "'choose two players' (o motor guarda um jogador escolhido) e 'the other chosen player' no gatilho de dano pedem par de jogadores escolhidos e a referência relativa ao outro"
+   "motivo": "'choose two players' (o motor guarda um jogador escolhido) e 'the other chosen player' no gatilho de dano pedem par de jogadores escolhidos e a referência relativa ao outro (lacuna confirmada no parser atual)"
   },
   {
    "carta": "Cover of Darkness",
@@ -7621,13 +7622,14 @@
   },
   {
    "carta": "Kefka, Dancing Mad",
-   "estado": "bloqueada",
-   "motivo": "'Then each player who owns a spell you cast this way loses life equal to its mana value' pede o conjunto das mágicas conjuradas pela janela do CastFromZone e, por jogador, o valor de mana da mágica dele; o CastFromZone não publica o conjunto 'cast this way' e não há quantidade 'valor de mana do membro que este jogador possui' (o exílio aleatório e o conjurar de graça já funcionam)"
+   "estado": "corrigida",
+   "motivo": "o bloqueio antigo (\"each player who owns a spell you cast this way loses life equal to its mana value\") não vale mais: a carta joga certo; testado com três jogadores: cada dono perde o valor de mana da própria mágica lançada (3 e 2), quem não teve mágica lançada não perde nada, e sai exatamente um card do cemitério de cada oponente",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "The Ur-Sphinx",
    "estado": "bloqueada",
-   "motivo": "'For each player, you may cast a card that player milled this way without paying its mana cost' pede escolher UMA carta entre as moídas de CADA jogador (iteração por jogador com 'that player' ligado à parte dele no conjunto moído); o motor não tem essa partição por jogador"
+   "motivo": "'For each player, you may cast a card that player milled this way without paying its mana cost' pede escolher UMA carta entre as moídas de CADA jogador (iteração por jogador com 'that player' ligado à parte dele no conjunto moído); o motor não tem essa partição por jogador (lacuna confirmada no parser atual)"
   },
   {
    "carta": "Shredder, Shadow Master",
@@ -7650,7 +7652,7 @@
   {
    "carta": "Odric, Master Tactician",
    "estado": "bloqueada",
-   "motivo": "precisa de peça de motor de combate: o controlador do atacante declara os bloqueios do defensor (\"you choose which creatures block this combat and how those creatures block\")"
+   "motivo": "precisa de peça de motor de combate: o controlador do atacante declara os bloqueios do defensor (\"you choose which creatures block this combat and how those creatures block\") (lacuna confirmada no parser atual)"
   },
   {
    "carta": "Hope of Ghirapur",
@@ -7764,7 +7766,7 @@
   {
    "carta": "Aminatou, the Fateshifter",
    "estado": "bloqueada",
-   "motivo": "−6 'Choose left or right. Each player gains control of all nonland permanents … controlled by the next player in the chosen direction': o motor não tem direção de assento nem troca de controle em massa para o vizinho (fan_out_control_boundary)"
+   "motivo": "−6 'Choose left or right. Each player gains control of all nonland permanents … controlled by the next player in the chosen direction': o motor não tem direção de assento nem troca de controle em massa para o vizinho (fan_out_control_boundary) (lacuna confirmada no parser atual)"
   },
   {
    "carta": "Ao, the Dawn Sky",
@@ -7860,7 +7862,7 @@
   {
    "carta": "Chaos Dragon",
    "estado": "bloqueada",
-   "motivo": "'each player rolls a d20. If one or more opponents had the highest result, this creature can't attack those players or planeswalkers they control this combat' pede rolagem por jogador comparada entre todos e uma proibição de ataque contra os jogadores apontados por esse resultado; o motor não tem nenhuma das duas peças"
+   "motivo": "'each player rolls a d20. If one or more opponents had the highest result, this creature can't attack those players or planeswalkers they control this combat' pede rolagem por jogador comparada entre todos e uma proibição de ataque contra os jogadores apontados por esse resultado; o motor não tem nenhuma das duas peças (lacuna confirmada no parser atual)"
   },
   {
    "carta": "Pippin, Guard of the Citadel",
@@ -8984,8 +8986,9 @@
   },
   {
    "carta": "Magister of Worth",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: Will of the council — When this creature enters, starting with you, each player votes for grace or condemnation. If grace gets more votes, each player returns e"
+   "estado": "corrigida",
+   "motivo": "a votação \"grace or condemnation\" já é lida inteira nesta base; testado: grace devolve as criaturas do cemitério de cada jogador sob o controle do dono; empate destrói todas as outras criaturas",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Ghost of Ramirez DePietro",
@@ -9002,12 +9005,14 @@
   {
    "carta": "Ral Zarek, Guest Lecturer",
    "estado": "bloqueada",
-   "motivo": "lacuna Swallow:DynamicQty: [−7]: Flip five coins. Target opponent skips their next X turns, where X is the number of coins that came up heads."
+   "motivo": "\"Flip five coins. Target opponent skips their next X turns, where X is the number of coins that came up heads\": não existe quantidade \"número de caras\" do lançamento de moedas nem efeito de pular os próximos X turnos",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Truth or Tale",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: separate them into two piles"
+   "motivo": "\"Put a card from the chosen pile into your hand, then put all other cards revealed this way on the bottom of your library in any order\": a separação em pilhas aplica o efeito a cada carta da pilha escolhida; escolher uma só carta dentro da pilha escolhida e mandar o resto (das duas pilhas) para o fundo não tem passo no motor; além disso quem separa é o próprio controlador (\"separate them\") e o leitor de pilhas reveladas só conhece \"an opponent separates\"; além disso, a pilha de \"separate them\" após revelar lê \"exiladas por este efeito\" e sairia vazia",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Legerdemain",
@@ -9053,7 +9058,8 @@
   {
    "carta": "Order of Succession",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:fan_out_control_boundary: No engine handler for Effect:fan_out_control_boundary"
+   "motivo": "\"Choose left or right. Starting with you and proceeding in the chosen direction, each player chooses a creature controlled by the next player in that direction\": a direção escolhida e a escolha pelo vizinho nessa direção não existem",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Psychogenic Probe",
@@ -9063,8 +9069,9 @@
   },
   {
    "carta": "Fateful Handoff",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:chosen_recipient_gain_control: an opponent gains control of objects other than the source"
+   "estado": "corrigida",
+   "motivo": "\"An opponent gains control of that permanent\": vira entrega de controle ao oponente escolhido na resolução (CR 110.2 + CR 608.2c); testado com 3 jogadores (o escolhido recebe a criatura, o conjurador compra 3) e escolhendo o outro oponente",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Tamiyo, Seasoned Scholar",
@@ -9105,12 +9112,14 @@
   {
    "carta": "Evolving Door",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: {1}, {T}, Sacrifice a creature: Count the colors of the sacrificed creature, then search your library for a creature card that's exactly that many colors plus o"
+   "motivo": "\"Count the colors of the sacrificed creature, then search your library for a creature card that's exactly that many colors plus one\": a contagem de cores da criatura sacrificada como número para o filtro da busca (\"exactly that many colors plus one\") não é lida",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Rosheen, Roaring Prophet",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:reveal_any_number_card_filter: {T}: Reveal any number of cards with {X} in their mana cost in your hand. Add {C}{C} for each card revealed this way. Spend this mana only on costs that contain"
+   "estado": "corrigida",
+   "motivo": "\"Reveal any number of cards with {X} in their mana cost in your hand. Add {C}{C} for each card revealed this way\": o filtro \"{X} in their mana cost\" é lido; testado revelando a carta com {X} (CC; a sem {X} não é oferecida); a restrição de gasto em custos com {X} e o mill na entrada já eram lidos",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Dralnu, Lich Lord",
@@ -9208,7 +9217,8 @@
   {
    "carta": "Advice from the Fae",
    "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: Look at the top five cards of your library. If you control more creatures than each other player, put two of those cards into your hand. Otherwise, put one of t"
+   "motivo": "\"If you control more creatures than each other player, put two of those cards into your hand. Otherwise, put one of them into your hand\": a escavação (Effect::Dig) guarda uma quantidade fixa e não há quantidade condicional (QuantityExpr não tem \"se/senão\"); a condição fica engolida e a carta guardaria sempre duas; só esta carta tem a forma",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "To the Slaughter",
@@ -9230,9 +9240,9 @@
   },
   {
    "carta": "Skyship Weatherlight",
-   "estado": "bloqueada",
-   "motivo": "\"Choose a card at random that was exiled with ~. Put that card into its owner's hand\": a escolha aleatória entre as cartas exiladas pela fonte não existe (escolha aleatória só no anúncio de alvos)",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "\"{4}, {T}: Choose a card at random that was exiled with Skyship Weatherlight. Put that card into its owner's hand\": o particípio como oração relativa (\"that was exiled with ~\") lido sobre a pilha ligada à fonte (CR 607.2a + CR 608.2d); testado: volta a carta exilada pela nave, não a exilada por outra via; sem exílio, nada volta",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Signature Slam",
@@ -9266,7 +9276,8 @@
   {
    "carta": "Teferi, Temporal Pilgrim",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:shuffle: shuffle each nonland permanent they control into its owner's library"
+   "motivo": "−12 \"Target opponent chooses a permanent they control and returns it to its owner's hand. Then they shuffle each nonland permanent they control into its owner's library\": o oponente-alvo vira alvo de permanente (recusado de propósito); a forma vizinha \"target opponent returns a permanent they control\" deixa o controlador escolher a permanente e liga o \"they\" do embaralhamento ao dono da permanente devolvida; o embaralhar em massa \"each ... into its owner's library\" está estacionado como lacuna",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Revel in Silence",
@@ -9276,7 +9287,8 @@
   {
    "carta": "Thought Dissector",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:compound_reveal_until: {X}, {T}: Target opponent reveals cards from the top of their library until an artifact card or X cards are revealed, whichever comes first. If an artifact card"
+   "motivo": "\"reveals cards from the top of their library until an artifact card or X cards are revealed, whichever comes first\": o revelar-até não tem limite de cartas reveladas (só o filtro de parada), e o sacrifício condicionado a \"if an artifact card is revealed this way\" depende disso",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Sarkhan the Masterless",
@@ -9299,7 +9311,8 @@
   {
    "carta": "Ral Zarek",
    "estado": "bloqueada",
-   "motivo": "lacuna Swallow:DynamicQty: [−7]: Flip five coins. Take an extra turn after this one for each coin that comes up heads."
+   "motivo": "\"Take an extra turn after this one for each coin that comes up heads\": o motor roda o efeito uma vez por cara dentro do lançamento de moedas, mas a casa mantém esse quantificador como lacuna de propósito (teste other_for_each_flip_clauses_keep_warning) até a recompensa ler a contagem total de caras, e não existe quantidade \"número de caras\" do lançamento",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Thrun, Breaker of Silence",
@@ -9316,7 +9329,8 @@
   {
    "carta": "Getaway Barrel",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:dig_from_among_filter: Put a random creature card from among them onto the battlefield"
+   "motivo": "\"Put a random creature card from among them onto the battlefield\": a escavação (Effect::Dig) só tem escolha do jogador, sem seleção aleatória entre as cartas reveladas",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Erg Raiders",
@@ -9357,7 +9371,8 @@
   {
    "carta": "Loxodon Peacekeeper",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unbound_subject: the player with the lowest life total gains control of ~"
+   "motivo": "\"the player with the lowest life total gains control of this creature. If two or more players are tied for lowest life total, you choose one of them\": o sujeito \"the player with the lowest life total\" não é lido (só \"with the most ...\") e o desempate escolhido pelo controlador entre os empatados não tem passo; o GiveControl com destinatário ambíguo falha fechado",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Thrasher Brute",
@@ -9426,8 +9441,9 @@
   },
   {
    "carta": "Planar Genesis",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:dig_conditional_second_keep_unsupported_shape: a conditional from-among second keep this dig cannot gate"
+   "estado": "corrigida",
+   "motivo": "\"You may put a land card from among them onto the battlefield tapped. If you don't, put a card from among them into your hand\": a segunda escolha do Dig ganhou portão (só se a primeira não pegou nada, CR 608.2c) e é obrigatória; testado pondo o terreno (entra virado, nada vai à mão, três ao fundo) e recusando o terreno ou sem terreno (uma carta à mão, obrigatória, três ao fundo)",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Ballista Wielder",
@@ -9453,8 +9469,9 @@
   },
   {
    "carta": "Song of Inspiration",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:tracked_set_anaphor: You gain life equal to their total mana value"
+   "estado": "corrigida",
+   "motivo": "\"15+ | Return those cards to your hand. You gain life equal to their total mana value\": o \"their\" passa a ser as cartas devolvidas (CR 608.2c); testado com valores 7 e 8 (as duas voltam, ganha 15) e com uma carta de valor 0 e rolagem 7 (volta, sem ganho)",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Thunderkin Awakener",
@@ -9465,7 +9482,8 @@
   {
    "carta": "Rip, Spawn Hunter",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:dig_from_among_filter: Put any number of creature and/or Vehicle cards with different powers from among them into your hand"
+   "motivo": "\"Put any number of creature and/or Vehicle cards with different powers from among them into your hand\": a restrição de conjunto \"with different powers\" (poderes distintos entre as escolhidas) não existe entre as restrições de escolha, e a escolha do Dig recusa restrições de conjunto que não consegue validar",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Locus of Enlightenment",
@@ -9617,7 +9635,8 @@
   {
    "carta": "Intrude on the Mind",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: separate them into two piles"
+   "motivo": "\"Reveal the top five cards of your library and separate them into two piles\": a separação feita pelo controlador lê a pilha como \"cartas exiladas por este efeito\" (forma de Split the Spoils), então depois de um simples revelar a pilha sai vazia; e o Thopter com \"a +1/+1 counter on it for each card put into your graveyard this way\" depende de a pilha não escolhida publicar o conjunto posto no cemitério, o que não existe",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Spoils of the Vault",
@@ -9692,7 +9711,8 @@
   {
    "carta": "Havoc Eater",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:where_x_binding: where X is the total power of creatures goaded this way"
+   "motivo": "\"for each opponent, goad up to one target creature that opponent controls. Put X +1/+1 counters on this creature, where X is the total power of creatures goaded this way\": o alvo por oponente perde o \"that opponent controls\" (controlador nulo) e o X \"total power of creatures goaded this way\" não tem ligação",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Kamiz, Obscura Oculus",
@@ -9714,7 +9734,8 @@
   {
    "carta": "Illusion of Choice",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: You choose how each player votes this turn. Draw a card."
+   "motivo": "\"You choose how each player votes this turn\": um jogador decidir os votos dos outros não existe; o voto é sempre perguntado a cada votante",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Thran Turbine",
@@ -9724,7 +9745,8 @@
   {
    "carta": "Grip of Chaos",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: reselect its target at random"
+   "motivo": "\"Whenever a spell or ability is put onto the stack, if it has a single target, reselect its target at random\": o gatilho \"spell or ability is put onto the stack\" não é lido e a troca de alvo não tem modo aleatório (só alvo único, todos ou imposto)",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Retraced Image",
@@ -9745,7 +9767,8 @@
   {
    "carta": "Starlight Spectacular",
    "estado": "bloqueada",
-   "motivo": "lacuna Swallow:DynamicQty: Parade! — At the beginning of combat on your turn, choose creatures you control one at a time until each creature you control has been chosen. Each of those cre"
+   "motivo": "\"choose creatures you control one at a time ... Each of those creatures gets +1/+1 until end of turn for each creature chosen before it\": a escolha em ordem com bônus pela posição não existe",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Haldan, Avid Arcanist",
@@ -9766,7 +9789,8 @@
   {
    "carta": "Illicit Auction",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: The bidding ends if the high bid stands"
+   "motivo": "\"Each player may bid life for control of target creature ... The bidding ends if the high bid stands\": leilão de vida não existe no motor",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Mark of Sakiko",
@@ -9777,7 +9801,8 @@
   {
    "carta": "Pair o' Dice Lost",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unenforced_aggregate_resolution_selection: return any number of cards with total mana value X or less"
+   "motivo": "\"Return any number of cards with total mana value X or less from your graveyard to your hand\": a escolha é feita na resolução (WaitingFor::EffectZoneChoice) e o limite de soma (TargetSelectionConstraint::Total) só é aplicado no anúncio de alvos; a escolha na resolução não valida a soma",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Megatron, Destructive Force",
@@ -9804,7 +9829,8 @@
   {
    "carta": "Ballot Broker",
    "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Optional_YouMay: While voting, you may vote an additional time."
+   "motivo": "\"While voting, you may vote an additional time\": o motor sempre lança o voto extra; não há como recusá-lo, e o \"may\" muda o resultado de votações",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "The Brothers' War",
@@ -9813,18 +9839,21 @@
   },
   {
    "carta": "Brago's Representative",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: While voting, you get an additional vote."
+   "estado": "corrigida",
+   "motivo": "\"While voting, you get an additional vote\": forma obrigatória do voto extra lida como GrantsExtraVote (CR 701.38d); testado: com ela, sickness vence 2-1 e a criatura do oponente morre; sem ela, o mesmo voto empata e o oponente descarta",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Grudge Keeper",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unbound_subject: who voted for a choice you didn't vote for loses 2 life"
+   "motivo": "\"Whenever players finish voting, each opponent who voted for a choice you didn't vote for loses 2 life\": o gatilho de fim de votação e a comparação de votos por jogador não existem",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Vault 11: Voter's Dilemma",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:otherwise: Otherwise"
+   "motivo": "\"Each player secretly votes for up to one creature ... If no creature got votes, each player draws a card. Otherwise, destroy each creature with the most votes\": o voto por objeto só tem como resultado exilar ou devolver (não destruir), votar em \"up to one\" (abster-se) não existe e o ramo \"If no creature got votes / Otherwise\" não é lido",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Choice of Damnations",
@@ -9834,7 +9863,8 @@
   {
    "carta": "Pain's Reward",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: The bidding ends if the high bid stands"
+   "motivo": "\"Each player may bid life ... The bidding ends if the high bid stands\": leilão de vida não existe no motor",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Coffin Queen",
@@ -9845,7 +9875,8 @@
   {
    "carta": "Timesifter",
    "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: At the beginning of each upkeep, each player exiles the top card of their library. The player who exiled the card with the greatest mana value takes an extra tu"
+   "motivo": "\"each player exiles the top card of their library. The player who exiled the card with the greatest mana value takes an extra turn after this one. If two or more players' cards are tied for greatest, the tied players repeat this process\": comparar as cartas exiladas por jogador e repetir só entre os empatados não existe",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Boreal Outrider",
@@ -9881,7 +9912,8 @@
   {
    "carta": "Malik, Grim Manipulator",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: you and target opponent each secretly choose a creature that player controls"
+   "motivo": "\"you and target opponent each secretly choose a creature that player controls. Then those choices are revealed\": a escolha secreta só existe para número, tipo de criatura ou nome, não para criatura",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Abandoned Sarcophagus",
@@ -9898,7 +9930,8 @@
   {
    "carta": "Zevlor, Elturel Exile",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_quantity: {2}, {T}: When you next cast an instant or sorcery spell that targets only a single opponent or a single permanent an opponent controls this turn, for each othe"
+   "motivo": "\"When you next cast an instant or sorcery spell that targets only a single opponent or a single permanent an opponent controls this turn, for each other opponent, choose that player or a permanent they control, copy that spell, and the copy targets the chosen player or permanent\": o gatilho atrasado com a condição \"targets only a single ...\" e a cópia por oponente com alvo escolhido entre o jogador ou uma permanente dele não existem",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Rhystic Tutor",
@@ -9913,7 +9946,8 @@
   {
    "carta": "Xenosquirrels",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: After you roll a die, you may remove a +1/+1 counter from ~. If you do, increase or decrease the result by 1."
+   "motivo": "\"After you roll a die, you may remove a +1/+1 counter from this creature. If you do, increase or decrease the result by 1\": alterar o resultado de um dado depois da rolagem não existe",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "White Glove Gourmand",
@@ -9950,12 +9984,14 @@
   {
    "carta": "Liar's Pendulum",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: Target opponent guesses whether a card with that name is in your hand"
+   "motivo": "\"Target opponent guesses whether a card with that name is in your hand. You may reveal your hand. If you do and your opponent guessed wrong, draw a card\": o palpite do oponente e a comparação com a mão revelada não existem",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Portal Manipulator",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: Those creatures are now attacking that player"
+   "motivo": "\"choose target player and any number of target attacking creatures their opponents control. Those creatures are now attacking that player\": a reseleção de ataque existente move um atacante e deixa o controlador escolher o destino; mover vários atacantes para um jogador imposto, e \"their opponents\" relativo ao jogador-alvo, não existem",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Aegis of the Legion",
@@ -9971,7 +10007,8 @@
   {
    "carta": "Moorland Rescuer",
    "estado": "bloqueada",
-   "motivo": "lacuna Swallow:DynamicQty: When this creature dies, return any number of other creature cards with total power X or less from your graveyard to the battlefield, where X is this creature's"
+   "motivo": "\"return any number of other creature cards with total power X or less from your graveyard to the battlefield, where X is this creature's power\": mesmo limite de soma numa escolha feita na resolução, que o motor não valida (só valida no anúncio de alvos)",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Crooked Scales",
@@ -10026,7 +10063,8 @@
   {
    "carta": "Bitter Feud",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: As ~ enters, choose two players."
+   "motivo": "\"As this enchantment enters, choose two players\": o motor guarda um jogador escolhido; dois jogadores escolhidos e o dano em dobro entre eles não existem",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Thromok the Insatiable",
@@ -10079,7 +10117,8 @@
   {
    "carta": "Fight or Flight",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: separate all creatures that player controls into two piles"
+   "motivo": "\"separate all creatures that player controls into two piles. Only creatures in the pile of their choice can attack this turn\": separar as criaturas de outro jogador em pilhas e proibir de atacar as da pilha não escolhida não existe (a separação em pilhas no meio da cadeia usa só as cartas exiladas pelo efeito)",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Smoldering Stagecoach",
@@ -10184,13 +10223,15 @@
   },
   {
    "carta": "Metzali, Tower of Triumph",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: {2}{W}, {T}: Choose a creature at random that attacked this turn. Destroy that creature."
+   "estado": "corrigida",
+   "motivo": "\"{2}{W}, {T}: Choose a creature at random that attacked this turn. Destroy that creature\": \"at random\" antes da oração relativa lido, e a escolha aleatória de permanente vira sorteio do jogo (CR 608.2d); testado: só o atacante é destruído; sem ataque, nada morre",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Death or Glory",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: Separate all creature cards in your graveyard into two piles. Exile the pile of an opponent's choice and return the other to the battlefield."
+   "motivo": "\"Separate all creature cards in your graveyard into two piles. Exile the pile of an opponent's choice and return the other to the battlefield\": a separação em pilhas não tem fonte \"cemitério\" (só campo, topo revelado e exiladas por este efeito), e a pilha escolhida por oponente para exílio com a outra voltando ao campo não é lida",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Selective Adaptation",
@@ -10250,7 +10291,8 @@
   {
    "carta": "Expert-Level Safe",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:otherwise: Otherwise"
+   "motivo": "\"You and target opponent each secretly choose 1, 2, or 3. Then those choices are revealed. If they match ... Otherwise ...\": a condição \"If they match\" (comparar os números escolhidos pelos dois) e o ramo \"Otherwise\" não são lidos; o sacrifício e a volta das cartas aconteceriam sempre",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Dinosaur Headdress",
@@ -10265,7 +10307,8 @@
   {
    "carta": "Alhammarret, High Arbiter",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: As ~ enters, each opponent reveals their hand. You choose the name of a nonland card revealed this way."
+   "motivo": "\"As Alhammarret enters, each opponent reveals their hand. You choose the name of a nonland card revealed this way\": escolher um nome entre as cartas reveladas na entrada não existe",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Mana Maze",
@@ -10292,12 +10335,14 @@
   {
    "carta": "The Weaver King",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:player_iteration_anaphor: for each opponent, put a creature card from that player's graveyard that was put there from their library this turn onto the battlefield under your control"
+   "motivo": "\"Then for each opponent, put a creature card from that player's graveyard that was put there from their library this turn onto the battlefield under your control\": a repetição por oponente é só uma contagem e não liga \"that player\" ao oponente da vez (recusado como player_iteration_anaphor); sem isso a escolha seria no cemitério errado",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Captain Rex Nebula",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: Crash Land — Whenever ~ deals damage, roll a six-sided die. If the result is equal to ~'s mana value, sacrifice ~, then it deals that much damage to any target."
+   "motivo": "a habilidade concedida \"Crash Land — Whenever this Vehicle deals damage, roll a six-sided die. If the result is equal to this Vehicle's mana value, sacrifice this Vehicle, then it deals that much damage to any target\" não é lida dentro da concessão entre aspas",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "The Madcap Jester",
@@ -10389,7 +10434,8 @@
   {
    "carta": "Emissary of Grudges",
    "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: Reveal the player you chose: Choose new targets for target spell or ability if it's controlled by the chosen player and if it targets you or a permanent you con"
+   "motivo": "\"secretly choose an opponent\" e o custo \"Reveal the player you chose\": a escolha secreta de jogador não existe (só número, tipo ou nome), nem revelar essa escolha como custo",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Coiling Stalker",
@@ -10454,8 +10500,9 @@
   },
   {
    "carta": "Weaver of Lies",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: turn any number of target creatures with morph abilities other than ~ face down"
+   "estado": "corrigida",
+   "motivo": "\"turn any number of target creatures with morph abilities other than this creature face down\": a forma plural \"with morph abilities\" passou a ser lida (CR 702.37b); testado: ao virar a Weaver com a face para cima, a criatura com metamorfose do oponente fica com a face para baixo; a criatura sem metamorfose e a própria Weaver não são alvos válidos",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Outlaw Stitcher",
@@ -10489,7 +10536,8 @@
   {
    "carta": "Call to the Void",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: those choices are revealed"
+   "motivo": "\"Each player secretly chooses a creature they control and a creature they don't control\": a escolha secreta de criatura não existe (só número, tipo ou nome); hoje a frase é lida como uma única criatura que o jogador controla, perdendo a segunda escolha",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Plagiarize",
@@ -10540,7 +10588,8 @@
   {
    "carta": "Resolute Veggiesaur",
    "estado": "bloqueada",
-   "motivo": "lacuna Trigger:Whenever you roll your third die each turn: Whenever you roll your third die each turn, put a +1/+1 counter on ~."
+   "motivo": "\"Whenever you roll your third die each turn\": o motor não conta os dados rolados no turno",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Guild Feud",
@@ -10555,7 +10604,8 @@
   {
    "carta": "Kaboom!",
    "estado": "bloqueada",
-   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'or planeswalkers'"
+   "motivo": "\"For each of them, reveal cards from the top of your library until you reveal a nonland card, Kaboom! deals damage equal to that card's mana value to that player or planeswalker\": o laço por alvo com um revelar-até e dano próprio para cada alvo não é lido (\"of them\" fica como quantidade engolida) e \"target players or planeswalkers\" cai no alvo de recuo",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Woodcaller Automaton",
@@ -10585,8 +10635,9 @@
   },
   {
    "carta": "Flesh",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:where_x_binding: where X is the power of the card you exiled"
+   "estado": "corrigida",
+   "motivo": "\"Put X +1/+1 counters on target creature, where X is the power of the card you exiled\": X é o poder da carta exilada pela própria mágica (CR 608.2c); testado com poder 4 (4 marcadores) e poder 1 (1 marcador)",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Write into Being",
@@ -10640,12 +10691,14 @@
   {
    "carta": "Sphere of Annihilation",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: all creature and planeswalker cards in graveyards with mana value less than or equal to the number of void counters on it"
+   "motivo": "\"exile this artifact, all creatures and planeswalkers with mana value less than or equal to the number of void counters on it, and all creature and planeswalker cards in graveyards ...\": é um exílio só e simultâneo; o motor exila o artefato primeiro e depois lê os contadores nele (já fora do campo, zero), e a terceira parte (cartas nos cemitérios) não é lida",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Defensive Formation",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: Rather than the attacking player, you assign the combat damage of each creature attacking you. You can divide that creature's combat damage as you choose among "
+   "motivo": "\"Rather than the attacking player, you assign the combat damage of each creature attacking you\": o defensor atribuir o dano de combate dos atacantes não existe",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Invoke the Ancients",
@@ -10712,8 +10765,9 @@
   },
   {
    "carta": "Extirpate",
-   "estado": "bloqueada",
-   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'other than a basic land card'"
+   "estado": "corrigida",
+   "motivo": "\"target card in a graveyard other than a basic land card\" exclui só terrenos básicos (CR 205.4a); exila todas as cópias de mesmo nome do cemitério, mão e grimório do dono; um terreno básico não pode ser alvo",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Niko Defies Destiny",
@@ -10772,7 +10826,8 @@
   {
    "carta": "Withering Wisps",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: Activate no more times each turn than the number of snow Swamps you control"
+   "motivo": "\"Activate no more times each turn than the number of snow Swamps you control\": o limite de ativações por turno (ActivationRestriction::MaxTimesEachTurn) só guarda um número fixo; um limite que é uma contagem do campo exige mudar o formato serializado da restrição, e só esta carta usa a forma",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Capricious Efreet",
@@ -10799,7 +10854,8 @@
   {
    "carta": "Turf War",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if that player controls one or more lands with contested counters on them, that creature's controller gains control of one of those lands of their choice and un"
+   "motivo": "\"for each player, put a contested counter on target land that player controls\" e \"gains control of one of those lands of their choice\": um alvo por jogador para os marcadores e a troca de controle de um terreno marcado não existem",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Katara, Seeking Revenge",
@@ -10878,8 +10934,9 @@
   },
   {
    "carta": "Dawn Evangel",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if an Aura you controlled was attached to it, return target creature card with mana value 2 or less from your graveyard to your hand"
+   "estado": "corrigida",
+   "motivo": "\"Whenever a creature dies, if an Aura you controlled was attached to it\": a condição lê as Auras presas à criatura no momento em que morreu, ao disparar e ao resolver (CR 603.4 + CR 603.10a); testado com Aura própria (volta a carta de valor 2), sem Aura e com Aura do oponente (não dispara)",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Oath of Ghouls",
@@ -10944,7 +11001,8 @@
   {
    "carta": "Dimensional Breach",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: at the beginning of each player's upkeep, that player returns one of the exiled cards they own to the battlefield"
+   "motivo": "\"For as long as any of those cards remain exiled, at the beginning of each player's upkeep, that player returns one of the exiled cards they own to the battlefield\": o gatilho de manutenção ligado às cartas exiladas, com escolha por dono, não existe",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Damping Engine",
@@ -10976,7 +11034,8 @@
   {
    "carta": "Standard Bearer",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: While an opponent is choosing targets as part of casting a spell they control or activating an ability they control, that player must choose at least one Flagbe"
+   "motivo": "\"that player must choose at least one Flagbearer on the battlefield if able\": a obrigação de escolher um Porta-Estandarte ao escolher alvos não existe",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Scotty, Miracle Worker",
@@ -10986,12 +11045,14 @@
   {
    "carta": "Chaos Moon",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: count the number of permanents"
+   "motivo": "\"count the number of permanents. If the number is odd ... whenever a player taps a Mountain for mana, that player adds an additional {R}. If the number is even ... that Mountain produces colorless mana instead\": a paridade como condição e as modificações de mana de Montanha até o fim do turno não existem",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Rowdy Crew",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: When this creature enters, draw three cards, then discard two cards at random. If two cards that share a card type are discarded this way, put two +1/+1 counter"
+   "estado": "corrigida",
+   "motivo": "\"If two cards that share a card type are discarded this way, put two +1/+1 counters on this creature\": a condição de qualidade compartilhada aceita a forma de descarte (CR 701.9a); testado descartando duas criaturas (2 contadores) e cartas de tipos diferentes (nenhum)",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Unified Strike",
@@ -11017,8 +11078,9 @@
   },
   {
    "carta": "Harsh Justice",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: This turn, whenever an attacking creature deals combat damage to you, it deals that much damage to its controller."
+   "estado": "corrigida",
+   "motivo": "\"This turn, whenever an attacking creature deals combat damage to you, it deals that much damage to its controller\": a janela \"This turn,\" no início abre o gatilho atrasado (CR 603.7b); testado: o atacante 3/3 causa 3 a P0 e 3 ao próprio controlador; sem a mágica, só P0 sofre dano; fora do passo de declarar atacantes a mágica é recusada",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Impatience",
@@ -11153,7 +11215,8 @@
   {
    "carta": "Descent into Madness",
    "estado": "bloqueada",
-   "motivo": "lacuna Swallow:DynamicQty: At the beginning of your upkeep, put a despair counter on this enchantment, then each player exiles X permanents they control and/or cards from their hand, wher"
+   "motivo": "\"each player exiles X permanents they control and/or cards from their hand\": exilar uma mistura de permanentes e cartas da mão numa só escolha não existe",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Minion of Leshrac",
@@ -11190,7 +11253,8 @@
   {
    "carta": "Booby Trap",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: The chosen player reveals each card they draw."
+   "motivo": "\"choose an opponent and a card name ... The chosen player reveals each card they draw. When the chosen player draws a card with the chosen name\": escolher oponente e nome juntos na entrada, revelar cada compra e o gatilho por nome comprado não existem",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Codespell Cleric",
@@ -11200,7 +11264,8 @@
   {
    "carta": "Widespread Panic",
    "estado": "bloqueada",
-   "motivo": "lacuna Trigger:Whenever a spell or ability causes its controller to shuffle their libra: Whenever a spell or ability causes its controller to shuffle their library, that player puts a card from their hand on top of their library."
+   "motivo": "\"Whenever a spell or ability causes its controller to shuffle their library\": o evento de embaralhar não traz a mágica ou habilidade que o causou, então não dá para exigir que quem embaralha seja o controlador dela",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Time to Reflect",
@@ -11216,7 +11281,8 @@
   {
    "carta": "Invasive Surgery",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: Delirium — If there are four or more card types among cards in your graveyard, search the graveyard, hand, and library of that spell's controller for any number"
+   "motivo": "\"search the graveyard, hand, and library of that spell's controller for any number of cards with the same name as that spell, exile those cards, then that player shuffles\": o reconhecedor de busca em várias zonas pelo mesmo nome só aceita o dono antes das zonas (\"its controller's graveyard, hand, and library\") e o fecho \"and exile them\"; o dono posposto e o fecho em três instruções ficam sem leitura (forma única no corpus)",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Tariff",
@@ -11313,7 +11379,8 @@
   {
    "carta": "Stronghold Gambit",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unbound_subject: The owner of each creature card revealed this way with the lowest mana value puts it onto the battlefield"
+   "motivo": "\"Each player chooses a card in their hand. Then each player reveals their chosen card. The owner of each creature card revealed this way with the lowest mana value puts it onto the battlefield\": a escolha simultânea na mão e a comparação do menor valor entre as reveladas não existem",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Canal Courier",
@@ -11376,8 +11443,9 @@
   },
   {
    "carta": "Bound",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:where_x_binding: where X is the number of colors that creature was"
+   "estado": "corrigida",
+   "motivo": "\"Return up to X cards from your graveyard to your hand, where X is the number of colors that creature was\": lido, e a contagem de cores lê a criatura sacrificada como ela era (CR 608.2h); testado: duas cores devolvem até duas cartas (a terceira é recusada); uma cor, uma; incolor, nenhuma",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Fatal Lore",
@@ -11470,7 +11538,8 @@
   {
    "carta": "Haphazard Bombardment",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if two or more permanents you don't control have an aim counter on them, destroy one of those permanents at random"
+   "motivo": "fim de turno: a condição \"if two or more permanents you don't control have an aim counter on them\" não é lida (\"N or more <permanentes> <predicado>\" sem sujeito jogador), e \"destroy one of those permanents at random\" liga a um alvo-pai inexistente em vez do conjunto nomeado na condição, então não destruiria nada; a entrada (quatro permanentes escolhidas com contador de mira) é lida",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Paliano, the High City",
@@ -11536,7 +11605,8 @@
   {
    "carta": "Illusionary Terrain",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: As ~ enters, choose two basic land types."
+   "motivo": "\"choose two basic land types. Basic lands of the first chosen type are the second chosen type\": duas escolhas de tipo de terreno em ordem não existem",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Quarry Colossus",
@@ -11563,8 +11633,9 @@
   },
   {
    "carta": "Sacellum Godspeaker",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:reveal_any_number_card_filter: {T}: Reveal any number of creature cards with power 5 or greater from your hand. Add {G} for each card revealed this way."
+   "estado": "corrigida",
+   "motivo": "\"Reveal any number of creature cards with power 5 or greater from your hand. Add {G} for each card revealed this way\": o qualificador depois de \"cards\" entra no filtro (CR 701.20a + CR 107.1c); testado revelando as duas criaturas de poder 5+ (GG; a de poder 4 não é oferecida) e só uma (G)",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Mishra's War Machine",
@@ -11705,7 +11776,8 @@
   {
    "carta": "Rohgahh of Kher Keep",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:chosen_recipient_gain_control: an opponent gains control of objects other than the source"
+   "motivo": "\"tap Rohgahh and all creatures named Kobolds of Kher Keep, then an opponent gains control of them\": o \"them\" é o conjunto virado, mas a referência ao alvo anterior (ParentTarget) não nomeia esse conjunto; em teste só Rohgahh mudava de controle e os Kobolds ficavam, então segue como lacuna honesta",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Monstrous War-Leech",
@@ -11852,7 +11924,8 @@
   {
    "carta": "Menacing Ogre",
    "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: When this creature enters, each player secretly chooses a number. Then those numbers are revealed. Each player with the highest number loses that much life. If "
+   "motivo": "\"If you are one of those players, put two +1/+1 counters on this creature\": a condição que remete aos jogadores da frase anterior não é lida; os marcadores entram sempre (testado: entram até quando o oponente escolhe o número maior)",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Roiling Horror",
@@ -11969,7 +12042,8 @@
   {
    "carta": "Arcum's Whistle",
    "estado": "bloqueada",
-   "motivo": "lacuna Swallow:DynamicQty: {3}, {T}: Choose target non-Wall creature the active player has controlled continuously since the beginning of the turn. That player may pay {X}, where X is tha"
+   "motivo": "\"That player may pay {X} ... If they don't pay, the creature attacks this turn if able, and at the beginning of the next end step, destroy it if it didn't attack this turn\": o alvo controlado continuamente pelo jogador ativo, o pagamento pelo controlador do alvo e a destruição atrasada se não atacou não existem juntos",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Trap Runner",
@@ -12149,7 +12223,8 @@
   {
    "carta": "Search for Survivors",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: Reorder your graveyard at random. An opponent chooses a card at random in your graveyard. If it's a creature card, put it onto the battlefield. Otherwise, exile"
+   "motivo": "\"Reorder your graveyard at random. An opponent chooses a card at random in your graveyard\": reordenar o cemitério ao acaso não existe",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Ydwen Efreet",
@@ -12313,7 +12388,8 @@
   {
    "carta": "Scrying Glass",
    "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: {3}, {T}: Choose a number greater than 0 and a color. Target opponent reveals their hand. If that opponent reveals exactly the chosen number of cards of the cho"
+   "motivo": "\"Choose a number greater than 0 and a color. Target opponent reveals their hand. If that opponent reveals exactly the chosen number of cards of the chosen color\": escolher número e cor juntos e comparar com a mão revelada não existe",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Malignant Growth",
@@ -12466,7 +12542,8 @@
   {
    "carta": "Butcher Orgg",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:effect_structure: You may assign ~'s combat damage divided as you choose among defending player and/or any number of creatures they control."
+   "motivo": "\"You may assign this creature's combat damage divided as you choose among defending player and/or any number of creatures they control\": dividir o dano de combate entre o jogador defensor e criaturas que não bloqueiam não existe",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Kill-Suit Cultist",
@@ -12684,7 +12761,8 @@
   {
    "carta": "Autumn Willow",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:targeting_bypass_unmodeled: {G}: Until end of turn, ~ can be the target of spells and abilities controlled by target player as though it didn't have shroud."
+   "motivo": "\"Until end of turn, Autumn Willow can be the target of spells and abilities controlled by target player as though it didn't have shroud\": a exceção de alvo por jogador para a resistência (shroud) não tem modelo no motor",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Reverse Polarity",
@@ -12875,13 +12953,15 @@
   },
   {
    "carta": "Blazing Effigy",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:where_x_binding: where X is 3 plus the amount of damage dealt to ~ this turn by other sources named Blazing Effigy"
+   "estado": "corrigida",
+   "motivo": "\"X is 3 plus the amount of damage dealt to this creature this turn by other sources named Blazing Effigy\": X soma o dano que outras Efígies causaram a ela no turno (CR 120.1 + CR 201.2a); testado em cadeia (uma Efígie mata a outra, que causa 6) e com dano de outra fonte (causa 3)",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Dracoplasm",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: As ~ enters, sacrifice any number of creatures. ~'s power becomes the total power of those creatures and its toughness becomes their total toughness."
+   "motivo": "\"As this creature enters, sacrifice any number of creatures. This creature's power becomes the total power of those creatures\": sacrificar ao entrar e fixar P/T pela soma dos sacrificados não existe",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Spiritual Sanctuary",
@@ -13169,7 +13249,8 @@
   {
    "carta": "Golgothian Sylex",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: {1}, {T}: Each nontoken permanent with a name originally printed in the Antiquities expansion is sacrificed by its controller."
+   "motivo": "\"Each nontoken permanent with a name originally printed in the Antiquities expansion\": o motor não sabe em que coleção um nome foi impresso pela primeira vez",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Silhouette",
@@ -13185,7 +13266,8 @@
   {
    "carta": "Suffocation",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:casting_restriction: Cast this spell only if you were dealt damage this turn by a red instant or sorcery spell."
+   "motivo": "\"Cast this spell only if you were dealt damage this turn by a red instant or sorcery spell\" e \"the controller of the last red instant or sorcery spell that dealt damage to you this turn\": falta restrição de conjuração por histórico de dano filtrado pela fonte, e o histórico não responde \"a última fonte\" que causou dano",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Cogwork Tracker",
@@ -13216,8 +13298,9 @@
   },
   {
    "carta": "Dwarven Shrine",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:where_x_binding: where X is twice the number of cards in all graveyards with the same name as that spell"
+   "estado": "corrigida",
+   "motivo": "\"X is twice the number of cards in all graveyards with the same name as that spell\": o dano é o dobro da contagem por nome nos cemitérios (CR 107.3); testado com duas cópias (4 de dano) e sem cópia (nada)",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Scarred Puma",
@@ -13276,7 +13359,8 @@
   {
    "carta": "Liquid Fire",
    "estado": "bloqueada",
-   "motivo": "lacuna ResolverFeature:quantity_ref:ChosenNumber: Not handled by the engine (quantity_ref): ChosenNumber"
+   "motivo": "\"As an additional cost to cast this spell, choose a number between 0 and 5\": a conjuração não paga um custo adicional de escolha (AbilityCost::EffectCost só paga contador, mana e compra), então o número nunca é escolhido e X fica 0; falta uma pausa de escolha numérica durante a conjuração (CR 601.2f)",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Brutal Suppression",
@@ -13531,7 +13615,8 @@
   {
    "carta": "Trade Secrets",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unbound_subject: That opponent may repeat this process as many times as they choose"
+   "motivo": "\"That opponent may repeat this process as many times as they choose\": repetir por escolha do oponente não existe",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Adriana's Valor",
@@ -13551,7 +13636,8 @@
   {
    "carta": "Elemental Time Flamingo",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: {TK}{TK}{TK}{TK} — Whenever a creature you control dies, each opponent loses 1 life and you gain 1 life."
+   "motivo": "as habilidades com custo em tickets ({TK}) de cartas de adesivo não existem",
+   "branch": "card/mf-cobertura-20261225-jog21"
   },
   {
    "carta": "Immediate Action",
