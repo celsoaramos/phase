@@ -82266,7 +82266,15 @@ fn a_normal_cost_spell_from_linked_exile_under_a_duration_shares_one_budget() {
         .expect("Soul-Jar's activated ability casts from linked exile");
     assert_eq!(window(def), (shared, false));
 
-    // No stated duration (Jeleva's attack trigger): the per-object permission stays.
+    // CR 608.2g: no stated duration and free (Jeleva's attack trigger): the one
+    // cast is made as the trigger resolves, from the source-linked pool.
+    let during_resolution = CastFromZoneDriver::ResolutionWindow {
+        bounds: crate::types::ability::ResolutionCastWindow {
+            pool: crate::types::ability::ResolutionCastPool::SourceLinked,
+            max_casts: Some(1),
+            max_total_mv: None,
+        },
+    };
     let jeleva = parse_oracle_text(
         "Flying\n\
          When Jeleva enters, each player exiles the top X cards of their library, where X is the \
@@ -82285,10 +82293,10 @@ fn a_normal_cost_spell_from_linked_exile_under_a_duration_shares_one_budget() {
         .find(|execute| cast_from_zone_in_chain(execute).is_some())
         .map(window)
         .expect("Jeleva's attack trigger casts from linked exile");
-    assert_eq!(driver, CastFromZoneDriver::PER_OBJECT_LINGERING);
+    assert_eq!(driver, during_resolution);
 
-    // No stated duration (Kaho's activated ability, kaho_minamo_historian_linked_exile.rs):
-    // the per-object permission stays, so its behaviour is the base one.
+    // No stated duration and free (Kaho's activated ability,
+    // kaho_minamo_historian_linked_exile.rs): cast during resolution too.
     let kaho = parse_oracle_text(
         "When Kaho enters, search your library for up to three instant cards, exile them, then \
          shuffle.\n\
@@ -82305,7 +82313,44 @@ fn a_normal_cost_spell_from_linked_exile_under_a_duration_shares_one_budget() {
         .find(|ability| cast_from_zone_in_chain(ability).is_some())
         .map(window)
         .expect("Kaho's activated ability casts from linked exile");
-    assert_eq!(driver, CastFromZoneDriver::PER_OBJECT_LINGERING);
+    assert_eq!(driver, during_resolution);
+}
+
+/// CR 608.2g + CR 607.2a: a free grant of ONE cast from the source's linked
+/// exile with no stated duration is cast as the ability resolves — a one-cast
+/// window over the source-linked pool — for any type gate. A stated duration
+/// or a paid grant keeps a lingering permission.
+#[test]
+fn free_single_cast_from_cards_exiled_with_self_resolves_now() {
+    let driver_of = |text: &str| {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let found = cast_from_zone_in_chain(&def).unwrap_or_else(|| panic!("{text}"));
+        let Effect::CastFromZone { driver, .. } = &*found.effect else {
+            unreachable!("matched above");
+        };
+        *driver
+    };
+    let during_resolution = CastFromZoneDriver::ResolutionWindow {
+        bounds: crate::types::ability::ResolutionCastWindow {
+            pool: crate::types::ability::ResolutionCastPool::SourceLinked,
+            max_casts: Some(1),
+            max_total_mv: None,
+        },
+    };
+    for text in [
+        "You may cast a spell from among cards exiled with ~ without paying its mana cost.",
+        "You may cast an artifact, instant, or sorcery spell from among cards exiled with ~ \
+         without paying its mana cost.",
+    ] {
+        assert_eq!(driver_of(text), during_resolution, "{text}");
+    }
+    for text in [
+        "Until end of turn, you may cast a spell from among cards exiled with ~ without paying \
+         its mana cost.",
+        "You may cast a spell from among cards exiled with ~.",
+    ] {
+        assert!(driver_of(text).is_lingering(), "{text}");
+    }
 }
 
 /// The exile-until "the rest" cleanup (`And { ExiledBySource, DistinctFrom

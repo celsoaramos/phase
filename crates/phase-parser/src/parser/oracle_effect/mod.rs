@@ -48718,11 +48718,11 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
     // the printed cap therefore stays unenforced, a known rules deviation
     // from CR 608.2c's "a spell" = one cast, exactly as on the base.
     //
-    // KNOWN RESIDUAL (pre-existing, deliberately NOT closed here): the singular
-    // members that state NO duration (Jeleva, Kylox's Voltstrider, Kaho, Tasha,
-    // Shell of the Last Kappa, Skyway Robber, Scarlet Witch) and any cap other than
-    // one still receive a per-object permission over the whole accumulated exile
-    // link with no shared budget. Their permission has no lifetime either, which is
+    // KNOWN RESIDUAL (pre-existing, deliberately NOT closed here): the PAID
+    // singular members that state NO duration (Kylox's Voltstrider) and any cap
+    // other than one still receive a per-object permission over the whole
+    // accumulated exile link with no shared budget. The FREE singular members
+    // with no duration are cast during resolution (see the driver below). Their permission has no lifetime either, which is
     // a separate defect from the cap; refusing them here would trade one silent rules
     // error for a large coverage loss on a class this change does not touch.
     if has_from_among_cards_exiled_with_self(rest) {
@@ -48773,6 +48773,31 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
                             budget: LingeringCastBudget::SharedSingleCast,
                         },
                         bounds,
+                    )
+                })
+                .unwrap_or(CastFromZoneDriver::PER_OBJECT_LINGERING)
+        } else if mode == CardPlayMode::Cast
+            && without_paying
+            && ctx.stated_clause_duration.is_none()
+            && !clause_states_a_duration(rest)
+        {
+            // CR 608.2g + CR 607.2a: a FREE grant of exactly one cast that
+            // states no duration ("you may cast A spell from among cards exiled
+            // with ~ without paying its mana cost" — Skyway Robber, Court of
+            // Locthwain) is cast as the ability resolves, from the source's
+            // linked exile: a one-cast resolution window over that pool. A
+            // lingering permission would let a sorcery wait for a later
+            // priority window it may never legally reach (a combat-damage
+            // trigger) and would drop the one-cast bound.
+            from_among_batch_bounds(rest)
+                .filter(ResolutionCastWindow::is_exactly_one_cast)
+                .and_then(|bounds| {
+                    CastFromZoneDriver::for_batch_bounds(
+                        CastMechanism::ResolutionWindow,
+                        ResolutionCastWindow {
+                            pool: crate::types::ability::ResolutionCastPool::SourceLinked,
+                            ..bounds
+                        },
                     )
                 })
                 .unwrap_or(CastFromZoneDriver::PER_OBJECT_LINGERING)

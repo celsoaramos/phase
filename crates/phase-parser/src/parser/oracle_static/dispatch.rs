@@ -62,6 +62,44 @@ fn try_parse_inverted_self_restriction(
     Some(def)
 }
 
+/// CR 702.138d: "[This permanent] escapes with [ability]" means "If this
+/// permanent escaped, it has [ability]." The quoted ability is granted to the
+/// permanent itself, gated on the persistent escape marker (CR 702.138b: the
+/// permanent escaped if the spell that became it was cast with escape), which
+/// is not turn-scoped.
+fn parse_escapes_with_quoted_ability(text: &str, lower: &str) -> Option<StaticDefinition> {
+    let (rest, _) = (
+        parse_self_reference_subject,
+        tag::<_, _, OracleError<'_>>(" escapes with "),
+    )
+        .parse(lower)
+        .ok()?;
+    nom::combinator::all_consuming((
+        nom::sequence::delimited(
+            tag::<_, _, OracleError<'_>>("\""),
+            nom::bytes::complete::take_until("\""),
+            tag("\""),
+        ),
+        nom::combinator::opt(tag(".")),
+    ))
+    .parse(rest)
+    .ok()?;
+    let modifications =
+        super::keyword_grant::parse_quoted_ability_modifications(&text[text.len() - rest.len()..]);
+    if modifications.is_empty() {
+        return None;
+    }
+    Some(
+        StaticDefinition::continuous()
+            .affected(TargetFilter::SelfRef)
+            .modifications(modifications)
+            .condition(StaticCondition::CastVariantPaid {
+                variant: crate::types::ability::CastVariantPaid::Escape,
+            })
+            .description(text.to_string()),
+    )
+}
+
 /// CR 702.12a: "<self-ref> is indestructible".
 fn parse_self_is_indestructible(input: &str) -> OracleResult<'_, ()> {
     let (input, ()) = parse_self_reference_subject(input)?;
@@ -1251,6 +1289,10 @@ pub(crate) fn parse_static_line_inner(
     }
     // CR 700.5a: "Your devotion to each color … is increased by N."
     if let Some(def) = try_parse_devotion_increase_static(&text, &lower) {
+        return Some(def);
+    }
+    // CR 702.138d: "[This permanent] escapes with \"[ability]\"".
+    if let Some(def) = parse_escapes_with_quoted_ability(&text, &lower) {
         return Some(def);
     }
     // CR 101.2 + CR 109.5: "Each opponent who [did X] this turn can't [Y]" —

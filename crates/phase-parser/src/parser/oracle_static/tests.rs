@@ -18348,6 +18348,53 @@ fn graveyard_keyword_grant_clause_flashback() {
     }
 }
 
+/// CR 702.138d: "[This permanent] escapes with \"[ability]\"" grants the
+/// quoted ability to the permanent itself while it escaped (the persistent
+/// escape marker, CR 702.138b). Any self-reference subject; a trigger or an
+/// activated ability; a trailing clause past the quote is refused.
+#[test]
+fn self_escapes_with_quoted_ability_is_an_escape_gated_self_grant() {
+    for (line, trigger) in [
+        (
+            "~ escapes with \"Whenever ~ deals combat damage to a player, draw a card.\"",
+            true,
+        ),
+        ("This creature escapes with \"{T}: Add {G}.\"", false),
+    ] {
+        let def = parse_static_line(line).unwrap_or_else(|| panic!("{line}"));
+        assert_eq!(def.affected, Some(TargetFilter::SelfRef), "{line}");
+        assert_eq!(
+            def.condition,
+            Some(StaticCondition::CastVariantPaid {
+                variant: crate::types::ability::CastVariantPaid::Escape,
+            }),
+            "{line}"
+        );
+        let grants_trigger = def
+            .modifications
+            .iter()
+            .any(|m| matches!(m, ContinuousModification::GrantTrigger { .. }));
+        let grants_ability = def
+            .modifications
+            .iter()
+            .any(|m| matches!(m, ContinuousModification::GrantAbility { .. }));
+        assert_eq!(
+            (grants_trigger, grants_ability),
+            (trigger, !trigger),
+            "{line}"
+        );
+    }
+    assert!(
+        parse_static_line("~ escapes with \"{T}: Add {G}.\" and it gains haste.").is_none_or(
+            |def| def.condition
+                != Some(StaticCondition::CastVariantPaid {
+                    variant: crate::types::ability::CastVariantPaid::Escape,
+                })
+        ),
+        "a clause past the quote is not part of the grant"
+    );
+}
+
 #[test]
 fn graveyard_keyword_grant_clause_escape() {
     let (filter, kind, _) =

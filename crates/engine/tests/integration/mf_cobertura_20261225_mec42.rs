@@ -369,3 +369,181 @@ fn djinn_of_infinite_deceits_face_has_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+const SKYWAY_ROBBER: &str = "Flying\nEscape—{3}{U}, Exile five other cards from your graveyard. (You may cast this card from your graveyard for its escape cost.)\nThis creature escapes with \"Whenever this creature deals combat damage to a player, you may cast an artifact, instant, or sorcery spell from among cards exiled with this creature without paying its mana cost.\"";
+
+fn skyway_robber_cost() -> ManaCost {
+    ManaCost::Cost {
+        shards: vec![ManaCostShard::Blue],
+        generic: 3,
+    }
+}
+
+/// Skyway Robber on the battlefield, cast with escape (`escape`) or from hand,
+/// plus the sorcery that escape's cost exiled (or that stayed in the graveyard).
+fn skyway_robber_attacks(escape: bool) -> (GameRunner, ObjectId, ObjectId) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..4 {
+        sc.add_basic_land(P0, ManaColor::Blue);
+    }
+    for i in 0..3 {
+        sc.add_creature_to_library_top(P0, &format!("Library Card {i}"), 1, 1);
+    }
+    let robber = if escape {
+        sc.add_creature_to_graveyard(P0, "Skyway Robber", 3, 3)
+            .with_subtypes(vec!["Bird", "Rogue"])
+            .with_mana_cost(skyway_robber_cost())
+            .from_oracle_text(SKYWAY_ROBBER)
+            .id()
+    } else {
+        sc.add_creature_to_hand_from_oracle(P0, "Skyway Robber", 3, 3, SKYWAY_ROBBER)
+            .with_subtypes(vec!["Bird", "Rogue"])
+            .with_mana_cost(skyway_robber_cost())
+            .id()
+    };
+    let divination = sc
+        .add_spell_to_graveyard(P0, "Divination", false)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 2,
+        })
+        .from_oracle_text("Draw two cards.")
+        .id();
+    let mut filler = vec![divination];
+    for i in 0..4 {
+        filler.push(
+            sc.add_creature_to_graveyard(P0, &format!("Graveyard Card {i}"), 1, 1)
+                .id(),
+        );
+    }
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&robber].card_id;
+    let mut waiting = runner
+        .act(GameAction::CastSpell {
+            object_id: robber,
+            card_id,
+            targets: vec![],
+            payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+        })
+        .expect("cast Skyway Robber")
+        .waiting_for;
+    for _ in 0..10 {
+        match waiting {
+            WaitingFor::PayCost { .. } => {
+                waiting = runner
+                    .act(GameAction::SelectCards {
+                        cards: filler.clone(),
+                    })
+                    .expect("exile five other cards")
+                    .waiting_for;
+            }
+            WaitingFor::ManaPayment { .. } | WaitingFor::Priority { .. } => {
+                if runner.state().objects[&robber].zone == Zone::Battlefield {
+                    break;
+                }
+                waiting = runner
+                    .act(GameAction::PassPriority)
+                    .expect("pay and resolve")
+                    .waiting_for;
+            }
+            other => panic!("unexpected prompt while casting: {other:?}"),
+        }
+    }
+    assert_eq!(runner.state().objects[&robber].zone, Zone::Battlefield);
+    let expected_zone = if escape { Zone::Exile } else { Zone::Graveyard };
+    assert_eq!(runner.state().objects[&divination].zone, expected_zone);
+    {
+        let turn = runner.state().turn_number;
+        let obj = runner.state_mut().objects.get_mut(&robber).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(robber, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("Skyway Robber attacks");
+    (runner, robber, divination)
+}
+
+/// Pass through combat to the postcombat main phase, accepting Skyway
+/// Robber's optional cast and picking the offered card (`offered` records it).
+fn resolve_skyway_combat(runner: &mut GameRunner, divination: ObjectId, offered: &mut bool) {
+    for _ in 0..40 {
+        if runner.state().phase == Phase::PostCombatMain && runner.state().stack.is_empty() {
+            return;
+        }
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::CastOffer {
+                kind: engine::types::game_state::CastOfferKind::FreeCastWindow { candidates, .. },
+                ..
+            } => {
+                assert_eq!(
+                    candidates,
+                    vec![divination],
+                    "only the escape-exiled sorcery"
+                );
+                *offered = true;
+                GameAction::FreeCastWindowChoice {
+                    selection: Some(divination),
+                }
+            }
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt in combat: {other:?}"),
+        };
+        runner.act(action).expect("answer");
+    }
+    panic!("combat never reached the postcombat main phase");
+}
+
+/// CR 702.138d + CR 607.2q: an escaped Skyway Robber has the quoted trigger,
+/// and "cards exiled with this creature" are the cards its escape cost
+/// exiled: after combat damage P0 casts Divination from among them for free.
+#[test]
+fn skyway_robber_escaped_casts_an_escape_exiled_sorcery_for_free() {
+    let (mut runner, _robber, divination) = skyway_robber_attacks(true);
+    let hand_before = runner.state().players[0].hand.len();
+    let mut cast = false;
+    resolve_skyway_combat(&mut runner, divination, &mut cast);
+    assert!(cast, "the trigger offered Divination");
+    assert_eq!(runner.state().objects[&divination].zone, Zone::Graveyard);
+    assert_eq!(runner.state().players[1].life, 17);
+    assert_eq!(runner.state().players[0].hand.len(), hand_before + 2);
+    assert_eq!(
+        runner.state().players[0].mana_pool.total(),
+        0,
+        "Divination cost no mana"
+    );
+}
+
+/// CR 702.138b: a Skyway Robber cast from hand didn't escape, so it lacks the
+/// quoted trigger: combat damage casts nothing.
+#[test]
+fn skyway_robber_cast_from_hand_has_no_combat_damage_trigger() {
+    let (mut runner, _robber, divination) = skyway_robber_attacks(false);
+    let hand_before = runner.state().players[0].hand.len();
+    let mut offered = false;
+    resolve_skyway_combat(&mut runner, divination, &mut offered);
+    assert!(!offered, "a hard-cast Skyway Robber has no trigger");
+    assert_eq!(runner.state().players[1].life, 17);
+    assert_eq!(runner.state().objects[&divination].zone, Zone::Graveyard);
+    assert_eq!(runner.state().players[0].hand.len(), hand_before);
+}
+
+#[test]
+fn skyway_robber_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Skyway Robber",
+        &["Flying", "Escape"],
+        &["Creature"],
+        &["Bird", "Rogue"],
+        SKYWAY_ROBBER,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

@@ -18,9 +18,9 @@ use engine::types::game_state::CastPaymentMode;
 use std::collections::VecDeque;
 
 use engine::game::scenario::{GameRunner, GameScenario, P0};
-use engine::types::ability::{CastingPermission, Effect};
+use engine::types::ability::Effect;
 use engine::types::actions::GameAction;
-use engine::types::game_state::{ExileLink, ExileLinkKind, GameState, WaitingFor};
+use engine::types::game_state::{CastOfferKind, ExileLink, ExileLinkKind, GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaCost, ManaCostShard};
 use engine::types::phase::Phase;
@@ -196,16 +196,38 @@ fn flicker_kaho(board: &mut KahoBoard, flicker: ObjectId, pick: Vec<ObjectId>) {
     );
 }
 
-fn has_free_cast(state: &GameState, card: ObjectId) -> bool {
-    state.objects[&card]
-        .casting_permissions
-        .iter()
-        .any(|permission| {
-            matches!(
-                permission,
-                CastingPermission::ExileWithAltCost { cost, .. } if cost.is_without_paying_mana()
-            )
-        })
+/// CR 608.2g: resolve the waiting activation. Kaho's free cast is made as the
+/// ability resolves, from a one-cast window over the cards exiled with the
+/// Kaho that activated it; record the offered cards and decline the cast.
+fn resolve_kaho_activation(runner: &mut GameRunner) -> Vec<ObjectId> {
+    let mut offered = Vec::new();
+    for _ in 0..80 {
+        if priority_with_stack(0)(runner.state()) {
+            return offered;
+        }
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::CastOffer {
+                kind:
+                    CastOfferKind::FreeCastWindow {
+                        candidates,
+                        remaining_casts,
+                        ..
+                    },
+                ..
+            } => {
+                assert_eq!(*remaining_casts, Some(1), "Kaho casts one spell");
+                offered.extend(candidates.iter().copied());
+                GameAction::FreeCastWindowChoice { selection: None }
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("prompt answer accepted");
+    }
+    panic!("the activation did not resolve");
 }
 
 fn has_live_link(state: &GameState, kaho: ObjectId) -> bool {
@@ -237,13 +259,9 @@ fn flickered_kaho_activation_still_casts_from_its_own_exile() {
         "re-entry pruned the live link, so only the departure record can answer"
     );
 
-    pass_until(
-        &mut board.runner,
-        &mut VecDeque::new(),
-        priority_with_stack(0),
-    );
+    let offered = resolve_kaho_activation(&mut board.runner);
     assert!(
-        has_free_cast(board.runner.state(), board.pile),
+        offered.contains(&board.pile),
         "the old activation reads the pile of the Kaho that activated it"
     );
 }
@@ -277,18 +295,13 @@ fn kaho_activation_ignores_the_returned_kahos_new_exile() {
         "the new instant is a live link of the returned Kaho"
     );
 
-    pass_until(
-        &mut board.runner,
-        &mut VecDeque::new(),
-        priority_with_stack(0),
-    );
-    let state = board.runner.state();
+    let offered = resolve_kaho_activation(&mut board.runner);
     assert!(
-        has_free_cast(state, board.pile),
+        offered.contains(&board.pile),
         "the activation casts from the activating Kaho's pile"
     );
     assert!(
-        !has_free_cast(state, new_exile),
+        !offered.contains(&new_exile),
         "the returned Kaho's exile is not exiled with the activating Kaho"
     );
 }
@@ -325,18 +338,13 @@ fn second_blink_does_not_hide_the_first_kahos_exile() {
         "no live link remains, so only the departure records can answer"
     );
 
-    pass_until(
-        &mut board.runner,
-        &mut VecDeque::new(),
-        priority_with_stack(0),
-    );
-    let state = board.runner.state();
+    let offered = resolve_kaho_activation(&mut board.runner);
     assert!(
-        has_free_cast(state, board.pile),
+        offered.contains(&board.pile),
         "the activation casts from the activating Kaho's pile"
     );
     assert!(
-        !has_free_cast(state, new_exile),
+        !offered.contains(&new_exile),
         "an instant a later Kaho exiled is not exiled with the activating Kaho"
     );
 }
@@ -376,13 +384,9 @@ fn kaho_put_into_its_library_in_response_still_casts_from_its_exile() {
         "leaving the battlefield pruned the live link"
     );
 
-    pass_until(
-        &mut board.runner,
-        &mut VecDeque::new(),
-        priority_with_stack(0),
-    );
+    let offered = resolve_kaho_activation(&mut board.runner);
     assert!(
-        has_free_cast(board.runner.state(), board.pile),
+        offered.contains(&board.pile),
         "the activation reads the pile of the Kaho that activated it"
     );
 }
