@@ -28664,8 +28664,8 @@ pub mod tests {
         assert!(state.pending_trigger_event_batch.is_empty());
         assert!(!state.stack_trigger_firings.contains_key(&vanished_entry));
         assert_eq!(
-            state.pending_trigger_abandons,
-            vec!["Vanished trigger source (stack entry 99)"],
+            state.pending_trigger_abandons.as_slice(),
+            ["Vanished trigger source (stack entry 99)"],
         );
         assert!(
             !facts.receipt_terminalized(origin),

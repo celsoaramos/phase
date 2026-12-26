@@ -862,20 +862,41 @@ fn total_mana_value_return_targeted_and_per_card_siblings_shape() {
 }
 
 /// SHAPE: a dynamic untargeted budget is not claimed by the fixed-budget subset
-/// lowering; it reaches the shared aggregate-selection refusal, never a zero cap.
+/// lowering; it rides the resolution-time selection as an aggregate constraint
+/// (CR 608.2d), never a zero cap. A descriptor power budget takes the same path.
 #[test]
-fn total_mana_value_return_dynamic_untargeted_budget_is_honest_gap() {
-    let parsed = parse_oracle_text(
-        "Return any number of creature cards with total mana value X or less from your graveyard to the battlefield.",
-        "Dynamic aggregate return", &[], &["Sorcery".to_string()], &[],
-    );
-    assert_eq!(parsed.abilities.len(), 1);
-    assert!(
-        matches!(parsed.abilities[0].effect.as_ref(), Effect::Unimplemented { name, .. }
-        if name == super::lower::UNENFORCED_AGGREGATE_RESOLUTION_SELECTION_GAP),
-        "{:?}",
-        parsed.abilities[0].effect
-    );
+fn total_return_dynamic_untargeted_budget_rides_the_resolution_selection() {
+    for (text, property) in [
+        (
+            "Return any number of creature cards with total mana value X or less from your graveyard to the battlefield.",
+            crate::types::ability::ObjectProperty::ManaValue,
+        ),
+        (
+            "Return any number of other creature cards with total power X or less from your graveyard to the battlefield.",
+            crate::types::ability::ObjectProperty::Power,
+        ),
+    ] {
+        let parsed = parse_oracle_text(
+            text, "Dynamic aggregate return", &[], &["Sorcery".to_string()], &[],
+        );
+        assert_eq!(parsed.abilities.len(), 1, "{text}");
+        let ability = &parsed.abilities[0];
+        assert!(
+            matches!(ability.effect.as_ref(), Effect::ChangeZone { origin: Some(Zone::Graveyard),
+                destination: Zone::Battlefield, .. }),
+            "{text}: {:?}",
+            ability.effect
+        );
+        assert_eq!(ability.target_choice_timing, TargetChoiceTiming::Resolution, "{text}");
+        assert!(
+            matches!(ability.target_constraints.as_slice(),
+                [crate::types::game_state_kinds::TargetSelectionConstraint::Total {
+                    property: found, comparator: crate::types::ability::Comparator::LE, ..
+                }] if *found == property),
+            "{text}: {:?}",
+            ability.target_constraints
+        );
+    }
 }
 
 /// SHAPE: an unconsumed destination rider fails closed; a rider the shared

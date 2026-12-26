@@ -6232,14 +6232,6 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // where the runtime cannot hand control to the chosen player.
     super::fail_closed_chosen_recipient_gain_control(&mut result);
 
-    // CR 608.2d + CR 202.3 + CR 115.1: the assembled tree is where both halves of
-    // an aggregate-budget clause first exist together — the typed constraint the
-    // parser recovered and the resolution timing it routed the pick to. A refusal,
-    // not a repair: it REPLACES an effect in place, so it runs here, after every
-    // other final-fold gate has read the assembled tree. See
-    // `refuse_unenforced_aggregate_resolution_selection`.
-    super::lower::refuse_unenforced_aggregate_resolution_selection(&mut result);
-
     // CR 115.1c + CR 608.2d: "Target opponent chooses a permanent they control
     // and returns it..." needs a resolution-time choice by the announced
     // opponent. The generic target parser produces a TargetOnly permanent plus

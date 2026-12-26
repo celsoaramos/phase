@@ -1442,3 +1442,255 @@ fn dracoplasm_values_stay_fixed_and_its_pump_still_applies() {
     let obj = &runner.state().objects[&draco];
     assert_eq!((obj.power, obj.toughness), (Some(6), Some(5)));
 }
+
+// ---------------------------------------------------------------------------
+// Moorland Rescuer {5}{W} Creature — Human Knight 4/4 and Pair o' Dice Lost
+// {3}{G}{G} Instant, verbatim Scryfall Oracle text. Both return "any number"
+// of cards chosen as the ability resolves, capped by a TOTAL over the chosen
+// set (CR 608.2d: an over-budget set is not a legal option).
+
+const MOORLAND_RESCUER: &str = "When this creature dies, return any number of other creature \
+cards with total power X or less from your graveyard to the battlefield, where X is this \
+creature's power. Exile this card.";
+
+const PAIR_O_DICE_LOST: &str = "Roll two six-sided dice. Return any number of cards with total \
+mana value X or less from your graveyard to your hand, where X is the total of those results. \
+Exile Pair o' Dice Lost.";
+
+/// Drive the stack until the resolution-time zone choice opens; returns the
+/// events seen on the way.
+fn settle_to_zone_choice(runner: &mut GameRunner) -> Vec<GameEvent> {
+    let mut seen = Vec::new();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::EffectZoneChoice { .. } => return seen,
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                seen.extend(act(runner, GameAction::PassPriority));
+            }
+            other => panic!("unexpected prompt before the zone choice: {other:?}"),
+        }
+    }
+    panic!("the zone choice never opened");
+}
+
+/// The selections the engine itself offers (the AI's legal actions).
+fn offered_selections(runner: &GameRunner) -> Vec<Vec<ObjectId>> {
+    engine::ai_support::legal_actions(runner.state())
+        .into_iter()
+        .filter_map(|action| match action {
+            GameAction::SelectCards { cards } => {
+                let mut cards = cards;
+                cards.sort();
+                Some(cards)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn sorted(mut ids: Vec<ObjectId>) -> Vec<ObjectId> {
+    ids.sort();
+    ids
+}
+
+/// Three players. Moorland Rescuer (with `counters` +1/+1 counters) dies with
+/// 3-, 2- and 1-power creature cards in P0's graveyard and a 1-power one in
+/// P1's. Returns the runner at the zone choice and the four card ids.
+fn moorland_dies(counters: u32) -> (GameRunner, ObjectId, [ObjectId; 4]) {
+    let mut sc = GameScenario::new_n_player(3, 23);
+    sc.at_phase(Phase::PreCombatMain);
+    let rescuer = sc
+        .add_creature_from_oracle(P0, "Moorland Rescuer", 4, 4, MOORLAND_RESCUER)
+        .id();
+    let three = sc.add_creature_to_graveyard(P0, "Three Power", 3, 3).id();
+    let two = sc.add_creature_to_graveyard(P0, "Two Power", 2, 2).id();
+    let one = sc.add_creature_to_graveyard(P0, "One Power", 1, 1).id();
+    let foreign = sc.add_creature_to_graveyard(P1, "Not Yours", 1, 1).id();
+    let mut runner = sc.build();
+    if counters > 0 {
+        // The live (layer 7) power reflects the counters before it dies.
+        *runner
+            .state_mut()
+            .objects
+            .get_mut(&rescuer)
+            .unwrap()
+            .counters
+            .entry(engine::types::counter::CounterType::Plus1Plus1)
+            .or_insert(0) += counters;
+        engine::game::layers::evaluate_layers(runner.state_mut());
+    }
+    let mut events = Vec::new();
+    engine::game::zones::move_to_zone(runner.state_mut(), rescuer, Zone::Graveyard, &mut events);
+    engine::game::triggers::process_triggers(runner.state_mut(), &events);
+    settle_to_zone_choice(&mut runner);
+    (runner, rescuer, [three, two, one, foreign])
+}
+
+#[test]
+fn moorland_rescuer_returns_creatures_totalling_at_most_its_power() {
+    let (mut runner, rescuer, [three, two, one, foreign]) = moorland_dies(0);
+    // The choice offers only P0's other creature cards, never the Rescuer.
+    let WaitingFor::EffectZoneChoice { cards, .. } = runner.state().waiting_for.clone() else {
+        unreachable!()
+    };
+    assert_eq!(sorted(cards), sorted(vec![three, two, one]));
+    // CR 608.2d: 3 + 2 = 5 is over the Rescuer's power 4, so it is not offered
+    // and a submission of it is refused; 3 + 1 = 4 is offered.
+    let offered = offered_selections(&runner);
+    assert!(!offered.contains(&sorted(vec![three, two])), "{offered:?}");
+    assert!(
+        !offered.contains(&sorted(vec![three, two, one])),
+        "{offered:?}"
+    );
+    assert!(offered.contains(&sorted(vec![three, one])), "{offered:?}");
+    assert!(runner
+        .act(GameAction::SelectCards {
+            cards: vec![three, two],
+        })
+        .is_err());
+    act(
+        &mut runner,
+        GameAction::SelectCards {
+            cards: vec![three, one],
+        },
+    );
+    let s = runner.state();
+    assert_eq!(
+        (
+            s.objects[&three].zone,
+            s.objects[&one].zone,
+            s.objects[&two].zone,
+            s.objects[&foreign].zone,
+            s.objects[&rescuer].zone,
+        ),
+        (
+            Zone::Battlefield,
+            Zone::Battlefield,
+            Zone::Graveyard,
+            Zone::Graveyard,
+            Zone::Exile,
+        )
+    );
+}
+
+#[test]
+fn moorland_rescuer_reads_its_power_as_it_last_existed() {
+    // CR 608.2h: X is the Rescuer's power as it last existed on the
+    // battlefield, counters included: 5, so 3 + 2 is now within budget.
+    let (mut runner, _, [three, two, one, _]) = moorland_dies(1);
+    let offered = offered_selections(&runner);
+    assert!(offered.contains(&sorted(vec![three, two])), "{offered:?}");
+    assert!(
+        !offered.contains(&sorted(vec![three, two, one])),
+        "{offered:?}"
+    );
+    act(
+        &mut runner,
+        GameAction::SelectCards {
+            cards: vec![three, two],
+        },
+    );
+    let s = runner.state();
+    assert_eq!(
+        (
+            s.objects[&three].zone,
+            s.objects[&two].zone,
+            s.objects[&one].zone
+        ),
+        (Zone::Battlefield, Zone::Battlefield, Zone::Graveyard)
+    );
+}
+
+#[test]
+fn pair_o_dice_lost_returns_cards_within_the_dice_total() {
+    let mut sc = GameScenario::new_n_player(3, 23);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Pair o' Dice Lost", true, PAIR_O_DICE_LOST)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![],
+        })
+        .id();
+    let mana_value = |generic| ManaCost::Cost {
+        generic,
+        shards: vec![],
+    };
+    // Mana values 12, 11 and 1: any two dice total 2..=12.
+    let twelve = sc
+        .add_creature_to_graveyard(P0, "Twelve Drop", 1, 1)
+        .with_mana_cost(mana_value(12))
+        .id();
+    let eleven = sc
+        .add_creature_to_graveyard(P0, "Eleven Drop", 1, 1)
+        .with_mana_cost(mana_value(11))
+        .id();
+    let one = sc
+        .add_creature_to_graveyard(P0, "One Drop", 1, 1)
+        .with_mana_cost(mana_value(1))
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    let mut seen = act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+        },
+    );
+    seen.extend(settle_to_zone_choice(&mut runner));
+    let rolls: Vec<i32> = seen
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::DieRolled {
+                player_id: P0,
+                sides: 6,
+                result: Some(result),
+                ..
+            } => Some(i32::from(*result)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rolls.len(), 2, "{seen:?}");
+    let x: i32 = rolls.iter().sum();
+    // CR 608.2d: every offered set totals X or less, and the largest card set
+    // within budget is offered.
+    let value_of = |id: &ObjectId| match id {
+        id if *id == twelve => 12,
+        id if *id == eleven => 11,
+        _ => 1,
+    };
+    let offered = offered_selections(&runner);
+    assert!(!offered.is_empty());
+    for set in &offered {
+        assert!(set.iter().map(value_of).sum::<i32>() <= x, "X={x}: {set:?}");
+    }
+    let best = if x == 12 {
+        sorted(vec![eleven, one])
+    } else if x >= 11 {
+        sorted(vec![eleven])
+    } else {
+        vec![one]
+    };
+    assert!(offered.contains(&best), "X={x}: {offered:?}");
+    // Twelve plus One is 13, over any two-dice total.
+    assert!(runner
+        .act(GameAction::SelectCards {
+            cards: vec![twelve, one],
+        })
+        .is_err());
+    act(
+        &mut runner,
+        GameAction::SelectCards {
+            cards: best.clone(),
+        },
+    );
+    let s = runner.state();
+    for id in &best {
+        assert_eq!(s.objects[id].zone, Zone::Hand);
+    }
+    assert_eq!(s.objects[&twelve].zone, Zone::Graveyard);
+    assert_eq!(s.objects[&spell].zone, Zone::Exile);
+}

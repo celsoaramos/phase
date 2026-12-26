@@ -1108,6 +1108,31 @@ fn cheap_reject_candidate(state: &GameState, action: &GameAction) -> bool {
             selection_mismatch(chosen, cards, Some(1))
                 || !crate::game::filter::matches_target_filter(state, chosen[0], filter, &ctx)
         }
+        // CR 608.2d + CR 107.3: a ChangeZone selection's aggregate budget
+        // ("total mana value X or less") makes an over-budget set illegal.
+        (
+            WaitingFor::EffectZoneChoice {
+                player: _,
+                cards,
+                count,
+                up_to,
+                effect_kind: crate::types::ability::EffectKind::ChangeZone,
+                mass_library_order: None,
+                is_cost_payment: false,
+                ..
+            },
+            GameAction::SelectCards { cards: chosen },
+        ) if !state.zone_choice_selection_constraints.is_empty() => {
+            let exact = if *up_to { None } else { Some(*count) };
+            selection_mismatch(chosen, cards, exact)
+                || (*up_to && chosen.len() > *count)
+                || crate::game::ability_utils::validate_selection_budget(
+                    state,
+                    chosen,
+                    state.zone_choice_selection_constraints.as_slice(),
+                )
+                .is_err()
+        }
         (
             WaitingFor::EffectZoneChoice {
                 player: _,

@@ -2632,9 +2632,8 @@ pub(super) fn aggregate_return_choice_cardinality(
     // Claim only the budgets the subset lowering enforces: a literal total, read
     // by the same parser the lowering uses, on a battlefield return. A dynamic
     // "total mana value X" budget stays on the shared target-constraint path
-    // (`lower::parse_total_target_constraint`), whose resolution
-    // refusal (`lower::refuse_unenforced_aggregate_resolution_selection`) owns
-    // that class.
+    // (`lower::parse_total_target_constraint`), which the resolution-time
+    // selection enforces when the choice is made (CR 608.2d).
     strip_return_choice_constraint(target_text)?;
     if destination?.zone != Zone::Battlefield {
         return None;

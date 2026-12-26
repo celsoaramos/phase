@@ -12102,6 +12102,23 @@ fn source_is_current_object(
     object_matches_trigger_source(state, object_id, source.id, source.trigger_source)
 }
 
+/// CR 400.7e: a zone-change trigger finds the new object its source became
+/// in the public zone it moved to, so that card is still "this" object and
+/// never one of the "other" ones (Moorland Rescuer's "When this creature dies,
+/// return any number of other creature cards from your graveyard").
+fn is_source_departure_successor(
+    state: &GameState,
+    source: &SourceContext<'_>,
+    object_id: ObjectId,
+) -> bool {
+    source.ability.is_some_and(|ability| {
+        ability.source_id == object_id
+            && state.objects.get(&object_id).is_some_and(|object| {
+                ability.is_own_departure_successor_in(state, object.zone, None)
+            })
+    })
+}
+
 fn object_matches_trigger_source(
     state: &GameState,
     object_id: ObjectId,
@@ -14074,7 +14091,10 @@ fn matches_filter_prop(
         // recipient when it belongs to the reference population
         // (`object_shares_quality_with_reference_filter`).
         FilterProp::Another => source.recipient_id.map_or_else(
-            || !source_is_current_object(state, source, object_id),
+            || {
+                !source_is_current_object(state, source, object_id)
+                    && !is_source_departure_successor(state, source, object_id)
+            },
             |recipient| object_id != recipient,
         ),
         // CR 702.95b: An unpaired creature is one that is not paired.
