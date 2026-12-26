@@ -2362,3 +2362,139 @@ fn fateful_handoff_gives_the_permanent_to_the_chosen_opponent() {
 fn fateful_handoff_follows_the_choice_not_seat_order() {
     assert_eq!(fateful_handoff(P1), (P1, 3));
 }
+
+// ---------------------------------------------------------------------------
+// Sacellum Godspeaker, Creature — Elf Druid 2/2, and Rosheen, Roaring Prophet,
+// verbatim Scryfall Oracle text. CR 701.20a + CR 107.1c: the reveal's card
+// noun carries a qualifier before the hand phrase.
+// ---------------------------------------------------------------------------
+
+const SACELLUM_GODSPEAKER: &str = "{T}: Reveal any number of creature cards with power 5 or \
+greater from your hand. Add {G} for each card revealed this way.";
+const ROSHEEN: &str = "When Rosheen enters, mill six cards. You may put a card with {X} in its \
+mana cost from among them into your hand.\n{T}: Reveal any number of cards with {X} in their \
+mana cost in your hand. Add {C}{C} for each card revealed this way. Spend this mana only on \
+costs that contain {X}.";
+
+/// Activates `source`'s mana ability; at the any-number reveal checks the
+/// eligible cards against `eligible`, then reveals `reveal`. Returns the
+/// mana of `color` in P0's pool afterwards.
+fn reveal_for_mana(
+    mut runner: GameRunner,
+    source: ObjectId,
+    ability_index: usize,
+    eligible: &[ObjectId],
+    reveal: &[ObjectId],
+    color: ManaType,
+) -> usize {
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index,
+            payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+        })
+        .expect("the mana ability is legal");
+    match runner.state().waiting_for.clone() {
+        WaitingFor::RevealChoice { cards, .. } => {
+            let mut offered = cards.clone();
+            offered.sort();
+            let mut expected = eligible.to_vec();
+            expected.sort();
+            assert_eq!(offered, expected, "only qualifying cards are offered");
+        }
+        other => panic!("expected the reveal choice, got {other:?}"),
+    }
+    runner
+        .act(GameAction::SelectCards {
+            cards: reveal.to_vec(),
+        })
+        .expect("the reveal is legal");
+    runner.state().players[0].mana_pool.count_color(color)
+}
+
+fn sacellum_board() -> (GameRunner, ObjectId, ObjectId, ObjectId, ObjectId) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let godspeaker = sc
+        .add_creature_from_oracle(P0, "Sacellum Godspeaker", 2, 2, SACELLUM_GODSPEAKER)
+        .id();
+    let five = sc.add_creature_to_hand(P0, "Big Five", 5, 5).id();
+    let seven = sc.add_creature_to_hand(P0, "Big Seven", 7, 7).id();
+    let four = sc.add_creature_to_hand(P0, "Four", 4, 4).id();
+    (sc.build(), godspeaker, five, seven, four)
+}
+
+#[test]
+fn sacellum_godspeaker_adds_green_for_each_big_creature_revealed() {
+    let (runner, godspeaker, five, seven, _four) = sacellum_board();
+    assert_eq!(
+        reveal_for_mana(
+            runner,
+            godspeaker,
+            0,
+            &[five, seven],
+            &[five, seven],
+            ManaType::Green
+        ),
+        2
+    );
+}
+
+#[test]
+fn sacellum_godspeaker_counts_only_the_cards_revealed() {
+    let (runner, godspeaker, five, seven, _four) = sacellum_board();
+    assert_eq!(
+        reveal_for_mana(
+            runner,
+            godspeaker,
+            0,
+            &[five, seven],
+            &[seven],
+            ManaType::Green
+        ),
+        1
+    );
+}
+
+#[test]
+fn rosheen_adds_two_colorless_for_each_x_card_revealed() {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let rosheen = sc
+        .add_creature_from_oracle(P0, "Rosheen, Roaring Prophet", 4, 4, ROSHEEN)
+        .id();
+    let fireball = sc
+        .add_spell_to_hand(P0, "Fireball", false)
+        .with_mana_cost(engine::types::mana::ManaCost::Cost {
+            generic: 0,
+            shards: vec![
+                engine::types::mana::ManaCostShard::X,
+                engine::types::mana::ManaCostShard::Red,
+            ],
+        })
+        .id();
+    let _shock = sc
+        .add_spell_to_hand(P0, "Shock", true)
+        .with_mana_cost(engine::types::mana::ManaCost::Cost {
+            generic: 0,
+            shards: vec![engine::types::mana::ManaCostShard::Red],
+        })
+        .id();
+    let runner = sc.build();
+    let index = runner.state().objects[&rosheen]
+        .abilities
+        .iter()
+        .position(|a| matches!(a.kind, AbilityKind::Activated))
+        .expect("Rosheen's mana ability");
+    assert_eq!(
+        reveal_for_mana(
+            runner,
+            rosheen,
+            index,
+            &[fireball],
+            &[fireball],
+            ManaType::Colorless
+        ),
+        2
+    );
+}

@@ -40377,13 +40377,13 @@ fn metalworker_reveal_any_number_and_add_mana() {
     );
 }
 
-/// CR 107.1c + CR 701.20a: an any-number hand reveal whose card type phrase the
-/// parser cannot read must surface as an unimplemented gap, never as an
-/// any-number `RevealHand` with an empty filter (a reveal that can select
-/// nothing, reported as supported). Sacellum Godspeaker and Rosheen, Roaring
-/// Prophet — verified Oracle text (Scryfall).
+/// CR 107.1c + CR 701.20a: an any-number hand reveal never becomes a
+/// filterless `RevealHand` (a reveal that can select nothing, reported as
+/// supported). Sacellum Godspeaker and Rosheen, Roaring Prophet — verified
+/// Oracle text (Scryfall) — carry a qualifier after the card noun, which now
+/// reads into the filter; an unreadable qualifier stays an unimplemented gap.
 #[test]
-fn unreadable_any_number_reveal_filter_is_an_unimplemented_gap() {
+fn any_number_reveal_filter_reads_or_stays_a_gap() {
     for (name, oracle, types) in [
         (
             "Sacellum Godspeaker",
@@ -40398,25 +40398,51 @@ fn unreadable_any_number_reveal_filter_is_an_unimplemented_gap() {
     ] {
         let parsed = parse_oracle_text(oracle, name, &[], &types, &[]);
         assert!(
-            parsed
+            !parsed
                 .abilities
                 .iter()
                 .any(crate::parser::oracle::has_unimplemented),
-            "{name}: the unreadable reveal filter must be an unimplemented gap, got {:?}",
+            "{name}: the reveal filter reads, got {:?}",
             parsed.abilities
         );
         assert!(
-            !parsed.abilities.iter().any(|ability| matches!(
+            parsed.abilities.iter().any(|ability| matches!(
                 ability.effect.as_ref(),
                 Effect::RevealHand {
-                    card_filter: TargetFilter::None,
+                    card_filter: TargetFilter::Typed(filter),
                     ..
-                }
+                } if !filter.properties.is_empty()
             )),
-            "{name}: no filterless RevealHand may survive, got {:?}",
+            "{name}: the qualifier is part of the filter, got {:?}",
             parsed.abilities
         );
     }
+    let unreadable = parse_oracle_text(
+        "{T}: Reveal any number of creature cards with zorblax from your hand. Add {G} for each card revealed this way.",
+        "Test Godspeaker",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    assert!(
+        unreadable
+            .abilities
+            .iter()
+            .any(crate::parser::oracle::has_unimplemented),
+        "an unreadable reveal filter must be an unimplemented gap, got {:?}",
+        unreadable.abilities
+    );
+    assert!(
+        !unreadable.abilities.iter().any(|ability| matches!(
+            ability.effect.as_ref(),
+            Effect::RevealHand {
+                card_filter: TargetFilter::None,
+                ..
+            }
+        )),
+        "no filterless RevealHand may survive, got {:?}",
+        unreadable.abilities
+    );
 }
 
 /// CR 201.5a: the two-layer IR facade lowers a refused quoted granter name to the same
@@ -43660,9 +43686,14 @@ mod x_in_mana_cost_filter {
                 TypedFilter::new(TypeFilter::Card).properties(vec![FilterProp::HasXInManaCost])
             )
         );
+        // CR 701.20a + CR 107.1c: the mana ability's reveal reads the same
+        // "{X} in its mana cost" filter over the hand.
         assert!(matches!(
-            *card.abilities[0].effect,
-            Effect::Unimplemented { .. }
+            &*card.abilities[0].effect,
+            Effect::RevealHand {
+                card_filter: TargetFilter::Typed(filter),
+                ..
+            } if filter.properties == vec![FilterProp::HasXInManaCost]
         ));
     }
 

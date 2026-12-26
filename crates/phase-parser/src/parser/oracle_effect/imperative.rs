@@ -6250,7 +6250,8 @@ fn parse_hand_reveal_target_and_card_filter(
             alt((tag::<_, _, OracleError<'_>>(noun_in), tag(noun_from))),
         )
         .parse(after_quantifier) else {
-            return (TargetFilter::Any, TargetFilter::None, cardinality);
+            return parse_qualified_hand_reveal_descriptor(after_quantifier, cardinality, ctx)
+                .unwrap_or((TargetFilter::Any, TargetFilter::None, cardinality));
         };
         let target = parse_hand_possessive_target(hand_phrase)
             .map(|(_, target)| resolve_scoped_hand_owner(target, ctx))
@@ -6315,6 +6316,42 @@ fn parse_hand_reveal_target_and_card_filter(
             ObjectSelectionCardinality::SINGLE,
         )
     }
+}
+
+/// CR 701.20a + CR 107.1c: a hand reveal whose card noun carries a qualifier
+/// before the hand phrase ("creature cards with power 5 or greater from your
+/// hand" — Sacellum Godspeaker; "cards with {X} in their mana cost in your
+/// hand" — Rosheen, Roaring Prophet). The hand phrase is the clause's tail;
+/// the whole descriptor, noun and qualifier, reads through the shared type
+/// phrase grammar, and must be consumed in full.
+fn parse_qualified_hand_reveal_descriptor(
+    after_quantifier: &str,
+    cardinality: ObjectSelectionCardinality,
+    ctx: &ParseContext,
+) -> Option<(TargetFilter, TargetFilter, ObjectSelectionCardinality)> {
+    let (offset, target, _) =
+        nom_primitives::scan_at_word_boundaries_with_offset(after_quantifier, |input| {
+            preceded(
+                alt((tag("from "), tag("in "))),
+                terminated(parse_hand_possessive_target, (opt(tag(".")), eof)),
+            )
+            .parse(input)
+        })?;
+    let descriptor = after_quantifier[..offset].trim_end();
+    let (qualifier, head) = terminated(take_until::<_, _, OracleError<'_>>("cards"), tag("cards"))
+        .parse(descriptor)
+        .ok()?;
+    if !(head.is_empty() || head.ends_with(' ')) || !qualifier.starts_with(' ') {
+        return None;
+    }
+    let singular = format!("{head}card{qualifier}");
+    let (filter, rem) =
+        parse_type_phrase_folding_with_ctx(&singular, &mut ctx.clone_player_antecedents());
+    if !rem.trim().is_empty() || !matches!(filter, TargetFilter::Typed(_) | TargetFilter::Or { .. })
+    {
+        return None;
+    }
+    Some((resolve_scoped_hand_owner(target, ctx), filter, cardinality))
 }
 
 pub(super) fn lower_hand_reveal_ast(ast: HandRevealImperativeAst) -> Effect {
@@ -25322,6 +25359,43 @@ mod tests {
     /// CR 115.1 + CR 608.2d: Literal-target siblings remain owned by the
     /// stack-target designation path (Clockspinning / Ichormoon Gauntlet), not
     /// the untargeted chosen-counter population parser.
+    /// CR 701.20a + CR 107.1c: an any-number hand reveal whose card noun
+    /// carries a qualifier before the hand phrase reads the whole descriptor
+    /// as the card filter ("creature cards with power 5 or greater from your
+    /// hand" — Sacellum Godspeaker; "cards with {X} in their mana cost in your
+    /// hand" — Rosheen). An unreadable qualifier stays an honest gap.
+    #[test]
+    fn any_number_hand_reveal_reads_a_qualified_card_noun() {
+        for text in [
+            "Reveal any number of creature cards with power 5 or greater from your hand.",
+            "Reveal any number of cards with {X} in their mana cost in your hand.",
+        ] {
+            let def = crate::parser::oracle_effect::parse_effect_chain(text, AbilityKind::Spell);
+            let Effect::RevealHand {
+                target: TargetFilter::Controller,
+                card_filter: TargetFilter::Typed(filter),
+                cardinality: ObjectSelectionCardinality::AnyNumber,
+                ..
+            } = def.effect.as_ref()
+            else {
+                panic!(
+                    "{text}: expected an any-number RevealHand, got {:?}",
+                    def.effect
+                );
+            };
+            assert!(!filter.properties.is_empty(), "{text}: {filter:?}");
+        }
+        let unreadable = crate::parser::oracle_effect::parse_effect_chain(
+            "Reveal any number of creature cards with zorblax from your hand.",
+            AbilityKind::Spell,
+        );
+        assert!(
+            matches!(unreadable.effect.as_ref(), Effect::Unimplemented { .. }),
+            "{:?}",
+            unreadable.effect
+        );
+    }
+
     #[test]
     fn try_parse_choose_counter_kind_rejects_declared_target_prefixes() {
         for input in [
