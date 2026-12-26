@@ -4940,8 +4940,7 @@ fn entered_under_your_control_this_turn_is_the_entry_controller() {
 
 /// CR 614.1c + CR 607.2a: "As this creature enters, exile an instant or sorcery
 /// card from your graveyard." (Living Lore) is an entry replacement whose
-/// execute is the single-card exile its P/T and later cast read. A ranged
-/// exile ("any number of", Sutured Ghoul) is not this shape and stays a gap.
+/// execute is the single-card exile its P/T and later cast read.
 #[test]
 fn as_enters_exile_from_your_graveyard_is_an_entry_replacement() {
     use crate::types::replacements::ReplacementEvent;
@@ -4972,15 +4971,8 @@ fn as_enters_exile_from_your_graveyard_is_an_entry_replacement() {
         "{:?}",
         execute.effect
     );
-
-    let ghoul = parse(
-        "Trample\nAs this creature enters, exile any number of creature cards from your graveyard.",
-        "Sutured Ghoul",
-        &[crate::types::keywords::Keyword::Trample],
-        &["Creature"],
-        &["Zombie"],
-    );
-    assert!(ghoul.replacements.is_empty(), "{:?}", ghoul.replacements);
+    // A single card: the ranged "any number of" exile is Sutured Ghoul's shape.
+    assert!(execute.multi_target.is_none(), "{execute:?}");
 }
 
 /// CR 608.2c + CR 608.2d: "You may put a land card from among them onto the

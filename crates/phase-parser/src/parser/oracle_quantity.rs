@@ -287,6 +287,13 @@ pub(crate) fn parse_quantity_ref_with_context(
     text: &str,
     ctx: &mut ParseContext,
 ) -> Option<QuantityRef> {
+    // CR 608.2i: an entry-event count is the ledger's reading or a gap, never
+    // a live census (see `nom_quantity::counts_live_entry_event_population`).
+    parse_quantity_ref_with_context_arms(text, ctx)
+        .filter(|qty| !nom_quantity::counts_live_entry_event_population(qty))
+}
+
+fn parse_quantity_ref_with_context_arms(text: &str, ctx: &mut ParseContext) -> Option<QuantityRef> {
     let trimmed = text.trim().trim_end_matches('.');
 
     // Try nom combinator first for simple exact-match patterns.

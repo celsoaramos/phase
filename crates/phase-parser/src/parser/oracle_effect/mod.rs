@@ -54468,6 +54468,21 @@ fn effect_moves_untargeted_population(effect: &Effect) -> bool {
     )
 }
 
+/// CR 608.2c: the clause moves or destroys a population its text names in the
+/// plural ("all permanent cards exiled with this enchantment"), and continues
+/// into no instruction of its own. A singular "it" cannot name that population:
+/// a population printed as a singular description ("the Borg assimilated with
+/// ~") is still its antecedent, and a compound continuation ("… and choose a
+/// creature you control") introduces one.
+fn clause_moves_plural_population_alone(clause: &ClauseIr) -> bool {
+    effect_moves_untargeted_population(&clause.parsed.effect)
+        && clause.parsed.sub_ability.is_none()
+        && clause
+            .source
+            .fragment()
+            .is_some_and(|fragment| nom_primitives::scan_contains(&fragment.to_lowercase(), "all "))
+}
+
 fn classify_prior_clause(clause: &ClauseIr) -> ChainPriorPublishers {
     if clause_ir_is_exile_producer(clause) {
         ChainPriorPublishers::IncludesExile
@@ -67664,7 +67679,7 @@ fn parse_effect_chain_ir_body(
             && builder
                 .clauses()
                 .last()
-                .is_some_and(|clause| effect_moves_untargeted_population(&clause.parsed.effect))
+                .is_some_and(clause_moves_plural_population_alone)
             && builder.clauses().iter().all(|clause| {
                 effect_moves_untargeted_population(&clause.parsed.effect)
                     || !has_typed_target_widened(&clause.parsed.effect)

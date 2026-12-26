@@ -32734,6 +32734,9 @@ mod characteristic_read_classification_tests {
             FilterProp::Owned {
                 controller: ControllerRef::You,
             },
+            FilterProp::EnteredUnderControlOf {
+                controller: ControllerRef::You,
+            },
             FilterProp::HasAttachment {
                 kind: AttachmentKind::Aura,
                 controller: Some(ControllerRef::You),
@@ -33067,6 +33070,9 @@ mod declared_group_binder_tests {
                 controller: with.clone(),
             },
             FilterProp::Owned {
+                controller: with.clone(),
+            },
+            FilterProp::EnteredUnderControlOf {
                 controller: with.clone(),
             },
             FilterProp::HasAttachment {

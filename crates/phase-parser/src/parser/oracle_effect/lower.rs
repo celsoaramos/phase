@@ -3852,7 +3852,19 @@ pub(super) fn dig_entry_rider_gate<'a>(
         Effect::Dig {
             destination: Some(Zone::Battlefield),
             ..
-        } => object_gate_filter(cond),
+        } => object_gate_filter(cond).or(match cond {
+            // The same gate read through the kept card's entry ("a creature card
+            // from among them" is a single pick whose "that card" is the card
+            // that entered this way): the kept card is the only object the Dig
+            // moves onto the battlefield.
+            AbilityCondition::ZoneChangedThisWay {
+                filter,
+                destination: None | Some(Zone::Battlefield),
+                arrival_controller: None,
+                ..
+            } => Some(filter),
+            _ => None,
+        }),
         _ => None,
     }
 }

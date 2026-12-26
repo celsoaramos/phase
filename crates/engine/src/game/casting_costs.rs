@@ -18661,10 +18661,6 @@ fn finalize_cast_pre_payment_checks(
     })
 }
 
-/// CR 107.4f + CR 601.2f: Variant of `finalize_cast` that threads explicit per-shard
-/// Phyrexian choices through `pay_mana_cost_with_choices`. `None` preserves
-/// auto-decide behavior.
-
 /// CR 601.2b: the cost-paid marker a cast variant puts on the spell, for the
 /// alternative costs whose "if this spell's <variant> cost was paid" the spell
 /// reads (CR 702.143a foretell, CR 702.176a impending, CR 702.187b mayhem,
@@ -18685,6 +18681,9 @@ pub(super) fn cast_variant_paid_marker(
     }
 }
 
+/// CR 107.4f + CR 601.2f: Variant of `finalize_cast` that threads explicit per-shard
+/// Phyrexian choices through `pay_mana_cost_with_choices`. `None` preserves
+/// auto-decide behavior.
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn finalize_cast_with_phyrexian_choices(

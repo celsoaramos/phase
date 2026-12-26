@@ -151,6 +151,24 @@ fn authority_matrix() -> Value {
             }],
             "composition_policy": "semantic transition at the turn boundary; never edited row by row."
         }));
+    // The compressed P0 snapshot also predates the aggregate budget of an open
+    // resolution-time ChangeZone choice. Like `list_slot_choice_joins_chain_set`,
+    // it is set when that prompt is raised and cleared once its answer is
+    // accepted.
+    matrix["fields"]
+        .as_array_mut()
+        .expect("CR733 authority matrix must contain a fields array")
+        .push(serde_json::json!({
+            "field": "zone_choice_selection_constraints",
+            "classification": "proposed_authority",
+            "final_authority": "crate::game::effects::apply_resolution_prompt_transition (P2, new)",
+            "command_family": "Continuation/prompt state",
+            "command_scopes": [{
+                "family": "Continuation/prompt state",
+                "scope": "a resolution-time ChangeZone prompt records its aggregate selection budget; an accepted answer to that prompt clears it."
+            }],
+            "composition_policy": "top-frame semantic transition only; overwritten when the ChangeZone prompt is raised and cleared by that prompt's accepted answer, never carried to another prompt."
+        }));
     matrix
 }
 
