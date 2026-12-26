@@ -121,10 +121,13 @@ pub(crate) fn enchant_restrictions(
 
 /// Whether generic keyword removal strips this candidate.
 /// CR 702.11d + CR 702.11e: losing hexproof removes all qualified hexproof
-/// abilities. Other removal operands keep their existing same-variant scope.
+/// abilities. CR 702.22b: losing banding removes every "bands with other"
+/// ability as well. Other removal operands keep their existing same-variant
+/// scope.
 pub(crate) fn keyword_matches_removal(candidate: &Keyword, removed: &Keyword) -> bool {
     std::mem::discriminant(candidate) == std::mem::discriminant(removed)
         || (removed == &Keyword::Hexproof && candidate.kind() == KeywordKind::Hexproof)
+        || (removed == &Keyword::Banding && matches!(candidate, Keyword::BandsWithOther(_)))
 }
 
 /// CR 603.10 + CR 608.2i + CR 400.7: what a filter door holds when it asks
@@ -2211,7 +2214,7 @@ fn protection_prop_matches(
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities

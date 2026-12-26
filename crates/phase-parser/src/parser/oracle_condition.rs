@@ -340,6 +340,19 @@ fn static_condition_to_restriction_condition(
                 filter: TargetFilter::Typed(typed.clone()),
             })
         }
+        // CR 404.1 + CR 404.2 + CR 602.5: "only if three or more creature cards
+        // are above this card" (Ashen Ghoul) — the graveyard-order filter on the
+        // source has an exact evaluator.
+        StaticCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(ref typed),
+        } if typed.type_filters.is_empty()
+            && typed.controller.is_none()
+            && matches!(typed.properties.as_slice(), [FilterProp::CardsAbove { .. }]) =>
+        {
+            Some(ParsedCondition::SourceMatchesFilter {
+                filter: TargetFilter::Typed(typed.clone()),
+            })
+        }
         // CR 602.1b + CR 702.122a: "Activate only if this permanent is a creature"
         // (Flywheel Racer, a Vehicle) reads the source's current card types, so a
         // crewed Vehicle qualifies.

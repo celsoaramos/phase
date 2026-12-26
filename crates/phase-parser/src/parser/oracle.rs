@@ -16208,6 +16208,35 @@ fn parse_activation_before_window_gate(i: &str) -> OracleResult<'_, ActivationRe
             ActivationRestriction::BeforeAttackersDeclared,
             alt((tag("before attackers are declared"), tag("before combat"))),
         ),
+        // CR 512.1 + CR 513.1: "before the end step" — any step of the turn
+        // that precedes the ending phase's end and cleanup steps (Mana Cache).
+        value(
+            ActivationRestriction::RequiresCondition {
+                condition: Some(ParsedCondition::Not {
+                    condition: Box::new(ParsedCondition::CurrentPhaseIs {
+                        phases: vec![Phase::End, Phase::Cleanup],
+                    }),
+                }),
+            },
+            tag("before the end step"),
+        ),
+        // CR 506.1 + CR 511.1: "before the end of combat step" — any step of
+        // the turn before the combat phase's last step (Dwarven Sea Clan).
+        value(
+            ActivationRestriction::RequiresCondition {
+                condition: Some(ParsedCondition::Not {
+                    condition: Box::new(ParsedCondition::CurrentPhaseIs {
+                        phases: vec![
+                            Phase::EndCombat,
+                            Phase::PostCombatMain,
+                            Phase::End,
+                            Phase::Cleanup,
+                        ],
+                    }),
+                }),
+            },
+            tag("before the end of combat step"),
+        ),
     ))
     .parse(i)
 }
@@ -16232,7 +16261,13 @@ fn parse_activation_timing_restriction(phrase: &str) -> Option<Vec<ActivationRes
         // `contains`/`split_once` dispatch. Preserves the single-gate behavior
         // above (a bare "during an opponent's turn" still returns one restriction).
         let compound = (
-            alt((tag::<_, _, OracleError<'_>>(" and only "), tag(", "))),
+            // "during their turn before the end step" (Mana Cache) joins the
+            // two halves with a bare space.
+            alt((
+                tag::<_, _, OracleError<'_>>(" and only "),
+                tag(", "),
+                tag(" "),
+            )),
             parse_activation_before_window_gate,
         )
             .parse(rest);
@@ -16553,6 +16588,8 @@ enum ActivationTurnWindow {
     WholeTurn,
     /// "upkeep" — the upkeep step only.
     Upkeep,
+    /// "draw step" — the draw step only (Well of Knowledge).
+    DrawStep,
 }
 
 /// The turn-role axis of a `during ...` activation gate. Both possessive
@@ -16584,6 +16621,7 @@ fn parse_activation_turn_window(i: &str) -> OracleResult<'_, ActivationTurnWindo
             ActivationTurnWindow::Upkeep,
             tag::<_, _, OracleError<'_>>("upkeep"),
         ),
+        value(ActivationTurnWindow::DrawStep, tag("draw step")),
         value(ActivationTurnWindow::WholeTurn, tag("turn")),
     ))
     .parse(i)
@@ -16639,6 +16677,15 @@ fn activation_turn_gate(
         (ActivationTurnRole::Opponents, ActivationTurnWindow::Upkeep) => {
             opponents_upkeep_activation_restriction()
         }
+        // CR 602.5b + CR 504.1: "during your/their draw step" — the activating
+        // player's own turn, draw step only. "their" names the activating
+        // player once "any player may activate" admits other activators.
+        (ActivationTurnRole::Yours, ActivationTurnWindow::DrawStep) => {
+            turn_step_activation_restriction(ParsedCondition::IsYourTurn, Phase::Draw)
+        }
+        (ActivationTurnRole::Opponents, ActivationTurnWindow::DrawStep) => {
+            turn_step_activation_restriction(opponents_turn_activation_condition(), Phase::Draw)
+        }
     }
 }
 
@@ -16672,6 +16719,15 @@ fn opponents_upkeep_activation_restriction() -> ActivationRestriction {
                     phases: vec![Phase::Upkeep],
                 },
             ],
+        }),
+    }
+}
+
+/// CR 602.5b + CR 500.1: a turn-owner leaf composed with one step of that turn.
+fn turn_step_activation_restriction(turn: ParsedCondition, step: Phase) -> ActivationRestriction {
+    ActivationRestriction::RequiresCondition {
+        condition: Some(ParsedCondition::And {
+            conditions: vec![turn, ParsedCondition::CurrentPhaseIs { phases: vec![step] }],
         }),
     }
 }

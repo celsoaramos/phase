@@ -15462,6 +15462,18 @@ fn admitted_one_shot_effect(effect: &Effect) -> bool {
             target: TargetFilter::Typed(typed),
             ..
         } => typed.controller == Some(ControllerRef::You),
+        // CR 701.21a + CR 614.12: "As ~ enters, sacrifice all lands you
+        // control" (Overlaid Terrain) — every permanent of a population you
+        // control, so nothing is chosen; the entrant is not yet on the
+        // battlefield and so is not among them.
+        Effect::Sacrifice {
+            target: target @ TargetFilter::Typed(typed),
+            count:
+                crate::types::ability::SacrificeSelection::Count(QuantityExpr::Ref {
+                    qty: QuantityRef::ObjectCount { filter },
+                }),
+            ..
+        } => typed.controller == Some(ControllerRef::You) && filter == target,
         _ => false,
     }
 }
@@ -19732,24 +19744,72 @@ pub(crate) fn prevented_this_way_rider_source_gate(fragment: &str) -> Option<Opt
     .parse(fragment.trim_start())
     .ok()?;
 
-    // Qualified form: "... from a[n] <type> source is prevented this way,".
-    if let Ok((after_source, type_filter)) = parse_prevented_source_type_qualifier(rest) {
-        if tag::<_, _, OracleError<'_>>(" is prevented this way,")
-            .parse(after_source)
-            .is_ok()
-        {
-            return Some(Some(TargetFilter::Typed(
-                TypedFilter::default().with_type(type_filter),
-            )));
-        }
-        return None;
+    // Qualified form: "... from <source> is prevented this way,".
+    if let Ok((after_source, gate)) = parse_prevented_source_qualifier(rest) {
+        return prevented_this_way_tail(after_source).then_some(Some(gate));
     }
 
     // Bare form: "damage is prevented this way,".
-    tag::<_, _, OracleError<'_>>(" is prevented this way,")
-        .parse(rest)
+    prevented_this_way_tail(rest).then_some(None)
+}
+
+/// CR 615.5: the rider's " is prevented this way[ this turn]," tail. The
+/// optional " this turn" (Samite Ministration) restates the shield's own
+/// duration; the rider rides the shield, so it cannot outlast it.
+fn prevented_this_way_tail(input: &str) -> bool {
+    (
+        tag::<_, _, OracleError<'_>>(" is prevented this way"),
+        opt(tag(" this turn")),
+        tag(","),
+    )
+        .parse(input)
         .is_ok()
-        .then_some(None)
+}
+
+/// CR 120.1 + CR 615.5: the prevented event's damage-source qualifier. A core
+/// type word ("a creature source" — Comeuppance) keeps its typed form; any other
+/// source phrase ("a black source", "a black or red source" — Shadowbane,
+/// Samite Ministration) reuses the damage-source subject grammar the prevention
+/// shields themselves read.
+fn parse_prevented_source_qualifier(input: &str) -> OracleResult<'_, TargetFilter> {
+    alt((
+        map(parse_prevented_source_type_qualifier, |type_filter| {
+            TargetFilter::Typed(TypedFilter::default().with_type(type_filter))
+        }),
+        parse_prevented_source_color_qualifier,
+        map_opt(
+            preceded(
+                (tag(" from "), opt(alt((tag("an "), tag("a "))))),
+                take_until(" is prevented this way"),
+            ),
+            parse_damage_source_subject_filter,
+        ),
+    ))
+    .parse(input)
+}
+
+/// CR 105.2 + CR 120.1: " from a black source" / " from a black or red source"
+/// (Shadowbane, Samite Ministration): the prevented event's source has one of
+/// the listed colors. One color is a single `HasColor` leg; a list is the union
+/// of one leg per color.
+fn parse_prevented_source_color_qualifier(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (input, _) = (tag(" from "), opt(alt((tag("an "), tag("a "))))).parse(input)?;
+    let (input, colors) = separated_list1(
+        alt((tag(", or "), tag(" or "), tag(", "))),
+        nom_primitives::parse_color,
+    )
+    .parse(input)?;
+    let (input, _) = tag(" source").parse(input)?;
+    let leg = |color| {
+        TargetFilter::Typed(TypedFilter::default().properties(vec![FilterProp::HasColor { color }]))
+    };
+    let filter = match colors.as_slice() {
+        [color] => leg(*color),
+        _ => TargetFilter::Or {
+            filters: colors.into_iter().map(leg).collect(),
+        },
+    };
+    Ok((input, filter))
 }
 
 /// CR 120.1 + CR 205.2a: Parse the " from a[n] `<type>` source" qualifier on a

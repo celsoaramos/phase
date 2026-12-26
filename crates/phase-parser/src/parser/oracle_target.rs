@@ -6160,6 +6160,18 @@ fn parse_type_phrase_folding_unbound<'a>(
     if let Ok((rest, ())) = parse_opponent_choice_qualifier(remaining_opp_choice) {
         pos += opp_choice_offset + (remaining_opp_choice.len() - rest.len());
         ctx.target_chooser = Some(TargetFilter::Opponent);
+    } else if let Ok((rest, _)) = alt((
+        tag::<_, _, OracleError<'_>>("of defending player's choice"),
+        tag("of defending player’s choice"),
+    ))
+    .parse(remaining_opp_choice)
+    {
+        // CR 601.2c + CR 506.2: "target creature of defending player's choice"
+        // (Erithizon) — the defending player announces this slot's target.
+        pos += opp_choice_offset + (remaining_opp_choice.len() - rest.len());
+        ctx.target_chooser = Some(TargetFilter::DefendingPlayer {
+            reading: crate::types::ability::AttackRelationReading::Current,
+        });
     }
 
     // CR 601.2c + CR 109.4: A target's announcing-player qualifier can precede
@@ -7701,7 +7713,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -12331,10 +12343,17 @@ pub(crate) fn parse_exile_cost_paid_object<'a>(
     input: &'a str,
     ctx: &ParseContext,
 ) -> OracleResult<'a, ()> {
-    let exile_is_cost = ctx.current_ability_exile_cost_zone.is_some();
+    if ctx.current_ability_exile_cost_zone.is_none() {
+        return Err(oracle_err(input));
+    }
     let (rest, _) = opt(tag("the ")).parse(input)?;
-    let (rest, _) = nom::combinator::verify(tag("exiled "), |_: &str| exile_is_cost).parse(rest)?;
-    parse_cost_paid_object_noun(rest)
+    alt((
+        preceded(tag("exiled "), parse_cost_paid_object_noun),
+        // CR 118.1 + CR 608.2k: "the card exiled this way" in an ability whose
+        // cost exiles one card (Holistic Wisdom) names that cost-paid card.
+        terminated(parse_cost_paid_object_noun, tag(" exiled this way")),
+    ))
+    .parse(rest)
 }
 
 /// Whether a "that were put there from <zone>" history suffix may stand
@@ -12728,6 +12747,38 @@ fn zone_for_scope(props: &[FilterProp]) -> Option<Zone> {
 }
 
 pub(crate) fn parse_shared_quality_clause<'a>(
+    input: &'a str,
+    ctx: &ParseContext,
+) -> nom::IResult<&'a str, FilterProp, OracleError<'a>> {
+    alt((
+        |i| parse_relative_shared_quality_clause(i, ctx),
+        |i| parse_possessive_colors_clause(i, ctx),
+    ))
+    .parse(input)
+}
+
+/// CR 105.2: "of each of <reference>'s colors" — a card "of each of the
+/// sacrificed creature's colors" is a card of any one of that object's colors,
+/// i.e. a card that shares a color with it (Mind Extraction). A colorless
+/// reference has no colors, so nothing matches.
+fn parse_possessive_colors_clause<'a>(
+    input: &'a str,
+    ctx: &ParseContext,
+) -> nom::IResult<&'a str, FilterProp, OracleError<'a>> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("of each of ").parse(input)?;
+    let (rest, reference) = parse_shared_quality_reference(rest, ctx)?;
+    let (rest, _) = (alt((tag("'s"), tag("’s"))), tag(" colors")).parse(rest)?;
+    Ok((
+        rest,
+        FilterProp::SharesQuality {
+            quality: SharedQuality::Color,
+            reference: Some(Box::new(reference)),
+            relation: SharedQualityRelation::Shares,
+        },
+    ))
+}
+
+fn parse_relative_shared_quality_clause<'a>(
     input: &'a str,
     ctx: &ParseContext,
 ) -> nom::IResult<&'a str, FilterProp, OracleError<'a>> {
@@ -15292,10 +15343,25 @@ fn parse_zone_position_ref<'a>(text: &'a str, lower: &str) -> Option<(TargetFilt
         ("graveyard", "graveyards", Zone::Graveyard),
     ];
 
+    // CR 506.2 + CR 404.2: "defending player's graveyard" names the one
+    // defending player as the pile's owner (Bone Dancer).
+    let mut owner_prop: Option<FilterProp> = None;
     // Check "each player's" / "each opponent's" / "target player's" / "target opponent's"
     let (controller, after_possessive) =
         if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("each player's ").parse(after_of) {
             (None, rest) // All players
+        } else if let Ok((rest, _)) = alt((
+            tag::<_, _, OracleError<'_>>("defending player's "),
+            tag("defending player’s "),
+        ))
+        .parse(after_of)
+        {
+            owner_prop = Some(FilterProp::Owned {
+                controller: ControllerRef::DefendingPlayer {
+                    reading: AttackRelationReading::Current,
+                },
+            });
+            (None, rest)
         } else if let Ok((rest, _)) = alt((
             tag::<_, _, OracleError<'_>>("each opponent's "),
             tag("each opponents' "),
@@ -15331,7 +15397,8 @@ fn parse_zone_position_ref<'a>(text: &'a str, lower: &str) -> Option<(TargetFilt
         for word in [zone_word, zone_plural] {
             if let Ok((zone_rest, _)) = tag::<_, _, OracleError<'_>>(word).parse(after_possessive) {
                 let consumed = lower.len() - zone_rest.len();
-                let mut properties = vec![FilterProp::InZone { zone: *zone }];
+                let mut properties: Vec<FilterProp> = owner_prop.iter().cloned().collect();
+                properties.push(FilterProp::InZone { zone: *zone });
                 // CR 404.1 + CR 404.2: "the top [type] card of <possessive>
                 // graveyard" is ONE card — the topmost among that pile's cards
                 // of the named type — not any matching card in it.

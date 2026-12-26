@@ -1549,7 +1549,14 @@ fn begin_mana_ability_activation(
     // its owner. `controller_or_owner` is the single authority for that selection
     // and keeps the CR 109.4c command-zone emblem on its controller. This runs
     // ahead of the `activation_zone` check below, so it sees every zone.
-    if source.controller_or_owner() != player {
+    // CR 602.2 + CR 605.1a: an "Any player may activate this ability" mana
+    // ability (Mana Cache) admits any player through the shared gate.
+    if !super::casting::player_may_begin_activating(
+        state,
+        player,
+        source.controller_or_owner(),
+        ability_def.activator_filter.as_ref(),
+    ) {
         return Err(EngineError::NotYourPriority);
     }
     let required_zone = ability_def.activation_zone.unwrap_or(Zone::Battlefield);
@@ -2608,7 +2615,14 @@ pub(crate) fn mana_ability_ready_without_simulation_gated(
     // Routing through it rather than swapping in `.owner` is what keeps the command
     // zone correct: CR 109.4c makes an emblem an object that DOES have a controller
     // while sitting in the command zone, and the helper carries that exception.
-    if obj.controller_or_owner() != player {
+    // CR 602.2 + CR 605.1a: "Any player may activate this ability" (Mana Cache)
+    // is the object saying otherwise; the shared permission gate reads it.
+    if !super::casting::player_may_begin_activating(
+        state,
+        player,
+        obj.controller_or_owner(),
+        ability_def.activator_filter.as_ref(),
+    ) {
         return false;
     }
     // CR 113.6 + CR 113.6b: A permanent's abilities function only on the battlefield by

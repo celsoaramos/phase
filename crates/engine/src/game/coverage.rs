@@ -1487,9 +1487,14 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                 parts.push(format!("that could produce {mana:?} mana"))
             }
             FilterProp::TopOfLibrary => parts.push("on top of a library".into()),
-            FilterProp::CardDirectlyAbove { filter } => {
-                parts.push(format!("with {} directly above it", fmt_target(filter)))
-            }
+            FilterProp::CardsAbove { filter, reach } => match reach {
+                crate::types::ability::GraveyardAboveReach::Directly => {
+                    parts.push(format!("with {} directly above it", fmt_target(filter)))
+                }
+                crate::types::ability::GraveyardAboveReach::AtLeast { count } => parts.push(
+                    format!("with {count} or more {} above it", fmt_target(filter)),
+                ),
+            },
             FilterProp::TopOfGraveyard { among } => {
                 parts.push(format!("topmost {} in its graveyard", fmt_target(among)))
             }
@@ -9062,8 +9067,20 @@ pub fn compute_card_face_coverage(
     }
     check_subtype_lexicon(face, valid_subtypes, &mut missing);
     check_resolver_features(face, &mut missing);
+    // CR 702.148a-b + CR 612: a Cleave face's printed-cost parse reads the
+    // Oracle text with its bracket characters dropped (the bracketed words
+    // kept), so the silent-drop audit compares that same text: a line such as
+    // "Return target [Wolf or Werewolf] creature ..." is covered by its
+    // bracket-free description. Mirrors the semantic audit's Cleave gate.
+    let audited_oracle_text = if face.cleave_variant.is_some() {
+        face.oracle_text
+            .as_deref()
+            .map(|text| apply_bracket_mode(text, BracketMode::KeepContent))
+    } else {
+        face.oracle_text.clone()
+    };
     check_silent_drops(
-        &face.oracle_text,
+        &audited_oracle_text,
         &face.name,
         &parse_details,
         &face.static_abilities,

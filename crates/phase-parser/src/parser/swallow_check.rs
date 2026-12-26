@@ -6329,6 +6329,26 @@ fn detect_condition_if(
     if any_ability_has_conditional_mana_spell_grant(parsed) {
         return;
     }
+    // CR 201.2a + CR 608.2c: "you may put one of those cards onto the battlefield
+    // if it has the same name as a permanent" (Mitotic Manipulation) — the gate
+    // is the dig's kept-card filter, a name match against any permanent.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains(" if it has the same name as a")
+        && evidence.any_effect(|e| {
+            matches!(
+                e,
+                Effect::Dig {
+                    filter: TargetFilter::Typed(tf),
+                    ..
+                } if tf
+                    .properties
+                    .iter()
+                    .any(|p| matches!(p, FilterProp::NameMatchesAnyPermanent { .. }))
+            )
+        })
+    {
+        return;
+    }
     // CR 603.4 + CR 120.4b: "if at least one permanent or player was dealt
     // exactly N of that damage" (Matoc, Lavamancer) is the trigger's per-source
     // damage-share threshold, carried as `damage_amount` with

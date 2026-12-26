@@ -4644,6 +4644,7 @@ fn is_exile_resolving_return_rider(sub: &AbilityDefinition) -> bool {
 }
 
 pub(super) fn rewire_result_anchored_subchain(def: &mut AbilityDefinition) {
+    let self_ref_names_moved = parent_moves_its_source(def);
     if let Some(sub) = def.sub_ability.as_mut() {
         let sub_is_attach_with_zone_changed_cond = matches!(*sub.effect, Effect::Attach { .. })
             && sub
@@ -4681,7 +4682,7 @@ pub(super) fn rewire_result_anchored_subchain(def: &mut AbilityDefinition) {
             || (parent_moves_to_battlefield
                 && (sub_is_attach_with_zone_changed_cond
                     || attach_anaphor_names_moved_card
-                    || sub_targets_moved_card(sub)))
+                    || sub_targets_moved_card(sub, self_ref_names_moved)))
         {
             def.forward_result = true;
             if parent_moves_to_battlefield {
@@ -4771,7 +4772,22 @@ fn rebind_trigger_subject_rider_to_moved_card(sub: &mut AbilityDefinition) {
     }
 }
 
-fn sub_targets_moved_card(sub: &AbilityDefinition) -> bool {
+/// CR 201.5 + CR 400.7j: whether a zone-change parent can move the ability's
+/// own source — "return ~ to the battlefield" (`SelfRef`), or an anaphoric
+/// "return it" (`ParentTarget`) whose antecedent may be the source (a flicker).
+/// Only then can a later grant's `SelfRef` ("it gains haste") name the moved
+/// card. When the parent moves a card it selects by a filter, `SelfRef` keeps
+/// naming the printed source (Bone Dancer: "put the top creature card of
+/// defending player's graveyard onto the battlefield … this creature assigns no
+/// combat damage").
+fn parent_moves_its_source(def: &AbilityDefinition) -> bool {
+    matches!(
+        def.effect.target_filter(),
+        Some(TargetFilter::SelfRef | TargetFilter::ParentTarget)
+    )
+}
+
+fn sub_targets_moved_card(sub: &AbilityDefinition, self_ref_names_moved: bool) -> bool {
     if matches!(sub.effect.target_filter(), Some(TargetFilter::ParentTarget)) {
         return true;
     }
@@ -4791,27 +4807,26 @@ fn sub_targets_moved_card(sub: &AbilityDefinition) -> bool {
         static_abilities, ..
     } = &*sub.effect
     {
-        if static_abilities.iter().any(|s| {
-            matches!(
-                s.affected.as_ref(),
-                Some(TargetFilter::SelfRef | TargetFilter::ParentTarget)
-            )
+        if static_abilities.iter().any(|s| match s.affected.as_ref() {
+            Some(TargetFilter::ParentTarget) => true,
+            Some(TargetFilter::SelfRef) => self_ref_names_moved,
+            _ => false,
         }) {
             return true;
         }
     }
     if let Effect::CreateDelayedTrigger { effect, .. } = &*sub.effect {
-        if sub_targets_moved_card(effect) {
+        if sub_targets_moved_card(effect, self_ref_names_moved) {
             return true;
         }
     }
     if let Some(nested) = sub.sub_ability.as_ref() {
-        if sub_targets_moved_card(nested) {
+        if sub_targets_moved_card(nested, self_ref_names_moved) {
             return true;
         }
     }
     if let Some(else_branch) = sub.else_ability.as_ref() {
-        if sub_targets_moved_card(else_branch) {
+        if sub_targets_moved_card(else_branch, self_ref_names_moved) {
             return true;
         }
     }
@@ -9444,9 +9459,20 @@ pub(crate) fn parse_controls_permanent_predicate<'a>(
     // and selects exactly the tied-for-most set; all-equal (incl. all-at-0) means
     // everyone, per the Tectonic Hellion "if everyone controls the same number,
     // everyone …" ruling.
-    if let Some(((), after_verb)) = nom_on_lower(rest, &lower, |i| {
-        let (i, _) = alt((tag("controls the most "), tag("control the most "))).parse(i)?;
-        Ok((i, ()))
+    //
+    // "who controls the fewest <type>" (Gor Muldrak, Amphinologist) is the
+    // same superlative over the cross-player MINIMUM, compared with LE (no
+    // player's count is below the min), selecting exactly the tied-for-fewest.
+    if let Some(((comparator, aggregate), after_verb)) = nom_on_lower(rest, &lower, |i| {
+        let (i, _) = alt((tag("controls the "), tag("control the "))).parse(i)?;
+        alt((
+            value(
+                (Comparator::GE, AggregateFunction::Max),
+                tag::<_, _, OracleError<'_>>("most "),
+            ),
+            value((Comparator::LE, AggregateFunction::Min), tag("fewest ")),
+        ))
+        .parse(i)
     }) {
         let (filter, remainder) = parse_type_phrase_folding_with_ctx(after_verb, ctx);
         // Honest-red guard: reject Any / content-empty filters so a type phrase
@@ -9463,11 +9489,11 @@ pub(crate) fn parse_controls_permanent_predicate<'a>(
         let count = QuantityExpr::Ref {
             qty: QuantityRef::ControlledByEachPlayer {
                 filter: filter.clone(),
-                aggregate: AggregateFunction::Max,
+                aggregate,
                 relation: crate::types::ability::PlayerRelation::All,
             },
         };
-        return Some((Comparator::GE, count, filter, remainder));
+        return Some((comparator, count, filter, remainder));
     }
 
     // "who controls " / "who doesn't control " — one alt() arm per presence axis.

@@ -1458,7 +1458,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -17388,7 +17388,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::HasManaAbility
                 | FilterProp::CouldProduceMana { .. }
                 | FilterProp::TopOfLibrary
-                | FilterProp::CardDirectlyAbove { .. }
+                | FilterProp::CardsAbove { .. }
                 | FilterProp::TopOfGraveyard { .. }
                 | FilterProp::HasActivatedAbility { .. }
                 | FilterProp::HasNoAbilities
@@ -35379,7 +35379,7 @@ pub fn object_permits_non_controller_activation(
 /// The activator-scoped static-ability caller is the one non-object caller: it
 /// passes a *static ability's* controller, which is a genuine controller with no
 /// owner fallback to make.
-fn player_may_begin_activating(
+pub(crate) fn player_may_begin_activating(
     state: &GameState,
     player: PlayerId,
     source_controller: PlayerId,
@@ -40659,7 +40659,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities

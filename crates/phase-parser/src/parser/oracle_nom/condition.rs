@@ -802,7 +802,15 @@ fn parse_remaining_state_presence_conditions(input: &str) -> OracleResult<'_, St
         parse_each_player_has_condition,
         parse_offered_card_mana_value_comparison,
         parse_triggering_spell_has_mana_value,
-        parse_quantity_quantity_comparison,
+        |i| {
+            alt((
+                // CR 404.1 + CR 404.2: "three or more creature cards are above
+                // this card" (Ashen Ghoul).
+                parse_cards_above_source_condition,
+                parse_quantity_quantity_comparison,
+            ))
+            .parse(i)
+        },
         parse_zone_conditions,
         parse_there_are_counters_on_source,
         // CR 105.2 + CR 611.3a: "<color> is the most common color among all
@@ -9006,13 +9014,14 @@ fn parse_source_in_zone_condition(input: &str) -> OracleResult<'_, StaticConditi
         (rest, None)
     };
     let condition = match card_above {
-        Some(filter) => StaticCondition::And {
+        Some((filter, reach)) => StaticCondition::And {
             conditions: vec![
                 condition,
                 StaticCondition::SourceMatchesFilter {
                     filter: TargetFilter::Typed(TypedFilter {
-                        properties: vec![FilterProp::CardDirectlyAbove {
+                        properties: vec![FilterProp::CardsAbove {
                             filter: Box::new(filter),
+                            reach,
                         }],
                         ..TypedFilter::default()
                     }),
@@ -9048,17 +9057,65 @@ fn parse_source_in_zone_condition(input: &str) -> OracleResult<'_, StaticConditi
 
 /// CR 404.2: " with <a card type phrase> directly above it" — the card on top
 /// of the source in its graveyard pile, read as a type filter.
-fn parse_card_directly_above_suffix(input: &str) -> OracleResult<'_, TargetFilter> {
-    let (rest, phrase) = preceded(
+/// CR 404.1 + CR 404.2: "<N> or more <type> cards are above this card" — the
+/// source is in a graveyard with at least N matching cards above it in that
+/// ordered pile (Ashen Ghoul). A source outside a graveyard has no cards above
+/// it, so the condition is false there.
+fn parse_cards_above_source_condition(input: &str) -> OracleResult<'_, StaticCondition> {
+    use crate::types::ability::GraveyardAboveReach;
+    let (rest, (count, phrase)) = (
+        terminated(parse_number, tag(" or more ")),
+        terminated(take_until(" are above "), tag(" are above ")),
+    )
+        .parse(input)?;
+    let (rest, _) = alt((tag("this card"), tag("~"), tag("it"))).parse(rest)?;
+    let (filter, remainder) = parse_type_phrase_folding(phrase);
+    if matches!(filter, TargetFilter::Any) || !remainder.trim().is_empty() {
+        return Err(oracle_err(input));
+    }
+    Ok((
+        rest,
+        StaticCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(TypedFilter {
+                properties: vec![FilterProp::CardsAbove {
+                    filter: Box::new(filter),
+                    reach: GraveyardAboveReach::AtLeast { count },
+                }],
+                ..TypedFilter::default()
+            }),
+        },
+    ))
+}
+
+/// CR 404.1 + CR 404.2: the cards above the source in its graveyard — "with a
+/// creature card directly above it" or "with three or more creature cards
+/// above it".
+fn parse_card_directly_above_suffix(
+    input: &str,
+) -> OracleResult<'_, (TargetFilter, crate::types::ability::GraveyardAboveReach)> {
+    use crate::types::ability::GraveyardAboveReach;
+    let (rest, (reach, phrase)) = preceded(
         tag(" with "),
-        terminated(take_until(" directly above it"), tag(" directly above it")),
+        alt((
+            map(
+                terminated(take_until(" directly above it"), tag(" directly above it")),
+                |phrase| (GraveyardAboveReach::Directly, phrase),
+            ),
+            map(
+                (
+                    terminated(parse_number, tag(" or more ")),
+                    terminated(take_until(" above it"), tag(" above it")),
+                ),
+                |(count, phrase)| (GraveyardAboveReach::AtLeast { count }, phrase),
+            ),
+        )),
     )
     .parse(input)?;
     let (filter, remainder) = parse_type_phrase_folding(phrase);
     if matches!(filter, TargetFilter::Any) || !remainder.trim().is_empty() {
         return Err(oracle_err(input));
     }
-    Ok((rest, filter))
+    Ok((rest, (filter, reach)))
 }
 
 fn parse_zone_list_separator(input: &str) -> OracleResult<'_, ()> {
@@ -12783,17 +12840,51 @@ fn parse_source_didnt_this_turn(input: &str) -> OracleResult<'_, StaticCondition
     // [`parse_source_attacked_this_turn`] (CR 201.5 + CR 611.3a).
     let (rest, _) = parse_explicit_self_source_subject(input)?;
     let (rest, _) = (parse_didnt, tag(" ")).parse(rest)?;
+    // "didn't <A> or <B> this turn" (Mad Dog: "didn't attack or come under
+    // your control this turn") denies every listed event, so the absences
+    // conjoin.
+    let (rest, mut absences) = terminated(
+        nom::multi::separated_list1(tag(" or "), parse_source_history_absence_verb),
+        tag(" this turn"),
+    )
+    .parse(rest)?;
+    let condition = if absences.len() == 1 {
+        absences.remove(0)
+    } else {
+        StaticCondition::And {
+            conditions: absences,
+        }
+    };
+    Ok((rest, condition))
+}
+
+/// One event a "<source> didn't ..." history clause denies.
+fn parse_source_history_absence_verb(input: &str) -> OracleResult<'_, StaticCondition> {
     alt((
+        // CR 508.1a: declared as an attacker this turn.
         value(
             make_source_history_absence(FilterProp::AttackedThisTurn { defender: None }),
-            tag("attack this turn"),
+            tag("attack"),
         ),
         value(
             make_source_history_absence(FilterProp::EnteredThisTurn),
-            tag("enter the battlefield this turn"),
+            tag("enter the battlefield"),
+        ),
+        // CR 302.6: not having come under your control this turn is having
+        // controlled it continuously since the turn began (the same
+        // continuity Erg Raiders' "unless it came under your control this
+        // turn" reads).
+        value(
+            StaticCondition::SourceMatchesFilter {
+                filter: TargetFilter::Typed(
+                    TypedFilter::default()
+                        .properties(vec![FilterProp::ControlledContinuouslySinceTurnBegan]),
+                ),
+            },
+            tag("come under your control"),
         ),
     ))
-    .parse(rest)
+    .parse(input)
 }
 
 fn make_source_history_absence(prop: FilterProp) -> StaticCondition {
@@ -18297,8 +18388,8 @@ mod tests {
         else {
             panic!("expected SourceMatchesFilter, got {:?}", conditions[1]);
         };
-        let [FilterProp::CardDirectlyAbove { filter }] = tf.properties.as_slice() else {
-            panic!("expected CardDirectlyAbove, got {:?}", tf.properties);
+        let [FilterProp::CardsAbove { filter, .. }] = tf.properties.as_slice() else {
+            panic!("expected CardsAbove, got {:?}", tf.properties);
         };
         assert!(matches!(
             filter.as_ref(),

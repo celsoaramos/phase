@@ -31146,28 +31146,46 @@ fn try_parse_discard_trigger(
     // (Guerrilla Tactics, Sand Golem, Quagnoth, Mangara's Blessing). The
     // `EventSourceControlledBy { Opponent }` constraint gates on the discard
     // event's cause; mirrors the replacement form in `oracle_replacement.rs`.
-    if tag::<_, _, OracleError<'_>>(
-        "a spell or ability an opponent controls causes you to discard this card",
+    // CR 603.2c: "... causes you to discard a card" (Spiritual Focus) is the same
+    // cause gate on any card you discard, triggering once per card discarded.
+    if let Ok((discarded, _)) = tag::<_, _, OracleError<'_>>(
+        "a spell or ability an opponent controls causes you to discard ",
     )
     .parse(event)
-    .is_ok()
     {
-        let mut def = make_base();
-        def.mode = TriggerMode::Discarded;
-        def.valid_card = Some(TargetFilter::SelfRef);
-        def.valid_target = Some(TargetFilter::Controller);
-        def.constraint = Some(
-            crate::types::ability::TriggerConstraint::EventSourceControlledBy {
-                controller: ControllerRef::Opponent,
-            },
-        );
-        // CR 113.6 + CR 113.6k: the source is the discarded card itself. By the time
-        // process_triggers scans the Discarded event, complete_discard_to_graveyard has
-        // already moved the card hand->graveyard (CR 701.9a), so the trigger must
-        // function from the graveyard it lands in (the same off-zone seam Necropotence-
-        // style self-discard triggers use).
-        def.trigger_zones = DISCARDED_SELF_TRIGGER_ZONES.to_vec();
-        return Some((TriggerMode::Discarded, def));
+        let self_ref = is_discarded_self_reference(discarded);
+        let card_filter = (!self_ref)
+            .then(|| {
+                tag::<_, _, OracleError<'_>>("one or more ")
+                    .parse(discarded)
+                    .is_err()
+                    .then(|| discard_card_filter(discarded))
+                    .flatten()
+            })
+            .flatten();
+        if self_ref || card_filter.is_some() {
+            let mut def = make_base();
+            def.mode = TriggerMode::Discarded;
+            def.valid_target = Some(TargetFilter::Controller);
+            def.constraint = Some(
+                crate::types::ability::TriggerConstraint::EventSourceControlledBy {
+                    controller: ControllerRef::Opponent,
+                },
+            );
+            if self_ref {
+                def.valid_card = Some(TargetFilter::SelfRef);
+                // CR 113.6 + CR 113.6k: the source is the discarded card itself. By the
+                // time process_triggers scans the Discarded event,
+                // complete_discard_to_graveyard has already moved the card
+                // hand->graveyard (CR 701.9a), so the trigger must function from the
+                // graveyard it lands in (the same off-zone seam Necropotence-style
+                // self-discard triggers use).
+                def.trigger_zones = DISCARDED_SELF_TRIGGER_ZONES.to_vec();
+            } else {
+                def.valid_card = card_filter;
+            }
+            return Some((TriggerMode::Discarded, def));
+        }
     }
 
     // Determine subject and find "discards"/"discard" verb using nom alt().

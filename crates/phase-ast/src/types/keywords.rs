@@ -3998,7 +3998,10 @@ impl FromStr for Keyword {
             "nonbasiclandwalk" => Ok(Keyword::Landwalk("Nonbasic".to_string())),
             "snowlandwalk" => Ok(Keyword::Landwalk("Snow".to_string())),
             // CR 702.14a: "[type]walk" for any other land subtype ("desertwalk").
+            // CR 702.14a + CR 702.14c: "[supertype] [type]walk" ("snow swampwalk")
+            // names a land with BOTH the supertype and the land type.
             other => Ok(parse_land_subtype_walk(other)
+                .or_else(|| parse_supertype_qualified_land_subtype_walk(other))
                 .map_or_else(|| Keyword::Unknown(s.to_string()), Keyword::Landwalk)),
         }
     }
@@ -4018,6 +4021,27 @@ fn parse_land_subtype_walk(name: &str) -> Option<String> {
             .is_ok()
         })
         .map(|subtype| (*subtype).to_string())
+}
+
+/// CR 702.14a: "[supertype] [type]walk" — a land subtype qualified by a
+/// supertype ("snow swampwalk", "snow forestwalk"). The canonical qualifier
+/// lists every required characteristic separated by a space ("Snow Swamp");
+/// the blocking check requires a defending land with all of them (CR 702.14c).
+/// The keyword name arrives with its spaces removed ("snowswampwalk").
+fn parse_supertype_qualified_land_subtype_walk(name: &str) -> Option<String> {
+    let (rest, supertype) = nom::sequence::terminated(
+        nom::branch::alt((
+            nom::combinator::value(
+                "Snow",
+                nom::bytes::complete::tag_no_case::<_, _, nom::error::Error<&str>>("snow"),
+            ),
+            nom::combinator::value("Legendary", nom::bytes::complete::tag_no_case("legendary")),
+        )),
+        nom::combinator::opt(tag(" ")),
+    )
+    .parse(name)
+    .ok()?;
+    parse_land_subtype_walk(rest).map(|subtype| format!("{supertype} {subtype}"))
 }
 
 pub fn normalize_bands_with_other_quality(raw: &str) -> String {

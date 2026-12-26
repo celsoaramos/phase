@@ -7341,6 +7341,29 @@ fn has_anaphoric_free_cast_ceiling(lower: &str) -> bool {
     .is_ok()
 }
 
+/// CR 608.2c + CR 105.2 + CR 205.2a: "it shares a <quality> with <reference>"
+/// as a filter on the target — the target shares at least one value of the
+/// quality with the reference object.
+fn parse_target_shares_quality_condition(text: &str, ctx: &ParseContext) -> Option<TargetFilter> {
+    let (rest, _) = (tag::<_, _, OracleError<'_>>("it"), tag(" shares a "))
+        .parse(text)
+        .ok()?;
+    let (rest, quality) = crate::parser::oracle_target::parse_shared_quality(rest).ok()?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" with ").parse(rest).ok()?;
+    let (rest, reference) =
+        crate::parser::oracle_target::parse_cost_paid_object_reference(rest, ctx).ok()?;
+    all_consuming(opt(char::<_, OracleError<'_>>('.')))
+        .parse(rest)
+        .ok()?;
+    Some(TargetFilter::Typed(TypedFilter::default().properties(
+        vec![FilterProp::SharesQuality {
+            quality,
+            reference: Some(Box::new(reference)),
+            relation: crate::types::ability::SharedQualityRelation::Shares,
+        }],
+    )))
+}
+
 /// CR 201.2 + CR 109.2: "another <type phrase> with the same name is on the
 /// battlefield" — the referent shares a name with another permanent of the
 /// described kind. Returns the referent filter; the reference keeps its
@@ -7519,6 +7542,16 @@ pub(super) fn strip_routed_suffix_conditional(
     // excludes the compared target itself ("another").
     if !ctx.in_trigger {
         if let Some(filter) = parse_another_same_name_exists_condition(condition_text) {
+            let cond =
+                referent_condition(filter, ReferentTense::Present, ObjectScope::Target, None);
+            return (general(cond), text[..if_pos].trim().to_string());
+        }
+    }
+    // CR 608.2c + CR 105.2 + CR 205.2a: "Return target card … if it shares a
+    // card type with the card exiled this way" (Holistic Wisdom) — the target
+    // shares a quality with the referenced object as the instruction resolves.
+    if !ctx.in_trigger && effect_has_declared_target(&text[..if_pos], ctx) {
+        if let Some(filter) = parse_target_shares_quality_condition(condition_text, ctx) {
             let cond =
                 referent_condition(filter, ReferentTense::Present, ObjectScope::Target, None);
             return (general(cond), text[..if_pos].trim().to_string());

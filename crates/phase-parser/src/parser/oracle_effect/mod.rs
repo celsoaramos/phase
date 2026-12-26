@@ -13517,6 +13517,39 @@ fn try_parse_no_max_hand_size_effect(tp: TextPair<'_>) -> Option<Effect> {
     })
 }
 
+/// CR 611.2a + CR 402.2: "your maximum hand size is reduced by three for the
+/// rest of the game" (Inspired Idea) printed as a spell effect — a continuous
+/// effect that changes a rule of the game for as long as stated. Like the
+/// "no maximum hand size" form it is carried on an emblem whose
+/// `MaximumHandSize` static functions from the command zone (CR 114.4); the
+/// static grammar is the single authority for the hand-size phrase itself.
+fn try_parse_max_hand_size_adjustment_effect(tp: TextPair<'_>) -> Option<Effect> {
+    let trimmed = tp.lower.trim_end().trim_end_matches('.');
+    let body: &str = alt((
+        terminated(
+            take_until::<_, _, OracleError<'_>>(" for the rest of the game"),
+            (tag(" for the rest of the game"), eof),
+        ),
+        rest,
+    ))
+    .parse(trimmed)
+    .ok()?
+    .1;
+    let body_original = &tp.original[..body.len()];
+    let def = crate::parser::oracle_static::try_parse_max_hand_size(
+        &TextPair::new(body_original, body),
+        &format!("{body_original}."),
+    )?;
+    let mut statics = vec![def];
+    declare_emblem_static_zones(&mut statics);
+    Some(Effect::CreateEmblem {
+        statics,
+        triggers: Vec::new(),
+        abilities: Vec::new(),
+        replacements: Vec::new(),
+    })
+}
+
 /// CR 608.2d: Parse "have it [verb]" / "have you [verb]" causative constructions.
 /// Used by "any opponent may" effects where the opponent causes the source or controller
 /// to perform an action (e.g., "have it deal 4 damage to them").
@@ -17706,6 +17739,9 @@ fn parse_effect_clause_inner_with_damage_context(
     // continuous effect from a resolving spell or ability that changes a rule of the game;
     // the engine carries it on an emblem object with a NoMaximumHandSize static.
     if let Some(effect) = try_parse_no_max_hand_size_effect(tp) {
+        return parsed_clause(effect);
+    }
+    if let Some(effect) = try_parse_max_hand_size_adjustment_effect(tp) {
         return parsed_clause(effect);
     }
 
@@ -31103,20 +31139,36 @@ fn try_parse_verb_and_target<'a>(
             Some(pool) => (pool, "", TargetSyntax::Descriptor),
             None => parse_return_target_with_syntax(target_text, ctx),
         };
+        // CR 400.3 + CR 608.2c: compound-splitter's remainder probe — "return
+        // all <A> on the battlefield and all <B> in graveyards to their owners'
+        // hands" (Soulquake) is ONE instruction over two zoned populations, so
+        // claim the whole clause. Mirrors the imperative return arm.
+        let (target, rem_after_union) = match is_mass
+            .then(|| imperative::try_parse_second_zoned_population(&target, rem, ctx))
+            .flatten()
+        {
+            Some(union) => (union, ""),
+            None => (target, rem),
+        };
+        rem = rem_after_union;
         if rem.is_empty() {
             rem = dest_remainder;
         }
-        let origin = infer_origin_zone(rest_lower).or_else(|| {
-            matches!(
-                target,
-                TargetFilter::TrackedSetFiltered {
-                    caused_by: Some(ThisWayCause::Exiled),
-                    ..
-                } | TargetFilter::ExiledBySource
-            )
-            .then_some(crate::types::zones::Zone::Exile)
-        });
-        let target = if returns_condition_pool {
+        let spans_zones = is_mass && target.population_zones().len() > 1;
+        let origin = (!spans_zones)
+            .then(|| infer_origin_zone(rest_lower))
+            .flatten()
+            .or_else(|| {
+                matches!(
+                    target,
+                    TargetFilter::TrackedSetFiltered {
+                        caused_by: Some(ThisWayCause::Exiled),
+                        ..
+                    } | TargetFilter::ExiledBySource
+                )
+                .then_some(crate::types::zones::Zone::Exile)
+            });
+        let target = if returns_condition_pool || spans_zones {
             target
         } else {
             add_inferred_origin_constraints_to_target(target, origin, rest_lower)
@@ -31221,7 +31273,7 @@ fn try_parse_verb_and_target<'a>(
                 }
             }
             Some(d) if d.zone == Zone::Hand => {
-                if is_mass && origin.is_some() {
+                if is_mass && (origin.is_some() || spans_zones) {
                     Some((
                         TargetedImperativeAst::ReturnAllToZone {
                             target,

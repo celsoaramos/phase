@@ -2772,11 +2772,11 @@ fn named_step_activation_cards_parse_without_gaps() {
     );
 }
 
-/// CR 602.1b: a role×step window ("during their draw step") is out of the named-step
-/// class (it carries a turn owner) and must stay an honest `Effect::Unimplemented`
-/// rather than being read as the unscoped draw step.
+/// CR 602.1b + CR 602.5b + CR 504.1: a role×step window ("during their draw
+/// step") carries its turn owner: the activator's own turn AND the draw step,
+/// never the unscoped draw step of any turn.
 #[test]
-fn role_scoped_step_window_stays_honest_unimplemented() {
+fn role_scoped_step_window_carries_its_turn_owner() {
     const WELL_OF_KNOWLEDGE: &str =
         "{2}: Draw a card. Any player may activate this ability but only during their draw step.";
     let r = parse(
@@ -2788,17 +2788,25 @@ fn role_scoped_step_window_stays_honest_unimplemented() {
     );
     assert_eq!(r.abilities.len(), 1, "got {:#?}", r.abilities);
     let ability = &r.abilities[0];
-    // Positive reach-guard: the effect itself parsed.
     assert!(matches!(ability.effect.as_ref(), Effect::Draw { .. }));
     assert!(
-        def_chain_unimplemented_descriptions(ability)
-            .iter()
-            .any(|d| d.contains("during their draw step")),
-        "the role-scoped window must stay visible as Unimplemented: {ability:#?}"
+        def_chain_unimplemented_descriptions(ability).is_empty(),
+        "the window is typed: {ability:#?}"
     );
     assert!(
-        !restrictions_mention_current_phase(&ability.activation_restrictions),
-        "'their draw step' must not be read as an unscoped step: {:?}",
+        ability
+            .activation_restrictions
+            .contains(&ActivationRestriction::RequiresCondition {
+                condition: Some(ParsedCondition::And {
+                    conditions: vec![
+                        ParsedCondition::IsYourTurn,
+                        ParsedCondition::CurrentPhaseIs {
+                            phases: vec![Phase::Draw],
+                        },
+                    ],
+                }),
+            }),
+        "'their draw step' is the activator's own draw step: {:?}",
         ability.activation_restrictions
     );
 }

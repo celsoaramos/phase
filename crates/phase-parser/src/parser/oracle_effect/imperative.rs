@@ -273,6 +273,14 @@ fn parse_library_owner_phrase<'a>(
             TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent)),
         ),
         ("target player's library", TargetFilter::Player),
+        // CR 506.2 + CR 508.5: "defending player's library" in an attack
+        // trigger names the player the source is attacking (Coral Fighters).
+        (
+            "defending player's library",
+            TargetFilter::DefendingPlayer {
+                reading: AttackRelationReading::Current,
+            },
+        ),
         // CR 108.3 + CR 608.2c: "its owner's library" names the owner of the
         // object the instruction refers back to (the triggering creature for
         // Dead Man's Chest), read at resolution.
@@ -3530,6 +3538,16 @@ pub(super) fn parse_targeted_action_ast(
                     )
                 } else {
                     let (target, _rem, syntax) = parse_return_target_with_syntax(target_text, ctx);
+                    // CR 400.3 + CR 608.2c: "return all <A> on the battlefield and
+                    // all <B> in graveyards to their owners' hands" (Soulquake) is
+                    // ONE instruction over two zoned populations.
+                    let zoned_union = is_mass
+                        .then(|| try_parse_second_zoned_population(&target, _rem, ctx))
+                        .flatten();
+                    let (target, _rem) = match zoned_union {
+                        Some(union) => (union, ""),
+                        None => (target, _rem),
+                    };
                     #[cfg(debug_assertions)]
                     assert_no_compound_remainder(_rem, text);
                     (target, syntax, QuantityExpr::Fixed { value: 0 })
@@ -3606,7 +3624,12 @@ pub(super) fn parse_targeted_action_ast(
             || returns_condition_pool
             || count.is_some()
             || (returns_to_hand && matches!(&target, TargetFilter::ExiledBySource));
-        let origin = super::infer_origin_zone(rest_lower)
+        // CR 400.3: a population whose legs each name their own zone scans the
+        // union of those zones (`origin: None`); one origin would drop a leg.
+        let spans_zones = is_mass && target.population_zones().len() > 1;
+        let origin = (!spans_zones)
+            .then(|| super::infer_origin_zone(rest_lower))
+            .flatten()
             .or_else(|| {
                 matches!(
                     target,
@@ -3634,11 +3657,12 @@ pub(super) fn parse_targeted_action_ast(
         // stamp when `parse_type_phrase_folding` did not already capture the origin zone
         // itself ("... creature card from your graveyard" parses the zone + owner
         // inline) — re-stamping an already-zoned filter would double-scope it.
-        let target = if !returns_condition_pool && target.extract_in_zone().is_none() {
-            super::add_inferred_origin_constraints_to_target(target, origin, rest_lower)
-        } else {
-            target
-        };
+        let target =
+            if !returns_condition_pool && !spans_zones && target.extract_in_zone().is_none() {
+                super::add_inferred_origin_constraints_to_target(target, origin, rest_lower)
+            } else {
+                target
+            };
         // CR 608.2c: Fail closed on a dropped "this way" back-reference
         // (Danse Macabre's "a creature card put into a graveyard this way"):
         // the single authority in `mod.rs` (`target_span_dropped_this_way_anaphor`)
@@ -3736,7 +3760,7 @@ pub(super) fn parse_targeted_action_ast(
                 } else {
                     origin
                 };
-                if is_mass && origin.is_none() {
+                if is_mass && origin.is_none() && !spans_zones {
                     // CR 205.3a + CR 608.2c: a mass bounce may carry its
                     // exclusion AFTER the destination phrase — Whelming Wave's "return
                     // all creatures to their owners' hands except for Krakens,
@@ -12562,6 +12586,9 @@ fn parse_top_count(input: &str) -> (&str, QuantityExpr) {
 enum GraveyardTopOwner {
     /// "your graveyard": the topmost-card selection keeps this owner.
     You,
+    /// CR 506.2 + CR 404.2: "defending player's graveyard" (Bone Dancer): the
+    /// object phrase binds the one defending player as the owner.
+    DefendingPlayer,
     /// Any other owner ("their", "target player's", "an opponent's", "a"),
     /// which the object phrase does not bind to one player yet.
     Other,
@@ -12586,6 +12613,14 @@ fn parse_graveyard_top_source_owner(input: &str) -> Option<(&str, GraveyardTopOw
         .ok()?;
     let owner = if tag::<_, _, OracleError<'_>>("your ").parse(rest).is_ok() {
         GraveyardTopOwner::You
+    } else if alt((
+        tag::<_, _, OracleError<'_>>("defending player's "),
+        tag("defending player’s "),
+    ))
+    .parse(rest)
+    .is_ok()
+    {
+        GraveyardTopOwner::DefendingPlayer
     } else {
         GraveyardTopOwner::Other
     };
@@ -39254,12 +39289,26 @@ mod tests {
              still reach the dig arm"
         );
 
+        // CR 506.2 + CR 508.5: "defending player's library" binds the attacked
+        // player (Coral Fighters), in either word order.
         for text in [
-            // Owners with no `TargetFilter` today (Neck Tangle, Inzerva, Coral
-            // Fighters). Honestly unparsed beats confidently controller-bound.
+            "look at the top card of defending player's library",
+            "look at one card from the top of defending player's library",
+        ] {
+            assert_eq!(
+                dig_owner_of(text),
+                Some(TargetFilter::DefendingPlayer {
+                    reading: AttackRelationReading::Current
+                }),
+                "defending player's library names the attacked player: {text:?}"
+            );
+        }
+
+        for text in [
+            // Owners with no `TargetFilter` today (Neck Tangle, Inzerva).
+            // Honestly unparsed beats confidently controller-bound.
             "look at the top card of the hydra's library",
             "look at the top two cards of each other player's library",
-            "look at the top card of defending player's library",
             // Not a library at all (Stairs to Infinity's planar deck).
             "look at the top card of your planar deck",
             // COUNT-LEADING word order, unrecognized owner. This shape reaches
@@ -39270,7 +39319,6 @@ mod tests {
             // negative row above uses the top-N order and so could not see it.
             "look at two cards from the top of an opponent's library",
             "look at two cards from the top of the hydra's library",
-            "look at one card from the top of defending player's library",
         ] {
             assert_eq!(
                 dig_owner_of(text),

@@ -8534,6 +8534,24 @@ impl AttachmentReferent {
     }
 }
 
+/// CR 404.1 + CR 404.2: which cards above a graveyard card
+/// [`FilterProp::CardsAbove`] counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum GraveyardAboveReach {
+    /// The single card directly above it matches.
+    #[default]
+    Directly,
+    /// At least `count` of the cards anywhere above it match.
+    AtLeast { count: u32 },
+}
+
+impl GraveyardAboveReach {
+    pub fn is_directly(&self) -> bool {
+        matches!(self, Self::Directly)
+    }
+}
+
 /// Individual filter properties that can be combined in a Typed filter.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -9328,13 +9346,17 @@ pub enum FilterProp {
     /// share a card type with the top card of a library can't be cast").
     /// Compose with `Owned` to name one player's library.
     TopOfLibrary,
-    /// CR 404.1 + CR 404.2: Matches a card in a graveyard that has a card
-    /// matching `filter` directly above it in that ordered pile — "if this card
-    /// is in your graveyard with a creature card directly above it" (Death
-    /// Spark, Krovikan Horror). A graveyard keeps its order and each new card
-    /// goes on top.
-    CardDirectlyAbove {
+    /// CR 404.1 + CR 404.2: Matches a card in a graveyard with cards matching
+    /// `filter` above it in that ordered pile. `reach` says how they are
+    /// counted: `Directly` is "with a creature card directly above it" (Death
+    /// Spark, Krovikan Horror); `AtLeast` is "with three or more creature cards
+    /// above it" (Nether Shadow, Ashen Ghoul). A graveyard keeps its order and
+    /// each new card goes on top.
+    #[serde(alias = "CardDirectlyAbove")]
+    CardsAbove {
         filter: Box<TargetFilter>,
+        #[serde(default, skip_serializing_if = "GraveyardAboveReach::is_directly")]
+        reach: GraveyardAboveReach,
     },
     /// CR 404.1 + CR 404.2: Matches the card in a graveyard that is topmost
     /// among the cards there matching `among` — no card above it in that
@@ -9589,7 +9611,7 @@ impl FilterProp {
             | FilterProp::HasManaAbility
             | FilterProp::CouldProduceMana { .. }
             | FilterProp::TopOfLibrary
-            | FilterProp::CardDirectlyAbove { .. }
+            | FilterProp::CardsAbove { .. }
             | FilterProp::TopOfGraveyard { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
@@ -10916,7 +10938,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -11199,7 +11221,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -11526,7 +11548,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::HasManaAbility
             | FilterProp::CouldProduceMana { .. }
             | FilterProp::TopOfLibrary
-            | FilterProp::CardDirectlyAbove { .. }
+            | FilterProp::CardsAbove { .. }
             | FilterProp::TopOfGraveyard { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
@@ -12253,7 +12275,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -15011,7 +15033,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -33707,7 +33729,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -34013,7 +34035,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities

@@ -5563,29 +5563,24 @@ fn compound_mass_exile_possessive_zone_conjunct_stays_an_honest_gap() {
     );
 }
 
-/// Tested fence: a mass RETURN to hand is dispatched with one origin zone inferred from the
-/// whole remainder, so Soulquake's two-zone conjunction ("all creatures on the battlefield
-/// and all creature cards in graveyards") would carry the wrong origin for its first leg.
-/// The population-union recognizer is deliberately limited to mass exile; this card stays
-/// an honest gap until the return paths read each leg's own zone. Reach guard: the first
-/// leg parsed as a mass move, so the compound splitter was consulted.
+/// CR 400.3: a mass RETURN over two zoned populations ("all
+/// creatures on the battlefield and all creature cards in graveyards") is one
+/// instruction over the union, with no single origin zone: each leg keeps the
+/// zone its own phrase names (Soulquake).
 #[test]
-fn compound_mass_return_two_zone_conjunct_stays_an_honest_gap() {
+fn compound_mass_return_two_zone_conjunct_is_one_union_move() {
     let def = parse_effect_chain(
         "Return all creatures on the battlefield and all creature cards in graveyards to their owners' hands.",
         AbilityKind::Spell,
     );
-    assert!(
-        matches!(&*def.effect, Effect::ChangeZoneAll { .. }),
-        "reach guard: first leg is a mass move, got {:?}",
-        def.effect
-    );
-    let sub = def.sub_ability.as_ref().expect("second leg is chained");
-    assert!(
-        matches!(&*sub.effect, Effect::Unimplemented { .. }),
-        "the mass-return conjunct must stay unsupported, got {:?}",
-        sub.effect
-    );
+    let Effect::ChangeZoneAll { origin, target, .. } = &*def.effect else {
+        panic!("expected one mass move, got {:?}", def.effect);
+    };
+    assert_eq!(*origin, None);
+    let zones = target.population_zones();
+    assert!(zones.contains(&Zone::Battlefield), "{zones:?}");
+    assert!(zones.contains(&Zone::Graveyard), "{zones:?}");
+    assert!(def.sub_ability.is_none(), "{:?}", def.sub_ability);
 }
 
 /// CR 608.2c + issue #6065: Inspiring Call — "Draw a card for each creature you
@@ -83931,7 +83926,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -101961,16 +101956,13 @@ fn put_top_of_graveyard_never_lowers_to_mill() {
 }
 
 /// CR 404.1: the graveyard-top source accepts an optional card type and any
-/// owner (including "defending player's"), and the clause is never a Mill. The
-/// unimplemented fragment is the printed clause.
+/// owner, and the clause is never a Mill. An owner the object phrase cannot
+/// bind to one player fails closed, and the unimplemented fragment is the
+/// printed clause. ("Defending player's" binds — see
+/// `put_top_creature_card_of_defending_players_graveyard_binds_its_owner`.)
 #[test]
 fn put_top_typed_card_of_graveyard_onto_battlefield_fails_closed() {
-    for owner in [
-        "defending player's",
-        "target player's",
-        "an opponent's",
-        "that player's",
-    ] {
+    for owner in ["target player's", "an opponent's", "that player's"] {
         for card in ["card", "creature card"] {
             let text = format!(
                 "Put the top {card} of {owner} graveyard onto the battlefield under your control."
@@ -116358,15 +116350,10 @@ fn hour_of_glory_chain_gates_the_hand_exile_on_the_reveal() {
 fn reveal_hand_conjunct_without_grammar_is_an_explicit_gap() {
     type GapCase<'a> = (&'a str, &'a str, &'a str, &'a [&'a str], &'a [&'a str]);
     // Fork: Persecute and Crosis ("discards all cards of that color") are read
-    // (`parse_discard_all_filter`'s chosen-color arm), so they are not listed.
+    // (`parse_discard_all_filter`'s chosen-color arm), and Mind Extraction ("all
+    // cards of each of the sacrificed creature's colors") shares a color with the
+    // cost-paid object, so they are not listed.
     let cases: &[GapCase] = &[
-        (
-            "Mind Extraction",
-            "Sorcery",
-            "As an additional cost to cast this spell, sacrifice a creature.\nTarget player reveals their hand and discards all cards of each of the sacrificed creature's colors.",
-            &[],
-            &["discard all cards of each of the sacrificed creature's colors"],
-        ),
         (
             "Persecute Artist",
             "Sorcery",

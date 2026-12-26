@@ -294,7 +294,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         FilterProp::CouldProduceMana { .. } | FilterProp::TopOfLibrary => true,
         // CR 404.2: which card sits directly above this one depends on the
         // rest of the pile.
-        FilterProp::CardDirectlyAbove { .. } => true,
+        FilterProp::CardsAbove { .. } => true,
         // CR 404.2: whether a card is topmost among matches depends on the
         // cards above it.
         FilterProp::TopOfGraveyard { .. } => true,
@@ -1094,7 +1094,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::SpentManaFromSubtype { .. }
         // CR 401.2: library position, not a characteristic.
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::InZone { .. }
         | FilterProp::AttachedTo { to: AttachmentReferent::Source }
@@ -1269,7 +1269,7 @@ fn entered_object_perturbs_filter_prop(
         // and leaves none of them, so the top cards are unchanged.
         FilterProp::TopOfLibrary => false,
         // CR 404.2: an object entering the battlefield joins no graveyard.
-        FilterProp::CardDirectlyAbove { .. } => false,
+        FilterProp::CardsAbove { .. } => false,
         FilterProp::TopOfGraveyard { .. } => false,
         // The entered object's name joins the comparison set, so any entry
         // matching the inner filter changes the "different name than each X"
@@ -3543,7 +3543,7 @@ fn filter_prop_contains_input(
             | FilterProp::HasManaAbility
             | FilterProp::CouldProduceMana { .. }
             | FilterProp::TopOfLibrary
-            | FilterProp::CardDirectlyAbove { .. }
+            | FilterProp::CardsAbove { .. }
             | FilterProp::TopOfGraveyard { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
@@ -4384,7 +4384,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -5005,7 +5005,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -7833,7 +7833,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -11237,7 +11237,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::HasManaAbility
             | FilterProp::CouldProduceMana { .. }
             | FilterProp::TopOfLibrary
-            | FilterProp::CardDirectlyAbove { .. }
+            | FilterProp::CardsAbove { .. }
             | FilterProp::TopOfGraveyard { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
@@ -11742,7 +11742,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         // CR 113.1 + CR 113.3: Spell-cast records snapshot keywords but not
@@ -13905,17 +13905,14 @@ fn matches_filter_prop(
             obj.zone == Zone::Library && state.library_of(obj.owner).front() == Some(&object_id)
         }
         // CR 404.1 + CR 404.2: a graveyard is one ordered pile whose newest
-        // card is on top (the back of the pile), so the card "directly above"
-        // this one is the next card toward the top.
-        FilterProp::CardDirectlyAbove { filter } => {
+        // card is on top (the back of the pile), so the cards "above" this one
+        // are those after it in the pile, the next one being "directly above".
+        FilterProp::CardsAbove { filter, reach } => {
             if obj.zone != Zone::Graveyard {
                 return false;
             }
             let pile = state.graveyard_of(obj.owner);
             let Some(index) = pile.iter().position(|id| *id == object_id) else {
-                return false;
-            };
-            let Some(&above) = pile.get(index + 1) else {
                 return false;
             };
             let nested_ctx = match source.controller {
@@ -13924,7 +13921,18 @@ fn matches_filter_prop(
                 }
                 None => FilterContext::from_source(state, source.id),
             };
-            matches_target_filter(state, above, filter, &nested_ctx)
+            let mut above = pile.iter().skip(index + 1);
+            match reach {
+                crate::types::ability::GraveyardAboveReach::Directly => above
+                    .next()
+                    .is_some_and(|id| matches_target_filter(state, *id, filter, &nested_ctx)),
+                crate::types::ability::GraveyardAboveReach::AtLeast { count } => {
+                    let matching = above
+                        .filter(|id| matches_target_filter(state, **id, filter, &nested_ctx))
+                        .count();
+                    matching >= *count as usize
+                }
+            }
         }
         // CR 404.1 + CR 404.2: the graveyard's top is the back of the pile, so
         // this card is topmost among `among` when it matches `among` and no
@@ -15654,7 +15662,7 @@ fn zone_change_record_matches_property(
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         // CR 113.1 + CR 113.3: Zone-change records do not snapshot all
@@ -16362,6 +16370,22 @@ fn object_shares_quality_with_reference_filter(
         return parent_target_shared_quality_values(state, source, quality).is_some_and(|values| {
             object_shares_quality_values(obj, quality, &values, &state.all_creature_types)
         });
+    }
+
+    // CR 608.2h + CR 608.2k: a cost-paid referent that has left its zone (the
+    // sacrificed creature of Mind Extraction) is read from the last-known
+    // information captured when the cost was paid. A referent still in its
+    // zone falls through to the live reads below.
+    if matches!(reference_filter, TargetFilter::CostPaidObject) {
+        if let Some(snapshot) = source
+            .ability
+            .and_then(|ability| ability.cost_paid_object.as_ref())
+            .filter(|snapshot| snapshot.live_object_id(state).is_none())
+        {
+            let values =
+                lki_shared_quality_values(&snapshot.lki, quality, &state.all_creature_types);
+            return object_shares_quality_values(obj, quality, &values, &state.all_creature_types);
+        }
     }
 
     let event_context_references =
@@ -32535,7 +32559,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::HasManaAbility
             | FilterProp::CouldProduceMana { .. }
             | FilterProp::TopOfLibrary
-            | FilterProp::CardDirectlyAbove { .. }
+            | FilterProp::CardsAbove { .. }
             | FilterProp::TopOfGraveyard { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
