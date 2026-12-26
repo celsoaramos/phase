@@ -14580,6 +14580,11 @@ fn parse_effect_clause_with_damage_context_inner(
     ctx: &mut ParseContext,
     damage_context: DamageTargetContext,
 ) -> ParsedEffectClause {
+    // CR 611.2a: a recurring play window owns its whole sentence; it must be
+    // read before any leading-conditional split peels its head as a gate.
+    if let Some(clause) = try_parse_any_turn_play_window(text, ctx, damage_context) {
+        return clause;
+    }
     // CR 115.1 + CR 205.2a + CR 601.2c: "exile up to one target nonland card OF EACH
     // CARD TYPE from your graveyard" (Uldaros Theorix) announces up to one target
     // per card type. The qualifier sits inside the target phrase, between the noun
@@ -24615,6 +24620,60 @@ enum PlayWindowHead {
     /// stated against the target and bound to the chosen player when the
     /// grant resolves.
     UntilThatPlayersNextEndStep,
+}
+
+/// The head of a recurring play window: "during any turn <condition>, …".
+fn parse_any_turn_window_head(input: &str) -> OracleResult<'_, ()> {
+    value((), alt((tag("during any turn "), tag("during a turn ")))).parse(input)
+}
+
+/// CR 611.2a + CR 508.6: "During any turn you attacked with a Rogue, you may
+/// cast that card" (Robber of the Rich, Goblin Researcher, Neyali, Neriv,
+/// Boros Strike-Captain, Rahilda). The sentence states no duration, so the
+/// permission lasts for the rest of the game (CR 611.2a); the head is the
+/// recurring window in which it may be used, not a gate on the grant. The
+/// condition rides on the permission
+/// ([`PlayPermissionStart::DuringTurnsWhere`]) and is checked whenever a play
+/// is attempted. Only a play permission carries this window; any other body,
+/// or a condition with no static form, is an honest gap.
+#[inline(never)]
+fn try_parse_any_turn_play_window(
+    text: &str,
+    ctx: &mut ParseContext,
+    damage_context: DamageTargetContext,
+) -> Option<ParsedEffectClause> {
+    let lower = text.to_lowercase();
+    nom_on_lower(text, &lower, parse_any_turn_window_head)?;
+    let gap = || parsed_clause(Effect::unimplemented("any_turn_play_window", text));
+    let (Some(LeadingCondition::Ordinary(condition, _)), body) =
+        strip_routed_chain_leading_conditional(text, ctx)
+    else {
+        return Some(gap());
+    };
+    let Some(condition) = ability_condition_to_static_condition(&condition) else {
+        return Some(gap());
+    };
+    let restore = ctx.stated_clause_duration.replace(Duration::Permanent);
+    let parsed = parse_effect_clause_with_damage_context(body.trim(), ctx, damage_context);
+    ctx.stated_clause_duration = restore;
+    let mut clause = with_clause_chain_duration(parsed, Duration::Permanent);
+    match &mut clause.effect {
+        Effect::GrantCastingPermission {
+            permission:
+                CastingPermission::PlayFromExile {
+                    duration: Duration::Permanent,
+                    starts,
+                    ..
+                },
+            ..
+        } => {
+            *starts = crate::types::ability::PlayPermissionStart::DuringTurnsWhere {
+                condition: Box::new(condition),
+            };
+            Some(clause)
+        }
+        _ => Some(gap()),
+    }
 }
 
 /// Parse a clause headed by a [`PlayWindowHead`]. Only a play permission can
@@ -62854,6 +62913,13 @@ fn strip_chain_leading_conditional(
     ctx: &mut ParseContext,
     printed_activation_body: Option<PrintedActivationBody>,
 ) -> (Option<LeadingCondition>, String) {
+    // CR 611.2a: "during any turn <condition>, you may play that card" names
+    // the recurring window of a lasting permission, not a resolution gate; the
+    // clause parser's play-window authority owns the whole sentence.
+    let lower = text.to_lowercase();
+    if nom_on_lower(text, &lower, parse_any_turn_window_head).is_some() {
+        return (None, text.to_string());
+    }
     if let Some(activation) = printed_activation_body {
         let scoped_guard = disjunctive_target_type_guard(text, clauses, ctx).or_else(|| {
             if activation.self_exile_origin == Some(Zone::Battlefield) {
@@ -66029,8 +66095,12 @@ fn parse_effect_chain_ir_body(
         // a card type with that permanent, you may reveal …") and Tithe ("If
         // target opponent controls more lands than you, you may search …"). The
         // condition is intentionally dropped — the Condition_If swallow detector
-        // still flags it as unsupported. Issue #2277.
-        let text = if condition.is_none() {
+        // still flags it as unsupported. Issue #2277. A recurring play window
+        // ("during any turn …, you may play that card") is not such a head: the
+        // clause parser's play-window authority owns it whole (CR 611.2a).
+        let text = if condition.is_none()
+            && nom_on_lower(&text, &text.to_lowercase(), parse_any_turn_window_head).is_none()
+        {
             strip_unrecognized_conditional_head_when_body_optional(&text)
         } else {
             text

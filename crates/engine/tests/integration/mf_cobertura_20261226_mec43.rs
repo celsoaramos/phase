@@ -936,3 +936,182 @@ fn case_of_the_gateway_express_parses_without_gaps() {
         Vec::<String>::new()
     );
 }
+
+const ROBBER_OF_THE_RICH: &str = "Reach, haste\nWhenever this creature attacks, if defending player has more cards in hand than you, exile the top card of their library. During any turn you attacked with a Rogue, you may cast that card and you may spend mana as though it were mana of any color to cast that spell.";
+
+struct RobberBoard {
+    runner: GameRunner,
+    robber: ObjectId,
+    bear: ObjectId,
+    /// The green sorcery on top of P1's (the defending player's) library.
+    loot: ObjectId,
+    /// The top card of P2's library — never the defending player here.
+    bystander: ObjectId,
+}
+
+/// Three players. P0 controls Robber of the Rich (a Rogue), a non-Rogue bear and
+/// two Mountains; P1 holds `p1_hand` cards with a {1}{G} sorcery on top of their
+/// library. It is P0's precombat main phase.
+fn robber_board(p1_hand: usize) -> RobberBoard {
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 11);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_basic_land(P0, ManaColor::Red);
+    sc.add_basic_land(P0, ManaColor::Red);
+    let robber = sc
+        .add_creature(P0, "Robber of the Rich", 2, 2)
+        .with_subtypes(vec!["Human", "Archer", "Rogue"])
+        .from_oracle_text_with_keywords(&["Reach", "Haste"], ROBBER_OF_THE_RICH)
+        .id();
+    let bear = sc.add_creature(P0, "Plain Bear", 2, 2).id();
+    for seat in [P0, P1, p2] {
+        for i in 0..6 {
+            sc.add_creature_to_library_top(seat, &format!("Library Card {i}"), 1, 1);
+        }
+    }
+    let loot = sc
+        .add_spell_to_library_top(P1, "Verdant Gift", false)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        })
+        .from_oracle_text("You gain 3 life.")
+        .id();
+    let bystander = sc
+        .add_creature_to_library_top(p2, "Bystander Card", 1, 1)
+        .id();
+    for i in 0..p1_hand {
+        sc.add_card_to_hand(P1, &format!("Hand Card {i}"));
+    }
+    let mut runner = sc.build();
+    for id in [robber, bear] {
+        let turn = runner.state().turn_number;
+        let obj = runner.state_mut().objects.get_mut(&id).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    RobberBoard {
+        runner,
+        robber,
+        bear,
+        loot,
+        bystander,
+    }
+}
+
+/// `attacker` attacks P1; combat runs to P0's postcombat main phase.
+fn robber_attack(runner: &mut GameRunner, attacker: ObjectId) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
+        .expect("attack declared");
+    for _ in 0..40 {
+        let state = runner.state();
+        if state.phase == Phase::PostCombatMain && state.stack.is_empty() {
+            return;
+        }
+        let action = match &state.waiting_for {
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt in combat: {other:?}"),
+        };
+        runner.act(action).expect("answer");
+    }
+    panic!("combat never reached the postcombat main phase");
+}
+
+/// Pass the table around to P0's next precombat main phase.
+fn robber_next_turn(runner: &mut GameRunner) {
+    let start = runner.state().turn_number;
+    for _ in 0..20 {
+        let state = runner.state();
+        if state.active_player == P0
+            && state.turn_number > start
+            && state.phase == Phase::PreCombatMain
+        {
+            return;
+        }
+        if state.phase == Phase::PreCombatMain {
+            runner.advance_to_phase(Phase::End);
+        }
+        runner.advance_to_phase(Phase::PreCombatMain);
+    }
+    panic!("P0's next turn never came");
+}
+
+/// CR 611.2a + CR 508.6: Robber exiles the defending player's top card, and the
+/// permission to cast it has no stated duration, so it outlasts the turn; it is
+/// usable only during a turn in which P0 attacked with a Rogue, paying {G} with
+/// red mana.
+#[test]
+fn robber_of_the_rich_casts_the_card_during_a_later_rogue_attack_turn() {
+    let mut board = robber_board(4);
+    let p2_library = board.runner.state().players[2].library.clone();
+    robber_attack(&mut board.runner, board.robber);
+    assert_eq!(board.runner.state().objects[&board.loot].zone, Zone::Exile);
+    assert_eq!(
+        board.runner.state().objects[&board.bystander].zone,
+        Zone::Library
+    );
+    assert_eq!(board.runner.state().players[2].library, p2_library);
+
+    // Next turn, before any attack and after a non-Rogue attack: no cast.
+    robber_next_turn(&mut board.runner);
+    assert!(
+        board.runner.cast(board.loot).try_resolve().is_err(),
+        "no Rogue has attacked this turn yet"
+    );
+    robber_attack(&mut board.runner, board.bear);
+    assert!(
+        board.runner.cast(board.loot).try_resolve().is_err(),
+        "only a non-Rogue attacked this turn"
+    );
+    assert_eq!(board.runner.state().objects[&board.loot].zone, Zone::Exile);
+
+    // The turn after, Robber attacks again and the window is open.
+    robber_next_turn(&mut board.runner);
+    robber_attack(&mut board.runner, board.robber);
+    let life = board.runner.life(P0);
+    board.runner.cast(board.loot).resolve();
+    assert_eq!(board.runner.life(P0), life + 3);
+    assert_eq!(
+        board.runner.state().objects[&board.loot].zone,
+        Zone::Graveyard
+    );
+    assert_eq!(board.runner.state().objects[&board.loot].owner, P1);
+}
+
+/// Control: the defending player has no more cards in hand than P0, so the
+/// intervening "if" fails and nothing is exiled.
+#[test]
+fn robber_of_the_rich_exiles_nothing_from_a_short_hand() {
+    let mut board = robber_board(0);
+    robber_attack(&mut board.runner, board.robber);
+    assert_eq!(
+        board.runner.state().objects[&board.loot].zone,
+        Zone::Library
+    );
+    assert_eq!(
+        board.runner.state().objects[&board.bystander].zone,
+        Zone::Library
+    );
+}
+
+#[test]
+fn robber_of_the_rich_parses_without_gaps() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Robber of the Rich",
+            &["Reach", "Haste"],
+            &["Creature"],
+            &["Human", "Archer", "Rogue"],
+            ROBBER_OF_THE_RICH
+        ),
+        Vec::<String>::new()
+    );
+}

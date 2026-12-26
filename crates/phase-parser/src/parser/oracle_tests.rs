@@ -6423,7 +6423,7 @@ fn pay_required_cast_up_to_n_is_not_free_cast() {
 /// may play that card" must gate the play permission on a (filtered)
 /// AttackedThisTurn condition instead of dropping the clause to
 /// Unimplemented. Neyali (token) and Boros Strike-Captain (count) both
-/// produce a gated CastFromZone with no Unimplemented chunk.
+/// produce a gated play permission with no Unimplemented chunk.
 #[test]
 fn attacked_with_filter_gates_play_permission() {
     let neyali = parse(
@@ -6454,6 +6454,72 @@ fn attacked_with_filter_gates_play_permission() {
     assert!(
         s.contains("AttackedThisTurn"), // allow-noncombinator: Debug-string assertion
         "expected an AttackedThisTurn gate, got {s}"
+    );
+}
+
+/// CR 611.2a + CR 508.6: "During any turn you attacked with ~, you may play
+/// that card" states no duration, so the grant lasts for the rest of the game
+/// and opens during each turn the attack condition holds — a lasting
+/// `PlayFromExile` with a `DuringTurnsWhere` window, never a one-shot cast
+/// gated at resolution. An unrecognized window condition stays a gap.
+#[test]
+fn any_turn_play_window_is_a_lasting_conditional_grant() {
+    use crate::types::ability::{
+        AbilityDefinition, CastingPermission, Comparator, Duration, Effect, PlayPermissionStart,
+        QuantityExpr, QuantityRef, StaticCondition, TargetFilter,
+    };
+    fn grant(def: &AbilityDefinition) -> Option<&CastingPermission> {
+        match def.effect.as_ref() {
+            Effect::GrantCastingPermission { permission, .. } => Some(permission),
+            _ => def.sub_ability.as_deref().and_then(grant),
+        }
+    }
+    let researcher = parse(
+        "When this creature enters, exile the top card of your library. During any turn you attacked with this creature, you may play that card.",
+        "Goblin Researcher",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let execute = researcher.triggers[0].execute.as_deref().expect("execute");
+    let Some(CastingPermission::PlayFromExile {
+        duration, starts, ..
+    }) = grant(execute)
+    else {
+        panic!("expected a PlayFromExile grant, got {execute:?}");
+    };
+    assert_eq!(*duration, Duration::Permanent);
+    let PlayPermissionStart::DuringTurnsWhere { condition } = starts else {
+        panic!("expected a recurring window, got {starts:?}");
+    };
+    assert!(
+        matches!(
+            condition.as_ref(),
+            StaticCondition::QuantityComparison {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::AttackedThisTurn {
+                        filter: Some(TargetFilter::SelfRef),
+                        ..
+                    }
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 1 },
+            }
+        ),
+        "the window is \"you attacked with this creature this turn\": {condition:?}"
+    );
+
+    let unparsed = parse(
+        "When this creature enters, exile the top card of your library. During any turn you sang a song, you may play that card.",
+        "Window Probe",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let s = format!("{:?}", unparsed.triggers);
+    assert!(
+        s.contains("any_turn_play_window"), // allow-noncombinator: Debug-string assertion
+        "an unrecognized window condition is a gap, not a permanent grant: {s}"
     );
 }
 

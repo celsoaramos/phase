@@ -16611,6 +16611,13 @@ pub(super) fn that_player_library_filter(ctx: &ParseContext) -> TargetFilter {
     if matches!(ctx.relative_player_scope, Some(ControllerRef::TargetPlayer)) {
         return TargetFilter::TriggeringPlayer;
     }
+    // CR 506.2 + CR 508.5: an attack trigger whose body names "defending
+    // player" (Robber of the Rich: "if defending player has more cards in hand
+    // than you, exile the top card of their library") makes that player the
+    // antecedent of "their library".
+    if let Some(ControllerRef::DefendingPlayer { reading }) = &ctx.relative_player_scope {
+        return TargetFilter::DefendingPlayer { reading: *reading };
+    }
     // "that player" binds to the player named by the trigger condition. No CR covers this:
     // CR 608.2k is the anaphora rule but its subject is a specific untargeted OBJECT, and
     // CR 109.1 excludes players from "object". Engine convention, stated rather than mis-cited.

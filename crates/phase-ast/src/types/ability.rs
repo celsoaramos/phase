@@ -6483,7 +6483,11 @@ impl CastingPermission {
     /// `UntilEndOfTurn`; every other permission has no deferred start.
     pub fn open_stated_window(&mut self) {
         match self {
-            Self::PlayFromExile { starts, .. } => *starts = PlayPermissionStart::Immediately,
+            Self::PlayFromExile { starts, .. } => {
+                if *starts == PlayPermissionStart::GranteeNextTurn {
+                    *starts = PlayPermissionStart::Immediately;
+                }
+            }
             Self::ExileWithAltCost { .. }
             | Self::ExileWithAltAbilityCost { .. }
             | Self::AdventureCreature
@@ -6582,7 +6586,7 @@ impl CastingPermission {
 
 /// CR 611.2a: when a [`CastingPermission::PlayFromExile`] grant's stated
 /// window opens.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlayPermissionStart {
     /// The grant authorizes plays as soon as it exists.
     #[default]
@@ -6593,6 +6597,15 @@ pub enum PlayPermissionStart {
     /// `Duration::UntilEndOfNextTurnOf { player: PlayerScope::Controller }`,
     /// whose turn-start arming opens it (`layers::arm_grantee_next_turn_casting_permissions`).
     GranteeNextTurn,
+    /// CR 611.2a + CR 508.6: "During any turn you attacked with a Rogue, you
+    /// may cast that card" (Robber of the Rich, Goblin Researcher, Neyali,
+    /// Boros Strike-Captain). No duration is stated, so the permission lasts
+    /// for the rest of the game; the window is open during each turn in which
+    /// `condition` holds for the grantee, evaluated with the grant's source
+    /// whenever a play is attempted. Unlike `Duration::ForAsLongAs`, a false
+    /// condition never ends the grant: it opens again on any later turn the
+    /// condition becomes true.
+    DuringTurnsWhere { condition: Box<StaticCondition> },
 }
 
 impl PlayPermissionStart {
