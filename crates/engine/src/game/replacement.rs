@@ -5011,19 +5011,28 @@ fn destroy_applier(
     state: &mut GameState,
     events: &mut Vec<GameEvent>,
 ) -> ApplyResult {
-    // Check if this replacement is a regeneration shield
-    let is_regen = state
+    let definition = state
         .objects
         .get(&rid.source)
-        .and_then(|obj| obj.replacement_definitions.get_by_rid(rid))
-        .is_some_and(|repl| {
-            matches!(
-                repl.shield_kind,
-                crate::types::ability::ShieldKind::Regeneration
-            )
-        });
+        .and_then(|obj| obj.replacement_definitions.get_by_rid(rid));
+    // Check if this replacement is a regeneration shield
+    let is_regen = definition.is_some_and(|repl| {
+        matches!(
+            repl.shield_kind,
+            crate::types::ability::ShieldKind::Regeneration
+        )
+    });
 
     if !is_regen {
+        // CR 614.1a + CR 701.8a: any other destruction replacement with an action
+        // ("If ~ would be destroyed, exile it instead"; Dr. McCoy, Surly Surgeon's
+        // "instead remove all +1/+1 counters from it and all damage already dealt
+        // to it is healed") substitutes that action for the destruction: the
+        // permanent is not destroyed, and the action runs as the replacement's
+        // continuation against the permanent that would have been destroyed.
+        if definition.is_some_and(|repl| repl.execute.is_some()) {
+            return ApplyResult::Prevented;
+        }
         return ApplyResult::Modified(event);
     }
 
@@ -15473,6 +15482,14 @@ fn apply_single_replacement(
         ProposedEvent::Damage { source_id, .. } => Some(*source_id),
         _ => None,
     };
+    // CR 614.1a + CR 608.2c: the permanent whose destruction a replacement
+    // substitutes. A replaced destruction's action ("remove all +1/+1 counters
+    // from it") reads "it" as that permanent, the same affected-object source
+    // the `Modified` arm gives a zone-change continuation.
+    let replaced_destruction_object = match &proposed {
+        ProposedEvent::Destroy { object_id, .. } => Some(*object_id),
+        _ => None,
+    };
     let proposed_event_target = match &proposed {
         ProposedEvent::Damage { target, .. } => Some(target.clone()),
         ProposedEvent::LifeGain { player_id, .. } => Some(TargetRef::Player(*player_id)),
@@ -15939,7 +15956,7 @@ fn apply_single_replacement(
                 if let Some(post) = mandatory_post_effect {
                     let drain = mandatory_post_drain(
                         post,
-                        rid.source,
+                        replaced_destruction_object.unwrap_or(rid.source),
                         // CR 109.5: same authority as the Modified arm — the
                         // prevention rider's "you" is the shield's controller.
                         // Here `source` is already the shield, so this agrees
