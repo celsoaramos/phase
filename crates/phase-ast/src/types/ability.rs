@@ -17494,7 +17494,6 @@ impl QuantityRef {
             | QuantityRef::ZoneCardCount { .. }
             | QuantityRef::BasicLandTypeCount { .. }
             | QuantityRef::UnlockedDoorCount { .. }
-            | QuantityRef::UnlockedDoorCount { .. }
             | QuantityRef::TrackedSetSize
             | QuantityRef::FilteredTrackedSetSize { .. }
             | QuantityRef::ExiledFromHandThisResolution
@@ -17670,7 +17669,6 @@ impl QuantityRef {
             | QuantityRef::ExiledCardPower { .. }
             | QuantityRef::BasicLandTypeCount { .. }
             | QuantityRef::UnlockedDoorCount { .. }
-        | QuantityRef::UnlockedDoorCount { .. }
             | QuantityRef::TrackedSetSize
             | QuantityRef::ExiledFromHandThisResolution
             // CR 608.2c: the resolution's placed-sticker record, not an object.
@@ -17804,7 +17802,6 @@ impl QuantityRef {
             | QuantityRef::ExiledCardPower { .. }
             | QuantityRef::ZoneCardCount { .. }
             | QuantityRef::BasicLandTypeCount { .. }
-            | QuantityRef::UnlockedDoorCount { .. }
             | QuantityRef::UnlockedDoorCount { .. }
             | QuantityRef::TrackedSetSize
             | QuantityRef::FilteredTrackedSetSize { .. }
