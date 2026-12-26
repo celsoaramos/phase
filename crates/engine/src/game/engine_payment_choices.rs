@@ -1140,6 +1140,48 @@ fn pay_top_library_exile_cost(
                 .collect::<Vec<_>>()
         })
         .ok_or_else(|| EngineError::InvalidAction("Player not found".to_string()))?;
+    exile_cost_cards(state, top_cards, Zone::Library, source_id, events)
+}
+
+/// CR 118.3 + CR 118.12a: an unless cost "exile <objects> from <zone>" whose
+/// eligible set is forced — no choice remains for the payer ("the top creature
+/// card of your graveyard", Barrow Ghoul; CR 404.2: a graveyard's order is
+/// fixed). Fewer eligible cards than the count make the cost unpayable; a set
+/// larger than the count is a choice this deterministic path does not make, so
+/// it reports unpayable rather than picking for the payer.
+fn pay_forced_zone_exile_cost(
+    state: &mut GameState,
+    player: PlayerId,
+    count: u32,
+    zone: Zone,
+    filter: &TargetFilter,
+    source_id: ObjectId,
+    events: &mut Vec<GameEvent>,
+) -> Result<bool, EngineError> {
+    let ctx = crate::game::filter::FilterContext::from_source_with_controller(source_id, player);
+    let eligible: Vec<ObjectId> = state
+        .objects
+        .iter()
+        .filter(|(_, obj)| obj.zone == zone)
+        .map(|(id, _)| *id)
+        .filter(|id| crate::game::filter::matches_target_filter(state, *id, filter, &ctx))
+        .collect();
+    if count == 0 || eligible.len() != count as usize {
+        return Ok(false);
+    }
+    exile_cost_cards(state, eligible, zone, source_id, events)
+}
+
+/// CR 118.12a + CR 616.1: move each cost card from `from` to exile through the
+/// replacement pipeline. A replaced, prevented or choice-pausing move fails the
+/// payment, because a partial payment is not a payment (CR 118.3).
+fn exile_cost_cards(
+    state: &mut GameState,
+    cards: Vec<ObjectId>,
+    from: Zone,
+    source_id: ObjectId,
+    events: &mut Vec<GameEvent>,
+) -> Result<bool, EngineError> {
     // Phase B (PLAN §6.2): stash the FULL post-replacement `ProposedEvent`s,
     // not degraded `(object_id, to)` pairs. The pairs discarded the event's
     // `applied: HashSet<ReplacementId>` (CR 616.1: the set of replacements
@@ -1149,11 +1191,10 @@ fn pay_top_library_exile_cost(
     // through the third mint path (`approve_post_replacement`) — a consult-
     // skipping approved delivery. Re-proposing through `move_object` would
     // double-apply the Moved definitions already applied here.
-    let mut approved_changes = Vec::with_capacity(top_cards.len());
+    let mut approved_changes = Vec::with_capacity(cards.len());
 
-    for card_id in top_cards {
-        let proposed =
-            ProposedEvent::zone_change(card_id, Zone::Library, Zone::Exile, Some(source_id));
+    for card_id in cards {
+        let proposed = ProposedEvent::zone_change(card_id, from, Zone::Exile, Some(source_id));
         match replacement::replace_event(state, proposed, events) {
             ReplacementResult::Execute(event @ ProposedEvent::ZoneChange { .. }) => {
                 approved_changes.push(event);
@@ -1192,7 +1233,7 @@ fn pay_top_library_exile_cost(
             events,
         ) {
             crate::game::zone_pipeline::ZoneDeliveryResult::Done => {}
-            // The Library → Exile destination cannot surface a CR 614.1c
+            // The <zone> → Exile destination cannot surface a CR 614.1c
             // counter-replacement pause (no battlefield entry); the arm is
             // present for exhaustiveness. A redirect to the battlefield that
             // paused would have no continuation home in this synchronous cost
@@ -1201,7 +1242,7 @@ fn pay_top_library_exile_cost(
             // builds where a debug_assert is a no-op.
             crate::game::zone_pipeline::ZoneDeliveryResult::NeedsChoice(_) => {
                 return Err(EngineError::InvalidAction(
-                    "top-library exile cost delivery surfaced a replacement pause; \
+                    "exile cost delivery surfaced a replacement pause; \
                      no continuation exists in this cost path"
                         .to_string(),
                 ));
@@ -1951,6 +1992,26 @@ pub(super) fn handle_unless_payment(
                     payment_failed = true;
                 }
             }
+            // CR 118.12a + CR 404.2: a filtered exile from a graveyard whose
+            // eligible card is forced (Barrow Ghoul, Circling Vultures: "the top
+            // creature card of your graveyard").
+            AbilityCost::Exile {
+                count,
+                zone: Some(Zone::Graveyard),
+                filter: Some(ref filter),
+            } => {
+                if !pay_forced_zone_exile_cost(
+                    state,
+                    player,
+                    count,
+                    Zone::Graveyard,
+                    filter,
+                    pending_effect.source_id,
+                    events,
+                )? {
+                    payment_failed = true;
+                }
+            }
             // CR 118.12: Return-to-hand unless cost. `from_zone` defaults to
             // battlefield (the standard shape); `Some(Zone::Graveyard)` is
             // used by Harvest Wurm and similar.
@@ -2512,15 +2573,33 @@ fn chosen_object_effect_legs(cost: &AbilityCost) -> Option<(&Effect, u32)> {
             _ => None,
         }
     }
-    match cost {
+    let (effect, repetitions) = match cost {
         AbilityCost::Composite { costs } => {
             let (first, rest) = costs.split_first()?;
             let effect = leg_effect(first)?;
             rest.iter()
                 .all(|leg| leg == first)
-                .then(|| (effect, u32::try_from(costs.len()).unwrap_or(u32::MAX)))
+                .then(|| (effect, u32::try_from(costs.len()).unwrap_or(u32::MAX)))?
         }
-        leaf => leg_effect(leaf).map(|effect| (effect, 1)),
+        leaf => (leg_effect(leaf)?, 1),
+    };
+    Some((
+        effect,
+        repetitions.saturating_mul(chosen_objects_per_leg(effect)),
+    ))
+}
+
+/// CR 118.3 + CR 400.3: how many objects one leg of a chosen-object effect cost
+/// names — "put two cards from your graveyard on the bottom of your library"
+/// (Gurzigost) is two separate choices of one card each; every other leg acts on
+/// the single object chosen for it.
+fn chosen_objects_per_leg(effect: &Effect) -> u32 {
+    match effect {
+        Effect::PutAtLibraryPosition {
+            count: crate::types::ability::QuantityExpr::Fixed { value },
+            ..
+        } => u32::try_from(*value).unwrap_or(1).max(1),
+        _ => 1,
     }
 }
 
@@ -2535,12 +2614,13 @@ fn apply_chosen_object_effect(
     object: ObjectId,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EngineError> {
-    let leg = ResolvedAbility::new(
-        effect.clone(),
-        vec![TargetRef::Object(object)],
-        source_id,
-        payer,
-    );
+    // CR 118.3: each leg acts on exactly the one object chosen for it, so a
+    // multi-card library placement moves only that card here.
+    let mut effect = effect.clone();
+    if let Effect::PutAtLibraryPosition { count, .. } = &mut effect {
+        *count = crate::types::ability::QuantityExpr::Fixed { value: 1 };
+    }
+    let leg = ResolvedAbility::new(effect, vec![TargetRef::Object(object)], source_id, payer);
     effects::resolve_effect(state, &leg, events)
         .map_err(|e| EngineError::InvalidAction(format!("{e:?}")))?;
     // CR 613.1b: a control change takes effect through the layer system, so the

@@ -60,6 +60,7 @@ pub(super) fn assess_idle_protection(ctx: &PolicyContext<'_>) -> Option<GateDeci
         || !effects.iter().all(|effect| {
             is_protection_only(effect)
                 || (life_is_incidental && matches!(effect, Effect::GainLife { .. }))
+                || is_one_counter_amass(effect)
         })
     {
         return None;
@@ -81,6 +82,19 @@ pub(super) fn assess_idle_protection(ctx: &PolicyContext<'_>) -> Option<GateDeci
         );
     }
     Some(GateDecision::Reject)
+}
+
+/// 25/12/2026 ("jogada ruim do robô" 506b1fc3): Lazotep Plating ("Amass Zombies 1. You and
+/// permanents you control gain hexproof until end of turn.") in the robot's own end step. The
+/// 0/0 Army with one counter (CR 701.47a) comes along whenever the protection is needed.
+fn is_one_counter_amass(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::Amass {
+            count: QuantityExpr::Fixed { value: 1 },
+            ..
+        }
+    )
 }
 
 /// An opponent's spell or ability on the stack that may touch a permanent.

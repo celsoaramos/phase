@@ -52,6 +52,8 @@ use crate::types::statics::{
 };
 use crate::types::zones::{CastProvenance, ExileCostSourceZone, Zone};
 
+use super::mana_reach::ManaReach;
+
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -1079,6 +1081,8 @@ pub struct PriorityCastProbe {
     /// castability pass walks each route once and every spell only tests its
     /// own cost against the routes found so far.
     filter_land_routes: RefCell<FilterLandRouteCache>,
+    /// Bound that rules a cost out before any of those routes is walked.
+    mana_reach: OnceCell<Option<ManaReach>>,
     // These answers depend only on this probe's immutable state and caster.
     spell_target_verdicts: RefCell<HashMap<ObjectId, bool>>,
     choosable_spell_modes: RefCell<HashMap<ObjectId, Option<Vec<usize>>>>,
@@ -1123,6 +1127,7 @@ impl PriorityCastProbe {
             state: flushed,
             source_cache,
             filter_land_routes: RefCell::default(),
+            mana_reach: OnceCell::new(),
             spell_target_verdicts: RefCell::default(),
             choosable_spell_modes: RefCell::default(),
         }
@@ -1193,6 +1198,12 @@ impl PriorityCastProbe {
             }
         }
         false
+    }
+
+    fn mana_reach(&self) -> Option<ManaReach> {
+        *self
+            .mana_reach
+            .get_or_init(|| ManaReach::compute(&self.state, self.player))
     }
 
     fn source_cache_for(
@@ -1431,7 +1442,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -1439,9 +1450,11 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -1454,10 +1467,11 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -17359,7 +17373,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::PairedWith { .. }
                 | FilterProp::InAnyZone { .. }
                 | FilterProp::SharesQuality { .. }
-                | FilterProp::WasDealtDamageThisTurn
+                | FilterProp::WasDealtDamageThisTurn { .. }
                 | FilterProp::DealtDamageThisTurn { .. }
                 | FilterProp::EnteredThisTurn
                 | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -17367,9 +17381,11 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::CardActionThisTurn { .. }
                 | FilterProp::AttackedThisTurn { .. }
                 | FilterProp::BlockedThisTurn
+                | FilterProp::AttackedDuringControllersLastTurn
                 | FilterProp::FoughtThisTurn
                 | FilterProp::EnlistedThisCombat
                 | FilterProp::HadToAttackThisCombat
+                | FilterProp::BlockedWithPartner { .. }
                 | FilterProp::ActivatedThisTurn
                 | FilterProp::TurnedFaceUpThisTurn
                 | FilterProp::AttackedOrBlockedThisTurn
@@ -17382,10 +17398,11 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::HasXInManaCost
                 | FilterProp::HasXInActivationCost
                 | FilterProp::WasKicked
+                | FilterProp::SpentManaFromSubtype { .. }
                 | FilterProp::HasManaAbility
                 | FilterProp::CouldProduceMana { .. }
                 | FilterProp::TopOfLibrary
-                | FilterProp::CardDirectlyAbove { .. }
+                | FilterProp::CardsAbove { .. }
                 | FilterProp::TopOfGraveyard { .. }
                 | FilterProp::HasActivatedAbility { .. }
                 | FilterProp::HasNoAbilities
@@ -25477,6 +25494,17 @@ pub(crate) fn requires_additional_cost_declaration_before_targets(
     // target selection.
     let mut node = Some(ability);
     while let Some(current) = node {
+        // CR 601.2b + CR 601.2c + CR 702.33d: a target count that reads how many
+        // times the spell was kicked ("choose another target for each time this
+        // spell was kicked" — Comet Storm, Strength of the Tajuru) is fixed by
+        // the kicker announcement, which precedes the choice of targets.
+        if current.multi_target.as_ref().is_some_and(|spec| {
+            std::iter::once(&spec.min)
+                .chain(spec.max.as_ref())
+                .any(|count| count.any_ref(&mut |qty| matches!(qty, QuantityRef::KickerCount)))
+        }) {
+            return true;
+        }
         if let Some(sub_ability) = current.sub_ability.as_deref() {
             if matches!(
                 sub_ability.condition,
@@ -28168,8 +28196,6 @@ fn echo_bonus_upper_bound_is_short(
     firings: usize,
     permissions: crate::types::mana::CostPermissionContext,
 ) -> bool {
-    use crate::types::mana::{ManaCost, ManaCostShard};
-
     // CR 107.4f + CR 118.3b: a K'rrik-style grant can pay a colored shard
     // with 2 life instead of mana, so the mana-only upper bound is not a
     // necessary condition when that permission and budget exist. `max_life`
@@ -28181,31 +28207,7 @@ fn echo_bonus_upper_bound_is_short(
     let ManaCost::Cost { shards, generic } = cost else {
         return false;
     };
-    // CR 107.4a-e: every symbol consumes at least one mana unit except `{X}`
-    // and a Phyrexian symbol, which can be paid without mana.
-    let minimum_units = *generic
-        + shards
-            .iter()
-            .map(|shard| match shard {
-                ManaCostShard::X
-                | ManaCostShard::PhyrexianWhite
-                | ManaCostShard::PhyrexianBlue
-                | ManaCostShard::PhyrexianBlack
-                | ManaCostShard::PhyrexianRed
-                | ManaCostShard::PhyrexianGreen
-                | ManaCostShard::PhyrexianWhiteBlue
-                | ManaCostShard::PhyrexianWhiteBlack
-                | ManaCostShard::PhyrexianBlueBlack
-                | ManaCostShard::PhyrexianBlueRed
-                | ManaCostShard::PhyrexianBlackRed
-                | ManaCostShard::PhyrexianBlackGreen
-                | ManaCostShard::PhyrexianRedWhite
-                | ManaCostShard::PhyrexianRedGreen
-                | ManaCostShard::PhyrexianGreenWhite
-                | ManaCostShard::PhyrexianGreenBlue => 0,
-                _ => 1,
-            })
-            .sum::<u32>();
+    let minimum_units = *generic + shards.iter().copied().map(minimum_mana_units).sum::<u32>();
     if baseline_pool.total() as u32 + (firings as u32) < minimum_units {
         return true;
     }
@@ -28223,6 +28225,30 @@ fn echo_bonus_upper_bound_is_short(
             .count() as u32;
         required > 0 && baseline_pool.count_color(mana_type) as u32 + (firings as u32) < required
     })
+}
+
+/// CR 107.4a-e: the fewest mana units a symbol consumes: one, except `{X}` and a
+/// Phyrexian symbol, which can be paid without mana.
+pub(super) fn minimum_mana_units(shard: ManaCostShard) -> u32 {
+    match shard {
+        ManaCostShard::X
+        | ManaCostShard::PhyrexianWhite
+        | ManaCostShard::PhyrexianBlue
+        | ManaCostShard::PhyrexianBlack
+        | ManaCostShard::PhyrexianRed
+        | ManaCostShard::PhyrexianGreen
+        | ManaCostShard::PhyrexianWhiteBlue
+        | ManaCostShard::PhyrexianWhiteBlack
+        | ManaCostShard::PhyrexianBlueBlack
+        | ManaCostShard::PhyrexianBlueRed
+        | ManaCostShard::PhyrexianBlackRed
+        | ManaCostShard::PhyrexianBlackGreen
+        | ManaCostShard::PhyrexianRedWhite
+        | ManaCostShard::PhyrexianRedGreen
+        | ManaCostShard::PhyrexianGreenWhite
+        | ManaCostShard::PhyrexianGreenBlue => 0,
+        _ => 1,
+    }
 }
 
 /// CR 107.4a + CR 107.4c: the one mana type a shard demands when it has only
@@ -29425,10 +29451,11 @@ fn filter_land_route_producers(state: &GameState, player: PlayerId) -> Vec<ManaS
     if !controls_costed_tap_mana_source(state, player) {
         return Vec::new();
     }
-    super::mana_sources::activatable_mana_source_selections(state, player)
+    let producers = super::mana_sources::activatable_mana_source_selections(state, player)
         .into_iter()
         .filter(|producer| !is_costed_tap_mana_selection(state, producer))
-        .collect()
+        .collect();
+    super::mana_reach::dedupe_interchangeable(state, producers)
 }
 
 /// Walk every route that starts with `producer` and continues with a distinct
@@ -29461,12 +29488,13 @@ fn route_filter_selections(
     player: PlayerId,
     producer: &ManaSourceSelection,
 ) -> Vec<ManaSourceSelection> {
-    super::mana_sources::activatable_mana_source_selections(after_producer, player)
+    let filters = super::mana_sources::activatable_mana_source_selections(after_producer, player)
         .into_iter()
         .filter(|filter| {
             filter.source != producer.source && is_costed_tap_mana_selection(after_producer, filter)
         })
-        .collect()
+        .collect();
+    super::mana_reach::dedupe_interchangeable(after_producer, filters)
 }
 
 /// True when `player` controls a battlefield permanent with a mana ability
@@ -29498,10 +29526,90 @@ fn has_exact_filter_land_payment_witness(
     let accepts = |after_filter: &GameState| {
         can_pay_cost_after_auto_tap_with_probe(after_filter, player, source_id, cost, None)
     };
-    match probe.filter(|probe| probe.player() == player && probe.is_for_state(state)) {
+    let probe = probe.filter(|probe| probe.player() == player && probe.is_for_state(state));
+    if !controls_costed_tap_mana_source(state, player) {
+        return false;
+    }
+    let reach = match probe {
+        Some(probe) => probe.mana_reach(),
+        None => ManaReach::compute(state, player),
+    };
+    if reach.is_some_and(|reach| cost_is_beyond_reach(state, player, source_id, cost, reach)) {
+        return false;
+    }
+    match probe {
         Some(probe) => probe.any_filter_land_route(accepts),
         None => has_exact_filter_land_payment_successor(state, player, accepts),
     }
+}
+
+/// CR 601.2g-h: whether the player's pool plus everything their sources could
+/// add falls short of `cost`, whatever they activate and in whatever order.
+/// `false` when the cost could be paid with something other than mana.
+fn cost_is_beyond_reach(
+    state: &GameState,
+    player: PlayerId,
+    source_id: ObjectId,
+    cost: &ManaCost,
+    reach: ManaReach,
+) -> bool {
+    let ManaCost::Cost { shards, generic } = cost else {
+        return false;
+    };
+    let Some(pool) = state
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .map(|p| &p.mana_pool)
+    else {
+        return false;
+    };
+    // CR 702.51a + CR 702.66a: convoke, improvise, waterbend and delve pay
+    // symbols without mana.
+    if spell_tap_payment_mode(state, player, source_id).is_some()
+        || spell_has_delve_payment_for(state, player, source_id, false)
+    {
+        return false;
+    }
+    let spell_meta = build_spell_meta(state, player, source_id);
+    let spell_ctx = spell_meta.as_ref().map(PaymentContext::Spell);
+    let mana_spend_permission = player_mana_spend_permission_for_payment(
+        state,
+        player,
+        Some(source_id),
+        spell_ctx.as_ref(),
+    );
+    let permissions = super::static_abilities::build_cost_permission_context_for_payment(
+        state,
+        player,
+        mana_spend_permission,
+        spell_ctx.as_ref(),
+    );
+    // CR 107.4f: a K'rrik-style grant pays colored symbols with life.
+    if !permissions.life_colors.is_empty() {
+        return false;
+    }
+
+    let minimum_units = *generic + shards.iter().copied().map(minimum_mana_units).sum::<u32>();
+    if (pool.total() as u32).saturating_add(reach.total) < minimum_units {
+        return true;
+    }
+    // CR 609.4b: a spend-as-any-color grant lets any unit pay a colored symbol.
+    if permissions.mana_spend_permission.is_some() {
+        return false;
+    }
+    MANA_TYPE_SLOTS.into_iter().any(|mana_type| {
+        let required = shards
+            .iter()
+            .filter(|shard| {
+                minimum_mana_units(**shard) > 0
+                    && single_type_shard_color(**shard) == Some(mana_type)
+            })
+            .count() as u32;
+        required > 0
+            && (pool.count_color(mana_type) as u32).saturating_add(reach.of_type(mana_type))
+                < required
+    })
 }
 
 /// CR 601.2g-h + CR 107.6: A creature held for a spell cost can produce mana
@@ -35365,7 +35473,7 @@ pub fn object_permits_non_controller_activation(
 /// The activator-scoped static-ability caller is the one non-object caller: it
 /// passes a *static ability's* controller, which is a genuine controller with no
 /// owner fallback to make.
-fn player_may_begin_activating(
+pub(crate) fn player_may_begin_activating(
     state: &GameState,
     player: PlayerId,
     source_controller: PlayerId,
@@ -40625,15 +40733,17 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -40644,10 +40754,11 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities

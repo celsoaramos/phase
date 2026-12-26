@@ -1006,6 +1006,12 @@ pub enum ProtectionColorSet {
     /// left the zone it was in; a grant outside a resolving effect has no
     /// referent and protects from nothing.
     ColorsOf(TargetFilter),
+    /// CR 702.16i + CR 105.2: "each of its colors" in a grant to several objects
+    /// ("Each creature has protection from each of its colors" — Earnest
+    /// Fellowship): each recipient's own current colors. The set depends on the
+    /// recipient, so the layer applier expands it per affected object, after
+    /// layer 5 has settled colors (CR 613.1e before CR 613.1f).
+    OwnColors,
 }
 
 /// CR 105.2 + CR 105.4 (Matt R8-F1): the resolved color-count quality of a
@@ -3992,7 +3998,10 @@ impl FromStr for Keyword {
             "nonbasiclandwalk" => Ok(Keyword::Landwalk("Nonbasic".to_string())),
             "snowlandwalk" => Ok(Keyword::Landwalk("Snow".to_string())),
             // CR 702.14a: "[type]walk" for any other land subtype ("desertwalk").
+            // CR 702.14a + CR 702.14c: "[supertype] [type]walk" ("snow swampwalk")
+            // names a land with BOTH the supertype and the land type.
             other => Ok(parse_land_subtype_walk(other)
+                .or_else(|| parse_supertype_qualified_land_subtype_walk(other))
                 .map_or_else(|| Keyword::Unknown(s.to_string()), Keyword::Landwalk)),
         }
     }
@@ -4012,6 +4021,27 @@ fn parse_land_subtype_walk(name: &str) -> Option<String> {
             .is_ok()
         })
         .map(|subtype| (*subtype).to_string())
+}
+
+/// CR 702.14a: "[supertype] [type]walk" — a land subtype qualified by a
+/// supertype ("snow swampwalk", "snow forestwalk"). The canonical qualifier
+/// lists every required characteristic separated by a space ("Snow Swamp");
+/// the blocking check requires a defending land with all of them (CR 702.14c).
+/// The keyword name arrives with its spaces removed ("snowswampwalk").
+fn parse_supertype_qualified_land_subtype_walk(name: &str) -> Option<String> {
+    let (rest, supertype) = nom::sequence::terminated(
+        nom::branch::alt((
+            nom::combinator::value(
+                "Snow",
+                nom::bytes::complete::tag_no_case::<_, _, nom::error::Error<&str>>("snow"),
+            ),
+            nom::combinator::value("Legendary", nom::bytes::complete::tag_no_case("legendary")),
+        )),
+        nom::combinator::opt(tag(" ")),
+    )
+    .parse(name)
+    .ok()?;
+    parse_land_subtype_walk(rest).map(|subtype| format!("{supertype} {subtype}"))
 }
 
 pub fn normalize_bands_with_other_quality(raw: &str) -> String {
@@ -4242,9 +4272,9 @@ fn parse_protection_color_set(s: &str) -> Option<ProtectionColorSet> {
 
 /// CR 702.16i + CR 608.2c: "each of that creature's colors" / "each of that
 /// permanent's colors" — the colors of the object the enclosing ability
-/// already refers to, bound to the parent target. "That spell" and "its" are
-/// left untyped: they name a triggering spell or the protected object itself,
-/// which this referent does not cover. The demonstrative names an object
+/// already refers to, bound to the parent target; "each of that spell's colors"
+/// names the spell that triggered the ability (`TriggeringSource`). "Its" names
+/// the protected object itself and lowers to `ProtectionColorSet::OwnColors`. The demonstrative names an object
 /// an earlier instruction of the same ability chose, so the quality only
 /// appears inside a resolving effect, where it is latched
 /// (`effects::effect::snapshot_transient_modifications`); no printed static
@@ -4255,13 +4285,35 @@ fn parse_protection_referent_colors(s: &str) -> Option<ProtectionColorSet> {
     all_consuming(terminated(
         preceded(
             tag::<_, _, E<'_>>("each of that "),
-            terminated(alt((tag("creature"), tag("permanent"))), tag("'s colors")),
+            terminated(
+                alt((
+                    value(
+                        TargetFilter::ParentTarget,
+                        alt((tag("creature"), tag("permanent"))),
+                    ),
+                    // CR 608.2k: "that spell" in a triggered ability is the
+                    // spell its trigger condition referred to (Opal Titan).
+                    value(TargetFilter::TriggeringSource, tag("spell")),
+                )),
+                tag("'s colors"),
+            ),
         ),
         opt(tag(".")),
     ))
     .parse(s)
     .ok()
-    .map(|_| ProtectionColorSet::ColorsOf(TargetFilter::ParentTarget))
+    .map(|(_, referent)| ProtectionColorSet::ColorsOf(referent))
+    .or_else(|| {
+        // CR 702.16i + CR 105.2: "each of its colors" — the protected object's
+        // own colors (`ProtectionColorSet::OwnColors`).
+        all_consuming(terminated(
+            tag::<_, _, E<'_>>("each of its colors"),
+            opt(tag(".")),
+        ))
+        .parse(s)
+        .ok()
+        .map(|_| ProtectionColorSet::OwnColors)
+    })
 }
 
 /// CR 702.16a + CR 202.3: Parse "mana value N or less/greater" into a

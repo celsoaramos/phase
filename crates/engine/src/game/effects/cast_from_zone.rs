@@ -965,6 +965,46 @@ fn resolve_as_caster(
         // this arm. `:257` is chain-context propagation onto a declined-optional
         // fallback ability, not a target resolution. So the flat substitution
         // does apply here, at exactly one site.
+        // CR 701.20a + CR 608.2c: "the revealed card" names what the chain's
+        // reveal published, not an object an intervening instruction handed
+        // down the chain seam ("counter that spell and that opponent may cast
+        // the revealed card" — Swindler's Scheme forwards the countered spell).
+        // Keep only forwarded ids the reveal published; with none, a card the
+        // single card the reveal left in a library is the referent. Revealed
+        // cards that went to a hand keep the empty-target hand selection below
+        // (Mad Wizard's Lair).
+        TargetFilter::LastRevealed => {
+            let forwarded: Vec<ObjectId> = ability
+                .live_object_targets(state)
+                .iter()
+                .filter_map(|t| match t {
+                    TargetRef::Object(id) if state.last_revealed_ids.contains(id) => Some(*id),
+                    _ => None,
+                })
+                .collect();
+            if forwarded.is_empty() {
+                // Singular referent only: a multi-card library reveal keeps the
+                // fallbacks below, which choose among the looked-at cards.
+                let in_library: Vec<ObjectId> = state
+                    .last_revealed_ids
+                    .iter()
+                    .copied()
+                    .filter(|id| {
+                        state
+                            .objects
+                            .get(id)
+                            .is_some_and(|object| object.zone == Zone::Library)
+                    })
+                    .collect();
+                if in_library.len() == 1 {
+                    in_library
+                } else {
+                    Vec::new()
+                }
+            } else {
+                forwarded
+            }
+        }
         _ => ability
             .live_object_targets(state)
             .iter()

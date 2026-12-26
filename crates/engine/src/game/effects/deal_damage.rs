@@ -880,6 +880,55 @@ fn partition_intrinsic_excess(
     )
 }
 
+/// CR 120.3 + CR 604.1: whether a functioning `DamageDealtAsThoughSourceHad`
+/// static of `keyword` covers damage dealt to `recipient` (Everlasting Torment:
+/// every recipient, wither; Phyrexian Unlife: its controller, infect). Read as
+/// the damage is dealt, so the static's condition is current.
+pub(crate) fn damage_dealt_as_though_source_had(
+    state: &GameState,
+    recipient: &TargetRef,
+    keyword: KeywordKind,
+) -> bool {
+    let context = match recipient {
+        TargetRef::Object(id) => crate::game::static_abilities::StaticCheckContext {
+            target_id: Some(*id),
+            ..Default::default()
+        },
+        TargetRef::Player(player) => crate::game::static_abilities::StaticCheckContext {
+            player_id: Some(*player),
+            ..Default::default()
+        },
+    };
+    crate::game::static_abilities::check_static_ability(
+        state,
+        crate::types::statics::StaticMode::DamageDealtAsThoughSourceHad { keyword },
+        &context,
+    )
+}
+
+/// CR 120.3 + CR 702.80a + CR 702.90b + CR 702.90c: the source's damage
+/// characteristics as this damage is dealt to `recipient`. Damage dealt "as
+/// though its source had" wither or infect follows that keyword's damage
+/// results even though the source has no such ability; the source's own
+/// keywords are unchanged.
+pub(crate) fn damage_context_for_recipient<'a>(
+    state: &GameState,
+    ctx: &'a DamageContext,
+    recipient: &TargetRef,
+) -> std::borrow::Cow<'a, DamageContext> {
+    let wither =
+        !ctx.has_wither && damage_dealt_as_though_source_had(state, recipient, KeywordKind::Wither);
+    let infect =
+        !ctx.has_infect && damage_dealt_as_though_source_had(state, recipient, KeywordKind::Infect);
+    if !(wither || infect) {
+        return std::borrow::Cow::Borrowed(ctx);
+    }
+    let mut ctx = ctx.clone();
+    ctx.has_wither |= wither;
+    ctx.has_infect |= infect;
+    std::borrow::Cow::Owned(ctx)
+}
+
 /// Caller is responsible for emitting `EffectResolved`. This helper only emits
 /// `DamageDealt` (and downstream `LifeChanged` via the life helpers).
 pub(crate) fn apply_damage_after_replacement(
@@ -901,6 +950,9 @@ pub(crate) fn apply_damage_after_replacement(
         );
         return DamageResult::Applied(0);
     };
+    // CR 120.3 + CR 702.80a + CR 702.90b: a rule-modifying static may make this
+    // damage behave as though its source had wither or infect.
+    let ctx = &*damage_context_for_recipient(state, ctx, t);
 
     let recipient = match t {
         TargetRef::Object(object) => state.objects.get(object),
@@ -1339,6 +1391,7 @@ fn creature_damage_counter_proposal(
     amount: u32,
     cause: CounterCause,
 ) -> Option<ProposedEvent> {
+    let ctx = &*damage_context_for_recipient(state, ctx, &TargetRef::Object(object_id));
     if amount == 0 || !(ctx.has_infect || ctx.has_wither) {
         return None;
     }
@@ -1416,6 +1469,8 @@ fn damage_result_may_prompt(
     if amount == 0 {
         return false;
     }
+    // CR 120.3: the recipient-scoped "as though its source had" damage results.
+    let ctx = &*damage_context_for_recipient(state, ctx, target);
     let may_prompt = |event: &ProposedEvent| {
         replacement::proposed_event_prompt_cause(state, event, replacement::replacement_registry())
             .may_open_player_choice()

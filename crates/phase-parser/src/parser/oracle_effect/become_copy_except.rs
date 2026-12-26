@@ -98,8 +98,8 @@ use crate::parser::oracle_nom::error::{OracleError, OracleResult};
 use nom::branch::alt;
 use nom::bytes::complete::{tag, take_until};
 use nom::character::complete::{char, space1};
-use nom::combinator::{eof, opt, peek, recognize, value};
-use nom::sequence::preceded;
+use nom::combinator::{all_consuming, eof, opt, peek, recognize, value};
+use nom::sequence::{preceded, terminated};
 use nom::Parser;
 
 use super::super::oracle_keyword::parse_granted_keyword_fragment;
@@ -368,6 +368,9 @@ pub(crate) fn parse_except_body<'a>(
         return Some((rest, modifications));
     }
     if let Some((rest, modifications)) = parse_it_has_keywords_then_quoted_ability(input) {
+        return Some((rest, modifications));
+    }
+    if let Some((rest, modifications)) = parse_it_has_keywords_then_this_ability(input, ctx) {
         return Some((rest, modifications));
     }
     if let Some((rest, keywords)) = parse_it_has_keywords(input) {
@@ -1347,7 +1350,9 @@ fn parse_has_source_other_abilities(input: &str) -> Option<(&str, ContinuousModi
 ///
 /// Subject pronouns accepted: `he`, `she`, `it` (and `they` for plural). All
 /// are treated identically — this clause is a self-reference to the ability
-/// containing it.
+/// containing it. A non-leading body may elide the subject it shares with the
+/// body before it (Mimeoplasm, Revered One: "except it's 0/0 and has this
+/// ability"), so a bare `has this ability` is the same clause.
 fn parse_has_this_ability<'a>(
     input: &'a str,
     ctx: &ParseContext,
@@ -1357,24 +1362,25 @@ fn parse_has_this_ability<'a>(
         tag("she has this ability"),
         tag("it has this ability"),
         tag("they have this ability"),
+        tag("has this ability"),
     ))
     .parse(input)
     .ok()?;
+    Some((rest, retain_this_ability(ctx)?))
+}
+
+/// CR 707.9a: the modification that keeps "this ability" on the copy, keyed to
+/// the printed trigger or activated ability being parsed. `None` when neither
+/// index is known (a replacement effect).
+fn retain_this_ability(ctx: &ParseContext) -> Option<ContinuousModification> {
     if let Some(source_trigger_index) = ctx.current_trigger_index {
-        return Some((
-            rest,
-            ContinuousModification::RetainPrintedTriggerFromSource {
-                source_trigger_index,
-            },
-        ));
+        return Some(ContinuousModification::RetainPrintedTriggerFromSource {
+            source_trigger_index,
+        });
     }
-    let source_ability_index = ctx.current_ability_index?;
-    Some((
-        rest,
-        ContinuousModification::RetainPrintedAbilityFromSource {
-            source_ability_index,
-        },
-    ))
+    Some(ContinuousModification::RetainPrintedAbilityFromSource {
+        source_ability_index: ctx.current_ability_index?,
+    })
 }
 
 /// CR 707.9b + CR 205.1b: "it's a(n) {type word list} in addition to its
@@ -1837,6 +1843,43 @@ fn parse_it_has_keywords_then_quoted_ability(
         return None;
     }
     Some((remainder, modifications))
+}
+
+/// CR 707.9a: "it has <keyword>[, <keyword>…] and this ability" — the "has"
+/// governs both the keywords and the ability being parsed (Likeness Looter,
+/// Hulkling, Young Avenger, Kimahri, Valiant Guardian, Lazav, Dimir
+/// Mastermind). `parse_it_has_keywords` alone reads the tail as one more
+/// keyword and drops the retained ability.
+fn parse_it_has_keywords_then_this_ability<'a>(
+    input: &'a str,
+    ctx: &ParseContext,
+) -> Option<(&'a str, Vec<ContinuousModification>)> {
+    let (rest, _) = alt((
+        tag::<_, _, OracleError<'_>>("it has "),
+        tag("he has "),
+        tag("she has "),
+        tag("they have "),
+    ))
+    .parse(input)
+    .ok()?;
+    let (body, _) = split_at_body_boundary(rest);
+    let (_, keyword_text) = all_consuming(terminated(
+        take_until(" and this ability"),
+        tag::<_, _, OracleError<'_>>(" and this ability"),
+    ))
+    .parse(body)
+    .ok()?;
+    // Every word before the join must be a keyword: a partial read would drop
+    // part of the exception.
+    let mut modifications = split_keyword_list(keyword_text)
+        .into_iter()
+        .map(|part| {
+            parse_granted_keyword_fragment(part.trim())
+                .map(|keyword| ContinuousModification::AddKeyword { keyword })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    modifications.push(retain_this_ability(ctx)?);
+    Some((&rest[body.len()..], modifications))
 }
 
 fn split_single_quoted_ability(input: &str) -> Option<(&str, &str)> {

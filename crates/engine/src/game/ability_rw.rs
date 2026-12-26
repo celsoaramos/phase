@@ -2842,16 +2842,18 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -2861,10 +2863,11 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -3209,16 +3212,18 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -3228,10 +3233,11 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -4775,16 +4781,18 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -4797,10 +4805,11 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -6708,7 +6717,7 @@ fn rw_effect(
             );
             (p, sc)
         }
-        Effect::TurnFaceDown { target, profile: _ } => obj(StateKind::ObjectPt, target),
+        Effect::TurnFaceDown { target, .. } => obj(StateKind::ObjectPt, target),
         Effect::GenericEffect {
             static_abilities,
             duration,

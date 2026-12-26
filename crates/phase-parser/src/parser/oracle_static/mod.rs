@@ -119,6 +119,7 @@ pub(crate) use restriction::is_graveyard_cast_permission_lead;
 pub(crate) use restriction::parse_legend_rule_exemption;
 pub(crate) use restriction::try_parse_exclusive_own_cast_permission;
 pub(crate) use restriction::try_parse_exile_play_permission_with_play_trigger;
+pub(crate) use restriction::try_parse_max_hand_size;
 
 mod support {
     pub(super) use super::anthem::{

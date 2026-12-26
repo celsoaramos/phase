@@ -13711,7 +13711,9 @@ fn effect_fields_read_filter_population(
             ..
         } => has_filter(target) || object_source.as_ref().is_some_and(has_filter),
         Effect::TurnFaceUp { target } => has_filter(target),
-        Effect::TurnFaceDown { target, profile } => {
+        Effect::TurnFaceDown {
+            target, profile, ..
+        } => {
             has_filter(target) || profile.as_ref().is_some_and(has_face_down)
         }
         Effect::ExtraTurn { target, .. } => has_filter(target),
@@ -14135,7 +14137,8 @@ fn protection_target_reads_filter_population(
         // These color sets (CR 702.16i) carry no TargetFilter operand and do not read LastCreated.
         | ProtectionTarget::EachColor(
             ProtectionColorSet::OutsideCommanderColorIdentity
-            | ProtectionColorSet::AmongPermanentsYouControl,
+            | ProtectionColorSet::AmongPermanentsYouControl
+            | ProtectionColorSet::OwnColors,
         ) => false,
     }
 }
@@ -14840,6 +14843,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::CantBeCopied
         | StaticMode::CantChooseAsCastTarget { .. }
         | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDealtAsThoughSourceHad { .. }
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
         | StaticMode::CantCastDuring { .. }
@@ -22840,14 +22844,10 @@ fn phase_out_context_union_requires_parent(effect: &Effect) -> Option<bool> {
 /// population, and their current "this candidate is not the parent" answers gate
 /// host prompts and determined-set binding.
 ///
-/// `DamageAll` is excluded on top of that gate. Comet Storm's printed "each of
-/// them" is the UNION of two announced slots (`TargetOnly{Any}` →
-/// `TargetOnly{Another}` → `DamageAll{ParentTarget}`) while the concretion can
-/// see only the immediate parent's mirrored `targets`; rewriting it would change
-/// a `supported:true` card from "affects no referent" to "affects exactly one of
-/// two" — a known-wrong, untested change. The union repair is a separate unit
-/// (a chain-wide `targeting::parent_chain_referents` concretion). Only that bare
-/// `DamageAll { ParentTarget }` population is excluded: a Radiance damage fan-out
+/// `DamageAll` is excluded on top of that gate: a bare `DamageAll { ParentTarget }`
+/// population is left unconcretized (a counted "deals N damage to each of them"
+/// is parsed as one `DealDamage` over the declared targets instead). Only that
+/// bare population is excluded: a Radiance damage fan-out
 /// (Cleansing Beam, Brightflame) is `DamageAll { Or [ParentTarget, <others>] }`
 /// after a head announcing exactly one target, whose `ParentTarget` leg is that
 /// one announced object (CR 608.2c).
@@ -38501,6 +38501,11 @@ pub(crate) fn inherited_parent_occurrences(
         // CR 608.2c: the grant consumes the mass instruction's published
         // population, not the inherited occurrences used to select it.
         || mass_selection_names_grant_referent(parent, sub)
+        // CR 303.4b + CR 608.2c: "This Aura deals 1 damage to any target. Put
+        // a -0/-1 counter on enchanted creature." (Krovikan Plague) — the
+        // child's recipient is the source's host, read from the attachment as
+        // it resolves; the parent's player or object target is not its referent.
+        || sub_recipient_is_resolution_bound_host(sub)
     {
         return Vec::new();
     }
@@ -38521,6 +38526,15 @@ pub(crate) fn inherited_parent_occurrences(
             TargetRef::Object(_) => !has_independent_target_slot,
         })
         .collect()
+}
+
+/// CR 303.4b + CR 301.5a: whether `sub` names the source's attachment host
+/// ("enchanted creature", "equipped creature") as an untargeted recipient
+/// read when it resolves, rather than a slot an earlier instruction filled.
+fn sub_recipient_is_resolution_bound_host(sub: &ResolvedAbility) -> bool {
+    sub.target_choice_timing == TargetChoiceTiming::Resolution
+        && crate::types::ability::extract_target_filter_from_effect(&sub.effect)
+            .is_some_and(TargetFilter::contains_source_attachment_host)
 }
 
 /// CR 608.2c + CR 609.3: Whether a producer already bound this node's referent

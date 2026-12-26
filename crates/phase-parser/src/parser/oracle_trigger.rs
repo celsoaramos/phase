@@ -2050,6 +2050,38 @@ fn condition_introduces_destroying_source_player(cond_lower: &str) -> bool {
     .is_some()
 }
 
+/// CR 603.6a + CR 110.2: "a player puts <permanent> onto the battlefield"
+/// (Overburden) — the ZoneChanged event carries the player who controls the
+/// permanent as it enters, so "that player" is the triggering player.
+fn condition_introduces_battlefield_putting_player(cond_lower: &str) -> bool {
+    nom_primitives::scan_at_word_boundaries(cond_lower, |input| {
+        (
+            tag::<_, _, OracleError<'_>>("a player puts "),
+            take_until(" onto the battlefield"),
+            tag(" onto the battlefield"),
+        )
+            .parse(input)
+    })
+    .is_some()
+}
+
+/// CR 601.2: a spell-cast head whose caster is a player other than "you" —
+/// "an opponent casts", "a player casts", "another player casts".
+fn condition_introduces_spell_caster_player(cond_lower: &str) -> bool {
+    nom_primitives::scan_at_word_boundaries(cond_lower, |input| {
+        (
+            alt((
+                tag::<_, _, OracleError<'_>>("an opponent"),
+                tag("a player"),
+                tag("another player"),
+            )),
+            tag(" casts "),
+        )
+            .parse(input)
+    })
+    .is_some()
+}
+
 fn condition_introduces_target_player(cond_lower: &str) -> bool {
     /// CR 120.3: "deals [combat] damage to a player" — damage dealt to a player
     /// causes that player to lose life (CR 120.3a) and introduces the damaged
@@ -2304,6 +2336,16 @@ pub(crate) fn relative_player_scope_for_condition(cond_lower: &str) -> Option<Co
         // controls destroys …, … target permanent that opponent controls"
         // (Karmic Justice) — "that opponent" is the destroying source's
         // controller, delivered by `extract_player_from_event`'s destroy arm.
+        Some(ControllerRef::TriggeringPlayer)
+    } else if condition_introduces_battlefield_putting_player(cond_lower) {
+        // CR 603.6a + CR 608.2c: "Whenever a player puts a nontoken creature
+        // onto the battlefield, that player returns a land" (Overburden).
+        Some(ControllerRef::TriggeringPlayer)
+    } else if condition_introduces_spell_caster_player(cond_lower) {
+        // CR 601.2 + CR 608.2c: "Whenever an opponent casts a spell, … that
+        // opponent may cast …" (Swindler's Scheme) — "that opponent" is the
+        // player who cast the spell, the triggering player, not a defending
+        // player.
         Some(ControllerRef::TriggeringPlayer)
     } else if condition_introduces_target_player(cond_lower) {
         Some(ControllerRef::TargetPlayer)
@@ -8387,10 +8429,38 @@ fn parse_unless_tap_untapped_cost(rest: &str) -> Option<AbilityCost> {
 /// Supports articles and numeric counts before delegating the filter phrase to
 /// the shared target parser.
 fn parse_unless_exile_cost(rest: &str) -> Option<AbilityCost> {
+    if tag::<_, _, OracleError<'_>>("the top ").parse(rest).is_ok() {
+        return parse_unless_exile_top_of_graveyard(rest);
+    }
     let (count, filter) = parse_unless_counted_target_filter(rest)?;
     Some(AbilityCost::Exile {
         count,
         zone: filter.extract_in_zone(),
+        filter: Some(filter),
+    })
+}
+
+/// CR 118.12a + CR 404.1 + CR 404.2: "exile the top creature card of your
+/// graveyard" (Barrow Ghoul, Circling Vultures) — one card, the topmost of that
+/// type in the ordered pile (`FilterProp::TopOfGraveyard`, built by the shared
+/// zone-position target phrase).
+fn parse_unless_exile_top_of_graveyard(branch: &str) -> Option<AbilityCost> {
+    let branch = branch.trim().trim_end_matches('.');
+    let (filter, remainder) = super::oracle_target::parse_target(branch);
+    let TargetFilter::Typed(typed) = &filter else {
+        return None;
+    };
+    if !remainder.trim().is_empty()
+        || !typed
+            .properties
+            .iter()
+            .any(|prop| matches!(prop, FilterProp::TopOfGraveyard { .. }))
+    {
+        return None;
+    }
+    Some(AbilityCost::Exile {
+        count: 1,
+        zone: Some(Zone::Graveyard),
         filter: Some(filter),
     })
 }
@@ -8818,6 +8888,14 @@ fn parse_unless_they_discard_cost(input: &str) -> Option<(AbilityCost, &str)> {
 /// the embedded effect with the payer as its controller.
 #[inline(never)]
 fn parse_unless_they_exile_graveyard_cost(input: &str) -> Option<(AbilityCost, &str)> {
+    if tag::<_, _, OracleError<'_>>("the top ")
+        .parse(input)
+        .is_ok()
+    {
+        let boundary = unless_branch_boundary(input);
+        let cost = parse_unless_exile_top_of_graveyard(&input[..boundary])?;
+        return Some((cost, &input[boundary..]));
+    }
     let (rest, _) = (
         tag::<_, _, OracleError<'_>>("all cards from "),
         alt((tag("their "), tag("your "))),
@@ -8858,7 +8936,36 @@ fn parse_unless_they_exile_graveyard_cost(input: &str) -> Option<(AbilityCost, &
 
 /// CR 119.4 + CR 118.12: Parse the tail of "they pay N life" preserving
 /// the unconsumed remainder.
-fn parse_unless_they_pay_life(input: &str) -> Option<(AbilityCost, &str)> {
+pub(crate) fn parse_unless_they_pay_life(input: &str) -> Option<(AbilityCost, &str)> {
+    // CR 119.4 + CR 118.12 + CR 608.2c: "pay life equal to its toughness"
+    // (Essence Vortex) — "its" is the instruction's target object.
+    if let Ok((rest, qty)) = preceded(
+        tag::<_, _, OracleError<'_>>("life equal to its "),
+        alt((
+            value(
+                QuantityRef::Toughness {
+                    scope: crate::types::ability::ObjectScope::Target,
+                },
+                tag("toughness"),
+            ),
+            value(
+                QuantityRef::Power {
+                    scope: crate::types::ability::ObjectScope::Target,
+                    target_slot: crate::types::ability::PowerTargetSlot::Derived,
+                },
+                tag("power"),
+            ),
+        )),
+    )
+    .parse(input.trim_start())
+    {
+        return Some((
+            AbilityCost::PayLife {
+                amount: QuantityExpr::Ref { qty },
+            },
+            rest,
+        ));
+    }
     let (amount, after_num) = parse_number(input)?;
     let trimmed = after_num.trim_start();
     if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("life").parse(trimmed) {
@@ -13153,6 +13260,20 @@ fn parse_zone_change_object_filter_predicate(
         map(
             alt((
                 value(FilterProp::Blocking, tag("blocking")),
+                // CR 509.1g + CR 608.2h: "if it was blocked this turn" (Fyndhorn
+                // Druid) — the dying attacker's own block history, read from the
+                // turn's block ledger by its departing incarnation.
+                map(
+                    preceded(
+                        tag("blocked"),
+                        crate::parser::oracle_target::parse_history_window,
+                    ),
+                    |scope| FilterProp::BlockedWithPartner {
+                        direction: BlockPairDirection::SubjectIsBlocker,
+                        scope,
+                        partner: Box::new(TargetFilter::Any),
+                    },
+                ),
                 map_attachment_kind_filter_prop,
             )),
             |prop| vec![prop],
@@ -18721,8 +18842,22 @@ fn trigger_object_pronoun_ref_for_intervening_if(
         }))
     }
 
+    /// CR 603.4 + CR 608.2k: "When an opponent casts a creature spell, if this
+    /// permanent is an enchantment, it becomes a 4/4 Giant creature" (the Opal,
+    /// Hidden, Veiled and Lurking cycles) — a gate on this object's card type
+    /// makes it the nearest antecedent of the body's "it", not the event object.
+    fn gates_source_card_type(condition: &TriggerCondition) -> bool {
+        match condition {
+            TriggerCondition::SourceMatchesFilter {
+                filter: TargetFilter::Typed(typed),
+            } => !typed.type_filters.is_empty() && typed.properties.is_empty(),
+            TriggerCondition::Not { condition } => gates_source_card_type(condition),
+            _ => false,
+        }
+    }
+
     let condition = if_condition.as_ref()?;
-    if pins_source_off_battlefield(condition) {
+    if pins_source_off_battlefield(condition) || gates_source_card_type(condition) {
         return Some(TargetFilter::SelfRef);
     }
     attached_host_pin(condition)
@@ -19617,6 +19752,19 @@ fn parse_damage_to_qualifier_with_rest(
         }),
         // Match "your opponents" before the shorter "you".
         parse_opponent_player_recipient,
+        // CR 120.1 + CR 603.2: "you or a <permanent> you control" (Mangara's
+        // Equity, Flameblade Angel) — either recipient fires the trigger.
+        map(
+            preceded(tag("you or "), parse_controlled_object_recipient),
+            |object| {
+                (
+                    TargetFilter::Or {
+                        filters: vec![TargetFilter::Controller, object],
+                    },
+                    DamageReceivedGrouping::PerEvent,
+                )
+            },
+        ),
         value(
             (TargetFilter::Controller, DamageReceivedGrouping::PerEvent),
             tag("you"),
@@ -19629,6 +19777,33 @@ fn parse_damage_to_qualifier_with_rest(
         ),
     ))
     .parse(rest)
+}
+
+/// CR 109.4 + CR 120.1: the object leg of a "you or a <permanent> you
+/// control" damage recipient — "a white creature you control", "a permanent you
+/// control", "another permanent you control".
+fn parse_controlled_object_recipient(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (rest, _) = alt((tag("a "), tag("an "))).parse(input)?;
+    let (rest, another) = opt(tag("another ")).parse(rest)?;
+    // The type phrase owns its "you control" suffix; only a controlled leg
+    // belongs to this recipient.
+    let (rest, filter) = parse_type_phrase_nom(rest)?;
+    let TargetFilter::Typed(mut typed) = filter else {
+        return Err(nom::Err::Error(OracleError::new(
+            input,
+            nom::error::ErrorKind::Verify,
+        )));
+    };
+    if typed.controller != Some(ControllerRef::You) {
+        return Err(nom::Err::Error(OracleError::new(
+            input,
+            nom::error::ErrorKind::Verify,
+        )));
+    }
+    if another.is_some() {
+        typed.properties.push(FilterProp::Another);
+    }
+    Ok((rest, TargetFilter::Typed(typed)))
 }
 
 /// CR 603.1 + CR 603.2: A relative clause in a damage trigger's recipient
@@ -26778,6 +26953,19 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         return Some((TriggerMode::LandPlayed, def));
     }
 
+    // CR 603.6a + CR 110.2: "whenever a player puts <permanent> onto the
+    // battlefield" (Overburden, Tourach's Chant, Nature's Wrath) — an
+    // enters-the-battlefield trigger on any matching permanent, whoever's
+    // effect put it there. "That player" is the player who controls it as it
+    // enters (`extract_player_from_event`'s ZoneChanged arm).
+    if let Some(filter) = parse_player_puts_onto_battlefield_subject(lower) {
+        let mut def = make_base();
+        def.mode = TriggerMode::ChangesZone;
+        def.destination = Some(Zone::Battlefield);
+        def.valid_card = Some(filter);
+        return Some((TriggerMode::ChangesZone, def));
+    }
+
     // CR 702.29: "whenever you cycle another card" — cycle trigger excluding source
     if matches!(
         lower,
@@ -30959,28 +31147,46 @@ fn try_parse_discard_trigger(
     // (Guerrilla Tactics, Sand Golem, Quagnoth, Mangara's Blessing). The
     // `EventSourceControlledBy { Opponent }` constraint gates on the discard
     // event's cause; mirrors the replacement form in `oracle_replacement.rs`.
-    if tag::<_, _, OracleError<'_>>(
-        "a spell or ability an opponent controls causes you to discard this card",
+    // CR 603.2c: "... causes you to discard a card" (Spiritual Focus) is the same
+    // cause gate on any card you discard, triggering once per card discarded.
+    if let Ok((discarded, _)) = tag::<_, _, OracleError<'_>>(
+        "a spell or ability an opponent controls causes you to discard ",
     )
     .parse(event)
-    .is_ok()
     {
-        let mut def = make_base();
-        def.mode = TriggerMode::Discarded;
-        def.valid_card = Some(TargetFilter::SelfRef);
-        def.valid_target = Some(TargetFilter::Controller);
-        def.constraint = Some(
-            crate::types::ability::TriggerConstraint::EventSourceControlledBy {
-                controller: ControllerRef::Opponent,
-            },
-        );
-        // CR 113.6 + CR 113.6k: the source is the discarded card itself. By the time
-        // process_triggers scans the Discarded event, complete_discard_to_graveyard has
-        // already moved the card hand->graveyard (CR 701.9a), so the trigger must
-        // function from the graveyard it lands in (the same off-zone seam Necropotence-
-        // style self-discard triggers use).
-        def.trigger_zones = DISCARDED_SELF_TRIGGER_ZONES.to_vec();
-        return Some((TriggerMode::Discarded, def));
+        let self_ref = is_discarded_self_reference(discarded);
+        let card_filter = (!self_ref)
+            .then(|| {
+                tag::<_, _, OracleError<'_>>("one or more ")
+                    .parse(discarded)
+                    .is_err()
+                    .then(|| discard_card_filter(discarded))
+                    .flatten()
+            })
+            .flatten();
+        if self_ref || card_filter.is_some() {
+            let mut def = make_base();
+            def.mode = TriggerMode::Discarded;
+            def.valid_target = Some(TargetFilter::Controller);
+            def.constraint = Some(
+                crate::types::ability::TriggerConstraint::EventSourceControlledBy {
+                    controller: ControllerRef::Opponent,
+                },
+            );
+            if self_ref {
+                def.valid_card = Some(TargetFilter::SelfRef);
+                // CR 113.6 + CR 113.6k: the source is the discarded card itself. By the
+                // time process_triggers scans the Discarded event,
+                // complete_discard_to_graveyard has already moved the card
+                // hand->graveyard (CR 701.9a), so the trigger must function from the
+                // graveyard it lands in (the same off-zone seam Necropotence-style
+                // self-discard triggers use).
+                def.trigger_zones = DISCARDED_SELF_TRIGGER_ZONES.to_vec();
+            } else {
+                def.valid_card = card_filter;
+            }
+            return Some((TriggerMode::Discarded, def));
+        }
     }
 
     // Determine subject and find "discards"/"discard" verb using nom alt().
@@ -31830,6 +32036,33 @@ fn attach_event_window(def: &mut TriggerDefinition, window: Option<TriggerCondit
 
 /// CR 305.1 + CR 603.2: Parse the subject and land-play verb from
 /// "whenever/when [subject] plays/play a land".
+/// The permanent phrase of "whenever a player puts <permanent> onto the
+/// battlefield", parsed by the shared typed-filter grammar (`parse_type_phrase_folding`).
+fn parse_player_puts_onto_battlefield_subject(lower: &str) -> Option<TargetFilter> {
+    let (after_subject, _) = (
+        alt((
+            tag::<_, _, OracleError<'_>>("whenever "),
+            tag::<_, _, OracleError<'_>>("when "),
+        )),
+        tag("a player puts "),
+    )
+        .parse(lower)
+        .ok()?;
+    let (filter, rest) = parse_type_phrase_folding(after_subject);
+    if rest.len() == after_subject.len() {
+        return None;
+    }
+    let (_, _) = (
+        space0::<_, OracleError<'_>>,
+        tag("onto the battlefield"),
+        space0,
+        eof,
+    )
+        .parse(rest)
+        .ok()?;
+    Some(filter)
+}
+
 fn parse_land_play_trigger_subject(
     lower: &str,
 ) -> Option<(Option<TargetFilter>, Option<TargetFilter>)> {

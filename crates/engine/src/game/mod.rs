@@ -105,6 +105,7 @@ pub mod log;
 pub mod mana_abilities;
 pub(crate) mod mana_burn;
 pub mod mana_payment;
+mod mana_reach;
 pub mod mana_sources;
 pub mod match_flow;
 pub mod meld;

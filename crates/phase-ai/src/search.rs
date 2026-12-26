@@ -5339,6 +5339,7 @@ pub(crate) fn deterministic_choice(
     if let WaitingFor::OptionalCostChoice {
         player,
         cost: additional_cost,
+        origin,
         pending_cast,
         ..
     } = &state.waiting_for
@@ -5433,6 +5434,15 @@ pub(crate) fn deterministic_choice(
             engine::types::ability::AdditionalCost::Choice(_) => true,
             engine::types::ability::AdditionalCost::Required(_) => true,
         };
+        // CR 702.174a: promising a gift costs no mana but pays the opponent. Keep it
+        // when the promised trigger has nothing to target (MagicFinder 41e097c7).
+        let pay = pay
+            && !(*origin == engine::types::ability::AdditionalCostOrigin::Gift
+                && crate::tactical_gate::mf_flags_1226b::gift_unlocks_nothing(
+                    state,
+                    *player,
+                    pending_cast.object_id,
+                ));
         // CR 601.2b + CR 601.2h: a Choice offers every alternative in printed
         // order and the caster must pay exactly one. Commit to the first branch
         // that is in the issued candidate domain, that the engine's payability

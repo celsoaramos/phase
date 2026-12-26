@@ -225,7 +225,7 @@ fn cost_sacrifices_creature(cost: Option<&AbilityCost>) -> bool {
 /// True if a `TargetFilter` references a creature whose controller is `You`
 /// or is unset (wildcard — "whenever a creature dies" includes yours).
 /// Opponent-scoped filters are rejected.
-fn filter_references_creature_you_control(filter: &TargetFilter) -> bool {
+pub(crate) fn filter_references_creature_you_control(filter: &TargetFilter) -> bool {
     match filter {
         TargetFilter::Typed(typed) => typed_filter_is_creature_you_control(typed),
         TargetFilter::Or { filters } => filters.iter().any(filter_references_creature_you_control),

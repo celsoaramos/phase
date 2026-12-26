@@ -2247,6 +2247,12 @@ pub struct SpellCastRecord {
     /// cast-time for per-turn spell-history filters ("first kicked spell each turn").
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub was_kicked: bool,
+    /// CR 106.3 + CR 601.2h: every subtype among the sources whose mana was spent
+    /// on this cast, captured at cast-time for per-turn spell-history filters
+    /// ("the first spell you cast each turn that mana from a Treasure was spent
+    /// to cast").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mana_source_subtypes: Vec<String>,
     /// CR 400.7: Storage id of the spell object this record was created for. The
     /// engine keeps ObjectId STABLE across zone changes — `zones::move_to_zone`
     /// never reallocates ids; instead `reset_for_battlefield_entry` bumps the
@@ -2312,6 +2318,7 @@ impl Default for SpellCastRecord {
             from_outside_game: false,
             cast_variant: CastingVariant::Normal,
             was_kicked: false,
+            mana_source_subtypes: Vec::new(),
             spell_object_id: None,
             prepared_copy_source: None,
             linked_exile: Vec::new(),
@@ -3051,6 +3058,11 @@ fn draw_step_teams_is_empty(teams: &[Vec<PlayerId>]) -> bool {
 /// Serde skip predicate for the boxed `pending_untap_declines` carry.
 fn untap_declines_is_empty(ids: &[ObjectId]) -> bool {
     ids.is_empty()
+}
+
+/// Serde skip predicate for the boxed `pending_begin_game_abilities` queue.
+fn begin_game_abilities_is_empty(abilities: &[PendingBeginGameAbility]) -> bool {
+    abilities.is_empty()
 }
 
 /// Serde skip predicate for the boxed `battlefield_entries_last_turn` ledger.
@@ -22565,6 +22577,16 @@ pub(crate) fn validate_owed_spell_final_part_coherence(state: &GameState) -> Res
     validate_final_part_at_boundary(state, None)
 }
 
+/// CR 608.2g + CR 601.2: a spell being cast while an ability resolves (Velomachus
+/// Lorehold, cascade) is one of that ability's unfinished instructions until it is cast.
+/// Its target, mode, X and cost prompts carry the `PendingCast` themselves, so
+/// `resolution_instructions_are_done`, which reads the parked one, does not see it.
+/// CR 712.11b: choosing the face comes before any `PendingCast` exists.
+fn waits_on_a_cast_step(state: &GameState) -> bool {
+    state.waiting_for.has_pending_cast()
+        || matches!(state.waiting_for, WaitingFor::ModalFaceChoice { .. })
+}
+
 fn validate_final_part_at_boundary(
     state: &GameState,
     casting_parent: Option<ObjectId>,
@@ -22763,6 +22785,7 @@ fn validate_final_part_at_boundary(
             StackReportDebt::Instructions { entry: id }
                 if entry.id == id
                     && (casting_parent == Some(id)
+                        || waits_on_a_cast_step(state)
                         || !crate::game::engine::resolution_instructions_are_done(state)) => {}
             StackReportDebt::SpellDelivery {
                 spell,
@@ -35820,6 +35843,14 @@ declare_game_state! {
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     #[serde(serialize_with = "crate::types::deterministic_serde::hash_map_of_hash_set")]
     pub attacked_defenders_last_turn: Box<HashMap<PlayerId, HashSet<PlayerId>>>,
+    /// CR 508.1a + CR 400.7: For each player, the creatures declared as
+    /// attackers during that player's MOST RECENT completed turn. Snapshotted
+    /// from `creatures_attacked_this_turn` at cleanup beside
+    /// `attacked_defenders_last_turn`, with the same keying and expiry. Powers
+    /// "if it attacked during your last turn" (Giant Turtle, Goblin Rock Sled).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    #[serde(serialize_with = "crate::types::deterministic_serde::hash_map_of_hash_set")]
+    pub creatures_attacked_last_turn: Box<HashMap<PlayerId, HashSet<ObjectId>>>,
     /// CR 508.6 + CR 508.1b: For each creature declared as an attacker this
     /// turn, the defending players it attacked. This is the source-specific
     /// counterpart to `attacked_defenders_this_turn` for text like "each player
@@ -36345,9 +36376,11 @@ declare_game_state! {
 
     /// CR 103.6: Beginning-of-game abilities queued after all players finish
     /// mulligans. Stored in reverse resolution order so `pop()` preserves APNAP
-    /// collection order without shifting.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pending_begin_game_abilities: Vec<PendingBeginGameAbility>,
+    /// collection order without shifting. Boxed to keep `GameState`'s inline
+    /// size under its stack budget (`game_state_size.rs`): it is filled only
+    /// between the end of mulligans and the first turn.
+    #[serde(default, skip_serializing_if = "begin_game_abilities_is_empty")]
+    pub pending_begin_game_abilities: Box<Vec<PendingBeginGameAbility>>,
 
     /// True while CR 103.6 beginning-of-game abilities are draining. Used by
     /// optional-choice continuations to resume the queue instead of granting
@@ -46616,6 +46649,15 @@ impl GameState {
             .is_some_and(|defenders| defenders.contains(&defender))
     }
 
+    /// CR 508.1a: True if `creature` was declared as an attacker during
+    /// `player`'s most recent completed turn (the cleanup-time snapshot
+    /// `creatures_attacked_last_turn`).
+    pub fn attacked_during_last_turn_of(&self, player: PlayerId, creature: ObjectId) -> bool {
+        self.creatures_attacked_last_turn
+            .get(&player)
+            .is_some_and(|creatures| creatures.contains(&creature))
+    }
+
     /// CR 508.6: True if `attacker` was declared attacking `defender` this turn.
     pub fn creature_attacked_player_this_turn(
         &self,
@@ -47243,6 +47285,7 @@ impl GameState {
             attacked_defenders_this_turn: HashMap::new(),
             attacked_players_directly_this_turn: HashMap::new(),
             attacked_defenders_last_turn: Box::default(),
+            creatures_attacked_last_turn: Box::default(),
             creature_attacked_defenders_this_turn: HashMap::new(),
             creature_attacked_defenders_recent_combat: Box::default(),
             creature_attacked_defenders_last_combat: Box::default(),
@@ -47321,7 +47364,7 @@ impl GameState {
             replacement_auto_choice_tail: None,
             decision_templates: Vec::new(),
             priority_yields: Vec::new(),
-            pending_begin_game_abilities: Vec::new(),
+            pending_begin_game_abilities: Box::default(),
             resolving_begin_game_abilities: false,
             last_named_choice: None,
             chosen_counter_kind_this_resolution: None,
@@ -51601,6 +51644,7 @@ impl GameState {
             attacking_creatures_this_turn: _,
             attacked_defenders_this_turn: _,
             attacked_defenders_last_turn: _,
+            creatures_attacked_last_turn: _,
             creature_attacked_defenders_this_turn: _,
             creature_attacked_defenders_recent_combat: _,
             creature_attacked_defenders_last_combat: _,
@@ -53286,6 +53330,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         attacked_defenders_this_turn: _,
         attacked_players_directly_this_turn: _,
         attacked_defenders_last_turn: _,
+        creatures_attacked_last_turn: _,
         creature_attacked_defenders_this_turn: _,
         creature_attacked_defenders_recent_combat: _,
         creature_attacked_defenders_last_combat: _,
@@ -54034,6 +54079,7 @@ impl PartialEq for GameState {
             && self.attacked_players_directly_this_turn
                 == other.attacked_players_directly_this_turn
             && self.attacked_defenders_last_turn == other.attacked_defenders_last_turn
+            && self.creatures_attacked_last_turn == other.creatures_attacked_last_turn
             && self.creature_attacked_defenders_this_turn
                 == other.creature_attacked_defenders_this_turn
             && self.creature_attacked_defenders_recent_combat
@@ -79832,6 +79878,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             from_zone: Zone::Graveyard,
             cast_variant: CastingVariant::Normal,
             was_kicked: false,
+            mana_source_subtypes: Vec::new(),
             spell_object_id: None,
             prepared_copy_source: None,
             from_outside_game: false,

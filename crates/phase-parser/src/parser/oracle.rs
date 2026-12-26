@@ -10375,8 +10375,14 @@ fn parse_normalized_oracle_ir(
                 let sl = stripped.to_lowercase();
                 has_trigger_prefix(&sl)
             });
-            let defer_to_effect_parser =
-                is_ability_word_trigger || (is_spell && should_defer_spell_to_effect(&lower));
+            // CR 601.3d + CR 702.8a: "As long as <condition>, you may cast this
+            // spell as though it had flash" (Hungering Yeti) is a casting
+            // permission on any card type, owned by Priority 8e below; its
+            // leading "as long as" must not route a permanent's line to the
+            // static parser either.
+            let defer_to_effect_parser = is_ability_word_trigger
+                || (is_spell && should_defer_spell_to_effect(&lower))
+                || crate::parser::oracle_classifier::is_leading_condition_flash_permission(&lower);
             if !defer_to_effect_parser {
                 // B7: Ability-word-prefixed static lines — strip prefix and attach condition.
                 // Must happen here (Priority 7) because Priority 9 (spell catch-all) would
@@ -16207,6 +16213,35 @@ fn parse_activation_before_window_gate(i: &str) -> OracleResult<'_, ActivationRe
             ActivationRestriction::BeforeAttackersDeclared,
             alt((tag("before attackers are declared"), tag("before combat"))),
         ),
+        // CR 512.1 + CR 513.1: "before the end step" — any step of the turn
+        // that precedes the ending phase's end and cleanup steps (Mana Cache).
+        value(
+            ActivationRestriction::RequiresCondition {
+                condition: Some(ParsedCondition::Not {
+                    condition: Box::new(ParsedCondition::CurrentPhaseIs {
+                        phases: vec![Phase::End, Phase::Cleanup],
+                    }),
+                }),
+            },
+            tag("before the end step"),
+        ),
+        // CR 506.1 + CR 511.1: "before the end of combat step" — any step of
+        // the turn before the combat phase's last step (Dwarven Sea Clan).
+        value(
+            ActivationRestriction::RequiresCondition {
+                condition: Some(ParsedCondition::Not {
+                    condition: Box::new(ParsedCondition::CurrentPhaseIs {
+                        phases: vec![
+                            Phase::EndCombat,
+                            Phase::PostCombatMain,
+                            Phase::End,
+                            Phase::Cleanup,
+                        ],
+                    }),
+                }),
+            },
+            tag("before the end of combat step"),
+        ),
     ))
     .parse(i)
 }
@@ -16231,7 +16266,13 @@ fn parse_activation_timing_restriction(phrase: &str) -> Option<Vec<ActivationRes
         // `contains`/`split_once` dispatch. Preserves the single-gate behavior
         // above (a bare "during an opponent's turn" still returns one restriction).
         let compound = (
-            alt((tag::<_, _, OracleError<'_>>(" and only "), tag(", "))),
+            // "during their turn before the end step" (Mana Cache) joins the
+            // two halves with a bare space.
+            alt((
+                tag::<_, _, OracleError<'_>>(" and only "),
+                tag(", "),
+                tag(" "),
+            )),
             parse_activation_before_window_gate,
         )
             .parse(rest);
@@ -16552,6 +16593,8 @@ enum ActivationTurnWindow {
     WholeTurn,
     /// "upkeep" — the upkeep step only.
     Upkeep,
+    /// "draw step" — the draw step only (Well of Knowledge).
+    DrawStep,
 }
 
 /// The turn-role axis of a `during ...` activation gate. Both possessive
@@ -16583,6 +16626,7 @@ fn parse_activation_turn_window(i: &str) -> OracleResult<'_, ActivationTurnWindo
             ActivationTurnWindow::Upkeep,
             tag::<_, _, OracleError<'_>>("upkeep"),
         ),
+        value(ActivationTurnWindow::DrawStep, tag("draw step")),
         value(ActivationTurnWindow::WholeTurn, tag("turn")),
     ))
     .parse(i)
@@ -16638,6 +16682,15 @@ fn activation_turn_gate(
         (ActivationTurnRole::Opponents, ActivationTurnWindow::Upkeep) => {
             opponents_upkeep_activation_restriction()
         }
+        // CR 602.5b + CR 504.1: "during your/their draw step" — the activating
+        // player's own turn, draw step only. "their" names the activating
+        // player once "any player may activate" admits other activators.
+        (ActivationTurnRole::Yours, ActivationTurnWindow::DrawStep) => {
+            turn_step_activation_restriction(ParsedCondition::IsYourTurn, Phase::Draw)
+        }
+        (ActivationTurnRole::Opponents, ActivationTurnWindow::DrawStep) => {
+            turn_step_activation_restriction(opponents_turn_activation_condition(), Phase::Draw)
+        }
     }
 }
 
@@ -16671,6 +16724,15 @@ fn opponents_upkeep_activation_restriction() -> ActivationRestriction {
                     phases: vec![Phase::Upkeep],
                 },
             ],
+        }),
+    }
+}
+
+/// CR 602.5b + CR 500.1: a turn-owner leaf composed with one step of that turn.
+fn turn_step_activation_restriction(turn: ParsedCondition, step: Phase) -> ActivationRestriction {
+    ActivationRestriction::RequiresCondition {
+        condition: Some(ParsedCondition::And {
+            conditions: vec![turn, ParsedCondition::CurrentPhaseIs { phases: vec![step] }],
         }),
     }
 }
@@ -16807,6 +16869,46 @@ pub(super) fn strip_activated_constraints(text: &str) -> (String, ActivatedConst
                 break;
             }
             continue;
+        }
+
+        // CR 602.5 + CR 500.1: "You can't activate this ability during [the]
+        // <phase or step>" (Djinn of Infinite Deceits: "during combat") is the
+        // negation of an "activate only during" window — the activation is legal
+        // in every other step. A player-scoped window ("during your upkeep")
+        // names whose turn too, so it is not read here. The instruction must open
+        // its own sentence.
+        if let Some((before, restriction)) = tp.rsplit_around("you can't activate this ability ") {
+            let phases = all_consuming(terminated(
+                preceded(
+                    tag::<_, _, OracleError<'_>>("during "),
+                    preceded(
+                        opt(tag("the ")),
+                        super::oracle_effect::conditions::parse_phase_name_set,
+                    ),
+                ),
+                opt(tag(".")),
+            ))
+            .parse(restriction.lower.trim_end())
+            .ok()
+            .map(|(_, phases)| phases);
+            if let Some(phases) = phases.filter(|_| is_empty_or_sentence_boundary(before.original))
+            {
+                constraints
+                    .restrictions
+                    .push(ActivationRestriction::RequiresCondition {
+                        condition: Some(ParsedCondition::Not {
+                            condition: Box::new(ParsedCondition::CurrentPhaseIs { phases }),
+                        }),
+                    });
+                remaining = before
+                    .original
+                    .trim_end_matches(|c: char| c == '.' || c == ',' || c.is_whitespace())
+                    .to_string();
+                if remaining.is_empty() {
+                    break;
+                }
+                continue;
+            }
         }
 
         // CR 602.5b: Delegate bare "Activate only <timing>" phrases to the same

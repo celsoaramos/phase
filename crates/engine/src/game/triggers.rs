@@ -19003,7 +19003,7 @@ fn latched_property_kind(
         | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -19011,9 +19011,11 @@ fn latched_property_kind(
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -19026,10 +19028,11 @@ fn latched_property_kind(
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -21695,7 +21698,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -21742,16 +21745,19 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::WasKicked
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::SpentManaFromSubtype { .. }
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -34302,6 +34308,7 @@ pub mod tests {
             from_zone: Zone::Hand,
             cast_variant: crate::types::game_state::CastingVariant::Normal,
             was_kicked: false,
+            mana_source_subtypes: Vec::new(),
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
@@ -34320,6 +34327,7 @@ pub mod tests {
             from_zone: Zone::Hand,
             cast_variant: crate::types::game_state::CastingVariant::Normal,
             was_kicked: false,
+            mana_source_subtypes: Vec::new(),
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
@@ -44568,6 +44576,7 @@ pub mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
@@ -44586,6 +44595,7 @@ pub mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
@@ -51379,6 +51389,7 @@ pub mod tests {
                 from_zone: Zone::Hand,
                 cast_variant: crate::types::game_state::CastingVariant::Normal,
                 was_kicked: false,
+                mana_source_subtypes: Vec::new(),
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
@@ -51406,6 +51417,7 @@ pub mod tests {
                 from_zone: Zone::Hand,
                 cast_variant: crate::types::game_state::CastingVariant::Normal,
                 was_kicked: false,
+                mana_source_subtypes: Vec::new(),
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
@@ -51434,6 +51446,7 @@ pub mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
@@ -51452,6 +51465,7 @@ pub mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
@@ -51483,6 +51497,7 @@ pub mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
@@ -51501,6 +51516,7 @@ pub mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
@@ -51530,6 +51546,7 @@ pub mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
@@ -51548,6 +51565,7 @@ pub mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
@@ -51566,6 +51584,7 @@ pub mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
@@ -51595,6 +51614,7 @@ pub mod tests {
                 from_zone: Zone::Hand,
                 cast_variant: crate::types::game_state::CastingVariant::Normal,
                 was_kicked: false,
+                mana_source_subtypes: Vec::new(),
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,

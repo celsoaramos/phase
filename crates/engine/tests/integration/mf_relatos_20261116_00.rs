@@ -92,9 +92,12 @@ fn as_enters_discard_line_is_one_replacement_with_a_gated_counter_per_keyword() 
     );
 }
 
-/// The frame's other instruction kinds keep their honest gap.
+/// CR 614.1c + CR 608.2c: another instruction kind in the frame, followed by
+/// counters for each thing it did "this way", is one replacement that performs
+/// the instruction and then counts its result (Thief of Blood; played in
+/// `mf_cobertura_20261225_mec42`).
 #[test]
-fn other_as_enters_instructions_stay_a_gap() {
+fn other_as_enters_instruction_then_counters_is_one_replacement() {
     let parsed = parse_oracle_text(
         "Flying\nAs this creature enters, remove all counters from all permanents. This creature \
          enters with a +1/+1 counter on it for each counter removed this way.",
@@ -103,10 +106,16 @@ fn other_as_enters_instructions_stay_a_gap() {
         &["Creature".to_string()],
         &[],
     );
-    assert!(parsed
-        .replacements
-        .iter()
-        .all(|r| r.event != ReplacementEvent::Moved));
+    let [replacement] = parsed.replacements.as_slice() else {
+        panic!("expected one replacement, got {:?}", parsed.replacements);
+    };
+    assert_eq!(replacement.event, ReplacementEvent::Moved);
+    let execute = replacement.execute.as_deref().expect("execute");
+    assert!(matches!(&*execute.effect, Effect::RemoveCounter { .. }));
+    assert!(execute
+        .sub_ability
+        .as_deref()
+        .is_some_and(|counters| matches!(&*counters.effect, Effect::PutCounter { .. })));
 }
 
 struct Table {

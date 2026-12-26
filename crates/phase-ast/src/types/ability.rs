@@ -8534,6 +8534,24 @@ impl AttachmentReferent {
     }
 }
 
+/// CR 404.1 + CR 404.2: which cards above a graveyard card
+/// [`FilterProp::CardsAbove`] counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum GraveyardAboveReach {
+    /// The single card directly above it matches.
+    #[default]
+    Directly,
+    /// At least `count` of the cards anywhere above it match.
+    AtLeast { count: u32 },
+}
+
+impl GraveyardAboveReach {
+    pub fn is_directly(&self) -> bool {
+        matches!(self, Self::Directly)
+    }
+}
+
 /// Individual filter properties that can be combined in a Typed filter.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -9108,9 +9126,16 @@ pub enum FilterProp {
         #[serde(default, skip_serializing_if = "is_default_shared_quality_relation")]
         relation: SharedQualityRelation,
     },
-    /// CR 510.1: Object was dealt damage during this turn.
-    /// Checks `damage_marked > 0` (damage persists until cleanup step).
-    WasDealtDamageThisTurn,
+    /// CR 120.1 + CR 120.2: Object was dealt damage during this turn, of the
+    /// damage class `kind` (CR 120.2a combat / CR 120.2b noncombat; `Any`, the
+    /// default and what a bare unit record deserializes to, accepts both).
+    /// Read from the turn's damage ledger (`damage_dealt_this_turn`) by the
+    /// object's identity, so it is a look-back the object's departure keeps
+    /// (CR 608.2h). "If it was dealt noncombat damage this turn" (Grisly Sigil).
+    WasDealtDamageThisTurn {
+        #[serde(default, skip_serializing_if = "is_default_damage_kind")]
+        kind: DamageKindFilter,
+    },
     /// CR 120.1: This object *dealt* damage during this turn — i.e. it was the
     /// SOURCE of a damage event ("target creature ... that dealt damage this
     /// turn", Red Guardian, Super-Soldier). The active-voice counterpart of
@@ -9188,6 +9213,12 @@ pub enum FilterProp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         defender: Option<ControllerRef>,
     },
+    /// CR 508.1a + CR 400.7: Creature was declared as an attacker during its
+    /// controller's most recent turn ("if it attacked during your last turn",
+    /// Giant Turtle; "its controller's last turn", Tangle Kelp). Checks the
+    /// cleanup-time `creatures_attacked_last_turn` snapshot, keyed by the
+    /// player whose turn it was.
+    AttackedDuringControllersLastTurn,
     /// CR 509.1a: Creature was declared as a blocker this turn.
     /// Checks `creatures_blocked_this_turn` tracking set on GameState.
     BlockedThisTurn,
@@ -9204,6 +9235,23 @@ pub enum FilterProp {
     /// combat" — Firkraag, Cunning Instigator). Checks the attacker's declaration
     /// basis in `CombatState`, by exact incarnation.
     HadToAttackThisCombat,
+    /// CR 509.1g + CR 608.2i + CR 400.7: the candidate was in a block pair
+    /// recorded within `scope` whose OTHER creature matches `partner`.
+    /// `direction` reads relative to the partner, as in `CombatRelation`:
+    /// `SubjectIsBlocker` — the partner blocked the candidate ("was blocked by a
+    /// Zombie"); `CandidateIsBlocker` — the candidate blocked the partner;
+    /// `Either` — "blocked or was blocked by a legendary creature this turn"
+    /// (You Cannot Pass!). With `partner: Any` the clause names no kind
+    /// ("that blocked or was blocked this turn", Heat Stroke; "if it was blocked
+    /// this turn", Fyndhorn Druid). A DEFINITE partner (the source, a target, an
+    /// anaphor) is `CombatRelation`; this is the partner described by kind. The
+    /// partner is read live while it is the same object on the battlefield,
+    /// otherwise from its last known information (CR 608.2h).
+    BlockedWithPartner {
+        direction: BlockPairDirection,
+        scope: CombatHistoryScope,
+        partner: Box<TargetFilter>,
+    },
     /// CR 602.2: one of the permanent's activated abilities (loyalty or not) was
     /// activated this turn — "planeswalker that was activated this turn" (Cut
     /// Short). Reads the per-turn activation tally keyed by the activating
@@ -9274,6 +9322,14 @@ pub enum FilterProp {
     /// (Vine Gecko). Live evaluation reads `pending_cast` / `GameObject.kickers_paid`;
     /// turn-history evaluation reads `SpellCastRecord.was_kicked`.
     WasKicked,
+    /// CR 106.3 + CR 601.2h: Matches spells cast with at least one mana produced
+    /// by a source of this subtype ("the first spell you cast each turn that mana
+    /// from a Treasure was spent to cast", Rain of Riches). Live evaluation reads
+    /// `GameObject.mana_spent_source_snapshots`; turn-history evaluation reads
+    /// `SpellCastRecord.mana_source_subtypes`.
+    SpentManaFromSubtype {
+        subtype: String,
+    },
     /// CR 605.1: Matches objects that have at least one ability classified as a
     /// mana ability by the engine's authoritative mana-ability classifier.
     /// Used for library filters such as "artifact card with a mana ability".
@@ -9290,13 +9346,17 @@ pub enum FilterProp {
     /// share a card type with the top card of a library can't be cast").
     /// Compose with `Owned` to name one player's library.
     TopOfLibrary,
-    /// CR 404.1 + CR 404.2: Matches a card in a graveyard that has a card
-    /// matching `filter` directly above it in that ordered pile — "if this card
-    /// is in your graveyard with a creature card directly above it" (Death
-    /// Spark, Krovikan Horror). A graveyard keeps its order and each new card
-    /// goes on top.
-    CardDirectlyAbove {
+    /// CR 404.1 + CR 404.2: Matches a card in a graveyard with cards matching
+    /// `filter` above it in that ordered pile. `reach` says how they are
+    /// counted: `Directly` is "with a creature card directly above it" (Death
+    /// Spark, Krovikan Horror); `AtLeast` is "with three or more creature cards
+    /// above it" (Nether Shadow, Ashen Ghoul). A graveyard keeps its order and
+    /// each new card goes on top.
+    #[serde(alias = "CardDirectlyAbove")]
+    CardsAbove {
         filter: Box<TargetFilter>,
+        #[serde(default, skip_serializing_if = "GraveyardAboveReach::is_directly")]
+        reach: GraveyardAboveReach,
     },
     /// CR 404.1 + CR 404.2: Matches the card in a graveyard that is topmost
     /// among the cards there matching `among` — no card above it in that
@@ -9431,6 +9491,7 @@ impl FilterProp {
             // Reference/comparison sub-filters: the inner filter is compared
             // against, not a membership restriction — see the fn docs.
             FilterProp::DifferentNameFrom { .. }
+            | FilterProp::BlockedWithPartner { .. }
             | FilterProp::DistinctFrom { .. }
             | FilterProp::PairedWith { .. }
             | FilterProp::SharesQuality { .. }
@@ -9525,13 +9586,14 @@ impl FilterProp {
             | FilterProp::Historic
             | FilterProp::NotHistoric
             | FilterProp::InAnyZone { .. }
-            | FilterProp::WasDealtDamageThisTurn
+            | FilterProp::WasDealtDamageThisTurn { .. }
             | FilterProp::EnteredThisTurn
             | FilterProp::ControlledContinuouslySinceTurnBegan
             | FilterProp::ZoneChangedThisTurn { .. }
             | FilterProp::CardActionThisTurn { .. }
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
+            | FilterProp::AttackedDuringControllersLastTurn
             | FilterProp::FoughtThisTurn
             | FilterProp::EnlistedThisCombat
             | FilterProp::HadToAttackThisCombat
@@ -9545,10 +9607,11 @@ impl FilterProp {
             | FilterProp::HasXInManaCost
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
+            | FilterProp::SpentManaFromSubtype { .. }
             | FilterProp::HasManaAbility
             | FilterProp::CouldProduceMana { .. }
             | FilterProp::TopOfLibrary
-            | FilterProp::CardDirectlyAbove { .. }
+            | FilterProp::CardsAbove { .. }
             | FilterProp::TopOfGraveyard { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
@@ -10843,10 +10906,11 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::DistinctFrom { .. }
         | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -10854,6 +10918,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -10869,10 +10934,11 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -11012,6 +11078,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         // CR 303.4 + CR 702.5: the referenced host an Aura "could enchant".
         FilterProp::CanEnchant { target } => recurse(target),
         FilterProp::DifferentNameFrom { filter } => recurse(filter),
+        FilterProp::BlockedWithPartner { partner, .. } => recurse(partner),
         // CR 109.1 + CR 120.3: the object-identity reference.
         FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
             recurse(reference)
@@ -11129,13 +11196,14 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -11149,10 +11217,11 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -11341,6 +11410,7 @@ pub fn filter_prop_grammar_any(
         || match prop {
             FilterProp::CanEnchant { target } => filter_grammar_any(target, visit),
             FilterProp::DifferentNameFrom { filter } => filter_grammar_any(filter, visit),
+            FilterProp::BlockedWithPartner { partner, .. } => filter_grammar_any(partner, visit),
             FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
                 filter_grammar_any(reference, visit)
             }
@@ -11453,13 +11523,14 @@ pub fn filter_prop_grammar_any(
             | FilterProp::Historic
             | FilterProp::NotHistoric
             | FilterProp::InAnyZone { .. }
-            | FilterProp::WasDealtDamageThisTurn
+            | FilterProp::WasDealtDamageThisTurn { .. }
             | FilterProp::EnteredThisTurn
             | FilterProp::ControlledContinuouslySinceTurnBegan
             | FilterProp::ZoneChangedThisTurn { .. }
             | FilterProp::CardActionThisTurn { .. }
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
+            | FilterProp::AttackedDuringControllersLastTurn
             | FilterProp::FoughtThisTurn
             | FilterProp::EnlistedThisCombat
             | FilterProp::HadToAttackThisCombat
@@ -11473,10 +11544,11 @@ pub fn filter_prop_grammar_any(
             | FilterProp::HasXInManaCost
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
+            | FilterProp::SpentManaFromSubtype { .. }
             | FilterProp::HasManaAbility
             | FilterProp::CouldProduceMana { .. }
             | FilterProp::TopOfLibrary
-            | FilterProp::CardDirectlyAbove { .. }
+            | FilterProp::CardsAbove { .. }
             | FilterProp::TopOfGraveyard { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
@@ -11985,6 +12057,15 @@ pub fn rewrite_filter_prop<C>(
             object_information_available,
             slot_context,
         ),
+        FilterProp::BlockedWithPartner { partner, .. } => rewrite_filter_props(
+            partner,
+            rewrite_node,
+            rewrite,
+            post_property,
+            complete,
+            object_information_available,
+            slot_context,
+        ),
         FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
             rewrite_filter_props(
                 reference,
@@ -12173,13 +12254,14 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -12193,10 +12275,11 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -14821,6 +14904,9 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         FilterProp::DifferentNameFrom { filter } => {
             target_filter_has_unsupported_selected_ref(filter, true)
         }
+        FilterProp::BlockedWithPartner { partner, .. } => {
+            target_filter_has_unsupported_selected_ref(partner, true)
+        }
         // R2: a direct `ParentTarget` reference reads the parked channel;
         // any other selected reference runs the nested scan, which drops
         // the parked channel.
@@ -14948,12 +15034,13 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -14967,10 +15054,11 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -23948,14 +24036,15 @@ impl AbilityCost {
             }
             | Effect::GainControl {
                 target: filter @ TargetFilter::Typed(_),
-            }
+            } => Some(filter),
             // CR 118.3 + CR 400.3: "put a card from your graveyard on the bottom of your
-            // library" (Anurid Scavenger) — one chosen card per leg, to its owner's library.
-            | Effect::PutAtLibraryPosition {
-                count: QuantityExpr::Fixed { value: 1 },
+            // library" (Anurid Scavenger) — one chosen card per leg, to its owner's
+            // library; "put two cards …" (Gurzigost) is one chosen card per card named.
+            Effect::PutAtLibraryPosition {
+                count: QuantityExpr::Fixed { value },
                 target: filter @ TargetFilter::Typed(_),
                 ..
-            } => Some(filter),
+            } if *value >= 1 => Some(filter),
             _ => None,
         }
     }
@@ -30602,6 +30691,15 @@ pub enum Effect {
         target: TargetFilter,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         profile: Option<FaceDownProfile>,
+        /// CR 115.10a: `Single` turns the declared target (or the referenced
+        /// object) face down; `All` turns every permanent the non-targeting
+        /// population filter matches ("turn all other nontoken creatures face
+        /// down" — Ixidron), enumerated at resolution with no target slot.
+        #[serde(
+            default = "default_effect_scope_single",
+            skip_serializing_if = "EffectScope::is_single"
+        )]
+        scope: EffectScope,
     },
     /// CR 500.7: Take an extra turn after this one. The target determines who
     /// takes the extra turn (usually Controller for "take an extra turn"). `count`
@@ -32761,6 +32859,9 @@ fn filter_prop_target_slot_filter(
         crate::types::ability::FilterProp::DifferentNameFrom { filter } => {
             filter_target_slot_filter(filter)
         }
+        crate::types::ability::FilterProp::BlockedWithPartner { partner, .. } => {
+            filter_target_slot_filter(partner)
+        }
         crate::types::ability::FilterProp::SharesQuality { reference, .. } => {
             reference.as_deref().and_then(filter_target_slot_filter)
         }
@@ -33568,6 +33669,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         // These nested filters and quantity thresholds do not receive the outer
         // recipient. Do not walk their payloads.
         FilterProp::DifferentNameFrom { .. }
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::DistinctFrom { .. }
         | FilterProp::PairedWith { .. }
         | FilterProp::Targets { .. }
@@ -33666,13 +33768,14 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -33686,10 +33789,11 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -33822,6 +33926,12 @@ fn nested_filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead
 
 fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
     match prop {
+        // CR 202.3: a printed odd/even mana value is read from the source's
+        // mana cost ("protection from each mana value of the chosen quality"
+        // once the granting source's choice is substituted).
+        FilterProp::ManaValueParity {
+            parity: ParitySource::Fixed(_),
+        } => ProtectionSourceRead::SourceIntrinsic,
         // CR 112.1 + CR 702.16a: "spells" — the source is on the stack, read
         // from the live source ("protection from instant spells").
         FilterProp::InZone { zone: Zone::Stack } => ProtectionSourceRead::SourceIntrinsic,
@@ -33902,7 +34012,9 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::CanEnchant { .. }
         // Dynamic counter thresholds still read state.
         | FilterProp::Counters { .. }
-        | FilterProp::ManaValueParity { .. }
+        | FilterProp::ManaValueParity {
+            parity: ParitySource::LastNamedChoice | ParitySource::SourceChosen,
+        }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone {
             zone:
@@ -33954,11 +34066,12 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::DistinctFrom { .. }
         | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -33966,6 +34079,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -33981,10 +34095,11 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -34612,6 +34727,15 @@ fn normalized_filter_prop(prop: FilterProp) -> FilterProp {
     match prop {
         FilterProp::DifferentNameFrom { filter } => FilterProp::DifferentNameFrom {
             filter: Box::new(filter.normalized()),
+        },
+        FilterProp::BlockedWithPartner {
+            direction,
+            scope,
+            partner,
+        } => FilterProp::BlockedWithPartner {
+            direction,
+            scope,
+            partner: Box::new(partner.normalized()),
         },
         FilterProp::DistinctFrom { reference } => FilterProp::DistinctFrom {
             reference: Box::new(reference.normalized()),
@@ -37325,8 +37449,12 @@ impl Effect {
             // CR 708.2a: "Turn target creature face down" (Cyber Conversion)
             // declares a real target as the spell is cast; surface it so the
             // cast-time target slot is built and CR 608.2b re-validates it at
-            // resolution.
-            | Effect::TurnFaceDown { target, .. }
+            // resolution. The `All` scope is a population (arm below).
+            | Effect::TurnFaceDown {
+                target,
+                scope: EffectScope::Single,
+                ..
+            }
             // CR 709.5f-g: the Room is a real declared target ("target Room you
             // control"); surface it so the cast/trigger-time target slot is
             // built and CR 608.2b re-validates it at resolution.
@@ -37655,6 +37783,12 @@ impl Effect {
                 ..
             }
             | Effect::Unsuspect {
+                scope: EffectScope::All,
+                ..
+            }
+            // CR 115.10a: "turn all other nontoken creatures face down" names
+            // no target; the population is enumerated at resolution.
+            | Effect::TurnFaceDown {
                 scope: EffectScope::All,
                 ..
             } => None,
@@ -38030,7 +38164,11 @@ impl Effect {
             | Effect::PutAtLibraryPosition { target, .. }
             | Effect::PutOnTopOrBottom { target, .. }
             | Effect::Goad { target, .. }
-            | Effect::TurnFaceDown { target, .. }
+            | Effect::TurnFaceDown {
+                target,
+                scope: EffectScope::Single,
+                ..
+            }
             | Effect::SetRoomDoorLock { target, .. }
             | Effect::ExtraTurn { target, .. }
             | Effect::GrantExtraLoyaltyActivations { target, .. }
@@ -38226,6 +38364,12 @@ impl Effect {
                 ..
             }
             | Effect::Unsuspect {
+                scope: EffectScope::All,
+                ..
+            }
+            // CR 115.10a: "turn all other nontoken creatures face down" names
+            // no target; the population is enumerated at resolution.
+            | Effect::TurnFaceDown {
                 scope: EffectScope::All,
                 ..
             } => None,

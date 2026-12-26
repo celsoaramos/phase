@@ -3166,3 +3166,1503 @@ fn had_to_attack_this_combat_is_an_intervening_if_on_the_damage_source() {
     assert!(json.contains("HadToAttackThisCombat"), "{json}");
     assert!(!format!("{face:?}").contains("Unimplemented"), "{face:#?}");
 }
+
+/// CR 601.2c + CR 115.1d + CR 702.33d: "Choose any target, then choose another
+/// target for each time this spell was kicked" (Comet Storm, Strength of the
+/// Tajuru) is ONE target declaration whose exact count is one plus the kick
+/// count, and "each of them" names every chosen target.
+#[test]
+fn choose_another_target_for_each_kick_is_one_counted_declaration() {
+    use crate::types::ability::{QuantityExpr, QuantityRef};
+    for (name, text, typed) in [
+        (
+            "Comet Storm",
+            "Multikicker {1} (You may pay an additional {1} any number of times as you cast this spell.)\nChoose any target, then choose another target for each time this spell was kicked. Comet Storm deals X damage to each of them.",
+            false,
+        ),
+        (
+            "Strength of the Tajuru",
+            "Multikicker {1} (You may pay an additional {1} any number of times as you cast this spell.)\nChoose target creature, then choose another target creature for each time this spell was kicked. Put X +1/+1 counters on each of them.",
+            true,
+        ),
+    ] {
+        let parsed = crate::parser::oracle::parse_oracle_text(
+            text,
+            name,
+            &["Multikicker".to_string()],
+            &["Instant".to_string()],
+            &[],
+        );
+        assert!(parsed.parse_warnings.is_empty(), "{name}: {:?}", parsed.parse_warnings);
+        let head = &parsed.abilities[0];
+        // "Deals X damage to each of them" folds into the declaration as one
+        // damage instruction over every declared target (players included).
+        let target = match head.effect.as_ref() {
+            Effect::TargetOnly { target } | Effect::DealDamage { target, .. } => target,
+            _ => panic!("{name}: the head must stay the declaration: {head:#?}"),
+        };
+        assert_eq!(
+            matches!(head.effect.as_ref(), Effect::DealDamage { .. }),
+            !typed,
+            "{name}: {head:#?}"
+        );
+        if !typed {
+            assert!(head.sub_ability.is_none(), "{name}: {head:#?}");
+        }
+        assert_eq!(matches!(target, TargetFilter::Typed(_)), typed, "{name}: {target:?}");
+        let spec = head.multi_target.as_ref().expect("counted target declaration");
+        let one_plus_kicks = QuantityExpr::Sum {
+            exprs: vec![
+                QuantityExpr::Fixed { value: 1 },
+                QuantityExpr::Ref {
+                    qty: QuantityRef::KickerCount,
+                },
+            ],
+        };
+        assert_eq!(spec.min, one_plus_kicks, "{name}");
+        assert_eq!(spec.max.as_ref(), Some(&one_plus_kicks), "{name}");
+        if typed {
+            let tail = head.sub_ability.as_deref().expect("the effect on each of them");
+            assert!(
+                !matches!(tail.effect.as_ref(), Effect::TargetOnly { .. }),
+                "{name}: the second choose must fold into the first: {tail:#?}"
+            );
+        }
+        assert!(!format!("{parsed:?}").contains("Unimplemented"), "{name}");
+    }
+}
+
+/// CR 509.1g + CR 608.2i: a block partner described by kind ("a legendary
+/// creature", "a Zombie", "equipped creature") or not named at all ("that
+/// blocked or was blocked this turn", "if it was blocked this turn") is one
+/// `FilterProp::BlockedWithPartner`, with the direction read relative to the
+/// partner and the window the clause names.
+#[test]
+fn block_partner_by_kind_is_one_block_history_property() {
+    use crate::types::ability::{BlockPairDirection, CombatHistoryScope, FilterProp};
+    fn props(parsed: &crate::parser::oracle::ParsedAbilities) -> Vec<FilterProp> {
+        let text = serde_json::to_value(parsed).expect("serializable");
+        let mut found = Vec::new();
+        fn walk(value: &serde_json::Value, found: &mut Vec<FilterProp>) {
+            match value {
+                serde_json::Value::Object(map) => {
+                    if map.get("type").and_then(|t| t.as_str()) == Some("BlockedWithPartner") {
+                        found.push(serde_json::from_value(value.clone()).expect("a FilterProp"));
+                    }
+                    map.values().for_each(|v| walk(v, found));
+                }
+                serde_json::Value::Array(items) => items.iter().for_each(|v| walk(v, found)),
+                _ => {}
+            }
+        }
+        walk(&text, &mut found);
+        found
+    }
+    for (name, text, types, subtypes, keywords, direction, scope, any_partner) in [
+        (
+            "You Cannot Pass!",
+            "Destroy target creature that blocked or was blocked by a legendary creature this turn.",
+            "Instant",
+            "",
+            "",
+            BlockPairDirection::Either,
+            CombatHistoryScope::ThisTurn,
+            false,
+        ),
+        (
+            "Time to Reflect",
+            "Exile target creature that blocked or was blocked by a Zombie this turn.",
+            "Instant",
+            "",
+            "",
+            BlockPairDirection::Either,
+            CombatHistoryScope::ThisTurn,
+            false,
+        ),
+        (
+            "Heat Stroke",
+            "At end of combat, destroy each creature that blocked or was blocked this turn.",
+            "Enchantment",
+            "",
+            "",
+            BlockPairDirection::Either,
+            CombatHistoryScope::ThisTurn,
+            true,
+        ),
+        (
+            "Fyndhorn Druid",
+            "When this creature dies, if it was blocked this turn, you gain 4 life.",
+            "Creature",
+            "Elf",
+            "",
+            BlockPairDirection::SubjectIsBlocker,
+            CombatHistoryScope::ThisTurn,
+            true,
+        ),
+        (
+            "Sea Troll",
+            "{U}: Regenerate this creature. Activate only if this creature blocked or was blocked by a blue creature this turn.",
+            "Creature",
+            "Troll",
+            "Regenerate",
+            BlockPairDirection::Either,
+            CombatHistoryScope::ThisTurn,
+            false,
+        ),
+        (
+            "Plasma Caster",
+            "Equipped creature gets +1/+1.\nWhenever equipped creature attacks, you get {E}{E} (two energy counters).\nPay {E}{E}: Choose target creature that's blocking equipped creature. Flip a coin. If you win the flip, exile the chosen creature. Otherwise, this Equipment deals 1 damage to it.\nEquip {2}",
+            "Artifact",
+            "Equipment",
+            "Equip",
+            BlockPairDirection::CandidateIsBlocker,
+            CombatHistoryScope::Now,
+            false,
+        ),
+    ] {
+        let keywords: Vec<String> = keywords
+            .split_terminator(',')
+            .map(str::to_string)
+            .collect();
+        let subtypes: Vec<String> = subtypes
+            .split_terminator(',')
+            .map(str::to_string)
+            .collect();
+        let parsed = crate::parser::oracle::parse_oracle_text(
+            text,
+            name,
+            &keywords,
+            &[types.to_string()],
+            &subtypes,
+        );
+        assert!(parsed.parse_warnings.is_empty(), "{name}: {:?}", parsed.parse_warnings);
+        assert!(
+            !format!("{parsed:?}").contains("Unimplemented"),
+            "{name}: {parsed:#?}"
+        );
+        let found = props(&parsed);
+        assert_eq!(found.len(), 1, "{name}: {found:?}");
+        let FilterProp::BlockedWithPartner {
+            direction: d,
+            scope: s,
+            partner,
+        } = &found[0]
+        else {
+            unreachable!()
+        };
+        assert_eq!((*d, *s), (direction, scope), "{name}");
+        assert_eq!(
+            matches!(partner.as_ref(), TargetFilter::Any),
+            any_partner,
+            "{name}: {partner:?}"
+        );
+    }
+}
+
+/// CR 120.2a / CR 120.2b: "if it was dealt noncombat damage this turn" reads the
+/// damage class as part of the same look-back property the bare "was dealt
+/// damage this turn" builds, and the following "Otherwise" sentence is its
+/// opposite branch (Grisly Sigil).
+#[test]
+fn was_dealt_damage_of_a_kind_is_one_parameterized_property() {
+    use crate::types::ability::{DamageKindFilter, FilterProp};
+    let name = "Grisly Sigil";
+    let text = "Casualty 1 (As you cast this spell, you may sacrifice a creature with power 1 or greater. When you do, copy this spell and you may choose a new target for the copy.)\nChoose target creature or planeswalker. If it was dealt noncombat damage this turn, Grisly Sigil deals 3 damage to it and you gain 3 life. Otherwise, Grisly Sigil deals 1 damage to it and you gain 1 life.";
+    let parsed = crate::parser::oracle::parse_oracle_text(
+        text,
+        name,
+        &["Casualty".to_string()],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{name}: {:?}",
+        parsed.parse_warnings
+    );
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("Unimplemented"), "{name}: {parsed:#?}");
+    // The parsed abilities print as JSON: the property carries its damage kind.
+    let compact: String = debug.chars().filter(|c| !c.is_whitespace()).collect();
+    assert_eq!(
+        compact
+            .matches(r#""type":"WasDealtDamageThisTurn","kind":"NoncombatOnly""#)
+            .count(),
+        1,
+        "{name}: {parsed:#?}"
+    );
+    // A bare record without the kind still deserializes to "any damage".
+    let bare: FilterProp =
+        serde_json::from_str(r#"{"type":"WasDealtDamageThisTurn"}"#).expect("bare record");
+    assert_eq!(
+        bare,
+        FilterProp::WasDealtDamageThisTurn {
+            kind: DamageKindFilter::Any,
+        }
+    );
+}
+
+/// CR 201.2a + CR 608.2c: "If it has the same name as a card in your graveyard"
+/// after a reveal gates on the revealed card through the shared same-name
+/// frame, and "Otherwise" is its else branch (Candles of Leng).
+#[test]
+fn revealed_card_sharing_a_name_is_a_revealed_card_condition() {
+    use crate::types::ability::{AbilityCondition, FilterProp, SharedQuality};
+    let name = "Candles of Leng";
+    let text = "{4}, {T}: Reveal the top card of your library. If it has the same name as a card in your graveyard, put it into your graveyard. Otherwise, draw a card.";
+    let parsed =
+        crate::parser::oracle::parse_oracle_text(text, name, &[], &["Artifact".to_string()], &[]);
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{name}: {:?}",
+        parsed.parse_warnings
+    );
+    assert!(
+        !format!("{parsed:?}").contains("Unimplemented"),
+        "{name}: {parsed:#?}"
+    );
+    let gate = parsed.abilities[0]
+        .sub_ability
+        .as_deref()
+        .expect("the conditional move");
+    let Some(AbilityCondition::RevealedHasCardType {
+        card_types,
+        subtype_filter: Some(filter),
+        ..
+    }) = &gate.condition
+    else {
+        panic!("{name}: {gate:#?}");
+    };
+    assert!(card_types.is_empty(), "{name}");
+    let TargetFilter::Typed(typed) = filter.as_ref() else {
+        panic!("{name}: {filter:?}");
+    };
+    assert!(
+        matches!(
+            typed.properties.as_slice(),
+            [FilterProp::SharesQuality {
+                quality: SharedQuality::Name,
+                reference: Some(_),
+                ..
+            }]
+        ),
+        "{name}: {typed:?}"
+    );
+    assert!(
+        gate.else_ability.is_some(),
+        "{name}: Otherwise is the else branch"
+    );
+}
+
+/// CR 201.2 + CR 608.2c: the trailing "if another permanent with the same name
+/// is on the battlefield" gates the destroy on its target through the shared
+/// same-name reference, keeping "another" (Winnow).
+#[test]
+fn another_permanent_with_the_same_name_gates_the_target() {
+    use crate::types::ability::{AbilityCondition, FilterProp, SharedQuality};
+    let name = "Winnow";
+    let text = "Destroy target nonland permanent if another permanent with the same name is on the battlefield.\nDraw a card.";
+    let parsed =
+        crate::parser::oracle::parse_oracle_text(text, name, &[], &["Instant".to_string()], &[]);
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{name}: {:?}",
+        parsed.parse_warnings
+    );
+    assert!(
+        !format!("{parsed:?}").contains("Unimplemented"),
+        "{name}: {parsed:#?}"
+    );
+    let destroy = &parsed.abilities[0];
+    let Some(AbilityCondition::TargetMatchesFilter {
+        filter: TargetFilter::Typed(typed),
+        ..
+    }) = &destroy.condition
+    else {
+        panic!("{name}: {destroy:#?}");
+    };
+    let [FilterProp::SharesQuality {
+        quality: SharedQuality::Name,
+        reference: Some(reference),
+        ..
+    }] = typed.properties.as_slice()
+    else {
+        panic!("{name}: {typed:?}");
+    };
+    assert!(
+        format!("{reference:?}").contains("Another"),
+        "{name}: {reference:?}"
+    );
+    let draw = destroy.sub_ability.as_deref().expect("Draw a card");
+    assert!(
+        draw.condition.is_none(),
+        "{name}: the draw is unconditional"
+    );
+}
+
+/// CR 122.1: "This ability can't cause the total number of +1/+0 counters on ~
+/// to be greater than N" caps the preceding "put up to X" on the source at N
+/// minus the counters of that kind already there (Clockwork Beast, Avian, Swarm,
+/// Steed).
+#[test]
+fn self_counter_ceiling_caps_the_up_to_placement() {
+    use crate::types::ability::{QuantityExpr, QuantityRef};
+    for (name, keywords, text, cap) in [
+        (
+            "Clockwork Beast",
+            vec![],
+            "This creature enters with seven +1/+0 counters on it.\nAt end of combat, if this creature attacked or blocked this combat, remove a +1/+0 counter from it.\n{X}, {T}: Put up to X +1/+0 counters on this creature. This ability can't cause the total number of +1/+0 counters on this creature to be greater than seven. Activate only during your upkeep.",
+            7,
+        ),
+        (
+            "Clockwork Swarm",
+            vec![],
+            "This creature enters with four +1/+0 counters on it.\nThis creature can't be blocked by Walls.\nAt end of combat, if this creature attacked or blocked this combat, remove a +1/+0 counter from it.\n{X}, {T}: Put up to X +1/+0 counters on this creature. This ability can't cause the total number of +1/+0 counters on this creature to be greater than four. Activate only during your upkeep.",
+            4,
+        ),
+        (
+            "Clockwork Avian",
+            vec!["Flying".to_string()],
+            "Flying\nThis creature enters with four +1/+0 counters on it.\nAt end of combat, if this creature attacked or blocked this combat, remove a +1/+0 counter from it.\n{X}, {T}: Put up to X +1/+0 counters on this creature. This ability can't cause the total number of +1/+0 counters on this creature to be greater than four. Activate only during your upkeep.",
+            4,
+        ),
+        (
+            "Clockwork Steed",
+            vec![],
+            "This creature enters with four +1/+0 counters on it.\nThis creature can't be blocked by artifact creatures.\nAt end of combat, if this creature attacked or blocked this combat, remove a +1/+0 counter from it.\n{X}, {T}: Put up to X +1/+0 counters on this creature. This ability can't cause the total number of +1/+0 counters on this creature to be greater than four. Activate only during your upkeep.",
+            4,
+        ),
+    ] {
+        let parsed = crate::parser::oracle::parse_oracle_text(
+            text,
+            name,
+            &keywords,
+            &["Artifact".to_string(), "Creature".to_string()],
+            &[],
+        );
+        assert!(parsed.parse_warnings.is_empty(), "{name}: {:?}", parsed.parse_warnings);
+        assert!(
+            !format!("{parsed:?}").contains("Unimplemented"),
+            "{name}: {parsed:#?}"
+        );
+        let activated = parsed
+            .abilities
+            .iter()
+            .find(|a| matches!(*a.effect, Effect::PutCounter { .. }))
+            .expect("the placement");
+        let Effect::PutCounter {
+            count: QuantityExpr::UpTo { max },
+            ..
+        } = activated.effect.as_ref()
+        else {
+            panic!("{name}: {activated:#?}");
+        };
+        let QuantityExpr::Min { exprs } = max.as_ref() else {
+            panic!("{name}: {max:?}");
+        };
+        assert!(
+            matches!(&exprs[0], QuantityExpr::Ref { qty: QuantityRef::Variable { .. } }),
+            "{name}: {exprs:?}"
+        );
+        assert!(
+            format!("{:?}", exprs[1]).contains(&format!("Fixed {{ value: {cap} }}")),
+            "{name}: {exprs:?}"
+        );
+        assert!(activated.sub_ability.is_none(), "{name}: the cap is not its own instruction");
+    }
+}
+
+/// CR 107.1: in "twice the number of age counters on ~ minus 2" the factor binds
+/// the count alone — X is 2n − 2, the mana last paid for the cumulative upkeep
+/// (Heart of Bogardan ruling) — never 2(n − 2).
+#[test]
+fn multiplier_binds_tighter_than_a_trailing_minus() {
+    use crate::types::ability::QuantityExpr;
+    let name = "Heart of Bogardan";
+    let text = "Cumulative upkeep {2} (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)\nWhen a player doesn't pay this enchantment's cumulative upkeep, this enchantment deals X damage to target player or planeswalker and each creature that player or that planeswalker's controller controls, where X is twice the number of age counters on this enchantment minus 2.";
+    let parsed = crate::parser::oracle::parse_oracle_text(
+        text,
+        name,
+        &["Cumulative upkeep".to_string()],
+        &["Enchantment".to_string()],
+        &[],
+    );
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{name}: {:?}",
+        parsed.parse_warnings
+    );
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("Unimplemented"), "{name}: {parsed:#?}");
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    let damage = execute.sub_ability.as_deref().expect("the damage");
+    let Effect::DamageAll { amount, .. } = damage.effect.as_ref() else {
+        panic!("{name}: {damage:#?}");
+    };
+    let QuantityExpr::Offset { inner, offset: -2 } = amount else {
+        panic!("{name}: {amount:?}");
+    };
+    assert!(
+        matches!(inner.as_ref(), QuantityExpr::Multiply { factor: 2, .. }),
+        "{name}: {amount:?}"
+    );
+}
+
+/// CR 105.1 + CR 105.4: "choose black or red" is a color choice limited to the
+/// listed colors, so "the chosen color" reads it; "you or a white creature you
+/// control" keeps both damage recipients.
+#[test]
+fn color_list_choice_and_you_or_controlled_creature_recipient() {
+    use crate::types::ability::{ChoiceType, ControllerRef};
+    use crate::types::mana::ManaColor;
+    let name = "Mangara's Equity";
+    let text = "As this enchantment enters, choose black or red.\nAt the beginning of your upkeep, sacrifice this enchantment unless you pay {1}{W}.\nWhenever a creature of the chosen color deals damage to you or a white creature you control, this enchantment deals that much damage to that creature.";
+    let parsed = parse(text, name, &[], &["Enchantment"], &[]);
+    let choose = parsed.replacements[0].execute.as_deref().expect("choice");
+    let Effect::Choose { choice_type, .. } = choose.effect.as_ref() else {
+        panic!("{name}: {choose:#?}");
+    };
+    let ChoiceType::Color { excluded } = choice_type else {
+        panic!("{name}: {choice_type:?}");
+    };
+    assert_eq!(
+        excluded,
+        &vec![ManaColor::White, ManaColor::Blue, ManaColor::Green],
+        "{name}"
+    );
+    let trigger = parsed
+        .triggers
+        .iter()
+        .find(|t| t.valid_source.is_some())
+        .expect("damage trigger");
+    let Some(TargetFilter::Or { filters }) = &trigger.valid_target else {
+        panic!("{name}: {:?}", trigger.valid_target);
+    };
+    assert_eq!(filters[0], TargetFilter::Controller, "{name}");
+    let TargetFilter::Typed(creature) = &filters[1] else {
+        panic!("{name}: {filters:?}");
+    };
+    assert_eq!(creature.controller, Some(ControllerRef::You), "{name}");
+}
+
+/// CR 601.2 + CR 608.2c: after "an opponent casts", "that opponent" is the
+/// spell's caster.
+#[test]
+fn that_opponent_after_an_opponent_casts_is_the_caster() {
+    let name = "Swindler's Scheme";
+    let text = "Whenever an opponent casts a spell from their hand, you may reveal the top card of your library. If it shares a card type with that spell, counter that spell and that opponent may cast the revealed card without paying its mana cost.";
+    let parsed = parse(text, name, &[], &["Enchantment"], &[]);
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("DefendingPlayer"), "{name}: {parsed:#?}");
+    assert!(debug.contains("TriggeringPlayer"), "{name}: {parsed:#?}");
+    // CR 701.20a + CR 608.2c: "the revealed card" is the card the reveal
+    // published, not the countered spell.
+    // `LastRevealed` is both the type-sharing subject and the cast target.
+    assert!(
+        debug.matches("LastRevealed").count() >= 2,
+        "{name}: {parsed:#?}"
+    );
+}
+
+#[test]
+fn n_or_more_creatures_attacked_this_turn_is_a_typed_count() {
+    let name = "Case of the Gateway Express";
+    let text = "When this Case enters, choose target creature you don't control. Each creature you control deals 1 damage to that creature.\nTo solve — Three or more creatures attacked this turn. (If unsolved, solve at the beginning of your end step.)\nSolved — Creatures you control get +1/+0.";
+    let parsed = parse(text, name, &[], &["Enchantment"], &["Case"]);
+    let debug = format!("{parsed:?}");
+    assert!(debug.contains("AttackedThisTurn"), "{name}: {parsed:#?}");
+    assert!(!debug.contains("Text {"), "{name}: {parsed:#?}");
+}
+
+#[test]
+fn attached_subject_pronoun_state_gates_read_the_host() {
+    for (name, text) in [
+        (
+            "Spectral Cloak",
+            "Enchant creature\nEnchanted creature has shroud as long as it's untapped. (It can't be the target of spells or abilities.)",
+        ),
+        (
+            "Tahngarth's Rage",
+            "Enchant creature\nEnchanted creature gets +3/+0 as long as it's attacking. Otherwise, it gets -2/-1.",
+        ),
+    ] {
+        // The "Enchant creature" line carries the Enchant keyword itself.
+        let parsed = parse(text, name, &[], &["Enchantment"], &["Aura"]);
+        let debug = format!("{parsed:?}");
+        assert!(debug.contains("RecipientMatchesFilter"), "{name}: {parsed:#?}");
+        assert!(!debug.contains("Unrecognized"), "{name}: {parsed:#?}");
+        assert!(!debug.contains("SourceIs"), "{name}: {parsed:#?}");
+    }
+}
+
+#[test]
+fn a_typed_card_in_your_graveyard_is_controller_scoped() {
+    for (name, text, types, subtypes, kws) in [
+        (
+            "Windwright Mage",
+            "Lifelink (Damage dealt by this creature also causes you to gain that much life.)\nThis creature has flying as long as an artifact card is in your graveyard.",
+            &["Artifact", "Creature"][..],
+            &["Human", "Wizard"][..],
+            &[crate::types::keywords::Keyword::Lifelink][..],
+        ),
+        (
+            "Vengeful Firebrand",
+            "This creature has haste as long as a Warrior card is in your graveyard.\n{R}: This creature gets +1/+0 until end of turn.",
+            &["Creature"][..],
+            &["Elemental", "Warrior"][..],
+            &[][..],
+        ),
+    ] {
+        let parsed = parse(text, name, kws, types, subtypes);
+        let debug = format!("{parsed:?}");
+        assert!(!debug.contains("Unrecognized"), "{name}: {parsed:#?}");
+        assert!(
+            debug.contains("Owned { controller: You }"),
+            "{name}: {parsed:#?}"
+        );
+        assert!(debug.contains("Graveyard"), "{name}: {parsed:#?}");
+    }
+}
+
+#[test]
+fn an_opponent_owns_a_card_in_exile_is_an_owner_scoped_presence() {
+    let name = "Warden of the Beyond";
+    let text = "Vigilance (Attacking doesn't cause this creature to tap.)\nThis creature gets +2/+2 as long as an opponent owns a card in exile.";
+    let parsed = parse(
+        text,
+        name,
+        &[crate::types::keywords::Keyword::Vigilance],
+        &["Creature"],
+        &["Human", "Wizard"],
+    );
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("Unrecognized"), "{name}: {parsed:#?}");
+    assert!(
+        debug.contains("Owned { controller: Opponent }"),
+        "{name}: {parsed:#?}"
+    );
+    assert!(
+        debug.contains("InZone { zone: Exile }"),
+        "{name}: {parsed:#?}"
+    );
+}
+
+#[test]
+fn negated_pronoun_combat_gate_reads_each_affected_creature() {
+    let name = "Arcades Sabboth";
+    let text = "Flying\nAt the beginning of your upkeep, sacrifice Arcades Sabboth unless you pay {G}{W}{U}.\nEach untapped creature you control gets +0/+2 as long as it's not attacking.\n{W}: Arcades Sabboth gets +0/+1 until end of turn.";
+    let parsed = parse(
+        text,
+        name,
+        &[crate::types::keywords::Keyword::Flying],
+        &["Creature"],
+        &["Elder", "Dragon"],
+    );
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("Unrecognized"), "{name}: {parsed:#?}");
+    assert!(
+        debug.contains("RecipientMatchesFilter"),
+        "{name}: {parsed:#?}"
+    );
+    assert!(!debug.contains("SourceIsAttacking"), "{name}: {parsed:#?}");
+}
+
+#[test]
+fn conditional_grant_list_splits_into_one_gated_static_per_item() {
+    // Tribal Golem's card data lists "Regenerate" among its keywords.
+    let golem_keywords = [crate::types::keywords::Keyword::Unknown(
+        "Regenerate".to_string(),
+    )];
+    for (name, text, types, subtypes, kws, count) in [
+        (
+            "Tek",
+            "This creature gets +0/+2 as long as you control a Plains, has flying as long as you control an Island, gets +2/+0 as long as you control a Swamp, has first strike as long as you control a Mountain, and has trample as long as you control a Forest.",
+            &["Artifact", "Creature"][..],
+            &["Dragon"][..],
+            &[][..],
+            5,
+        ),
+        (
+            "Tribal Golem",
+            "This creature has trample as long as you control a Beast, haste as long as you control a Goblin, first strike as long as you control a Soldier, flying as long as you control a Wizard, and \"{B}: Regenerate this creature\" as long as you control a Zombie.",
+            &["Artifact", "Creature"][..],
+            &["Golem"][..],
+            &golem_keywords[..],
+            5,
+        ),
+    ] {
+        let parsed = parse(text, name, kws, types, subtypes);
+        let debug = format!("{parsed:?}");
+        assert!(!debug.contains("Unrecognized"), "{name}: {parsed:#?}");
+        assert_eq!(parsed.statics.len(), count, "{name}: {parsed:#?}");
+        assert!(
+            parsed.statics.iter().all(|def| def.condition.is_some()),
+            "{name}: {parsed:#?}"
+        );
+    }
+}
+
+#[test]
+fn attached_pronoun_state_conjoins_a_game_state_condition() {
+    let name = "Snow Devil";
+    let text = "Enchant creature\nEnchanted creature has flying.\nEnchanted creature has first strike as long as it's blocking and you control a snow land.";
+    let parsed = parse(text, name, &[], &["Enchantment"], &["Aura"]);
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("Unrecognized"), "{name}: {parsed:#?}");
+    assert!(debug.contains("And {"), "{name}: {parsed:#?}");
+    assert!(
+        debug.contains("RecipientMatchesFilter"),
+        "{name}: {parsed:#?}"
+    );
+    assert!(debug.contains("Snow"), "{name}: {parsed:#?}");
+}
+
+#[test]
+fn attacked_during_last_turn_is_a_typed_history_gate() {
+    use crate::types::keywords::Keyword;
+    for (name, text, types, subtypes, kws, recipient) in [
+        (
+            "Giant Turtle",
+            "This creature can't attack if it attacked during your last turn.",
+            &["Creature"][..],
+            &["Turtle"][..],
+            &[][..],
+            false,
+        ),
+        (
+            "Goblin Rock Sled",
+            "Trample\nThis creature doesn't untap during your untap step if it attacked during your last turn.\nThis creature can't attack unless defending player controls a Mountain.",
+            &["Creature"][..],
+            &["Goblin"][..],
+            &[Keyword::Trample][..],
+            false,
+        ),
+        (
+            "Tangle Kelp",
+            "Enchant creature\nWhen this Aura enters, tap enchanted creature.\nEnchanted creature doesn't untap during its controller's untap step if it attacked during its controller's last turn.",
+            &["Enchantment"][..],
+            &["Aura"][..],
+            &[][..],
+            true,
+        ),
+    ] {
+        let parsed = parse(text, name, kws, types, subtypes);
+        let debug = format!("{parsed:?}");
+        assert!(!debug.contains("Unrecognized"), "{name}: {parsed:#?}");
+        assert!(!debug.contains("SwallowedClause"), "{name}: {parsed:#?}");
+        assert!(
+            debug.contains("AttackedDuringControllersLastTurn"),
+            "{name}: {parsed:#?}"
+        );
+        assert_eq!(
+            debug.contains("RecipientMatchesFilter"),
+            recipient,
+            "{name}: {parsed:#?}"
+        );
+    }
+}
+
+#[test]
+fn an_aura_you_controlled_was_attached_to_it_is_a_leaving_object_presence() {
+    let name = "Dawn Evangel";
+    let text = "Whenever a creature dies, if an Aura you controlled was attached to it, return target creature card with mana value 2 or less from your graveyard to your hand.";
+    let parsed = parse(
+        text,
+        name,
+        &[],
+        &["Enchantment", "Creature"],
+        &["Human", "Cleric"],
+    );
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("Unimplemented"), "{name}: {parsed:#?}");
+    assert!(
+        debug.contains("AttachmentsOnLeavingObject"),
+        "{name}: {parsed:#?}"
+    );
+}
+
+#[test]
+fn a_player_puts_a_permanent_onto_the_battlefield_is_an_etb_trigger() {
+    for (name, text) in [
+        (
+            "Overburden",
+            "Whenever a player puts a nontoken creature onto the battlefield, that player returns a land they control to its owner's hand.",
+        ),
+        (
+            "Nature's Wrath",
+            "At the beginning of your upkeep, sacrifice this enchantment unless you pay {G}.\nWhenever a player puts an Island or blue permanent onto the battlefield, that player sacrifices an Island or blue permanent of their choice.\nWhenever a player puts a Swamp or black permanent onto the battlefield, that player sacrifices a Swamp or black permanent of their choice.",
+        ),
+    ] {
+        let parsed = parse(text, name, &[], &["Enchantment"], &[]);
+        let debug = format!("{parsed:?}");
+        assert!(!debug.contains("Unknown("), "{name}: {parsed:#?}");
+        assert!(!debug.contains("Unimplemented"), "{name}: {parsed:#?}");
+        assert!(debug.contains("ChangesZone"), "{name}: {parsed:#?}");
+        // "that player" is the event's player: `TriggeringPlayer` on a return,
+        // `ScopedPlayer` (bound from the trigger event) on a sacrifice.
+        assert!(
+            debug.contains("TriggeringPlayer") || debug.contains("ScopedPlayer"),
+            "{name}: {parsed:#?}"
+        );
+    }
+}
+
+#[test]
+fn unless_pays_life_equal_to_its_toughness_reads_the_target() {
+    let name = "Essence Vortex";
+    let text = "Destroy target creature unless its controller pays life equal to its toughness. A creature destroyed this way can't be regenerated.";
+    let parsed = parse(text, name, &[], &["Instant"], &[]);
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("SwallowedClause"), "{name}: {parsed:#?}");
+    assert!(!debug.contains("Unimplemented"), "{name}: {parsed:#?}");
+    assert!(debug.contains("PayLife"), "{name}: {parsed:#?}");
+    assert!(debug.contains("Toughness"), "{name}: {parsed:#?}");
+    assert!(
+        debug.contains("ParentTargetController"),
+        "{name}: {parsed:#?}"
+    );
+}
+
+#[test]
+fn leading_as_long_as_flash_permission_is_a_gated_casting_option() {
+    let name = "Hungering Yeti";
+    let text = "As long as you control a green or blue permanent, you may cast this spell as though it had flash. (You may cast it any time you could cast an instant.)";
+    let parsed = parse(text, name, &[], &["Creature"], &["Yeti"]);
+    let debug = format!("{parsed:?}");
+    assert!(parsed.statics.is_empty(), "{name}: {parsed:#?}");
+    assert!(!debug.contains("SwallowedClause"), "{name}: {parsed:#?}");
+    assert!(debug.contains("AsThoughHadFlash"), "{name}: {parsed:#?}");
+}
+
+#[test]
+fn unless_you_exile_the_top_creature_card_of_your_graveyard_is_a_typed_cost() {
+    let name = "Barrow Ghoul";
+    let text = "At the beginning of your upkeep, sacrifice this creature unless you exile the top creature card of your graveyard.";
+    let parsed = parse(text, name, &[], &["Creature"], &["Zombie"]);
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("Unimplemented"), "{name}: {parsed:#?}");
+    assert!(debug.contains("TopOfGraveyard"), "{name}: {parsed:#?}");
+    assert!(debug.contains("Exile {"), "{name}: {parsed:#?}");
+}
+
+#[test]
+fn presence_gates_on_exile_graveyard_counters_and_single_graveyard_are_typed() {
+    use crate::types::keywords::Keyword;
+    for (name, text, kws, needle) in [
+        (
+            "Howling Galefang",
+            "Vigilance\nThis creature has haste as long as you own a card in exile that has an Adventure.",
+            vec![Keyword::Vigilance],
+            "HasAdventure",
+        ),
+        (
+            "Bloodfire Enforcers",
+            "This creature has first strike and trample as long as an instant card and a sorcery card are in your graveyard.",
+            vec![],
+            "And {",
+        ),
+        (
+            "Tenacious Hunter",
+            "As long as a creature has a -1/-1 counter on it, this creature has vigilance and deathtouch.",
+            vec![],
+            "Minus1Minus1",
+        ),
+        (
+            "Swimmer in Nightmares",
+            "This creature gets +3/+0 as long as there are ten or more cards in a single graveyard.\nThis creature can't be blocked as long as you control an Ashiok planeswalker.",
+            vec![],
+            "AllPlayers",
+        ),
+    ] {
+        let parsed = parse(text, name, &kws, &["Creature"], &[]);
+        let debug = format!("{parsed:?}");
+        assert!(!debug.contains("Unrecognized"), "{name}: {parsed:#?}");
+        assert!(!debug.contains("Unimplemented"), "{name}: {parsed:#?}");
+        assert!(debug.contains(needle), "{name}: {parsed:#?}");
+    }
+}
+
+#[test]
+fn cant_attack_alone_unless_is_a_gated_combat_alone_restriction() {
+    let name = "Pipsqueak, Rebel Strongarm";
+    let text = "Pipsqueak can't attack alone unless he has a +1/+1 counter on him.";
+    let parsed = parse(
+        text,
+        name,
+        &[],
+        &["Legendary", "Creature"],
+        &["Human", "Rebel", "Ally"],
+    );
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("Unrecognized"), "{name}: {parsed:#?}");
+    assert!(!debug.contains("CantAttack"), "{name}: {parsed:#?}");
+    assert!(debug.contains("CombatAlone"), "{name}: {parsed:#?}");
+    assert!(debug.contains("Plus1Plus1"), "{name}: {parsed:#?}");
+}
+
+#[test]
+fn they_all_share_a_color_gates_on_the_whole_affected_population() {
+    let name = "Common Cause";
+    let text = "Nonartifact creatures get +2/+2 as long as they all share a color.";
+    let parsed = parse(text, name, &[], &["Enchantment"], &[]);
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("Unrecognized"), "{name}: {parsed:#?}");
+    assert!(
+        debug.contains("ObjectCountBySharedQuality"),
+        "{name}: {parsed:#?}"
+    );
+}
+
+#[test]
+fn rolled_n_or_more_dice_this_turn_counts_roll_die_actions() {
+    let name = "The Space Family Goblinson";
+    let text = "The Space Family Goblinson has trample as long as you've rolled three or more dice this turn.\nWhenever you roll a die, put a +1/+1 counter on The Space Family Goblinson.";
+    let parsed = parse(
+        text,
+        name,
+        &[],
+        &["Legendary", "Creature"],
+        &["Goblin", "Guest"],
+    );
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("Unrecognized"), "{name}: {parsed:#?}");
+    assert!(debug.contains("RollDie"), "{name}: {parsed:#?}");
+    assert!(debug.contains("value: 3"), "{name}: {parsed:#?}");
+}
+
+#[test]
+fn protection_from_each_of_its_colors_is_a_recipient_color_set() {
+    let parsed = parse(
+        "Each creature has protection from each of its colors.",
+        "Earnest Fellowship",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let debug = format!("{parsed:?}");
+    assert!(debug.contains("EachColor(OwnColors)"), "{parsed:#?}");
+    assert!(!debug.contains("CardType("), "{parsed:#?}");
+    assert!(!debug.contains("Unrecognized"), "{parsed:#?}");
+}
+
+#[test]
+fn protection_from_each_mana_value_of_the_chosen_quality_is_a_parity_filter() {
+    let parsed = parse(
+        "As this creature enters, choose odd or even. (Zero is even.)\nThis creature has protection from each mana value of the chosen quality.",
+        "Lavabrink Venturer",
+        &[],
+        &["Creature"],
+        &["Human", "Soldier"],
+    );
+    let debug = format!("{parsed:?}");
+    assert!(debug.contains("ManaValueParity"), "{parsed:#?}");
+    assert!(debug.contains("SourceChosen"), "{parsed:#?}");
+    assert!(!debug.contains("CardType(\"each mana value"), "{parsed:#?}");
+}
+
+#[test]
+fn protection_from_each_of_that_spells_colors_reads_the_triggering_spell() {
+    let parsed = parse(
+        "When an opponent casts a creature spell, if this permanent is an enchantment, it becomes a 4/4 Giant creature with protection from each of that spell's colors.",
+        "Opal Titan",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let debug = format!("{parsed:?}");
+    // The trigger body prints as JSON: the referent sits under `ColorsOf`.
+    let compact: String = debug.split_whitespace().collect();
+    assert!(
+        compact.contains("\"ColorsOf\":{\"type\":\"TriggeringSource\"}"),
+        "{parsed:#?}"
+    );
+    assert!(!compact.contains("\"CardType\""), "{parsed:#?}");
+}
+
+/// CR 603.4 + CR 608.2k: in "if this permanent is an enchantment, it becomes …"
+/// the gate's subject is the body's "it", whatever the trigger event names.
+#[test]
+fn source_characteristic_gate_binds_the_body_pronoun_to_the_source() {
+    for (text, name) in [
+        (
+            "When an opponent casts a spell, if this permanent is an enchantment, it becomes a 1/1 Bird creature with flying.",
+            "Veil of Birds",
+        ),
+        (
+            "When a creature is put into an opponent's graveyard from the battlefield, if this permanent is an enchantment, it becomes a 3/2 Phyrexian Imp creature with flying.",
+            "Lurking Skirge",
+        ),
+    ] {
+        let parsed = parse(text, name, &[], &["Enchantment"], &[]);
+        let execute: String = format!("{:?}", parsed.triggers[0].execute)
+            .split_whitespace()
+            .collect();
+        assert!(
+            execute.contains("\"affected\":{\"type\":\"SelfRef\"}"),
+            "{parsed:#?}"
+        );
+        assert!(!execute.contains("TriggeringSource"), "{parsed:#?}");
+    }
+}
+
+/// CR 609.7a: "a source of your choice" in a prevent-all clause, in either the
+/// "would deal" or the "dealt … by" position, scopes the shield to the chosen
+/// source instead of dropping it.
+#[test]
+fn prevent_all_damage_from_a_source_of_your_choice_scopes_the_shield() {
+    for (text, name, card_type) in [
+        (
+            "Prevent all damage a source of your choice would deal this turn.",
+            "Pay No Heed",
+            "Instant",
+        ),
+        (
+            "When this enchantment enters, you get {E}{E}{E}{E} (four energy counters).\nPay {E}{E}: Prevent all damage that would be dealt to you this turn by a source of your choice.",
+            "Consulate Surveillance",
+            "Enchantment",
+        ),
+    ] {
+        let parsed = parse(text, name, &[], &[card_type], &[]);
+        let debug = format!("{:?}", parsed.abilities);
+        assert!(debug.contains("ChosenDamageSource"), "{name}: {debug}");
+    }
+}
+
+/// CR 400.3 + CR 608.2c: "return all <A> on the battlefield and all <B> in
+/// graveyards to their owners' hands" is one mass return over both zones.
+#[test]
+fn return_all_battlefield_and_graveyard_populations_is_one_instruction() {
+    use crate::types::zones::Zone;
+    let parsed = parse(
+        "Return all creatures on the battlefield and all creature cards in graveyards to their owners' hands.",
+        "Soulquake",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert_eq!(parsed.abilities.len(), 1);
+    let ability = &parsed.abilities[0];
+    assert!(ability.sub_ability.is_none(), "{:?}", ability.sub_ability);
+    match &*ability.effect {
+        Effect::ChangeZoneAll {
+            origin,
+            destination,
+            target,
+            ..
+        } => {
+            assert_eq!(*origin, None);
+            assert_eq!(*destination, Zone::Hand);
+            let zones = target.population_zones();
+            assert!(zones.contains(&Zone::Battlefield), "{zones:?}");
+            assert!(zones.contains(&Zone::Graveyard), "{zones:?}");
+        }
+        other => panic!("esperava ChangeZoneAll: {other:?}"),
+    }
+}
+
+/// CR 611.2a + CR 402.2: a spell's "your maximum hand size is reduced by three
+/// for the rest of the game" is a rule-changing effect carried on an emblem.
+#[test]
+fn spell_maximum_hand_size_reduction_for_the_rest_of_the_game_is_an_emblem() {
+    let parsed = parse(
+        "Draw three cards. Your maximum hand size is reduced by three for the rest of the game.",
+        "Inspired Idea",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let debug = format!("{:?}", parsed.abilities)
+        .split_whitespace()
+        .collect::<String>();
+    assert!(debug.contains("CreateEmblem"), "{debug}");
+    assert!(debug.contains("\"AdjustedBy\":-3"), "{debug}");
+    assert!(!debug.contains("Unimplemented"), "{debug}");
+}
+
+/// CR 702.14a: "Snow swampwalk" on a card whose MTGJSON keyword list is empty
+/// is a landwalk keyword with the compound qualifier "Snow Swamp".
+#[test]
+fn supertype_qualified_landwalk_line_is_a_landwalk_keyword() {
+    let parsed = parse(
+        "Snow swampwalk (This creature can't be blocked as long as defending player controls a snow Swamp.)",
+        "Legions of Lim-Dûl",
+        &[],
+        &["Creature"],
+        &["Zombie"],
+    );
+    assert_eq!(
+        parsed.extracted_keywords,
+        vec![crate::types::keywords::Keyword::Landwalk(
+            "Snow Swamp".to_string()
+        )]
+    );
+    assert!(parsed.abilities.is_empty(), "{:?}", parsed.abilities);
+}
+
+/// CR 614.12 + CR 701.21a: "As this enchantment enters, sacrifice all lands you
+/// control" is an as-enters instruction (Overlaid Terrain).
+#[test]
+fn as_enters_sacrifice_all_lands_you_control_is_a_replacement() {
+    let parsed = parse(
+        "As this enchantment enters, sacrifice all lands you control.\nLands you control have \"{T}: Add two mana of any one color.\"",
+        "Overlaid Terrain",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.replacements).unwrap();
+    assert!(json.contains("Sacrifice"), "{json}");
+    let all = serde_json::to_string(&(&parsed.abilities, &parsed.statics)).unwrap();
+    assert!(!all.contains("Unimplemented"), "{all}");
+    assert_eq!(parsed.statics.len(), 1);
+}
+
+/// CR 702.22: "loses all "bands with other" abilities" removes the keyword
+/// family; the quotes name a keyword, they are not a granted ability.
+#[test]
+fn loses_all_bands_with_other_abilities_removes_the_keyword_family() {
+    let parsed = parse(
+        "{T}: Target creature loses all \"bands with other\" abilities until end of turn.",
+        "Shelkin Brownie",
+        &[],
+        &["Creature"],
+        &["Ouphe"],
+    );
+    let debug = format!("{:?}", parsed.abilities)
+        .split_whitespace()
+        .collect::<String>();
+    assert!(
+        debug.contains("\"type\":\"RemoveKeyword\",\"keyword\":{\"BandsWithOther\""),
+        "{debug}"
+    );
+    assert!(!debug.contains("GrantAbility"), "{debug}");
+    assert!(!debug.contains("Unimplemented"), "{debug}");
+
+    let tolaria = parse(
+        "{T}: Add {U}.\n{T}: Target creature loses banding and all \"bands with other\" abilities until end of turn. Activate only during any upkeep step.",
+        "Tolaria",
+        &[],
+        &["Land"],
+        &[],
+    );
+    let debug = format!("{:?}", tolaria.abilities)
+        .split_whitespace()
+        .collect::<String>();
+    assert!(
+        debug.contains("\"type\":\"RemoveKeyword\",\"keyword\":{\"BandsWithOther\""),
+        "{debug}"
+    );
+    assert!(
+        debug.contains("\"type\":\"RemoveKeyword\",\"keyword\":\"Banding\""),
+        "{debug}"
+    );
+    assert!(!debug.contains("Unimplemented"), "{debug}");
+}
+
+/// CR 109.4: "each player who controls the fewest creatures" scopes the
+/// players tied for the cross-player minimum (LE against the Min).
+#[test]
+fn each_player_who_controls_the_fewest_is_a_min_extremum_scope() {
+    let parsed = parse(
+        "You and permanents you control have protection from Salamanders.\nAt the beginning of your end step, each player who controls the fewest creatures creates a 4/3 blue Salamander Warrior creature token.",
+        "Gor Muldrak, Amphinologist",
+        &[],
+        &["Creature"],
+        &["Human", "Scout"],
+    );
+    let debug = format!("{:?}", parsed.triggers)
+        .split_whitespace()
+        .collect::<String>();
+    assert!(debug.contains("\"comparator\":\"LE\""), "{debug}");
+    assert!(debug.contains("\"aggregate\":\"Min\""), "{debug}");
+    assert!(debug.contains("Token"), "{debug}");
+    assert!(!debug.contains("Unimplemented"), "{debug}");
+}
+
+/// CR 508.1a + CR 603.4: "if ~ didn't attack or come under your control this
+/// turn" conjoins both absences as the trigger's intervening-if (Mad Dog).
+#[test]
+fn didnt_attack_or_come_under_your_control_is_a_conjoined_absence() {
+    let parsed = parse(
+        "At the beginning of your end step, if this creature didn't attack or come under your control this turn, sacrifice it.",
+        "Mad Dog",
+        &[],
+        &["Creature"],
+        &["Dog"],
+    );
+    let debug = format!("{:?}", parsed.triggers)
+        .split_whitespace()
+        .collect::<String>();
+    assert!(debug.contains("AttackedThisTurn"), "{debug}");
+    assert!(
+        debug.contains("ControlledContinuouslySinceTurnBegan"),
+        "{debug}"
+    );
+    assert!(debug.contains("Sacrifice"), "{debug}");
+    assert!(!debug.contains("Unimplemented"), "{debug}");
+}
+
+/// CR 105.3 + CR 611.2a: a comma list of predicates after "becomes <color>"
+/// keeps the color and every following predicate in one continuous effect with
+/// the leading duration.
+#[test]
+fn becomes_color_comma_predicate_list_is_one_continuous_effect() {
+    use crate::types::ability::{ContinuousModification, Duration};
+    use crate::types::mana::ManaColor;
+    let parsed = parse(
+        "Until end of turn, target creature becomes black, gets +1/-1, and gains \"{B}: Regenerate this creature.\"",
+        "Defiling Tears",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    assert_eq!(parsed.abilities.len(), 1, "{:?}", parsed.abilities);
+    let Effect::GenericEffect {
+        static_abilities,
+        duration,
+        ..
+    } = &*parsed.abilities[0].effect
+    else {
+        panic!("{:?}", parsed.abilities[0].effect);
+    };
+    assert_eq!(*duration, Some(Duration::UntilEndOfTurn));
+    assert_eq!(static_abilities.len(), 1, "{static_abilities:?}");
+    let modifications = &static_abilities[0].modifications;
+    assert!(modifications.contains(&ContinuousModification::SetColor {
+        colors: vec![ManaColor::Black]
+    }));
+    assert!(modifications.contains(&ContinuousModification::AddPower { value: 1 }));
+    assert!(modifications.contains(&ContinuousModification::AddToughness { value: -1 }));
+    assert!(
+        modifications
+            .iter()
+            .any(|m| matches!(m, ContinuousModification::GrantAbility { .. })),
+        "{modifications:?}"
+    );
+    // A two-color list still reads both colors.
+    let parsed = parse(
+        "Target creature becomes white and blue until end of turn.",
+        "Test",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let debug = format!("{:?}", parsed.abilities);
+    assert!(debug.contains("White") && debug.contains("Blue"), "{debug}");
+}
+
+/// CR 615.5 + CR 105.2: a prevented-this-way rider qualified by a source color
+/// ("If damage from a black source is prevented this way") gates the rider on
+/// the prevented event's source having that color.
+#[test]
+fn color_qualified_prevented_this_way_rider_gates_on_the_source_color() {
+    for (name, text, color) in [
+        (
+            "Shadowbane",
+            "The next time a source of your choice would deal damage to you and/or creatures you control this turn, prevent that damage. If damage from a black source is prevented this way, you gain that much life.",
+            "Black",
+        ),
+        (
+            "Honorable Passage",
+            "The next time a source of your choice would deal damage to any target this turn, prevent that damage. If damage from a red source is prevented this way, Honorable Passage deals that much damage to the source's controller.",
+            "Red",
+        ),
+    ] {
+        let parsed = parse(text, name, &[], &["Instant"], &[]);
+        let debug = format!("{:?}", parsed.abilities)
+            .split_whitespace()
+            .collect::<String>();
+        assert!(
+            debug.contains("PostReplacementDamageSourceMatchesFilter"),
+            "{debug}"
+        );
+        assert!(
+            debug.contains(&format!("\"HasColor\",\"color\":\"{color}\"")),
+            "{debug}"
+        );
+        assert!(!debug.contains("Subtype"), "{debug}");
+        assert!(!debug.contains("Unimplemented"), "{debug}");
+    }
+}
+
+/// CR 506.2 + CR 508.5: "the top card of defending player's library" reads the
+/// library of the player the source is attacking.
+#[test]
+fn defending_players_library_is_a_dig_owner() {
+    let parsed = parse(
+        "Whenever this creature attacks and isn't blocked, look at the top card of defending player's library. You may put that card on the bottom of that player's library.",
+        "Coral Fighters",
+        &[],
+        &["Creature"],
+        &["Merfolk", "Soldier"],
+    );
+    let debug = format!("{:?}", parsed.triggers)
+        .split_whitespace()
+        .collect::<String>();
+    assert!(debug.contains("\"type\":\"Dig\""), "{debug}");
+    assert!(debug.contains("DefendingPlayer"), "{debug}");
+    assert!(debug.contains("PutAtLibraryPosition"), "{debug}");
+    assert!(!debug.contains("Unimplemented"), "{debug}");
+}
+
+/// CR 602.2 + CR 602.5b + CR 504.1: "Any player may activate this ability but
+/// only during their draw step" — any activator, gated to the activator's own
+/// draw step.
+#[test]
+fn any_player_activation_gated_to_their_draw_step() {
+    let parsed = parse(
+        "{2}: Draw a card. Any player may activate this ability but only during their draw step.",
+        "Well of Knowledge",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    let debug = format!("{:?}", parsed.abilities)
+        .split_whitespace()
+        .collect::<String>();
+    assert!(debug.contains("IsYourTurn"), "{debug}");
+    assert!(debug.contains("\"Draw\""), "{debug}");
+    assert!(!debug.contains("Unimplemented"), "{debug}");
+    assert!(
+        parsed.abilities[0].activator_filter.is_some(),
+        "{:?}",
+        parsed.abilities[0]
+    );
+}
+
+/// CR 105.2 + CR 608.2k: "discards all cards of each of the sacrificed
+/// creature's colors" is a discard of every card sharing a color with the
+/// cost-paid object.
+#[test]
+fn cards_of_each_of_the_sacrificed_creatures_colors_share_a_color_with_it() {
+    let parsed = parse(
+        "As an additional cost to cast this spell, sacrifice a creature.\nTarget player reveals their hand and discards all cards of each of the sacrificed creature's colors.",
+        "Mind Extraction",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let debug = format!("{:?}", parsed.abilities)
+        .split_whitespace()
+        .collect::<String>();
+    assert!(debug.contains("\"type\":\"Discard\""), "{debug}");
+    assert!(debug.contains("\"quality\":\"Color\""), "{debug}");
+    assert!(debug.contains("CostPaidObject"), "{debug}");
+    assert!(!debug.contains("Unimplemented"), "{debug}");
+}
+
+/// CR 602.5b + CR 512.1: "during their turn before the end step" composes the
+/// activator's-turn gate with a window that excludes the end and cleanup steps.
+#[test]
+fn any_player_activation_gated_to_their_turn_before_the_end_step() {
+    let parsed = parse(
+        "At the beginning of each player's end step, put a charge counter on this enchantment for each untapped land that player controls.\nRemove a charge counter from this enchantment: Add {C}. Any player may activate this ability but only during their turn before the end step.",
+        "Mana Cache",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let debug = format!("{:?}", parsed.abilities)
+        .split_whitespace()
+        .collect::<String>();
+    assert!(debug.contains("DuringYourTurn"), "{debug}");
+    assert!(debug.contains("\"Cleanup\""), "{debug}");
+    assert!(!debug.contains("Unimplemented"), "{debug}");
+    assert!(parsed.abilities[0].activator_filter.is_some());
+}
+
+/// CR 506.1 + CR 511.1: "Activate only before the end of combat step" excludes
+/// the end of combat step and every later step of the turn.
+#[test]
+fn activation_window_before_the_end_of_combat_step() {
+    let parsed = parse(
+        "{T}: Choose target attacking or blocking creature whose controller controls an Island. This creature deals 2 damage to that creature at end of combat. Activate only before the end of combat step.",
+        "Dwarven Sea Clan",
+        &[],
+        &["Creature"],
+        &["Dwarf"],
+    );
+    let debug = format!("{:?}", parsed.abilities)
+        .split_whitespace()
+        .collect::<String>();
+    assert!(debug.contains("\"EndCombat\""), "{debug}");
+    assert!(debug.contains("\"Not\""), "{debug}");
+    assert!(!debug.contains("Unimplemented"), "{debug}");
+}
+
+/// CR 404.1 + CR 404.2: "with three or more creature cards above it" and
+/// "three or more creature cards are above this card" count every matching card
+/// above the source in its graveyard.
+#[test]
+fn three_or_more_creature_cards_above_the_source_in_its_graveyard() {
+    let shadow = parse(
+        "Haste\nAt the beginning of your upkeep, if this card is in your graveyard with three or more creature cards above it, you may put this card onto the battlefield.",
+        "Nether Shadow",
+        &[crate::types::keywords::Keyword::Haste],
+        &["Creature"],
+        &["Spirit"],
+    );
+    let debug = format!("{:?}", shadow.triggers);
+    assert!(debug.contains("CardsAbove"), "{debug}");
+    assert!(debug.contains("AtLeast { count: 3 }"), "{debug}");
+    let ghoul = parse(
+        "Haste\n{B}: Return this card from your graveyard to the battlefield. Activate only during your upkeep and only if three or more creature cards are above this card.",
+        "Ashen Ghoul",
+        &[crate::types::keywords::Keyword::Haste],
+        &["Creature"],
+        &["Zombie"],
+    );
+    let debug = format!("{:?}", ghoul.abilities)
+        .split_whitespace()
+        .collect::<String>();
+    assert!(debug.contains("CardsAbove"), "{debug}");
+    assert!(debug.contains("\"count\":3"), "{debug}");
+    assert!(!debug.contains("Unimplemented"), "{debug}");
+}
+
+/// CR 201.2a + CR 608.2c: "put one of those cards onto the battlefield if it has
+/// the same name as a permanent" is the dig's kept-card filter, not a swallowed
+/// condition.
+#[test]
+fn dig_kept_card_named_like_a_permanent_is_its_filter() {
+    let parsed = parse(
+        "Look at the top seven cards of your library. You may put one of those cards onto the battlefield if it has the same name as a permanent. Put the rest on the bottom of your library in any order.",
+        "Mitotic Manipulation",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let debug = format!("{:?}", parsed.abilities);
+    assert!(debug.contains("NameMatchesAnyPermanent"), "{debug}");
+    let warnings = format!("{:?}", parsed.parse_warnings);
+    assert!(!warnings.contains("Condition_If"), "{warnings}");
+}
+
+/// CR 608.2c + CR 205.2a: a trailing "if it shares a card type with the card
+/// exiled this way" gates the targeted return on the target sharing a card type
+/// with the exile-cost card.
+#[test]
+fn target_shares_a_card_type_with_the_card_exiled_this_way() {
+    let parsed = parse(
+        "{2}, Exile a card from your hand: Return target card from your graveyard to your hand if it shares a card type with the card exiled this way. (Artifact, battle, creature, enchantment, kindred, instant, land, planeswalker, and sorcery are card types.)",
+        "Holistic Wisdom",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let debug = format!("{:?}", parsed.abilities[0].condition);
+    assert!(debug.contains("TargetMatchesFilter"), "{debug}");
+    assert!(debug.contains("SharesQuality"), "{debug}");
+    assert!(debug.contains("CostPaidObject"), "{debug}");
+    let warnings = format!("{:?}", parsed.parse_warnings);
+    assert!(!warnings.contains("Condition_If"), "{warnings}");
+}
+
+/// CR 508.1d: "If a creature you control attacks, this creature also attacks if
+/// able" is the conditional attack requirement borne by the source alone.
+#[test]
+fn source_also_attacks_if_a_creature_you_control_attacks() {
+    let parsed = parse(
+        "If a creature you control attacks, this creature also attacks if able.",
+        "Ekundu Cyclops",
+        &[],
+        &["Creature"],
+        &["Cyclops"],
+    );
+    assert!(parsed.abilities.is_empty(), "{:?}", parsed.abilities);
+    let [st] = parsed.statics.as_slice() else {
+        panic!("one static: {:?}", parsed.statics);
+    };
+    assert_eq!(
+        st.mode,
+        crate::types::statics::StaticMode::MustAttackIfControllerAttacks
+    );
+    assert_eq!(st.affected, Some(TargetFilter::SelfRef));
+}
+
+/// CR 601.2c + CR 506.2: "target creature of defending player's choice" names
+/// the defending player as the slot's announcer.
+#[test]
+fn target_of_defending_players_choice_is_announced_by_the_defender() {
+    let parsed = parse(
+        "Whenever this creature attacks, put a +1/+1 counter on target creature of defending player's choice.",
+        "Erithizon",
+        &[],
+        &["Creature"],
+        &["Beast"],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("body");
+    assert_eq!(
+        execute.target_chooser,
+        Some(TargetFilter::DefendingPlayer {
+            reading: crate::types::ability::AttackRelationReading::Current
+        }),
+        "{execute:?}"
+    );
+    assert!(
+        !format!("{execute:?}").contains("Unimplemented"),
+        "{execute:?}"
+    );
+}
+
+/// CR 506.2 + CR 404.2: "put the top creature card of defending player's
+/// graveyard onto the battlefield under your control" moves the topmost
+/// creature card of the defending player's graveyard; the "this creature"
+/// rider keeps naming the source.
+#[test]
+fn put_top_creature_card_of_defending_players_graveyard_binds_its_owner() {
+    let parsed = parse(
+        "Whenever this creature attacks and isn't blocked, you may put the top creature card of defending player's graveyard onto the battlefield under your control. If you do, this creature assigns no combat damage this turn.",
+        "Bone Dancer",
+        &[],
+        &["Creature"],
+        &["Zombie"],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("body");
+    let debug = format!("{execute:?}");
+    assert!(!debug.contains("Unimplemented"), "{debug}");
+    assert!(debug.contains("TopOfGraveyard"), "{debug}");
+    assert!(debug.contains("DefendingPlayer"), "{debug}");
+    assert!(debug.contains("AssignNoCombatDamage"), "{debug}");
+    // CR 201.5: "this creature" in the rider names Bone Dancer, not the card
+    // the move brought back, so the move does not forward its result.
+    assert!(!execute.forward_result, "{debug}");
+}
+
+/// CR 603.2c + CR 109.5: "whenever a spell or ability an opponent controls
+/// causes you to discard a card" fires once per card you discard, gated on an
+/// opponent controlling the discard's cause; "this card" keeps its self-ref
+/// form.
+#[test]
+fn opponent_caused_discard_of_any_card_is_a_cause_gated_trigger() {
+    use crate::types::ability::TriggerConstraint;
+    use crate::types::triggers::TriggerMode;
+    let parsed = parse(
+        "Whenever a spell or ability an opponent controls causes you to discard a card, you gain 2 life and you may draw a card.",
+        "Spiritual Focus",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let trigger = &parsed.triggers[0];
+    assert_eq!(trigger.mode, TriggerMode::Discarded);
+    assert_eq!(trigger.valid_target, Some(TargetFilter::Controller));
+    assert!(matches!(
+        trigger.valid_card,
+        Some(TargetFilter::Typed(ref tf)) if tf.properties.is_empty()
+    ));
+    assert!(matches!(
+        trigger.constraint,
+        Some(TriggerConstraint::EventSourceControlledBy {
+            controller: crate::types::ability::ControllerRef::Opponent
+        })
+    ));
+    let self_ref = parse(
+        "When a spell or ability an opponent controls causes you to discard this card, you gain 2 life.",
+        "Testcard",
+        &[],
+        &["Creature"],
+        &["Beast"],
+    );
+    assert_eq!(self_ref.triggers[0].valid_card, Some(TargetFilter::SelfRef));
+}

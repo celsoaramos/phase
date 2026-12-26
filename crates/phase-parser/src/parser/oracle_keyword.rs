@@ -634,6 +634,10 @@ fn parse_mtgjson_missing_standalone_keyword_line(
         // CR 702.22: "Bands with other [quality]" carries the quality in Oracle
         // text; MTGJSON's keyword list has no typed payload to preserve it.
         Keyword::BandsWithOther(_) => Some(vec![keyword]),
+        // CR 702.14a: a "[supertype] [type]walk" line ("Snow swampwalk") is a
+        // landwalk keyword MTGJSON leaves out of `keywords`; its qualifier
+        // only exists in the Oracle line.
+        Keyword::Landwalk(_) => Some(vec![keyword]),
         _ => None,
     }
 }

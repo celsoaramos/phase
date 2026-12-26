@@ -9551,7 +9551,17 @@ pub fn is_landwalk_unblockable(
 /// CR 702.14a: Match a land against a landwalk qualifier.
 /// Basic/non-basic land subtypes match via `subtypes`; "Legendary"/"Snow" match via
 /// supertypes; "Nonbasic" matches any land lacking the Basic supertype.
+/// A compound qualifier ("Snow Swamp", from "snow swampwalk") is the
+/// combination CR 702.14a allows: the land must have every listed
+/// characteristic (CR 702.14c).
 fn land_matches_landwalk_qualifier(land: &GameObject, qualifier: &str) -> bool {
+    qualifier
+        .split(' ')
+        .all(|characteristic| land_matches_landwalk_characteristic(land, characteristic))
+}
+
+/// CR 702.14a: one characteristic of a landwalk qualifier.
+fn land_matches_landwalk_characteristic(land: &GameObject, qualifier: &str) -> bool {
     match qualifier {
         "Legendary" => land.card_types.supertypes.contains(&Supertype::Legendary),
         "Snow" => land.card_types.supertypes.contains(&Supertype::Snow),

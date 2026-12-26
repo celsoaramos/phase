@@ -1265,6 +1265,8 @@ pub(crate) enum ImperativeFamilyAst {
         target: TargetFilter,
         profile: Option<FaceDownProfile>,
         multi_target: Option<MultiTargetSpec>,
+        /// CR 115.10a: `All` for an "all"/"each" population subject.
+        scope: EffectScope,
     },
     BecomeMonarch,
     /// CR 701.49: "venture into the dungeon"

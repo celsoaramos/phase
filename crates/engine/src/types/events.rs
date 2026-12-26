@@ -924,17 +924,21 @@ impl EventObjectSnapshot {
             // incarnation, which the snapshot carries (look-back arm in filter.rs).
             FilterProp::EnlistedThisCombat => Supported,
             FilterProp::HadToAttackThisCombat => Supported,
+            // CR 509.1g: the block ledgers are keyed by the subject's own
+            // incarnation, which the snapshot carries (look-back arm in filter.rs).
+            FilterProp::BlockedWithPartner { .. } => Supported,
             // CR 602.2: the departed activation tally is keyed by the departing
             // incarnation, which the snapshot carries.
             FilterProp::ActivatedThisTurn => Supported,
             FilterProp::TurnedFaceUpThisTurn => Supported,
 
             // ---- embedded per-turn history ----
-            FilterProp::WasDealtDamageThisTurn
+            FilterProp::WasDealtDamageThisTurn { .. }
             | FilterProp::DealtDamageThisTurn { .. }
             | FilterProp::EnteredThisTurn
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
+            | FilterProp::AttackedDuringControllersLastTurn
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::ZoneChangedThisTurn { .. }
             | FilterProp::CardActionThisTurn { .. }
@@ -1036,10 +1040,11 @@ impl EventObjectSnapshot {
             | FilterProp::HasXInManaCost
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
+            | FilterProp::SpentManaFromSubtype { .. }
             | FilterProp::HasManaAbility
             | FilterProp::CouldProduceMana { .. }
             | FilterProp::TopOfLibrary
-            | FilterProp::CardDirectlyAbove { .. }
+            | FilterProp::CardsAbove { .. }
             | FilterProp::TopOfGraveyard { .. }
             | FilterProp::HasActivatedAbility { .. }
             // CR 903.3: needs the live deck-pool commander registry (owner-scoped),

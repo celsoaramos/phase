@@ -294,7 +294,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         FilterProp::CouldProduceMana { .. } | FilterProp::TopOfLibrary => true,
         // CR 404.2: which card sits directly above this one depends on the
         // rest of the pile.
-        FilterProp::CardDirectlyAbove { .. } => true,
+        FilterProp::CardsAbove { .. } => true,
         // CR 404.2: whether a card is topmost among matches depends on the
         // cards above it.
         FilterProp::TopOfGraveyard { .. } => true,
@@ -408,7 +408,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -416,9 +416,11 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -427,6 +429,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::Transformed
         | FilterProp::HasXInManaCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasXInActivationCost
         | FilterProp::HasManaAbility
         | FilterProp::HasActivatedAbility { .. }
@@ -957,6 +960,11 @@ fn filter_prop_characteristic_reads_at(
         FilterProp::DifferentNameFrom { filter } => CharacteristicKinds::NAME_TEXT
             .union(CharacteristicKinds::CONTROLLER)
             .union(target_filter_characteristic_reads_at(filter, depth)),
+        // CR 509.1g: the block ledger is not layer-writable; the partner's kind
+        // ("a legendary creature", "a Zombie") is read through its own filter.
+        FilterProp::BlockedWithPartner { partner, .. } => {
+            target_filter_characteristic_reads_at(partner, depth)
+        }
 
         // ---- CR 613.1g (layer 7): power/toughness reads. ----
         // CR 208 + CR 613.4b: `Base` scope reads base P/T, which layers 7a/7b
@@ -1083,9 +1091,10 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         // CR 401.2: library position, not a characteristic.
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::InZone { .. }
         | FilterProp::AttachedTo { to: AttachmentReferent::Source }
@@ -1101,12 +1110,13 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::Renowned
         | FilterProp::IsRingBearer
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
@@ -1259,7 +1269,7 @@ fn entered_object_perturbs_filter_prop(
         // and leaves none of them, so the top cards are unchanged.
         FilterProp::TopOfLibrary => false,
         // CR 404.2: an object entering the battlefield joins no graveyard.
-        FilterProp::CardDirectlyAbove { .. } => false,
+        FilterProp::CardsAbove { .. } => false,
         FilterProp::TopOfGraveyard { .. } => false,
         // The entered object's name joins the comparison set, so any entry
         // matching the inner filter changes the "different name than each X"
@@ -1390,7 +1400,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -1398,9 +1408,11 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -1409,6 +1421,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::Transformed
         | FilterProp::HasXInManaCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasXInActivationCost
         | FilterProp::HasManaAbility
         | FilterProp::HasActivatedAbility { .. }
@@ -3310,6 +3323,15 @@ fn filter_prop_contains_input(
                 object_information_available,
                 slot_context,
             ),
+            FilterProp::BlockedWithPartner { partner, .. } => filter_contains_input(
+                partner,
+                predicate,
+                raw_reference,
+                scalar_filter,
+                population_leaf,
+                object_information_available,
+                slot_context,
+            ),
             FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
                 filter_contains_input(
                     reference,
@@ -3496,13 +3518,14 @@ fn filter_prop_contains_input(
             | FilterProp::Historic
             | FilterProp::NotHistoric
             | FilterProp::InAnyZone { .. }
-            | FilterProp::WasDealtDamageThisTurn
+            | FilterProp::WasDealtDamageThisTurn { .. }
             | FilterProp::EnteredThisTurn
             | FilterProp::ControlledContinuouslySinceTurnBegan
             | FilterProp::ZoneChangedThisTurn { .. }
             | FilterProp::CardActionThisTurn { .. }
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
+            | FilterProp::AttackedDuringControllersLastTurn
             | FilterProp::FoughtThisTurn
             | FilterProp::EnlistedThisCombat
             | FilterProp::HadToAttackThisCombat
@@ -3516,10 +3539,11 @@ fn filter_prop_contains_input(
             | FilterProp::HasXInManaCost
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
+            | FilterProp::SpentManaFromSubtype { .. }
             | FilterProp::HasManaAbility
             | FilterProp::CouldProduceMana { .. }
             | FilterProp::TopOfLibrary
-            | FilterProp::CardDirectlyAbove { .. }
+            | FilterProp::CardsAbove { .. }
             | FilterProp::TopOfGraveyard { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
@@ -4348,16 +4372,18 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -4370,10 +4396,11 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -4965,7 +4992,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -4973,9 +5000,11 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -4988,10 +5017,11 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -7790,7 +7820,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -7798,9 +7828,11 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -7813,10 +7845,11 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -11191,7 +11224,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::PairedWith { .. }
             | FilterProp::InAnyZone { .. }
             | FilterProp::SharesQuality { .. }
-            | FilterProp::WasDealtDamageThisTurn
+            | FilterProp::WasDealtDamageThisTurn { .. }
             | FilterProp::DealtDamageThisTurn { .. }
             | FilterProp::EnteredThisTurn
             | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -11199,9 +11232,11 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::CardActionThisTurn { .. }
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
+            | FilterProp::AttackedDuringControllersLastTurn
             | FilterProp::FoughtThisTurn
             | FilterProp::EnlistedThisCombat
             | FilterProp::HadToAttackThisCombat
+            | FilterProp::BlockedWithPartner { .. }
             | FilterProp::ActivatedThisTurn
             | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
@@ -11214,10 +11249,11 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::HasXInManaCost
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
+            | FilterProp::SpentManaFromSubtype { .. }
             | FilterProp::HasManaAbility
             | FilterProp::CouldProduceMana { .. }
             | FilterProp::TopOfLibrary
-            | FilterProp::CardDirectlyAbove { .. }
+            | FilterProp::CardsAbove { .. }
             | FilterProp::TopOfGraveyard { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
@@ -11698,6 +11734,10 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         // so a double-faced test fails closed rather than guessing.
         FilterProp::DoubleFaced => false,
         FilterProp::WasKicked => record.was_kicked,
+        FilterProp::SpentManaFromSubtype { subtype } => record
+            .mana_source_subtypes
+            .iter()
+            .any(|spent| spent.eq_ignore_ascii_case(subtype)),
         // CR 708.4: A face-down spell is a real spell on the stack, not a
         // battlefield-only state — a morph/megamorph/disguise card cast face down
         // IS a face-down 2/2 creature spell (CR 702.37c / CR 702.168b). The record
@@ -11718,7 +11758,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         // CR 113.1 + CR 113.3: Spell-cast records snapshot keywords but not
@@ -11840,7 +11880,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::DistinctFrom { .. }
         | FilterProp::PairedWith { .. }
         | FilterProp::SharesQuality { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -11848,9 +11888,11 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -12730,6 +12772,86 @@ fn matches_combat_relation(
         })
 }
 
+/// CR 509.1g + CR 608.2i + CR 400.7: does `candidate` have a block partner,
+/// paired with it in `direction` (read relative to the partner) within
+/// `scope`, that is of the kind `partner` names? The partner is read live while
+/// it is the same object on the battlefield, otherwise from the last known
+/// information its battlefield departure row holds (CR 608.2h); a partner with
+/// neither fails closed. `partner: Any` asks only for the pairing.
+fn matches_blocked_with_partner(
+    state: &GameState,
+    candidate: ObjectIncarnationRef,
+    direction: BlockPairDirection,
+    scope: crate::types::ability::CombatHistoryScope,
+    partner: &TargetFilter,
+    source: &SourceContext<'_>,
+) -> bool {
+    use crate::types::ability::CombatHistoryScope;
+    let pairs: Vec<combat::BlockHistoryPair> = match scope {
+        CombatHistoryScope::ThisTurn => state
+            .creature_blocked_attackers_this_turn
+            .iter()
+            .copied()
+            .collect(),
+        CombatHistoryScope::ThisCombat => state.combat.as_ref().map_or_else(Vec::new, |combat| {
+            combat
+                .creature_blocked_attackers_this_combat
+                .iter()
+                .copied()
+                .collect()
+        }),
+        // CR 506.1: no block ledger is kept per past combat (see
+        // `GameState::creature_blocked_attacker`).
+        CombatHistoryScope::LastCombat => Vec::new(),
+        // CR 509.1g: the live pairing, by the current incarnations.
+        CombatHistoryScope::Now => state.combat.as_ref().map_or_else(Vec::new, |combat| {
+            combat
+                .blocker_to_attacker
+                .iter()
+                .flat_map(|(blocker, attackers)| {
+                    attackers.iter().filter_map(move |attacker| {
+                        let blocker = state.objects.get(blocker)?;
+                        let attacker = state.objects.get(attacker)?;
+                        Some(combat::BlockHistoryPair {
+                            blocker: ObjectIncarnationRef::from_object(blocker),
+                            attacker: ObjectIncarnationRef::from_object(attacker),
+                        })
+                    })
+                })
+                .collect()
+        }),
+    };
+    let ctx = match source.controller {
+        Some(controller) => FilterContext::from_source_with_controller(source.id, controller),
+        None => FilterContext::from_source(state, source.id),
+    };
+    let partner_matches = |other: ObjectIncarnationRef| {
+        if matches!(partner, TargetFilter::Any) {
+            return true;
+        }
+        let live = other.is_current(state)
+            && state
+                .objects
+                .get(&other.object_id)
+                .is_some_and(|object| object.zone == Zone::Battlefield);
+        if live {
+            return matches_target_filter(state, other.object_id, partner, &ctx);
+        }
+        crate::types::game_state::exact_battlefield_departure_row(state, other).is_some_and(|row| {
+            matches_target_filter_on_zone_change_record(state, row, partner, &ctx)
+        })
+    };
+    pairs.iter().any(|pair| {
+        let blocked = pair.attacker == candidate && partner_matches(pair.blocker);
+        let blocking = || pair.blocker == candidate && partner_matches(pair.attacker);
+        match direction {
+            BlockPairDirection::SubjectIsBlocker => blocked,
+            BlockPairDirection::CandidateIsBlocker => blocking(),
+            BlockPairDirection::Either => blocked || blocking(),
+        }
+    })
+}
+
 /// CR 509.1g + CR 506.4 + CR 608.2h: does the current block pairing `pair`,
 /// one side of which is `subject`, hold for a combat-relation filter?
 ///
@@ -13592,6 +13714,20 @@ fn matches_filter_prop(
             *subject,
             source,
         ),
+        // CR 509.1g + CR 608.2i + CR 400.7: a recorded block pair, as this object,
+        // whose other creature is of the named kind.
+        FilterProp::BlockedWithPartner {
+            direction,
+            scope,
+            partner,
+        } => matches_blocked_with_partner(
+            state,
+            ObjectIncarnationRef::from_object(obj),
+            *direction,
+            *scope,
+            partner,
+            source,
+        ),
         // CR 509.1h: blocked/unblocked reads the permanent `blocked` flag, not the
         // current blocker list, so a blocked attacker stays blocked after its blockers leave.
         FilterProp::BlockStatus { status } => {
@@ -13758,6 +13894,16 @@ fn matches_filter_prop(
             }
             !obj.kickers_paid.is_empty()
         }
+        // CR 106.3 + CR 601.2h: the sources of the mana spent on this cast.
+        FilterProp::SpentManaFromSubtype { subtype } => {
+            obj.mana_spent_source_snapshots.iter().any(|source| {
+                source
+                    .lki
+                    .subtypes
+                    .iter()
+                    .any(|spent| spent.eq_ignore_ascii_case(subtype))
+            })
+        }
         // CR 605.1: both mana-ability categories — an activated one (CR 605.1a,
         // via the single activated classifier) or a triggered one (CR 605.1b,
         // via the static definition classifier over the live trigger list).
@@ -13792,17 +13938,14 @@ fn matches_filter_prop(
             obj.zone == Zone::Library && state.library_of(obj.owner).front() == Some(&object_id)
         }
         // CR 404.1 + CR 404.2: a graveyard is one ordered pile whose newest
-        // card is on top (the back of the pile), so the card "directly above"
-        // this one is the next card toward the top.
-        FilterProp::CardDirectlyAbove { filter } => {
+        // card is on top (the back of the pile), so the cards "above" this one
+        // are those after it in the pile, the next one being "directly above".
+        FilterProp::CardsAbove { filter, reach } => {
             if obj.zone != Zone::Graveyard {
                 return false;
             }
             let pile = state.graveyard_of(obj.owner);
             let Some(index) = pile.iter().position(|id| *id == object_id) else {
-                return false;
-            };
-            let Some(&above) = pile.get(index + 1) else {
                 return false;
             };
             let nested_ctx = match source.controller {
@@ -13811,7 +13954,18 @@ fn matches_filter_prop(
                 }
                 None => FilterContext::from_source(state, source.id),
             };
-            matches_target_filter(state, above, filter, &nested_ctx)
+            let mut above = pile.iter().skip(index + 1);
+            match reach {
+                crate::types::ability::GraveyardAboveReach::Directly => above
+                    .next()
+                    .is_some_and(|id| matches_target_filter(state, *id, filter, &nested_ctx)),
+                crate::types::ability::GraveyardAboveReach::AtLeast { count } => {
+                    let matching = above
+                        .filter(|id| matches_target_filter(state, **id, filter, &nested_ctx))
+                        .count();
+                    matching >= *count as usize
+                }
+            }
         }
         // CR 404.1 + CR 404.2: the graveyard's top is the back of the pile, so
         // this card is topmost among `among` when it matches `among` and no
@@ -14397,10 +14551,14 @@ fn matches_filter_prop(
         // `damage_marked` would silently lose the fact for any creature that had
         // regenerated. The damage-event history (CR 120.9 establishes "dealt damage"
         // as the per-source historical record) is the authoritative source.
-        FilterProp::WasDealtDamageThisTurn => state
-            .damage_dealt_this_turn
-            .iter()
-            .any(|record| matches!(record.target, TargetRef::Object(id) if id == object_id)),
+        // CR 120.2a / CR 120.2b: `kind` narrows the ledger to combat or
+        // noncombat damage ("was dealt noncombat damage this turn").
+        FilterProp::WasDealtDamageThisTurn { kind } => {
+            state.damage_dealt_this_turn.iter().any(|record| {
+                matches!(record.target, TargetRef::Object(id) if id == object_id)
+                    && crate::game::quantity::damage_record_matches_kind(record, *kind)
+            })
+        }
         // CR 120.1: active-voice counterpart — this object DEALT damage this turn,
         // i.e. it was the source of a damage event (Red Guardian, Super-Soldier:
         // "target creature ... that dealt damage this turn"). Reads the same
@@ -14477,6 +14635,12 @@ fn matches_filter_prop(
                 }),
         },
         // CR 509.1a: Creature was declared as a blocker this turn.
+        // CR 508.1a + CR 400.7: declared as an attacker during its controller's
+        // most recent turn — the snapshot keyed by that controller.
+        FilterProp::AttackedDuringControllersLastTurn => state
+            .objects
+            .get(&object_id)
+            .is_some_and(|object| state.attacked_during_last_turn_of(object.controller, object_id)),
         FilterProp::BlockedThisTurn => state.creatures_blocked_this_turn.contains(&object_id),
         // CR 701.14a + CR 400.7: fought this turn, keyed by exact incarnation.
         FilterProp::FoughtThisTurn => state
@@ -15134,6 +15298,20 @@ fn zone_change_record_matches_property(
                         matches_combat_relation(state, candidate, *relation, *subject, source)
                     })
         }
+        // CR 509.1g + CR 608.2h: the block-history ledgers survive the candidate's
+        // departure; answer from the record's own departing incarnation (Fyndhorn
+        // Druid's "if it was blocked this turn" as it dies). A record without one
+        // fails closed.
+        FilterProp::BlockedWithPartner {
+            direction,
+            scope,
+            partner,
+        } => record
+            .trigger_source_context()
+            .map(|context| context.identity.reference)
+            .is_some_and(|candidate| {
+                matches_blocked_with_partner(state, candidate, *direction, *scope, partner, source)
+            }),
         // CR 702.122c + CR 608.2h: the crew ledger survives the candidate's
         // departure; answer from the record's own departing incarnation. A record
         // without one fails closed.
@@ -15218,10 +15396,12 @@ fn zone_change_record_matches_property(
         // target creature. If it was dealt damage this turn, ..." — Sold Out)
         // evaluating against the LKI snapshot reads the same ledger the live
         // evaluator uses, by the snapshot's `object_id`. Mirrors the live arm.
-        FilterProp::WasDealtDamageThisTurn => state
-            .damage_dealt_this_turn
-            .iter()
-            .any(|r| matches!(r.target, TargetRef::Object(id) if id == record.object_id)),
+        FilterProp::WasDealtDamageThisTurn { kind } => {
+            state.damage_dealt_this_turn.iter().any(|r| {
+                matches!(r.target, TargetRef::Object(id) if id == record.object_id)
+                    && crate::game::quantity::damage_record_matches_kind(r, *kind)
+            })
+        }
         // CR 120.1: active-voice look-back — the object DEALT damage this turn.
         // The `damage_dealt_this_turn` ledger is keyed by battlefield ObjectId and
         // survives the object's zone change, so the LKI snapshot reads it by the
@@ -15307,6 +15487,9 @@ fn zone_change_record_matches_property(
         },
         // CR 509.1a + CR 608.2h: sibling of `AttackedThisTurn` — same durable id-keyed ledger,
         // same look-back reasoning.
+        FilterProp::AttackedDuringControllersLastTurn => {
+            state.attacked_during_last_turn_of(record.controller, record.object_id)
+        }
         FilterProp::BlockedThisTurn => state.creatures_blocked_this_turn.contains(&record.object_id),
         // CR 701.14a + CR 608.2h: answer from the record's own departing
         // incarnation; a record without one fails closed.
@@ -15505,6 +15688,7 @@ fn zone_change_record_matches_property(
         // or never was a spell). Fail closed — the snapshot carries no such info.
         | FilterProp::HasXInManaCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         // CR 602.1a: a fact of an activation, not of an object. An activation
         // trigger's matcher binds it from its `AbilityActivated` event before
         // the departed-source branch (`bind_activation_cost_x`), so this record
@@ -15514,7 +15698,7 @@ fn zone_change_record_matches_property(
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         // CR 113.1 + CR 113.3: Zone-change records do not snapshot all
@@ -16222,6 +16406,22 @@ fn object_shares_quality_with_reference_filter(
         return parent_target_shared_quality_values(state, source, quality).is_some_and(|values| {
             object_shares_quality_values(obj, quality, &values, &state.all_creature_types)
         });
+    }
+
+    // CR 608.2h + CR 608.2k: a cost-paid referent that has left its zone (the
+    // sacrificed creature of Mind Extraction) is read from the last-known
+    // information captured when the cost was paid. A referent still in its
+    // zone falls through to the live reads below.
+    if matches!(reference_filter, TargetFilter::CostPaidObject) {
+        if let Some(snapshot) = source
+            .ability
+            .and_then(|ability| ability.cost_paid_object.as_ref())
+            .filter(|snapshot| snapshot.live_object_id(state).is_none())
+        {
+            let values =
+                lki_shared_quality_values(&snapshot.lki, quality, &state.all_creature_types);
+            return object_shares_quality_values(obj, quality, &values, &state.all_creature_types);
+        }
     }
 
     let event_context_references =
@@ -20795,9 +20995,11 @@ mod tests {
         });
         state.objects.get_mut(&creature).unwrap().damage_marked = 0;
 
-        let filter = TargetFilter::Typed(
-            TypedFilter::creature().properties(vec![FilterProp::WasDealtDamageThisTurn]),
-        );
+        let filter = TargetFilter::Typed(TypedFilter::creature().properties(vec![
+            FilterProp::WasDealtDamageThisTurn {
+                kind: DamageKindFilter::Any,
+            },
+        ]));
         assert!(
             matches_target_filter(&state, creature, &filter, creature),
             "Fatal Blow target must remain legal after the creature regenerates"
@@ -20849,9 +21051,11 @@ mod tests {
         );
 
         // Symmetry check against the passive filter: exactly the opposite.
-        let was_dealt = TargetFilter::Typed(
-            TypedFilter::creature().properties(vec![FilterProp::WasDealtDamageThisTurn]),
-        );
+        let was_dealt = TargetFilter::Typed(TypedFilter::creature().properties(vec![
+            FilterProp::WasDealtDamageThisTurn {
+                kind: DamageKindFilter::Any,
+            },
+        ]));
         assert!(matches_target_filter(&state, victim, &was_dealt, victim));
         assert!(!matches_target_filter(&state, dealer, &was_dealt, dealer));
     }
@@ -21050,6 +21254,7 @@ mod tests {
             from_zone: Zone::Hand,
             cast_variant: crate::types::game_state::CastingVariant::Normal,
             was_kicked: false,
+            mana_source_subtypes: Vec::new(),
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
@@ -21169,6 +21374,7 @@ mod tests {
             from_zone: Zone::Hand,
             cast_variant: crate::types::game_state::CastingVariant::Normal,
             was_kicked: false,
+            mana_source_subtypes: Vec::new(),
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
@@ -21354,6 +21560,7 @@ mod tests {
             from_zone: Zone::Hand,
             cast_variant: crate::types::game_state::CastingVariant::Normal,
             was_kicked: false,
+            mana_source_subtypes: Vec::new(),
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
@@ -30048,6 +30255,7 @@ mod tests {
                 from_zone: Zone::Hand,
                 cast_variant: crate::types::game_state::CastingVariant::Normal,
                 was_kicked: false,
+                mana_source_subtypes: Vec::new(),
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
@@ -30707,6 +30915,7 @@ mod tests {
             from_zone: Zone::Hand,
             cast_variant: crate::types::game_state::CastingVariant::Normal,
             was_kicked: false,
+            mana_source_subtypes: Vec::new(),
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
@@ -32358,16 +32567,18 @@ mod characteristic_read_classification_tests {
             | FilterProp::PairedWith { .. }
             | FilterProp::InAnyZone { .. }
             | FilterProp::SharesQuality { .. }
-            | FilterProp::WasDealtDamageThisTurn
+            | FilterProp::WasDealtDamageThisTurn { .. }
             | FilterProp::DealtDamageThisTurn { .. }
             | FilterProp::EnteredThisTurn
             | FilterProp::ControlledContinuouslySinceTurnBegan
             | FilterProp::ZoneChangedThisTurn { .. }
             | FilterProp::CardActionThisTurn { .. }
             | FilterProp::BlockedThisTurn
+            | FilterProp::AttackedDuringControllersLastTurn
             | FilterProp::FoughtThisTurn
             | FilterProp::EnlistedThisCombat
             | FilterProp::HadToAttackThisCombat
+            | FilterProp::BlockedWithPartner { .. }
             | FilterProp::ActivatedThisTurn
             | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
@@ -32380,10 +32591,11 @@ mod characteristic_read_classification_tests {
             | FilterProp::HasXInManaCost
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
+            | FilterProp::SpentManaFromSubtype { .. }
             | FilterProp::HasManaAbility
             | FilterProp::CouldProduceMana { .. }
             | FilterProp::TopOfLibrary
-            | FilterProp::CardDirectlyAbove { .. }
+            | FilterProp::CardsAbove { .. }
             | FilterProp::TopOfGraveyard { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities

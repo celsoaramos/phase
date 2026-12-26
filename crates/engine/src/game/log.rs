@@ -933,6 +933,7 @@ fn player_action_label(action: PlayerActionKind) -> &'static str {
         PlayerActionKind::FaceDilemma => "faces a dilemma",
         PlayerActionKind::TurnFaceUp => "turns a permanent face up",
         PlayerActionKind::Foretell => "foretells a card",
+        PlayerActionKind::RollDie => "rolls a die",
         PlayerActionKind::FlippedCoin { .. } => "flips a coin",
     }
 }

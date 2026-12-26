@@ -950,6 +950,13 @@ pub(crate) fn resume_after_ignore(
             as_enters_rolls.push(rolled.clone());
         }
         events.push(rolled);
+        // CR 706.6: only a surviving die was rolled, so only it joins the
+        // player's action history ("you've rolled three or more dice").
+        super::record_player_action_this_turn(
+            state,
+            roller,
+            crate::types::events::PlayerActionKind::RollDie,
+        );
 
         let actual_amount = i32::from(actual);
         total_actual = total_actual.saturating_add(actual_amount);

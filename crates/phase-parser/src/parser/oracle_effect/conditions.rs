@@ -48,10 +48,10 @@ use crate::types::ability::{
     AbilityDefinition, AbilityKind, AbilityUseTally, AdditionalCostOrigin, AttachCardinality,
     AttachSelection, AttachmentKind, AttackDefenderMatch, CastManaObjectScope, CastManaSpentMetric,
     CastVariantPaid, CoinFlipResult, Comparator, ControllerRef, CostCategory, CountScope,
-    DamageChannel, DieResultCount, DieRollSet, DigSource, Duration, Effect, EffectOutcomeSignal,
-    FilterProp, GuessOutcome, LibraryPosition, ObjectScope, ParsedCondition, PlayerScope, PtStat,
-    PtValueScope, QuantityExpr, QuantityRef, SharedQuality, SourceExclusion, SpentColor,
-    StaticCondition, TargetChoiceTiming, TargetFilter, TargetSelectionMode, TypeFilter,
+    DamageChannel, DamageKindFilter, DieResultCount, DieRollSet, DigSource, Duration, Effect,
+    EffectOutcomeSignal, FilterProp, GuessOutcome, LibraryPosition, ObjectScope, ParsedCondition,
+    PlayerScope, PtStat, PtValueScope, QuantityExpr, QuantityRef, SharedQuality, SourceExclusion,
+    SpentColor, StaticCondition, TargetChoiceTiming, TargetFilter, TargetSelectionMode, TypeFilter,
     TypedFilter,
 };
 use crate::types::card_type::{CoreType, Supertype};
@@ -4041,6 +4041,9 @@ fn parse_target_demonstrative_subject(
 enum TargetAnaphorSubject {
     Demonstrative(AnaphorNoun, DemonstrativeRoute),
     PronounIt,
+    /// CR 115.1: "that target" names the chain's declared target, whatever
+    /// kind it is ("any target" may be a player, for which no type matches).
+    ThatTarget,
 }
 
 /// CR 110.4: Checks whether a `TypeFilter` can occur on a permanent on the battlefield.
@@ -4134,6 +4137,7 @@ fn parse_target_type_membership_condition<'a>(
             preceded(tag("that "), parse_demonstrative_noun),
             |(noun, route)| TargetAnaphorSubject::Demonstrative(noun, route),
         ),
+        value(TargetAnaphorSubject::ThatTarget, tag("that target")),
         value(TargetAnaphorSubject::PronounIt, tag("it")),
     ))
     .parse(input)?;
@@ -4187,6 +4191,18 @@ fn parse_target_type_membership_condition<'a>(
                 || slot_zone_class(slot) != AnaphorZoneClass::BattlefieldPermanent
                 || condition_remainder_contains_card_word(rest)
             {
+                return Err(oracle_err(input));
+            }
+        }
+        TargetAnaphorSubject::ThatTarget => {
+            // CR 115.1 + CR 608.2c: "It deals X plus 1 damage instead if that
+            // target is a creature or planeswalker" (Light Up the Night) tests the
+            // declared target as the spell resolves. The phrase itself names a
+            // target the chain declared — "any target" included, which is no
+            // object filter, so `declared_object_target` is not required; a
+            // player chosen for it matches no type (CR 115.1). Present tense
+            // only: the current state of the target is read.
+            if matches!(tense, ReferentTense::Past) {
                 return Err(oracle_err(input));
             }
         }
@@ -4668,10 +4684,16 @@ fn parse_reflexive_pt_stat(input: &str) -> OracleResult<'_, PtStat> {
 /// condition tests against the prior clause's first object target.
 fn parse_reflexive_object_property(input: &str) -> OracleResult<'_, FilterProp> {
     alt((
-        // CR 120.6 + CR 120.9: historical "was dealt damage this turn" (Sold Out).
-        value(
-            FilterProp::WasDealtDamageThisTurn,
-            tag("dealt damage this turn"),
+        // CR 120.6 + CR 120.9: historical "was dealt damage this turn" (Sold Out),
+        // with the CR 120.2 damage class when printed ("was dealt noncombat damage
+        // this turn", Grisly Sigil).
+        map(
+            delimited(
+                tag("dealt "),
+                crate::parser::oracle_target::parse_damage_kind_prefix,
+                tag("damage this turn"),
+            ),
+            |kind| FilterProp::WasDealtDamageThisTurn { kind },
         ),
         // CR 110.5: tap status is a permanent's status (Brackish Blunder "if it
         // was tapped"). An off-battlefield incarnation has no live tap status
@@ -7319,6 +7341,51 @@ fn has_anaphoric_free_cast_ceiling(lower: &str) -> bool {
     .is_ok()
 }
 
+/// CR 608.2c + CR 105.2 + CR 205.2a: "it shares a <quality> with <reference>"
+/// as a filter on the target — the target shares at least one value of the
+/// quality with the reference object.
+fn parse_target_shares_quality_condition(text: &str, ctx: &ParseContext) -> Option<TargetFilter> {
+    let (rest, _) = (tag::<_, _, OracleError<'_>>("it"), tag(" shares a "))
+        .parse(text)
+        .ok()?;
+    let (rest, quality) = crate::parser::oracle_target::parse_shared_quality(rest).ok()?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" with ").parse(rest).ok()?;
+    let (rest, reference) =
+        crate::parser::oracle_target::parse_cost_paid_object_reference(rest, ctx).ok()?;
+    all_consuming(opt(char::<_, OracleError<'_>>('.')))
+        .parse(rest)
+        .ok()?;
+    Some(TargetFilter::Typed(TypedFilter::default().properties(
+        vec![FilterProp::SharesQuality {
+            quality,
+            reference: Some(Box::new(reference)),
+            relation: crate::types::ability::SharedQualityRelation::Shares,
+        }],
+    )))
+}
+
+/// CR 201.2 + CR 109.2: "another <type phrase> with the same name is on the
+/// battlefield" — the referent shares a name with another permanent of the
+/// described kind. Returns the referent filter; the reference keeps its
+/// "another" so the compared object never satisfies it by itself.
+fn parse_another_same_name_exists_condition(text: &str) -> Option<TargetFilter> {
+    tag::<_, _, OracleError<'_>>("another ").parse(text).ok()?;
+    let (reference, rest) = crate::parser::oracle_target::parse_type_phrase_folding(text);
+    all_consuming(terminated(
+        tag::<_, _, OracleError<'_>>(" with the same name is on the battlefield"),
+        opt(char('.')),
+    ))
+    .parse(rest)
+    .ok()?;
+    Some(TargetFilter::Typed(TypedFilter::default().properties(
+        vec![FilterProp::SharesQuality {
+            quality: SharedQuality::Name,
+            reference: Some(Box::new(reference)),
+            relation: crate::types::ability::SharedQualityRelation::Shares,
+        }],
+    )))
+}
+
 /// Strip a trailing "<effect> if <condition>" rider into a clause-level gate,
 /// also naming the recognizer family ([`LeadingConditionRoute`]) that produced
 /// it, so the chain parser applies the same route-specific binding guard it
@@ -7467,6 +7534,28 @@ pub(super) fn strip_routed_suffix_conditional(
             None,
         );
         return (general(cond), text[..if_pos].trim().to_string());
+    }
+    // Fork (MagicFinder) — CR 201.2 + CR 608.2c: "Destroy target nonland
+    // permanent if another permanent with the same name is on the battlefield"
+    // (Winnow). The target shares its name with another object of the described
+    // population as the instruction resolves; the shared same-name reference
+    // excludes the compared target itself ("another").
+    if !ctx.in_trigger {
+        if let Some(filter) = parse_another_same_name_exists_condition(condition_text) {
+            let cond =
+                referent_condition(filter, ReferentTense::Present, ObjectScope::Target, None);
+            return (general(cond), text[..if_pos].trim().to_string());
+        }
+    }
+    // CR 608.2c + CR 105.2 + CR 205.2a: "Return target card … if it shares a
+    // card type with the card exiled this way" (Holistic Wisdom) — the target
+    // shares a quality with the referenced object as the instruction resolves.
+    if !ctx.in_trigger && effect_has_declared_target(&text[..if_pos], ctx) {
+        if let Some(filter) = parse_target_shares_quality_condition(condition_text, ctx) {
+            let cond =
+                referent_condition(filter, ReferentTense::Present, ObjectScope::Target, None);
+            return (general(cond), text[..if_pos].trim().to_string());
+        }
     }
     if !condition_text_is_rehomeable(condition_text) {
         return (None, text.to_string());
@@ -8904,6 +8993,22 @@ pub(crate) fn parse_phase_name_set(
         value(vec![Phase::EndCombat], tag("end of combat step")),
         value(vec![Phase::End], tag("end step")),
         value(vec![Phase::Cleanup], tag("cleanup step")),
+        // CR 506.1: bare "combat" names the whole combat phase ("You can't
+        // activate this ability during combat", Djinn of Infinite Deceits).
+        // Last, so every "combat …" step name above wins first.
+        value(
+            vec![
+                Phase::BeginCombat,
+                Phase::DeclareAttackers,
+                Phase::DeclareBlockers,
+                Phase::CombatDamage,
+                Phase::EndCombat,
+            ],
+            terminated(
+                tag("combat"),
+                nom::combinator::not(nom::character::complete::alpha1),
+            ),
+        ),
     ))
     .parse(input)
 }
@@ -11760,21 +11865,32 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
 
     // CR 201.4 + CR 201.2a + CR 608.2c: "that card has the chosen name" — the card just
     // revealed matches the name chosen earlier in the same ability (Dementia
-    // Sliver, Cursed Scroll, Mise).
-    if let Ok((rest, _)) = (
-        alt((tag::<_, _, OracleError<'_>>("that card"), tag("it"))),
-        tag(" has the chosen name"),
+    // Sliver, Cursed Scroll, Mise) — or "it has the same name as <reference>",
+    // the revealed card sharing a name with a described object (Candles of Leng:
+    // "a card in your graveyard"), through the shared same-name frame.
+    if let Ok((rest, name_filter)) = preceded(
+        pair(
+            alt((tag::<_, _, OracleError<'_>>("that card"), tag("it"))),
+            tag(" "),
+        ),
+        alt((
+            value(TargetFilter::HasChosenName, tag("has the chosen name")),
+            map(
+                |i| crate::parser::oracle_effect::parse_search_name_reference_suffix(i, None),
+                |prop| TargetFilter::Typed(TypedFilter::default().properties(vec![prop])),
+            ),
+        )),
     )
-        .parse(lower.as_str())
+    .parse(lower.as_str())
     {
         if rest.trim().is_empty() {
             // The referent is the revealed card, not a target: the condition
             // reads `last_revealed_ids` through `RevealedHasCardType`, with no
-            // card-type constraint and the chosen-name filter.
+            // card-type constraint and the name filter.
             return Some(AbilityCondition::RevealedHasCardType {
                 card_types: vec![],
                 additional_filter: None,
-                subtype_filter: Some(Box::new(TargetFilter::HasChosenName)),
+                subtype_filter: Some(Box::new(name_filter)),
             });
         }
     }
@@ -20731,6 +20847,31 @@ mod tests {
         assert_eq!(subtypes, vec!["Mutant", "Ninja", "Turtle"]);
     }
 
+    /// CR 115.1 + CR 608.2c: "that target is a creature or planeswalker" (Light
+    /// Up the Night) tests the declared target's current types, even when the
+    /// declared slot is "any target" (no object filter); the past tense is not
+    /// claimed.
+    #[test]
+    fn target_type_membership_that_target_reads_present_types() {
+        let cond = parse_target_type_membership_condition_text(
+            "that target is a creature or planeswalker",
+            None,
+        );
+        let Some(AbilityCondition::TargetMatchesFilter {
+            filter: TargetFilter::Or { filters },
+            use_lki: false,
+            ..
+        }) = cond
+        else {
+            panic!("expected an Or over creature/planeswalker, got {cond:?}");
+        };
+        assert_eq!(filters.len(), 2);
+        assert!(
+            parse_target_type_membership_condition_text("that target was a creature", None)
+                .is_none()
+        );
+    }
+
     /// CR 400.7 + CR 608.2c: past-tense "that creature was a Goblin" reads LKI.
     #[test]
     fn target_type_membership_past_tense_uses_lki() {
@@ -22061,7 +22202,12 @@ mod tests {
         let cond = parse_target_reflexive_property_condition_text("it was dealt damage this turn")
             .unwrap();
         let (prop, use_lki) = single_prop(&cond);
-        assert_eq!(*prop, FilterProp::WasDealtDamageThisTurn);
+        assert_eq!(
+            *prop,
+            FilterProp::WasDealtDamageThisTurn {
+                kind: DamageKindFilter::Any,
+            }
+        );
         assert!(use_lki, "past-tense look-back must use LKI per CR 400.7");
     }
 
@@ -22141,7 +22287,12 @@ mod tests {
             panic!("expected Not, got {cond:?}");
         };
         let (prop, use_lki) = single_prop(condition);
-        assert_eq!(*prop, FilterProp::WasDealtDamageThisTurn);
+        assert_eq!(
+            *prop,
+            FilterProp::WasDealtDamageThisTurn {
+                kind: DamageKindFilter::Any,
+            }
+        );
         assert!(use_lki, "negated past-tense look-back uses LKI");
     }
 

@@ -10,7 +10,8 @@
 //!
 //! Build/run with an isolated target dir:
 //!   CARGO_TARGET_DIR=target/ai cargo run --profile server-release \
-//!       -p phase-ai --features scenario-benches --bin mana-board-bench -- [--cards client/public] [--iters N]
+//!       -p phase-ai --features scenario-benches --bin mana-board-bench -- [--cards client/public] [--iters N] \
+//!       [--battlefield "Forest;Gruul Signet"] [--hand "Shivan Dragon"]
 
 // pod-lab loop-3 Q5: native-binary throughput lever, gated in Cargo.toml so
 // wasm32 builds of this crate's lib (pulled in by engine-wasm/draft-wasm)
@@ -100,9 +101,9 @@ fn place(state: &mut GameState, player: PlayerId, name: &str, zone: Zone) {
     zones::move_to_zone(state, id, zone, &mut events);
 }
 
-fn build_state(db: &CardDatabase) -> GameState {
+fn build_state(db: &CardDatabase, p0_battlefield: &[&str], p0_hand: &[&str]) -> GameState {
     let mut list = DeckList::default();
-    list.player.main_deck = deck(&[P0_BATTLEFIELD, P0_HAND], "Island");
+    list.player.main_deck = deck(&[p0_battlefield, p0_hand], "Island");
     list.opponent.main_deck = deck(&[P1_BATTLEFIELD, P1_HAND], "Forest");
     let payload = resolve_deck_list(db, &ComboTable::default(), &list);
 
@@ -123,7 +124,7 @@ fn build_state(db: &CardDatabase) -> GameState {
     }
 
     for (player, battlefield, hand) in
-        [(P0, P0_BATTLEFIELD, P0_HAND), (P1, P1_BATTLEFIELD, P1_HAND)]
+        [(P0, p0_battlefield, p0_hand), (P1, P1_BATTLEFIELD, P1_HAND)]
     {
         for name in battlefield {
             place(&mut state, player, name, Zone::Battlefield);
@@ -153,6 +154,15 @@ fn build_state(db: &CardDatabase) -> GameState {
     state
 }
 
+/// The `;`-separated names given on the command line (card names have commas),
+/// or the reported board.
+fn card_names<'a>(given: Option<&'a str>, default: &[&'a str]) -> Vec<&'a str> {
+    given.map_or_else(
+        || default.to_vec(),
+        |names| names.split(';').map(str::trim).collect(),
+    )
+}
+
 fn time<T>(iters: u32, mut f: impl FnMut() -> T) -> (Duration, T) {
     let mut last = None;
     let start = Instant::now();
@@ -170,7 +180,13 @@ fn main() {
 
     let db =
         CardDatabase::from_export(&cards_root.join("card-data.json")).expect("load card-data.json");
-    let state = build_state(&db);
+    let battlefield = arg("--battlefield");
+    let hand = arg("--hand");
+    let state = build_state(
+        &db,
+        &card_names(battlefield.as_deref(), P0_BATTLEFIELD),
+        &card_names(hand.as_deref(), P0_HAND),
+    );
 
     println!("debug_assertions = {}", cfg!(debug_assertions));
     println!("iters = {iters}");

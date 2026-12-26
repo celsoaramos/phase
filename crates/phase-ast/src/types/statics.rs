@@ -2177,6 +2177,16 @@ pub enum StaticMode {
     /// static ability that functions while the spell is on the stack, so its
     /// gating condition is read as the damage is dealt.
     DamageCantBePrevented,
+    /// CR 120.3 + CR 702.80a + CR 702.90b + CR 702.90c: damage dealt to a
+    /// recipient matching `affected` is dealt as though its source had
+    /// `keyword` (Everlasting Torment: "All damage is dealt as though its
+    /// source had wither."; Phyrexian Unlife: "... all damage is dealt to you
+    /// as though its source had infect."). A rule modification read as the
+    /// damage is dealt; it grants the source nothing (CR 604.1). The damage
+    /// pipeline consults it for the damage-result keywords wither and infect.
+    DamageDealtAsThoughSourceHad {
+        keyword: KeywordKind,
+    },
     /// CR 604.3: Cards in specified zones can't enter the battlefield.
     CantEnterBattlefieldFrom,
     /// CR 601.3 + CR 101.2 + CR 109.5: The scoped player(s) can't cast spells from
@@ -2975,6 +2985,7 @@ pub enum StaticModeKind {
     CantBeCopied,
     CantChooseAsCastTarget,
     DamageCantBePrevented,
+    DamageDealtAsThoughSourceHad,
     CantEnterBattlefieldFrom,
     CantCastFrom,
     CantCastDuring,
@@ -3183,6 +3194,9 @@ impl StaticMode {
             StaticMode::CantBeCopied => StaticModeKind::CantBeCopied,
             StaticMode::CantChooseAsCastTarget { .. } => StaticModeKind::CantChooseAsCastTarget,
             StaticMode::DamageCantBePrevented => StaticModeKind::DamageCantBePrevented,
+            StaticMode::DamageDealtAsThoughSourceHad { .. } => {
+                StaticModeKind::DamageDealtAsThoughSourceHad
+            }
             StaticMode::CantEnterBattlefieldFrom => StaticModeKind::CantEnterBattlefieldFrom,
             StaticMode::CantCastFrom { .. } => StaticModeKind::CantCastFrom,
             StaticMode::CantCastDuring { .. } => StaticModeKind::CantCastDuring,
@@ -3370,6 +3384,7 @@ impl StaticMode {
             | StaticMode::CantBeCopied
             | StaticMode::CantChooseAsCastTarget { .. }
             | StaticMode::DamageCantBePrevented
+            | StaticMode::DamageDealtAsThoughSourceHad { .. }
             | StaticMode::CantEnterBattlefieldFrom
             | StaticMode::CantCastFrom { .. }
             | StaticMode::CantCastDuring { .. }
@@ -3655,6 +3670,9 @@ impl Hash for StaticMode {
             StaticMode::AlternativeKeywordCost { keyword, .. } => {
                 keyword.hash(state);
             }
+            StaticMode::DamageDealtAsThoughSourceHad { keyword } => {
+                keyword.hash(state);
+            }
             // CR 701.23f: Parameterized by scope + count — hash both so distinct
             // top-N search restrictions (Opponents/top-4 vs AllPlayers/top-2)
             // don't collide.
@@ -3781,6 +3799,7 @@ impl StaticMode {
             | StaticMode::CantBeCopied
             | StaticMode::CantChooseAsCastTarget { .. }
             | StaticMode::DamageCantBePrevented
+            | StaticMode::DamageDealtAsThoughSourceHad { .. }
             | StaticMode::CantEnterBattlefieldFrom
             | StaticMode::CantCastFrom { .. }
             | StaticMode::CantCastDuring { .. }
@@ -4178,6 +4197,9 @@ impl fmt::Display for StaticMode {
             StaticMode::CantBeCopied => write!(f, "CantBeCopied"),
             StaticMode::CantChooseAsCastTarget { .. } => write!(f, "CantChooseAsCastTarget"),
             StaticMode::DamageCantBePrevented => write!(f, "DamageCantBePrevented"),
+            StaticMode::DamageDealtAsThoughSourceHad { keyword } => {
+                write!(f, "DamageDealtAsThoughSourceHad({keyword:?})")
+            }
             StaticMode::CantEnterBattlefieldFrom => write!(f, "CantEnterBattlefieldFrom"),
             StaticMode::CantCastFrom {
                 who,

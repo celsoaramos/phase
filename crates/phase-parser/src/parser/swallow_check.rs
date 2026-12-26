@@ -6346,6 +6346,26 @@ fn detect_condition_if(
     if any_ability_has_conditional_mana_spell_grant(parsed) {
         return;
     }
+    // CR 201.2a + CR 608.2c: "you may put one of those cards onto the battlefield
+    // if it has the same name as a permanent" (Mitotic Manipulation) — the gate
+    // is the dig's kept-card filter, a name match against any permanent.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains(" if it has the same name as a")
+        && evidence.any_effect(|e| {
+            matches!(
+                e,
+                Effect::Dig {
+                    filter: TargetFilter::Typed(tf),
+                    ..
+                } if tf
+                    .properties
+                    .iter()
+                    .any(|p| matches!(p, FilterProp::NameMatchesAnyPermanent { .. }))
+            )
+        })
+    {
+        return;
+    }
     // CR 603.4 + CR 120.4b: "if at least one permanent or player was dealt
     // exactly N of that damage" (Matoc, Lavamancer) is the trigger's per-source
     // damage-share threshold, carried as `damage_amount` with
@@ -7870,15 +7890,17 @@ fn detect_duration_this_turn(
     if evidence.any::<FilterProp>(|x| {
         matches!(
             x,
-            FilterProp::WasDealtDamageThisTurn
+            FilterProp::WasDealtDamageThisTurn { .. }
                 | FilterProp::DealtDamageThisTurn { .. }
                 | FilterProp::EnteredThisTurn
                 | FilterProp::ZoneChangedThisTurn { .. }
                 | FilterProp::AttackedThisTurn { .. }
                 | FilterProp::BlockedThisTurn
+                | FilterProp::AttackedDuringControllersLastTurn
                 | FilterProp::FoughtThisTurn
                 | FilterProp::EnlistedThisCombat
                 | FilterProp::HadToAttackThisCombat
+                | FilterProp::BlockedWithPartner { .. }
                 | FilterProp::ActivatedThisTurn
                 | FilterProp::TurnedFaceUpThisTurn
                 | FilterProp::AttackedOrBlockedThisTurn
@@ -9509,11 +9531,11 @@ this way, shuffle if you sang a song the whole time you were searching and shuff
     /// `Condition_Unless` reports the rejected `unless` guard, and a
     /// co-resident warning on a DIFFERENT axis keeps its own verdict.
     #[test]
-    fn condition_unless_swallow_carries_the_rejected_guard() {
-        // Essence Vortex (ICE) fires two detectors on one audit unit, i.e. two
-        // authorities asked about one text. This is the multi-authority hostile fixture:
-        // a shared phrase buffer, or extraction hoisted above the per-detector call,
-        // gives both records the same verdict and turns the second half red.
+    fn essence_vortex_unless_life_payment_fires_no_swallow_detector() {
+        // Essence Vortex (ICE) used to fire two detectors (`Condition_Unless` and
+        // `DynamicQty`) on one audit unit. Its "unless its controller pays life
+        // equal to its toughness" is now a typed `UnlessPayModifier` (PayLife of
+        // the target's toughness), so neither detector may fire on it any more.
         let parsed = parse_named(
             "Destroy target creature unless its controller pays life equal to its \
              toughness. A creature destroyed this way can't be regenerated.",
@@ -9521,25 +9543,33 @@ this way, shuffle if you sang a song the whole time you were searching and shuff
             &["Instant"],
         );
 
-        assert_eq!(
-            only_swallow(&parsed, "Condition_Unless").gap(),
-            Some(&ClauseGap::Condition {
-                guard: "its controller pays life equal to its toughness".to_string()
-            }),
-            "full warning: {:?}",
-            only_swallow(&parsed, "Condition_Unless")
-        );
+        for detector in ["Condition_Unless", "DynamicQty"] {
+            assert!(
+                swallows_for(&parsed, detector).is_empty(),
+                "{detector} must not fire on a parsed unless-life payment: {:?}",
+                parsed.parse_warnings
+            );
+        }
+    }
 
-        // The same parse's `DynamicQty` record is SEPARATE and carries its own
-        // axis's answer. Measured `None` here: the quantity authorities accept this
-        // card's operand, so the axis names no phrase. What matters is that it is never
-        // the `Condition` verdict its co-resident holds.
-        let dynamic = only_swallow(&parsed, "DynamicQty");
-        assert_eq!(
-            dynamic.gap(),
-            None,
-            "the DynamicQty record must carry its own axis's answer, not the \
-             Condition_Unless verdict its co-resident holds: {dynamic:?}"
+    /// `Condition_Unless` reports the rejected "unless" guard.
+    #[test]
+    fn condition_unless_swallow_carries_the_rejected_guard() {
+        // Rhystic Cave (PCY): the mana ability's "unless any player pays {1}"
+        // is still swallowed, and the record carries that guard.
+        let parsed = parse_named(
+            "{T}: Choose a color. Add one mana of that color unless any player pays {1}. \
+             Activate only as an instant.",
+            "Rhystic Cave",
+            &["Land"],
+        );
+        let warning = only_swallow(&parsed, "Condition_Unless");
+        assert!(
+            matches!(
+                warning.gap(),
+                Some(ClauseGap::Condition { guard }) if guard.starts_with("any player pays {1}")
+            ),
+            "full warning: {warning:?}"
         );
     }
 
@@ -19958,8 +19988,9 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
         );
 
         // A single-target instruction: the filter-phrase partner of the printed cards and,
-        // as the control, an unbound partner. The recognizer tells them apart, and both
-        // fail closed: the filter form is not exempt.
+        // as the control, an unbound partner. The recognizer tells them apart: the filter
+        // form is represented by `FilterProp::BlockedWithPartner`, the unbound one fails
+        // closed.
         for (name, text, partner) in [
             (
                 "Time to Reflect",
@@ -19986,6 +20017,7 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             .unwrap_or_else(|| panic!("{name}: reach guard — the recognizer must find the clause"));
             assert_eq!(clause.partner, partner, "{name}");
             // Detector Q has no exemption: with no evidence it reports either partner.
+            let represented = partner == crate::parser::oracle_target::HistoryPartner::Filter;
             let mut diagnostics = Vec::new();
             super::detect_combat_history_relation(
                 &cleaned,
@@ -19999,6 +20031,24 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             );
 
             let parsed = parse_named(text, name, &["Instant"]);
+            if represented {
+                assert!(
+                    !unbound(&parsed) && !any_ability_has_unimplemented(&parsed),
+                    "{name}: the described partner is represented; {:?}",
+                    parsed.abilities
+                );
+                assert!(
+                    format!("{:?}", parsed.abilities).contains("BlockedWithPartner"),
+                    "{name}: {:?}",
+                    parsed.abilities
+                );
+                assert!(
+                    !has_swallowed_detector(&parsed, "CombatHistoryRelation"),
+                    "{name}: {:?}",
+                    parsed.parse_warnings
+                );
+                continue;
+            }
             assert!(
                 unbound(&parsed),
                 "{name}: the instruction must fail closed; {:?}",

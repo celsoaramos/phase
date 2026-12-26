@@ -286,6 +286,14 @@ fn parse_library_owner_phrase<'a>(
             TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent)),
         ),
         ("target player's library", TargetFilter::Player),
+        // CR 506.2 + CR 508.5: "defending player's library" in an attack
+        // trigger names the player the source is attacking (Coral Fighters).
+        (
+            "defending player's library",
+            TargetFilter::DefendingPlayer {
+                reading: AttackRelationReading::Current,
+            },
+        ),
         // CR 108.3 + CR 608.2c: "its owner's library" names the owner of the
         // object the instruction refers back to (the triggering creature for
         // Dead Man's Chest), read at resolution.
@@ -3542,6 +3550,16 @@ pub(super) fn parse_targeted_action_ast(
                     )
                 } else {
                     let (target, _rem, syntax) = parse_return_target_with_syntax(target_text, ctx);
+                    // CR 400.3 + CR 608.2c: "return all <A> on the battlefield and
+                    // all <B> in graveyards to their owners' hands" (Soulquake) is
+                    // ONE instruction over two zoned populations.
+                    let zoned_union = is_mass
+                        .then(|| try_parse_second_zoned_population(&target, _rem, ctx))
+                        .flatten();
+                    let (target, _rem) = match zoned_union {
+                        Some(union) => (union, ""),
+                        None => (target, _rem),
+                    };
                     #[cfg(debug_assertions)]
                     assert_no_compound_remainder(_rem, text);
                     (target, syntax, QuantityExpr::Fixed { value: 0 })
@@ -3618,7 +3636,12 @@ pub(super) fn parse_targeted_action_ast(
             || returns_condition_pool
             || count.is_some()
             || (returns_to_hand && matches!(&target, TargetFilter::ExiledBySource));
-        let origin = super::infer_origin_zone(rest_lower)
+        // CR 400.3: a population whose legs each name their own zone scans the
+        // union of those zones (`origin: None`); one origin would drop a leg.
+        let spans_zones = is_mass && target.population_zones().len() > 1;
+        let origin = (!spans_zones)
+            .then(|| super::infer_origin_zone(rest_lower))
+            .flatten()
             .or_else(|| {
                 matches!(
                     target,
@@ -3646,11 +3669,12 @@ pub(super) fn parse_targeted_action_ast(
         // stamp when `parse_type_phrase_folding` did not already capture the origin zone
         // itself ("... creature card from your graveyard" parses the zone + owner
         // inline) — re-stamping an already-zoned filter would double-scope it.
-        let target = if !returns_condition_pool && target.extract_in_zone().is_none() {
-            super::add_inferred_origin_constraints_to_target(target, origin, rest_lower)
-        } else {
-            target
-        };
+        let target =
+            if !returns_condition_pool && !spans_zones && target.extract_in_zone().is_none() {
+                super::add_inferred_origin_constraints_to_target(target, origin, rest_lower)
+            } else {
+                target
+            };
         // CR 608.2c: Fail closed on a dropped "this way" back-reference
         // (Danse Macabre's "a creature card put into a graveyard this way"):
         // the single authority in `mod.rs` (`target_span_dropped_this_way_anaphor`)
@@ -3748,7 +3772,7 @@ pub(super) fn parse_targeted_action_ast(
                 } else {
                     origin
                 };
-                if is_mass && origin.is_none() {
+                if is_mass && origin.is_none() && !spans_zones {
                     // CR 205.3a + CR 608.2c: a mass bounce may carry its
                     // exclusion AFTER the destination phrase — Whelming Wave's "return
                     // all creatures to their owners' hands except for Krakens,
@@ -12177,6 +12201,16 @@ fn prevent_source_optional_slot(source_text: &str) -> Result<&str, ()> {
 fn parse_prevent_that_would_deal_source_filter(text: &str, lower: &str) -> Option<TargetFilter> {
     let (before_would_deal, _) = split_once_on_lower(text, lower, " would deal")?;
     let before_lower = before_would_deal.to_lowercase();
+    // CR 609.7a: "prevent all damage a source of your choice would deal this
+    // turn" (Pay No Heed, Rith's Charm) — the source is chosen as the effect is
+    // created; the resolver prompts for it (`ChosenDamageSource`).
+    if let Some((_, subject)) = split_once_on_lower(before_would_deal, &before_lower, "damage ") {
+        if let Some(chosen) = crate::parser::oracle_replacement::parse_chosen_damage_source_subject(
+            &subject.trim().to_lowercase(),
+        ) {
+            return Some(chosen);
+        }
+    }
     let (_, source_descriptor) = split_once_on_lower(before_would_deal, &before_lower, "that ")?;
     let mut ctx = ParseContext::default();
     let (filter, rem) = parse_target_with_ctx(source_descriptor.trim(), &mut ctx);
@@ -12225,7 +12259,11 @@ fn parse_prevent_damage_source_filter(_text: &str, lower: &str) -> Option<Target
     // Barbed Wire) bounds the shield, not the source phrase.
     let subject = nom_primitives::split_once_on(subject, " this turn")
         .map_or(subject, |(_, (source, _))| source.trim());
-    crate::parser::oracle_replacement::parse_damage_source_subject_filter(subject)
+    // CR 609.7a: "that would be dealt to you this turn by a source of your
+    // choice" (Consulate Surveillance) names a source chosen as the effect is
+    // created.
+    crate::parser::oracle_replacement::parse_chosen_damage_source_subject(subject)
+        .or_else(|| crate::parser::oracle_replacement::parse_damage_source_subject_filter(subject))
 }
 
 /// CR 609.7 + CR 615.2: Detect the source-scoped prevent form — "prevent
@@ -12583,6 +12621,9 @@ fn parse_top_count(input: &str) -> (&str, QuantityExpr) {
 enum GraveyardTopOwner {
     /// "your graveyard": the topmost-card selection keeps this owner.
     You,
+    /// CR 506.2 + CR 404.2: "defending player's graveyard" (Bone Dancer): the
+    /// object phrase binds the one defending player as the owner.
+    DefendingPlayer,
     /// Any other owner ("their", "target player's", "an opponent's", "a"),
     /// which the object phrase does not bind to one player yet.
     Other,
@@ -12607,6 +12648,14 @@ fn parse_graveyard_top_source_owner(input: &str) -> Option<(&str, GraveyardTopOw
         .ok()?;
     let owner = if tag::<_, _, OracleError<'_>>("your ").parse(rest).is_ok() {
         GraveyardTopOwner::You
+    } else if alt((
+        tag::<_, _, OracleError<'_>>("defending player's "),
+        tag("defending player’s "),
+    ))
+    .parse(rest)
+    .is_ok()
+    {
+        GraveyardTopOwner::DefendingPlayer
     } else {
         GraveyardTopOwner::Other
     };
@@ -19753,12 +19802,21 @@ pub(super) fn parse_imperative_family_ast(
                     if matches!(target, TargetFilter::None) || !remainder.trim().is_empty() {
                         None
                     } else {
+                        // CR 115.10a: an "all"/"each" subject ("turn all other
+                        // nontoken creatures face down" — Ixidron) is a
+                        // population, not a declared target.
+                        let scope = if parse_mass_quantifier(&mid_orig.to_lowercase()).is_ok() {
+                            EffectScope::All
+                        } else {
+                            EffectScope::Single
+                        };
                         Some(ImperativeFamilyAst::TurnFaceDown {
                             target,
                             profile: Some(
                                 crate::types::ability::FaceDownProfile::vanilla_2_2(),
                             ),
                             multi_target,
+                            scope,
                         })
                     }
                 }
@@ -22829,8 +22887,13 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             target,
             profile,
             multi_target,
+            scope,
         } => {
-            let mut clause = parsed_clause(Effect::TurnFaceDown { target, profile });
+            let mut clause = parsed_clause(Effect::TurnFaceDown {
+                target,
+                profile,
+                scope,
+            });
             clause.multi_target = multi_target;
             clause
         }
@@ -23408,7 +23471,12 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
             target,
             profile,
             multi_target: _,
-        } => Effect::TurnFaceDown { target, profile },
+            scope,
+        } => Effect::TurnFaceDown {
+            target,
+            profile,
+            scope,
+        },
         // CR 109.5: a bare "become the monarch" imperative has no printed
         // subject, so the subject is "you". The targeted form
         // ("target opponent becomes the monarch") carries an explicit subject
@@ -32568,6 +32636,9 @@ mod tests {
             // Fork: Surgical Extraction's "other than a basic land card" is now a
             // whole-filter type exclusion and V.A.T.S.'s "with equal toughness"
             // a group target constraint, so neither leaves a remainder.
+            // Fork: Comet Storm's "then choose another target for each time this
+            // spell was kicked" now folds into the first declaration as a counted
+            // target set, so it leaves no remainder.
             (
                 "Oath of Mages",
                 "At the beginning of each player's upkeep, that player chooses target player who has more life than they do and is their opponent. The first player may have this enchantment deal 1 damage to the second player.",
@@ -32583,14 +32654,6 @@ mod tests {
                 strings(&["Sorcery"]),
                 strings(&[]),
                 "controlled by the same opponent",
-            ),
-            (
-                "Comet Storm",
-                "Multikicker {1} (You may pay an additional {1} any number of times as you cast this spell.)\nChoose any target, then choose another target for each time this spell was kicked. Comet Storm deals X damage to each of them.",
-                strings(&["multikicker"]),
-                strings(&["Instant"]),
-                strings(&[]),
-                "for each time this spell was kicked",
             ),
             (
                 "Keeper of the Dead",
@@ -39333,12 +39396,26 @@ mod tests {
              still reach the dig arm"
         );
 
+        // CR 506.2 + CR 508.5: "defending player's library" binds the attacked
+        // player (Coral Fighters), in either word order.
         for text in [
-            // Owners with no `TargetFilter` today (Neck Tangle, Inzerva, Coral
-            // Fighters). Honestly unparsed beats confidently controller-bound.
+            "look at the top card of defending player's library",
+            "look at one card from the top of defending player's library",
+        ] {
+            assert_eq!(
+                dig_owner_of(text),
+                Some(TargetFilter::DefendingPlayer {
+                    reading: AttackRelationReading::Current
+                }),
+                "defending player's library names the attacked player: {text:?}"
+            );
+        }
+
+        for text in [
+            // Owners with no `TargetFilter` today (Neck Tangle, Inzerva).
+            // Honestly unparsed beats confidently controller-bound.
             "look at the top card of the hydra's library",
             "look at the top two cards of each other player's library",
-            "look at the top card of defending player's library",
             // Not a library at all (Stairs to Infinity's planar deck).
             "look at the top card of your planar deck",
             // COUNT-LEADING word order, unrecognized owner. This shape reaches
@@ -39349,7 +39426,6 @@ mod tests {
             // negative row above uses the top-N order and so could not see it.
             "look at two cards from the top of an opponent's library",
             "look at two cards from the top of the hydra's library",
-            "look at one card from the top of defending player's library",
         ] {
             assert_eq!(
                 dig_owner_of(text),

@@ -997,6 +997,52 @@ pub fn parse_cda_quantity(text: &str) -> Option<QuantityExpr> {
     parse_cda_quantity_with_context(text, &mut ctx)
 }
 
+/// CR 107.1: "<factor> <quantity> plus|minus <operand>" — the factor applies to
+/// the quantity alone, and the operand (a number or another quantity) is added
+/// to or subtracted from the product.
+fn parse_multiplied_then_offset(
+    text: &str,
+    factor: i32,
+    ctx: &mut ParseContext,
+) -> Option<QuantityExpr> {
+    for (separator, negate) in [(" plus ", false), (" minus ", true)] {
+        let Ok((_, (left_text, right_text))) = nom_primitives::split_once_on(text, separator)
+        else {
+            continue;
+        };
+        let Some(left) = parse_cda_quantity_with_context(left_text, ctx) else {
+            continue;
+        };
+        let product = QuantityExpr::Multiply {
+            factor,
+            inner: Box::new(left),
+        };
+        if let Ok((rest, n)) = nom_primitives::parse_number(right_text.trim()) {
+            if rest.trim().is_empty() {
+                let n = n as i32;
+                return Some(QuantityExpr::Offset {
+                    inner: Box::new(product),
+                    offset: if negate { -n } else { n },
+                });
+            }
+        }
+        if let Some(right) = parse_cda_quantity_with_context(right_text, ctx) {
+            let right = if negate {
+                QuantityExpr::Multiply {
+                    factor: -1,
+                    inner: Box::new(right),
+                }
+            } else {
+                right
+            };
+            return Some(QuantityExpr::Sum {
+                exprs: vec![product, right],
+            });
+        }
+    }
+    None
+}
+
 pub(crate) fn parse_cda_quantity_with_context(
     text: &str,
     ctx: &mut ParseContext,
@@ -1145,6 +1191,12 @@ pub(crate) fn parse_cda_quantity_with_context(
     // count positions, so `N times <quantity>` has one grammar across CDA and
     // imperative consumers.
     if let Ok((rest, factor)) = parse_count_multiplier(text) {
+        // CR 107.1: the multiplier binds tighter than a trailing "plus"/"minus" —
+        // "twice the number of age counters on ~ minus 2" is 2n − 2 (Heart of
+        // Bogardan), not 2(n − 2).
+        if let Some(expr) = parse_multiplied_then_offset(rest, factor, ctx) {
+            return Some(expr);
+        }
         if let Some(inner) = parse_cda_quantity_with_context(rest, ctx) {
             return Some(QuantityExpr::Multiply {
                 factor,

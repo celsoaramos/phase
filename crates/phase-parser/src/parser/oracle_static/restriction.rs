@@ -4797,7 +4797,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -4865,7 +4865,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::CastThisTurn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -4873,13 +4873,16 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         // Counter-adjacent near-misses: neither keys the pool. `Modified`
         // (CR 700.9) is a three-leg disjunction (counters OR equipped OR
         // enchanted) — its counters leg alone is insufficient to scope a

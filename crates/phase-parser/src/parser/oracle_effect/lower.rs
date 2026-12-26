@@ -304,6 +304,11 @@ pub(super) fn patch_population_head_tap_anaphor(def: &mut AbilityDefinition) {
             Effect::PutCounterAll { target, .. } | Effect::PumpAll { target, .. } => {
                 is_broadcast_population_filter(target)
             }
+            // CR 608.2c + CR 613.1b: "gain control of all goaded and/or suspected
+            // creatures … Untap them" (Hot Pursuit) — the runtime publishes the
+            // whole controlled population, members already controlled included
+            // (`GainControlAll` arm of `affected_objects_from_events`).
+            Effect::GainControlAll { target } => is_broadcast_population_filter(target),
             // Same authority the runtime publish arm selects with, so a head can
             // never be routed here and then declined there (or vice versa).
             Effect::GenericEffect {
@@ -530,6 +535,7 @@ fn target_filter_is_player_scoped(filter: &TargetFilter) -> bool {
 #[cfg(test)]
 mod gate_reflexive_rider_tests {
     use super::*;
+    use crate::types::ability::DamageKindFilter;
 
     /// "if that creature wasn't dealt damage this turn" — the reflexive-target
     /// rider shape (`Not{TargetMatchesFilter{use_lki}}`) that anaphors the parent's
@@ -537,9 +543,11 @@ mod gate_reflexive_rider_tests {
     fn reflexive_rider() -> AbilityCondition {
         AbilityCondition::Not {
             condition: Box::new(AbilityCondition::TargetMatchesFilter {
-                filter: TargetFilter::Typed(
-                    TypedFilter::default().properties(vec![FilterProp::WasDealtDamageThisTurn]),
-                ),
+                filter: TargetFilter::Typed(TypedFilter::default().properties(vec![
+                    FilterProp::WasDealtDamageThisTurn {
+                        kind: DamageKindFilter::Any,
+                    },
+                ])),
                 use_lki: true,
                 subject_slot: None,
                 subject: ObjectScope::Target,
@@ -4560,6 +4568,7 @@ fn is_exile_resolving_return_rider(sub: &AbilityDefinition) -> bool {
 }
 
 pub(super) fn rewire_result_anchored_subchain(def: &mut AbilityDefinition) {
+    let self_ref_names_moved = parent_moves_its_source(def);
     if let Some(sub) = def.sub_ability.as_mut() {
         let sub_is_attach_with_zone_changed_cond = matches!(*sub.effect, Effect::Attach { .. })
             && sub
@@ -4597,7 +4606,7 @@ pub(super) fn rewire_result_anchored_subchain(def: &mut AbilityDefinition) {
             || (parent_moves_to_battlefield
                 && (sub_is_attach_with_zone_changed_cond
                     || attach_anaphor_names_moved_card
-                    || sub_targets_moved_card(sub)))
+                    || sub_targets_moved_card(sub, self_ref_names_moved)))
         {
             def.forward_result = true;
             if parent_moves_to_battlefield {
@@ -4687,7 +4696,22 @@ fn rebind_trigger_subject_rider_to_moved_card(sub: &mut AbilityDefinition) {
     }
 }
 
-fn sub_targets_moved_card(sub: &AbilityDefinition) -> bool {
+/// CR 201.5 + CR 400.7j: whether a zone-change parent can move the ability's
+/// own source — "return ~ to the battlefield" (`SelfRef`), or an anaphoric
+/// "return it" (`ParentTarget`) whose antecedent may be the source (a flicker).
+/// Only then can a later grant's `SelfRef` ("it gains haste") name the moved
+/// card. When the parent moves a card it selects by a filter, `SelfRef` keeps
+/// naming the printed source (Bone Dancer: "put the top creature card of
+/// defending player's graveyard onto the battlefield … this creature assigns no
+/// combat damage").
+fn parent_moves_its_source(def: &AbilityDefinition) -> bool {
+    matches!(
+        def.effect.target_filter(),
+        Some(TargetFilter::SelfRef | TargetFilter::ParentTarget)
+    )
+}
+
+fn sub_targets_moved_card(sub: &AbilityDefinition, self_ref_names_moved: bool) -> bool {
     if matches!(sub.effect.target_filter(), Some(TargetFilter::ParentTarget)) {
         return true;
     }
@@ -4707,27 +4731,26 @@ fn sub_targets_moved_card(sub: &AbilityDefinition) -> bool {
         static_abilities, ..
     } = &*sub.effect
     {
-        if static_abilities.iter().any(|s| {
-            matches!(
-                s.affected.as_ref(),
-                Some(TargetFilter::SelfRef | TargetFilter::ParentTarget)
-            )
+        if static_abilities.iter().any(|s| match s.affected.as_ref() {
+            Some(TargetFilter::ParentTarget) => true,
+            Some(TargetFilter::SelfRef) => self_ref_names_moved,
+            _ => false,
         }) {
             return true;
         }
     }
     if let Effect::CreateDelayedTrigger { effect, .. } = &*sub.effect {
-        if sub_targets_moved_card(effect) {
+        if sub_targets_moved_card(effect, self_ref_names_moved) {
             return true;
         }
     }
     if let Some(nested) = sub.sub_ability.as_ref() {
-        if sub_targets_moved_card(nested) {
+        if sub_targets_moved_card(nested, self_ref_names_moved) {
             return true;
         }
     }
     if let Some(else_branch) = sub.else_ability.as_ref() {
-        if sub_targets_moved_card(else_branch) {
+        if sub_targets_moved_card(else_branch, self_ref_names_moved) {
             return true;
         }
     }
@@ -9332,9 +9355,20 @@ pub(crate) fn parse_controls_permanent_predicate<'a>(
     // and selects exactly the tied-for-most set; all-equal (incl. all-at-0) means
     // everyone, per the Tectonic Hellion "if everyone controls the same number,
     // everyone …" ruling.
-    if let Some(((), after_verb)) = nom_on_lower(rest, &lower, |i| {
-        let (i, _) = alt((tag("controls the most "), tag("control the most "))).parse(i)?;
-        Ok((i, ()))
+    //
+    // "who controls the fewest <type>" (Gor Muldrak, Amphinologist) is the
+    // same superlative over the cross-player MINIMUM, compared with LE (no
+    // player's count is below the min), selecting exactly the tied-for-fewest.
+    if let Some(((comparator, aggregate), after_verb)) = nom_on_lower(rest, &lower, |i| {
+        let (i, _) = alt((tag("controls the "), tag("control the "))).parse(i)?;
+        alt((
+            value(
+                (Comparator::GE, AggregateFunction::Max),
+                tag::<_, _, OracleError<'_>>("most "),
+            ),
+            value((Comparator::LE, AggregateFunction::Min), tag("fewest ")),
+        ))
+        .parse(i)
     }) {
         let (filter, remainder) = parse_type_phrase_folding_with_ctx(after_verb, ctx);
         // Honest-red guard: reject Any / content-empty filters so a type phrase
@@ -9351,11 +9385,11 @@ pub(crate) fn parse_controls_permanent_predicate<'a>(
         let count = QuantityExpr::Ref {
             qty: QuantityRef::ControlledByEachPlayer {
                 filter: filter.clone(),
-                aggregate: AggregateFunction::Max,
+                aggregate,
                 relation: crate::types::ability::PlayerRelation::All,
             },
         };
-        return Some((Comparator::GE, count, filter, remainder));
+        return Some((comparator, count, filter, remainder));
     }
 
     // "who controls " / "who doesn't control " — one alt() arm per presence axis.
@@ -10134,6 +10168,15 @@ pub(super) fn strip_leading_duration(text: &str) -> Option<(Duration, &str)> {
         return Some((duration, rest.trim()));
     }
 
+    // CR 611.2b: "As long as ~ remains on the battlefield, [effect]" (Hot
+    // Pursuit) — the same presence-bound host lifetime without the leading
+    // "for".
+    if let Some((duration, rest)) = nom_on_lower(text, &lower, |i| {
+        terminated(parse_leading_as_long_as_host_remains, tag(", ")).parse(i)
+    }) {
+        return Some((duration, rest.trim()));
+    }
+
     // CR 611.2b: "For as long as [condition], [effect]" — leading duration
     // prefix. The condition is bounded by the first ", " (the generic branch
     // above can't split it because the condition grammar is clause-final);
@@ -10152,6 +10195,18 @@ pub(super) fn strip_leading_duration(text: &str) -> Option<(Duration, &str)> {
     }
 
     None
+}
+
+/// CR 611.2b + CR 702.26f: the leading "as long as ~ remains on the
+/// battlefield" duration — a stated presence-bound lifetime of the source, read
+/// only in this exact source-subject form so a leading "as long as" conditional
+/// with any other subject keeps its own owner.
+pub(super) fn parse_leading_as_long_as_host_remains(input: &str) -> OracleResult<'_, Duration> {
+    value(
+        Duration::WhileHostOnBattlefield,
+        (tag("as long as "), tag("~ remains on the battlefield")),
+    )
+    .parse(input)
 }
 
 pub(crate) fn strip_trailing_duration(text: &str) -> (&str, Option<Duration>) {
@@ -16242,9 +16297,19 @@ fn parse_where_x_quantity_with_owner(
             characteristic_pronoun_owner,
             player_antecedents,
         ) {
-            return Some(QuantityExpr::Multiply {
-                factor,
-                inner: Box::new(inner),
+            // CR 107.1: the factor binds the count alone, so a trailing
+            // "plus/minus N" the inner read folded in stays outside it —
+            // "twice the number of age counters on ~ minus 2" is 2n − 2
+            // (Heart of Bogardan), never 2(n − 2).
+            return Some(match inner {
+                QuantityExpr::Offset { inner, offset } => QuantityExpr::Offset {
+                    inner: Box::new(QuantityExpr::Multiply { factor, inner }),
+                    offset,
+                },
+                inner => QuantityExpr::Multiply {
+                    factor,
+                    inner: Box::new(inner),
+                },
             });
         }
     }

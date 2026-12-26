@@ -364,11 +364,15 @@ fn parse_animation_color_prefix(text: &str) -> Option<(Vec<ManaColor>, &str)> {
             if let Ok((rest_lower, color)) = nom_primitives::parse_color.parse(&lower) {
                 let consumed = lower.len() - rest_lower.len();
                 let after = &rest[consumed..];
-                // Word boundary: color word must be followed by whitespace or end
-                if after.is_empty() || after.starts_with(char::is_whitespace) {
+                // Word boundary: color word must be followed by whitespace, a
+                // list comma, or end.
+                if after.is_empty()
+                    || after.starts_with(char::is_whitespace)
+                    || after.starts_with(',')
+                {
                     saw_color = true;
                     colors.push(color);
-                    rest = after.trim_start();
+                    rest = after;
                 } else {
                     break;
                 }
@@ -377,14 +381,33 @@ fn parse_animation_color_prefix(text: &str) -> Option<(Vec<ManaColor>, &str)> {
             }
         }
 
-        if let Some(stripped) = rest.strip_prefix("and ") {
-            rest = stripped;
-            continue;
-        }
-        break;
+        // CR 105.3: the colors of "becomes black" end at the first list
+        // separator that is not followed by another color. "becomes black,
+        // gets +1/-1, and gains ..." (Defiling Tears) sets black and leaves the
+        // remaining predicates to the continuous-modification pass; "becomes
+        // white and blue" keeps reading colors.
+        let Ok((after_separator, _)) = color_list_separator(rest) else {
+            rest = rest.trim_start();
+            break;
+        };
+        rest = after_separator;
     }
 
     saw_color.then_some((colors, rest.trim_start()))
+}
+
+/// The separator between two items of a color list ("black and red", "black,
+/// red, and green"), or between the color list and the next predicate of the
+/// same subject ("black, gets +1/-1").
+fn color_list_separator(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        alt((
+            recognize((tag(","), multispace0, opt(tag("and ")))),
+            recognize((multispace1, tag("and "))),
+        )),
+    )
+    .parse(input)
 }
 
 fn strip_prefix_word<'a>(text: &'a str, word: &str) -> Option<&'a str> {

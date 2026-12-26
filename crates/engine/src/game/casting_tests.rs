@@ -36,6 +36,7 @@ use crate::types::mana::{
 use crate::types::phase::Phase;
 use crate::types::replacements::ReplacementEvent;
 use crate::types::statics::{CastFrequency, CostModifyMode, StaticMode};
+use crate::types::triggers::TriggerMode;
 use std::sync::Arc;
 
 fn setup_game_at_main_phase() -> GameState {
@@ -782,6 +783,16 @@ fn priority_probe_filter_land_route_memo_matches_the_uncached_witness() {
             },
         );
     }
+    // The Plains keeps {B}{B}{R}{R} within the total and per-color mana reach,
+    // so only the route walk can rule it out.
+    create_tap_mana_source(
+        &mut state,
+        "Plains",
+        ManaProduction::Fixed {
+            colors: vec![ManaColor::White],
+            contribution: ManaContribution::Base,
+        },
+    );
     create_black_red_filter_land(&mut state, 9_031);
     let colored = |shards: Vec<ManaCostShard>| ManaCost::Cost { shards, generic: 0 };
     // Two Swamps plus a filter land net three mana: {B}{B}{R} is payable only
@@ -831,6 +842,211 @@ fn priority_probe_filter_land_route_memo_matches_the_uncached_witness() {
     assert!(feasible_with(&resumed, &payable));
     assert!(!feasible_with(&resumed, &unpayable));
     assert!(feasible_with(&resumed, &payable));
+}
+
+/// Two Swamps, a black-red filter land and a Signet-shaped `{1}, {T}: Add
+/// {W}{U}` artifact, with a castable stand-in in hand.
+fn filter_land_reach_board() -> (GameState, ObjectId) {
+    let mut state = setup_game_at_main_phase();
+    let spell =
+        create_generic_creature_in_hand(&mut state, 9_040, PlayerId(0), "Mana Reach Stand-In", 0);
+    for name in ["First Swamp", "Second Swamp"] {
+        create_tap_mana_source(
+            &mut state,
+            name,
+            ManaProduction::Fixed {
+                colors: vec![ManaColor::Black],
+                contribution: ManaContribution::Base,
+            },
+        );
+    }
+    create_black_red_filter_land(&mut state, 9_041);
+    let signet = create_tap_mana_source(
+        &mut state,
+        "Signet",
+        ManaProduction::Fixed {
+            colors: vec![ManaColor::White, ManaColor::Blue],
+            contribution: ManaContribution::Base,
+        },
+    );
+    let signet = state.objects.get_mut(&signet).unwrap();
+    Arc::make_mut(&mut signet.abilities)[0].cost = Some(AbilityCost::Composite {
+        costs: vec![
+            AbilityCost::Mana {
+                cost: ManaCost::generic(1),
+            },
+            AbilityCost::Tap,
+        ],
+    });
+    (state, spell)
+}
+
+/// Every producer -> costed-tap route end, with no source left out.
+fn every_filter_land_route(state: &GameState) -> Vec<GameState> {
+    let selections = |state: &GameState, costed: bool| {
+        crate::game::mana_sources::activatable_mana_source_selections(state, PlayerId(0))
+            .into_iter()
+            .filter(|selection| is_costed_tap_mana_selection(state, selection) == costed)
+            .collect::<Vec<_>>()
+    };
+    let mut routes = Vec::new();
+    for producer in selections(state, false) {
+        for after in exact_cast_payment_mana_successors(state.clone(), PlayerId(0), &producer) {
+            for filter in selections(&after, true) {
+                if filter.source != producer.source {
+                    routes.extend(exact_mana_ability_successors(
+                        after.clone(),
+                        PlayerId(0),
+                        &filter,
+                    ));
+                }
+            }
+        }
+    }
+    routes
+}
+
+/// CR 601.2g-h: the mana reach only skips route walks that would find nothing,
+/// and a skipped twin source only routes already covered, so the witness
+/// answers every cost as the bare walk does.
+#[test]
+fn mana_reach_never_changes_the_filter_land_witness() {
+    let (mut state, spell) = filter_land_reach_board();
+    for id in state.battlefield.clone() {
+        let object = state.objects.get_mut(&id).unwrap();
+        if object.name.ends_with("Swamp") {
+            object.name = "Swamp".to_string();
+        }
+    }
+    let probe = PriorityCastProbe::new(&state, PlayerId(0));
+    let routes = every_filter_land_route(probe.state());
+    let mut payable = 0;
+    let mut beyond = 0;
+    for black in 0..=3 {
+        for red in 0..=3 {
+            for white in 0..=2 {
+                for generic in 0..=2 {
+                    let mut shards = vec![ManaCostShard::Black; black];
+                    shards.extend(vec![ManaCostShard::Red; red]);
+                    shards.extend(vec![ManaCostShard::White; white]);
+                    let cost = ManaCost::Cost { shards, generic };
+                    let exact = routes.iter().any(|after| {
+                        can_pay_cost_after_auto_tap_with_probe(
+                            after,
+                            PlayerId(0),
+                            spell,
+                            &cost,
+                            None,
+                        )
+                    });
+                    let witness = has_exact_filter_land_payment_witness(
+                        probe.state(),
+                        PlayerId(0),
+                        spell,
+                        &cost,
+                        Some(&probe),
+                    );
+                    assert_eq!(witness, exact, "{cost:?}");
+                    payable += u32::from(exact);
+                    let reach = probe.mana_reach().expect("every source is one fixed tap");
+                    beyond += u32::from(cost_is_beyond_reach(
+                        probe.state(),
+                        PlayerId(0),
+                        spell,
+                        &cost,
+                        reach,
+                    ));
+                }
+            }
+        }
+    }
+    assert!(payable > 0, "some cost must need the route");
+    assert!(beyond > 0, "some cost must be ruled out by the reach");
+}
+
+/// A cost the sources can't add up to is answered without one route walked.
+#[test]
+fn a_cost_beyond_the_mana_reach_walks_no_filter_land_route() {
+    let (state, spell) = filter_land_reach_board();
+    let probe = PriorityCastProbe::new(&state, PlayerId(0));
+    let walked = |cost: ManaCost| {
+        has_exact_filter_land_payment_witness(
+            probe.state(),
+            PlayerId(0),
+            spell,
+            &cost,
+            Some(&probe),
+        );
+        probe.filter_land_routes.borrow().frontier.is_some()
+    };
+    // Two Swamps, plus one net mana each from the filter land and the Signet.
+    assert!(!walked(ManaCost::generic(5)));
+    assert!(!walked(ManaCost::Cost {
+        shards: vec![ManaCostShard::Green],
+        generic: 0,
+    }));
+    assert!(walked(ManaCost::generic(4)));
+}
+
+/// Identical lands start one route between them; a land that differs in any way
+/// that could matter keeps its own.
+#[test]
+fn identical_mana_sources_start_one_filter_land_route() {
+    let (mut state, _) = filter_land_reach_board();
+    let swamps: Vec<_> = state
+        .objects
+        .values()
+        .filter(|object| object.name.ends_with("Swamp"))
+        .map(|object| object.id)
+        .collect();
+    assert_eq!(filter_land_route_producers(&state, PlayerId(0)).len(), 2);
+    for id in &swamps {
+        state.objects.get_mut(id).unwrap().name = "Swamp".to_string();
+    }
+    assert_eq!(filter_land_route_producers(&state, PlayerId(0)).len(), 1);
+    state
+        .objects
+        .get_mut(&swamps[0])
+        .unwrap()
+        .counters
+        .insert(CounterType::Generic("charge".to_string()), 1);
+    assert_eq!(filter_land_route_producers(&state, PlayerId(0)).len(), 2);
+}
+
+/// CR 605.1b + CR 106.12b: a triggered mana ability, a replacement effect or a
+/// repeatable source makes the sources' own output no bound at all.
+#[test]
+fn mana_reach_is_unavailable_when_mana_can_be_amplified() {
+    let (state, _) = filter_land_reach_board();
+    assert!(ManaReach::compute(&state, PlayerId(0)).is_some());
+
+    let host = *state.battlefield.front().unwrap();
+    let mut triggered = state.clone();
+    triggered
+        .objects
+        .get_mut(&host)
+        .unwrap()
+        .trigger_definitions
+        .push(crate::types::ability::TriggerDefinition::new(
+            TriggerMode::TapsForMana,
+        ));
+    assert!(ManaReach::compute(&triggered, PlayerId(0)).is_none());
+
+    let mut replaced = state.clone();
+    replaced
+        .objects
+        .get_mut(&host)
+        .unwrap()
+        .replacement_definitions
+        .push(ReplacementDefinition::new(ReplacementEvent::ProduceMana));
+    assert!(ManaReach::compute(&replaced, PlayerId(0)).is_none());
+
+    let mut repeatable = state.clone();
+    Arc::make_mut(&mut repeatable.objects.get_mut(&host).unwrap().abilities)[0].cost =
+        Some(AbilityCost::PayLife {
+            amount: QuantityExpr::Fixed { value: 1 },
+        });
+    assert!(ManaReach::compute(&repeatable, PlayerId(0)).is_none());
 }
 
 #[test]
@@ -5026,6 +5242,7 @@ fn record_one_spell_cast_this_turn(state: &mut GameState, player: PlayerId) {
             from_zone: Zone::Hand,
             cast_variant: CastingVariant::Normal,
             was_kicked: false,
+            mana_source_subtypes: Vec::new(),
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
@@ -13202,6 +13419,7 @@ fn self_cost_reduction_applies_from_graveyard() {
                 from_zone: Zone::Hand,
                 cast_variant: CastingVariant::Normal,
                 was_kicked: false,
+                mana_source_subtypes: Vec::new(),
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
@@ -13220,6 +13438,7 @@ fn self_cost_reduction_applies_from_graveyard() {
                 from_zone: Zone::Hand,
                 cast_variant: CastingVariant::Normal,
                 was_kicked: false,
+                mana_source_subtypes: Vec::new(),
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
@@ -26360,6 +26579,7 @@ fn second_kicked_spell_not_reduced_after_first_kicked_this_turn() {
         .or_default()
         .push_back(crate::types::game_state::SpellCastRecord {
             was_kicked: true,
+            mana_source_subtypes: Vec::new(),
             ..Default::default()
         });
 
@@ -32148,6 +32368,7 @@ fn first_qualified_spell_reducer_only_applies_to_first_matching_spell() {
             from_zone: Zone::Hand,
             cast_variant: crate::types::game_state::CastingVariant::Normal,
             was_kicked: false,
+            mana_source_subtypes: Vec::new(),
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
@@ -32270,6 +32491,7 @@ fn first_x_spell_reducer_uses_x_filter_dynamic_counter_count_and_first_gate() {
             from_zone: Zone::Hand,
             cast_variant: crate::types::game_state::CastingVariant::Normal,
             was_kicked: false,
+            mana_source_subtypes: Vec::new(),
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
@@ -32352,6 +32574,7 @@ fn opponent_first_noncreature_tax_uses_caster_history() {
             from_zone: Zone::Hand,
             cast_variant: crate::types::game_state::CastingVariant::Normal,
             was_kicked: false,
+            mana_source_subtypes: Vec::new(),
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
@@ -55043,6 +55266,7 @@ fn convoke_query_before_record_unaffected_by_snapshot() {
             from_zone: Zone::Hand,
             cast_variant: crate::types::game_state::CastingVariant::Normal,
             was_kicked: false,
+            mana_source_subtypes: Vec::new(),
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,

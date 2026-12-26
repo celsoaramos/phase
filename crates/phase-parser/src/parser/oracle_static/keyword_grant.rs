@@ -605,8 +605,7 @@ pub(crate) fn nth_qualified_spell_grant(
     else {
         return None;
     };
-    // CR 601.2f: trailing-residue guard (Rain of Riches' "that mana from a
-    // Treasure was spent to cast"; TARDIS Bay's post-timing MV qualifier).
+    // CR 601.2f: trailing-residue guard (TARDIS Bay's post-timing MV qualifier).
     if !nth_qualified_spell_subject_fully_consumed(subject_lower) {
         return None;
     }
@@ -1562,7 +1561,8 @@ pub(super) fn parse_continuous_modifications_for(
         super::oracle_effect::strip_trailing_where_x(text_tp)
     };
     let tp = nom_tag_tp(&stripped_tp, "also ").unwrap_or(stripped_tp);
-    let text_stripped = tp.original;
+    let family_unquoted = unquote_keyword_family_names(tp.original);
+    let text_stripped: &str = &family_unquoted;
     let unquoted_text = strip_quoted_segments(text_stripped);
     let unquoted_lower = unquoted_text.to_lowercase();
     let unquoted_tp = TextPair::new(&unquoted_text, &unquoted_lower);
@@ -1978,13 +1978,12 @@ pub(super) fn parse_continuous_modifications_for(
             // landwalk variant. `RemoveKeyword` removes by keyword
             // discriminant (`keyword_matches_removal`), so one `Landwalk` entry
             // strips Islandwalk, Swampwalk, nonbasic landwalk and the rest.
-            if all_consuming(tag::<_, _, OracleError<'_>>("all landwalk abilities"))
-                .parse(part_lower.as_str())
-                .is_ok()
+            // CR 702.22: "loses all "bands with other" abilities" (Shelkin
+            // Brownie, Tolaria) likewise strips every bands-with-other quality.
+            if let Ok((_, keyword)) =
+                all_consuming(parse_keyword_family_removal).parse(part_lower.as_str())
             {
-                modifications.push(ContinuousModification::RemoveKeyword {
-                    keyword: Keyword::Landwalk(String::new()),
-                });
+                modifications.push(ContinuousModification::RemoveKeyword { keyword });
                 continue;
             }
             if let Some(kw) = map_keyword(part) {
@@ -2296,6 +2295,48 @@ pub(crate) fn push_grant_clause_modifications(
 /// Parse quoted abilities and return the appropriate ContinuousModification.
 /// CR 604.1: Trigger-prefix quoted text (when/whenever/at the beginning) becomes
 /// GrantTrigger to preserve trigger metadata; all others become GrantAbility.
+/// CR 702.14a + CR 702.22: "all <keyword family> abilities" — every keyword
+/// sharing one discriminant. `RemoveKeyword` removes by discriminant
+/// (`keyword_matches_removal`), so the payload is a placeholder.
+fn parse_keyword_family_removal(input: &str) -> OracleResult<'_, Keyword> {
+    nom::sequence::delimited(
+        tag("all "),
+        alt((
+            value(Keyword::Landwalk(String::new()), tag("landwalk")),
+            value(
+                Keyword::BandsWithOther(String::new()),
+                tag("bands with other"),
+            ),
+        )),
+        tag(" abilities"),
+    )
+    .parse(input)
+}
+
+/// CR 702.22: Oracle quotes the keyword name "bands with other" when an effect
+/// names every instance of it ("loses all "bands with other" abilities"). Those
+/// quotes delimit a keyword's name, not a granted ability, so they are dropped
+/// before quoted abilities are stripped and classified.
+fn unquote_keyword_family_names(text: &str) -> std::borrow::Cow<'_, str> {
+    fn quoted_family(input: &str) -> OracleResult<'_, &str> {
+        preceded(
+            tag_no_case("all \""),
+            terminated(tag_no_case("bands with other"), tag("\" abilities")),
+        )
+        .parse(input)
+    }
+    let Some((before, at)) = nom_primitives::scan_split_at_phrase(text, quoted_family) else {
+        return std::borrow::Cow::Borrowed(text);
+    };
+    let Ok((after, family)) = quoted_family(at) else {
+        return std::borrow::Cow::Borrowed(text);
+    };
+    std::borrow::Cow::Owned(format!(
+        "{before}all {family} abilities{}",
+        unquote_keyword_family_names(after)
+    ))
+}
+
 pub fn parse_quoted_ability_modifications(text: &str) -> Vec<ContinuousModification> {
     let mut modifications = Vec::new();
     let mut start = None;

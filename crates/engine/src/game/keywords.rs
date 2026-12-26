@@ -121,10 +121,13 @@ pub(crate) fn enchant_restrictions(
 
 /// Whether generic keyword removal strips this candidate.
 /// CR 702.11d + CR 702.11e: losing hexproof removes all qualified hexproof
-/// abilities. Other removal operands keep their existing same-variant scope.
+/// abilities. CR 702.22b: losing banding removes every "bands with other"
+/// ability as well. Other removal operands keep their existing same-variant
+/// scope.
 pub(crate) fn keyword_matches_removal(candidate: &Keyword, removed: &Keyword) -> bool {
     std::mem::discriminant(candidate) == std::mem::discriminant(removed)
         || (removed == &Keyword::Hexproof && candidate.kind() == KeywordKind::Hexproof)
+        || (removed == &Keyword::Banding && matches!(candidate, Keyword::BandsWithOther(_)))
 }
 
 /// CR 603.10 + CR 608.2i + CR 400.7: what a filter door holds when it asks
@@ -1561,6 +1564,10 @@ pub fn protection_color_set_members(
         // effect applies the grant (`effects::effect::snapshot_transient_modifications`).
         // A grant read without that resolution has no referent: no colors.
         ProtectionColorSet::ColorsOf(_) => Vec::new(),
+        // CR 702.16i: a recipient-relative set ("each of its colors") has no
+        // members without a recipient; the layer applier expands it per
+        // affected object (`layers::own_color_protection`).
+        ProtectionColorSet::OwnColors => Vec::new(),
     }
 }
 
@@ -1699,6 +1706,9 @@ fn is_grant_resolved_protection_prop(prop: &crate::types::ability::FilterProp) -
                 },
                 ..
             }
+            | FilterProp::ManaValueParity {
+                parity: crate::types::ability::ParitySource::SourceChosen,
+            }
     )
 }
 
@@ -1733,6 +1743,23 @@ fn resolve_grant_relative_protection(
                 value: QuantityExpr::Fixed {
                     value: i32::try_from(source.chosen_number()?).ok()?,
                 },
+            }),
+            // CR 607.2d + CR 202.3: the odd/even quality the source chose as it
+            // entered (Lavabrink Venturer).
+            FilterProp::ManaValueParity {
+                parity: crate::types::ability::ParitySource::SourceChosen,
+            } => resolved.properties.push(FilterProp::ManaValueParity {
+                parity: crate::types::ability::ParitySource::Fixed(
+                    source
+                        .chosen_attributes
+                        .iter()
+                        .find_map(|attribute| match attribute {
+                            crate::types::ability::ChosenAttribute::OddOrEven(parity) => {
+                                Some(*parity)
+                            }
+                            _ => None,
+                        })?,
+                ),
             }),
             other => resolved.properties.push(other.clone()),
         }
@@ -2059,6 +2086,13 @@ fn protection_prop_matches(
         // CR 112.1 + CR 702.16a: "protection from [...] spells" — a spell is an
         // object on the stack; a permanent or card elsewhere of that type is not.
         FilterProp::InZone { zone } => source.zone() == Some(*zone),
+        // CR 202.3 + CR 702.16a: an odd/even mana value (Lavabrink Venturer,
+        // after the grant substitutes its chosen quality).
+        FilterProp::ManaValueParity {
+            parity: crate::types::ability::ParitySource::Fixed(parity),
+        } => source
+            .mana_value()
+            .is_some_and(|value| parity.matches(i64::from(value))),
         // Fork (MagicFinder) — CR 702.16a + CR 122.1: Geyadrone Dihada's
         // "permanents with corruption counters on them".
         FilterProp::Counters {
@@ -2151,7 +2185,7 @@ fn protection_prop_matches(
         | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -2159,9 +2193,11 @@ fn protection_prop_matches(
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -2174,10 +2210,11 @@ fn protection_prop_matches(
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities

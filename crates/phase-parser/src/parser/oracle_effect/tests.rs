@@ -5584,29 +5584,24 @@ fn compound_mass_exile_possessive_zone_conjunct_stays_an_honest_gap() {
     );
 }
 
-/// Tested fence: a mass RETURN to hand is dispatched with one origin zone inferred from the
-/// whole remainder, so Soulquake's two-zone conjunction ("all creatures on the battlefield
-/// and all creature cards in graveyards") would carry the wrong origin for its first leg.
-/// The population-union recognizer is deliberately limited to mass exile; this card stays
-/// an honest gap until the return paths read each leg's own zone. Reach guard: the first
-/// leg parsed as a mass move, so the compound splitter was consulted.
+/// CR 400.3: a mass RETURN over two zoned populations ("all
+/// creatures on the battlefield and all creature cards in graveyards") is one
+/// instruction over the union, with no single origin zone: each leg keeps the
+/// zone its own phrase names (Soulquake).
 #[test]
-fn compound_mass_return_two_zone_conjunct_stays_an_honest_gap() {
+fn compound_mass_return_two_zone_conjunct_is_one_union_move() {
     let def = parse_effect_chain(
         "Return all creatures on the battlefield and all creature cards in graveyards to their owners' hands.",
         AbilityKind::Spell,
     );
-    assert!(
-        matches!(&*def.effect, Effect::ChangeZoneAll { .. }),
-        "reach guard: first leg is a mass move, got {:?}",
-        def.effect
-    );
-    let sub = def.sub_ability.as_ref().expect("second leg is chained");
-    assert!(
-        matches!(&*sub.effect, Effect::Unimplemented { .. }),
-        "the mass-return conjunct must stay unsupported, got {:?}",
-        sub.effect
-    );
+    let Effect::ChangeZoneAll { origin, target, .. } = &*def.effect else {
+        panic!("expected one mass move, got {:?}", def.effect);
+    };
+    assert_eq!(*origin, None);
+    let zones = target.population_zones();
+    assert!(zones.contains(&Zone::Battlefield), "{zones:?}");
+    assert!(zones.contains(&Zone::Graveyard), "{zones:?}");
+    assert!(def.sub_ability.is_none(), "{:?}", def.sub_ability);
 }
 
 /// CR 608.2c + issue #6065: Inspiring Call — "Draw a card for each creature you
@@ -8096,7 +8091,7 @@ fn effect_damage_all_creature_reduced_was_dealt_damage_clause() {
             assert!(
                 tf.properties
                     .iter()
-                    .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn)),
+                    .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn { .. })),
                 "expected WasDealtDamageThisTurn property, got {tf:?}"
             );
         }
@@ -9917,7 +9912,7 @@ fn destroy_target_was_dealt_damage_preserves_relative_clause() {
     assert!(
         tf.properties
             .iter()
-            .any(|prop| matches!(prop, FilterProp::WasDealtDamageThisTurn)),
+            .any(|prop| matches!(prop, FilterProp::WasDealtDamageThisTurn { .. })),
         "expected damage-history target property, got {:?}",
         tf.properties
     );
@@ -9950,7 +9945,7 @@ fn destroy_all_were_dealt_damage_preserves_relative_clause() {
     assert!(
         tf.properties
             .iter()
-            .any(|prop| matches!(prop, FilterProp::WasDealtDamageThisTurn)),
+            .any(|prop| matches!(prop, FilterProp::WasDealtDamageThisTurn { .. })),
         "expected damage-history target property, got {:?}",
         tf.properties
     );
@@ -17201,6 +17196,38 @@ fn effect_for_each_copy_token_preserves_contextual_this_ability_except_clause() 
             source_trigger_index: 2
         }
     )));
+}
+
+/// CR 707.9a + CR 707.9b: an except body after "and" may elide the subject it
+/// shares with the body before it ("except it's 0/0 and has this ability",
+/// Mimeoplasm, Revered One); the elided "has this ability" still retains the
+/// printed ability.
+#[test]
+fn become_copy_except_elided_subject_still_has_this_ability() {
+    let mut ctx = ParseContext {
+        current_ability_index: Some(0),
+        ..Default::default()
+    };
+    let clause = parse_effect_clause(
+        "~ becomes a copy of target creature card, except it's 0/0 and has this ability.",
+        &mut ctx,
+    );
+    let Effect::BecomeCopy {
+        additional_modifications,
+        ..
+    } = clause.effect
+    else {
+        panic!("expected BecomeCopy, got {:?}", clause.effect);
+    };
+    assert!(additional_modifications.iter().any(|modification| matches!(
+        modification,
+        ContinuousModification::RetainPrintedAbilityFromSource {
+            source_ability_index: 0
+        }
+    )));
+    assert!(additional_modifications
+        .iter()
+        .any(|modification| matches!(modification, ContinuousModification::SetPower { .. })));
 }
 
 #[test]
@@ -54171,7 +54198,13 @@ fn effect_draw_for_each_tapped_creature_target_opponent_controls() {
                     filter: TargetFilter::Typed(typed),
                 },
         } => {
-            assert_eq!(typed.controller, Some(ControllerRef::TargetOpponent));
+            // CR 115.1: the count names the player the head announces; a
+            // `TargetOpponent` here would announce a second target.
+            let group = def.declares_chosen_group.expect("the head tags its player");
+            assert_eq!(
+                typed.controller,
+                Some(ControllerRef::DeclaredPlayer { group })
+            );
             assert!(
                 typed
                     .type_filters
@@ -77370,7 +77403,10 @@ fn cyber_conversion_turn_face_down_with_cyberman_body() {
         "Turn target creature face down. It's a 2/2 Cyberman artifact creature.",
         AbilityKind::Spell,
     );
-    let Effect::TurnFaceDown { target, profile } = &*chain.effect else {
+    let Effect::TurnFaceDown {
+        target, profile, ..
+    } = &*chain.effect
+    else {
         panic!("expected TurnFaceDown, got: {:?}", chain.effect);
     };
     assert!(
@@ -77403,7 +77439,10 @@ fn mondassian_colony_ship_turn_face_down_becomes_cyberman_body() {
         "Turn target creature face down. It becomes a 2/2 Cyberman artifact creature.",
         AbilityKind::Spell,
     );
-    let Effect::TurnFaceDown { target, profile } = &*chain.effect else {
+    let Effect::TurnFaceDown {
+        target, profile, ..
+    } = &*chain.effect
+    else {
         panic!("expected TurnFaceDown, got: {:?}", chain.effect);
     };
     assert!(
@@ -77424,6 +77463,144 @@ fn mondassian_colony_ship_turn_face_down_becomes_cyberman_body() {
     );
 }
 
+/// CR 611.2b + CR 701.15a + CR 608.2c: the Hot Pursuit building blocks — a
+/// leading "as long as ~ remains on the battlefield" duration, the
+/// demonstrative "that creature is [also] goaded" copula, the "goaded and/or
+/// suspected" designation disjunction, and "untap them" after a mass control
+/// change binding the controlled population.
+#[test]
+fn hot_pursuit_building_blocks_lower_typed() {
+    let chain = parse_effect_chain(
+        "Tap target creature an opponent controls. As long as ~ remains on the battlefield, that creature gets -2/-0.",
+        AbilityKind::Spell,
+    );
+    let sub = chain.sub_ability.as_deref().expect("the pump follows");
+    assert_eq!(sub.duration, Some(Duration::WhileHostOnBattlefield));
+    assert!(
+        matches!(
+            &*sub.effect,
+            Effect::Pump {
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "{sub:?}"
+    );
+
+    let chain = parse_effect_chain(
+        "Suspect target creature an opponent controls. That creature is also goaded.",
+        AbilityKind::Spell,
+    );
+    let sub = chain.sub_ability.as_deref().expect("the goad follows");
+    assert!(
+        matches!(
+            &*sub.effect,
+            Effect::Goad {
+                target: TargetFilter::ParentTarget
+            }
+        ),
+        "{sub:?}"
+    );
+
+    let chain = parse_effect_chain(
+        "Suspect target creature an opponent controls. As long as ~ remains on the battlefield, that creature is also goaded.",
+        AbilityKind::Spell,
+    );
+    let sub = chain.sub_ability.as_deref().expect("the goad follows");
+    assert_eq!(sub.duration, Some(Duration::WhileHostOnBattlefield));
+    assert!(
+        matches!(&*sub.effect, Effect::GenericEffect { static_abilities, .. }
+            if static_abilities[0].affected == Some(TargetFilter::ParentTarget)),
+        "{sub:?}"
+    );
+
+    let chain = parse_effect_chain(
+        "Gain control of all goaded and/or suspected creatures until end of turn. Untap them.",
+        AbilityKind::Spell,
+    );
+    let Effect::GainControlAll {
+        target: TargetFilter::Or { filters },
+    } = &*chain.effect
+    else {
+        panic!("{:?}", chain.effect);
+    };
+    let props: Vec<_> = filters
+        .iter()
+        .map(|f| match f {
+            TargetFilter::Typed(t) => t.properties.clone(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        props,
+        vec![vec![FilterProp::Goaded], vec![FilterProp::Suspected]]
+    );
+    let sub = chain.sub_ability.as_deref().expect("the untap follows");
+    assert!(
+        matches!(
+            &*sub.effect,
+            Effect::SetTapState {
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            }
+        ),
+        "{sub:?}"
+    );
+}
+
+/// CR 115.10a + CR 708.2a: an "all"/"each" subject is a population with no
+/// target slot; "target" keeps the declared single target.
+#[test]
+fn turn_face_down_population_subject_has_no_target_slot() {
+    for text in [
+        "Turn all other nontoken creatures face down.",
+        "Turn each other creature face down.",
+    ] {
+        let e = parse_effect(text);
+        assert!(
+            matches!(
+                e,
+                Effect::TurnFaceDown {
+                    scope: EffectScope::All,
+                    ..
+                }
+            ),
+            "{text}: {e:?}"
+        );
+        assert_eq!(e.target_filter(), None, "{text}");
+    }
+    let e = parse_effect("Turn target creature face down.");
+    assert!(
+        matches!(
+            e,
+            Effect::TurnFaceDown {
+                scope: EffectScope::Single,
+                ..
+            }
+        ),
+        "{e:?}"
+    );
+    assert!(e.target_filter().is_some());
+
+    // CR 614.1c: Ixidron's as-enters instruction is one entry replacement.
+    let parsed = crate::parser::oracle::parse_oracle_text(
+        "As this creature enters, turn all other nontoken creatures face down. (They're 2/2 creatures.)",
+        "Ixidron",
+        &[],
+        &["Creature".to_string()],
+        &["Illusion".to_string()],
+    );
+    assert_eq!(parsed.replacements.len(), 1, "{:?}", parsed.abilities);
+    let execute = parsed.replacements[0].execute.as_deref().expect("execute");
+    assert!(matches!(
+        &*execute.effect,
+        Effect::TurnFaceDown {
+            scope: EffectScope::All,
+            ..
+        }
+    ));
+}
+
 #[test]
 fn self_ref_turn_this_creature_face_down_is_a_resolving_effect() {
     // CR 708.2a: "{cost}: Turn this creature face down" (Mischievous Quanar,
@@ -77437,7 +77614,8 @@ fn self_ref_turn_this_creature_face_down_is_a_resolving_effect() {
             e,
             Effect::TurnFaceDown {
                 target: TargetFilter::SelfRef,
-                profile: Some(_)
+                profile: Some(_),
+                scope: EffectScope::Single,
             }
         ),
         "expected TurnFaceDown {{ SelfRef }}, got: {e:?}"
@@ -82689,7 +82867,15 @@ fn a_normal_cost_spell_from_linked_exile_under_a_duration_shares_one_budget() {
         .expect("Soul-Jar's activated ability casts from linked exile");
     assert_eq!(window(def), (shared, false));
 
-    // No stated duration (Jeleva's attack trigger): the per-object permission stays.
+    // CR 608.2g: no stated duration and free (Jeleva's attack trigger): the one
+    // cast is made as the trigger resolves, from the source-linked pool.
+    let during_resolution = CastFromZoneDriver::ResolutionWindow {
+        bounds: crate::types::ability::ResolutionCastWindow {
+            pool: crate::types::ability::ResolutionCastPool::SourceLinked,
+            max_casts: Some(1),
+            max_total_mv: None,
+        },
+    };
     let jeleva = parse_oracle_text(
         "Flying\n\
          When Jeleva enters, each player exiles the top X cards of their library, where X is the \
@@ -82708,10 +82894,10 @@ fn a_normal_cost_spell_from_linked_exile_under_a_duration_shares_one_budget() {
         .find(|execute| cast_from_zone_in_chain(execute).is_some())
         .map(window)
         .expect("Jeleva's attack trigger casts from linked exile");
-    assert_eq!(driver, CastFromZoneDriver::PER_OBJECT_LINGERING);
+    assert_eq!(driver, during_resolution);
 
-    // No stated duration (Kaho's activated ability, kaho_minamo_historian_linked_exile.rs):
-    // the per-object permission stays, so its behaviour is the base one.
+    // No stated duration and free (Kaho's activated ability,
+    // kaho_minamo_historian_linked_exile.rs): cast during resolution too.
     let kaho = parse_oracle_text(
         "When Kaho enters, search your library for up to three instant cards, exile them, then \
          shuffle.\n\
@@ -82728,7 +82914,44 @@ fn a_normal_cost_spell_from_linked_exile_under_a_duration_shares_one_budget() {
         .find(|ability| cast_from_zone_in_chain(ability).is_some())
         .map(window)
         .expect("Kaho's activated ability casts from linked exile");
-    assert_eq!(driver, CastFromZoneDriver::PER_OBJECT_LINGERING);
+    assert_eq!(driver, during_resolution);
+}
+
+/// CR 608.2g + CR 607.2a: a free grant of ONE cast from the source's linked
+/// exile with no stated duration is cast as the ability resolves — a one-cast
+/// window over the source-linked pool — for any type gate. A stated duration
+/// or a paid grant keeps a lingering permission.
+#[test]
+fn free_single_cast_from_cards_exiled_with_self_resolves_now() {
+    let driver_of = |text: &str| {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let found = cast_from_zone_in_chain(&def).unwrap_or_else(|| panic!("{text}"));
+        let Effect::CastFromZone { driver, .. } = &*found.effect else {
+            unreachable!("matched above");
+        };
+        *driver
+    };
+    let during_resolution = CastFromZoneDriver::ResolutionWindow {
+        bounds: crate::types::ability::ResolutionCastWindow {
+            pool: crate::types::ability::ResolutionCastPool::SourceLinked,
+            max_casts: Some(1),
+            max_total_mv: None,
+        },
+    };
+    for text in [
+        "You may cast a spell from among cards exiled with ~ without paying its mana cost.",
+        "You may cast an artifact, instant, or sorcery spell from among cards exiled with ~ \
+         without paying its mana cost.",
+    ] {
+        assert_eq!(driver_of(text), during_resolution, "{text}");
+    }
+    for text in [
+        "Until end of turn, you may cast a spell from among cards exiled with ~ without paying \
+         its mana cost.",
+        "You may cast a spell from among cards exiled with ~.",
+    ] {
+        assert!(driver_of(text).is_lingering(), "{text}");
+    }
 }
 
 /// The exile-until "the rest" cleanup (`And { ExiledBySource, DistinctFrom
@@ -83758,7 +83981,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -83766,9 +83989,11 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -83779,10 +84004,11 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -101812,16 +102038,13 @@ fn put_top_of_graveyard_never_lowers_to_mill() {
 }
 
 /// CR 404.1: the graveyard-top source accepts an optional card type and any
-/// owner (including "defending player's"), and the clause is never a Mill. The
-/// unimplemented fragment is the printed clause.
+/// owner, and the clause is never a Mill. An owner the object phrase cannot
+/// bind to one player fails closed, and the unimplemented fragment is the
+/// printed clause. ("Defending player's" binds — see
+/// `put_top_creature_card_of_defending_players_graveyard_binds_its_owner`.)
 #[test]
 fn put_top_typed_card_of_graveyard_onto_battlefield_fails_closed() {
-    for owner in [
-        "defending player's",
-        "target player's",
-        "an opponent's",
-        "that player's",
-    ] {
+    for owner in ["target player's", "an opponent's", "that player's"] {
         for card in ["card", "creature card"] {
             let text = format!(
                 "Put the top {card} of {owner} graveyard onto the battlefield under your control."
@@ -116209,15 +116432,10 @@ fn hour_of_glory_chain_gates_the_hand_exile_on_the_reveal() {
 fn reveal_hand_conjunct_without_grammar_is_an_explicit_gap() {
     type GapCase<'a> = (&'a str, &'a str, &'a str, &'a [&'a str], &'a [&'a str]);
     // Fork: Persecute and Crosis ("discards all cards of that color") are read
-    // (`parse_discard_all_filter`'s chosen-color arm), so they are not listed.
+    // (`parse_discard_all_filter`'s chosen-color arm), and Mind Extraction ("all
+    // cards of each of the sacrificed creature's colors") shares a color with the
+    // cost-paid object, so they are not listed.
     let cases: &[GapCase] = &[
-        (
-            "Mind Extraction",
-            "Sorcery",
-            "As an additional cost to cast this spell, sacrifice a creature.\nTarget player reveals their hand and discards all cards of each of the sacrificed creature's colors.",
-            &[],
-            &["discard all cards of each of the sacrificed creature's colors"],
-        ),
         (
             "Persecute Artist",
             "Sorcery",

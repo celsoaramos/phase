@@ -192,7 +192,9 @@ pub(crate) fn object_has_devour_replacement(state: &GameState, id: ObjectId) -> 
 /// "enters with N counters" whose count is a dynamic quantity ("for each
 /// +1/+1 counter among other creatures you control"). Such an entrant must not
 /// count permanents entering in the same simultaneous event, so the mass-entry
-/// loops snapshot the pre-entry battlefield for it, exactly as for Devour.
+/// loops snapshot the pre-entry battlefield for it, exactly as for Devour. An
+/// as-enters action over a population ("turn all other nontoken creatures face
+/// down" — Ixidron) reads the same pre-entry battlefield.
 pub(crate) fn object_has_pre_entry_population_replacement(state: &GameState, id: ObjectId) -> bool {
     state.objects.get(&id).is_some_and(|obj| {
         obj.replacement_definitions.iter_all().any(|def| {
@@ -204,6 +206,12 @@ pub(crate) fn object_has_pre_entry_population_replacement(state: &GameState, id:
                         &*exec.effect,
                         Effect::PutCounter { count, .. }
                             if !matches!(count, crate::types::ability::QuantityExpr::Fixed { .. })
+                    ) || matches!(
+                        &*exec.effect,
+                        Effect::TurnFaceDown {
+                            scope: crate::types::ability::EffectScope::All,
+                            ..
+                        }
                     );
                     current = exec.sub_ability.as_deref();
                 }
@@ -8440,8 +8448,12 @@ pub(super) fn apply_post_replacement_effect(
     // its owner's hand", Rescuer Sphinx) picks its objects at resolution; the
     // entering object is not among them, so it must not be injected as a
     // pre-selected subject.
+    //
+    // CR 122.1 + CR 614.12: "As ~ enters, put a phylactery counter on an
+    // artifact you control" (Phylactery Lich) likewise chooses its permanent as
+    // the replacement applies; the entering object is not the recipient.
     let as_enters_population_move = matches!(event, Some(ReplacementEvent::Moved))
-        && matches!(
+        && (matches!(
             &*real_work.effect,
             Effect::ChangeZone {
                 target: TargetFilter::Typed(_),
@@ -8451,7 +8463,15 @@ pub(super) fn apply_post_replacement_effect(
                 selection: crate::types::ability::BounceSelection::AtResolution,
                 ..
             }
-        );
+        ) || (matches!(
+            &*real_work.effect,
+            Effect::PutCounter {
+                target: TargetFilter::Typed(_),
+                ..
+            }
+        ) && !crate::types::ability::TargetChoiceTiming::is_stack(
+            &real_work.target_choice_timing,
+        )));
     // CR 614.6 + CR 615.5 + CR 608.2d: a damage rider that picks from a population ("sacrifice that
     // many permanents", "exile that many cards from your graveyard", "sacrifice an
     // Equipment attached to Outfitted Jouster") names no pre-selected object; the injected
@@ -8504,6 +8524,21 @@ pub(super) fn apply_post_replacement_effect(
             if resolved.references_cost_paid_object() {
                 resolved.set_cost_paid_object_recursive(snapshot);
             }
+        }
+    }
+    // CR 107.3m: an enters replacement printed on the entering permanent that
+    // refers to X uses the X chosen for the spell that became it ("As ~ enters,
+    // exile up to X creature cards from your graveyard", Mimeoplasm, Revered
+    // One). The spell's X rides on the permanent as `cost_x_paid`; stamp it
+    // across this continuation for a battlefield-entry `Moved` event, never over
+    // an X the chain already carries.
+    if matches!(event, Some(ReplacementEvent::Moved)) && resolved.chosen_x.is_none() {
+        let spell_x = object_id
+            .and_then(|id| state.entering_or_live_object(id))
+            .filter(|obj| obj.zone == Zone::Battlefield)
+            .and_then(|obj| obj.cost_x_paid);
+        if let Some(x) = spell_x {
+            resolved.set_chosen_x_recursive(x);
         }
     }
     // CR 121.6b + CR 616.1g: a nested replacement may temporarily become the

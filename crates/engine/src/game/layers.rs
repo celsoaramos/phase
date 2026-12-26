@@ -3590,10 +3590,30 @@ fn evaluate_condition_inner(
         // through their team's shared total, matching every other poison read.
         // The subject resolves through the same authority as the monarch
         // identity, so an unanswerable subject reads false (fail closed).
-        StaticCondition::PlayerIsPoisoned { player } => {
-            designation_player(state, player, controller, source_id, context)
-                .is_some_and(|player| crate::game::players::team_poison_total(state, player) >= 1)
-        }
+        StaticCondition::PlayerIsPoisoned { player } => match player {
+            // CR 122.1f + CR 102.2: "an opponent is poisoned" (Viridian
+            // Betrayers) asks the question of each opponent; the aggregate
+            // reads "any" (`Max`/`Sum`) or "every" (`Min`) of them.
+            PlayerScope::Opponent { aggregate } => {
+                let mut poisoned = state
+                    .players
+                    .iter()
+                    .filter(|p| crate::game::players::is_opponent(state, controller, p.id))
+                    .map(|p| crate::game::players::team_poison_total(state, p.id) >= 1);
+                match aggregate {
+                    crate::types::ability::AggregateFunction::Min => {
+                        poisoned.all(std::convert::identity)
+                    }
+                    crate::types::ability::AggregateFunction::Max
+                    | crate::types::ability::AggregateFunction::Sum
+                    | crate::types::ability::AggregateFunction::DistinctCardTypes => {
+                        poisoned.any(std::convert::identity)
+                    }
+                }
+            }
+            _ => designation_player(state, player, controller, source_id, context)
+                .is_some_and(|player| crate::game::players::team_poison_total(state, player) >= 1),
+        },
         // CR 726.3: True when the controller has the initiative.
         StaticCondition::IsInitiative => eval_is_initiative(state, controller),
         // CR 725.1: True when no player holds the monarch designation.
@@ -5956,16 +5976,18 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -5976,10 +5998,11 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -6893,6 +6916,16 @@ fn live_characteristic_reads(
             } => {
                 global =
                     global.union(CharacteristicKinds::COLOR.union(CharacteristicKinds::CONTROLLER));
+            }
+            // CR 702.16i + CR 105.2: "each of its colors" reads each recipient's
+            // own current color.
+            ContinuousModification::AddKeyword {
+                keyword:
+                    Keyword::Protection(ProtectionTarget::EachColor(
+                        crate::types::keywords::ProtectionColorSet::OwnColors,
+                    )),
+            } => {
+                affected = affected.union(CharacteristicKinds::COLOR);
             }
             // CR 611.3a + CR 202.3: the population behind "each mana value among".
             ContinuousModification::AddKeyword {
@@ -12905,6 +12938,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::CantBeCopied
         | StaticMode::CantChooseAsCastTarget { .. }
         | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDealtAsThoughSourceHad { .. }
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
         | StaticMode::CantCastDuring { .. }
@@ -13269,6 +13303,19 @@ fn trigger_origin(effect: &ActiveContinuousEffect) -> TriggerProducerOrigin {
         .trigger_producer_origin
         .clone()
         .expect("trigger-producing continuous effect must carry an exact origin")
+}
+
+/// CR 702.16i + CR 105.2: one color protection per color `obj` has now, in
+/// WUBRG order ("protection from each of its colors").
+fn own_color_protection(
+    obj: &crate::game::game_object::GameObject,
+) -> Vec<crate::types::keywords::ProtectionTarget> {
+    crate::types::mana::ManaColor::ALL
+        .iter()
+        .copied()
+        .filter(|color| obj.color.contains(color))
+        .map(crate::types::keywords::ProtectionTarget::Color)
+        .collect()
 }
 
 /// CR 702.16p: note that `effect`, a protection grant with the "already
@@ -14642,6 +14689,20 @@ fn apply_continuous_effect_filtered(
                         effect,
                         0,
                     );
+                }
+                // CR 702.16i + CR 105.2: "each of its colors" expands against
+                // THIS recipient's colors, settled by layer 5 (CR 613.1e)
+                // before this layer 6 grant (CR 613.1f).
+                crate::types::keywords::Keyword::Protection(
+                    crate::types::keywords::ProtectionTarget::EachColor(
+                        crate::types::keywords::ProtectionColorSet::OwnColors,
+                    ),
+                ) => {
+                    for (keyword_output_index, quality) in
+                        own_color_protection(obj).into_iter().enumerate()
+                    {
+                        grant_protection_instance(obj, quality, effect, keyword_output_index);
+                    }
                 }
                 // CR 702.16 + CR 702.16i: a granted protection quality resolves
                 // (via `keywords::resolve_granted_protection`, pre-read above)

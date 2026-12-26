@@ -96,6 +96,20 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // permanents. Not registry-keyed (mirrors the marker cluster).
             | StaticMode::CantBecomeSuspected
             | StaticMode::CantBeAttacked
+            // CR 113.6e + CR 601.2c: runtime enforcement is
+            // `casting::cast_keyword_target_pool`, which reads the casting
+            // object's own static as its Aura target is chosen (Enthralling
+            // Hold, Dream Leash). Not registry-keyed.
+            | StaticMode::CantChooseAsCastTarget { .. }
+            // CR 615.12: runtime enforcement is the prevention gate in
+            // replacement.rs (`source_damage_cant_be_prevented`), which reads the
+            // source's own static and every functioning permanent's static whose
+            // `affected` filter covers the source. Not registry-keyed.
+            | StaticMode::DamageCantBePrevented
+            // CR 120.3 + CR 702.80a + CR 702.90b: runtime enforcement is
+            // `deal_damage::damage_context_for_recipient`, read as each damage
+            // event is applied. Not registry-keyed.
+            | StaticMode::DamageDealtAsThoughSourceHad { .. }
             | StaticMode::ReduceAbilityCost { .. }
             // CR 118.9 + CR 602.2b: runtime enforcement is
             // `casting::activation_cost_with_alternative_keyword_costs`, which
@@ -1360,7 +1374,9 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             // damage this turn" card produces no cosmetic coverage-diff. The
             // active-voice arm below reports the label only when unrestricted,
             // for the same reason.
-            FilterProp::WasDealtDamageThisTurn => parts.push("dealt damage this turn".into()),
+            FilterProp::WasDealtDamageThisTurn { .. } => {
+                parts.push("dealt damage this turn".into())
+            }
             // CR 120.2a + CR 120.1: the active-voice filter reports its damage
             // class and recipient so a restricted clause is distinguishable from
             // the bare one in coverage output. The unrestricted form keeps the
@@ -1398,10 +1414,14 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                 }
                 Some(_) => parts.push("attacked scoped player this turn".into()),
             },
+            FilterProp::AttackedDuringControllersLastTurn => {
+                parts.push("attacked during its controller's last turn".into())
+            }
             FilterProp::BlockedThisTurn => parts.push("blocked this turn".into()),
             FilterProp::FoughtThisTurn => parts.push("fought this turn".into()),
             FilterProp::EnlistedThisCombat => parts.push("enlisted a creature this combat".into()),
             FilterProp::HadToAttackThisCombat => parts.push("had to attack this combat".into()),
+            FilterProp::BlockedWithPartner { .. } => parts.push("block history".into()),
             FilterProp::ActivatedThisTurn => parts.push("activated this turn".into()),
             FilterProp::TurnedFaceUpThisTurn => parts.push("turned face up this turn".into()),
             FilterProp::AttackedOrBlockedThisTurn => {
@@ -1458,15 +1478,23 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::HasAdventure => parts.push("with an Adventure".into()),
             FilterProp::DoubleFaced => parts.push("double-faced".into()),
             FilterProp::WasKicked => parts.push("kicked".into()),
+            FilterProp::SpentManaFromSubtype { subtype } => {
+                parts.push(format!("cast with mana from a {subtype}"))
+            }
             FilterProp::HasXInActivationCost => parts.push("with {X} in activation cost".into()),
             FilterProp::HasManaAbility => parts.push("with a mana ability".into()),
             FilterProp::CouldProduceMana { mana } => {
                 parts.push(format!("that could produce {mana:?} mana"))
             }
             FilterProp::TopOfLibrary => parts.push("on top of a library".into()),
-            FilterProp::CardDirectlyAbove { filter } => {
-                parts.push(format!("with {} directly above it", fmt_target(filter)))
-            }
+            FilterProp::CardsAbove { filter, reach } => match reach {
+                crate::types::ability::GraveyardAboveReach::Directly => {
+                    parts.push(format!("with {} directly above it", fmt_target(filter)))
+                }
+                crate::types::ability::GraveyardAboveReach::AtLeast { count } => parts.push(
+                    format!("with {count} or more {} above it", fmt_target(filter)),
+                ),
+            },
             FilterProp::TopOfGraveyard { among } => {
                 parts.push(format!("topmost {} in its graveyard", fmt_target(among)))
             }
@@ -9044,8 +9072,20 @@ pub fn compute_card_face_coverage(
     }
     check_subtype_lexicon(face, valid_subtypes, &mut missing);
     check_resolver_features(face, &mut missing);
+    // CR 702.148a-b + CR 612: a Cleave face's printed-cost parse reads the
+    // Oracle text with its bracket characters dropped (the bracketed words
+    // kept), so the silent-drop audit compares that same text: a line such as
+    // "Return target [Wolf or Werewolf] creature ..." is covered by its
+    // bracket-free description. Mirrors the semantic audit's Cleave gate.
+    let audited_oracle_text = if face.cleave_variant.is_some() {
+        face.oracle_text
+            .as_deref()
+            .map(|text| apply_bracket_mode(text, BracketMode::KeepContent))
+    } else {
+        face.oracle_text.clone()
+    };
     check_silent_drops(
-        &face.oracle_text,
+        &audited_oracle_text,
         &face.name,
         &parse_details,
         &face.static_abilities,
@@ -14043,8 +14083,16 @@ fn static_condition_feature(cond: &StaticCondition) -> (&'static str, FeatureSup
         // controller") subjects, and rejects any other scope at the entry
         // gate. The unbound arm keeps a DISTINCT key so mixed scopes on one
         // card resolve by restriction rather than HashMap insertion order.
+        // CR 508.5: a `DefendingPlayer` subject binds at CantAttack like the
+        // monarch's (Chained Throatseeker); CR 102.2: an `Opponent` subject is
+        // aggregated over the opponents by the layer evaluator (Viridian
+        // Betrayers).
         StaticCondition::PlayerIsPoisoned {
-            player: PlayerScope::Controller | PlayerScope::RecipientController,
+            player:
+                PlayerScope::Controller
+                | PlayerScope::RecipientController
+                | PlayerScope::DefendingPlayer { .. }
+                | PlayerScope::Opponent { .. },
         } => ("PlayerIsPoisoned", Handled),
         StaticCondition::PlayerIsPoisoned { .. } => ("PlayerIsPoisonedUnboundScope", Unhandled),
         // CR 508.5: same scope rule as the monarch — the layers subject
@@ -30852,6 +30900,29 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 "{name}: the named HasMaxSpeed resolver-feature gap must be gone"
             );
         }
+    }
+
+    /// CR 122.1f + CR 508.5: "can't attack unless defending player is
+    /// poisoned" binds its subject at attack declaration, like the monarch's.
+    #[test]
+    fn poisoned_defending_player_scope_is_handled() {
+        use crate::types::ability::AttackRelationReading;
+        let defending = PlayerScope::DefendingPlayer {
+            reading: AttackRelationReading::Current,
+        };
+        assert_eq!(
+            static_condition_feature(&StaticCondition::PlayerIsPoisoned {
+                player: defending.clone(),
+            }),
+            ("PlayerIsPoisoned", FeatureSupport::Handled),
+        );
+        assert!(crate::types::statics::StaticMode::CantAttack.binds_designation_scope(&defending));
+        assert_eq!(
+            static_condition_feature(&StaticCondition::PlayerIsPoisoned {
+                player: PlayerScope::Target,
+            }),
+            ("PlayerIsPoisonedUnboundScope", FeatureSupport::Unhandled),
+        );
     }
 
     #[test]

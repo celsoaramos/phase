@@ -20,8 +20,8 @@ use crate::parser::oracle_ir::context::DeclaredSlotRegistry;
 use crate::types::ability::AttackRelationReading;
 use crate::types::ability::{
     AbilityDefinition, AbilityKind, ChooseOneOfKind, ChosenSubtypeKind, ColorChangeMode,
-    ContinuousEffectOnset, ContinuousModification, ControllerRef, CopyRecipient, Duration,
-    EachDamageRecipient, Effect, EffectScope, FilterProp, MultiTargetSpec, ObjectScope,
+    ContinuousEffectOnset, ContinuousModification, ControllerRef, CopyRecipient, DamageKindFilter,
+    Duration, EachDamageRecipient, Effect, EffectScope, FilterProp, MultiTargetSpec, ObjectScope,
     PlayerFilter, PlayerRelation, PlayerScope, PtValue, QuantityExpr, StaticCondition,
     StaticDefinition, TargetFilter, ThisWayCause, TypeFilter, TypedFilter,
 };
@@ -4641,10 +4641,11 @@ fn parse_subject_application_for(
             TargetFilter::And {
                 filters: vec![
                     TargetFilter::ParentTarget,
-                    TargetFilter::Typed(
-                        TypedFilter::creature()
-                            .properties(vec![FilterProp::WasDealtDamageThisTurn]),
-                    ),
+                    TargetFilter::Typed(TypedFilter::creature().properties(vec![
+                        FilterProp::WasDealtDamageThisTurn {
+                            kind: DamageKindFilter::Any,
+                        },
+                    ])),
                 ],
             },
             false,
@@ -10297,6 +10298,50 @@ fn try_parse_copula_goaded_clause(
             end_cost: None,
         });
         clause.duration = Some(duration);
+        return Some(clause);
+    }
+    // CR 701.15a + CR 701.15b + CR 611.2a: "that creature is [also] goaded
+    // [<duration>]" (Hot Pursuit: "suspect target creature an opponent
+    // controls. As long as this enchantment remains on the battlefield, that
+    // creature is also goaded"). The demonstrative names the earlier
+    // instruction's target (CR 608.2c); "also" only adds the designation to
+    // the one already given. With a stated duration the designation lasts
+    // that long (installed as the plural copula installs it); without one it
+    // is the plain goad, lasting until the goading player's next turn.
+    if let Ok((after, _)) = (
+        tag::<_, _, OracleError<'_>>("that creature is "),
+        opt(tag("also ")),
+        tag("goaded"),
+    )
+        .parse(lower.as_str())
+    {
+        let remainder = after.trim_end_matches('.').trim();
+        let inline_duration = if remainder.is_empty() {
+            None
+        } else {
+            let (rest, d) = parse_duration(remainder).ok()?;
+            if !rest.trim().is_empty() {
+                return None;
+            }
+            Some(d)
+        };
+        let clause = match inline_duration.or_else(|| ctx.stated_clause_duration.clone()) {
+            Some(duration) => {
+                let mut clause = super::parsed_clause(Effect::GenericEffect {
+                    static_abilities: vec![goaded_designation_installer(
+                        TargetFilter::ParentTarget,
+                    )],
+                    duration: Some(duration.clone()),
+                    target: None,
+                    end_cost: None,
+                });
+                clause.duration = Some(duration);
+                clause
+            }
+            None => super::parsed_clause(Effect::Goad {
+                target: TargetFilter::ParentTarget,
+            }),
+        };
         return Some(clause);
     }
     // Strip subject + copula: "it's goaded ..." / "it is goaded ..." /

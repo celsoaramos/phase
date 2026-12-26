@@ -966,6 +966,27 @@ pub(crate) fn parse_conditional_attack_requirement_static(text: &str) -> Option<
     )
     .parse(lower.as_str())
     .ok()?;
+    // CR 508.1d: "If a creature you control attacks, this creature also attacks
+    // if able" (Ekundu Cyclops) — the same requirement, borne by the source
+    // alone; its cohort is the creatures its controller controls.
+    if lead == Some(ControllerRef::You) {
+        if all_consuming((
+            tag::<_, _, OracleError<'_>>(" attacks, "),
+            alt((tag("~"), tag("this creature"))),
+            tag(" also attacks if able"),
+            opt(tag(".")),
+            space0,
+        ))
+        .parse(rest)
+        .is_ok()
+        {
+            return Some(
+                StaticDefinition::new(StaticMode::MustAttackIfControllerAttacks)
+                    .affected(TargetFilter::SelfRef)
+                    .description(text.to_string()),
+            );
+        }
+    }
     let (rest, back) = preceded(
         tag::<_, _, OracleError<'_>>(" attacks, all creatures "),
         alt((
@@ -3033,6 +3054,17 @@ pub(crate) fn parse_subject_combat_rule_static(text: &str) -> Option<StaticDefin
     let trailing = rest.trim();
     if trailing.is_empty() {
         return Some(def);
+    }
+    // CR 506.5: "can't attack/block alone [unless …]" is a different restriction
+    // (attacking or blocking alone), owned by the `CombatAlone` arm. The
+    // whole-line `unless` scan below would otherwise attach the gate to a
+    // blanket `CantAttack`/`CantBlock` and drop "alone" (Pipsqueak, Rebel
+    // Strongarm), so decline and let that arm read the line.
+    if tag::<_, _, OracleError<'_>>("alone")
+        .parse(trailing)
+        .is_ok()
+    {
+        return None;
     }
     let tp = TextPair::new(text, &lower);
     if let Some(unless_cond) =

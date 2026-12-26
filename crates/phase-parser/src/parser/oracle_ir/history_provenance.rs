@@ -9,7 +9,7 @@ use super::effect_chain::ClauseId;
 use crate::parser::oracle_nom::primitives::scan_preceded;
 use crate::parser::oracle_target::{
     history_clause_subject, parse_block_history_clause, BlockHistoryClause, BlockHistoryKey,
-    HistoryPartner,
+    BlockHistoryPartnerKey, HistoryPartner,
 };
 use crate::types::ability::{AbilityDefinition, Effect};
 
@@ -186,10 +186,17 @@ pub(crate) fn capture_own_history(clause: &mut ParsedEffectClause, text: &str, c
                 history_clause_subject(word, ctx).map(|subject| BlockHistoryKey {
                     direction: parsed.direction,
                     scope: parsed.scope,
-                    subject,
+                    partner: BlockHistoryPartnerKey::Subject(subject),
                 })
             }
-            HistoryPartner::Filter | HistoryPartner::Unbound => None,
+            // CR 509.1g + CR 608.2i: a partner described by kind is carried by
+            // `FilterProp::BlockedWithPartner`.
+            HistoryPartner::Filter => Some(BlockHistoryKey {
+                direction: parsed.direction,
+                scope: parsed.scope,
+                partner: BlockHistoryPartnerKey::Described,
+            }),
+            HistoryPartner::Unbound => None,
         };
         own.push(PendingHistory {
             occurrence: HistoryOccurrence {
@@ -754,8 +761,8 @@ mod tests {
                 lowered.history[0]
                     .expected
                     .expect("resolved subject")
-                    .subject,
-                expected
+                    .partner,
+                BlockHistoryPartnerKey::Subject(expected)
             );
             assert!(
                 !flagged(text, &lowered),
@@ -826,7 +833,7 @@ mod tests {
             assert_eq!(lowered.history.len(), 1, "{lowered:?}");
             let path = lowered.history[0].locator.clone().expect("delayed producer locator");
             assert!(path.0.contains(&InstructionStep::DelayedPayload));
-            assert_eq!(lowered.history[0].expected.expect("delayed subject").subject, CombatRelationSubject::AnaphoricTarget);
+            assert_eq!(lowered.history[0].expected.expect("delayed subject").partner, BlockHistoryPartnerKey::Subject(CombatRelationSubject::AnaphoricTarget));
             assert!(!flagged(text, &lowered), "positive delayed witness: {lowered:?}");
             let instruction = resolve_mut(&path, &mut lowered.value);
             let original = crate::parser::oracle_effect::own_instruction_populations(&instruction.effect)[0].clone();

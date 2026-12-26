@@ -61,6 +61,7 @@ use super::oracle_util::{
     parse_ordinal, rewrite_quantity_expr_rounding, strip_after, strip_reminder_text, TextPair,
 };
 use crate::types::ability::filter_contains_filter_prop;
+use crate::types::ability::TargetChoiceTiming;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{AbilityCondition, SiblingCondition, ThisWayCause};
 use crate::types::ability::{
@@ -185,6 +186,9 @@ fn parse_replacement_line_inner(
         return Some(def);
     }
     if let Some(def) = parse_as_enters_optional_action_for_counters(&norm_lower, &text) {
+        return Some(def);
+    }
+    if let Some(def) = parse_as_enters_action_for_each_counters(&norm_lower, &text) {
         return Some(def);
     }
 
@@ -2072,6 +2076,117 @@ fn parse_as_enters_optional_action_for_counters(
         },
         None => performed,
     });
+    counters.sub_link = crate::types::ability::SubAbilityLink::SequentialSibling;
+
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(action.sub_ability(counters))
+            .valid_card(TargetFilter::SelfRef)
+            // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
+    )
+}
+
+/// CR 614.1c + CR 614.12a + CR 608.2c: "As ~ enters, <action>. It enters with N
+/// <kind> counters on it for each <thing> <verb> this way." — a one-shot action
+/// performed as the permanent enters, whose result count scales the counters it
+/// enters with (Thief of Blood: "remove all counters from all permanents. ~
+/// enters with a +1/+1 counter on it for each counter removed this way";
+/// Mimeoplasm, Revered One: "exile up to X creature cards from your graveyard.
+/// It enters with three +1/+1 counters on it for each creature card exiled this
+/// way").
+///
+/// Lowers to a `Moved` replacement on `SelfRef` whose execute is the action as
+/// the shared imperative parser reads it, chained (as a sequential sibling, the
+/// shape the imperative parser gives a following sentence) to a `PutCounter` on
+/// `SelfRef` whose count is N × the "for each … this way" quantity, read by the
+/// shared for-each quantity parser — the same tracked-set / previous-effect
+/// reference a spell's following sentence gets. The ranged Devour form and the
+/// optional "if you do" form are [`parse_as_enters_sacrifice_for_counters`] and
+/// [`parse_as_enters_optional_action_for_counters`], dispatched first.
+///
+/// The line has two sentences, so it is dispatched above the line-owned
+/// enters-with gate (`is_line_owned_enters_with_clause`).
+fn parse_as_enters_action_for_each_counters(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("as "),
+        alt((
+            tag("~ enters, "),
+            tag("this creature enters, "),
+            tag("this permanent enters, "),
+        )),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    let (_, (action_text, counter_sentence)) = nom_primitives::split_once_on(rest, ". ").ok()?;
+
+    // The counter sentence: N counters of one kind on this object for each
+    // thing the action produced ("… this way").
+    let (_, ((count, counter_type), clause)) = all_consuming(terminated(
+        preceded(
+            alt((
+                tag::<_, _, OracleError<'_>>("it enters with "),
+                tag("~ enters with "),
+            )),
+            (
+                (
+                    terminated(
+                        alt((
+                            value(1u32, alt((tag("a"), tag("an")))),
+                            nom_primitives::parse_number,
+                        )),
+                        tag(" "),
+                    ),
+                    terminated(
+                        nom_primitives::parse_counter_type_typed,
+                        (
+                            alt((tag(" counters"), tag(" counter"))),
+                            tag(" on it for each "),
+                        ),
+                    ),
+                ),
+                recognize(terminated(take_until(" this way"), tag(" this way"))),
+            ),
+        ),
+        opt(tag(".")),
+    ))
+    .parse(counter_sentence.trim_end())
+    .ok()?;
+    if count == 0 {
+        return None;
+    }
+    let per_thing = crate::parser::oracle_quantity::parse_for_each_clause_expr(clause)?;
+
+    // The action, read whole by the shared imperative parser: one instruction
+    // the count can observe.
+    let action = parse_effect_chain(action_text, AbilityKind::Spell);
+    if action.sub_ability.is_some()
+        || action.condition.is_some()
+        || action.effect.unimplemented_description().is_some()
+    {
+        return None;
+    }
+
+    let count = if count == 1 {
+        per_thing
+    } else {
+        QuantityExpr::Multiply {
+            factor: count as i32,
+            inner: Box::new(per_thing),
+        }
+    };
+    let mut counters = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::PutCounter {
+            counter_type,
+            count,
+            target: TargetFilter::SelfRef,
+        },
+    );
     counters.sub_link = crate::types::ability::SubAbilityLink::SequentialSibling;
 
     Some(
@@ -13280,7 +13395,7 @@ fn parse_oneshot_source_filter(body: &str) -> Option<TargetFilter> {
 /// Protection cycles). The whole `subject` slice must be the phrase. Shared by
 /// the "the next time" spine ([`parse_oneshot_source_filter`]) and the active
 /// next-N production ([`parse_oneshot_next_n_source_damage_redirect`]).
-fn parse_chosen_damage_source_subject(subject: &str) -> Option<TargetFilter> {
+pub(crate) fn parse_chosen_damage_source_subject(subject: &str) -> Option<TargetFilter> {
     value(
         TargetFilter::ChosenDamageSource { filter: None },
         all_consuming(alt((
@@ -15388,6 +15503,13 @@ fn as_enters_one_shot_is_admissible(execute: &AbilityDefinition) -> bool {
         if !is_mandatory_unconditional_node(def) {
             return false;
         }
+        // CR 115.1 + CR 614.12: a counter placed on "an artifact you control"
+        // is chosen as the replacement applies, never targeted.
+        if matches!(*def.effect, Effect::PutCounter { .. })
+            && TargetChoiceTiming::is_stack(&def.target_choice_timing)
+        {
+            return false;
+        }
         node = def.sub_ability.as_deref();
     }
     // Kind leg + quantity leg: every own-resolution effect is admitted.
@@ -15458,6 +15580,35 @@ fn admitted_one_shot_effect(effect: &Effect) -> bool {
             replacements,
             ..
         } => triggers.is_empty() && replacements.is_empty(),
+        // CR 708.2a + CR 614.1c: "As ~ enters, turn all other nontoken creatures
+        // face down" (Ixidron). A population with no target (CR 115.1: the
+        // replacement declares none); the creatures are face down before the
+        // entrant is on the battlefield, so nothing observes them face up.
+        Effect::TurnFaceDown {
+            scope: EffectScope::All,
+            ..
+        } => true,
+        // CR 122.1 + CR 614.12: "As ~ enters, put a <kind> counter on an
+        // artifact you control" (Phylactery Lich) — a fixed number of counters
+        // on one permanent its controller chooses among the permanents already
+        // on the battlefield; the entrant itself is not there to be chosen.
+        Effect::PutCounter {
+            count: QuantityExpr::Fixed { .. },
+            target: TargetFilter::Typed(typed),
+            ..
+        } => typed.controller == Some(ControllerRef::You),
+        // CR 701.21a + CR 614.12: "As ~ enters, sacrifice all lands you
+        // control" (Overlaid Terrain) — every permanent of a population you
+        // control, so nothing is chosen; the entrant is not yet on the
+        // battlefield and so is not among them.
+        Effect::Sacrifice {
+            target: target @ TargetFilter::Typed(typed),
+            count:
+                crate::types::ability::SacrificeSelection::Count(QuantityExpr::Ref {
+                    qty: QuantityRef::ObjectCount { filter },
+                }),
+            ..
+        } => typed.controller == Some(ControllerRef::You) && filter == target,
         _ => false,
     }
 }
@@ -19728,24 +19879,72 @@ pub(crate) fn prevented_this_way_rider_source_gate(fragment: &str) -> Option<Opt
     .parse(fragment.trim_start())
     .ok()?;
 
-    // Qualified form: "... from a[n] <type> source is prevented this way,".
-    if let Ok((after_source, type_filter)) = parse_prevented_source_type_qualifier(rest) {
-        if tag::<_, _, OracleError<'_>>(" is prevented this way,")
-            .parse(after_source)
-            .is_ok()
-        {
-            return Some(Some(TargetFilter::Typed(
-                TypedFilter::default().with_type(type_filter),
-            )));
-        }
-        return None;
+    // Qualified form: "... from <source> is prevented this way,".
+    if let Ok((after_source, gate)) = parse_prevented_source_qualifier(rest) {
+        return prevented_this_way_tail(after_source).then_some(Some(gate));
     }
 
     // Bare form: "damage is prevented this way,".
-    tag::<_, _, OracleError<'_>>(" is prevented this way,")
-        .parse(rest)
+    prevented_this_way_tail(rest).then_some(None)
+}
+
+/// CR 615.5: the rider's " is prevented this way[ this turn]," tail. The
+/// optional " this turn" (Samite Ministration) restates the shield's own
+/// duration; the rider rides the shield, so it cannot outlast it.
+fn prevented_this_way_tail(input: &str) -> bool {
+    (
+        tag::<_, _, OracleError<'_>>(" is prevented this way"),
+        opt(tag(" this turn")),
+        tag(","),
+    )
+        .parse(input)
         .is_ok()
-        .then_some(None)
+}
+
+/// CR 120.1 + CR 615.5: the prevented event's damage-source qualifier. A core
+/// type word ("a creature source" — Comeuppance) keeps its typed form; any other
+/// source phrase ("a black source", "a black or red source" — Shadowbane,
+/// Samite Ministration) reuses the damage-source subject grammar the prevention
+/// shields themselves read.
+fn parse_prevented_source_qualifier(input: &str) -> OracleResult<'_, TargetFilter> {
+    alt((
+        map(parse_prevented_source_type_qualifier, |type_filter| {
+            TargetFilter::Typed(TypedFilter::default().with_type(type_filter))
+        }),
+        parse_prevented_source_color_qualifier,
+        map_opt(
+            preceded(
+                (tag(" from "), opt(alt((tag("an "), tag("a "))))),
+                take_until(" is prevented this way"),
+            ),
+            parse_damage_source_subject_filter,
+        ),
+    ))
+    .parse(input)
+}
+
+/// CR 105.2 + CR 120.1: " from a black source" / " from a black or red source"
+/// (Shadowbane, Samite Ministration): the prevented event's source has one of
+/// the listed colors. One color is a single `HasColor` leg; a list is the union
+/// of one leg per color.
+fn parse_prevented_source_color_qualifier(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (input, _) = (tag(" from "), opt(alt((tag("an "), tag("a "))))).parse(input)?;
+    let (input, colors) = separated_list1(
+        alt((tag(", or "), tag(" or "), tag(", "))),
+        nom_primitives::parse_color,
+    )
+    .parse(input)?;
+    let (input, _) = tag(" source").parse(input)?;
+    let leg = |color| {
+        TargetFilter::Typed(TypedFilter::default().properties(vec![FilterProp::HasColor { color }]))
+    };
+    let filter = match colors.as_slice() {
+        [color] => leg(*color),
+        _ => TargetFilter::Or {
+            filters: colors.into_iter().map(leg).collect(),
+        },
+    };
+    Ok((input, filter))
 }
 
 /// CR 120.1 + CR 205.2a: Parse the " from a[n] `<type>` source" qualifier on a
@@ -40753,6 +40952,36 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             ),
             "{body:?}"
         );
+    }
+
+    /// CR 122.1 + CR 614.12: a counter on one artifact you control is chosen
+    /// as the replacement applies (Phylactery Lich); the same counter on
+    /// "target artifact" declares a target and stays declined (CR 115.1).
+    #[test]
+    fn as_enters_one_shot_admits_counter_on_a_chosen_permanent_you_control() {
+        let def = one_shot("As ~ enters, put a phylactery counter on an artifact you control.")
+            .expect("a chosen artifact you control is admitted");
+        let execute = def.execute.expect("the counter placement executes");
+        assert!(!TargetChoiceTiming::is_stack(&execute.target_choice_timing));
+        assert!(
+            matches!(
+                &*execute.effect,
+                Effect::PutCounter {
+                    target: TargetFilter::Typed(typed),
+                    ..
+                } if typed.controller == Some(ControllerRef::You)
+            ),
+            "{execute:?}"
+        );
+        let body = assert_declined_with_twin(
+            "As ~ enters, put a phylactery counter on target artifact.",
+            P_LOSE,
+        );
+        assert!(
+            matches!(&*body.effect, Effect::PutCounter { .. }),
+            "{body:?}"
+        );
+        assert!(one_shot("As ~ enters, put a phylactery counter on an artifact.").is_none());
     }
 
     /// Entrant: a modification of the entering permanent belongs to the

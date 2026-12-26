@@ -1246,6 +1246,7 @@ fn loaded_cards_obey_projection_and_creation_only_concealment() {
         Effect::TurnFaceDown {
             target: TargetFilter::SelfRef,
             profile: None,
+            scope: engine::types::ability::EffectScope::Single,
         },
         vec![],
         hidden,

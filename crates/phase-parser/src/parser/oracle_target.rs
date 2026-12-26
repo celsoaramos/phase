@@ -2,10 +2,10 @@ use nom::branch::alt;
 use nom::bytes::complete::{tag, take_till, take_till1, take_until, take_while1};
 use nom::character::complete::{multispace0, multispace1, one_of, satisfy, space0, space1};
 use nom::combinator::{
-    all_consuming, cut, eof, map, map_opt, not, opt, peek, success, value, verify,
+    all_consuming, cut, eof, map, map_opt, not, opt, peek, recognize, success, value, verify,
 };
 use nom::multi::{many0, many_till};
-use nom::sequence::{delimited, preceded, terminated};
+use nom::sequence::{delimited, pair, preceded, terminated};
 use nom::Parser;
 
 use crate::types::ability::AttackRelationReading;
@@ -3454,6 +3454,7 @@ pub(crate) fn lower_protection_card_type(raw: &str) -> Option<ProtectionTarget> 
     }
     if let Some(lowered) = lower_chosen_number_mana_value_protection(raw)
         .or_else(|| lower_last_chosen_color_protection(raw))
+        .or_else(|| lower_chosen_parity_mana_value_protection(raw))
     {
         return Some(lowered);
     }
@@ -3498,6 +3499,9 @@ fn grant_resolved_protection_filter(typed: TypedFilter) -> Option<ProtectionTarg
                     },
                     ..
                 }
+                | FilterProp::ManaValueParity {
+                    parity: ParitySource::SourceChosen
+                }
         )
     });
     (intrinsic.protection_source_read() == ProtectionSourceRead::SourceIntrinsic)
@@ -3514,6 +3518,24 @@ fn lower_last_chosen_color_protection(raw: &str) -> Option<ProtectionTarget> {
     grant_resolved_protection_filter(
         TypedFilter::default().properties(vec![FilterProp::IsChosenColor]),
     )
+}
+
+/// CR 702.16i + CR 202.3 + CR 607.2d: "each mana value of the chosen quality"
+/// (Lavabrink Venturer) is one protection per mana value of the odd/even
+/// quality the granting source chose as it entered, i.e. from every source
+/// whose mana value has that parity.
+fn lower_chosen_parity_mana_value_protection(raw: &str) -> Option<ProtectionTarget> {
+    let lower = raw.to_ascii_lowercase();
+    all_consuming(tag::<_, _, OracleError<'_>>(
+        "each mana value of the chosen quality",
+    ))
+    .parse(lower.as_str())
+    .ok()?;
+    grant_resolved_protection_filter(TypedFilter::default().properties(vec![
+        FilterProp::ManaValueParity {
+            parity: ParitySource::SourceChosen,
+        },
+    ]))
 }
 
 /// CR 702.16i + CR 202.3: "each mana value other than the chosen number"
@@ -4034,6 +4056,13 @@ fn match_and_or_connector(lower: &str) -> Option<usize> {
     .map(|(tail, _)| lower.len() - tail.len())
 }
 
+/// `parse_combat_status_prefix` as a nom parser over the lowercase text: the
+/// status adjective (with its trailing space) and the rest of the phrase.
+fn parse_combat_status_prefix_nom(input: &str) -> OracleResult<'_, FilterProp> {
+    let (prop, consumed) = parse_combat_status_prefix(input).ok_or_else(|| oracle_err(input))?;
+    Ok((&input[consumed..], prop))
+}
+
 /// CR 508.1k / CR 509.1g / CR 509.1h: consume a run of status adjectives at `pos`. An "X or
 /// Y" pair ("attacking or blocking creature") is one property disjunction: an
 /// attacking creature OR a blocking creature, not both.
@@ -4384,6 +4413,22 @@ fn parse_type_phrase_folding_unbound<'a>(
         if starts_with_type_phrase_lead(rest) {
             properties.push(FilterProp::Goaded);
             pos += lower[pos..].len() - rest.len();
+        } else if let Some((other, tail)) = preceded(
+            alt((tag::<_, _, OracleError<'_>>("and/or "), tag("or "))),
+            parse_combat_status_prefix_nom,
+        )
+        .parse(rest)
+        .ok()
+        .map(|(tail, other)| (other, tail))
+        {
+            // CR 701.15b + CR 701.60b: "goaded and/or suspected creatures" (Hot
+            // Pursuit) — one designation disjunction: a creature that is goaded
+            // OR suspected (or both), never a requirement to be both.
+            let disjunction_start = properties.len();
+            properties.push(FilterProp::Goaded);
+            properties.push(other);
+            property_disjunction_ranges.push((disjunction_start, 2));
+            pos += lower[pos..].len() - tail.len();
         }
     }
 
@@ -6115,6 +6160,18 @@ fn parse_type_phrase_folding_unbound<'a>(
     if let Ok((rest, ())) = parse_opponent_choice_qualifier(remaining_opp_choice) {
         pos += opp_choice_offset + (remaining_opp_choice.len() - rest.len());
         ctx.target_chooser = Some(TargetFilter::Opponent);
+    } else if let Ok((rest, _)) = alt((
+        tag::<_, _, OracleError<'_>>("of defending player's choice"),
+        tag("of defending player’s choice"),
+    ))
+    .parse(remaining_opp_choice)
+    {
+        // CR 601.2c + CR 506.2: "target creature of defending player's choice"
+        // (Erithizon) — the defending player announces this slot's target.
+        pos += opp_choice_offset + (remaining_opp_choice.len() - rest.len());
+        ctx.target_chooser = Some(TargetFilter::DefendingPlayer {
+            reading: crate::types::ability::AttackRelationReading::Current,
+        });
     }
 
     // CR 601.2c + CR 109.4: A target's announcing-player qualifier can precede
@@ -7627,7 +7684,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::DistinctFrom { .. }
         | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -7635,9 +7692,11 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
+        | FilterProp::AttackedDuringControllersLastTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -7650,10 +7709,11 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
-        | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::CardsAbove { .. }
         | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
@@ -8785,10 +8845,9 @@ pub(crate) enum HistoryPartner {
     /// those creatures").
     Subject(CombatRelationSubjectWord),
     /// An indefinite filter phrase ("a Zombie", "a legendary creature"): any creature
-    /// of a kind, not one object. No relation represents it yet, so like `Unbound` it
-    /// fails its instruction closed (Time to Reflect, You Cannot Pass!); it is kept
-    /// distinct because a filter-subject relation could represent it, which an unbound
-    /// partner cannot.
+    /// of a kind, not one object (Time to Reflect, You Cannot Pass!). The postnominal
+    /// suffix reads it as `FilterProp::BlockedWithPartner`, its partner phrase taken
+    /// by `parse_block_history_described_partner`.
     Filter,
     /// Any other phrase no subject word covers ("target Wall", "another creature").
     Unbound,
@@ -8797,7 +8856,7 @@ pub(crate) enum HistoryPartner {
 /// CR 511.3 + CR 500.8: " this combat" / " this turn", with a word boundary after it.
 /// "This combat" ends when the combat phase does, and a turn can add combat
 /// phases, so "this combat" is narrower than "this turn".
-fn parse_history_window(input: &str) -> OracleResult<'_, CombatHistoryScope> {
+pub(crate) fn parse_history_window(input: &str) -> OracleResult<'_, CombatHistoryScope> {
     terminated(
         preceded(
             tag(" "),
@@ -8881,39 +8940,122 @@ pub(crate) fn parse_block_history_clause(input: &str) -> OracleResult<'_, BlockH
                 scope,
             },
         ),
-        preceded(
-            tag("that "),
-            alt((
-                map(
-                    preceded(
-                        (tag("blocked or "), parse_blocked_passive_head),
-                        parse_history_partner,
-                    ),
-                    |(partner, scope)| BlockHistoryClause {
-                        direction: BlockPairDirection::Either,
-                        partner,
-                        scope,
-                    },
-                ),
-                map(
-                    preceded(parse_blocked_passive_head, parse_history_partner),
-                    |(partner, scope)| BlockHistoryClause {
-                        direction: BlockPairDirection::SubjectIsBlocker,
-                        partner,
-                        scope,
-                    },
-                ),
-                map(
-                    preceded(tag("blocked "), parse_history_partner),
-                    |(partner, scope)| BlockHistoryClause {
-                        direction: BlockPairDirection::CandidateIsBlocker,
-                        partner,
-                        scope,
-                    },
-                ),
-            )),
+        map(
+            (parse_block_history_relative_head, parse_history_partner),
+            |(direction, (partner, scope))| BlockHistoryClause {
+                direction,
+                partner,
+                scope,
+            },
         ),
     ))
+    .parse(input)
+}
+
+/// CR 509.1g: the relative head of a block-history clause with a partner, and the
+/// direction it names relative to that partner: "that blocked or was blocked by "
+/// (either), "that was blocked by " (the partner blocked), "that blocked " (the
+/// candidate blocked).
+fn parse_block_history_relative_head(input: &str) -> OracleResult<'_, BlockPairDirection> {
+    preceded(tag("that "), parse_block_history_verb_head).parse(input)
+}
+
+/// CR 509.1g: the verb head of a block-history predicate with a partner, without
+/// its relative pronoun — shared by the relative clause and the source predicate
+/// of an activation restriction ("~ blocked or was blocked by …", Sea Troll).
+fn parse_block_history_verb_head(input: &str) -> OracleResult<'_, BlockPairDirection> {
+    alt((
+        value(
+            BlockPairDirection::Either,
+            (tag("blocked or "), parse_blocked_passive_head),
+        ),
+        value(
+            BlockPairDirection::SubjectIsBlocker,
+            parse_blocked_passive_head,
+        ),
+        value(BlockPairDirection::CandidateIsBlocker, tag("blocked ")),
+    ))
+    .parse(input)
+}
+
+/// CR 509.1g + CR 608.2i: a block-history clause whose partner is described by kind
+/// ("that blocked or was blocked by a legendary creature this turn" — You Cannot
+/// Pass!; "… by a Zombie this turn" — Time to Reflect). Returns the direction, the
+/// partner's noun phrase after its indefinite article, and the window. The same
+/// clause classifies as `HistoryPartner::Filter` in `parse_block_history_clause`.
+fn parse_block_history_described_partner(
+    input: &str,
+) -> OracleResult<'_, (BlockPairDirection, &str, CombatHistoryScope)> {
+    let (rest, direction) = parse_block_history_verb_head(input)?;
+    let (rest, _) = alt((tag("a "), tag("an "))).parse(rest)?;
+    let (rest, phrase) = recognize(pair(
+        parse_partner_word,
+        many0(preceded(
+            not(parse_history_window),
+            preceded(tag(" "), parse_partner_word),
+        )),
+    ))
+    .parse(rest)?;
+    let (rest, scope) = parse_history_window(rest)?;
+    Ok((rest, (direction, phrase, scope)))
+}
+
+/// CR 509.1g + CR 608.2i: a block-history clause whose partner is described by
+/// kind ("that blocked or was blocked by a Zombie this turn") or not named at
+/// all ("that blocked or was blocked this turn") as one
+/// `FilterProp::BlockedWithPartner`, with the bytes of `text` it consumed. The
+/// single reader for both the postnominal suffix and the relative-clause table
+/// (`parse_that_clause_suffix`, which the trailing-duration guard consults).
+pub(crate) fn parse_block_partner_by_kind_clause(text: &str) -> Option<(FilterProp, usize)> {
+    let (predicate, _) = tag::<_, _, OracleError<'_>>("that ").parse(text).ok()?;
+    let (prop, consumed) = parse_block_partner_by_kind_predicate(predicate)?;
+    Some((prop, text.len() - predicate.len() + consumed))
+}
+
+/// CR 509.1g + CR 608.2i: the predicate of [`parse_block_partner_by_kind_clause`]
+/// without its relative pronoun: "blocked or was blocked [by a <kind>] <window>".
+/// Also the source predicate of an activation restriction ("Activate only if ~
+/// blocked or was blocked by a blue creature this turn", Sea Troll).
+pub(crate) fn parse_block_partner_by_kind_predicate(text: &str) -> Option<(FilterProp, usize)> {
+    if let Ok((rest, (direction, phrase, scope))) = parse_block_history_described_partner(text) {
+        let (partner, leftover) = parse_type_phrase_folding(phrase);
+        if !leftover.trim().is_empty() || leftover.len() == phrase.len() {
+            return None;
+        }
+        return Some((
+            FilterProp::BlockedWithPartner {
+                direction,
+                scope,
+                partner: Box::new(partner),
+            },
+            text.len() - rest.len(),
+        ));
+    }
+    let (rest, (direction, scope)) = parse_block_history_unpartnered(text).ok()?;
+    Some((
+        FilterProp::BlockedWithPartner {
+            direction,
+            scope,
+            partner: Box::new(TargetFilter::Any),
+        },
+        text.len() - rest.len(),
+    ))
+}
+
+/// CR 509.1g + CR 608.2i: a block-history clause that names no partner — "that
+/// blocked or was blocked this turn" (Heat Stroke), "that was blocked this turn".
+/// ("That blocked this turn" alone is the blocker-side `FilterProp::BlockedThisTurn`.)
+fn parse_block_history_unpartnered(
+    input: &str,
+) -> OracleResult<'_, (BlockPairDirection, CombatHistoryScope)> {
+    let passive = || (alt((tag("was"), tag("were"))), tag(" blocked"));
+    pair(
+        alt((
+            value(BlockPairDirection::Either, (tag("blocked or "), passive())),
+            value(BlockPairDirection::SubjectIsBlocker, passive()),
+        )),
+        parse_history_window,
+    )
     .parse(input)
 }
 
@@ -8965,14 +9107,16 @@ pub(crate) fn population_drops_block_history_clause(
     while let Some((_, clause, rest)) =
         nom_primitives::scan_preceded(remaining, parse_block_history_clause)
     {
-        let HistoryPartner::Subject(word) = clause.partner else {
-            return true;
-        };
-        let Some(subject) = bind(word) else {
-            return true;
+        let partner = match clause.partner {
+            HistoryPartner::Subject(word) => match bind(word) {
+                Some(subject) => BlockHistoryPartnerKey::Subject(subject),
+                None => return true,
+            },
+            HistoryPartner::Filter => BlockHistoryPartnerKey::Described,
+            HistoryPartner::Unbound => return true,
         };
         match available.iter().position(|key| {
-            key.direction == clause.direction && key.scope == clause.scope && key.subject == subject
+            key.direction == clause.direction && key.scope == clause.scope && key.partner == partner
         }) {
             Some(index) => {
                 available.swap_remove(index);
@@ -8993,13 +9137,22 @@ pub(crate) fn history_clause_subject(
     resolve_relation_subject(word, CombatClauseKind::History, ctx)
 }
 
-/// One restricting history relation: the direction, window and subject a
-/// `BlockPairing` filter carries.
+/// One restricting history relation: the direction, window and partner a
+/// block-history filter carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BlockHistoryKey {
     pub(crate) direction: BlockPairDirection,
     pub(crate) scope: CombatHistoryScope,
-    pub(crate) subject: CombatRelationSubject,
+    pub(crate) partner: BlockHistoryPartnerKey,
+}
+
+/// The partner of a [`BlockHistoryKey`]: a definite subject the relation binds
+/// (`FilterProp::CombatRelation`), or a partner described by kind
+/// (`FilterProp::BlockedWithPartner` — "a Zombie", "a legendary creature").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlockHistoryPartnerKey {
+    Subject(CombatRelationSubject),
+    Described,
 }
 
 /// CR 608.2i: the distinct `BlockPairing` history relations that restrict `filter`'s
@@ -9025,7 +9178,20 @@ pub(crate) fn restricting_block_pairings(filter: &TargetFilter) -> Vec<BlockHist
                         let key = BlockHistoryKey {
                             direction: *direction,
                             scope: *scope,
-                            subject: *subject,
+                            partner: BlockHistoryPartnerKey::Subject(*subject),
+                        };
+                        if !keys.contains(&key) {
+                            keys.push(key);
+                        }
+                    }
+                    if let FilterProp::BlockedWithPartner {
+                        direction, scope, ..
+                    } = prop
+                    {
+                        let key = BlockHistoryKey {
+                            direction: *direction,
+                            scope: *scope,
+                            partner: BlockHistoryPartnerKey::Described,
                         };
                         if !keys.contains(&key) {
                             keys.push(key);
@@ -9152,6 +9318,11 @@ fn resolve_relation_subject(
 /// unconsumed for the swallow audit to report. `game::filter` evaluates both
 /// relations and every subject.
 fn parse_combat_relation_suffix(text: &str, ctx: &ParseContext) -> Option<(FilterProp, usize)> {
+    if let Ok((clause, _)) = tag::<_, _, OracleError<'_>>(" ").parse(text) {
+        if let Some((prop, consumed)) = parse_block_partner_by_kind_clause(clause) {
+            return Some((prop, 1 + consumed));
+        }
+    }
     if let Ok((rest, clause)) = preceded(tag(" "), parse_block_history_clause).parse(text) {
         let HistoryPartner::Subject(word) = clause.partner else {
             return None;
@@ -9193,6 +9364,42 @@ fn parse_combat_relation_suffix(text: &str, ctx: &ParseContext) -> Option<(Filte
             }
         };
         return Some((prop, text.len() - rest.len()));
+    }
+    // CR 509.1g + CR 506.4: "[that's] blocking <a creature of a kind>" — the
+    // candidates currently blocking a creature the phrase describes ("target
+    // creature that's blocking equipped creature", Plasma Caster). The definite
+    // subject words are the `BlockingSource` / pairing forms above and below.
+    if let Ok((partner_text, ())) = value(
+        (),
+        (
+            tag::<_, _, OracleError<'_>>(" "),
+            opt(alt((tag("that's "), tag("that is ")))),
+            tag("blocking "),
+            not(parse_source_subject_word),
+            not(tag("or ")),
+        ),
+    )
+    .parse(text)
+    {
+        let (partner, rest) = parse_type_phrase_folding(partner_text);
+        let at_boundary = peek(alt((
+            value((), eof::<_, OracleError<'_>>),
+            value((), one_of(" ,.")),
+        )))
+        .parse(rest)
+        .is_ok();
+        let names_creature = matches!(&partner, TargetFilter::Typed(typed)
+            if typed.type_filters.contains(&TypeFilter::Creature));
+        if rest.len() < partner_text.len() && at_boundary && names_creature {
+            return Some((
+                FilterProp::BlockedWithPartner {
+                    direction: BlockPairDirection::CandidateIsBlocker,
+                    scope: CombatHistoryScope::Now,
+                    partner: Box::new(partner),
+                },
+                text.len() - rest.len(),
+            ));
+        }
     }
     let (rest, (form, word)) = preceded(tag(" "), parse_block_pairing_clause)
         .parse(text)
@@ -12136,10 +12343,17 @@ pub(crate) fn parse_exile_cost_paid_object<'a>(
     input: &'a str,
     ctx: &ParseContext,
 ) -> OracleResult<'a, ()> {
-    let exile_is_cost = ctx.current_ability_exile_cost_zone.is_some();
+    if ctx.current_ability_exile_cost_zone.is_none() {
+        return Err(oracle_err(input));
+    }
     let (rest, _) = opt(tag("the ")).parse(input)?;
-    let (rest, _) = nom::combinator::verify(tag("exiled "), |_: &str| exile_is_cost).parse(rest)?;
-    parse_cost_paid_object_noun(rest)
+    alt((
+        preceded(tag("exiled "), parse_cost_paid_object_noun),
+        // CR 118.1 + CR 608.2k: "the card exiled this way" in an ability whose
+        // cost exiles one card (Holistic Wisdom) names that cost-paid card.
+        terminated(parse_cost_paid_object_noun, tag(" exiled this way")),
+    ))
+    .parse(rest)
 }
 
 /// Whether a "that were put there from <zone>" history suffix may stand
@@ -12436,6 +12650,21 @@ fn parse_card_action_this_turn_suffix(
                 ThisTurnCardAction::Surveilled,
                 (alt((tag("you've "), tag("you have "))), tag("surveilled")),
             ),
+            // CR 702.29a: cycling a card discards it, so "you cycled or
+            // discarded" names the discarded cards (Shadow of the Grave). A
+            // player's own discards are the only ones in that player's graveyard.
+            value(
+                ThisTurnCardAction::Discarded,
+                (
+                    opt(tag("that ")),
+                    alt((tag("you've "), tag("you have "), tag("you "))),
+                    alt((
+                        tag("cycled or discarded"),
+                        tag("discarded or cycled"),
+                        tag("discarded"),
+                    )),
+                ),
+            ),
         )),
         tag(" this turn"),
     )
@@ -12518,6 +12747,38 @@ fn zone_for_scope(props: &[FilterProp]) -> Option<Zone> {
 }
 
 pub(crate) fn parse_shared_quality_clause<'a>(
+    input: &'a str,
+    ctx: &ParseContext,
+) -> nom::IResult<&'a str, FilterProp, OracleError<'a>> {
+    alt((
+        |i| parse_relative_shared_quality_clause(i, ctx),
+        |i| parse_possessive_colors_clause(i, ctx),
+    ))
+    .parse(input)
+}
+
+/// CR 105.2: "of each of <reference>'s colors" — a card "of each of the
+/// sacrificed creature's colors" is a card of any one of that object's colors,
+/// i.e. a card that shares a color with it (Mind Extraction). A colorless
+/// reference has no colors, so nothing matches.
+fn parse_possessive_colors_clause<'a>(
+    input: &'a str,
+    ctx: &ParseContext,
+) -> nom::IResult<&'a str, FilterProp, OracleError<'a>> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("of each of ").parse(input)?;
+    let (rest, reference) = parse_shared_quality_reference(rest, ctx)?;
+    let (rest, _) = (alt((tag("'s"), tag("’s"))), tag(" colors")).parse(rest)?;
+    Ok((
+        rest,
+        FilterProp::SharesQuality {
+            quality: SharedQuality::Color,
+            reference: Some(Box::new(reference)),
+            relation: SharedQualityRelation::Shares,
+        },
+    ))
+}
+
+fn parse_relative_shared_quality_clause<'a>(
     input: &'a str,
     ctx: &ParseContext,
 ) -> nom::IResult<&'a str, FilterProp, OracleError<'a>> {
@@ -12821,12 +13082,7 @@ pub(crate) fn attachment_kinds_filter_prop(
 /// a player scope and are deliberately not handled here.
 fn parse_dealt_damage_clause(input: &str) -> OracleResult<'_, FilterProp> {
     let (input, _) = tag("dealt ").parse(input)?;
-    // CR 120.2a / CR 120.2b: damage-class axis; absent means either class.
-    let (input, kind) = opt(alt((
-        value(DamageKindFilter::CombatOnly, tag("combat ")),
-        value(DamageKindFilter::NoncombatOnly, tag("noncombat ")),
-    )))
-    .parse(input)?;
+    let (input, kind) = parse_damage_kind_prefix(input)?;
     let (input, _) = tag("damage").parse(input)?;
     // CR 120.1: recipient axis; absent leaves the recipient unconstrained, which
     // also admits the object recipients the player scopes below exclude.
@@ -12839,13 +13095,20 @@ fn parse_dealt_damage_clause(input: &str) -> OracleResult<'_, FilterProp> {
     ))
     .parse(input)?;
     let (input, _) = tag(" this turn").parse(input)?;
-    Ok((
-        input,
-        FilterProp::DealtDamageThisTurn {
-            kind: kind.unwrap_or_default(),
-            recipient,
-        },
-    ))
+    Ok((input, FilterProp::DealtDamageThisTurn { kind, recipient }))
+}
+
+/// CR 120.2a / CR 120.2b: the damage-class word before "damage" — "combat " or
+/// "noncombat " — and `Any` when absent (either class).
+pub(crate) fn parse_damage_kind_prefix(input: &str) -> OracleResult<'_, DamageKindFilter> {
+    map(
+        opt(alt((
+            value(DamageKindFilter::CombatOnly, tag("combat ")),
+            value(DamageKindFilter::NoncombatOnly, tag("noncombat ")),
+        ))),
+        Option::unwrap_or_default,
+    )
+    .parse(input)
 }
 
 /// The REDUCED passive relative clause — "dealt damage this turn" appearing
@@ -12878,7 +13141,9 @@ pub(crate) fn parse_bare_was_dealt_damage_suffix(text: &str) -> Option<(FilterPr
         return None;
     }
     Some((
-        FilterProp::WasDealtDamageThisTurn,
+        FilterProp::WasDealtDamageThisTurn {
+            kind: DamageKindFilter::Any,
+        },
         leading_ws + (trimmed.len() - rest.len()),
     ))
 }
@@ -13088,6 +13353,12 @@ pub(crate) fn parse_that_clause_suffix<'a>(
     let ctx = ctx.unwrap_or(&default_ctx);
     let trimmed = text.trim_start();
     let leading_ws = text.len() - trimmed.len();
+
+    // CR 509.1g + CR 608.2i: "that blocked or was blocked [by a <kind>] this
+    // turn" (Heat Stroke, You Cannot Pass!, Time to Reflect).
+    if let Some((prop, consumed)) = parse_block_partner_by_kind_clause(trimmed) {
+        return Some((vec![prop], leading_ws + consumed));
+    }
 
     // CR 303.4b + CR 701.3a: "that's attached to a creature" tests the
     // object the attachment is on, independently of the attachment's type.
@@ -13551,11 +13822,15 @@ pub(crate) fn parse_that_clause_suffix<'a>(
     static VERB_PHRASES: &[(&str, FilterProp)] = &[
         (
             "was dealt damage this turn",
-            FilterProp::WasDealtDamageThisTurn,
+            FilterProp::WasDealtDamageThisTurn {
+                kind: DamageKindFilter::Any,
+            },
         ),
         (
             "were dealt damage this turn",
-            FilterProp::WasDealtDamageThisTurn,
+            FilterProp::WasDealtDamageThisTurn {
+                kind: DamageKindFilter::Any,
+            },
         ),
         (
             "entered the battlefield this turn",
@@ -14469,7 +14744,9 @@ fn parse_any_target<'a>(text: &'a str, lower: &str) -> Option<(TargetFilter, &'a
         let mut permanent = TypedFilter::any_target_permanent();
         permanent
             .properties
-            .push(FilterProp::WasDealtDamageThisTurn);
+            .push(FilterProp::WasDealtDamageThisTurn {
+                kind: DamageKindFilter::Any,
+            });
         return Some((
             TargetFilter::Or {
                 filters: vec![
@@ -15066,10 +15343,25 @@ fn parse_zone_position_ref<'a>(text: &'a str, lower: &str) -> Option<(TargetFilt
         ("graveyard", "graveyards", Zone::Graveyard),
     ];
 
+    // CR 506.2 + CR 404.2: "defending player's graveyard" names the one
+    // defending player as the pile's owner (Bone Dancer).
+    let mut owner_prop: Option<FilterProp> = None;
     // Check "each player's" / "each opponent's" / "target player's" / "target opponent's"
     let (controller, after_possessive) =
         if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("each player's ").parse(after_of) {
             (None, rest) // All players
+        } else if let Ok((rest, _)) = alt((
+            tag::<_, _, OracleError<'_>>("defending player's "),
+            tag("defending player’s "),
+        ))
+        .parse(after_of)
+        {
+            owner_prop = Some(FilterProp::Owned {
+                controller: ControllerRef::DefendingPlayer {
+                    reading: AttackRelationReading::Current,
+                },
+            });
+            (None, rest)
         } else if let Ok((rest, _)) = alt((
             tag::<_, _, OracleError<'_>>("each opponent's "),
             tag("each opponents' "),
@@ -15105,7 +15397,8 @@ fn parse_zone_position_ref<'a>(text: &'a str, lower: &str) -> Option<(TargetFilt
         for word in [zone_word, zone_plural] {
             if let Ok((zone_rest, _)) = tag::<_, _, OracleError<'_>>(word).parse(after_possessive) {
                 let consumed = lower.len() - zone_rest.len();
-                let mut properties = vec![FilterProp::InZone { zone: *zone }];
+                let mut properties: Vec<FilterProp> = owner_prop.iter().cloned().collect();
+                properties.push(FilterProp::InZone { zone: *zone });
                 // CR 404.1 + CR 404.2: "the top [type] card of <possessive>
                 // graveyard" is ONE card — the topmost among that pile's cards
                 // of the named type — not any matching card in it.
@@ -16148,7 +16441,9 @@ mod tests {
         };
         assert_eq!(
             permanent.properties,
-            vec![FilterProp::WasDealtDamageThisTurn]
+            vec![FilterProp::WasDealtDamageThisTurn {
+                kind: DamageKindFilter::Any,
+            }]
         );
         assert_eq!(
             parse_target("any target. Draw"),
@@ -27794,7 +28089,7 @@ mod tests {
             assert!(tf
                 .properties
                 .iter()
-                .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn)));
+                .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn { .. })));
         } else {
             panic!("expected Typed filter, got {filter:?}");
         }
@@ -27817,7 +28112,7 @@ mod tests {
             assert!(
                 tf.properties
                     .iter()
-                    .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn)),
+                    .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn { .. })),
                 "expected WasDealtDamageThisTurn in properties: {:?}",
                 tf.properties
             );
@@ -27843,7 +28138,7 @@ mod tests {
             assert!(
                 tf.properties
                     .iter()
-                    .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn)),
+                    .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn { .. })),
                 "expected WasDealtDamageThisTurn in properties: {:?}",
                 tf.properties
             );
@@ -27866,7 +28161,7 @@ mod tests {
             assert!(
                 tf.properties
                     .iter()
-                    .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn)),
+                    .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn { .. })),
                 "Expected WasDealtDamageThisTurn in properties: {:?}",
                 tf.properties
             );
@@ -27907,7 +28202,7 @@ mod tests {
         assert!(
             !tf.properties
                 .iter()
-                .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn)),
+                .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn { .. })),
             "must NOT collapse to the passive WasDealtDamageThisTurn: {:?}",
             tf.properties
         );
