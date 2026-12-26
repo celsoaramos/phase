@@ -5425,6 +5425,22 @@ fn parse_type_phrase_folding_unbound<'a>(
     if let Ok((rest, prop)) = parse_same_name_suffix(&lower[pos..]) {
         properties.push(prop);
         pos = lower.len() - rest.len();
+    } else if let Some(rest) = parse_trigger_object_name_suffix(&lower[pos..], ctx) {
+        // CR 201.2 + CR 608.2c: "all other permanents with that name" after a
+        // trigger whose object is the entering permanent (Eye of Singularity)
+        // — "that name" is the triggering object's name, and "other" excludes
+        // that object, not the ability's source.
+        properties.push(FilterProp::SharesQuality {
+            quality: SharedQuality::Name,
+            reference: Some(Box::new(TargetFilter::TriggeringSource)),
+            relation: SharedQualityRelation::Shares,
+        });
+        for prop in properties.iter_mut() {
+            if matches!(prop, FilterProp::Another) {
+                *prop = FilterProp::OtherThanTriggerObject;
+            }
+        }
+        pos = lower.len() - rest.len();
     }
 
     if controller.is_none()
@@ -11639,12 +11655,16 @@ pub(crate) fn parse_same_name_suffix(input: &str) -> OracleResult<'_, FilterProp
     // "land on the battlefield with the same name as …" (Strata Scythe): the
     // battlefield is where a counted permanent already is, so the zone words
     // ride along with the name relation.
-    let (rest, _) = (
-        multispace0,
-        opt(tag("on the battlefield ")),
-        tag("with the same name as "),
-    )
-        .parse(input)?;
+    let (with_clause, _) = (multispace0, opt(tag("on the battlefield "))).parse(input)?;
+    let (rest, _) = tag("with the same name as ").parse(with_clause)?;
+    // CR 201.2 + CR 201.2a: "with the same name as another <type>" (Eye of
+    // Singularity: "each permanent with the same name as another permanent") —
+    // a name shared with some OTHER member of a population, read by the shared
+    // name-reference authority (`SharesQuality { Name }`, the compared object
+    // excluded from its own reference population).
+    if tag::<_, _, OracleError<'_>>("another ").parse(rest).is_ok() {
+        return crate::parser::oracle_effect::parse_search_name_reference_suffix(with_clause, None);
+    }
     alt((
         value(FilterProp::SameName, tag("~")),
         value(
@@ -11661,6 +11681,27 @@ pub(crate) fn parse_same_name_suffix(input: &str) -> OracleResult<'_, FilterProp
         value(FilterProp::SameNameAsExiledBySource, tag("the exiled card")),
     ))
     .parse(rest)
+}
+
+/// CR 201.2 + CR 608.2c: a trailing "with that name" whose antecedent is the
+/// trigger's object (the parse context binds "it" to the triggering object,
+/// `resolve_it_pronoun`).
+/// Any other antecedent — a chosen card name, an earlier target — is owned by
+/// its own grammar and is refused here.
+fn parse_trigger_object_name_suffix<'a>(text: &'a str, ctx: &ParseContext) -> Option<&'a str> {
+    if !ctx.in_trigger
+        || crate::parser::oracle_effect::resolve_it_pronoun(ctx) != TargetFilter::TriggeringSource
+    {
+        return None;
+    }
+    let (rest, _) = (
+        multispace0::<_, OracleError<'_>>,
+        tag("with that name"),
+        not(satisfy(char::is_alphanumeric)),
+    )
+        .parse(text)
+        .ok()?;
+    Some(rest)
 }
 
 /// CR 205: The permanent-type noun naming the "same name" referent ("that
@@ -14351,6 +14392,46 @@ pub(crate) fn parse_except_for_qualified_subset<'a>(
     let mut trial = ctx.clone();
     let (subset, after) = parse_type_phrase_folding_with_ctx(operand, &mut trial);
     if !matches!(&subset, TargetFilter::Typed(typed) if typed.controller == Some(ControllerRef::You)
+        && typed.has_meaningful_type_constraint())
+    {
+        return None;
+    }
+    preceded(
+        space0,
+        peek(alt((
+            value((), eof),
+            value((), tag::<_, _, OracleError<'_>>(".")),
+        ))),
+    )
+    .parse(after)
+    .ok()?;
+    *ctx = trial;
+    Some((subset, after))
+}
+
+/// CR 205.4c + CR 608.2c: a trailing "[,] except for <descriptor>" whose
+/// operand is a whole typed descriptor the plain type-list exclusion cannot
+/// express — a supertype-qualified type ("except for basic lands", Eye of
+/// Singularity; CR 205.4c: a basic land is a land with the basic supertype, so
+/// the exclusion is "not (land and basic)", never "not land and not basic").
+/// Returns the subset the caller subtracts from its mass population and the
+/// remainder. The descriptor must name a type, carry no controller, and end
+/// the sentence; anything else declines.
+pub(crate) fn parse_except_for_descriptor_subset<'a>(
+    remainder: &'a str,
+    ctx: &mut ParseContext,
+) -> Option<(TargetFilter, &'a str)> {
+    let lower = remainder.to_ascii_lowercase();
+    let ((), operand) = nom_on_lower(remainder, &lower, |input| {
+        preceded(
+            (opt(tag(",")), space0),
+            terminated(parse_except_for_head, space1),
+        )
+        .parse(input)
+    })?;
+    let mut trial = ctx.clone();
+    let (subset, after) = parse_type_phrase_folding_with_ctx(operand, &mut trial);
+    if !matches!(&subset, TargetFilter::Typed(typed) if typed.controller.is_none()
         && typed.has_meaningful_type_constraint())
     {
         return None;

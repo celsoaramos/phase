@@ -15222,6 +15222,24 @@ pub(super) fn parse_destroy_ast(
         if super::target_span_dropped_this_way_anaphor(rest, &target) {
             return None;
         }
+        // CR 205.4c + CR 608.2c: "destroy each permanent …, except for basic
+        // lands" (Eye of Singularity) subtracts the excepted descriptor from
+        // the population.
+        let (target, _rem) =
+            match crate::parser::oracle_target::parse_except_for_descriptor_subset(_rem, ctx) {
+                Some((subset, after)) => (
+                    TargetFilter::And {
+                        filters: vec![
+                            target,
+                            TargetFilter::Not {
+                                filter: Box::new(subset),
+                            },
+                        ],
+                    },
+                    after,
+                ),
+                None => (target, _rem),
+            };
         #[cfg(debug_assertions)]
         assert_no_compound_remainder(_rem, text);
         return Some(ZoneCounterImperativeAst::Destroy { target, all: true });

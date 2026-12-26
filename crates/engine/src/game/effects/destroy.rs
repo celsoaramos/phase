@@ -486,7 +486,10 @@ pub fn resolve_all(
 
     // Collect matching object IDs that are on the battlefield and not indestructible.
     // CR 107.3a + CR 601.2b: ability-context filter evaluation.
-    let ctx = crate::game::filter::FilterContext::from_ability(ability);
+    // CR 603.2 + CR 608.2c: a triggered mass destroy binds its triggering
+    // object, so "destroy all other permanents with that name" (Eye of
+    // Singularity) spares the permanent whose entry triggered it.
+    let ctx = crate::game::targeting::ability_target_filter_context(state, ability);
     let matching: Vec<_> = state
         .battlefield
         .iter()
