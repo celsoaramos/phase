@@ -1877,3 +1877,62 @@ fn mana_breach_returns_its_controllers_land_when_they_cast() {
         vec![Zone::Hand, Zone::Battlefield, Zone::Battlefield]
     );
 }
+
+const FLAMESCROLL_CELEBRANT: &str = "Whenever an opponent activates an ability that isn't a mana ability, this creature deals 1 damage to that player.\n{1}{R}: This creature gets +2/+0 until end of turn.";
+const PUMPER: &str = "{1}: This creature gets +1/+0 until end of turn.";
+const MANA_ELF: &str = "{T}: Add {G}.";
+
+/// P0 controls Flamescroll Celebrant. `actor` activates ability `0` of its
+/// own creature (`oracle`), paid from a colorless pool. Returns every
+/// player's life after the stack resolves.
+fn flamescroll_after(actor: engine::types::player::PlayerId, oracle: &str) -> Vec<i32> {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 51);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature(P0, "Flamescroll Celebrant", 2, 3)
+        .from_oracle_text(FLAMESCROLL_CELEBRANT);
+    let creature = sc
+        .add_creature(actor, "Activator", 1, 1)
+        .from_oracle_text(oracle)
+        .id();
+    sc.with_mana_pool(actor, colorless_pool(1));
+    let mut runner = sc.build();
+    {
+        let st = runner.state_mut();
+        st.priority_player = actor;
+        st.waiting_for = WaitingFor::Priority { player: actor };
+    }
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: creature,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("activate");
+    for _ in 0..20 {
+        match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            WaitingFor::Priority { .. } => break,
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    (0..3).map(|p| runner.life(PlayerId(p))).collect()
+}
+
+#[test]
+fn flamescroll_celebrant_pings_the_opponent_who_activates() {
+    use engine::types::player::PlayerId;
+    assert_eq!(flamescroll_after(P1, PUMPER), vec![20, 19, 20]);
+    assert_eq!(flamescroll_after(PlayerId(2), PUMPER), vec![20, 20, 19]);
+}
+
+#[test]
+fn flamescroll_celebrant_ignores_mana_abilities_and_its_controller() {
+    // Control: a mana ability and P0's own activation deal no damage.
+    assert_eq!(flamescroll_after(P1, MANA_ELF), vec![20, 20, 20]);
+    assert_eq!(flamescroll_after(P0, PUMPER), vec![20, 20, 20]);
+}
