@@ -84,9 +84,9 @@ fn producer_moves_at_most_one(producer: &ProducerPath<'_>) -> bool {
 /// two branches (the reflexive follows whichever one ran).
 struct ProducerPath<'a> {
     effect: &'a Effect,
-    player_scoped: bool,
-    /// Not a multi-target list or a repeated instruction, and (for an
-    /// else-branch) not a chain the head would follow the end of.
+    /// Not a multi-target list, a repeated instruction or one each of several
+    /// players performs, and (for an else-branch) not a chain the head would
+    /// follow the end of.
     single_instruction: bool,
     /// CR 701.20a + CR 608.2c: the instruction before this one revealed exactly
     /// one card ("reveal the top card of your library"), so a bare "it" operand
@@ -100,10 +100,10 @@ impl<'a> ProducerPath<'a> {
     fn of_clause(clause: &'a ClauseIr, after_one_revealed_card: bool) -> Self {
         Self {
             effect: &clause.parsed.effect,
-            player_scoped: clause.player_scope.is_some(),
             single_instruction: clause.multi_target.is_none()
                 && clause.parsed.multi_target.is_none()
-                && clause.repeat_for.is_none(),
+                && clause.repeat_for.is_none()
+                && clause.player_scope.is_none(),
             after_one_revealed_card,
         }
     }
@@ -111,10 +111,10 @@ impl<'a> ProducerPath<'a> {
     fn of_else_branch(def: &'a AbilityDefinition, after_one_revealed_card: bool) -> Self {
         Self {
             effect: &def.effect,
-            player_scoped: def.player_scope.is_some(),
             single_instruction: def.multi_target.is_none()
                 && def.repeat_for.is_none()
-                && def.sub_ability.is_none(),
+                && def.sub_ability.is_none()
+                && def.player_scope.is_none(),
             after_one_revealed_card,
         }
     }
@@ -249,8 +249,11 @@ fn moves_nothing_the_head_names(effect: &Effect) -> bool {
 /// * `zone_change_reflexive_event_source` — the instruction whose ledger the
 ///   gate reads (the nearest preceding instruction, skipping a play
 ///   permission or a draw) is not one that performs the head's zone change on every
-///   resolution path; or it iterates over players ("each player exiles a
-///   card"), which would create one reflexive per player.
+///   resolution path. A producer that iterates over players ("each player
+///   exiles a card from their graveyard" — Augusta, Order Returned) is one
+///   instruction (CR 608.2e): its gate runs once, after every player acted,
+///   over the whole instruction's zone changes, and it moves one card per
+///   player, so a single-occurrence head over it is unsupported.
 /// * `zone_change_reflexive_occurrence` — the head counts one occurrence ("a
 ///   card") but the producer can move several (CR 603.12a).
 /// * `zone_change_reflexive_scoped_body` — the body iterates over players
@@ -311,7 +314,7 @@ pub(super) fn unsupported_zone_change_reflexive(
     };
     if paths
         .iter()
-        .any(|path| path.player_scoped || !publishes_event(path.effect, head.verb))
+        .any(|path| !publishes_event(path.effect, head.verb))
     {
         return Some("zone_change_reflexive_event_source");
     }

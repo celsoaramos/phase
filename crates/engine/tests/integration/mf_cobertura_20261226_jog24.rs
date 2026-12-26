@@ -477,3 +477,116 @@ fn breeches_leaves_the_library_of_an_opponent_no_pirate_damaged() {
     assert_eq!(runner.state().objects[&tops[1]].zone, Zone::Library);
     assert_eq!(runner.state().players[2].library.front(), Some(&tops[1]));
 }
+
+// ---------------------------------------------------------------------------
+// Augusta, Order Returned {2}{W} Legendary Creature — Spirit Advisor 1/3,
+// verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const AUGUSTA: &str = "Flying, vigilance\nWhenever Augusta attacks, each player exiles a card \
+from their graveyard. When one or more nonland cards are exiled this way, put that many +1/+1 \
+counters on target attacking creature.";
+
+/// Graveyard contents for P0, P1 and P2: `true` is a nonland card.
+/// Returns the runner, Augusta, the graveyard cards and the size of each
+/// batch of +1/+1 counters put on Augusta.
+fn augusta_attacks(
+    graveyards: [Option<bool>; 3],
+) -> (GameRunner, ObjectId, Vec<ObjectId>, Vec<u32>) {
+    use engine::game::combat::AttackTarget;
+    let mut sc = GameScenario::new_n_player(3, 27);
+    sc.at_phase(Phase::PreCombatMain);
+    let augusta = sc
+        .add_creature_from_oracle(P0, "Augusta, Order Returned", 1, 3, AUGUSTA)
+        .id();
+    let mut cards = Vec::new();
+    for (i, player) in [P0, P1, P2].into_iter().enumerate() {
+        match graveyards[i] {
+            Some(true) => cards.push(
+                sc.add_spell_to_graveyard(player, &format!("Spent {i}"), false)
+                    .id(),
+            ),
+            Some(false) => cards.push(
+                sc.add_land_to_graveyard(player, &format!("Old Land {i}"))
+                    .id(),
+            ),
+            None => {}
+        }
+    }
+    let mut runner = sc.build();
+    {
+        let obj = runner.state_mut().objects.get_mut(&augusta).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(0);
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(augusta, AttackTarget::Player(P1))])
+        .expect("DeclareAttackers should succeed");
+    let mut events = Vec::new();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                events.extend(act(&mut runner, GameAction::PassPriority));
+            }
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                // CR 603.12: the reflexive is put on the stack only after every
+                // player has exiled a card.
+                for card in &cards {
+                    assert_eq!(runner.state().objects[card].zone, Zone::Exile);
+                }
+                events.extend(act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: vec![engine::types::ability::TargetRef::Object(augusta)],
+                    },
+                ));
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let batches = events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::CounterAdded {
+                object_id, count, ..
+            } if *object_id == augusta => Some(*count),
+            _ => None,
+        })
+        .collect();
+    (runner, augusta, cards, batches)
+}
+
+fn plus_one_counters(runner: &GameRunner, id: ObjectId) -> u32 {
+    use engine::types::counter::CounterType;
+    runner.state().objects[&id]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+#[test]
+fn augusta_counts_every_players_nonland_card_exiled_in_one_reflexive_trigger() {
+    // P0 exiles a sorcery, P1 a land, P2 a sorcery: one reflexive trigger
+    // (CR 603.12) puts two +1/+1 counters on the attacking Augusta.
+    let (runner, augusta, cards, batches) = augusta_attacks([Some(true), Some(false), Some(true)]);
+    for card in &cards {
+        assert_eq!(runner.state().objects[card].zone, Zone::Exile);
+    }
+    assert_eq!(batches, vec![2], "one reflexive trigger puts both counters");
+    assert_eq!(plus_one_counters(&runner, augusta), 2);
+}
+
+#[test]
+fn augusta_puts_no_counters_when_only_lands_are_exiled() {
+    // Control: P0 has an empty graveyard; P1 and P2 exile lands. No nonland
+    // card was exiled, so there is no reflexive trigger.
+    let (runner, augusta, cards, batches) = augusta_attacks([None, Some(false), Some(false)]);
+    for card in &cards {
+        assert_eq!(runner.state().objects[card].zone, Zone::Exile);
+    }
+    assert!(batches.is_empty());
+    assert_eq!(plus_one_counters(&runner, augusta), 0);
+}
