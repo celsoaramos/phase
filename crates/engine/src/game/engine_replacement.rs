@@ -8448,8 +8448,12 @@ pub(super) fn apply_post_replacement_effect(
     // its owner's hand", Rescuer Sphinx) picks its objects at resolution; the
     // entering object is not among them, so it must not be injected as a
     // pre-selected subject.
+    //
+    // CR 122.1 + CR 614.12: "As ~ enters, put a phylactery counter on an
+    // artifact you control" (Phylactery Lich) likewise chooses its permanent as
+    // the replacement applies; the entering object is not the recipient.
     let as_enters_population_move = matches!(event, Some(ReplacementEvent::Moved))
-        && matches!(
+        && (matches!(
             &*real_work.effect,
             Effect::ChangeZone {
                 target: TargetFilter::Typed(_),
@@ -8459,7 +8463,15 @@ pub(super) fn apply_post_replacement_effect(
                 selection: crate::types::ability::BounceSelection::AtResolution,
                 ..
             }
-        );
+        ) || (matches!(
+            &*real_work.effect,
+            Effect::PutCounter {
+                target: TargetFilter::Typed(_),
+                ..
+            }
+        ) && !crate::types::ability::TargetChoiceTiming::is_stack(
+            &real_work.target_choice_timing,
+        )));
     // CR 614.6 + CR 615.5 + CR 608.2d: a damage rider that picks from a population ("sacrifice that
     // many permanents", "exile that many cards from your graveyard", "sacrifice an
     // Equipment attached to Outfitted Jouster") names no pre-selected object; the injected

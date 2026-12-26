@@ -61,6 +61,7 @@ use super::oracle_util::{
     parse_ordinal, rewrite_quantity_expr_rounding, strip_after, strip_reminder_text, TextPair,
 };
 use crate::types::ability::filter_contains_filter_prop;
+use crate::types::ability::TargetChoiceTiming;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{AbilityCondition, SiblingCondition, ThisWayCause};
 use crate::types::ability::{
@@ -15364,6 +15365,13 @@ fn as_enters_one_shot_is_admissible(execute: &AbilityDefinition) -> bool {
         if !is_mandatory_unconditional_node(def) {
             return false;
         }
+        // CR 115.1 + CR 614.12: a counter placed on "an artifact you control"
+        // is chosen as the replacement applies, never targeted.
+        if matches!(*def.effect, Effect::PutCounter { .. })
+            && TargetChoiceTiming::is_stack(&def.target_choice_timing)
+        {
+            return false;
+        }
         node = def.sub_ability.as_deref();
     }
     // Kind leg + quantity leg: every own-resolution effect is admitted.
@@ -15427,6 +15435,15 @@ fn admitted_one_shot_effect(effect: &Effect) -> bool {
             scope: EffectScope::All,
             ..
         } => true,
+        // CR 122.1 + CR 614.12: "As ~ enters, put a <kind> counter on an
+        // artifact you control" (Phylactery Lich) — a fixed number of counters
+        // on one permanent its controller chooses among the permanents already
+        // on the battlefield; the entrant itself is not there to be chosen.
+        Effect::PutCounter {
+            count: QuantityExpr::Fixed { .. },
+            target: TargetFilter::Typed(typed),
+            ..
+        } => typed.controller == Some(ControllerRef::You),
         _ => false,
     }
 }
@@ -40719,6 +40736,36 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             ),
             "{body:?}"
         );
+    }
+
+    /// CR 122.1 + CR 614.12: a counter on one artifact you control is chosen
+    /// as the replacement applies (Phylactery Lich); the same counter on
+    /// "target artifact" declares a target and stays declined (CR 115.1).
+    #[test]
+    fn as_enters_one_shot_admits_counter_on_a_chosen_permanent_you_control() {
+        let def = one_shot("As ~ enters, put a phylactery counter on an artifact you control.")
+            .expect("a chosen artifact you control is admitted");
+        let execute = def.execute.expect("the counter placement executes");
+        assert!(!TargetChoiceTiming::is_stack(&execute.target_choice_timing));
+        assert!(
+            matches!(
+                &*execute.effect,
+                Effect::PutCounter {
+                    target: TargetFilter::Typed(typed),
+                    ..
+                } if typed.controller == Some(ControllerRef::You)
+            ),
+            "{execute:?}"
+        );
+        let body = assert_declined_with_twin(
+            "As ~ enters, put a phylactery counter on target artifact.",
+            P_LOSE,
+        );
+        assert!(
+            matches!(&*body.effect, Effect::PutCounter { .. }),
+            "{body:?}"
+        );
+        assert!(one_shot("As ~ enters, put a phylactery counter on an artifact.").is_none());
     }
 
     /// Entrant: a modification of the entering permanent belongs to the

@@ -853,3 +853,113 @@ fn ixidron_face_has_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+const PHYLACTERY_LICH: &str = "Indestructible\nAs this creature enters, put a phylactery counter on an artifact you control.\nWhen you control no permanents with phylactery counters on them, sacrifice this creature.";
+
+fn phylactery_count(runner: &GameRunner, id: ObjectId) -> u32 {
+    runner.state().objects[&id]
+        .counters
+        .get(&CounterType::Generic("phylactery".to_string()))
+        .copied()
+        .unwrap_or(0)
+}
+
+/// Phylactery Lich ({B}{B}{B}, 5/5 Zombie) cast with three players. P0's
+/// artifacts are given by `own_artifacts`; P1 has an artifact of its own,
+/// which "an artifact you control" never reaches.
+fn phylactery_board(own_artifacts: usize) -> (GameRunner, ObjectId, Vec<ObjectId>, ObjectId) {
+    let mut sc = GameScenario::new_n_player(3, 23);
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..3 {
+        sc.add_basic_land(P0, ManaColor::Black);
+    }
+    let lich = sc
+        .add_creature_to_hand_from_oracle(P0, "Phylactery Lich", 5, 5, PHYLACTERY_LICH)
+        .with_subtypes(vec!["Zombie"])
+        .with_keyword(Keyword::Indestructible)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![
+                ManaCostShard::Black,
+                ManaCostShard::Black,
+                ManaCostShard::Black,
+            ],
+            generic: 0,
+        })
+        .id();
+    let own: Vec<ObjectId> = (0..own_artifacts)
+        .map(|i| {
+            sc.add_artifact_from_oracle(P0, &format!("Own Relic {i}"), "")
+                .id()
+        })
+        .collect();
+    let theirs = sc.add_artifact_from_oracle(P1, "Their Relic", "").id();
+    let runner = sc.build();
+    (runner, lich, own, theirs)
+}
+
+/// CR 122.1 + CR 614.12: as the Lich enters, its controller puts a phylactery
+/// counter on one artifact they control — never an opponent's — and the Lich
+/// stays while a permanent with a phylactery counter remains.
+#[test]
+fn phylactery_lich_puts_a_phylactery_counter_on_an_artifact_you_control() {
+    let (mut runner, lich, own, theirs) = phylactery_board(2);
+    runner.cast(lich).resolve();
+    let WaitingFor::ChooseFromZoneChoice {
+        player,
+        cards,
+        count,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected the artifact choice, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, P0);
+    assert_eq!(count, 1);
+    let mut offered = cards.clone();
+    offered.sort();
+    assert_eq!(offered, own, "only the artifacts P0 controls are offered");
+    runner
+        .act(GameAction::SelectCards {
+            cards: vec![own[1]],
+        })
+        .expect("choose the second relic");
+    let state = runner.state();
+    assert_eq!(state.objects[&lich].zone, Zone::Battlefield);
+    assert_eq!(phylactery_count(&runner, own[1]), 1);
+    assert_eq!(phylactery_count(&runner, own[0]), 0);
+    assert_eq!(phylactery_count(&runner, theirs), 0);
+    assert_eq!(phylactery_count(&runner, lich), 0);
+    assert!(
+        state.stack.is_empty(),
+        "with a phylactery permanent the sacrifice trigger never fires"
+    );
+}
+
+/// Control: with no artifact to put the counter on, the Lich controls no
+/// permanent with a phylactery counter and is sacrificed (indestructible does
+/// not stop a sacrifice, CR 701.21a).
+#[test]
+fn phylactery_lich_without_an_artifact_is_sacrificed() {
+    let (mut runner, lich, _own, theirs) = phylactery_board(0);
+    runner.cast(lich).resolve();
+    let state = runner.state();
+    assert_eq!(state.objects[&lich].zone, Zone::Graveyard);
+    assert_eq!(phylactery_count(&runner, theirs), 0);
+}
+
+#[test]
+fn phylactery_lich_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Phylactery Lich",
+            &["Indestructible"],
+            &["Creature"],
+            &["Zombie"],
+            PHYLACTERY_LICH
+        ),
+        Vec::<String>::new()
+    );
+}

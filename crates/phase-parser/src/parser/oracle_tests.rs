@@ -39774,11 +39774,12 @@ fn tibalt_as_enters_emblem_parses_as_moved_self_replacement() {
     );
 }
 
-/// Gate negative (CR 614.12a): Phylactery Lich's as-enters body puts a counter
-/// on an artifact you control — an object effect outside the kind allowlist — so
-/// its frame line keeps its prior `replacement_structure` gap.
+/// CR 122.1 + CR 614.12: Phylactery Lich's as-enters body puts a counter on an
+/// artifact its controller chooses among those they control. It is admitted as
+/// a `Moved` self-to-battlefield replacement whose counter placement chooses at
+/// resolution (no target, CR 115.1), so the frame line has no gap.
 #[test]
-fn phylactery_lich_as_enters_object_effect_body_keeps_prior_shape() {
+fn phylactery_lich_as_enters_counter_on_chosen_artifact_is_a_replacement() {
     let oracle = "Indestructible\nAs this creature enters, put a phylactery counter on an artifact you control.\nWhen you control no permanents with phylactery counters on them, sacrifice this creature.";
     let line = "As this creature enters, put a phylactery counter on an artifact you control.";
     let parsed = parse_oracle_text(
@@ -39788,30 +39789,32 @@ fn phylactery_lich_as_enters_object_effect_body_keeps_prior_shape() {
         &["Creature".into()],
         &["Zombie".into()],
     );
+    let moved = parsed
+        .replacements
+        .iter()
+        .find(|repl| repl.event == ReplacementEvent::Moved)
+        .unwrap_or_else(|| panic!("{:?}", parsed.replacements));
+    let execute = moved.execute.as_ref().expect("the placement executes");
+    assert!(matches!(
+        &*execute.effect,
+        Effect::PutCounter {
+            target: TargetFilter::Typed(_),
+            ..
+        }
+    ));
     assert!(
         !parsed
-            .replacements
+            .abilities
             .iter()
-            .any(|repl| repl.event == ReplacementEvent::Moved),
-        "{:?}",
-        parsed.replacements
-    );
-    assert!(
-        parsed.abilities.iter().any(|ability| matches!(
-            &*ability.effect,
-            Effect::Unimplemented { name, .. } if name == "replacement_structure"
-        )),
+            .any(|ability| matches!(&*ability.effect, Effect::Unimplemented { .. })),
         "{:?}",
         parsed.abilities
     );
-    // Reach-guard: the frame is recognized and the arm itself declines the body,
-    // while the admitted twin is accepted.
     assert!(is_as_self_enters_frame(&normalized_lower_frame_line(
         line,
         "Phylactery Lich"
     )));
-    assert!(parse_as_enters_one_shot_replacement(line, "Phylactery Lich").is_none());
-    assert!(parse_as_enters_one_shot_replacement(AS_ENTERS_LOSE_TWO, "Phylactery Lich").is_some());
+    assert!(parse_as_enters_one_shot_replacement(line, "Phylactery Lich").is_some());
 }
 
 /// The static-shaped routing site runs before Priority 8. Static-shaped frame
