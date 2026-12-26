@@ -3370,10 +3370,10 @@ fn was_dealt_damage_of_a_kind_is_one_parameterized_property() {
     let debug = format!("{parsed:?}");
     assert!(!debug.contains("Unimplemented"), "{name}: {parsed:#?}");
     // The parsed abilities print as JSON: the property carries its damage kind.
-    let compact = debug.split_whitespace().collect::<Vec<_>>().join(" ");
+    let compact: String = debug.chars().filter(|c| !c.is_whitespace()).collect();
     assert_eq!(
         compact
-            .matches(r#""type": "WasDealtDamageThisTurn", "kind": "NoncombatOnly""#)
+            .matches(r#""type":"WasDealtDamageThisTurn","kind":"NoncombatOnly""#)
             .count(),
         1,
         "{name}: {parsed:#?}"
