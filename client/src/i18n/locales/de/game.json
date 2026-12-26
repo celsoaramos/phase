@@ -1969,6 +1969,13 @@
       "title": "Schadensquelle",
       "subtitle": "Wähle eine Quelle"
     },
+    "shieldSplit": {
+      "title": "Schild aufteilen",
+      "subtitle": "Wie viel von {{shield}} ({{remaining}} übrig) verhindert Schaden durch {{source}}? Der Rest geht an die anderen Quellen.",
+      "inputAria": "Zu verhindernder Schaden",
+      "confirm": "Bestätigen",
+      "prevent": "{{value}} von {{source}} verhindern"
+    },
     "manifestDread": {
       "title": "Grauen manifestieren",
       "subtitle": "Wähle eine Karte, die verdeckt manifestiert wird. Die andere geht auf deinen Friedhof.",

@@ -1969,6 +1969,13 @@
       "title": "Fuente de daño",
       "subtitle": "Elige una fuente"
     },
+    "shieldSplit": {
+      "title": "Dividir el escudo",
+      "subtitle": "¿Cuánto de {{shield}} (quedan {{remaining}}) previene el daño de {{source}}? El resto va a las otras fuentes.",
+      "inputAria": "Daño a prevenir",
+      "confirm": "Confirmar",
+      "prevent": "Prevenir {{value}} de {{source}}"
+    },
     "manifestDread": {
       "title": "Manifestar pavor",
       "subtitle": "Elige una carta para manifestar boca abajo. La otra va a tu cementerio.",

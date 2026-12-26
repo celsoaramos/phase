@@ -9195,6 +9195,15 @@ pub enum FilterProp {
     /// happen doesn't count). Checks the incarnation-keyed
     /// `creatures_fought_this_turn` set on GameState.
     FoughtThisTurn,
+    /// CR 702.154c: Creature enlisted another creature this combat (its enlist
+    /// cost was paid by tapping that creature). Checks the incarnation-keyed
+    /// `CombatState::enlisted_attackers_this_combat` ledger.
+    EnlistedThisCombat,
+    /// CR 508.1d: Creature was declared as an attacker this combat while a
+    /// requirement to attack applied to it ("if that creature had to attack this
+    /// combat" — Firkraag, Cunning Instigator). Checks the attacker's declaration
+    /// basis in `CombatState`, by exact incarnation.
+    HadToAttackThisCombat,
     /// CR 602.2: one of the permanent's activated abilities (loyalty or not) was
     /// activated this turn — "planeswalker that was activated this turn" (Cut
     /// Short). Reads the per-turn activation tally keyed by the activating
@@ -9524,6 +9533,8 @@ impl FilterProp {
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
+            | FilterProp::EnlistedThisCombat
+            | FilterProp::HadToAttackThisCombat
             | FilterProp::ActivatedThisTurn
             | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
@@ -10844,6 +10855,8 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -11124,6 +11137,8 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -11446,6 +11461,8 @@ pub fn filter_prop_grammar_any(
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
+            | FilterProp::EnlistedThisCombat
+            | FilterProp::HadToAttackThisCombat
             | FilterProp::ActivatedThisTurn
             | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
@@ -11688,6 +11705,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::DescendedThisTurn
         | QuantityRef::CardsCycled { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+        | QuantityRef::AbilitiesActivatedThisTurn { .. }
         | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::PlayerActionsThisTurn { .. }
         | QuantityRef::DungeonsCompleted
@@ -12159,6 +12177,8 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -12600,6 +12620,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::DescendedThisTurn
         | QuantityRef::CardsCycled { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+        | QuantityRef::AbilitiesActivatedThisTurn { .. }
         | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::PlayerActionsThisTurn { .. }
         | QuantityRef::DungeonsCompleted
@@ -14909,6 +14930,8 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -15159,6 +15182,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::TurnStartSnapshot { player, .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
+        | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
         | QuantityRef::CardsDiscardedThisTurn { player }
         | QuantityRef::PlayerChosenNumber { player }
         | QuantityRef::PlayerActionsThisTurn { player, .. }
@@ -17084,6 +17108,19 @@ pub enum QuantityRef {
     /// `GameState::loyalty_abilities_activated_this_turn` and incremented in
     /// `finalize_loyalty_activation`.
     LoyaltyAbilitiesActivatedThisTurn { player: PlayerScope },
+    /// CR 602.2 + CR 603.4: Number of activated abilities (other than mana
+    /// abilities, which are not journaled) the scoped player has activated this
+    /// turn, optionally only those whose source was in `source_zone` when the
+    /// ability was announced — "activated an ability of a card in a graveyard
+    /// this turn" (Laboratory Drudge). Reads the per-player activation journal
+    /// (`GameState::abilities_activated_this_turn_by_player`), whose records
+    /// carry the announcement zone, so a cost that exiles the card from the
+    /// graveyard still counts as a graveyard activation.
+    AbilitiesActivatedThisTurn {
+        player: PlayerScope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_zone: Option<crate::types::zones::Zone>,
+    },
     /// CR 117.1 + CR 601.2: Number of spells cast this game by players in
     /// `scope`, optionally filtered by spell characteristics (mirrors
     /// `SpellsCast`).
@@ -17398,6 +17435,7 @@ impl QuantityRef {
             | QuantityRef::LandsPlayedThisTurn { player, .. }
             | QuantityRef::PlayerChosenNumber { player }
             | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
+            | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
             | QuantityRef::CardsDiscardedThisTurn { player }
             | QuantityRef::TokensCreatedThisTurn { player, .. }
             | QuantityRef::PlayerActionsThisTurn { player, .. } => Some(player),
@@ -17654,6 +17692,7 @@ impl QuantityRef {
             | QuantityRef::DescendedThisTurn
             | QuantityRef::CardsCycled { .. }
             | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+            | QuantityRef::AbilitiesActivatedThisTurn { .. }
             | QuantityRef::CardsDrawnLastTurn { .. }
             | QuantityRef::TurnStartSnapshot { .. }
             | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
@@ -17703,6 +17742,7 @@ impl QuantityRef {
             | QuantityRef::LandsPlayedThisTurn { player, .. }
             | QuantityRef::PlayerChosenNumber { player }
             | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
+            | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
             | QuantityRef::CardsDiscardedThisTurn { player }
             | QuantityRef::TokensCreatedThisTurn { player, .. }
             | QuantityRef::PlayerActionsThisTurn { player, .. } => Some(player),
@@ -17893,6 +17933,13 @@ pub enum DamageGroupKey {
     /// thresholds, where the axis is exact. A future per-object-incarnation axis
     /// belongs to a separate variant.
     Target,
+    /// CR 120.1 + CR 608.2i: Group records by the (source, recipient) PAIR — "the
+    /// greatest amount of damage dealt by a source to a permanent or player this
+    /// turn" (Impact Resonance). Each partition is everything one source dealt
+    /// to one recipient this turn; `Max` picks the largest such pair, so one
+    /// source's hits on different recipients never add up, and neither do
+    /// different sources' hits on one recipient.
+    SourceAndTarget,
 }
 
 /// A measurable property of a game object for aggregate queries.
@@ -18707,7 +18754,8 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. } | QuantityRef::PlayerChosenNumber { .. }
-        | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. } | QuantityRef::CardsDiscardedThisTurn { .. }
+        | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+        | QuantityRef::AbilitiesActivatedThisTurn { .. } | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::TokensCreatedThisTurn { .. } | QuantityRef::PlayerActionsThisTurn { .. }
         | QuantityRef::SacrificedThisTurn { .. } | QuantityRef::BattlefieldEntriesThisTurn { .. }
         // Populations, filters, journals, and aggregates.
@@ -24912,6 +24960,25 @@ fn is_default_library_shuffle_mode(mode: &LibraryShuffleMode) -> bool {
     mode.is_per_object()
 }
 
+/// CR 701.20a + CR 701.20e: who an object disclosure shows the card to.
+/// Revealing shows it to all players; looking at it shows it only to the
+/// specified player — the controller of the instruction. Looking otherwise
+/// follows the same rules as revealing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum CardDisclosure {
+    /// CR 701.20a: show the card to all players.
+    #[default]
+    Reveal,
+    /// CR 701.20e: show the card only to the instruction's controller.
+    Look,
+}
+
+impl CardDisclosure {
+    pub fn is_reveal(&self) -> bool {
+        matches!(self, CardDisclosure::Reveal)
+    }
+}
+
 /// CR 701.20a + CR 608.2c: How the *set* of matching cards found by an
 /// [`Effect::RevealUntil`] is dispensed once the until-loop terminates.
 ///
@@ -28688,12 +28755,16 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         on_decline: Option<Box<AbilityDefinition>>,
     },
-    /// CR 701.20: Reveal a specific object (resolved from `target`) to all players.
+    /// CR 701.20: Reveal a specific object (resolved from `target`) to all players,
+    /// or, with `disclosure: Look`, show it only to the ability's controller
+    /// (CR 701.20e — "Look at target face-down creature").
     /// Distinct from `RevealHand` (zone-wide) and `RevealTop` (library depth-N).
     /// Per CR 701.20b, revealing does not move the card.
     Reveal {
         #[serde(default = "default_target_filter_self_ref")]
         target: TargetFilter,
+        #[serde(default, skip_serializing_if = "CardDisclosure::is_reveal")]
+        disclosure: CardDisclosure,
     },
     /// CR 101.4 + CR 608.2c: Publish the numbers `players` secretly chose earlier
     /// in this resolution — "then all players reveal those numbers
@@ -32229,7 +32300,7 @@ fn effect_primary_target_supplies_player_target(effect: &Effect) -> bool {
 /// Down asking for an extra target while Rabid Bite (plain creature recipient)
 /// was already correct — so it can only drop a redundant slot, never a real one.
 pub fn one_sided_fight_source_supplies_quantity_creature(effect: &Effect) -> bool {
-    let amount = match effect {
+    let (amount, each_target) = match effect {
         Effect::DealDamage {
             damage_source: Some(DamageSource::Target),
             amount,
@@ -32244,9 +32315,33 @@ pub fn one_sided_fight_source_supplies_quantity_creature(effect: &Effect) -> boo
             damage_source: Some(DamageSource::Target),
             amount,
             ..
-        } => amount,
+        } => (amount, false),
+        // CR 120.1 + CR 601.2c: with `EachTarget`, each leading declared object
+        // target is a source and "their power" reads each one in turn (Tandem
+        // Takedown: "They each deal damage equal to their power to another
+        // target creature, planeswalker, or battle"). The sources are already
+        // declared, so the magnitude is no new instance of "target" — unless
+        // the quantity prints its own target, which keeps its slot.
+        Effect::DealDamage {
+            damage_source: Some(DamageSource::EachTarget),
+            amount,
+            ..
+        } => (amount, true),
         _ => return false,
     };
+    if each_target
+        && matches!(
+            amount,
+            QuantityExpr::Ref {
+                qty: QuantityRef::Power {
+                    target_slot: PowerTargetSlot::Announces(_),
+                    ..
+                }
+            }
+        )
+    {
+        return false;
+    }
     // CR 208.1: the magnitude reads the Target-scoped source object's P/T — the
     // same object `damage_source: Target` reads. Recipient-scoped or fixed
     // magnitudes keep their own slots.
@@ -33079,6 +33174,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::LandsPlayedThisTurn { player, .. }
         | QuantityRef::PlayerChosenNumber { player }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
+        | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
         | QuantityRef::CardsDiscardedThisTurn { player }
         | QuantityRef::TokensCreatedThisTurn { player, .. }
         | QuantityRef::PlayerActionsThisTurn { player, .. }
@@ -33514,6 +33610,8 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -33805,6 +33903,8 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -36178,8 +36278,25 @@ impl Effect {
                     ..
                 })
             );
+        // CR 603.7c: a future event whose object filter names the creating
+        // resolution's set ("choose a creature. Whenever that creature deals
+        // combat damage …") refers to those objects. Only the explicit set
+        // sentinel counts here: a bare `ParentTarget`/`Any` filter in an event
+        // trigger names the parent's targets or any object, not the set.
+        let event_subject_names_set = match condition {
+            DelayedTriggerCondition::WheneverEvent { trigger, .. } => [
+                &trigger.valid_card,
+                &trigger.valid_source,
+                &trigger.valid_target,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|filter| filter.delayed_set_operand(false)),
+            _ => false,
+        };
         returns_exiled_event_subject
             || counts_creating_mill
+            || event_subject_names_set
             || subject.is_some_and(|filter| filter.delayed_set_operand(contextual))
             || body.delayed_body_reads_creating_set(contextual)
     }
@@ -46196,6 +46313,13 @@ pub enum TriggerCondition {
     /// resolution; the count model lets the resolution-time re-check stay correct.
     FirstTimeObjectTappedThisTurn,
 
+    /// CR 508.1f + CR 603.4: True iff the triggering `PermanentTapped` event is
+    /// the tap of declaring that creature as an attacker. Negated, it is "if it
+    /// isn't being declared as an attacker" (Verity Circle, Rhoda, Geist
+    /// Avenger). Read from the event, so the resolution-time re-check sees the
+    /// same tap.
+    ObjectTappedByAttackDeclaration,
+
     /// CR 122.1 + CR 603.4: True iff the triggering object (the permanent that
     /// received one or more counters) has had counters put on it exactly once so
     /// far this turn — i.e. this is the first time. Read from
@@ -46781,6 +46905,7 @@ impl TriggerCondition {
             | TriggerCondition::DealtDamageBySourceThisTurn
             | TriggerCondition::DealtDamageThisTurnBySource { .. }
             | TriggerCondition::FirstTimeObjectTappedThisTurn
+            | TriggerCondition::ObjectTappedByAttackDeclaration
             | TriggerCondition::FirstTimeObjectCountersAddedThisTurn
             | TriggerCondition::WasType { .. }
             | TriggerCondition::LifeTotalGE { .. }
@@ -46938,6 +47063,7 @@ impl TriggerCondition {
             | TriggerCondition::DealtDamageBySourceThisTurn
             | TriggerCondition::DealtDamageThisTurnBySource { .. }
             | TriggerCondition::FirstTimeObjectTappedThisTurn
+            | TriggerCondition::ObjectTappedByAttackDeclaration
             | TriggerCondition::FirstTimeObjectCountersAddedThisTurn
             | TriggerCondition::FirstTimeObjectCountersOfTypeAddedThisTurn { .. }
             | TriggerCondition::WasType { .. }
@@ -47328,6 +47454,15 @@ pub enum ReplacementCondition {
         source: ObjectId,
         controller: PlayerId,
     },
+    /// CR 611.2b + CR 702.26f: the PRESENCE reading of the host-duration gate
+    /// ("for as long as this Saga remains on the battlefield" — Old Fat Spider
+    /// Can't See Me chapter II): applies only while the captured `source` is on
+    /// the battlefield and phased in. The control axis is deliberately absent —
+    /// a control change of the source does not end this duration, which is
+    /// what keeps it apart from `ControllerControlsSource`. Captured at install
+    /// time by the resolver that hosts the effect; once the gate lapses the
+    /// effect is pruned so it never begins again (CR 611.2b).
+    SourceOnBattlefield { source: ObjectId },
     /// "unless you revealed a [type] card" / "unless you paid {mana}"
     /// CR 614.1d — Generic condition text that the engine does not yet decompose further.
     /// Using this variant lets the replacement be recognized for coverage while deferring
@@ -47375,7 +47510,8 @@ impl ReplacementCondition {
             | Self::ClassLevelGE { .. }
             | Self::DuringUntapStep { .. }
             | Self::DuringDrawStep { .. }
-            | Self::ControllerControlsSource { .. } => None,
+            | Self::ControllerControlsSource { .. }
+            | Self::SourceOnBattlefield { .. } => None,
         }
     }
 }
@@ -50980,14 +51116,18 @@ pub fn host_gate_enforceable(replacement: &ReplacementDefinition) -> bool {
 /// — a prevention shield has no such gate, so it would install with no lifetime
 /// the engine can end.
 ///
-/// Reachable, measured over the parsed corpus: Old Fat Spider Can't See Me
-/// chapter II states "for as long as this Saga remains on the battlefield" on a
-/// prevention clause, which lands in the refused set. Before this guard it
-/// resolved successfully and installed nothing.
+/// The presence duration ("for as long as this Saga remains on the
+/// battlefield" — Old Fat Spider Can't See Me chapter II) is the one host
+/// reading this seam CAN enforce, through the
+/// `ReplacementCondition::SourceOnBattlefield` gate, so it is answered first by
+/// [`prevention_shield_tracks_source_presence`] and never refused here.
 pub fn prevention_shield_is_refused(
     prevention_duration: Option<&crate::types::ability::Duration>,
     ability_duration: Option<&crate::types::ability::Duration>,
 ) -> bool {
+    if prevention_shield_tracks_source_presence(prevention_duration, ability_duration) {
+        return false;
+    }
     let effective = match expiry_from_duration(prevention_duration) {
         ReplacementDurationExpiry::Unstated => expiry_from_duration(ability_duration),
         stated => stated,
@@ -50995,6 +51135,26 @@ pub fn prevention_shield_is_refused(
     matches!(
         effective,
         ReplacementDurationExpiry::GateControlled | ReplacementDurationExpiry::Unsupported
+    )
+}
+
+/// CR 611.2b + CR 702.26f + CR 615.3: is this prevention shield's stated
+/// lifetime "for as long as [its source] remains on the battlefield"? Same
+/// fallback order as [`prevention_shield_is_refused`] (the clause's own window
+/// first, the resolving ability's only when the clause states none).
+///
+/// The prevention seam enforces this one presence duration with the
+/// `ReplacementCondition::SourceOnBattlefield` gate captured at install, plus
+/// the lapse prunes that keep it from beginning again — so it is answered here,
+/// ahead of the shared `expiry_from_duration` classification, which keeps the
+/// duration `Unsupported` for every other replacement seam.
+pub fn prevention_shield_tracks_source_presence(
+    prevention_duration: Option<&crate::types::ability::Duration>,
+    ability_duration: Option<&crate::types::ability::Duration>,
+) -> bool {
+    matches!(
+        prevention_duration.or(ability_duration),
+        Some(crate::types::ability::Duration::WhileHostOnBattlefield)
     )
 }
 

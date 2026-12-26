@@ -753,6 +753,11 @@ pub(crate) fn activation_ability_definition(
             state, source_id, cost,
         ));
     }
+    // CR 606.4 + CR 606.5: a loyalty ability's activation cost includes every
+    // additional loyalty cost (Carth the Lion), folded into one loyalty cost.
+    if let Some(cost) = ability.cost.as_mut() {
+        super::planeswalker::apply_loyalty_cost_modifiers(state, source_id, cost);
+    }
     if matches!(ability.effect.as_ref(), Effect::Encore) {
         if let Some(ref mut cost) = ability.cost {
             super::keywords::concretize_encore_mana_value_in_ability_cost(state, source_id, cost);
@@ -1433,6 +1438,8 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -6958,6 +6965,15 @@ fn exile_permission_sources(state: &GameState, player: PlayerId) -> Vec<ExilePer
                             None
                         }
                         ExileCastGrantee::EachPlayerOwnExiles => Some(player),
+                        // CR 102.1: "during each player's turn, that player may
+                        // …" grants only the active player, whoever controls
+                        // the source; the whole pool is theirs to use.
+                        ExileCastGrantee::ActivePlayer => {
+                            if !super::players::is_turn_player(state, player) {
+                                return None;
+                            }
+                            None
+                        }
                     };
                     definition
                         .affected
@@ -17349,6 +17365,8 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::AttackedThisTurn { .. }
                 | FilterProp::BlockedThisTurn
                 | FilterProp::FoughtThisTurn
+                | FilterProp::EnlistedThisCombat
+                | FilterProp::HadToAttackThisCombat
                 | FilterProp::ActivatedThisTurn
                 | FilterProp::TurnedFaceUpThisTurn
                 | FilterProp::AttackedOrBlockedThisTurn
@@ -40084,6 +40102,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::LandsPlayedThisTurn { player, .. }
         | QuantityRef::PlayerChosenNumber { player }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
+        | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
         | QuantityRef::CardsDiscardedThisTurn { player }
         | QuantityRef::PlayerActionsThisTurn { player, .. } => {
             player_scope_reads_chosen_target(player, read)
@@ -40605,6 +40624,8 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn

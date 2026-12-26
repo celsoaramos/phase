@@ -559,6 +559,10 @@ pub(crate) fn admits_type_phrase_controller(controller: &ControllerRef) -> bool 
         | ControllerRef::DefendingPlayer { .. }
         | ControllerRef::EnchantedPlayer
         | ControllerRef::ActivePlayer => true,
+        // CR 102.4: "your team controls" ("another Warrior your team controls
+        // enters" — Thrasher Brute); the runtime filter reads `YourTeam` as the
+        // source's controller or a teammate, wherever the phrase is read.
+        ControllerRef::YourTeam => true,
         // The chosen player is excluded from the SHARED set: the folding
         // path's remainder-coupled callers (the quantity "the number of"
         // path, static subjects) own their trailing controller scope via
@@ -568,8 +572,7 @@ pub(crate) fn admits_type_phrase_controller(controller: &ControllerRef) -> bool 
         // `admits_suffix_controller`.
         ControllerRef::SourceChosenPlayer => false,
         // The grammar never yields these as a direct subject.
-        ControllerRef::YourTeam
-        | ControllerRef::ScopedPlayer
+        ControllerRef::ScopedPlayer
         | ControllerRef::ParentTargetController
         | ControllerRef::EventTargetController
         | ControllerRef::ParentTargetOwner

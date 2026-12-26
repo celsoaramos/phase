@@ -4775,6 +4775,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::RevealHand { .. }
         | StaticMode::RevealFirstDraw
         | StaticMode::SurveilLookAdditional { .. }
+        | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::GraveyardCastPermission { .. }
         | StaticMode::TopOfLibraryCastPermission { .. }
         | StaticMode::TopOfLibraryHasPlot
@@ -4851,6 +4852,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::IgnoreLandwalkForBlocking { .. }
         | StaticMode::CanActivateAbilitiesAsThoughHaste
         | StaticMode::CanBlockShadow
+        | StaticMode::CanBlockWhileTapped
         | StaticMode::CanBlockAsThoughReach { .. }
         | StaticMode::AssignNoCombatDamage
         | StaticMode::UntapsDuringEachOtherPlayersUntapStep

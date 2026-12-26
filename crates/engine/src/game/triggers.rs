@@ -19012,6 +19012,8 @@ fn latched_property_kind(
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -20818,7 +20820,8 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::TurnStartSnapshot { player, .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
         | QuantityRef::CardsDiscardedThisTurn { player }
-        | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player } => {
+        | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
+        | QuantityRef::AbilitiesActivatedThisTurn { player, .. } => {
             player_scope_unbound(player, reader)
         }
         QuantityRef::SacrificedThisTurn { player, filter }
@@ -21743,6 +21746,8 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -25343,6 +25348,16 @@ fn evaluate_trigger_condition_with_source(
                 _ => None,
             })
             .is_some_and(|id| state.object_tap_count_this_turn.get(&id).copied() == Some(1)),
+        // CR 508.1f + CR 603.4: the triggering tap is the one that declared the
+        // creature as an attacker. The event carries it, so the resolution-time
+        // re-check reads the same tap.
+        TriggerCondition::ObjectTappedByAttackDeclaration => matches!(
+            trigger_event,
+            Some(GameEvent::PermanentTapped {
+                occasion: crate::types::events::TapOccasion::AttackDeclaration,
+                ..
+            })
+        ),
         // CR 122.1 + CR 603.4: "if it's the first time counters have been put on
         // that creature this turn" — the intervening-if subject is the object
         // carried by the `CounterAdded` event (the creature that just received
@@ -25512,12 +25527,11 @@ fn evaluate_trigger_condition_with_source(
         // CR 603.4 + CR 701.9a: Intervening-if on the triggering event's object
         // (e.g. the discarded card). The object may already have left the hand,
         // so fall back to LKI when the live object no longer matches.
-        TriggerCondition::EventObjectMatchesFilter { filter } => trigger_event
-            .and_then(crate::game::targeting::extract_source_from_event)
-            .is_some_and(|object_id| {
-                let ctx = source_context.map_or_else(FilterContext::neutral, |source| {
-                    FilterContext::from_trigger_source_with_controller(source, controller)
-                });
+        TriggerCondition::EventObjectMatchesFilter { filter } => {
+            let ctx = source_context.map_or_else(FilterContext::neutral, |source| {
+                FilterContext::from_trigger_source_with_controller(source, controller)
+            });
+            let object_matches = |object_id: ObjectId| {
                 if super::filter::matches_target_filter(state, object_id, filter, &ctx) {
                     return true;
                 }
@@ -25526,7 +25540,22 @@ fn evaluate_trigger_condition_with_source(
                         state, object_id, lki, filter, &ctx,
                     )
                 })
-            }),
+            };
+            match trigger_event {
+                // CR 120.1 + CR 510.2 + CR 603.4: the un-expanded aggregate
+                // per-player combat-damage event reaches the early intervening-if
+                // gate before per-source expansion (see
+                // `DamagedPlayerIsEventSourceOwner` below); it passes when any of
+                // its sources matches, and each expanded per-source event is
+                // checked again on its own source.
+                Some(GameEvent::CombatDamageDealtToPlayer { source_amounts, .. }) => source_amounts
+                    .iter()
+                    .any(|(object_id, _)| object_matches(*object_id)),
+                _ => trigger_event
+                    .and_then(crate::game::targeting::extract_source_from_event)
+                    .is_some_and(object_matches),
+            }
+        }
         // CR 120.1 + CR 108.3: "deals combat damage to its owner" — the damaged
         // player must be the owner of the object that dealt the damage (CR 120.1:
         // the object that deals damage is the source of that damage). Two event
@@ -30286,6 +30315,7 @@ pub mod tests {
                 object_id: milled,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             }),
             EventContextSeedTiming::StackPush,
         );
@@ -45242,6 +45272,7 @@ pub mod tests {
                 object_id: tapped,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             }],
         );
         pending.collect(
@@ -45250,6 +45281,7 @@ pub mod tests {
                 object_id: tapped,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             }],
         );
 
@@ -45282,6 +45314,7 @@ pub mod tests {
                 object_id: cancelled_tap,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             }],
         );
         drop(cancelled);
@@ -46171,6 +46204,7 @@ pub mod tests {
             object_id: tapped,
             caused_by: None,
             incarnation: None,
+            occasion: Default::default(),
         };
 
         // No taps recorded yet → false.
@@ -46208,6 +46242,7 @@ pub mod tests {
             object_id: ObjectId(99),
             caused_by: None,
             incarnation: None,
+            occasion: Default::default(),
         };
         assert!(!check_trigger_condition(
             &state,
@@ -46253,16 +46288,19 @@ pub mod tests {
                 object_id: a,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             },
             GameEvent::PermanentTapped {
                 object_id: b,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             },
             GameEvent::PermanentTapped {
                 object_id: a,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             },
         ];
         observe_object_taps(&mut state, &events);
@@ -46284,11 +46322,13 @@ pub mod tests {
                 object_id: tapped,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             },
             GameEvent::PermanentTapped {
                 object_id: tapped,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             },
             GameEvent::CounterAdded {
                 object_id: countered,
@@ -47925,6 +47965,7 @@ pub mod tests {
             object_id: subject,
             caused_by: None,
             incarnation: None,
+            occasion: Default::default(),
         };
 
         assert!(check_trigger_condition_with_source(
@@ -58820,6 +58861,7 @@ pub mod tests {
             object_id: victim,
             caused_by: Some(tapper),
             incarnation: None,
+            occasion: Default::default(),
         }];
 
         state.waiting_for = if settled {

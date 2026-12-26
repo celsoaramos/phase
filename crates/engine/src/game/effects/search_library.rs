@@ -320,7 +320,7 @@ fn assign_each_chosen_to_distinct_slot(
     })
 }
 
-fn selection_has_distinct_quality(
+pub(crate) fn selection_has_distinct_quality(
     state: &GameState,
     chosen: &[crate::types::identifiers::ObjectId],
     quality: &SharedQuality,

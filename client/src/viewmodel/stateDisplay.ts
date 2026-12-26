@@ -110,6 +110,7 @@ export const DECISION_BY_VARIANT: Record<WaitingFor["type"], DecisionId> = {
   OpponentGuess: "decide",
   SpellbookDraft: "chooseCards",
   DamageSourceChoice: "targets",
+  ShieldPreventionSplit: "decide",
   ModeChoice: "castOrEnter",
   AbilityModeChoice: "castOrEnter",
   DiscardToHandSize: "discard",

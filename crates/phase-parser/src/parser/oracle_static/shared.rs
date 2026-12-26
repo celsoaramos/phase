@@ -1505,6 +1505,8 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -3733,6 +3735,14 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     }
 
     if let Some(defs) = parse_gated_top_card_look_and_cast(&tp) {
+        return defs;
+    }
+
+    // CR 609.4b: one any-color concession with a spell scope and an
+    // activation-source scope (Nathan Drake, Treasure Hunter).
+    if let Some(defs) =
+        super::restriction::try_parse_spend_any_color_to_cast_or_activate(&stripped, &lower)
+    {
         return defs;
     }
 

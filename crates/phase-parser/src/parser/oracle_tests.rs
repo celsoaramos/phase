@@ -10286,7 +10286,8 @@ fn devourer_of_destiny_opening_hand_reveal_creates_first_upkeep_dig() {
     assert!(matches!(
         &*begin_game.effect,
         Effect::Reveal {
-            target: TargetFilter::SelfRef
+            target: TargetFilter::SelfRef,
+            ..
         }
     ));
 
@@ -36085,22 +36086,18 @@ fn parsed_effect_collectors_include_trigger_execution_trees() {
 /// unsupported. `demote_unbound_delayed_sweeps` replaces a delayed graveyard
 /// move whose swept objects were never bound to a concrete set with an
 /// `Effect::unimplemented`, because that shape provably strands the swept card
-/// (its `ParentTarget` resolves to the parent instruction's target — for
-/// Grinning Totem the targeted OPPONENT, not the exiled card) while the card
-/// would otherwise report as fully supported.
+/// (its `ParentTarget` resolves to the parent instruction's target, not the
+/// exiled card) while the card would otherwise report as fully supported.
 ///
-/// Two cards share the shape, so this is a class guard, not a card special
-/// case. Reverting the pass drops every key here and silently re-promotes both
-/// to "supported". Glimpse the Impossible left the class when its plural
-/// "if any of those cards remain exiled" gate became a bound sweep
-/// (`strip_remaining_exiled_set_gate`; `tests/integration/glimpse_the_impossible.rs`).
+/// Reverting the pass drops the key here and silently re-promotes the card to
+/// "supported". Glimpse the Impossible left the class when its plural "if any
+/// of those cards remain exiled" gate became a bound sweep
+/// (`strip_remaining_exiled_set_gate`; `tests/integration/glimpse_the_impossible.rs`),
+/// and Grinning Totem when the singular "if you haven't played it" gate did
+/// (same function). Bank Job's gate guards a Treasure, so it is not redundant.
 #[test]
 fn unbound_delayed_graveyard_sweep_stays_honestly_unimplemented() {
     let cases = [
-        (
-            "Grinning Totem",
-            "{2}, {T}, Sacrifice this artifact: Search target opponent's library for a card and exile it. Then that player shuffles. Until the beginning of your next upkeep, you may play that card. At the beginning of your next upkeep, if you haven't played it, put it into its owner's graveyard.",
-        ),
         (
             "Bank Job",
             "At the beginning of your upkeep, exile the bottom creature card of your library. You may cast that card this turn. At the beginning of the next end step, if that card is still exiled, put it into your graveyard and create a Treasure token.",
@@ -36346,9 +36343,9 @@ fn unenforceable_untap_rider_lifetime_stays_honestly_unimplemented() {
         "the CONTROL wording must still lower to AddTargetReplacement"
     );
 
-    // Old Fat Spider Can't See Me chapter II has both an unsupported source
-    // target and a presence lifetime. The earlier target-role refusal must
-    // remain honest instead of reaching the replacement lifetime seam.
+    // Old Fat Spider Can't See Me chapter II pairs an optional declared damage
+    // source with the presence lifetime, which the prevention seam enforces
+    // (CR 611.2b + CR 702.26f), so the net leaves it standing.
     let saga = parse_oracle_text(
         "(As this Saga enters and after your draw step, add a lore counter. \
          Sacrifice after IV.)\nI — Target creature you control gains hexproof for \
@@ -36361,11 +36358,8 @@ fn unenforceable_untap_rider_lifetime_stays_honestly_unimplemented() {
         &["Saga".to_string()],
     );
     assert!(
-        unimplemented_keys(&saga)
-            .iter()
-            .any(|k| k == "prevent_damage_recipient_target_role"),
-        "the printed prevention clause must retain its earlier target-role \
-         refusal; keys={:?}",
+        unimplemented_keys(&saga).is_empty(),
+        "the presence prevention is enforceable; keys={:?}",
         unimplemented_keys(&saga),
     );
 
@@ -39220,13 +39214,12 @@ fn rent_is_due_if_you_do_binds_otherwise() {
 /// pay {X}. When you do, this creature deals X damage to any target."
 ///
 /// Same SURFACE as Bogardan Phoenix (trailing `if` + `Otherwise`), so the hoist
-/// suppression applies to it too — but its antecedent condition ("the first or
-/// second time this ability has resolved this turn") is a genuine Mode-A parser
-/// gap, and its else branch contains a CR 603.12 reflexive trigger. Nothing here
-/// is supported, so the card must keep an honest `Effect::Unimplemented` marker
-/// rather than silently reporting as covered.
+/// suppression applies to it too. Its antecedent ("the first or second time
+/// this ability has resolved this turn") reads as at most two resolutions
+/// (CR 608.2c), so the Otherwise binds to it; the CR 603.12 "When you do"
+/// reflexive follows only the otherwise branch, the one offering the payment.
 #[test]
-fn rose_room_treasurer_otherwise_remains_fallback() {
+fn rose_room_treasurer_otherwise_binds_to_its_antecedent() {
     let r = parse(
         "Alliance — Whenever another creature you control enters, create a Treasure token if this is the first or second time this ability has resolved this turn. Otherwise, you may pay {X}. When you do, this creature deals X damage to any target.",
         "Rose Room Treasurer",
@@ -39241,10 +39234,30 @@ fn rose_room_treasurer_otherwise_remains_fallback() {
         .find(|t| t.execute.is_some())
         .unwrap_or_else(|| panic!("no Alliance trigger parsed: {r:#?}"));
     let execute = alliance.execute.as_deref().expect("trigger has a body");
+    assert!(!has_unimplemented(execute), "{execute:#?}");
     assert!(
-        has_unimplemented(execute),
-        "an unparsed antecedent must keep the honest gap marker rather than \
-         binding an Otherwise it cannot evaluate: {execute:#?}"
+        matches!(
+            execute.condition,
+            Some(AbilityCondition::AbilityUseCountThisTurn {
+                comparator: Comparator::LE,
+                n: 2,
+                ..
+            })
+        ),
+        "{execute:#?}"
+    );
+    assert!(execute.sub_ability.is_none(), "{execute:#?}");
+    let otherwise = execute.else_ability.as_deref().expect("otherwise branch");
+    assert!(otherwise.optional, "{otherwise:#?}");
+    assert!(
+        otherwise
+            .sub_ability
+            .as_deref()
+            .is_some_and(|reflexive| matches!(
+                reflexive.condition,
+                Some(AbilityCondition::WhenYouDo)
+            )),
+        "{otherwise:#?}"
     );
 }
 
@@ -45847,7 +45860,8 @@ fn eladamri_reveals_a_card_from_hand_or_library_top() {
         matches!(
             &*reveal.effect,
             Effect::Reveal {
-                target: TargetFilter::ParentTarget
+                target: TargetFilter::ParentTarget,
+                ..
             }
         ),
         "{:?}",

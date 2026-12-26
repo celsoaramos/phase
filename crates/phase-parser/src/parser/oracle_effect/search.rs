@@ -95,7 +95,19 @@ pub(super) fn parse_search_library_details(
         let filter_text = &tail[..idx];
         let qty_tail = &tail[idx + " equal to ".len()..];
         let qty_end = qty_tail.find([',', '.']).unwrap_or(qty_tail.len());
-        let qty = oracle_quantity::parse_cda_quantity(qty_tail[..qty_end].trim())?;
+        let qty_text = qty_tail[..qty_end].trim();
+        // CR 608.2c: a bare "the difference" back-references the two operands an
+        // earlier comparison of the same chain established (Boreas Charger's
+        // "choose an opponent who controls more lands than you"); emit the
+        // deferred placeholder the chunk loop binds.
+        let qty = if all_consuming(tag::<_, _, OracleError<'_>>("the difference"))
+            .parse(qty_text)
+            .is_ok()
+        {
+            super::difference_anaphor_placeholder()
+        } else {
+            oracle_quantity::parse_cda_quantity(qty_text)?
+        };
         Some((filter_text, qty))
     });
 
@@ -3005,6 +3017,33 @@ pub(super) fn is_battlefield_search_split_clause(lower: &str) -> bool {
 
 pub(super) fn parse_search_destination(lower: &str) -> Zone {
     parse_stated_search_destination(lower).unwrap_or(Zone::Hand)
+}
+
+/// CR 701.23a + CR 608.2c: the found card's delivery as the search's own sentence
+/// states it ("…, reveal it, and put it into your hand."), else as a later
+/// sentence of the ability states it ("Search your library for a creature card
+/// …. Put that card onto the battlefield" — Eldritch Evolution). Reading the
+/// search sentence first keeps a later conditional override ("If this spell was
+/// kicked, put those cards onto the battlefield instead" — The Five Doctors; From
+/// Father to Son) from becoming the default delivery.
+pub(super) fn parse_search_delivery_destination(full_lower: &str) -> Option<Zone> {
+    parse_stated_search_destination(search_sentence(full_lower))
+        .or_else(|| parse_stated_search_destination(full_lower))
+}
+
+/// The sentence of `full_lower` that holds its first "search" instruction.
+fn search_sentence(full_lower: &str) -> &str {
+    let Some((offset, _, _)) =
+        nom_primitives::scan_at_word_boundaries_with_offset(full_lower, |i| {
+            tag::<_, _, OracleError<'_>>("search ").parse(i)
+        })
+    else {
+        return full_lower;
+    };
+    let from_search = &full_lower[offset..];
+    take_until::<_, _, OracleError<'_>>(". ")
+        .parse(from_search)
+        .map_or(from_search, |(_, sentence)| sentence)
 }
 
 /// CR 701.23a: Searching finds a card; it never moves it. CR 701.23e + CR 701.20b:

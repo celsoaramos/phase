@@ -5,7 +5,8 @@ use nom::combinator::opt;
 use nom::sequence::{pair, preceded};
 
 use crate::parser::oracle_condition::parse_restriction_condition;
-use crate::types::ability::TurnWindow;
+use crate::types::ability::{Effect, PlayOriginQualifier, TriggerDefinition, TurnWindow};
+use crate::types::triggers::TriggerMode;
 
 #[allow(unused_imports)]
 use super::prelude::*;
@@ -4450,34 +4451,16 @@ pub(crate) fn try_parse_persistent_exile_play_permission(
         parse_exile_play_grantee(rest).ok()?
     };
 
-    // Core permission phrase. CR 305.1: "play lands and cast spells" / "play
-    // cards" lower to Play mode (lands are played, non-land cards are cast).
-    // CR 601.2a: the bare "cast cards exiled with ~" wording (Azula, Cunning
-    // Usurper) is spell-cast only and lowers to `Cast` — lands cannot be
-    // "cast", so the Cast branch never admits exiled lands.
-    let (rest, play_mode) = alt((
-        value(
-            CardPlayMode::Play,
-            tag::<_, _, OracleError<'_>>("play lands and cast spells from among "),
-        ),
-        // CR 305.1: the singular "play a land or cast a spell" of a
-        // once-per-turn grant is the same land-or-spell play.
-        value(
-            CardPlayMode::Play,
-            tag("play a land or cast a spell from among "),
-        ),
-        value(CardPlayMode::Cast, tag("cast ")),
-        value(CardPlayMode::Play, tag("play ")),
-    ))
-    .parse(rest)
-    .ok()?;
-    // The play clause either names the source ("cards [they ]exiled with
-    // <self>") or refers back to the look-at preamble's set ("those cards").
-    let after_clause = if uses_anaphor {
-        nom_tag_lower(rest, rest, "those cards")?
-    } else {
-        strip_exile_play_source_reference(rest, grantee)?
-    };
+    // CR 102.1: "during each player's turn, that player may <one play> from
+    // among [the] cards [they don't own] exiled with ~" has its own singular
+    // core phrase and ownership axis.
+    let (after_clause, play_mode, affected, frequency) =
+        if matches!(grantee, ExileCastGrantee::ActivePlayer) {
+            strip_active_player_exile_play_clause(rest)?
+        } else {
+            let (after_clause, play_mode) = strip_exile_play_clause(rest, grantee, uses_anaphor)?;
+            (after_clause, play_mode, TargetFilter::Any, frequency)
+        };
 
     // CR 406.6: An optional "this turn" bound (Uba Mask: "…exiled with ~ this
     // turn") scopes the pool to the per-turn rolling list, so cards exiled on
@@ -4553,14 +4536,148 @@ pub(crate) fn try_parse_persistent_exile_play_permission(
         grantee,
     })
     // CR 305.1: The permission applies to every card in the source's exile
-    // pool; the pool itself is the scope, so no type/MV constraint.
-    .affected(TargetFilter::Any)
+    // pool; the pool itself is the scope, so no type/MV constraint beyond an
+    // ownership axis ("cards they don't own", Ian Malcolm, Chaotician).
+    .affected(affected)
     .description(text.to_string());
     if let Some(condition) = condition {
         definition = definition.condition(condition);
     }
 
     Some(definition)
+}
+
+/// CR 603.2 + CR 607.2a: A third-person exile-play permission followed by a
+/// "When they do, <effect>." sentence (Share the Spoils): the second sentence is
+/// a triggered ability of the same object whose trigger event is a player
+/// playing a card exiled with it. Returns the permission and the trigger; the
+/// trigger reads the same linked exile through `ExiledWithSource`, and "they" /
+/// "their" in its body is the player who played the card.
+#[inline(never)]
+pub(crate) fn try_parse_exile_play_permission_with_play_trigger(
+    text: &str,
+    lower: &str,
+) -> Option<(StaticDefinition, TriggerDefinition)> {
+    let (permission_len, effect_text) = nom_on_lower(text, lower, |input| {
+        let (rest, permission) = recognize(terminated(take_until(". "), tag("."))).parse(input)?;
+        let (rest, _) = (tag(" when they do, ")).parse(rest)?;
+        Ok((rest, permission.len()))
+    })?;
+    let permission_text = &text[..permission_len];
+    let permission =
+        try_parse_persistent_exile_play_permission(permission_text, &lower[..permission_len])?;
+    // "they" names the permission's grantee only when that grantee is
+    // third-person; a "you may …" permission is followed by "when you do".
+    if !matches!(
+        permission.mode,
+        StaticMode::ExileCastPermission {
+            grantee: ExileCastGrantee::ActivePlayer,
+            ..
+        }
+    ) {
+        return None;
+    }
+    let mut ctx = ParseContext {
+        subject: Some(TargetFilter::Player),
+        ..ParseContext::default()
+    };
+    let execute = crate::parser::oracle_effect::parse_effect_chain_with_context_ability_root(
+        effect_text,
+        AbilityKind::Spell,
+        &mut ctx,
+    );
+    if std::iter::successors(Some(&execute), |ability| ability.sub_ability.as_deref())
+        .any(|ability| matches!(ability.effect.as_ref(), Effect::Unimplemented { .. }))
+    {
+        return None;
+    }
+    let mut trigger = TriggerDefinition::new(TriggerMode::PlayCard)
+        .execute(execute)
+        .trigger_zones(vec![Zone::Battlefield])
+        .description(text[permission_len + 1..].trim().to_string());
+    trigger.play_origin_qualifier = Some(PlayOriginQualifier::ExiledWithSource);
+    Some((permission, trigger))
+}
+
+/// CR 305.1 + CR 601.2a: The core permission phrase of a "you may …" / "each
+/// player may …" exile-play permission and the pool reference after it.
+/// "play lands and cast spells" / "play cards" lower to Play mode (lands are
+/// played, non-land cards are cast); the bare "cast cards exiled with ~"
+/// wording (Azula, Cunning Usurper) is spell-cast only and lowers to `Cast` —
+/// lands cannot be "cast", so the Cast branch never admits exiled lands.
+#[inline(never)]
+fn strip_exile_play_clause(
+    rest: &str,
+    grantee: ExileCastGrantee,
+    uses_anaphor: bool,
+) -> Option<(&str, CardPlayMode)> {
+    let (rest, play_mode) = alt((
+        value(
+            CardPlayMode::Play,
+            tag::<_, _, OracleError<'_>>("play lands and cast spells from among "),
+        ),
+        // CR 305.1: the singular "play a land or cast a spell" of a
+        // once-per-turn grant is the same land-or-spell play.
+        value(
+            CardPlayMode::Play,
+            tag("play a land or cast a spell from among "),
+        ),
+        value(CardPlayMode::Cast, tag("cast ")),
+        value(CardPlayMode::Play, tag("play ")),
+    ))
+    .parse(rest)
+    .ok()?;
+    // The play clause either names the source ("cards [they ]exiled with
+    // <self>") or refers back to the look-at preamble's set ("those cards").
+    let after_clause = if uses_anaphor {
+        nom_tag_lower(rest, rest, "those cards")?
+    } else {
+        strip_exile_play_source_reference(rest, grantee)?
+    };
+    Some((after_clause, play_mode))
+}
+
+/// CR 102.1 + CR 305.1 + CR 601.2a: The core phrase of an active-player
+/// exile-play permission — "During each player's turn, that player may play a
+/// land or cast a spell from among cards exiled with ~" (Share the Spoils) /
+/// "… may cast a spell from among the cards they don't own exiled with ~" (Ian
+/// Malcolm, Chaotician). The singular "a land or … a spell" is one play during
+/// that player's turn, not one of each, so the slot is `OncePerTurn`; the
+/// grantee changes every turn, so one per-source slot serves each player in
+/// turn. "they don't own" narrows the pool by ownership against the casting
+/// player (CR 108.3), who is "you" when the `affected` filter is evaluated.
+#[inline(never)]
+fn strip_active_player_exile_play_clause(
+    rest: &str,
+) -> Option<(&str, CardPlayMode, TargetFilter, CastFrequency)> {
+    let (rest, play_mode) = alt((
+        value(
+            CardPlayMode::Play,
+            tag::<_, _, OracleError<'_>>("play a land or cast a spell from among "),
+        ),
+        value(CardPlayMode::Cast, tag("cast a spell from among ")),
+    ))
+    .parse(rest)
+    .ok()?;
+    let (rest, affected) = preceded(
+        opt(tag::<_, _, OracleError<'_>>("the ")),
+        alt((
+            map(tag("cards exiled with "), |_| TargetFilter::Any),
+            map(tag("cards they don't own exiled with "), |_| {
+                TargetFilter::Typed(TypedFilter::default().properties(vec![
+                    crate::parser::oracle_util::not_owned_by(ControllerRef::You),
+                ]))
+            }),
+        )),
+    )
+    .parse(rest)
+    .ok()?;
+    Some((
+        strip_self_reference(rest)?,
+        play_mode,
+        affected,
+        CastFrequency::OncePerTurn,
+    ))
 }
 
 /// CR 406.2 + CR 122.1 + CR 611.3a: Parse the counter-linked exile-play
@@ -4757,6 +4874,8 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -4934,6 +5053,9 @@ fn strip_exile_play_source_reference(rest: &str, grantee: ExileCastGrantee) -> O
         ExileCastGrantee::EachPlayerOwnExiles => {
             nom_tag_lower(rest, rest, "cards they exiled with ")?
         }
+        // The active-player shape names its pool in
+        // `strip_active_player_exile_play_clause`.
+        ExileCastGrantee::ActivePlayer => return None,
     };
     strip_self_reference(after_anchor)
 }
@@ -4947,6 +5069,12 @@ fn parse_exile_play_grantee(input: &str) -> OracleResult<'_, ExileCastGrantee> {
         value(
             ExileCastGrantee::EachPlayerOwnExiles,
             tag("each player may "),
+        ),
+        // CR 102.1: "during each player's turn, that player may " — the
+        // active player, whoever controls the source.
+        value(
+            ExileCastGrantee::ActivePlayer,
+            tag("during each player's turn, that player may "),
         ),
     ))
     .parse(input)
@@ -5155,6 +5283,75 @@ pub(crate) fn try_parse_filtered_spend_any_type_to_cast(
         .affected(TargetFilter::Controller)
         .description(text.to_string()),
     )
+}
+
+/// CR 609.4b + CR 108.3: "You may spend mana as though it were mana of any
+/// color to cast <spells> or to activate abilities of <permanents>." (Nathan
+/// Drake, Treasure Hunter) — one concession with two independent scopes, so
+/// the line lowers to two `SpendManaAsAnyColor` statics: the spell-scoped one
+/// and the activation-source-scoped one. Each scope is read by the grammar its
+/// single-scope sibling uses.
+#[inline(never)]
+pub(crate) fn try_parse_spend_any_color_to_cast_or_activate(
+    text: &str,
+    lower: &str,
+) -> Option<Vec<StaticDefinition>> {
+    use crate::types::ability::ManaSpendPermission;
+    const PREFIX: &str = "you may spend mana as though it were mana of any color to cast ";
+    const JOIN: &str = " or to activate abilities of ";
+    let (spell_len, subject) = nom_on_lower(text, lower, |input| {
+        let (input, _) = tag(PREFIX).parse(input)?;
+        let (input, spells) = take_until(JOIN).parse(input)?;
+        let (input, _) = tag(JOIN).parse(input)?;
+        Ok((input, spells.len()))
+    })?;
+    let spell_filter = parse_spend_spell_scope(&lower[PREFIX.len()..PREFIX.len() + spell_len])?;
+    let subject = subject.trim_end().trim_end_matches('.').trim_end();
+    let activation_source_filter = parse_continuous_subject_filter(subject)?;
+    let scoped = |spell_filter, activation_source_filter| {
+        StaticDefinition::new(StaticMode::SpendManaAsAnyColor {
+            spell_filter,
+            activation_source_filter,
+            input_type: None,
+            concession: ManaSpendPermission::AnyColor,
+        })
+        .affected(TargetFilter::Controller)
+        .description(text.to_string())
+    };
+    Some(vec![
+        scoped(Some(spell_filter), None),
+        scoped(None, Some(activation_source_filter)),
+    ])
+}
+
+/// CR 108.3: The spell scope of a filtered mana-spend concession: "spells you
+/// don't own" / "a spell you don't own" (an ownership-only class, judged
+/// against the casting player), otherwise the type phrase "<type> spell(s)".
+#[inline(never)]
+fn parse_spend_spell_scope(lower: &str) -> Option<TargetFilter> {
+    type E<'a> = OracleError<'a>;
+    if all_consuming((
+        alt((tag::<_, _, E>("spells"), tag("a spell"))),
+        tag(" you don"),
+        alt((tag("'t own"), tag("\u{2019}t own"))),
+    ))
+    .parse(lower)
+    .is_ok()
+    {
+        return Some(TargetFilter::Typed(TypedFilter::default().properties(
+            vec![crate::parser::oracle_util::not_owned_by(ControllerRef::You)],
+        )));
+    }
+    let (_, phrase) = all_consuming(terminated(take_until(" spells"), tag::<_, _, E>(" spells")))
+        .parse(lower)
+        .ok()?;
+    let (filter, tail) = parse_type_phrase_folding(phrase);
+    (tail.trim().is_empty()
+        && !matches!(
+            &filter,
+            TargetFilter::Typed(typed) if typed.type_filters.is_empty() && typed.properties.is_empty()
+        ))
+    .then_some(filter)
 }
 
 /// CR 401.5 + CR 118.9 + CR 601.2a: Parse "you may [play|cast] [filter] from
@@ -5923,6 +6120,64 @@ mod first_spell_free_permission_tests {
 }
 
 #[cfg(test)]
+mod exile_play_permission_with_play_trigger_tests {
+    use super::*;
+    use crate::types::statics::ExileCastGrantee;
+
+    fn split(text: &str) -> Option<(StaticDefinition, TriggerDefinition)> {
+        try_parse_exile_play_permission_with_play_trigger(text, &text.to_lowercase())
+    }
+
+    #[test]
+    fn active_player_permission_with_when_they_do_trigger() {
+        let (permission, trigger) = split(
+            "During each player's turn, that player may play a land or cast a spell from \
+             among cards exiled with ~, and they may spend mana as though it were mana of any \
+             color to cast that spell. When they do, exile the top card of their library.",
+        )
+        .expect("permission plus play trigger");
+        assert!(matches!(
+            permission.mode,
+            StaticMode::ExileCastPermission {
+                grantee: ExileCastGrantee::ActivePlayer,
+                frequency: CastFrequency::OncePerTurn,
+                mana_spend_permission: Some(_),
+                ..
+            }
+        ));
+        assert_eq!(trigger.mode, TriggerMode::PlayCard);
+        assert_eq!(
+            trigger.play_origin_qualifier,
+            Some(PlayOriginQualifier::ExiledWithSource)
+        );
+        assert!(matches!(
+            trigger
+                .execute
+                .as_deref()
+                .map(|ability| ability.effect.as_ref()),
+            Some(Effect::ExileTop {
+                player: TargetFilter::TriggeringPlayer,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn first_person_permission_is_not_claimed() {
+        assert!(split(
+            "During your turn, you may play lands and cast spells from among cards exiled \
+             with ~. When they do, exile the top card of their library."
+        )
+        .is_none());
+        assert!(split(
+            "During each player's turn, that player may cast a spell from among cards exiled \
+             with ~."
+        )
+        .is_none());
+    }
+}
+
+#[cfg(test)]
 mod spend_any_color_to_activate_abilities_tests {
     use super::*;
     use crate::types::ability::{ControllerRef, TargetFilter, TypeFilter};
@@ -6047,6 +6302,44 @@ mod filtered_spend_to_cast_tests {
         let (types, concession) = spell_filter_types(&def);
         assert_eq!(types, vec![TypeFilter::Creature]);
         assert_eq!(concession, ManaSpendPermission::AnyTypeOrColor);
+    }
+
+    /// CR 609.4b + CR 108.3: Nathan Drake's two scopes lower to two statics:
+    /// spells the caster doesn't own, and permanents they control but don't own.
+    #[test]
+    fn cast_or_activate_scopes_lower_to_two_statics() {
+        let text = "You may spend mana as though it were mana of any color to cast spells \
+                    you don't own or to activate abilities of permanents you control but \
+                    don't own.";
+        let defs = try_parse_spend_any_color_to_cast_or_activate(text, &text.to_lowercase())
+            .expect("two-scope spend line must parse");
+        let [spell, activation] = defs.as_slice() else {
+            panic!("expected two statics, got {defs:?}");
+        };
+        assert!(matches!(
+            &spell.mode,
+            StaticMode::SpendManaAsAnyColor {
+                spell_filter: Some(TargetFilter::Typed(typed)),
+                activation_source_filter: None,
+                concession: ManaSpendPermission::AnyColor,
+                ..
+            } if typed.properties.len() == 1
+        ));
+        assert!(matches!(
+            &activation.mode,
+            StaticMode::SpendManaAsAnyColor {
+                spell_filter: None,
+                activation_source_filter: Some(_),
+                concession: ManaSpendPermission::AnyColor,
+                ..
+            }
+        ));
+        // A single-scope line is left to its own handler.
+        let single = "You may spend mana as though it were mana of any color to cast \
+                      planeswalker spells.";
+        assert!(
+            try_parse_spend_any_color_to_cast_or_activate(single, &single.to_lowercase()).is_none()
+        );
     }
 
     /// The board-wide phrasing has no "to cast <X> spells" scope and must stay

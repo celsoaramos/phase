@@ -47483,13 +47483,20 @@ fn neerdiv_activation_leg_is_no_longer_dropped() {
     );
 }
 
-/// Vazi: an intervening-if that is not the anaphoric `{X}`-in-cost restatement
-/// declines the split, so the line keeps its single trigger.
+/// Vazi: the "if mana from a Treasure was spent to cast it or activate it"
+/// intervening-if names each half's own payment, so the line splits into a
+/// spell-cast and an ability-activated trigger, both scoped to opponents.
+/// (Fork: before the per-event payment condition was read, the line kept a
+/// single trigger.)
 #[test]
-fn vazi_cast_or_activate_line_is_not_split_without_a_distributable_if() {
+fn vazi_cast_or_activate_line_splits_on_the_per_event_payment_if() {
     let triggers = cast_or_activate_triggers(VAZI, "Vazi, Keen Negotiator", "Creature");
-    assert_eq!(triggers.len(), 1, "{triggers:#?}");
+    assert_eq!(triggers.len(), 2, "{triggers:#?}");
     assert_eq!(triggers[0].mode, TriggerMode::SpellCast);
+    assert_eq!(triggers[1].mode, TriggerMode::AbilityActivated);
+    for trigger in &triggers {
+        assert!(trigger.condition.is_some(), "{trigger:#?}");
+    }
     assert_eq!(
         triggers[0].valid_target,
         Some(TargetFilter::Typed(

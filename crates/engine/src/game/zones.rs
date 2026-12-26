@@ -812,6 +812,9 @@ pub(crate) fn apply_zone_exit_cleanup(
         // continuous effect permanently — drop the gated def from base+live so
         // it cannot revive on a same-ObjectId re-entry.
         super::layers::prune_controller_controls_source_on_leave(state, object_id);
+        // CR 611.2b + CR 400.7: the same exit ends every "for as long as
+        // [this source] remains on the battlefield" replacement it captured.
+        super::layers::prune_lapsed_source_on_battlefield(state, Some(object_id));
         // CR 613.1 + CR 400.7: Copy effects are pruned above, but layer-derived
         // characteristics (name, types, abilities) persist on the object until
         // explicitly reset. Revert to printed baseline so graveyard/exile objects
@@ -1593,6 +1596,7 @@ pub fn apply_resolved_zone_change(
         // restored from base, or legacy base-resident turn-bound riders can
         // return with the new battlefield occurrence.
         super::layers::prune_controller_controls_source_on_leave(state, command.object.object_id);
+        super::layers::prune_lapsed_source_on_battlefield(state, Some(command.object.object_id));
         // CR 400.7 + CR 613.1: the live move restores the printed baseline after
         // pruning battlefield-bound effects. This also ends resolution-installed
         // riders from the departing object before a later re-entry.
@@ -6017,6 +6021,7 @@ mod tests {
                 attack_target: AttackTarget::Player(PlayerId(1)),
                 blocked: true,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             ..Default::default()
         };

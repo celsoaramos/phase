@@ -1384,6 +1384,7 @@ fn parse_opponent_discard_reveal_to_library_top(
         AbilityKind::Spell,
         Effect::Reveal {
             target: TargetFilter::ParentTarget,
+            disclosure: Default::default(),
         },
     );
     execute.sub_ability = Some(Box::new(put));
@@ -6424,9 +6425,9 @@ fn enters_with_condition_suffix(
     } else if let Some(cond) = kicker_condition {
         // CR 702.33d
         EntersWithGate::Parsed(cond.clone())
-    } else if let Some(zone) = extract_cast_from_zone_suffix(work_text) {
+    } else if let Some(condition) = extract_cast_from_zone_suffix(work_text) {
         // CR 603.4
-        EntersWithGate::Parsed(ReplacementCondition::CastFromZone { zone })
+        EntersWithGate::Parsed(condition)
     } else if extract_you_attacked_this_turn_suffix(work_text) {
         // CR 207.2c (Raid)
         EntersWithGate::Parsed(ReplacementCondition::YouAttackedThisTurn)
@@ -8881,21 +8882,30 @@ fn parse_lower_mana_cost(cost_text: &str) -> Option<ManaCost> {
 /// Composable: any zone that the runtime tracks via `cast_from_zone` can
 /// be matched here. We currently parse `your hand`, `your graveyard`,
 /// and `exile` since those are the textually attested forms.
-fn extract_cast_from_zone_suffix(work_text: &str) -> Option<Option<Zone>> {
-    use crate::parser::oracle_nom::error::OracleError;
-    use nom::bytes::complete::tag;
-    // Locate the suffix.
-    let (rest, _) = take_until::<_, _, OracleError<'_>>("if you cast it")
-        .parse(work_text)
-        .ok()?;
-    let (rest, _) = tag::<_, _, OracleError<'_>>("if you cast it")
-        .parse(rest)
-        .ok()?;
+///
+/// CR 614.1c + CR 601.2: the negated form "if you didn't cast it from your
+/// hand" (Epochrasite) holds whenever the cast-from-zone check fails, which
+/// includes a permanent that was put onto the battlefield without being cast.
+fn extract_cast_from_zone_suffix(work_text: &str) -> Option<ReplacementCondition> {
+    nom_primitives::scan_at_word_boundaries(work_text, cast_from_zone_gate)
+}
+
+/// The "if you [didn't] cast it [from <zone>]" gate itself, read at a word
+/// boundary by [`extract_cast_from_zone_suffix`].
+fn cast_from_zone_gate(input: &str) -> OracleResult<'_, ReplacementCondition> {
+    let (rest, negated) = preceded(
+        tag("if you "),
+        alt((
+            value(false, tag("cast it")),
+            value(true, alt((tag("didn't cast it"), tag("did not cast it")))),
+        )),
+    )
+    .parse(input)?;
     // The zone tail, or the bare form ending the sentence ("…eight revival
     // counters on it if you cast it." — Nine-Lives Familiar).
-    alt((
+    let (rest, zone) = alt((
         preceded(
-            tag::<_, _, OracleError<'_>>(" from "),
+            tag(" from "),
             alt((
                 value(Some(Zone::Hand), tag("your hand")),
                 value(Some(Zone::Graveyard), tag("your graveyard")),
@@ -8904,9 +8914,18 @@ fn extract_cast_from_zone_suffix(work_text: &str) -> Option<Option<Zone>> {
         ),
         value(None, (opt(tag(".")), eof)),
     ))
-    .parse(rest)
-    .ok()
-    .map(|(_, zone)| zone)
+    .parse(rest)?;
+    let cast_from = ReplacementCondition::CastFromZone { zone };
+    Ok((
+        rest,
+        if negated {
+            ReplacementCondition::Not {
+                condition: Box::new(cast_from),
+            }
+        } else {
+            cast_from
+        },
+    ))
 }
 
 /// CR 207.2c (Raid): Detect a trailing "if you attacked this turn" gate
@@ -10802,6 +10821,7 @@ fn parse_graveyard_redirect_replacement(
                     AbilityKind::Spell,
                     Effect::Reveal {
                         target: TargetFilter::SelfRef,
+                        disclosure: Default::default(),
                     },
                 ))
             } else {
@@ -10824,6 +10844,7 @@ fn parse_graveyard_redirect_replacement(
                     AbilityKind::Spell,
                     Effect::Reveal {
                         target: TargetFilter::SelfRef,
+                        disclosure: Default::default(),
                     },
                 )
                 .sub_ability(shuffle)
@@ -15279,6 +15300,21 @@ fn admitted_one_shot_effect(effect: &Effect) -> bool {
             amount,
             player: TargetFilter::Controller,
         } => amount_reads_only_controller_life(amount),
+        // CR 701.9a: "discard your hand" (Heightened Awareness) — the whole
+        // hand, so no choice is made, and the entrant is no longer in a hand.
+        Effect::Discard {
+            count:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::HandSize {
+                            player: PlayerScope::Controller,
+                        },
+                },
+            target: TargetFilter::Controller,
+            selection: crate::types::ability::CardSelectionMode::Chosen,
+            unless_filter: None,
+            filter: None,
+        } => true,
         // CR 114.2: "you get an emblem" — statics only; an emblem trigger could
         // observe the entry it is created during, and an emblem replacement
         // could modify it.
@@ -18697,6 +18733,14 @@ fn parse_damage_prevention_replacement_with_provenance(
         }
     };
 
+    // CR 615.5 + CR 614.6: a player-recipient shield ("would deal combat damage
+    // to a player, prevent that damage") makes a rider's "that player" the
+    // prevented event's player — read before `damage_target_filter` moves below.
+    let recipient_is_player = matches!(
+        &damage_target_filter,
+        Some(DamageTargetFilter::Player { .. })
+    );
+
     // --- 5. Build the replacement definition ---
     let mut def = ReplacementDefinition::new(ReplacementEvent::DamageDone)
         .description(original_text.to_string());
@@ -18905,6 +18949,16 @@ fn parse_damage_prevention_replacement_with_provenance(
             if recipient_is_object {
                 rewrite_self_ref_to_post_replacement_damage_target(&mut followup_def);
             }
+        }
+        // CR 615.5 + CR 614.6: on a player-recipient shield the rider's "that
+        // player" (lowered to `TriggeringPlayer`, or `ScopedPlayer` by the
+        // compound-subject distributor) names the player the prevented damage
+        // would have been dealt to (Sokrates, Athenian Teacher: "~'s controller
+        // and that player each draw half that many cards"). A `player_scope`
+        // fan-out ("each opponent mills", The Mindskinner) keeps its own
+        // iterated player.
+        if recipient_is_player {
+            rewrite_replacement_event_recipient_to_post_replacement_target(&mut followup_def);
         }
         def = def.execute(followup_def);
     }
@@ -19362,6 +19416,7 @@ fn rewrite_reveal_top_player_to_post_replacement_target(def: &mut AbilityDefinit
         // the anaphor is the would-be-drawn library top, not a parent target slot.
         Effect::Reveal {
             target: TargetFilter::ParentTarget,
+            ..
         } => {
             *def.effect = Effect::RevealTop {
                 player: TargetFilter::PostReplacementDamageTarget,
@@ -24646,7 +24701,8 @@ mod tests {
             assert!(matches!(
                 *reveal.effect,
                 Effect::Reveal {
-                    target: TargetFilter::SelfRef
+                    target: TargetFilter::SelfRef,
+                    ..
                 }
             ));
             // Second sub_ability: Shuffle { target: Owner }
@@ -29866,7 +29922,8 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         assert!(matches!(
             execute.sub_ability.as_deref().map(|sub| &*sub.effect),
             Some(Effect::Reveal {
-                target: TargetFilter::SelfRef
+                target: TargetFilter::SelfRef,
+                ..
             })
         ));
     }

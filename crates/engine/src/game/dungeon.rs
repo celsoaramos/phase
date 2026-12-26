@@ -1326,6 +1326,7 @@ fn mad_wizards_lair(source_id: ObjectId, controller: PlayerId) -> ResolvedAbilit
     let reveal = simple(
         Effect::Reveal {
             target: TargetFilter::Any,
+            disclosure: Default::default(),
         },
         source_id,
         controller,

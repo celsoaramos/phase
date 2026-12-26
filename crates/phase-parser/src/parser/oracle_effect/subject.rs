@@ -875,8 +875,16 @@ fn try_parse_contracted_subject_additive_type_clause(
     // types" form above is unaffected (it is a type *addition* and stays on the
     // referenced subject regardless).
     let affected = static_affected_for_application(&application);
+    // A trigger whose subject is its own source ("When this creature dies, …
+    // return it to the battlefield … It's a Spirit Detective." — Otherworldly
+    // Escort) names that source as the "it" of the copula: the trigger subject
+    // is the antecedent, not a stray source-permanent misbind.
+    let source_is_trigger_subject =
+        affected == TargetFilter::SelfRef && ctx.subject == Some(TargetFilter::SelfRef);
     let binds_honestly = match pronoun {
-        ContractedSubjectPronoun::It => matches!(affected, TargetFilter::ParentTarget),
+        ContractedSubjectPronoun::It => {
+            matches!(affected, TargetFilter::ParentTarget) || source_is_trigger_subject
+        }
         ContractedSubjectPronoun::He | ContractedSubjectPronoun::She => {
             matches!(affected, TargetFilter::SelfRef)
         }
@@ -918,6 +926,33 @@ fn try_parse_contracted_subject_additive_type_clause(
                         ContinuousModification::SetCardTypes { core_types },
                     );
                 }
+            }
+        }
+    }
+    // CR 205.1a: a copula that names only creature types ("It's a Spirit
+    // Detective. (It's no longer a Human.)" — Otherworldly Escort) sets the
+    // creature-type set; the "in addition to its other types" form returned
+    // above. The new types replace the old ones of that set.
+    if let Effect::GenericEffect {
+        static_abilities, ..
+    } = &mut clause.effect
+    {
+        for definition in static_abilities {
+            let only_creature_types = !definition.modifications.is_empty()
+                && definition.modifications.iter().all(|modification| {
+                    matches!(
+                        modification,
+                        ContinuousModification::AddSubtype { subtype }
+                            if crate::types::text_grammar::is_creature_subtype(subtype)
+                    )
+                });
+            if only_creature_types {
+                definition.modifications.insert(
+                    0,
+                    ContinuousModification::RemoveAllSubtypes {
+                        set: crate::types::card_type::SubtypeSet::Creature,
+                    },
+                );
             }
         }
     }
@@ -2644,6 +2679,13 @@ fn try_parse_subject_restriction_clause(
         return build_restriction_clause(application, predicate);
     }
 
+    // CR 608.2c + CR 615.1a: "A creature dealt damage this way can't block this
+    // turn" (Ballista Wielder) — the participle subject names the objects the
+    // preceding damage instruction actually dealt damage to.
+    if let Some(clause) = try_parse_dealt_damage_this_way_subject_restriction(text, &lower) {
+        return Some(clause);
+    }
+
     if let Some((before, _)) = tp.split_around(" must be blocked") {
         let subject = before.original.trim();
         let application =
@@ -3359,16 +3401,48 @@ fn try_parse_can_attack_with_defender(
 /// of spells and abilities [you control] as though it/they didn't have
 /// hexproof/shroud".
 ///
-/// FAILS CLOSED for every beneficiary/quality combination. The only runtime
-/// hook is the player-scoped `StaticMode::IgnoreHexproof` grant
-/// (`player_ignores_hexproof`), which carries no subject filter: it would widen
-/// "creatures your opponents control with hexproof" to every hexproof permanent
-/// an opponent controls, and `player_cannot_be_targeted_by` never consults it, so
-/// it cannot reach "your opponents" (Detection Tower). Until the grant can carry
-/// the subject filter and reach player hexproof, the clause is surfaced as a
-/// named gap so the card does not count as supported while wrong. The STATIC
-/// form ("… can be the target of … as though …") is parsed separately in
-/// `oracle_static` and is unaffected.
+/// With a stated duration and the "you control" beneficiary, the clause is a
+/// rules change for its controller (CR 611.2a + CR 611.2c): the same
+/// `IgnoreHexproof` definitions the static form builds (one per subject: the
+/// objects, and "your opponents" for player hexproof, CR 702.11c) are granted
+/// to the controller for that duration (Detection Tower). Every other
+/// beneficiary/quality combination FAILS CLOSED as a named gap, so the card
+/// does not count as supported while wrong.
+/// CR 702.11e + CR 611.2a + CR 611.2c: the controller-bound grant of
+/// [`try_parse_targeting_bypass_clause`] — the static form's `IgnoreHexproof`
+/// definitions, each installed by resolution. A leading duration the chunk
+/// already peeled ("{1}, {T}: Until end of turn, …") is stamped on the clause
+/// by the chunk, as for the other resolution-installed grants. `None` when any
+/// definition serves someone other than "you" (the grant is read only for its
+/// grantee's spells and abilities).
+#[inline(never)]
+fn targeting_bypass_grant(text: &str, lower: &str, duration: Option<&Duration>) -> Option<Effect> {
+    let defs = crate::parser::oracle_static::parse_ignore_hexproof_static(
+        &TextPair::new(text, lower),
+        text,
+    )?;
+    if !defs.iter().all(|def| {
+        matches!(def.mode, StaticMode::IgnoreHexproof)
+            && def.bypass_beneficiary == Some(ControllerRef::You)
+    }) {
+        return None;
+    }
+    Some(Effect::GenericEffect {
+        static_abilities: vec![StaticDefinition::continuous()
+            .affected(TargetFilter::Controller)
+            .modifications(
+                defs.into_iter()
+                    .map(|def| ContinuousModification::GrantStaticAbility {
+                        definition: Box::new(def.resolution_installed()),
+                    })
+                    .collect(),
+            )],
+        duration: duration.cloned(),
+        target: None,
+        end_cost: None,
+    })
+}
+
 fn try_parse_targeting_bypass_clause(text: &str) -> Option<ParsedEffectClause> {
     let (text, duration) = strip_leading_duration(text);
     let lower = text.to_lowercase();
@@ -3391,7 +3465,8 @@ fn try_parse_targeting_bypass_clause(text: &str) -> Option<ParsedEffectClause> {
         optional_targeting: false,
         unlowered_guard: None,
         linked_exile_return: None,
-        effect: Effect::unimplemented("targeting_bypass_unmodeled", text),
+        effect: targeting_bypass_grant(text, &lower, duration.as_ref())
+            .unwrap_or_else(|| Effect::unimplemented("targeting_bypass_unmodeled", text)),
         duration,
         sub_ability: None,
         distribute: None,
@@ -5565,9 +5640,14 @@ fn parse_subject_application_for(
     // "Whenever equipped creature attacks, draw a card and reveal it. The
     // creature gets +X/+X …"). With an earlier target in the chain it keeps
     // the parent-target reading below.
-    let is_definite_creature = all_consuming(tag::<_, _, OracleError<'_>>("the creature"))
-        .parse(lower.as_str())
-        .is_ok();
+    // CR 508.1: "the creature that attacked" (Aradesh, the Founder) is the same
+    // definite anaphor in an attack trigger.
+    let is_definite_creature = all_consuming((
+        tag::<_, _, OracleError<'_>>("the creature"),
+        opt(tag(" that attacked")),
+    ))
+    .parse(lower.as_str())
+    .is_ok();
     let definite_trigger_creature = is_definite_creature
         && ctx.subject.is_some()
         && !ctx.parent_target_available
@@ -5599,8 +5679,13 @@ fn parse_subject_application_for(
         // CR 608.2c: "that creature/permanent/land" — anaphoric back-reference to a
         // previously mentioned object in the same effect sequence. Strip "that " and parse
         // the remainder as a type phrase. Covers all "that [type]" patterns generically.
-        let consumed = lower.len() - rest_subject.len();
-        let original_rest = &subject[consumed..];
+        // The definite trigger anaphor ("the creature", "the creature that
+        // attacked") names its noun "creature", which sits after "the ".
+        let original_rest = if definite_trigger_creature {
+            &subject["the ".len().."the creature".len()]
+        } else {
+            &subject[lower.len() - rest_subject.len()..]
+        };
         let (filter, rem) =
             parse_type_phrase_folding_with_ctx(original_rest, &mut ctx.clone_player_antecedents());
         if rem.trim().is_empty() && !matches!(filter, TargetFilter::Any) {
@@ -10057,6 +10142,25 @@ pub(crate) fn is_unbound_conditional_combat_restriction(text: &str) -> bool {
 /// redirect's damage event), and the trailing "they " pronoun. Returns `None`
 /// when the head is absent, so the caller falls through to the generic
 /// subject/predicate split. The returned slice borrows from `lower`.
+/// CR 608.2c + CR 615.1a: "A creature dealt damage this way can't block this
+/// turn" (Ballista Wielder). The participle subject is the preceding damage
+/// instruction's struck objects, bound through the same published tracked set
+/// as the "can't be regenerated" rider: a prevented share or a player recipient
+/// is not in the set, so the restriction lands only on what was dealt damage.
+/// Like that rider, the set is not narrowed by the noun: CR 509.1a lets only
+/// creatures block, so a restriction on a struck noncreature changes nothing.
+#[inline(never)]
+fn try_parse_dealt_damage_this_way_subject_restriction(
+    text: &str,
+    lower: &str,
+) -> Option<ParsedEffectClause> {
+    let (rest, _) = terminated(parse_dealt_damage_this_way_subject, tag(" "))
+        .parse(lower)
+        .ok()?;
+    let predicate = text[lower.len() - rest.len()..].trim();
+    build_restriction_clause(cant_be_regenerated_tracked_set_application(), predicate)
+}
+
 fn strip_dealt_damage_this_way_player_anaphor(lower: &str) -> Option<&str> {
     let (rest, _) = (
         tag::<_, _, OracleError<'_>>("if "),
@@ -11001,6 +11105,9 @@ pub(crate) fn starts_with_subject_prefix(lower: &str) -> bool {
                 (),
                 (
                     tag("the creature "),
+                    // CR 508.1 + CR 608.2c: "the creature that attacked" in an
+                    // attack trigger is the same anaphor (Aradesh, the Founder).
+                    opt(tag("that attacked ")),
                     peek(alt((
                         tag("is "),
                         tag("gets "),

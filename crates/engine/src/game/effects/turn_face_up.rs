@@ -407,6 +407,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::Reveal {
                 target: TargetFilter::ParentTarget,
+                disclosure: Default::default(),
             },
             // The reveal's own target is the face-down permanent (resolved by the
             // targeting pipeline for "reveal target face-down permanent").

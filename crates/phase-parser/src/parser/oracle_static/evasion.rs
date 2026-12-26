@@ -596,6 +596,30 @@ pub(crate) fn parse_compound_subject_keyword_static(
     Some(vec![object_def, player_def])
 }
 
+/// CR 109.2 + CR 115.1: Resolve a two-conjunct object subject whose halves are
+/// each a COMPLETE subject phrase with its own clause — Tomik, Distinguished
+/// Advokist: "Lands on the battlefield and land cards in graveyards can't be the
+/// targets of …" names a battlefield set and a graveyard set, each read by
+/// [`parse_rule_static_subject_filter`], into one `Or`.
+///
+/// Callers try the whole subject first and reach this only when it does not
+/// resolve, so a phrase whose "and" belongs to one conjunct ("white and black
+/// creatures", a trailing suffix distributed over bare nouns) is never split
+/// here. Declines when either half fails to resolve or is a player scope — a
+/// partial resolve would silently drop a disjunct.
+pub(crate) fn parse_two_object_subjects(text: &str) -> Option<TargetFilter> {
+    let (_, (first, second)) = nom_primitives::split_once_on(text, " and ").ok()?;
+    let mut filters = Vec::with_capacity(2);
+    for conjunct in [first, second] {
+        let filter = parse_rule_static_subject_filter(conjunct.trim())?;
+        if rule_static_affected_is_player_scope(&filter) {
+            return None;
+        }
+        filters.push(filter);
+    }
+    Some(TargetFilter::Or { filters })
+}
+
 /// CR 611.3a: Resolve an Oxford-comma object-subject list (`"<A>, <B>, and
 /// <C>"`) into an `Or` of per-conjunct filters for
 /// [`parse_compound_subject_keyword_static`]'s N-item form. Shalai, Voice of
@@ -3765,6 +3789,44 @@ pub(crate) fn parse_block_shadow_as_though(
 
     Some(
         StaticDefinition::new(StaticMode::CanBlockShadow)
+            .affected(affected)
+            .description(description.to_string()),
+    )
+}
+
+/// CR 509.1a + CR 609.4: parse "<subject> can block as though <they were | it
+/// were> untapped" (Masako the Humorless: "Tapped creatures you control can
+/// block as though they were untapped.") into a `StaticMode::CanBlockWhileTapped`
+/// on `affected`. Declines (graceful fall-through) when the tail is not exactly
+/// the untapped permission or the subject is not a continuous subject.
+#[inline(never)]
+pub(crate) fn parse_block_as_though_untapped(
+    tp: &TextPair<'_>,
+    description: &str,
+) -> Option<StaticDefinition> {
+    type VE<'a> = OracleError<'a>;
+
+    let (subject_prefix, after_block) = nom_primitives::scan_split_at_phrase(tp.lower, |i| {
+        tag::<_, _, VE>("can block as though ").parse(i)
+    })?;
+    let (rest, _) = (
+        tag::<_, _, VE>("can block as though "),
+        alt((tag("they were"), tag("it were"))),
+        tag(" untapped"),
+        opt(tag(".")),
+        space0,
+    )
+        .parse(after_block)
+        .ok()?;
+    if !rest.is_empty() {
+        return None;
+    }
+
+    let subject_original = tp.original[..subject_prefix.len()].trim();
+    let affected = parse_continuous_subject_filter(subject_original)?;
+
+    Some(
+        StaticDefinition::new(StaticMode::CanBlockWhileTapped)
             .affected(affected)
             .description(description.to_string()),
     )

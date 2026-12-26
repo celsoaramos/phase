@@ -1147,6 +1147,8 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -1493,6 +1495,7 @@ impl LegalityPoisonGates {
                     | StaticMode::MaxBlockersEachCombat { .. }
                     | StaticMode::ExtraBlockers { .. }
                     | StaticMode::CanBlockShadow
+                    | StaticMode::CanBlockWhileTapped
                     | StaticMode::CanBlockAsThoughReach { .. }
                     | StaticMode::IgnoreLandwalkForBlocking { .. }
                     | StaticMode::Menace

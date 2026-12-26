@@ -1969,6 +1969,13 @@
       "title": "Źródło obrażeń",
       "subtitle": "Wybierz źródło"
     },
+    "shieldSplit": {
+      "title": "Podziel tarczę",
+      "subtitle": "Ile z {{shield}} (zostało {{remaining}}) zapobiega obrażeniom od {{source}}? Reszta trafia do innych źródeł.",
+      "inputAria": "Obrażenia do zapobieżenia",
+      "confirm": "Potwierdź",
+      "prevent": "Zapobiegnij {{value}} od {{source}}"
+    },
     "manifestDread": {
       "title": "Manifest Dread",
       "subtitle": "Wybierz kartę do zmanifestowania zakrytej. Druga trafi na twój cmentarz.",

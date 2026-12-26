@@ -1169,6 +1169,7 @@ fn cant_be_targeted_subject(tp: &TextPair<'_>) -> Option<TargetFilter> {
     })?;
     let subject = tp.original.get(..before.len())?.trim();
     super::shared::parse_rule_static_subject_filter(subject)
+        .or_else(|| super::evasion::parse_two_object_subjects(subject))
 }
 
 /// Inert, coverage-visible gap for a targeting prohibition the engine cannot
@@ -1340,6 +1341,12 @@ pub(crate) fn parse_static_line_inner(
         return Some(def);
     }
 
+    // CR 606.4 + CR 606.5: "<subject>' loyalty abilities you activate cost an
+    // additional [+N] to activate" (Carth the Lion).
+    if let Some(def) = parse_loyalty_cost_modifier_static(&tp, &text) {
+        return Some(def);
+    }
+
     // CR 510.1c: Attached-object conditional variants must precede the generic
     // inverted "As long as ..." rewrite so the condition binds to the
     // enchanted/equipped creature rather than becoming an unrecognized SelfRef
@@ -1365,8 +1372,9 @@ pub(crate) fn parse_static_line_inner(
     // permission to block shadow attackers (Heartwood Dryad, Wall of Diffusion).
     // CR 702.9b + CR 702.17b: the flying sibling "<subject> can block <attackers>
     // as though it had reach" (Dragon Hunter) shares the arm.
-    if let Some(def) =
-        parse_block_shadow_as_though(&tp, &text).or_else(|| parse_block_as_though_reach(&tp, &text))
+    if let Some(def) = parse_block_shadow_as_though(&tp, &text)
+        .or_else(|| parse_block_as_though_reach(&tp, &text))
+        .or_else(|| parse_block_as_though_untapped(&tp, &text))
     {
         return Some(def);
     }
@@ -3461,10 +3469,10 @@ pub(crate) fn parse_static_line_inner(
     // --- "<subject> can't be the target" or "<subject> can't be targeted" ---
     // CR 109.2a + CR 115.1: the prohibition binds the subject it names, not the
     // source: `affected` is the parsed subject (`~` / "this creature" -> SelfRef,
-    // "creatures you control" -> its typed filter). A subject no existing
-    // building block types (Tomik's two-zone "lands on the battlefield and land
-    // cards in graveyards") makes the line an explicit, inert coverage gap rather
-    // than a prohibition stamped on the source.
+    // "creatures you control" -> its typed filter, Tomik's two-zone "lands on the
+    // battlefield and land cards in graveyards" -> an `Or` of both sets). A
+    // subject no existing building block types makes the line an explicit, inert
+    // coverage gap rather than a prohibition stamped on the source.
     if nom_primitives::scan_contains(tp.lower, "be the target")
         || nom_primitives::scan_contains(tp.lower, "be targeted")
     {

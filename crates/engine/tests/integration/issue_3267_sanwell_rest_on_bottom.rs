@@ -9,20 +9,12 @@
 //! exile linked to the source.
 //!
 //! The fixture's head noun is PLURALIZED from Sanwell's printed "a … spell", and
-//! nothing else is changed. Sanwell's own clause is a PAID batch cast printing a
-//! cap of ONE over a batch of six — a bound no mechanism this engine has can
-//! enforce, because the free-cast window models no mana payment and
-//! `record_lingering_permissions` writes an INDEPENDENT `CastingPermission` per
-//! object with no shared budget — so it is now refused outright by
-//! `CastFromZoneDriver::for_batch_bounds`. See
-//! `real_cards_whose_printed_cap_no_mechanism_can_carry_are_refused` in
-//! `kiora_self_library_peek_cast.rs` for that refusal, asserted on Sanwell's
-//! verbatim text.
-//!
-//! Issue #3267 is about the CLEANUP clause's target binding, which is orthogonal
-//! to the cap — the cap is read from the head noun's grammatical number alone —
-//! so pluralizing that one token keeps this regression pointed at the behavior it
-//! was written for, on a clause that still lowers.
+//! nothing else is changed. Sanwell's own clause is a PAID cast printing a cap
+//! of ONE over a batch of six: with no stated duration it lowers to the
+//! resolution-time one-card pick (`CastFromZoneDriver::DuringResolution`), which
+//! `mf_cobertura_20261225_mec40.rs` plays end to end, cleanup included. The
+//! plural fixture keeps this regression on the lingering-permission route, whose
+//! cleanup target binding is what issue #3267 was about.
 
 use engine::game::ability_utils::build_resolved_from_def;
 use engine::game::effects::resolve_ability_chain;

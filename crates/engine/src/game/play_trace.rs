@@ -1175,7 +1175,8 @@ fn answer_optionality(prompt: &WaitingFor, answer: Answer) -> AnswerOptionality 
         WaitingFor::MultiTargetSelection { min_targets, .. } => optional_if(*min_targets == 0),
         WaitingFor::ChooseObjectsSelection { min, .. }
         | WaitingFor::EachPlayerCopyChosenSelection { min, .. } => optional_if(*min == 0),
-        WaitingFor::PayAmountChoice { min, .. } => optional_if(*min == 0),
+        WaitingFor::PayAmountChoice { min, .. }
+        | WaitingFor::ShieldPreventionSplit { min, .. } => optional_if(*min == 0),
         WaitingFor::PayCost { min_count, .. }
         | WaitingFor::DrawnThisTurnTopdeckChoice { min_count, .. } => optional_if(*min_count == 0),
         WaitingFor::EffectZoneChoice {

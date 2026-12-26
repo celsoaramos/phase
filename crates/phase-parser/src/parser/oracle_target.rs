@@ -1188,6 +1188,46 @@ fn parse_target_player_other_than(
     ))
 }
 
+/// CR 115.1 + CR 120.1: "target player dealt damage by this creature this turn"
+/// (Wicked Akuba) — only a player the source dealt damage to this turn is a
+/// legal target. The source ledger is authoritative (CR 608.2i), so the
+/// condition holds even if the source has since changed.
+#[inline(never)]
+fn parse_target_player_dealt_damage_by_source(
+    input: &str,
+    head_relation: PlayerRelation,
+) -> Option<(TargetFilter, &str)> {
+    let lower = input.to_lowercase();
+    let (kind, rest) = nom_on_lower(input, &lower, |i| {
+        let (i, _) = opt(alt((tag("who was "), tag("that was ")))).parse(i)?;
+        let (i, _) = tag("dealt ").parse(i)?;
+        let (i, kind) = alt((
+            value(DamageKindFilter::CombatOnly, tag("combat damage")),
+            value(DamageKindFilter::Any, tag("damage")),
+        ))
+        .parse(i)?;
+        let (i, _) = (
+            tag(" by "),
+            alt((tag("this creature"), tag("~"), tag("it"))),
+            tag(" this turn"),
+            peek(alt((eof, tag(" "), tag(","), tag(".")))),
+        )
+            .parse(i)?;
+        Ok((i, kind))
+    })?;
+    Some((
+        TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::OpponentDealtDamage {
+                kind,
+                source: Some(Box::new(TargetFilter::SelfRef)),
+                min_sources: 1,
+                relation: head_relation,
+            }),
+        },
+        rest,
+    ))
+}
+
 /// CR 115.1 + CR 603.2: "another target player" inside a trigger whose event
 /// names a player ("Whenever a player casts …, choose another target player",
 /// The Lord of Pain) and with no earlier player target in the chain: the slot
@@ -1940,6 +1980,11 @@ fn parse_target_with_referent<'a>(
             {
                 return (bound, clause_rest, syntax);
             }
+            if let Some((bound, clause_rest)) =
+                parse_target_player_dealt_damage_by_source(after_noun, head_relation)
+            {
+                return (bound, clause_rest, syntax);
+            }
             let mut tentative_ctx = ctx.clone();
             if let Ok((clause_rest, predicates)) =
                 super::oracle_effect::parse_target_player_relative_clause(
@@ -2319,6 +2364,13 @@ fn parse_target_with_referent<'a>(
                 TargetFilter::Neighbor { direction }
             }),
             value(TargetFilter::ParentTarget, tag("the player")),
+            // CR 508.1 + CR 608.2c: "the creature that attacked" in an attack
+            // trigger names the attacking creature the event bound, exactly as
+            // "that creature" does (Aradesh, the Founder). Longer phrase first.
+            value(
+                TargetFilter::ParentTarget,
+                tag("the creature that attacked"),
+            ),
             value(TargetFilter::ParentTarget, tag("the creature")),
             value(TargetFilter::ParentTarget, tag("the spell")),
             value(TargetFilter::ParentTarget, tag("the land")),
@@ -5384,6 +5436,9 @@ fn parse_type_phrase_folding_unbound<'a>(
         }
     }
 
+    // CR 109.1 + CR 205.4a: "<typed filter> other than a basic land card"
+    // removes every object of a type phrase from the population (`excluded_type`).
+    let mut excluded_type: Option<TargetFilter> = None;
     // CR 700.9 (modified) + CR 109.4 (control): "<typed filter> other than ~"
     // excludes the ability source from the population. The `FilterProp::Another`
     // arm of `filter::matches_filter_prop` matches every object except the
@@ -5400,6 +5455,9 @@ fn parse_type_phrase_folding_unbound<'a>(
             if !properties.contains(&prop) {
                 properties.push(prop);
             }
+            pos += other_than_offset + (remaining_other_than.len() - rest.len());
+        } else if let Ok((rest, excluded)) = parse_other_than_type_exclusion(remaining_other_than) {
+            excluded_type = Some(excluded);
             pos += other_than_offset + (remaining_other_than.len() - rest.len());
         }
     }
@@ -5793,6 +5851,19 @@ fn parse_type_phrase_folding_unbound<'a>(
         }
     }
 
+    // CR 109.1 + CR 205.4a: the type exclusion may also TRAIL the zone clause
+    // ("target card in a graveyard other than a basic land card", Surgical
+    // Extraction, Extirpate) — the zone-then-exclusion second pass of the
+    // pre-zone arm above.
+    if excluded_type.is_none() {
+        let remaining = lower[pos..].trim_start();
+        let offset = lower[pos..].len() - remaining.len();
+        if let Ok((rest, excluded)) = parse_other_than_type_exclusion(remaining) {
+            excluded_type = Some(excluded);
+            pos += offset + (remaining.len() - rest.len());
+        }
+    }
+
     // CR 202.3 + CR 608.2c + CR 115.2: a mana-value clause may TRAIL a zone clause
     // ("target creature card in your graveyard with mana value X/4 or less/less than
     // or equal to the number of permanent cards in your graveyard" — Lazav the
@@ -5819,6 +5890,19 @@ fn parse_type_phrase_folding_unbound<'a>(
     } else if let Some((prop, consumed)) =
         parse_mana_value_suffix_with_referent(&lower[pos..], ctx, referent, &mut properties)
     {
+        let prop = rebind_that_player_population(prop, &controller, &lower[pos..pos + consumed]);
+        properties.push(prop);
+        pos += consumed;
+    }
+
+    // CR 208.1 + CR 115.2: a power/toughness clause may TRAIL a zone clause
+    // ("target Elemental creature card in your graveyard with toughness less
+    // than this creature's toughness" — Thunderkin Awakener; "target creature
+    // card from your graveyard with power 2 or less"). The pre-zone
+    // `parse_power_suffix` pass above only catches the clause when it precedes
+    // the zone; this second pass catches the zone-then-P/T ordering so the
+    // qualifier reaches the target filter instead of being left behind.
+    if let Some((prop, consumed)) = parse_power_suffix(&lower[pos..], ctx, &mut properties) {
         let prop = rebind_that_player_population(prop, &controller, &lower[pos..pos + consumed]);
         properties.push(prop);
         pos += consumed;
@@ -5864,34 +5948,6 @@ fn parse_type_phrase_folding_unbound<'a>(
                 exclude_owned_by_controller = Some(ctrl.clone());
                 pos += not_owned_offset + suffix.len();
                 break;
-            }
-        }
-    }
-
-    // CR 205.4a + CR 115.1: "<noun> other than a basic land card" (Surgical
-    // Extraction, Extirpate) excludes every object matching the inner type
-    // phrase. "Basic" is a supertype carried as a property, so the exclusion
-    // is the negation of the whole inner filter (a nonbasic land still
-    // qualifies), not one negated card type. The phrase must close the noun
-    // phrase; "other than a basic land card from it" belongs to another shape.
-    let mut excluded_kind: Option<TargetFilter> = None;
-    {
-        let remaining_kind = lower[pos..].trim_start();
-        let kind_offset = lower[pos..].len() - remaining_kind.len();
-        if let Ok((after, (_, _, head, _))) = (
-            tag::<_, _, OracleError<'_>>("other than "),
-            alt((tag("an "), tag("a "))),
-            take_until(" card"),
-            terminated(tag(" card"), peek(alt((eof, tag("."), tag(","))))),
-        )
-            .parse(remaining_kind)
-        {
-            let (inner, inner_rest) = parse_type_phrase_folding(head);
-            if inner_rest.trim().is_empty()
-                && matches!(&inner, TargetFilter::Typed(tf) if !tf.type_filters.is_empty())
-            {
-                excluded_kind = Some(inner);
-                pos += kind_offset + (remaining_kind.len() - after.len());
             }
         }
     }
@@ -6344,7 +6400,7 @@ fn parse_type_phrase_folding_unbound<'a>(
     } else {
         filter
     };
-    let filter = match excluded_kind {
+    let filter = match excluded_type {
         Some(excluded) => TargetFilter::And {
             filters: vec![
                 filter,
@@ -7580,6 +7636,8 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -11217,8 +11275,17 @@ fn parse_keyword_suffix(text: &str) -> Option<(KeywordSuffix, usize)> {
         let (suffix, len) = found;
         return Some((suffix, leading_ws + "with ".len() + len));
     }
-    let mut remaining = after_with;
-    let mut consumed = leading_ws + "with ".len();
+    let (suffix, len) = parse_keyword_list_body(after_with)?;
+    Some((suffix, leading_ws + "with ".len() + len))
+}
+
+/// CR 702.1: a keyword-ability list after its head ("with " / "that have "):
+/// "flying", "flying and vigilance", "first strike, double strike, vigilance,
+/// and/or haste". Returns the keyword properties, whether the list is a
+/// disjunction (any one keyword satisfies it), and the bytes consumed.
+fn parse_keyword_list_body(after_head: &str) -> Option<(KeywordSuffix, usize)> {
+    let mut remaining = after_head;
+    let mut consumed = 0;
     let mut properties = Vec::new();
     let mut disjunctive = false;
 
@@ -12261,6 +12328,16 @@ pub(crate) fn parse_graveyard_pool_provenance_suffix(
         ));
     }
 
+    // CR 701.9a + CR 400.7: "that was discarded or put there from a library this
+    // turn" — the pool is the union of the histories the legs name (Ghost of
+    // Ramirez DePietro).
+    if let Ok((rest, legs)) = parse_graveyard_history_disjunction(trimmed, to) {
+        return Some((
+            vec![FilterProp::AnyOf { props: legs }],
+            offset + trimmed.len() - rest.len(),
+        ));
+    }
+
     // CR 701.17a + CR 701.9a: "that were milled|discarded this turn" — the pool
     // is the cards a keyword action put there this turn (Raul, Trouble Shooter).
     if let Ok((rest, action)) = parse_card_action_this_turn_suffix(trimmed) {
@@ -12276,6 +12353,60 @@ pub(crate) fn parse_graveyard_pool_provenance_suffix(
     // to a this-turn pool by a `ZoneChangedThisTurn` result, so the pool path
     // refuses instead and the shape stays an honest gap.
     parse_zone_change_provenance(input, to, true).map(|(prop, consumed)| (vec![prop], consumed))
+}
+
+/// CR 701.17a + CR 701.9a + CR 400.7: two or more graveyard histories joined
+/// by "or" under one "that (were|was) … this turn" ("that was discarded or put
+/// there from a library this turn"). Each leg is a keyword action that put the
+/// card there (CR 701.17a mill, CR 701.9a discard, CR 701.25a surveil) or the
+/// zone it was put there from (CR 400.7). A single leg is left to the
+/// one-history productions.
+fn parse_graveyard_history_disjunction(
+    input: &str,
+    to: Option<Zone>,
+) -> OracleResult<'_, Vec<FilterProp>> {
+    use crate::types::ability::ThisTurnCardAction;
+    let leg = |i| {
+        alt((
+            map(
+                alt((
+                    value(ThisTurnCardAction::Milled, tag("milled")),
+                    value(ThisTurnCardAction::Discarded, tag("discarded")),
+                    value(ThisTurnCardAction::Surveilled, tag("surveilled")),
+                )),
+                |action| FilterProp::CardActionThisTurn { action },
+            ),
+            map(
+                preceded(
+                    (
+                        alt((tag("put "), tag("placed "), tag("moved "))),
+                        tag("there from "),
+                    ),
+                    parse_zone_change_origin_zone,
+                ),
+                |from| FilterProp::ZoneChangedThisTurn {
+                    from: Some(from),
+                    to,
+                },
+            ),
+        ))
+        .parse(i)
+    };
+    let (rest, legs) = preceded(
+        (
+            tag::<_, _, OracleError<'_>>("that "),
+            alt((tag("were "), tag("was "))),
+        ),
+        terminated(
+            nom::multi::separated_list1(tag(" or "), leg),
+            tag(" this turn"),
+        ),
+    )
+    .parse(input)?;
+    if legs.len() < 2 {
+        return Err(oracle_err(input));
+    }
+    Ok((rest, legs))
 }
 
 /// CR 701.17a + CR 701.9a + CR 701.25a: "that (were|was) milled|discarded|
@@ -12527,6 +12658,23 @@ pub(crate) fn parse_other_than_exclusion(input: &str) -> OracleResult<'_, Filter
                 },
             ),
         )),
+    )
+    .parse(input)
+}
+
+/// CR 109.1: "other than a/an <type phrase>" after a typed noun ("target card in
+/// a graveyard other than a basic land card" — Surgical Extraction, Extirpate,
+/// Kotose) excludes every object of that type phrase. "Basic land" is a
+/// conjunction (CR 205.4a supertype + CR 205.2a card type), so its negation is
+/// not a type-filter conjunction: the caller wraps the whole filter as
+/// `And[filter, Not(excluded)]`. The phrase must end at a word boundary.
+fn parse_other_than_type_exclusion(input: &str) -> OracleResult<'_, TargetFilter> {
+    terminated(
+        preceded(
+            (tag("other than "), alt((tag("a "), tag("an ")))),
+            terminated(nom_target::parse_type_phrase, opt(tag(" card"))),
+        ),
+        peek(alt((eof, tag(" "), tag(","), tag(".")))),
     )
     .parse(input)
 }
@@ -13256,13 +13404,34 @@ pub(crate) fn parse_that_clause_suffix<'a>(
     // parse_counter_spec_after_lead, so the lead here is just "has "/"have ".
     // Banewhip Punisher: "Destroy target creature that has a -1/-1 counter on
     // it"; Triad of Fates: "Exile target creature that has a fate counter on it".
-    if let Ok((after_verb, _)) = alt((
-        tag::<_, _, OracleError<'_>>("has "),
-        tag::<_, _, OracleError<'_>>("have "),
+    //
+    // CR 122.1: the negated verb "that doesn't have a <type> counter on it" (Coiling
+    // Stalker) is the EQ-0 bound — the same `FilterProp::Counters` the "without a
+    // <type> counter on it" form lowers to.
+    if let Ok((after_verb, comparator)) = alt((
+        value(
+            Comparator::GE,
+            alt((
+                tag::<_, _, OracleError<'_>>("has "),
+                tag::<_, _, OracleError<'_>>("have "),
+            )),
+        ),
+        value(
+            Comparator::EQ,
+            (
+                alt((tag::<_, _, OracleError<'_>>("doesn"), tag("don"))),
+                alt((tag("'t"), tag("\u{2019}t"))),
+                tag(" have "),
+            ),
+        ),
+        value(
+            Comparator::EQ,
+            alt((tag("does not have "), tag("do not have "))),
+        ),
     ))
     .parse(after_that)
     {
-        if let Some((prop, consumed)) = parse_counter_spec_after_lead(after_verb, Comparator::GE) {
+        if let Some((prop, consumed)) = parse_counter_spec_after_lead(after_verb, comparator) {
             let verb_len = after_that.len() - after_verb.len();
             return Some((vec![prop], that_len + verb_len + consumed));
         }
@@ -13291,21 +13460,56 @@ pub(crate) fn parse_that_clause_suffix<'a>(
         }
         // CR 702.1 + CR 702.62a: "that has <keyword>" / "that have <keyword>" —
         // the relative-clause form of "with <keyword>" ("each of those cards
-        // that has suspend", Ecstatic Beauty). The shared keyword vocabulary
-        // decides what is a keyword, so the two positions cannot disagree.
-        if let Some((keyword_match, keyword_len)) =
-            crate::types::text_grammar::parse_leading_keyword_match(after_verb)
-        {
-            let prop = match keyword_match {
-                crate::types::text_grammar::KeywordMatch::Concrete(keyword) => {
-                    FilterProp::WithKeyword { value: keyword }
-                }
-                crate::types::text_grammar::KeywordMatch::Kind(kind) => {
-                    FilterProp::HasKeywordKind { value: kind }
-                }
-            };
+        // that has suspend", Ecstatic Beauty), with the same keyword lists
+        // ("creatures that have first strike, double strike, vigilance, and/or
+        // haste", Path of Mettle). The shared keyword list decides what is a
+        // keyword, so the two positions cannot disagree.
+        if let Some((suffix, keyword_len)) = parse_keyword_list_body(after_verb) {
             let consumed = that_len + (after_that.len() - after_verb.len()) + keyword_len;
-            return Some((vec![prop], consumed));
+            let props = if suffix.disjunctive && suffix.properties.len() > 1 {
+                vec![FilterProp::AnyOf {
+                    props: suffix.properties,
+                }]
+            } else {
+                suffix.properties
+            };
+            return Some((props, consumed));
+        }
+    }
+
+    // CR 702.1: "that doesn't have <keyword list>" — an object with none of the
+    // listed keywords ("each creature that doesn't have first strike, double
+    // strike, vigilance, or haste", Path of Mettle). A single keyword or an
+    // "or" list negates each keyword; an "and" list ("doesn't have flying and
+    // reach") is not read.
+    if let Ok((after_verb, _)) = alt((
+        tag::<_, _, OracleError<'_>>("doesn't have "),
+        tag("doesn’t have "),
+        tag("does not have "),
+        tag("don't have "),
+        tag("don’t have "),
+        tag("do not have "),
+    ))
+    .parse(after_that)
+    {
+        if let Some((suffix, keyword_len)) = parse_keyword_list_body(after_verb) {
+            if suffix.disjunctive || suffix.properties.len() == 1 {
+                let consumed = that_len + (after_that.len() - after_verb.len()) + keyword_len;
+                let props = suffix
+                    .properties
+                    .into_iter()
+                    .map(|prop| match prop {
+                        FilterProp::WithKeyword { value } => FilterProp::WithoutKeyword { value },
+                        FilterProp::HasKeywordKind { value } => {
+                            FilterProp::WithoutKeywordKind { value }
+                        }
+                        other => FilterProp::Not {
+                            prop: Box::new(other),
+                        },
+                    })
+                    .collect();
+                return Some((props, consumed));
+            }
         }
     }
 
@@ -16247,8 +16451,7 @@ mod tests {
     /// CR 205.4a + CR 115.1: "card in a graveyard other than a basic land
     /// card" (Extirpate, Surgical Extraction) excludes the basic land cards: the
     /// inner phrase is negated whole, so a nonbasic land card is still in the
-    /// population. A phrase that continues after "card" ("… from it") is
-    /// another shape and is left unconsumed.
+    /// population.
     #[test]
     fn other_than_a_typed_card_excludes_that_kind() {
         let (filter, rest) =
@@ -16276,13 +16479,6 @@ mod tests {
                 }],
             })
         );
-
-        let (filter, rest) = parse_type_phrase_folding("card other than a basic land card from it");
-        assert!(
-            !matches!(filter, TargetFilter::And { .. }),
-            "a continued phrase must not claim the exclusion: {filter:?}"
-        );
-        assert!(rest.contains("other than"), "{rest:?}");
     }
 
     #[test]

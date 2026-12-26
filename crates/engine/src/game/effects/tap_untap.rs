@@ -1088,6 +1088,7 @@ mod tests {
             object_id: tapped,
             caused_by: None,
             incarnation: Some(state.objects[&tapped].incarnation),
+            occasion: Default::default(),
         });
         let ability = ResolvedAbility::new(
             Effect::SetTapState {

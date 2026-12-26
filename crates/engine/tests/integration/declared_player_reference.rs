@@ -431,15 +431,17 @@ fn each_target_damage_to_a_declared_player() {
         excess: None,
     });
     let def = chain(vec![declaring(G), each_target, damage]);
-    // Three distinct creatures fill the source and recipient slots; fewer would make the
-    // illegal run's assertion vacuous. The last pick is the reach guard's creature.
-    let picks = [Pl(P1), C(0), C(1), C(2), C(0)];
+    // The two sources fill the each-target slots; "their power" reads each source, so it
+    // declares no slot of its own (CR 120.1 + CR 601.2c). Two sources keep the illegal
+    // run's assertion meaningful: a fallback recipient would be the second source. The last
+    // pick is the reach guard's creature.
+    let picks = [Pl(P1), C(0), C(1), C(2)];
     let legal = run(def.clone(), &picks, false, false);
-    assert_eq!(legal.first_slot_count, 5);
+    assert_eq!(legal.first_slot_count, 4);
     assert_eq!(
         legal.lives,
-        [20, 11, 20],
-        "reach guard: powers 3 + 4 + 2 land on P1"
+        [20, 13, 20],
+        "reach guard: powers 3 + 4 land on P1"
     );
     assert_eq!(legal.damage, [0, 0, 0], "no creature is the recipient");
     let illegal = run(def, &picks, true, false);

@@ -28080,6 +28080,24 @@ pub enum WaitingFor {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tapped: bool,
     },
+    /// CR 615.7: two or more sources' damage meets one limited prevention or
+    /// redirection shield at the same time, so the damaged player (or the
+    /// damaged permanent's controller) chooses which damage the shield takes:
+    /// how much of its `remaining` capacity goes to `damage_source`'s damage to
+    /// `recipient`, between `min` and `max`. Answered with
+    /// `GameAction::SubmitPayAmount`; the batch asks again for the next source
+    /// while the choice still matters.
+    ShieldPreventionSplit {
+        player: PlayerId,
+        shield: ReplacementId,
+        /// The shield's own text, for display.
+        description: String,
+        damage_source: ObjectId,
+        recipient: TargetRef,
+        remaining: u32,
+        min: u32,
+        max: u32,
+    },
     /// CR 609.7a: Player must choose a source of damage from currently
     /// represented legal source objects.
     DamageSourceChoice {
@@ -30609,6 +30627,7 @@ impl WaitingFor {
             WaitingFor::OpponentGuess { .. } => "OpponentGuess",
             WaitingFor::SpellbookDraft { .. } => "SpellbookDraft",
             WaitingFor::DamageSourceChoice { .. } => "DamageSourceChoice",
+            WaitingFor::ShieldPreventionSplit { .. } => "ShieldPreventionSplit",
             WaitingFor::ModeChoice { .. } => "ModeChoice",
             WaitingFor::DiscardToHandSize { .. } => "DiscardToHandSize",
             WaitingFor::OptionalCostChoice { .. } => "OptionalCostChoice",
@@ -30784,6 +30803,7 @@ impl WaitingFor {
             | WaitingFor::OpponentGuess { player, .. }
             | WaitingFor::SpellbookDraft { player, .. }
             | WaitingFor::DamageSourceChoice { player, .. }
+            | WaitingFor::ShieldPreventionSplit { player, .. }
             | WaitingFor::ModeChoice { player, .. }
             | WaitingFor::DiscardToHandSize { player, .. }
             | WaitingFor::OptionalCostChoice { player, .. }
@@ -31173,6 +31193,7 @@ impl WaitingFor {
             | WaitingFor::OpponentGuess { .. }
             | WaitingFor::SpellbookDraft { .. }
             | WaitingFor::DamageSourceChoice { .. }
+            | WaitingFor::ShieldPreventionSplit { .. }
             | WaitingFor::ModeChoice { .. }
             | WaitingFor::DiscardToHandSize { .. }
             | WaitingFor::OptionalCostChoice { .. }
@@ -31396,6 +31417,7 @@ impl WaitingFor {
             | WaitingFor::OpponentGuess { .. }
             | WaitingFor::SpellbookDraft { .. }
             | WaitingFor::DamageSourceChoice { .. }
+            | WaitingFor::ShieldPreventionSplit { .. }
             | WaitingFor::ModeChoice { .. }
             | WaitingFor::DiscardToHandSize { .. }
             | WaitingFor::OptionalCostChoice { .. }
@@ -39228,6 +39250,7 @@ fn visit_waiting_for_chains<'a>(
         | WaitingFor::OpponentGuess { .. }
         | WaitingFor::SpellbookDraft { .. }
         | WaitingFor::DamageSourceChoice { .. }
+        | WaitingFor::ShieldPreventionSplit { .. }
         | WaitingFor::DiscardToHandSize { .. }
         | WaitingFor::CastOffer { .. }
         | WaitingFor::ModalFaceChoice { .. }
@@ -41771,6 +41794,10 @@ pub(crate) struct DamageBatchLedger {
     /// original choices (`replacement::redirect_damage_event`), for the batch to replace with
     /// its other portions.
     pub(crate) split_portions: Option<Vec<crate::types::ability::SplitDamagePortion>>,
+    /// CR 615.7: the shares of limited shields the batch's damaged players have assigned, which
+    /// cap what each shield prevents of each source's damage (`ParkedDamageBatch` carries them
+    /// across a pause).
+    pub(crate) shield_allotments: Vec<crate::types::ability::ShieldAllotment>,
 }
 
 /// Who owns a player-counter or energy change (on its own or nested under a
@@ -50685,6 +50712,12 @@ impl GameState {
             for reference in combat
                 .attacking_incarnations_this_combat
                 .iter()
+                .chain(
+                    combat
+                        .enlisted_attackers_this_combat
+                        .iter()
+                        .flat_map(|v| v.iter()),
+                )
                 .chain(combat.attacked_permanents.values())
                 .chain(
                     combat
@@ -51074,6 +51107,13 @@ impl GameState {
                 std::mem::take(&mut combat.attacking_incarnations_this_combat),
                 &mut |reference| rank_incarnation(reference),
             );
+            if let Some(enlisted) = combat.enlisted_attackers_this_combat.as_mut() {
+                for reference in enlisted.iter_mut() {
+                    rank_incarnation(reference);
+                }
+                enlisted.sort();
+                enlisted.dedup();
+            }
             for reference in combat.attacked_permanents.values_mut() {
                 rank_incarnation(reference);
             }
@@ -51755,6 +51795,7 @@ impl GameState {
             let crate::game::combat::CombatState {
                 // RANKED:
                 attacking_incarnations_this_combat: _,
+                enlisted_attackers_this_combat: _,
                 attacked_permanents: _,
                 creature_blocked_attackers_this_combat: _,
                 removed_attacker_defenders: _,
@@ -66595,6 +66636,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                         object_id: pyromancer,
                         caused_by: None,
                         incarnation: Some(incarnation),
+                        occasion: Default::default(),
                     }),
                     description: None,
                     source_name: String::new(),
@@ -68458,6 +68500,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                         crate::game::combat::RemovedAttackerDefender {
                             attacker: reference,
                             defending_player: PlayerId(1),
+                            declaration_basis: Default::default(),
                         },
                     ],
                     ..CombatState::default()
@@ -69797,6 +69840,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                     object_id: x,
                     caused_by: None,
                     incarnation: Some(named),
+                    occasion: Default::default(),
                 }),
             );
             state
@@ -70786,6 +70830,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                 object_id: pyromancer,
                 caused_by: None,
                 incarnation: Some(incarnation),
+                occasion: Default::default(),
             };
             let context = ResolvingTriggerContext {
                 event: kind.is_multiple_of(2).then(|| tapped.clone()),
@@ -71088,6 +71133,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                         object_id: pyromancer,
                         caused_by: None,
                         incarnation: Some(incarnation),
+                        occasion: Default::default(),
                     }),
                     effect_description: None,
                     remaining: Vec::new(),
@@ -71162,6 +71208,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                 object_id: ObjectId(50),
                 caused_by: None,
                 incarnation: Some(3),
+                occasion: Default::default(),
             },
             None,
         ));

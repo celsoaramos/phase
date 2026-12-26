@@ -15476,6 +15476,7 @@ mod entry_continuation_release_tests {
             object_id,
             caused_by: None,
             incarnation: None,
+            occasion: Default::default(),
         };
         for parked in [land_played(id), attached(id), tapped(id), departure] {
             state.deferred_entry_events = vec![seeded(parked.clone(), PENDING)];

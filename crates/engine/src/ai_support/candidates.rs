@@ -3993,7 +3993,11 @@ pub fn candidate_actions_broad_with_probe(
         // CR 107.1c + CR 107.14: Enumerate every legal amount in [min, max].
         // AI search layer picks among these; for a damage-scaling effect like
         // Galvanic Discharge the evaluator prefers the maximum (most damage).
+        // CR 615.7: every share of the shield in [min, max] is a legal answer.
         WaitingFor::PayAmountChoice {
+            player, min, max, ..
+        }
+        | WaitingFor::ShieldPreventionSplit {
             player, min, max, ..
         } => (*min..=*max)
             .map(|amount| {

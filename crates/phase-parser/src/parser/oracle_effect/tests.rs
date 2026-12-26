@@ -3560,24 +3560,24 @@ fn each_deals_damage_equal_to_power_all_in_scope_cards() {
     }
 }
 
-// CR 810: Combo Attack's "two target creatures *your team* controls" must
-// FAIL CLOSED (Unimplemented), not silently collapse to "you control" —
-// Two-Headed Giant team control is not the caster's controller, so parsing
-// it as one-player targeting would damage the wrong objects. Guards against
-// re-introducing the team→you normalization.
+// CR 810: Combo Attack's "two target creatures *your team* controls" keeps
+// the TEAM scope (`ControllerRef::YourTeam`, resolved through team membership)
+// and never collapses to "you control" — in Two-Headed Giant a teammate's
+// creature is a legal source. Guards against re-introducing the team→you
+// normalization.
 #[test]
-fn each_deals_damage_team_scope_fails_closed_not_mistargeted() {
+fn each_deals_damage_team_scope_keeps_the_team_controller() {
+    use crate::types::ability::{ControllerRef, TargetFilter};
     let effect = parse_effect(
-            "Two target creatures your team controls each deal damage equal to their power to target creature.",
-        );
-    assert!(
-        !matches!(effect, Effect::EachDealsDamageEqualToPower { .. }),
-        "team-scope source must not be parsed as the each-deals effect, got {effect:?}"
+        "Two target creatures your team controls each deal damage equal to their power to target creature.",
     );
-    assert!(
-        matches!(effect, Effect::Unimplemented { .. }),
-        "team-scope line must fall through to Unimplemented, got {effect:?}"
-    );
+    let Effect::EachDealsDamageEqualToPower { sources, .. } = &effect else {
+        panic!("team-scope line must parse to the each-deals effect, got {effect:?}");
+    };
+    let TargetFilter::Typed(typed) = sources else {
+        panic!("typed sources expected, got {sources:?}");
+    };
+    assert_eq!(typed.controller, Some(ControllerRef::YourTeam));
 }
 
 // CR 701.20a: a comma+or disjunctive reveal-until filter list ("X card, a Y,
@@ -3665,6 +3665,7 @@ fn reveal_the_card_backref_lowers_to_reveal_parent_target() {
             effect,
             Effect::Reveal {
                 target: TargetFilter::ParentTarget,
+                disclosure: Default::default(),
             },
             "back-reference reveal `{text}` must lower to Reveal {{ ParentTarget }}, got {effect:?}",
         );
@@ -3688,6 +3689,7 @@ fn reveal_the_card_backref_does_not_hijack_compound_clauses() {
             effect,
             Effect::Reveal {
                 target: TargetFilter::ParentTarget,
+                disclosure: Default::default(),
             },
             "compound reveal `{text}` must NOT collapse into the bare back-reference \
              Reveal {{ ParentTarget }}, got {effect:?}",
@@ -33657,6 +33659,42 @@ fn cant_be_regenerated_damage_rider_flamebreak_plural() {
     ));
 }
 
+/// CR 608.2c + CR 615.1a: Ballista Wielder — "This creature deals 1 damage to
+/// any target. A creature dealt damage this way can't block this turn." The
+/// participle subject binds the same published set as the regen rider, so a
+/// player recipient or a prevented hit restricts nothing.
+#[test]
+fn dealt_damage_this_way_subject_restriction_binds_the_published_set() {
+    use crate::types::statics::StaticMode;
+    let def = parse_effect_chain(
+        "~ deals 1 damage to any target. A creature dealt damage this way can't block this turn.",
+        AbilityKind::Activated,
+    );
+    assert!(matches!(&*def.effect, Effect::DealDamage { .. }));
+    let sub = def
+        .sub_ability
+        .as_ref()
+        .expect("the restriction attaches to the damage clause");
+    let Effect::GenericEffect {
+        static_abilities,
+        target,
+        ..
+    } = &*sub.effect
+    else {
+        panic!("expected GenericEffect, got {:?}", sub.effect);
+    };
+    assert_eq!(
+        *target,
+        Some(TargetFilter::TrackedSet {
+            id: TrackedSetId(0)
+        })
+    );
+    let sd = static_abilities.first().expect("a CantBlock static");
+    assert_eq!(sd.mode, StaticMode::CantBlock);
+    assert_eq!(sd.affected, Some(TargetFilter::ParentTarget));
+    assert_eq!(sub.duration, Some(Duration::UntilEndOfTurn));
+}
+
 /// CR 608.2c + CR 701.19c: Jaya Ballard, Task Mage mode 2 — "{1}{R}, {T},
 /// Discard a card: Jaya Ballard deals 3 damage to any target. A creature
 /// dealt damage this way can't be regenerated this turn." The activated
@@ -41584,11 +41622,17 @@ fn parse_choose_filter_object_phrase_arms() {
         ("r10_may_choose_restriction", "you may choose a card from it with mana value 3 or greater", typed(vec![], vec![mv(Comparator::GE, 3)])),
         // `among those` + head noun "cards" (Break Expectations).
         ("r11_among_those_cards", "you choose a card from among those cards. exile that card.", typed(vec![TypeFilter::Card], vec![])),
-        // Lobotomy: the object split stops at the first " card from ". This pins the
-        // split only. "other than a basic land" is dropped downstream by
-        // `parse_search_filter` (pre-existing, same at BASE); this expectation changes
-        // when that exclusion is parsed.
-        ("r12_descriptor_contains_card", "you choose a card other than a basic land card from it.", typed(vec![TypeFilter::Card], vec![])),
+        // Lobotomy: the object split stops at the first " card from ". Fork: the
+        // trailing "other than a basic land card" is now read as a CR 205.4a
+        // type exclusion (the same second pass Surgical Extraction's target uses).
+        ("r12_descriptor_contains_card", "you choose a card other than a basic land card from it.", TargetFilter::And {
+            filters: vec![
+                typed(vec![TypeFilter::Card], vec![]),
+                TargetFilter::Not {
+                    filter: Box::new(typed(vec![TypeFilter::Land], vec![FilterProp::HasSupertype { value: crate::types::card_type::Supertype::Basic }])),
+                },
+            ],
+        }),
         // Word boundary: "items" is not the anaphor `it`; the fallback reads the phrase.
         ("r13_word_boundary_items", "you choose a card from items", typed(vec![TypeFilter::Card], vec![])),
         // First probe (5.3a): "," boundary leaf. BASE: Typed { type_filters: [Subtype("A")], properties: [] }.
@@ -67481,16 +67525,17 @@ fn from_among_batch_cast_driver_refuses_a_representable_cap_no_mechanism_can_car
     // singular head noun. Six cards are exiled and exactly one may be cast; the
     // lingering permission granted every matching one of the six. CR 608.2g: it
     // states no duration, so it has no later priority window and must NOT become
-    // a lingering grant of any kind — including the single-use one.
+    // a lingering grant of any kind — including the single-use one. It is the
+    // resolution-time one-card pick instead.
     assert_eq!(
         lowering_without_stated_duration(
             Cast,
             false,
             "a vehicle or artifact creature spell from among them"
         ),
-        FromAmongBatchLowering::Refused,
-        "a paid batch cast printing a cap of one must refuse: the per-object \
-         permission it would select cannot stop the second cast"
+        FromAmongBatchLowering::Driver(CastFromZoneDriver::DuringResolution),
+        "a paid batch cast printing a cap of one is picked while the ability \
+         resolves: the per-object permission cannot stop the second cast"
     );
     // Paid, capped, and carrying a duration the fragment still holds — the
     // mid-clause position no strip seam peels. NOT Chiss-Goria's real path: its
@@ -67604,18 +67649,20 @@ fn a_stated_duration_promotes_a_paid_cap_of_one_to_a_single_use_grant() {
              grant, not a refusal"
         );
         // DISCRIMINATING: the identical fragment without the peeled duration is
-        // Nathan Drake / Sanwell, and CR 608.2g forbids the lingering grant.
+        // Nathan Drake / Sanwell. CR 608.2g forbids the lingering grant, so the
+        // cap of one is cast while the ability resolves.
         assert_eq!(
             lowering_without_stated_duration(Cast, false, rest),
-            FromAmongBatchLowering::Refused,
-            "{label}: the SAME fragment with no stated duration must still refuse \
-             — this is the only thing separating Locke from Nathan Drake"
+            FromAmongBatchLowering::Driver(CastFromZoneDriver::DuringResolution),
+            "{label}: the SAME fragment with no stated duration is the \
+             resolution-time pick — this is the only thing separating Locke from \
+             Nathan Drake"
         );
     }
     assert_eq!(
         lowering_without_stated_duration(Cast, false, sanwell),
-        FromAmongBatchLowering::Refused,
-        "Sanwell states no duration and must keep its CR 608.2g refusal"
+        FromAmongBatchLowering::Driver(CastFromZoneDriver::DuringResolution),
+        "Sanwell states no duration: a resolution-time pick, never a lingering grant"
     );
 
     // CR 118.9: a FREE cap of one must NOT promote. `PlayFromExile` has no
@@ -79746,6 +79793,51 @@ fn instead_override_owned_by_a_later_handler_keeps_its_branch() {
     );
 }
 
+/// CR 608.2c + CR 701.23a: a search whose own sentence states the delivery ("…,
+/// reveal it, and put it into your hand.") delivers there; a later "put that card
+/// onto the battlefield instead" overrides that DELIVERY of the found card — it
+/// never becomes the default destination and never replaces the search itself.
+#[test]
+fn search_delivery_override_replaces_the_delivery_not_the_search() {
+    let def = parse_effect_chain(
+        "Search your library for a Vehicle card, reveal it, and put it into your hand. If this spell was cast from a graveyard, put that card onto the battlefield instead. Then shuffle.",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(&*def.effect, Effect::SearchLibrary { .. }));
+    let delivery = def.sub_ability.as_ref().expect("the search delivers");
+    assert!(
+        matches!(
+            &*delivery.effect,
+            Effect::ChangeZone {
+                destination: Zone::Hand,
+                ..
+            }
+        ),
+        "the search sentence's own delivery is the hand, got {:?}",
+        delivery.effect
+    );
+    let instead = delivery
+        .sub_ability
+        .as_ref()
+        .expect("the override hangs off the delivery");
+    assert!(matches!(
+        instead.condition,
+        Some(AbilityCondition::ConditionInstead { .. })
+    ));
+    assert!(
+        matches!(
+            &*instead.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "the override moves the delivery's own found card, got {:?}",
+        instead.effect
+    );
+}
+
 /// CR 309.7 + CR 614.1a: "If you've completed a dungeon, copy that spell twice
 /// instead" (Tomb of Horrors Adventurer) must lower to a real conditional BRANCH
 /// carrying the TYPED dungeon predicate — never to an honest-but-inert
@@ -82214,10 +82306,9 @@ fn possessive_search_zone_lists_remain_unimplemented() {
             "Invasive Surgery",
             "Counter target sorcery spell.\nDelirium — If there are four or more card types among cards in your graveyard, search the graveyard, hand, and library of that spell's controller for any number of cards with the same name as that spell, exile those cards, then that player shuffles.",
         ),
-        (
-            "Lobotomy",
-            "Target player reveals their hand, then you choose a card other than a basic land card from it. Search that player's graveyard, hand, and library for all cards with the same name as the chosen card and exile them. Then that player shuffles.",
-        ),
+        // Fork: Lobotomy left this list — "the chosen card" now names the card
+        // its reveal choice publishes, so its mandatory "all cards" sweep lowers
+        // to `ChangeZoneAll { SameNameAsParentTarget }` (never SearchLibrary).
         (
             "Reap Intellect",
             "Target opponent reveals their hand. You choose up to X nonland cards from it and exile them. For each card exiled this way, search that player's graveyard, hand, and library for any number of cards with the same name as that card and exile them. Then that player shuffles.",
@@ -83594,6 +83685,8 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -102736,6 +102829,59 @@ fn prevent_dealt_by_target_source_binds_declared_slot_not_recipient() {
     assert_eq!(lowered[0], lowered[1], "both word orders lower identically");
 }
 
+/// CR 115.6 + CR 609.7a + CR 611.2b: the declared damage source may be announced
+/// as "up to one target <source>" with a stated presence window. It keeps the
+/// source-scoped slot, carries the optional count on the clause, and the
+/// window rides as the stated duration. Any wider count on the source is
+/// refused, because the source binds the single slot 0.
+#[test]
+fn prevent_dealt_by_up_to_one_target_source_is_an_optional_declared_slot() {
+    let def = parse_effect_chain(
+        "Prevent all damage that would be dealt by up to one target creature for as long as ~ remains on the battlefield.",
+        AbilityKind::Spell,
+    );
+    let Effect::PreventDamage {
+        damage_source_filter: Some(TargetFilter::And { filters }),
+        target: TargetFilter::Any,
+        ..
+    } = &*def.effect
+    else {
+        panic!(
+            "expected a source-scoped PreventDamage, got {:#?}",
+            def.effect
+        );
+    };
+    assert!(matches!(
+        filters.as_slice(),
+        [
+            TargetFilter::ParentTargetSlot { index: 0 },
+            TargetFilter::Typed(_)
+        ]
+    ));
+    assert_eq!(
+        def.multi_target,
+        Some(MultiTargetSpec::up_to(QuantityExpr::Fixed { value: 1 }))
+    );
+    let stated = def.duration.clone().or_else(|| match &*def.effect {
+        Effect::PreventDamage {
+            prevention_duration,
+            ..
+        } => prevention_duration.clone(),
+        _ => None,
+    });
+    assert_eq!(stated, Some(Duration::WhileHostOnBattlefield));
+
+    let wider = parse_effect_chain(
+        "Prevent all damage that would be dealt by up to two target creatures this turn.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*wider.effect, Effect::Unimplemented { .. }),
+        "a multi-slot source cannot bind slot 0: {:#?}",
+        wider.effect
+    );
+}
+
 /// CR 609.7 + CR 615.2: the all-damage scope and a spell source ("instant or
 /// sorcery spell", Hidden Retreat) reach the same source-scoped building block
 /// as the "would deal" wording (Dromoka's Command): a declared source slot whose
@@ -104809,21 +104955,74 @@ fn ignore_hexproof_grant(text: &str) -> Effect {
     *parse_effect_chain(text, AbilityKind::Activated).effect
 }
 
-/// CR 702.11e + CR 609.4: every "[Duration,] <subject> can be the target[s] of
-/// spells and abilities … as though it/they didn't have hexproof/shroud" effect
-/// fails closed under the named `targeting_bypass_unmodeled` gap. The only runtime
-/// hook (`StaticMode::IgnoreHexproof` on the controller) carries no subject filter
-/// and is never consulted by player hexproof, so an opponent-scoped grant (Detection
-/// Tower) would widen to every hexproof permanent while never reaching the opponent
-/// player itself. It must also never fall back to granting the keyword it ignores.
+/// CR 702.11e + CR 611.2a + CR 611.2c: a timed "<subject> can be the targets of
+/// spells and abilities you control as though they didn't have hexproof" effect
+/// grants its controller the static form's `IgnoreHexproof` definitions, one
+/// per subject, read only for the grantee's spells and abilities. Detection
+/// Tower's leading "your opponents" adds a player definition (CR 702.11c).
 #[test]
-fn ignore_hexproof_effect_fails_closed() {
+fn ignore_hexproof_effect_grants_the_static_form_to_its_controller() {
+    let opponents_creatures = TargetFilter::Typed(
+        TypedFilter::creature()
+            .controller(ControllerRef::Opponent)
+            .properties(vec![FilterProp::HasKeywordKind {
+                value: crate::types::keywords::KeywordKind::Hexproof,
+            }]),
+    );
+    for (text, expected) in [
+        (
+            "Until end of turn, your opponents and creatures your opponents control with hexproof can be the targets of spells and abilities you control as though they didn't have hexproof.",
+            vec![opponents_creatures, TargetFilter::Opponent],
+        ),
+        (
+            "Until end of turn, creatures your opponents control can be the targets of spells and abilities you control as though they didn't have hexproof.",
+            vec![TargetFilter::Typed(
+                TypedFilter::creature().controller(ControllerRef::Opponent),
+            )],
+        ),
+    ] {
+        let Effect::GenericEffect {
+            static_abilities,
+            target: None,
+            ..
+        } = ignore_hexproof_grant(text)
+        else {
+            panic!("{text}: expected a controller grant");
+        };
+        assert_eq!(static_abilities.len(), 1, "{text}");
+        assert_eq!(
+            static_abilities[0].affected,
+            Some(TargetFilter::Controller),
+            "{text}"
+        );
+        let granted: Vec<_> = static_abilities[0]
+            .modifications
+            .iter()
+            .map(|modification| {
+                let ContinuousModification::GrantStaticAbility { definition } = modification else {
+                    panic!("{text}: expected GrantStaticAbility, got {modification:?}");
+                };
+                assert_eq!(definition.mode, StaticMode::IgnoreHexproof, "{text}");
+                assert_eq!(
+                    definition.bypass_beneficiary,
+                    Some(ControllerRef::You),
+                    "{text}"
+                );
+                definition.affected.clone().expect("a subject filter")
+            })
+            .collect();
+        assert_eq!(granted, expected, "{text}");
+    }
+}
+
+/// CR 702.11e + CR 702.18a: the shroud form and a bypass that serves every
+/// player still fail closed under the named `targeting_bypass_unmodeled` gap,
+/// and never fall back to granting the keyword they ignore.
+#[test]
+fn ignore_hexproof_effect_fails_closed_outside_the_controller_grant() {
     for text in [
-        "Until end of turn, your opponents and creatures your opponents control with hexproof can be the targets of spells and abilities you control as though they didn't have hexproof.",
-        "Until end of turn, creatures your opponents control can be the targets of spells and abilities you control as though they didn't have hexproof.",
         "Until end of turn, ~ can be the target of spells and abilities controlled by target player as though it didn't have shroud.",
         "Until end of turn, creatures your opponents control can be the targets of spells and abilities as though they didn't have hexproof.",
-        "Until end of turn, creatures you control can be the targets of spells and abilities you control as though they didn't have hexproof.",
     ] {
         let effect = ignore_hexproof_grant(text);
         assert!(
@@ -111931,8 +112130,7 @@ mod targeted_opponent_optional_tests {
     ///
     /// Discriminators: the new arm must return true for the third-person verb and
     /// the may-modal, and must stay false for a target-opponent noun phrase with
-    /// no predicate (`"target opponent"`), a sibling subject (`"that opponent"`),
-    /// and a set-scoped noun phrase (`"all other creatures"`). The paired positive
+    /// no predicate (`"target opponent"`) and a set-scoped noun phrase (`"all other creatures"`). The paired positive
     /// is the pre-existing continuous arm (`"target opponent gains 3 life"`),
     /// proving the fixture reaches the splitter rather than short-circuiting.
     #[test]
@@ -111952,8 +112150,11 @@ mod targeted_opponent_optional_tests {
         assert!(starts_bare_and_clause("target opponent may draw a card"));
         // Hostile negatives: no predicate, a different subject, a set-scoped noun.
         assert!(!starts_bare_and_clause("target opponent"));
-        assert!(!starts_bare_and_clause("that opponent discards a card"));
         assert!(!starts_bare_and_clause("all other creatures"));
+        // Fork: "that opponent <verb>" is the opponent-named twin of the
+        // pre-existing "that player <verb>" arm (Fungal Shambler's "you draw a
+        // card and that opponent discards a card"), so it splits too.
+        assert!(starts_bare_and_clause("that opponent discards a card"));
     }
 
     /// V2 (SHAPE) — CR 608.2c: the targeted-optional conjunct splits off as its
@@ -115949,13 +116150,8 @@ fn reveal_hand_conjunct_without_grammar_is_an_explicit_gap() {
             &[],
             &["discard all cards that are rare or mythic rare"],
         ),
-        (
-            "Infernal Kirin",
-            "Creature",
-            "Flying\nWhenever you cast a Spirit or Arcane spell, target player reveals their hand and discards all cards with that spell's mana value.",
-            &["Flying"],
-            &["discard all cards with that spell's mana value"],
-        ),
+        // Fork: Infernal Kirin left this list — inside its cast trigger "that
+        // spell's mana value" reads the event spell (`ObjectManaValue { EventSource }`).
         (
             "Rakdos Augermage",
             "Creature",
@@ -116664,12 +116860,14 @@ fn discard_all_unrepresentable_nouns_stay_gaps() {
     );
 }
 
-/// P2 (SHAPE). CR 608.2c + CR 202.3: Infernal Kirin's "cards with that spell's mana
-/// value" parses as a noun, but its demonstrative mana-value read can name a revealed
-/// card instead of the cast spell, so the arm refuses it and the clause stays a gap.
-/// Semantics remain unsupported.
+/// CR 608.2k + CR 202.3: Infernal Kirin's "cards with that spell's mana value"
+/// inside its cast trigger names the cast spell, so the discard reads
+/// `ObjectManaValue { EventSource }` — never the generic demonstrative read, which
+/// after the reveal could name a revealed card and which the noun grammar alone
+/// still produces (and the arm still refuses outside a triggered body).
+/// Fork: this replaced the upstream test that pinned the clause as a gap.
 #[test]
-fn infernal_kirin_spell_mana_value_noun_stays_a_gap() {
+fn infernal_kirin_spell_mana_value_noun_reads_the_event_spell() {
     let parsed = parse_oracle_text(
         "Flying\nWhenever you cast a Spirit or Arcane spell, target player reveals their hand and discards all cards with that spell's mana value.",
         "Infernal Kirin",
@@ -116678,7 +116876,6 @@ fn infernal_kirin_spell_mana_value_noun_stays_a_gap() {
         &[],
     );
     assert_eq!(parsed.triggers.len(), 1, "{:#?}", parsed.triggers);
-    // REACH-GUARD: the cast trigger's reveal parsed and its next node is the gap.
     assert_eq!(
         parsed.triggers[0].mode,
         crate::types::triggers::TriggerMode::SpellCast
@@ -116696,18 +116893,31 @@ fn infernal_kirin_spell_mana_value_noun_stays_a_gap() {
         .sub_ability
         .as_deref()
         .expect("the reveal must have a next node");
-    assert_eq!(
-        child.effect.unimplemented_description(),
-        Some("discard all cards with that spell's mana value")
-    );
+    let Effect::Discard {
+        filter: Some(filter),
+        ..
+    } = &*child.effect
+    else {
+        panic!("the reveal's next node is the discard: {:?}", child.effect);
+    };
+    let event_spell_mana_value = |prop: &FilterProp| {
+        matches!(
+            prop,
+            FilterProp::Cmc {
+                comparator: Comparator::EQ,
+                value: QuantityExpr::Ref {
+                    qty: QuantityRef::ObjectManaValue {
+                        scope: ObjectScope::EventSource,
+                    },
+                },
+            }
+        )
+    };
     assert!(
-        !all_card_defs(&parsed)
-            .iter()
-            .any(|d| matches!(&*d.effect, Effect::Discard { .. })),
-        "no discard is lowered"
+        crate::types::ability::filter_contains_filter_prop(filter, &event_spell_mana_value),
+        "{filter:?}"
     );
-    // The noun itself parses — it is the referent refusal, not the noun grammar,
-    // that keeps the clause a gap.
+    // The bare noun grammar keeps the demonstrative read that the arm refuses.
     let noun = imperative::parse_discard_card_filter("cards with that spell's mana value")
         .expect("the demonstrative mana-value noun parses as a card filter");
     assert!(
@@ -117312,15 +117522,14 @@ fn from_among_them_reads_a_parent_target_players_revealed_hand() {
     assert_eq!(*target, TargetFilter::ExiledBySource);
 }
 
-/// CR 115.1 + CR 611.2c: a duration-scoped targeting prohibition naming a source
-/// kind or quality (Display of Dominance: "blue or black spells your opponents
-/// control") cannot be expressed by `CantBeTargeted { who }`, so the effect pipeline
-/// fails closed with an honest `Unimplemented` rather than a blanket restriction.
+/// CR 115.1 + CR 611.2c: a duration-scoped targeting prohibition whose source
+/// legs no `TargetingRestriction` expresses (every spell, but only abilities from
+/// nongreen sources) fails closed with an honest `Unimplemented` rather than a
+/// blanket restriction.
 #[test]
 fn source_qualified_cant_be_targeted_effect_fails_closed() {
     for text in [
-        "Permanents you control can't be the targets of blue or black spells your opponents control this turn.",
-        "Target creature can't be the target of spells this turn.",
+        "Target creature can't be the target of spells or abilities from nongreen sources this turn.",
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         assert!(
@@ -117333,6 +117542,32 @@ fn source_qualified_cant_be_targeted_effect_fails_closed() {
             "{text}: must not carry a blanket CantBeTargeted, got {rendered}"
         );
     }
+    // CR 601.2c + CR 105.2 + CR 611.2c: a plural subject's "can't be the targets
+    // of <color> spells your opponents control" (Display of Dominance) is the
+    // color-qualified, opponent-scoped restriction for the stated duration.
+    let def = parse_effect_chain(
+        "Permanents you control can't be the targets of blue or black spells your opponents control this turn.",
+        AbilityKind::Spell,
+    );
+    assert!(!ability_chain_has_unimplemented(&def), "{def:?}");
+    let rendered = format!("{def:?}");
+    assert!(
+        rendered.contains(r#""spells":true,"abilities":false,"quality":{"type":"AnyOf","colors":["Blue","Black"]},"opponents_only":true"#),
+        "{rendered}"
+    );
+    // CR 601.2c + CR 611.2c: one source kind with no quality ("spells") is the
+    // spells-only `CantBeTargetedBy` restriction for the stated duration.
+    let def = parse_effect_chain(
+        "Target creature can't be the target of spells this turn.",
+        AbilityKind::Spell,
+    );
+    assert!(!ability_chain_has_unimplemented(&def), "{def:?}");
+    let rendered = format!("{def:?}");
+    assert!(
+        rendered.contains("CantBeTargetedBy")
+            && rendered.contains(r#""spells":true,"abilities":false,"quality":{"type":"Any"}"#),
+        "{rendered}"
+    );
 }
 
 /// CR 601.2c: a printed target whose filter binds a prior target is enumerated
@@ -121512,7 +121747,11 @@ fn each_player_target_fanout_parser_parity_rows() {
 Whenever a creature deals combat damage to a player, if that player controls one or more lands with contested counters on them, that creature's controller gains control of one of those lands of their choice and untaps it."#,
             ["Enchantment"].as_slice(),
             [].as_slice(),
-            "9b85b0fa80da453fa51e83626d52e7c1984758b1ed8bedb820871b584314c38e",
+            // Fork: the "if that player controls one or more lands with contested
+            // counters on them" intervening-if is read (a ScopedPlayer land
+            // count; the damaged player per `extract_player_from_event`), so the
+            // row hashes that parse.
+            "4560ed1b54912099ac23cecd46bd491c7e7cbbb3219a9f558d632f7304eee014",
         ),
         (
             "Desecrate Reality",
@@ -126067,7 +126306,8 @@ fn reveal_it_after_a_draw_reveals_the_drawn_card() {
             matches!(
                 &*reveal.effect,
                 Effect::Reveal {
-                    target: TargetFilter::TrackedSet { .. }
+                    target: TargetFilter::TrackedSet { .. },
+                    ..
                 }
             ),
             "{text}: {:?}",

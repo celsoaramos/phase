@@ -581,7 +581,6 @@ fn prevention_target_role_gaps_survive_top_level_fallback() {
     let fixtures: &[(&str, &str, &[&str], &[&str])] = &[
         ("Stonewise Fortifier", "{4}{W}: Prevent all damage that would be dealt to this creature by target creature this turn.", &["Creature"], &["Human", "Wizard"]),
         ("Wojek Apothecary", "Radiance — {T}: Prevent the next 1 damage that would be dealt to target creature and each other creature that shares a color with it this turn.", &["Creature"], &["Human", "Cleric"]),
-        ("Old Fat Spider Can't See Me", "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after IV.)\nI — Target creature you control gains hexproof for as long as this Saga remains on the battlefield.\nII — Prevent all damage that would be dealt by up to one target creature for as long as this Saga remains on the battlefield.\nIII, IV — Draw a card.", &["Enchantment"], &["Saga"]),
     ];
     for &(name, oracle, types, subtypes) in fixtures {
         let types = types.iter().map(|s| s.to_string()).collect::<Vec<_>>();

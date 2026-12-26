@@ -149,6 +149,7 @@ fn prompt(waiting: &WaitingFor) -> Prompt<'_> {
         | OpponentGuess { .. }
         | SpellbookDraft { .. }
         | DamageSourceChoice { .. }
+        | ShieldPreventionSplit { .. }
         | ModeChoice { .. }
         | DiscardToHandSize { .. }
         | OptionalCostChoice { .. }

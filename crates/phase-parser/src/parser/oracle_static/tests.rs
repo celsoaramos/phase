@@ -3768,14 +3768,14 @@ fn cant_be_attached_static_splits_both_prohibitions() {
     );
 }
 
-/// CR 115.1a + CR 115.1c: Spectral Shield — "Enchanted creature gets +0/+2 and
-/// can't be the target of spells." prohibits only SPELLS. `CantBeTargeted { who }`
-/// cannot name the prohibited sources, so the clause fails closed: the +0/+2 grant
-/// is preserved and the targeting clause surfaces as an inert `StaticMode::Other`
-/// carrying the printed text, never a blanket `CantBeTargeted` (which would stop
-/// Royal Assassin's activated ability from targeting the enchanted creature).
+/// CR 115.1a + CR 601.2c: Spectral Shield — "Enchanted creature gets +0/+2 and
+/// can't be the target of spells." prohibits only SPELLS. It is a kind-only
+/// `CantBeTargetedBy` restriction on the enchanted creature, never a blanket
+/// `CantBeTargeted` (which would stop Royal Assassin's activated ability from
+/// targeting the enchanted creature), and the +0/+2 grant is preserved.
 #[test]
-fn spectral_shield_spells_only_targeting_fails_closed() {
+fn spectral_shield_restricts_spells_only() {
+    use crate::types::statics::{TargetingRestriction, TargetingSourceQuality};
     let defs =
         parse_static_line_multi("Enchanted creature gets +0/+2 and can't be the target of spells.");
     assert!(
@@ -3785,13 +3785,24 @@ fn spectral_shield_spells_only_targeting_fails_closed() {
         "a spells-only restriction must not become a blanket CantBeTargeted, got {:?}",
         defs.iter().map(|d| &d.mode).collect::<Vec<_>>()
     );
-    let gap = defs
+    let restriction = defs
         .iter()
-        .find(|d| matches!(&d.mode, StaticMode::Other(text) if text.contains("can't be the target of spells")))
-        .expect("expected an honest unsupported StaticMode::Other for the qualified clause");
+        .find(|d| matches!(d.mode, StaticMode::CantBeTargetedBy { .. }))
+        .expect("expected a spells-only CantBeTargetedBy restriction");
+    assert_eq!(
+        restriction.mode,
+        StaticMode::CantBeTargetedBy {
+            restriction: TargetingRestriction {
+                spells: true,
+                abilities: false,
+                quality: TargetingSourceQuality::Any,
+                opponents_only: false,
+            },
+        }
+    );
     assert!(
-        gap.affected.is_some(),
-        "the unsupported clause keeps the enchanted-creature affected set"
+        restriction.affected.is_some(),
+        "the restriction keeps the enchanted-creature affected set"
     );
     assert!(
         defs.iter().any(|d| matches!(d.mode, StaticMode::Continuous)
@@ -3799,6 +3810,33 @@ fn spectral_shield_spells_only_targeting_fails_closed() {
                 .contains(&ContinuousModification::AddToughness { value: 2 })),
         "the +0/+2 grant must be preserved, got {:?}",
         defs.iter().map(|d| &d.mode).collect::<Vec<_>>()
+    );
+}
+
+/// CR 109.2 + CR 115.1: a targeting prohibition whose subject is two complete
+/// subject phrases ("lands on the battlefield and land cards in graveyards")
+/// covers both sets as one `Or`; neither set is dropped and the source is not
+/// stamped as the protected object.
+#[test]
+fn cant_be_targeted_two_subject_phrases_cover_both_sets() {
+    let def = parse_static_line(
+        "Lands on the battlefield and land cards in graveyards can't be the targets of spells or abilities your opponents control.",
+    )
+    .expect("the targeting prohibition parses");
+    assert_eq!(
+        def.mode,
+        StaticMode::CantBeTargeted {
+            who: crate::types::statics::ProhibitionScope::Opponents,
+        }
+    );
+    let land_in = |zone: Zone| {
+        TargetFilter::Typed(TypedFilter::land().properties(vec![FilterProp::InZone { zone }]))
+    };
+    assert_eq!(
+        def.affected,
+        Some(TargetFilter::Or {
+            filters: vec![land_in(Zone::Battlefield), land_in(Zone::Graveyard)],
+        })
     );
 }
 
@@ -3907,20 +3945,33 @@ fn classify_cant_be_targeted_separates_qualified_from_unqualified() {
         classify_cant_be_targeted("can't be targeted"),
         Some(CantBeTargetedScope::AnyPlayer)
     );
-    for qualified in [
+    // CR 601.2c: one source kind with no quality is its own restriction
+    // (`TargetingSourceQuality::Any`), not a keyword and not declined.
+    for kind_only in [
         "can't be the target of spells",
         "can't be the target of abilities",
         "can't be the target of spells your opponents control",
-        "can't be the target of spells or abilities from nongreen sources",
     ] {
-        assert_eq!(classify_cant_be_targeted(qualified), None, "{qualified}");
         assert!(
-            is_source_qualified_cant_be_targeted(qualified),
-            "{qualified}"
+            matches!(
+                classify_cant_be_targeted(kind_only),
+                Some(CantBeTargetedScope::Restricted(_))
+            ),
+            "{kind_only}"
+        );
+        assert!(
+            !is_source_qualified_cant_be_targeted(kind_only),
+            "{kind_only}"
         );
     }
+    let qualified = "can't be the target of spells or abilities from nongreen sources";
+    assert_eq!(classify_cant_be_targeted(qualified), None, "{qualified}");
+    assert!(
+        is_source_qualified_cant_be_targeted(qualified),
+        "{qualified}"
+    );
     // Fork: a color-qualified spell restriction (Fiendslayer Paladin) is read
-    // as its own `CantBeTargetedBy` restriction (CR 115.4), not declined.
+    // as its own `CantBeTargetedBy` restriction (CR 601.2c + CR 105.2), not declined.
     assert!(matches!(
         classify_cant_be_targeted(
             "can't be the target of black or red spells your opponents control"
@@ -3928,6 +3979,88 @@ fn classify_cant_be_targeted_separates_qualified_from_unqualified() {
         Some(CantBeTargetedScope::Restricted(_))
     ));
     assert!(!is_source_qualified_cant_be_targeted("flying"));
+}
+
+/// CR 601.2c: a targeting restriction is read in its own clause only. Autumn's
+/// Veil's first clause ("can't be countered by blue or black spells") is no
+/// targeting restriction, and the one after ", and creatures you control" has
+/// its own subject: the predicate is declined, not read as a restriction on the
+/// first clause's spells.
+#[test]
+fn targeting_restriction_stays_in_its_clause() {
+    let veil = "can't be countered by blue or black spells this turn, and creatures you control can't be the targets of blue or black spells";
+    assert_eq!(classify_cant_be_targeted(veil), None);
+    // Control: the same restriction as the clause's own predicate.
+    assert!(matches!(
+        classify_cant_be_targeted("can't be the targets of blue or black spells"),
+        Some(CantBeTargetedScope::Restricted(_))
+    ));
+}
+
+/// CR 115.1a + CR 115.1c: Wall of Shadows — a restriction on what the
+/// targeting requirement can name ("spells that can target only Walls or of
+/// abilities that can target only Walls") is a `CanTargetOnlySubtype`
+/// restriction on both legs; a leg naming a different subtype declines.
+#[test]
+fn target_only_subtype_restriction_parses_as_a_requirement_quality() {
+    use crate::types::statics::{TargetingRestriction, TargetingSourceQuality};
+    assert_eq!(
+        classify_cant_be_targeted(
+            "can't be the target of spells that can target only walls or of abilities that can target only walls."
+        ),
+        Some(CantBeTargetedScope::Restricted(TargetingRestriction {
+            spells: true,
+            abilities: true,
+            quality: TargetingSourceQuality::CanTargetOnlySubtype {
+                subtype: "Wall".to_string(),
+            },
+            opponents_only: false,
+        }))
+    );
+    assert!(!matches!(
+        classify_cant_be_targeted(
+            "can't be the target of spells that can target only walls or of abilities that can target only goblins."
+        ),
+        Some(CantBeTargetedScope::Restricted(_))
+    ));
+}
+
+/// CR 601.2c: Shanna, Sisay's Legacy / Spectral Shield — one targeting-source
+/// kind with no quality is a `TargetingSourceQuality::Any` restriction on that
+/// kind alone; "spells or abilities" stays the keyword shape.
+#[test]
+fn kind_only_targeting_restriction_parses_with_no_quality() {
+    use crate::types::statics::{TargetingRestriction, TargetingSourceQuality};
+    assert_eq!(
+        classify_cant_be_targeted("can't be the target of abilities your opponents control."),
+        Some(CantBeTargetedScope::Restricted(TargetingRestriction {
+            spells: false,
+            abilities: true,
+            quality: TargetingSourceQuality::Any,
+            opponents_only: true,
+        }))
+    );
+    assert_eq!(
+        classify_cant_be_targeted("can't be the target of spells"),
+        Some(CantBeTargetedScope::Restricted(TargetingRestriction {
+            spells: true,
+            abilities: false,
+            quality: TargetingSourceQuality::Any,
+            opponents_only: false,
+        }))
+    );
+    assert!(matches!(
+        classify_cant_be_targeted(
+            "can't be the target of spells or abilities your opponents control"
+        ),
+        Some(CantBeTargetedScope::OpponentsOnly)
+    ));
+    assert_eq!(
+        classify_cant_be_targeted(
+            "can't be the target of spells unless it attacked or blocked this turn"
+        ),
+        None
+    );
 }
 
 /// CR 602.5: Viper's Kiss — "Enchanted creature gets -1/-1, and its activated
@@ -14240,6 +14373,39 @@ fn static_urza_planeswalker_loyalty_activation_limit_is_self_scoped() {
     assert_eq!(def.affected, Some(TargetFilter::SelfRef));
 }
 
+/// CR 606.4 + CR 606.5: Carth the Lion's additional loyalty cost lowers to
+/// `ModifyLoyaltyCost`, scoped to planeswalkers you control (only a
+/// permanent's controller activates its loyalty abilities, CR 606.3); the
+/// object-scoped "loyalty abilities of ~" form is self-scoped. A symbol the
+/// shared loyalty combinator declines (`[+X]`) leaves the line unparsed.
+#[test]
+fn static_additional_loyalty_cost_lowers_to_modify_loyalty_cost() {
+    let def = parse_static_line(
+        "Planeswalkers' loyalty abilities you activate cost an additional [+1] to activate.",
+    )
+    .unwrap();
+    assert_eq!(def.mode, StaticMode::ModifyLoyaltyCost { delta: 1 });
+    assert_eq!(
+        def.affected,
+        Some(TargetFilter::Typed(
+            TypedFilter::new(TypeFilter::Planeswalker).controller(ControllerRef::You),
+        ))
+    );
+
+    let own =
+        parse_static_line("Loyalty abilities of ~ cost an additional [+1] to activate.").unwrap();
+    assert_eq!(own.mode, StaticMode::ModifyLoyaltyCost { delta: 1 });
+    assert_eq!(own.affected, Some(TargetFilter::SelfRef));
+
+    assert!(!matches!(
+        parse_static_line(
+            "Planeswalkers' loyalty abilities you activate cost an additional [+X] to activate."
+        )
+        .map(|def| def.mode),
+        Some(StaticMode::ModifyLoyaltyCost { .. })
+    ));
+}
+
 /// CR 606.3: the count axis composes (`twice`/`thrice`/N) — no printed card
 /// carries the thrice/N-time loyalty shape yet, so these are labeled
 /// combinator tests, not card tests.
@@ -18943,6 +19109,70 @@ fn persistent_exile_play_permission_matrix_form() {
         Some(TargetFilter::Any),
         "the persistent pool is the scope; affected must be Any"
     );
+}
+
+/// CR 102.1 + CR 108.3: "During each player's turn, that player may <one play>
+/// from among [the] cards [they don't own] exiled with ~" lowers to a
+/// once-per-turn persistent permission granted to the active player; "they
+/// don't own" narrows the pool against the casting player.
+#[test]
+fn persistent_exile_play_permission_active_player_form() {
+    let def = parse_static_line(
+        "During each player's turn, that player may cast a spell from among the cards they \
+         don't own exiled with ~, and mana of any type can be spent to cast it.",
+    )
+    .expect("active-player permission must parse");
+    let StaticMode::ExileCastPermission {
+        frequency,
+        play_mode,
+        pool,
+        mana_spend_permission,
+        grantee,
+        ..
+    } = def.mode
+    else {
+        panic!("expected ExileCastPermission, got {:?}", def.mode);
+    };
+    assert_eq!(frequency, CastFrequency::OncePerTurn);
+    assert_eq!(play_mode, CardPlayMode::Cast);
+    assert_eq!(pool, ExileCardPool::Persistent);
+    assert_eq!(
+        mana_spend_permission,
+        Some(crate::types::ability::ManaSpendPermission::AnyTypeOrColor)
+    );
+    assert_eq!(
+        grantee,
+        crate::types::statics::ExileCastGrantee::ActivePlayer
+    );
+    let not_owned = FilterProp::Not {
+        prop: Box::new(FilterProp::Owned {
+            controller: ControllerRef::You,
+        }),
+    };
+    assert_eq!(
+        def.affected,
+        Some(TargetFilter::Typed(
+            TypedFilter::default().properties(vec![not_owned])
+        ))
+    );
+
+    let def = parse_static_line(
+        "During each player's turn, that player may play a land or cast a spell from among \
+         cards exiled with ~.",
+    )
+    .expect("land-or-spell form must parse");
+    let StaticMode::ExileCastPermission {
+        play_mode, grantee, ..
+    } = def.mode
+    else {
+        panic!("expected ExileCastPermission, got {:?}", def.mode);
+    };
+    assert_eq!(play_mode, CardPlayMode::Play);
+    assert_eq!(
+        grantee,
+        crate::types::statics::ExileCastGrantee::ActivePlayer
+    );
+    assert_eq!(def.affected, Some(TargetFilter::Any));
 }
 
 /// Issue #717 — Evendo Brushrazer's condition-gated persistent exile-play
@@ -42154,6 +42384,45 @@ fn classify_quoted_inner_non_rider_is_not_grant_replacement_6566() {
     );
 }
 
+/// CR 615.1a + CR 615.5: a quoted self-scoped prevention shield is granted as
+/// a replacement whose `~` names the gainer — as the damage source (Sokrates,
+/// Athenian Teacher) or as the recipient — with its prevented-amount rider
+/// bound to the gainer's controller and the player the damage was headed to.
+#[test]
+fn classify_quoted_inner_grants_self_scoped_damage_prevention() {
+    let mods = classify_quoted_inner(
+        "If ~ would deal combat damage to a player, prevent that damage. ~'s controller \
+         and that player each draw half that many cards, rounded down.",
+    );
+    let [ContinuousModification::GrantReplacement { replacement }] = mods.as_slice() else {
+        panic!("expected one GrantReplacement, got {mods:?}");
+    };
+    assert_eq!(
+        replacement.event,
+        crate::types::replacements::ReplacementEvent::DamageDone
+    );
+    assert_eq!(
+        replacement.damage_source_filter,
+        Some(TargetFilter::SelfRef)
+    );
+    let exec = replacement.execute.as_ref().expect("rider present");
+    let Effect::Draw { target, .. } = &*exec.effect else {
+        panic!("expected the controller's Draw, got {:?}", exec.effect);
+    };
+    assert_eq!(*target, TargetFilter::SourceController);
+    let second = exec.sub_ability.as_ref().expect("the player's Draw");
+    let Effect::Draw { target, .. } = &*second.effect else {
+        panic!("expected the player's Draw, got {:?}", second.effect);
+    };
+    assert_eq!(*target, TargetFilter::PostReplacementDamageTarget);
+
+    let mods = classify_quoted_inner("If ~ would be dealt damage, prevent that damage.");
+    let [ContinuousModification::GrantReplacement { replacement }] = mods.as_slice() else {
+        panic!("expected one GrantReplacement, got {mods:?}");
+    };
+    assert_eq!(replacement.valid_card, Some(TargetFilter::SelfRef));
+}
+
 /// #6566 (4): CR 613.1f + CR 614.6 — a granted object-hosted replacement is an
 /// ability-adding effect, so it must layer at `Layer::Ability` (Layer 6).
 #[test]
@@ -46961,17 +47230,18 @@ fn enchanted_creature_cant_be_targeted_by_opponents_grants_hexproof_to_host() {
 }
 
 /// CR 109.2a + CR 115.1: a targeting prohibition binds the subject it names,
-/// never the source. Tomik's conjoined two-zone subject is not typed by any
-/// building block, so the line is an explicit inert gap with no `SelfRef`.
+/// never the source. A conjoined subject whose second half no building block
+/// types ("the chosen cards in exile") is an explicit inert gap with no
+/// `SelfRef` — the readable half alone must not stand for the whole subject.
 #[test]
 fn cant_be_targeted_unparsed_subject_is_inert_gap_not_self_ref() {
     let def = parse_static_line(
-        "Lands on the battlefield and land cards in graveyards can't be the targets of spells or abilities your opponents control.",
+        "Lands on the battlefield and the chosen cards in exile can't be the targets of spells or abilities your opponents control.",
     )
     .unwrap();
     assert!(
         matches!(def.mode, StaticMode::Other(_)),
-        "Tomik's subject must stay an unsupported gap, got {:?}",
+        "a half-read subject must stay an unsupported gap, got {:?}",
         def.mode
     );
     assert_ne!(def.affected, Some(TargetFilter::SelfRef));
