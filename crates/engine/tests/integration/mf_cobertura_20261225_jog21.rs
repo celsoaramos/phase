@@ -2697,3 +2697,91 @@ fn rowdy_crew_discarding_cards_of_different_types_gets_none() {
         "no two of a creature, an instant and a land share a type"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Metzali, Tower of Triumph (back face of Path of Mettle), Legendary Land,
+// verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const METZALI: &str = "{T}: Add one mana of any color.\n{1}{R}, {T}: Metzali deals 2 damage \
+to each opponent.\n{2}{W}, {T}: Choose a creature at random that attacked this turn. Destroy \
+that creature.";
+
+/// Resolve the stack, failing on any prompt: Metzali's pick is the game's.
+fn settle_without_prompts(runner: &mut GameRunner) {
+    for _ in 0..12 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => {
+                act(runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("stack never settled");
+}
+
+fn activate_described(runner: &mut GameRunner, source: ObjectId, needle: &str) {
+    let ability_index = runner.state().objects[&source]
+        .abilities
+        .iter()
+        .position(|a| a.description.as_deref().is_some_and(|d| d.contains(needle)))
+        .unwrap_or_else(|| panic!("no ability containing {needle:?}"));
+    act(
+        runner,
+        GameAction::ActivateAbility {
+            source_id: source,
+            ability_index,
+            payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+        },
+    );
+    settle_without_prompts(runner);
+}
+
+/// P0 controls Metzali, three Plains, and two creatures; P1 one creature.
+/// With `attack`, P0 attacks with the first creature and activates Metzali's
+/// last ability during the declare-attackers step; otherwise in the main
+/// phase. Returns the zones of (attacker, stayer, defender).
+fn metzali(attack: bool) -> (Zone, Zone, Zone) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Theirs A", "Theirs B"]);
+    for _ in 0..3 {
+        sc.add_basic_land(P0, ManaColor::White);
+    }
+    let metzali = sc
+        .add_land_from_oracle(P0, "Metzali, Tower of Triumph", METZALI)
+        .id();
+    let attacker = sc.add_creature(P0, "Charging Bear", 2, 2).id();
+    let stayer = sc.add_creature(P0, "Resting Bear", 2, 2).id();
+    let defender = sc.add_creature(P1, "Their Bear", 2, 2).id();
+    let mut runner = sc.build();
+    if attack {
+        runner.pass_both_players();
+        runner
+            .declare_attackers(&[(attacker, engine::game::combat::AttackTarget::Player(P1))])
+            .expect("DeclareAttackers should succeed");
+    }
+    activate_described(&mut runner, metzali, "at random");
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    (zone(attacker), zone(stayer), zone(defender))
+}
+
+#[test]
+fn metzali_destroys_the_creature_that_attacked_this_turn() {
+    // CR 608.2d + CR 701.8a: the only creature that attacked is the random
+    // pick and is destroyed; the others did not attack.
+    assert_eq!(
+        metzali(true),
+        (Zone::Graveyard, Zone::Battlefield, Zone::Battlefield)
+    );
+}
+
+#[test]
+fn metzali_destroys_nothing_when_no_creature_attacked() {
+    assert_eq!(
+        metzali(false),
+        (Zone::Battlefield, Zone::Battlefield, Zone::Battlefield)
+    );
+}

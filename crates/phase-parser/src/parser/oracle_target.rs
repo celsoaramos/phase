@@ -1267,10 +1267,15 @@ fn parse_target_with_referent<'a>(
     if let Ok((_, (before_random, after_random))) =
         nom_primitives::split_once_on(lower.as_str(), " at random ")
     {
+        // CR 608.2d (override): the qualifier may also sit before the
+        // noun's relative clause ("a creature at random that attacked this
+        // turn" — Metzali, Tower of Triumph); the clause still restricts the
+        // noun, so it is read with the noun and the pick stays random.
         if alt((
             tag::<_, _, OracleError<'_>>("from "),
             tag("in "),
             tag("on "),
+            tag("that "),
         ))
         .parse(after_random)
         .is_ok()

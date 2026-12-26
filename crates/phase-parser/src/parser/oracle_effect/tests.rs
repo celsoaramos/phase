@@ -94714,6 +94714,7 @@ fn gate_a_requires_chain_context_head_and_reader() {
             ),
             min: 1,
             max: Some(1),
+            selection: CardSelectionMode::Chosen,
         }),
         "Gate A must recognize the Zenos head chunk"
     );
@@ -94762,6 +94763,7 @@ fn gate_a_requires_chain_context_head_and_reader() {
         filter: TargetFilter::Typed(tf),
         min: 1,
         max: Some(1),
+        selection: CardSelectionMode::Chosen,
     }) = tmb_head_led
     else {
         panic!("the head-led TMB chunk must fire, got {tmb_head_led:?}");
@@ -94796,6 +94798,46 @@ fn gate_a_requires_chain_context_head_and_reader() {
 /// bare count of 1. The composite axis matters because the class predicate
 /// admits `Or` of typed legs — "another " must reach every leg, not just a lone
 /// `Typed`.
+#[test]
+fn battlefield_object_choice_at_random_is_the_games_pick() {
+    // CR 608.2d (override): "choose a creature at random that attacked this
+    // turn" (Metzali, Tower of Triumph) — the relative clause still restricts
+    // the noun, and the pick is random at resolution, not an announced target.
+    let def = parse_effect_chain(
+        "Choose a creature at random that attacked this turn. Destroy that creature.",
+        AbilityKind::Activated,
+    );
+    let Effect::ChooseObjectsIntoTrackedSet {
+        filter: TargetFilter::Typed(tf),
+        cardinality,
+        ..
+    } = &*def.effect
+    else {
+        panic!("expected a tracked-set choice, got {:?}", def.effect);
+    };
+    assert!(tf
+        .properties
+        .iter()
+        .any(|p| matches!(p, FilterProp::AttackedThisTurn { .. })));
+    assert_eq!(
+        *cardinality,
+        Some(crate::types::ability::ObjectSelectionCardinality::AtRandom { count: 1 })
+    );
+    assert_eq!(def.target_selection_mode, TargetSelectionMode::Chosen);
+    // Without the qualifier the controller chooses.
+    let chosen = parse_effect_chain(
+        "Choose a creature that attacked this turn. Destroy that creature.",
+        AbilityKind::Activated,
+    );
+    assert!(matches!(
+        &*chosen.effect,
+        Effect::ChooseObjectsIntoTrackedSet {
+            cardinality: None,
+            ..
+        }
+    ));
+}
+
 #[test]
 fn battlefield_object_choice_another_scopes_out_the_source() {
     use crate::parser::oracle_ir::ast::ChooseImperativeAst;
@@ -94844,6 +94886,7 @@ fn battlefield_object_choice_another_scopes_out_the_source() {
             filter: with_another.clone(),
             min: 1,
             max: Some(1),
+            selection: CardSelectionMode::Chosen,
         }),
         "\"choose another …\" must carry FilterProp::Another"
     );
@@ -94856,6 +94899,7 @@ fn battlefield_object_choice_another_scopes_out_the_source() {
             filter: with_another_composite.clone(),
             min: 1,
             max: Some(1),
+            selection: CardSelectionMode::Chosen,
         }),
         "\"choose another …\" must reach EVERY typed leg of a composite class"
     );
@@ -94868,6 +94912,7 @@ fn battlefield_object_choice_another_scopes_out_the_source() {
             filter: plain.clone(),
             min: 1,
             max: Some(1),
+            selection: CardSelectionMode::Chosen,
         }),
         "\"choose a …\" must stay a bare count of 1 with no source exclusion"
     );
@@ -94880,6 +94925,7 @@ fn battlefield_object_choice_another_scopes_out_the_source() {
             filter: plain_an,
             min: 1,
             max: Some(1),
+            selection: CardSelectionMode::Chosen,
         }),
         "\"choose an …\" must stay a bare count of 1 with no source exclusion"
     );

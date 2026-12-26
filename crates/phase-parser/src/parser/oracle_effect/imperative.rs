@@ -6932,7 +6932,7 @@ fn parse_battlefield_object_choice_core(
     rest: &str,
     rest_lower: &str,
     ctx: &mut ParseContext,
-) -> Option<(TargetFilter, u32, Option<u32>)> {
+) -> Option<(TargetFilter, u32, Option<u32>, CardSelectionMode)> {
     let (min, max, after_lower, count_word) =
         if let Ok((after, _)) = tag::<_, _, OracleError<'_>>("any number of ").parse(rest_lower) {
             (0u32, None, after, CountWord::Plain)
@@ -6959,7 +6959,24 @@ fn parse_battlefield_object_choice_core(
         };
     // Map the lowercase remainder back to the original chunk text.
     let after = &rest[rest.len() - after_lower.len()..];
+    // CR 608.2d (override): an "at random" qualifier on the noun is read by the
+    // target parser, which marks the context's announce-time selection mode.
+    // This choice is made at resolution, so the mode belongs to the choice
+    // itself, not to the ability's target announcement: take it back here.
+    let saved_mode = ctx.target_selection_mode;
     let (mut filter, remainder) = parse_target_with_ctx(after.trim_end(), ctx);
+    let selection = if matches!(ctx.target_selection_mode, TargetSelectionMode::Random)
+        && !matches!(saved_mode, TargetSelectionMode::Random)
+    {
+        ctx.target_selection_mode = saved_mode;
+        CardSelectionMode::Random
+    } else {
+        CardSelectionMode::Chosen
+    };
+    // A random pick needs a definite count.
+    if selection == CardSelectionMode::Random && max.is_none() {
+        return None;
+    }
     // Optional clause terminator ("." or ",") after a whole-phrase filter parse.
     let remainder = opt(alt((tag::<_, _, OracleError<'_>>("."), tag(","))))
         .parse(remainder.trim_end())
@@ -6986,7 +7003,7 @@ fn parse_battlefield_object_choice_core(
     if matches!(count_word, CountWord::SourceExclusion) {
         add_another_to_filter_recursive(&mut filter);
     }
-    Some((filter, min, max))
+    Some((filter, min, max, selection))
 }
 
 /// CR 607.2d + CR 608.2c: Gate A — is this "choose …" chunk a standalone,
@@ -7018,8 +7035,14 @@ fn try_parse_choose_battlefield_object(
     if !nom_target::chain_text_mentions_chosen_object(chain_lower) {
         return None;
     }
-    let (filter, min, max) = parse_battlefield_object_choice_core(rest, rest_lower, ctx)?;
-    Some(ChooseImperativeAst::BattlefieldObject { filter, min, max })
+    let (filter, min, max, selection) =
+        parse_battlefield_object_choice_core(rest, rest_lower, ctx)?;
+    Some(ChooseImperativeAst::BattlefieldObject {
+        filter,
+        min,
+        max,
+        selection,
+    })
 }
 
 /// CR 115.10a + CR 608.2d: the object and player are chosen during resolution.
@@ -7037,12 +7060,13 @@ fn try_parse_choose_object_and_player(
         .0
         .trim_end();
     let mut choice_ctx = ctx.clone();
-    let (object, min, max) = parse_battlefield_object_choice_core(
+    let (object, min, max, selection) = parse_battlefield_object_choice_core(
         object_text.original,
         object_text.lower,
         &mut choice_ctx,
     )?;
-    if min != 1 || max != Some(1) {
+    // The object-and-player choice carries no random pick.
+    if min != 1 || max != Some(1) || selection != CardSelectionMode::Chosen {
         return None;
     }
     // CR 608.2d + CR 115.10a: the object and player are chosen while the effect is
@@ -7517,8 +7541,14 @@ fn try_parse_choose_unclaimed_battlefield_object(
     if names_player_anaphor {
         return None;
     }
-    let (filter, min, max) = parse_battlefield_object_choice_core(rest, rest_lower, ctx)?;
-    Some(ChooseImperativeAst::BattlefieldObject { filter, min, max })
+    let (filter, min, max, selection) =
+        parse_battlefield_object_choice_core(rest, rest_lower, ctx)?;
+    Some(ChooseImperativeAst::BattlefieldObject {
+        filter,
+        min,
+        max,
+        selection,
+    })
 }
 
 /// CR 400.7j + CR 601.2h + CR 602.2b + CR 608.2d + CR 608.2k: "one of the
@@ -10121,13 +10151,26 @@ pub(super) fn lower_choose_ast(ast: ChooseImperativeAst) -> Effect {
         // choice is what makes the pick durable for the chain's
         // "the chosen ‹object›" reader (the linked-ability relation is
         // reconciled at assembly by `reconcile_object_choice_durability`).
-        ChooseImperativeAst::BattlefieldObject { filter, min, max } => {
+        ChooseImperativeAst::BattlefieldObject {
+            filter,
+            min,
+            max,
+            selection,
+        } => {
+            // CR 608.2d (override): "at random" — the game picks `max` of the
+            // eligible objects; nobody is prompted.
+            let cardinality = match (selection, max) {
+                (CardSelectionMode::Random, Some(count)) => {
+                    Some(crate::types::ability::ObjectSelectionCardinality::AtRandom { count })
+                }
+                _ => None,
+            };
             Effect::ChooseObjectsIntoTrackedSet {
                 chooser: TargetFilter::Controller,
                 filter,
                 min,
                 max,
-                cardinality: None,
+                cardinality,
                 eligibility: None,
                 constraint: None,
             }
