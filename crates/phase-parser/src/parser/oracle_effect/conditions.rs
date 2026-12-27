@@ -632,6 +632,17 @@ fn strip_routed_leading_conditional(
             .then(|| parse_effect_discard_instant_or_sorcery_condition(cond_text))
             .flatten();
 
+        if let Some((condition, body)) = strip_graveyard_top_card_type_gate(cond_text, &body) {
+            let body = hoist_condition_target_player(cond_text, &body).unwrap_or(body);
+            return (
+                Some(LeadingCondition::Ordinary(
+                    condition,
+                    LeadingConditionRoute::General,
+                )),
+                body,
+            );
+        }
+
         let general = |condition| (condition, LeadingConditionRoute::General);
         if let Some(routed) = player_damage_scry
             .or(effect_discard_drain)
@@ -646,6 +657,87 @@ fn strip_routed_leading_conditional(
         }
     }
     (None, text.to_string())
+}
+
+/// CR 404.2 + CR 608.2c: "if the top card of <owner> graveyard is a <type>
+/// card, <instruction> that card …" (Guiding Spirit). The subject names one
+/// card — the topmost of that ordered pile — so the gate asks whether that card
+/// has the type, and the body's "that card" is that same card: the body is
+/// rewritten to name it by the subject phrase, which the object parser binds
+/// to the pile's topmost card (`FilterProp::TopOfGraveyard`). `None` unless
+/// both the subject and the type phrase are consumed whole and the body names
+/// "that card".
+#[inline(never)]
+fn strip_graveyard_top_card_type_gate(
+    cond_text: &str,
+    body: &str,
+) -> Option<(AbilityCondition, String)> {
+    let cond_lower = cond_text.to_lowercase();
+    if cond_lower.len() != cond_text.len() {
+        return None;
+    }
+    let (after_subject, subject_lower) = recognize(preceded(
+        tag::<_, _, OracleError<'_>>("the top card of "),
+        take_until(" is "),
+    ))
+    .parse(cond_lower.as_str())
+    .ok()?;
+    let (type_text, _) = preceded(
+        tag::<_, _, OracleError<'_>>(" is "),
+        alt((tag("a "), tag("an "))),
+    )
+    .parse(after_subject)
+    .ok()?;
+    let (subject, subject_rest) = parse_target(subject_lower);
+    let TargetFilter::Typed(mut subject_filter) = subject else {
+        return None;
+    };
+    if !subject_rest.trim().is_empty()
+        || !subject_filter
+            .properties
+            .iter()
+            .any(|prop| matches!(prop, FilterProp::TopOfGraveyard { .. }))
+    {
+        return None;
+    }
+    let (TargetFilter::Typed(type_filter), type_rest) = parse_type_phrase_folding(type_text) else {
+        return None;
+    };
+    if !type_rest.trim().is_empty() || type_filter.type_filters.is_empty() {
+        return None;
+    }
+    let body_lower = body.to_lowercase();
+    // Byte offsets are taken on the lowercase copy; refuse a body whose
+    // lowercasing changes its length rather than slicing the original wrong.
+    if body_lower.len() != body.len() {
+        return None;
+    }
+    let anaphor = nom_primitives::scan_at_word_boundaries(body_lower.as_str(), |i| {
+        let (rest, _) = tag::<_, _, OracleError<'_>>("that card").parse(i)?;
+        Ok((rest, i))
+    })?;
+    let offset = body_lower.len() - anaphor.len();
+    let rewritten = format!(
+        "{}{}{}",
+        &body[..offset],
+        &cond_text[..subject_lower.len()],
+        &body[offset + "that card".len()..]
+    );
+    // The topmost card of the pile, narrowed to the gate's type: present
+    // exactly when the top card has that type.
+    subject_filter
+        .type_filters
+        .extend(type_filter.type_filters.iter().cloned());
+    let condition = AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: TargetFilter::Typed(subject_filter),
+            },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    };
+    Some((condition, rewritten))
 }
 
 /// CR 115.1 + CR 601.2c + CR 608.2c: a leading condition that names "target

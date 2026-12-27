@@ -15547,6 +15547,7 @@ fn parse_zone_position_ref<'a>(text: &'a str, lower: &str) -> Option<(TargetFilt
     // CR 506.2 + CR 404.2: "defending player's graveyard" names the one
     // defending player as the pile's owner (Bone Dancer).
     let mut owner_prop: Option<FilterProp> = None;
+    let mut targeted_graveyard_owner: Option<FilterProp> = None;
     // Check "each player's" / "each opponent's" / "target player's" / "target opponent's"
     let (controller, after_possessive) =
         if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("each player's ").parse(after_of) {
@@ -15570,13 +15571,21 @@ fn parse_zone_position_ref<'a>(text: &'a str, lower: &str) -> Option<(TargetFilt
         .parse(after_of)
         {
             (Some(ControllerRef::Opponent), rest)
-        } else if let Ok((rest, _)) = alt((
-            tag::<_, _, OracleError<'_>>("target player's "),
-            tag("target opponent's "),
+        } else if let Ok((rest, owner)) = alt((
+            value(
+                ControllerRef::TargetPlayer,
+                tag::<_, _, OracleError<'_>>("target player's "),
+            ),
+            value(ControllerRef::TargetOpponent, tag("target opponent's ")),
         ))
         .parse(after_of)
         {
-            (None, rest) // Targeted player — resolved at runtime
+            // CR 115.1 + CR 404.2: "the top card of target player's graveyard"
+            // (Guiding Spirit) names the targeted player as the pile's owner,
+            // the same `Owned` binding "target card from target player's
+            // graveyard" carries. A library keeps its runtime player binding.
+            targeted_graveyard_owner = Some(FilterProp::Owned { controller: owner });
+            (None, rest)
         } else if let Some((_, rest)) = strip_possessive(after_of) {
             // Generic possessive: "your library", "their library"
             let ctrl = if tag::<_, _, OracleError<'_>>("your ")
@@ -15599,6 +15608,9 @@ fn parse_zone_position_ref<'a>(text: &'a str, lower: &str) -> Option<(TargetFilt
             if let Ok((zone_rest, _)) = tag::<_, _, OracleError<'_>>(word).parse(after_possessive) {
                 let consumed = lower.len() - zone_rest.len();
                 let mut properties: Vec<FilterProp> = owner_prop.iter().cloned().collect();
+                if *zone == Zone::Graveyard {
+                    properties.extend(targeted_graveyard_owner.iter().cloned());
+                }
                 properties.push(FilterProp::InZone { zone: *zone });
                 // CR 404.1 + CR 404.2: "the top [type] card of <possessive>
                 // graveyard" is ONE card — the topmost among that pile's cards

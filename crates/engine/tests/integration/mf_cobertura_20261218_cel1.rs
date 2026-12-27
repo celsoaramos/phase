@@ -36868,3 +36868,115 @@ fn tropical_storm_adds_one_damage_to_each_blue_creature() {
         [3, 2, 1, 0]
     );
 }
+
+// ---------------------------------------------------------------------------
+// Guiding Spirit — "{T}: If the top card of target player's graveyard is a
+// creature card, put that card on top of that player's library."
+// ---------------------------------------------------------------------------
+
+const GUIDING_SPIRIT: &str = "Flying\n{T}: If the top card of target player's graveyard is a creature card, put that card on top of that player's library.";
+
+struct GuidingSpiritOutcome {
+    library_top: Option<ObjectId>,
+    graveyard: Vec<ObjectId>,
+    pile: [ObjectId; 2],
+    other_graveyard_untouched: bool,
+}
+
+/// Três jogadores. O cemitério de P1 recebe `pile` em ordem (o último fica no
+/// topo); P0 ativa Guiding Spirit mirando P1. Devolve (o topo do grimório de
+/// P1, o cemitério de P1 do fundo ao topo, a pilha inicial de P1 [fundo,
+/// topo], o cemitério de P2) em ids.
+fn guiding_spirit(top_is_creature: bool) -> GuidingSpiritOutcome {
+    use engine::types::keywords::Keyword;
+    const P2: PlayerId = PlayerId(2);
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    let spirit = s
+        .add_creature_from_oracle(P0, "Guiding Spirit", 1, 2, GUIDING_SPIRIT)
+        .with_keyword(Keyword::Flying)
+        .id();
+    let (below, top) = if top_is_creature {
+        (
+            s.add_land_to_graveyard(P1, "Terreno de baixo").id(),
+            s.add_creature_to_graveyard(P1, "Criatura do topo", 2, 2)
+                .id(),
+        )
+    } else {
+        (
+            s.add_creature_to_graveyard(P1, "Criatura de baixo", 2, 2)
+                .id(),
+            s.add_land_to_graveyard(P1, "Terreno do topo").id(),
+        )
+    };
+    // Um cemitério alheio com criatura no topo, que não pode ser tocado.
+    let other = s.add_creature_to_graveyard(P2, "Criatura de P2", 2, 2).id();
+    let mut runner = s.build();
+    assert_eq!(
+        runner
+            .state()
+            .graveyard_of(P1)
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        vec![below, top],
+        "o último posto fica no topo"
+    );
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: spirit,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa");
+    let needle = format!("{:?}", engine::types::ability::TargetRef::Player(P1));
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&needle))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("ação")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    GuidingSpiritOutcome {
+        library_top: st.library_of(P1).front().copied(),
+        graveyard: st.graveyard_of(P1).iter().copied().collect(),
+        pile: [below, top],
+        other_graveyard_untouched: st.graveyard_of(P2).iter().copied().eq([other]),
+    }
+}
+
+/// CR 404.2 + CR 115.1: a criatura no topo do cemitério do jogador-alvo vai
+/// para o topo do grimório dele; o terreno de baixo fica.
+#[test]
+fn guiding_spirit_returns_the_top_creature_card() {
+    let out = guiding_spirit(true);
+    assert_eq!(out.library_top, Some(out.pile[1]));
+    assert_eq!(
+        out.graveyard,
+        vec![out.pile[0]],
+        "só o terreno de baixo fica"
+    );
+    assert!(out.other_graveyard_untouched);
+}
+
+/// CR 404.2 + CR 608.2c: com um terreno no topo, nada se move, nem a criatura
+/// logo abaixo dele.
+#[test]
+fn guiding_spirit_does_nothing_when_the_top_card_is_not_a_creature() {
+    let out = guiding_spirit(false);
+    assert_eq!(out.graveyard, out.pile.to_vec(), "nada sai do cemitério");
+    assert!(out.other_graveyard_untouched);
+}

@@ -12845,7 +12845,11 @@ enum GraveyardTopOwner {
     /// CR 506.2 + CR 404.2: "defending player's graveyard" (Bone Dancer): the
     /// object phrase binds the one defending player as the owner.
     DefendingPlayer,
-    /// Any other owner ("their", "target player's", "an opponent's", "a"),
+    /// CR 115.1 + CR 404.2: "target player's graveyard" / "target opponent's
+    /// graveyard" (Guiding Spirit): the object phrase binds the targeted player
+    /// as the owner (`FilterProp::Owned`).
+    TargetPlayer,
+    /// Any other owner ("their", "an opponent's", "a"),
     /// which the object phrase does not bind to one player yet.
     Other,
 }
@@ -12877,6 +12881,14 @@ fn parse_graveyard_top_source_owner(input: &str) -> Option<(&str, GraveyardTopOw
     .is_ok()
     {
         GraveyardTopOwner::DefendingPlayer
+    } else if alt((
+        tag::<_, _, OracleError<'_>>("target player's "),
+        tag("target opponent's "),
+    ))
+    .parse(rest)
+    .is_ok()
+    {
+        GraveyardTopOwner::TargetPlayer
     } else {
         GraveyardTopOwner::Other
     };

@@ -6090,3 +6090,55 @@ fn additional_damage_continuation_keeps_its_recipients() {
         color: ManaColor::Blue
     }));
 }
+
+/// CR 404.2 + CR 115.1 + CR 608.2c: "the top card of target player's
+/// graveyard" binds the targeted player as the pile's owner, and "if the top
+/// card of <owner> graveyard is a <type> card, put that card …" gates on that
+/// card's type and moves that same card (Guiding Spirit).
+#[test]
+fn graveyard_top_card_type_gate_moves_that_card() {
+    use crate::types::ability::{
+        AbilityCondition, ControllerRef, FilterProp, QuantityExpr, QuantityRef,
+    };
+    let card = parse(
+        "{T}: If the top card of target player's graveyard is a creature card, put that card on top of that player's library.",
+        "Guiding Spirit",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let ability = &card.abilities[0];
+    let Effect::PutAtLibraryPosition {
+        target: TargetFilter::Typed(moved),
+        ..
+    } = &*ability.effect
+    else {
+        panic!("{:?}", ability.effect);
+    };
+    assert!(moved.properties.contains(&FilterProp::Owned {
+        controller: ControllerRef::TargetPlayer
+    }));
+    assert!(moved
+        .properties
+        .iter()
+        .any(|p| matches!(p, FilterProp::TopOfGraveyard { .. })));
+    assert!(moved.type_filters.is_empty(), "moves the top card itself");
+    let Some(AbilityCondition::QuantityCheck {
+        lhs:
+            QuantityExpr::Ref {
+                qty:
+                    QuantityRef::ObjectCount {
+                        filter: TargetFilter::Typed(gate),
+                    },
+            },
+        ..
+    }) = &ability.condition
+    else {
+        panic!("{:?}", ability.condition);
+    };
+    assert_eq!(
+        gate.type_filters,
+        vec![crate::types::ability::TypeFilter::Creature]
+    );
+    assert_eq!(gate.properties, moved.properties);
+}

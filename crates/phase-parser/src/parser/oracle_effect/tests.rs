@@ -84021,8 +84021,9 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
             reference.as_deref().is_some_and(filter_has_chosen_color)
         }
         FilterProp::TargetsOnly { filter } => filter_has_chosen_color(filter),
-        FilterProp::Targets { filter }
-        | FilterProp::AbilitySourceMatches { filter } => filter_has_chosen_color(filter),
+        FilterProp::Targets { filter } | FilterProp::AbilitySourceMatches { filter } => {
+            filter_has_chosen_color(filter)
+        }
         // CR 701.3a: the filter-matched host axis boxes a whole `TargetFilter`,
         // so a stamped prop can sit inside it.
         FilterProp::AttachedTo {
@@ -102139,7 +102140,9 @@ fn liliana_pt_disjunction_keeps_both_alternatives_and_binds_x_to_swamps() {
 /// CR 404.1: "put the top card of <possessive> graveyard …" takes its card from
 /// a graveyard; it must never lower to a library→graveyard Mill, whichever
 /// owner or destination position is named. From "your graveyard" it moves the
-/// topmost card (CR 404.2, Soldevi Digger); another owner's graveyard still
+/// topmost card (CR 404.2, Soldevi Digger), and from "target player's
+/// graveyard" the topmost card of the targeted player's pile (CR 115.1,
+/// Guiding Spirit); an owner the object phrase cannot bind to one player still
 /// fails closed.
 #[test]
 fn put_top_of_graveyard_never_lowers_to_mill() {
@@ -102150,7 +102153,7 @@ fn put_top_of_graveyard_never_lowers_to_mill() {
         ] {
             let text = format!("Put the top card of {owner} graveyard {tail}.");
             let def = parse_effect_chain(&text, AbilityKind::Activated);
-            if owner == "your" {
+            if owner == "your" || owner == "target player's" {
                 let Effect::PutAtLibraryPosition {
                     target: TargetFilter::Typed(tf),
                     position,
@@ -102160,6 +102163,13 @@ fn put_top_of_graveyard_never_lowers_to_mill() {
                     panic!("{text}: {:?}", def.effect);
                 };
                 assert_eq!(*position, expected, "{text}");
+                assert_eq!(
+                    tf.properties.contains(&FilterProp::Owned {
+                        controller: ControllerRef::TargetPlayer
+                    }),
+                    owner == "target player's",
+                    "{text}: {tf:?}"
+                );
                 assert!(
                     tf.properties
                         .iter()
@@ -102181,10 +102191,12 @@ fn put_top_of_graveyard_never_lowers_to_mill() {
 /// owner, and the clause is never a Mill. An owner the object phrase cannot
 /// bind to one player fails closed, and the unimplemented fragment is the
 /// printed clause. ("Defending player's" binds — see
-/// `put_top_creature_card_of_defending_players_graveyard_binds_its_owner`.)
+/// `put_top_creature_card_of_defending_players_graveyard_binds_its_owner` —
+/// and so does "target player's", covered by
+/// `put_top_of_graveyard_never_lowers_to_mill`.)
 #[test]
 fn put_top_typed_card_of_graveyard_onto_battlefield_fails_closed() {
-    for owner in ["target player's", "an opponent's", "that player's"] {
+    for owner in ["an opponent's", "that player's"] {
         for card in ["card", "creature card"] {
             let text = format!(
                 "Put the top {card} of {owner} graveyard onto the battlefield under your control."
