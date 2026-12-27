@@ -3907,9 +3907,19 @@ fn filter_has_property_leg(filter: &TargetFilter) -> bool {
 /// The target stays legal whoever controls it; only the instruction is skipped
 /// when the controller differs. "The chosen player" / "the player you chose" is
 /// the player persisted on the source (CR 607.2d).
+///
+/// CR 115.9b: a conjoined "and if it targets <object or player>" (Emissary of
+/// Grudges: "if it's controlled by the chosen player and if it targets you or a
+/// permanent you control") adds the target spell's own targets to the same
+/// gate, read with the shared "that targets" constraint grammar. Both must hold
+/// as the instruction resolves.
 #[inline(never)]
-fn parse_its_controlled_by_player_condition(condition_text: &str) -> Option<AbilityCondition> {
-    let (_, controller) = all_consuming(delimited(
+fn parse_its_controlled_by_player_condition(
+    condition_text: &str,
+    ctx: &ParseContext,
+) -> Option<AbilityCondition> {
+    let text = condition_text.trim().trim_end_matches('.').trim_end();
+    let (rest, controller) = preceded(
         (
             alt((tag::<_, _, OracleError<'_>>("it's "), tag("it is "))),
             tag("controlled by "),
@@ -3921,12 +3931,23 @@ fn parse_its_controlled_by_player_condition(condition_text: &str) -> Option<Abil
             ),
             value(ControllerRef::You, tag("you")),
         )),
-        (opt(char('.')), multispace0),
-    ))
-    .parse(condition_text.trim())
+    )
+    .parse(text)
     .ok()?;
+    let mut typed = TypedFilter::default().controller(controller);
+    if !rest.is_empty() {
+        let (constraint, _) = tag::<_, _, OracleError<'_>>(" and if it targets ")
+            .parse(rest)
+            .ok()?;
+        let (properties, consumed) =
+            crate::parser::oracle_target::parse_targets_constraint(constraint, 0, ctx)?;
+        if consumed != constraint.len() {
+            return None;
+        }
+        typed = typed.properties(properties);
+    }
     Some(referent_condition(
-        TargetFilter::Typed(TypedFilter::default().controller(controller)),
+        TargetFilter::Typed(typed),
         ReferentTense::Present,
         ObjectScope::Target,
         None,
@@ -7136,14 +7157,23 @@ fn find_trailing_condition_start(text: &str) -> Option<usize> {
                     .parse(&text[index..])
                     .is_ok() =>
             {
-                let continues_or_if_chain = index
-                    .checked_sub(" or".len())
-                    .and_then(|or_pos| text.get(or_pos..))
-                    .is_some_and(|tail| {
-                        tag_no_case::<_, _, OracleError<'_>>(" or if ")
+                // A chained "<cond> or if <cond>" / "<cond> and if <cond>"
+                // (Emissary of Grudges: "if it's controlled by the chosen
+                // player and if it targets you or ...") keeps the FIRST "if":
+                // the conjoined conditions form one guard.
+                let continues_or_if_chain = [" or", " and"].iter().any(|joiner| {
+                    index
+                        .checked_sub(joiner.len())
+                        .and_then(|joiner_pos| text.get(joiner_pos..))
+                        .is_some_and(|tail| {
+                            alt((
+                                tag_no_case::<_, _, OracleError<'_>>(" or if "),
+                                tag_no_case(" and if "),
+                            ))
                             .parse(tail)
                             .is_ok()
-                    });
+                        })
+                });
                 if start.is_none() || !continues_or_if_chain {
                     start = Some(index);
                 }
@@ -7631,7 +7661,7 @@ pub(super) fn strip_routed_suffix_conditional(
         return (general(cond), effect_text);
     }
 
-    if let Some(cond) = parse_its_controlled_by_player_condition(condition_core) {
+    if let Some(cond) = parse_its_controlled_by_player_condition(condition_core, ctx) {
         return (general(cond), effect_text);
     }
 

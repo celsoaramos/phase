@@ -391,3 +391,170 @@ fn guardian_archon_activates_only_once() {
         "CR 602.5b: \"Activate only once\" refuses a second activation"
     );
 }
+
+// --- Emissary of Grudges -------------------------------------------------------
+
+const EMISSARY_OF_GRUDGES: &str = "Flying, haste\nAs this creature enters, secretly choose an opponent.\nReveal the player you chose: Choose new targets for target spell or ability if it's controlled by the chosen player and if it targets you or a permanent you control. Activate only once.";
+
+/// P0 casts Emissary of Grudges (choosing an opponent as it enters); then
+/// `caster` casts its Bolt at `bolt_target` and P0 answers with the Emissary,
+/// targeting that Bolt. On a retarget prompt P0 moves the Bolt to `caster`.
+/// Returns the board and whether P0 was offered new targets.
+fn emissary_answers_bolt(
+    caster_is_chosen: bool,
+    bolt_target_is_p0: bool,
+) -> (ArchonBoard, bool, PlayerId) {
+    let mut sc = GameScenario::new_n_player(3, 23);
+    sc.at_phase(Phase::PreCombatMain);
+    let emissary = sc
+        .add_creature_to_hand_from_oracle(P0, "Emissary of Grudges", 6, 5, EMISSARY_OF_GRUDGES)
+        .with_mana_cost(free_cost())
+        .id();
+    let bear = sc.add_creature(P0, "Bear", 2, 2).id();
+    let other_bear = sc.add_creature(P0, "Other Bear", 2, 2).id();
+    let bolts = [P1, PlayerId(2)].map(|seat| {
+        sc.add_spell_to_hand_from_oracle(seat, "Bolt", true, BOLT)
+            .with_mana_cost(free_cost())
+            .id()
+    });
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&emissary].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: emissary,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..30 {
+        if matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) {
+            if runner.state().stack.is_empty() {
+                break;
+            }
+            act(&mut runner, GameAction::PassPriority);
+            continue;
+        }
+        let action = engine::ai_support::legal_actions(runner.state())
+            .first()
+            .cloned()
+            .expect("the entry choice offers an opponent");
+        act(&mut runner, action);
+    }
+    let chosen = runner.state().objects[&emissary]
+        .chosen_player()
+        .expect("the chosen opponent is kept on the Emissary");
+    let other = if chosen == P1 { PlayerId(2) } else { P1 };
+    let mut board = ArchonBoard {
+        runner,
+        archon: emissary,
+        bear,
+        other_bear,
+        chosen,
+        other,
+        bolts,
+    };
+    let caster = if caster_is_chosen { chosen } else { other };
+    let bolt_target = if bolt_target_is_p0 {
+        TargetRef::Player(P0)
+    } else {
+        TargetRef::Player(if caster == P1 { PlayerId(2) } else { P1 })
+    };
+    board.give_priority(caster);
+    let bolt = board.bolt_of(caster);
+    let card_id = board.runner.state().objects[&bolt].card_id;
+    act(
+        &mut board.runner,
+        GameAction::CastSpell {
+            object_id: bolt,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    if matches!(
+        board.runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
+        act(
+            &mut board.runner,
+            GameAction::ChooseTarget {
+                target: Some(bolt_target),
+            },
+        );
+    }
+    board.give_priority(P0);
+    let source_id = emissary;
+    act(
+        &mut board.runner,
+        GameAction::ActivateAbility {
+            source_id,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        },
+    );
+    if matches!(
+        board.runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
+        let bolt_on_stack = TargetRef::Object(bolt);
+        act(
+            &mut board.runner,
+            GameAction::ChooseTarget {
+                target: Some(bolt_on_stack),
+            },
+        );
+    }
+    let mut offered = false;
+    for _ in 0..30 {
+        match board.runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if board.runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut board.runner, GameAction::PassPriority);
+            }
+            WaitingFor::RetargetChoice { .. } => {
+                offered = true;
+                act(
+                    &mut board.runner,
+                    GameAction::RetargetSpell {
+                        new_targets: vec![Some(TargetRef::Player(caster))],
+                    },
+                );
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    (board, offered, caster)
+}
+
+#[test]
+fn emissary_of_grudges_redirects_the_chosen_players_spell_aimed_at_you() {
+    let (board, offered, caster) = emissary_answers_bolt(true, true);
+    // CR 115.7d + CR 608.2c: both conditions hold, so P0 chooses new targets;
+    // the Bolt now hits its own caster.
+    assert!(offered, "the chosen player's Bolt at P0 can be retargeted");
+    assert_eq!(life(&board.runner, P0), 20);
+    assert_eq!(life(&board.runner, caster), 18);
+}
+
+#[test]
+fn emissary_of_grudges_leaves_other_spells_alone() {
+    // Control: the other opponent's Bolt at P0 — not the chosen player's.
+    let (board, offered, _) = emissary_answers_bolt(false, true);
+    assert!(
+        !offered,
+        "a spell the chosen player doesn't control is not retargeted"
+    );
+    assert_eq!(life(&board.runner, P0), 18);
+    // Control: the chosen player's Bolt at the other opponent — it targets
+    // neither P0 nor a permanent P0 controls.
+    let (board, offered, caster) = emissary_answers_bolt(true, false);
+    assert!(
+        !offered,
+        "a spell that doesn't target P0 or P0's permanents is not retargeted"
+    );
+    assert_eq!(life(&board.runner, P0), 20);
+    let victim = if caster == P1 { PlayerId(2) } else { P1 };
+    assert_eq!(life(&board.runner, victim), 18);
+}

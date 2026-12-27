@@ -127830,3 +127830,54 @@ fn subject_and_target_each_gain_a_keyword_split_into_two_grants() {
         .contains(&crate::types::ability::ActivationRestriction::OnlyOnce));
 }
 
+/// CR 608.2c + CR 115.9b: a chained "if <cond> and if <cond>" is one guard on
+/// the target — controller and the target spell's own targets. Control: the
+/// controller arm alone keeps parsing to the bare controller filter.
+#[test]
+fn and_if_chained_target_conditions_form_one_guard() {
+    let parsed = parse_oracle_text(
+        "Reveal the player you chose: Choose new targets for target spell or ability if it's controlled by the chosen player and if it targets you or a permanent you control. Activate only once.",
+        "Emissary of Grudges",
+        &[],
+        &boon_strings(&["Creature"]),
+        &[],
+    );
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{:?}",
+        parsed.parse_warnings
+    );
+    let def = &parsed.abilities[0];
+    assert!(matches!(&*def.effect, Effect::ChangeTargets { .. }));
+    let Some(AbilityCondition::TargetMatchesFilter { filter, .. }) = &def.condition else {
+        panic!("target gate, got {:?}", def.condition);
+    };
+    let TargetFilter::Typed(typed) = filter else {
+        panic!("typed gate, got {filter:?}");
+    };
+    assert_eq!(typed.controller, Some(ControllerRef::SourceChosenPlayer));
+    assert!(
+        typed
+            .properties
+            .iter()
+            .any(|p| matches!(p, FilterProp::Targets { .. })),
+        "{typed:?}"
+    );
+
+    let control = parse_oracle_text(
+        "Choose new targets for target spell or ability if it's controlled by the chosen player.",
+        "Probe",
+        &[],
+        &boon_strings(&["Instant"]),
+        &[],
+    );
+    let Some(AbilityCondition::TargetMatchesFilter {
+        filter: TargetFilter::Typed(typed),
+        ..
+    }) = &control.abilities[0].condition
+    else {
+        panic!("target gate, got {:?}", control.abilities[0].condition);
+    };
+    assert_eq!(typed.controller, Some(ControllerRef::SourceChosenPlayer));
+    assert!(typed.properties.is_empty());
+}
