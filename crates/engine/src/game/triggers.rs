@@ -13279,6 +13279,7 @@ fn as_enters_roller(roll: &GameEvent) -> Option<ObjectId> {
         | GameEvent::TurnedFaceUp { .. }
         | GameEvent::TurnedFaceDown { .. }
         | GameEvent::CardsRevealed { .. }
+        | GameEvent::FirstDrawRevealed { .. }
         | GameEvent::ChosenNumbersRevealed { .. }
         | GameEvent::CombatDamageDealtToPlayer { .. }
         | GameEvent::PlayerEliminated { .. }
@@ -18252,6 +18253,7 @@ fn is_priority_intercept_prompt(waiting_for: &crate::types::game_state::WaitingF
         waiting_for,
         WaitingFor::PrecastCopyShortcutOffer { .. }
             | WaitingFor::MiracleReveal { .. }
+            | WaitingFor::FirstDrawRevealChoice { .. }
             | WaitingFor::CastOffer { .. }
     )
 }

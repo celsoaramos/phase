@@ -2276,6 +2276,16 @@ pub enum GameEvent {
     TurnedFaceDown {
         object_id: ObjectId,
     },
+    /// CR 701.20a + CR 121.1: `source_id`'s first-draw reveal static
+    /// (`StaticMode::RevealFirstDraw`) revealed `object_id`, the first card
+    /// `player` drew this turn. Keys that source's "Whenever you reveal a
+    /// <type> card this way" triggers (`TriggerMode::FirstDrawRevealed`); the
+    /// disclosure itself is the accompanying `CardsRevealed`.
+    FirstDrawRevealed {
+        player: PlayerId,
+        object_id: ObjectId,
+        source_id: ObjectId,
+    },
     CardsRevealed {
         player: PlayerId,
         #[serde(default)]

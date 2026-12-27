@@ -14919,7 +14919,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::ExtraBlockers { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
-        | StaticMode::RevealFirstDraw
+        | StaticMode::RevealFirstDraw { .. }
         | StaticMode::SurveilLookAdditional { .. }
         | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::TopOfLibraryHasPlot
@@ -26878,6 +26878,7 @@ fn settle_discard_result(state: &mut GameState, source: ObjectId, events: &[Game
                 });
             }
             GameEvent::Explored { .. }
+            | GameEvent::FirstDrawRevealed { .. }
             | GameEvent::OptionalEffectDeclined { .. }
             | GameEvent::CumulativeUpkeepUnpaid { .. }
             | GameEvent::GameStarted

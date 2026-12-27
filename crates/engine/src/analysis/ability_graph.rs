@@ -1354,6 +1354,7 @@ fn trigger_axis(trig: &TriggerDefinition) -> Option<AxisKey> {
         | TriggerMode::DiscardedAll
         | TriggerMode::Exiled
         | TriggerMode::Revealed
+        | TriggerMode::FirstDrawRevealed
         | TriggerMode::Shuffled
         | TriggerMode::PayCumulativeUpkeep
         | TriggerMode::CumulativeUpkeepUnpaid

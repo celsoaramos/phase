@@ -301,7 +301,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // scope (`opponents`, `all_players`, or `controller`). Runtime
             // visibility sync is in derived.rs::sync_continuous_hand_reveals().
             | StaticMode::RevealHand { .. }
-            | StaticMode::RevealFirstDraw
+            | StaticMode::RevealFirstDraw { .. }
             | StaticMode::SurveilLookAdditional { .. }
             | StaticMode::ModifyLoyaltyCost { .. }
             // CR 614.1c + CR 122.1: EntersWithAdditionalCounters carries the
@@ -15687,7 +15687,7 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                     && effective_lower.contains("hand")
                     && effective_lower.contains("revealed")
             }
-            StaticMode::RevealFirstDraw => effective_lower.contains("reveal the first card"),
+            StaticMode::RevealFirstDraw { .. } => effective_lower.contains("reveal the first card"),
             StaticMode::SurveilLookAdditional { .. } => {
                 effective_lower.contains("each time you surveil")
             }

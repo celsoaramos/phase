@@ -1398,6 +1398,7 @@ const PARTITION_FIXTURES: Record<
   CommanderZoneChoice: NO_TARGET_REF_LEGAL_SET,
   BattleProtectorChoice: NO_TARGET_REF_LEGAL_SET,
   TributeChoice: NO_TARGET_REF_LEGAL_SET,
+  FirstDrawRevealChoice: NO_TARGET_REF_LEGAL_SET,
   CombatTaxPayment: NO_TARGET_REF_LEGAL_SET,
   UntapChoice: NO_TARGET_REF_LEGAL_SET,
   ChooseUntapSubset: NO_TARGET_REF_LEGAL_SET,

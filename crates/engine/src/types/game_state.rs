@@ -28546,6 +28546,19 @@ pub enum WaitingFor {
         object_id: ObjectId,
         cost: super::mana::ManaCost,
     },
+    /// CR 701.20a + CR 121.1: `player` may reveal `object_id`, the first card
+    /// they drew this turn, for `source_id`'s "You may reveal the first card you
+    /// draw each turn as you draw it" ability. Flushed from the head of
+    /// `pending_first_draw_reveal_offers` where priority would otherwise be
+    /// returned. `GameAction::DecideOptionalEffect` answers; either answer
+    /// consumes the offer, and priority then goes to `priority_player`, the
+    /// player the intercepted priority grant was for.
+    FirstDrawRevealChoice {
+        player: PlayerId,
+        object_id: ObjectId,
+        source_id: ObjectId,
+        priority_player: PlayerId,
+    },
     /// CR 608.2d + CR 101.4: An opponent may choose to perform an optional effect.
     /// Prompts opponents in APNAP order. First accept wins; remaining are not prompted.
     OpponentMayChoice {
@@ -30738,6 +30751,7 @@ impl WaitingFor {
             WaitingFor::PairChoice { .. } => "PairChoice",
             WaitingFor::TributeChoice { .. } => "TributeChoice",
             WaitingFor::MiracleReveal { .. } => "MiracleReveal",
+            WaitingFor::FirstDrawRevealChoice { .. } => "FirstDrawRevealChoice",
             WaitingFor::OpponentMayChoice { .. } => "OpponentMayChoice",
             WaitingFor::LoopShortcut { .. } => "LoopShortcut",
             WaitingFor::RespondToShortcut { .. } => "RespondToShortcut",
@@ -30971,6 +30985,7 @@ impl WaitingFor {
             | WaitingFor::DiscardChoice { player, .. }
             | WaitingFor::HeroEventChoice { player, .. }
             | WaitingFor::MiracleReveal { player, .. }
+            | WaitingFor::FirstDrawRevealChoice { player, .. }
             | WaitingFor::CommanderZoneChoice { player, .. }
             | WaitingFor::SeparatePilesChooseOpponent { player, .. }
             | WaitingFor::SeparatePilesPartition { player, .. }
@@ -31299,6 +31314,7 @@ impl WaitingFor {
             | WaitingFor::PairChoice { .. }
             | WaitingFor::TributeChoice { .. }
             | WaitingFor::MiracleReveal { .. }
+            | WaitingFor::FirstDrawRevealChoice { .. }
             | WaitingFor::OpponentMayChoice { .. }
             | WaitingFor::LoopShortcut { .. }
             | WaitingFor::RespondToShortcut { .. }
@@ -31528,6 +31544,7 @@ impl WaitingFor {
             | WaitingFor::PairChoice { .. }
             | WaitingFor::TributeChoice { .. }
             | WaitingFor::MiracleReveal { .. }
+            | WaitingFor::FirstDrawRevealChoice { .. }
             | WaitingFor::OpponentMayChoice { .. }
             | WaitingFor::LoopShortcut { .. }
             | WaitingFor::RespondToShortcut { .. }
@@ -32567,6 +32584,18 @@ impl PartialEq for DepartedStackSpell {
 /// card's `Keyword::Miracle(ManaCost)` payload at queue time — captured here
 /// so the reveal prompt stays accurate even if the keyword is later removed
 /// mid-resolution by a replacement or layer effect.
+/// CR 701.20a + CR 121.1: a pending "You may reveal the first card you draw
+/// each turn as you draw it" choice — `player` drew `object_id` as their first
+/// card of the turn while controlling `source_id`, whose first-draw reveal
+/// static leaves the reveal to them. One offer per such source: the player may
+/// reveal the card for any number of those abilities.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FirstDrawRevealOffer {
+    pub player: PlayerId,
+    pub object_id: ObjectId,
+    pub source_id: ObjectId,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MiracleOffer {
     pub player: PlayerId,
@@ -35823,6 +35852,14 @@ declare_game_state! {
     /// "first card drawn this turn" condition).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_miracle_offers: Vec<MiracleOffer>,
+    /// CR 701.20a + CR 121.1: optional first-draw reveal choices queued by the
+    /// draw pipeline, flushed one at a time as
+    /// `WaitingFor::FirstDrawRevealChoice` where priority would otherwise be
+    /// returned (like `pending_miracle_offers`). Reset at turn start. `Some`
+    /// only while non-empty; boxed because it is rarely filled (see
+    /// `game_state_size`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_first_draw_reveal_offers: Option<Box<Vec<FirstDrawRevealOffer>>>,
     /// CR 702.xxx: Paradigm sources still owed after a targeted copy's
     /// `CopyRetarget` finalization paused on deferred copy observers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -39384,6 +39421,7 @@ fn visit_waiting_for_chains<'a>(
         | WaitingFor::PairChoice { .. }
         | WaitingFor::TributeChoice { .. }
         | WaitingFor::MiracleReveal { .. }
+        | WaitingFor::FirstDrawRevealChoice { .. }
         | WaitingFor::OpponentMayChoice { .. }
         | WaitingFor::LoopShortcut { .. }
         | WaitingFor::RespondToShortcut { .. }
@@ -47346,6 +47384,7 @@ impl GameState {
             first_card_drawn_this_turn: HashMap::new(),
             cards_drawn_this_turn: HashMap::new(),
             pending_miracle_offers: Vec::new(),
+            pending_first_draw_reveal_offers: None,
             pending_paradigm_remaining_offers: None,
             spells_cast_this_game: HashMap::new(),
             spells_cast_this_game_by_player: HashMap::new(),
@@ -49861,6 +49900,7 @@ impl GameState {
                 }
                 | GameEvent::TurnedFaceDown { .. }
                 | GameEvent::CardsRevealed { .. }
+                | GameEvent::FirstDrawRevealed { .. }
                 | GameEvent::ChosenNumbersRevealed { .. }
                 | GameEvent::PlayerEliminated { .. }
                 | GameEvent::CrimeCommitted { .. }
@@ -50251,6 +50291,7 @@ impl GameState {
                 | GameEvent::TurnedFaceUp { .. }
                 | GameEvent::TurnedFaceDown { .. }
                 | GameEvent::CardsRevealed { .. }
+                | GameEvent::FirstDrawRevealed { .. }
                 | GameEvent::ChosenNumbersRevealed { .. }
                 | GameEvent::CombatDamageDealtToPlayer { .. }
                 | GameEvent::PlayerEliminated { .. }
@@ -50440,6 +50481,7 @@ impl GameState {
                 | GameEvent::TurnedFaceUp { .. }
                 | GameEvent::TurnedFaceDown { .. }
                 | GameEvent::CardsRevealed { .. }
+                | GameEvent::FirstDrawRevealed { .. }
                 | GameEvent::ChosenNumbersRevealed { .. }
                 | GameEvent::CombatDamageDealtToPlayer { .. }
                 | GameEvent::PlayerEliminated { .. }
@@ -51706,6 +51748,7 @@ impl GameState {
             first_card_drawn_this_turn: _,
             cards_drawn_this_turn: _,
             pending_miracle_offers: _,
+            pending_first_draw_reveal_offers: _,
             pending_paradigm_remaining_offers: _,
             spells_cast_this_game: _,
             spells_cast_this_game_by_player: _,
@@ -53393,6 +53436,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         first_card_drawn_this_turn: _,
         cards_drawn_this_turn: _,
         pending_miracle_offers: _,
+        pending_first_draw_reveal_offers: _,
         pending_paradigm_remaining_offers: _,
         spells_cast_this_game: _,
         spells_cast_this_game_by_player: _,
@@ -54140,6 +54184,7 @@ impl PartialEq for GameState {
             && self.first_card_drawn_this_turn == other.first_card_drawn_this_turn
             && self.cards_drawn_this_turn == other.cards_drawn_this_turn
             && self.pending_miracle_offers == other.pending_miracle_offers
+            && self.pending_first_draw_reveal_offers == other.pending_first_draw_reveal_offers
             && self.pending_paradigm_remaining_offers == other.pending_paradigm_remaining_offers
             && self.spells_cast_this_game == other.spells_cast_this_game
             && self.spells_cast_this_game_by_player == other.spells_cast_this_game_by_player

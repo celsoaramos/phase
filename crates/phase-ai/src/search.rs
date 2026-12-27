@@ -2115,6 +2115,11 @@ pub fn fallback_action(
         WaitingFor::CommanderZoneChoice { .. } => {
             issued(|action| matches!(action, GameAction::DecideOptionalEffect { accept: true }))
         }
+        // CR 701.20a: revealing the first draw only adds the source's
+        // "Whenever you reveal … this way" triggers.
+        WaitingFor::FirstDrawRevealChoice { .. } => {
+            issued(|action| matches!(action, GameAction::DecideOptionalEffect { accept: true }))
+        }
         WaitingFor::OptionalEffectChoice { .. }
         | WaitingFor::OpponentMayChoice { .. }
         | WaitingFor::TributeChoice { .. }

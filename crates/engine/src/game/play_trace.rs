@@ -1122,6 +1122,7 @@ fn answer_optionality(prompt: &WaitingFor, answer: Answer) -> AnswerOptionality 
         | WaitingFor::SpliceOffer { .. }
         | WaitingFor::DefilerPayment { .. }
         | WaitingFor::MiracleReveal { .. }
+        | WaitingFor::FirstDrawRevealChoice { .. }
         | WaitingFor::RippleRevealChoice { .. }
         | WaitingFor::CipherEncodeChoice { .. }
         | WaitingFor::PairChoice { .. }

@@ -192,6 +192,7 @@ export const HANDLED_WAITING_FOR_TYPES: ReadonlySet<WaitingFor["type"]> =
     "ShieldPreventionSplit",
     "DiscardToHandSize",
     "MiracleReveal",
+    "FirstDrawRevealChoice",
     "TributeChoice",
     "PairChoice",
     "OpponentMayChoice",

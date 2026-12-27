@@ -3134,7 +3134,10 @@ pub fn candidate_actions_broad_with_probe(
         }
         WaitingFor::OptionalEffectChoice { .. }
         | WaitingFor::OpponentMayChoice { .. }
-        | WaitingFor::TributeChoice { .. } => {
+        | WaitingFor::TributeChoice { .. }
+        // CR 701.20a: a first-draw reveal offer — reveal (listed first) or keep
+        // the card hidden.
+        | WaitingFor::FirstDrawRevealChoice { .. } => {
             vec![
                 candidate(
                     GameAction::DecideOptionalEffect { accept: true },

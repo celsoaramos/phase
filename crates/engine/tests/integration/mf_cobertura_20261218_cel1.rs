@@ -37950,3 +37950,121 @@ fn dance_with_calamity_may_exile_no_card() {
     // CR 107.1c: "any number" inclui zero.
     assert_eq!(dance_with_calamity(0), (0, 0, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Inquisitor Eisenhorn — "You may reveal the first card you draw each turn as
+// you draw it. Whenever you reveal an instant or sorcery card this way, create
+// Cherubael, a legendary 4/4 black Demon creature token with flying."
+// ---------------------------------------------------------------------------
+
+const INQUISITOR_EISENHORN: &str = "You may reveal the first card you draw each turn as you draw it. Whenever you reveal an instant or sorcery card this way, create Cherubael, a legendary 4/4 black Demon creature token with flying.\nWhenever Inquisitor Eisenhorn deals combat damage to a player, investigate that many times. (Create a Clue token. It's an artifact with \"{2}, Sacrifice this token: Draw a card.\")";
+
+/// P0 controls Inquisitor Eisenhorn and casts "Draw `draws` cards." during
+/// `active`'s main phase with `instant_first` deciding whether the top card is
+/// an instant (else a creature; an instant lies below either way). P0 answers
+/// every reveal offer with `accept`. Returns (offers, cards revealed, Cherubael
+/// tokens P0 controls).
+fn inquisitor_eisenhorn(
+    active: PlayerId,
+    draws: u32,
+    instant_first: bool,
+    accept: bool,
+) -> (usize, usize, usize) {
+    use engine::types::events::GameEvent;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature(P0, "Inquisitor Eisenhorn", 2, 3)
+        .from_oracle_text_with_keywords(&["Investigate"], INQUISITOR_EISENHORN);
+    s.with_library_top(P0, &["F1", "F2", "F3"]);
+    s.add_spell_to_library_top(P0, "Segunda", true);
+    if instant_first {
+        s.add_spell_to_library_top(P0, "Primeira", true);
+    } else {
+        s.add_creature_to_library_top(P0, "Primeira", 2, 2);
+    }
+    let draw_text = if draws == 1 {
+        "Draw a card.".to_string()
+    } else {
+        format!("Draw {draws} cards.")
+    };
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Compra", true, &draw_text)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    {
+        let state = runner.state_mut();
+        state.active_player = active;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+    }
+    assert!(try_cast(&mut runner, spell), "conjura a compra");
+    let (mut offers, mut revealed) = (0, 0);
+    for _ in 0..80 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::FirstDrawRevealChoice { player, .. } => {
+                assert_eq!(player, P0, "quem comprou decide");
+                offers += 1;
+                GameAction::DecideOptionalEffect { accept }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        let result = runner.act(action).expect("ação aceita");
+        revealed += result
+            .events
+            .iter()
+            .filter(|e| matches!(e, GameEvent::CardsRevealed { .. }))
+            .count();
+    }
+    let cherubaels = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let obj = &runner.state().objects[*id];
+            obj.name == "Cherubael" && obj.controller == P0
+        })
+        .inspect(|id| {
+            // "a legendary 4/4 black Demon creature token with flying"
+            let obj = &runner.state().objects[*id];
+            assert!(obj.is_token, "Cherubael é uma ficha");
+            assert!(obj
+                .card_types
+                .supertypes
+                .contains(&engine::types::card_type::Supertype::Legendary));
+            assert_eq!((obj.power, obj.toughness), (Some(4), Some(4)));
+            assert!(obj.has_keyword(&engine::types::keywords::Keyword::Flying));
+        })
+        .count();
+    (offers, revealed, cherubaels)
+}
+
+/// CR 701.20a + CR 603.2: revealing an instant first draw creates Cherubael.
+#[test]
+fn inquisitor_eisenhorn_revealed_instant_creates_cherubael() {
+    assert_eq!(inquisitor_eisenhorn(P0, 1, true, true), (1, 1, 1));
+}
+
+/// The reveal is optional: declining keeps the card hidden and creates nothing.
+#[test]
+fn inquisitor_eisenhorn_declined_reveal_creates_nothing() {
+    assert_eq!(inquisitor_eisenhorn(P0, 1, true, false), (1, 0, 0));
+}
+
+/// Controle: a revealed creature card isn't an instant or sorcery.
+#[test]
+fn inquisitor_eisenhorn_revealed_creature_creates_nothing() {
+    assert_eq!(inquisitor_eisenhorn(P0, 1, false, true), (1, 1, 0));
+}
+
+/// CR 121.1: only the first draw of the turn is offered — the instant drawn
+/// second is never revealed — and the offer stands on any player's turn.
+#[test]
+fn inquisitor_eisenhorn_offers_only_the_first_draw_on_any_turn() {
+    assert_eq!(inquisitor_eisenhorn(P1, 2, false, true), (1, 1, 0));
+}

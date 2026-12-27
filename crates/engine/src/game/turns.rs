@@ -2406,6 +2406,9 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     // applies after the turn ends). Drop them so we never surface a prompt for
     // a card drawn last turn.
     state.pending_miracle_offers.clear();
+    // CR 121.1: a first-draw reveal offer names the first card drawn in its
+    // own turn only.
+    state.pending_first_draw_reveal_offers = None;
     state.spells_cast_this_turn_by_player.clear();
     state.lands_played_this_turn_by_player.clear();
     state.players_who_searched_library_this_turn.clear();
@@ -4788,7 +4791,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::ExtraBlockers { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
-        | StaticMode::RevealFirstDraw
+        | StaticMode::RevealFirstDraw { .. }
         | StaticMode::SurveilLookAdditional { .. }
         | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::GraveyardCastPermission { .. }

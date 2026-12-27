@@ -3391,6 +3391,8 @@ export type WaitingFor =
   | { type: "ChoosePermanentTypeSlot"; data: { player: PlayerId; object_id: ObjectId; card_id: CardId; source: ObjectId; payment_mode?: CastPaymentMode; available_slots: CoreType[]; permission?: AnnouncedGraveyardPermission | null } }
   | { type: "MultiTargetSelection"; data: { player: PlayerId; legal_targets: ObjectId[]; min_targets: number; max_targets: number; pending_ability: unknown } }
   | { type: "MiracleReveal"; data: { player: PlayerId; object_id: ObjectId; cost: ManaCost } }
+  // CR 701.20a + CR 121.1: optional first-draw reveal for one source.
+  | { type: "FirstDrawRevealChoice"; data: { player: PlayerId; object_id: ObjectId; source_id: ObjectId; priority_player: PlayerId } }
   // CR 118.3 + CR 601.2b + CR 605.3b: unified cost-payment selection. Replaces
   // DiscardForCost, SacrificeForCost, ReturnToHandForCost, ExileForCost,
   // RemoveCounterForCost, TapCreaturesForSpellCost, BeholdForCost, and the four

@@ -2474,6 +2474,7 @@ impl GameRunner {
                 ..
             } => "ParadigmCastOffer",
             WaitingFor::MiracleReveal { .. } => "MiracleReveal",
+            WaitingFor::FirstDrawRevealChoice { .. } => "FirstDrawRevealChoice",
             WaitingFor::CastOffer {
                 kind: CastOfferKind::Miracle { .. },
                 ..

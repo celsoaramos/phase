@@ -19285,6 +19285,46 @@ fn apply_non_priority_pass_action(
                 false,
             )?
         }
+        // CR 701.20a + CR 121.1: "You may reveal the first card you draw each
+        // turn as you draw it" — the controller's answer for one source. An
+        // accepted reveal discloses the card and keys that source's "Whenever
+        // you reveal … this way" triggers (CR 603.2); either answer returns
+        // to the intercepted priority grant, where the next queued offer (if
+        // any) is flushed.
+        (
+            WaitingFor::FirstDrawRevealChoice {
+                player,
+                object_id,
+                source_id,
+                priority_player,
+            },
+            GameAction::DecideOptionalEffect { accept },
+        ) => {
+            let (p, card, source, holder) = (*player, *object_id, *source_id, *priority_player);
+            if accept {
+                if let Some(name) = state.objects.get(&card).map(|obj| obj.name.clone()) {
+                    events.push(crate::types::events::GameEvent::CardsRevealed {
+                        player: p,
+                        occurrences: state.disclosed_occurrences(&[card]),
+                        card_ids: vec![card],
+                        card_names: vec![name],
+                    });
+                    events.push(crate::types::events::GameEvent::FirstDrawRevealed {
+                        player: p,
+                        object_id: card,
+                        source_id: source,
+                    });
+                }
+            }
+            state.waiting_for = WaitingFor::Priority { player: holder };
+            super::engine_priority::run_post_action_pipeline(
+                state,
+                &mut events,
+                &WaitingFor::Priority { player: holder },
+                !accept,
+                false,
+            )?
+        }
         // CR 702.94a + CR 608.2g: Miracle cast offer — the miracle triggered
         // ability has resolved. The player may now cast for the miracle cost.
         // This cast happens during trigger resolution, so timing restrictions

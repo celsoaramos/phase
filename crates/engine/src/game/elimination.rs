@@ -4788,6 +4788,7 @@ pub(super) fn retire_finished_game_resolution(state: &mut GameState) {
     // CR 104.1: no later priority window can present queued miracle reveals,
     // remaining paradigm offers, or Gotcha offers, even without a live carrier.
     state.pending_miracle_offers.clear();
+    state.pending_first_draw_reveal_offers = None;
     state.pending_paradigm_remaining_offers = None;
     state.un_actions.pending_offers.clear();
     state.un_actions.gotcha_offers.clear();

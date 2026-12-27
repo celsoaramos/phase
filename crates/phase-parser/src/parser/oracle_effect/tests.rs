@@ -126098,34 +126098,52 @@ fn give_gift_trigger_scopes_its_player() {
 }
 
 #[test]
-fn reveal_first_draw_line_is_a_static_and_one_drawn_trigger_per_sentence() {
-    use crate::types::ability::{Comparator, StaticCondition, TriggerCondition, TriggerConstraint};
-    use crate::types::statics::StaticMode;
+fn reveal_first_draw_line_is_a_static_and_one_reveal_trigger_per_sentence() {
+    use crate::types::ability::StaticCondition;
+    use crate::types::statics::{RevealObligation, StaticMode};
     use crate::types::triggers::TriggerMode;
     // CR 701.20a + CR 121.1 + CR 603.2: each "Whenever you reveal <type> card
-    // this way" sentence is a trigger on the controller's first draw of the
-    // turn, scoped to the drawn card's type; "on each of your turns" gates both
-    // the reveal and the triggers to the controller's turn.
-    for (text, triggers, your_turns) in [
+    // this way" sentence is a trigger on that source's own first-draw reveal,
+    // scoped to the revealed card's type; "on each of your turns" gates the
+    // reveal to the controller's turn; "You may reveal … as you draw it" leaves
+    // each reveal to the controller.
+    for (text, name, triggers, your_turns, obligation) in [
         (
             "Reveal the first card you draw each turn. Whenever you reveal a creature card this way, draw a card.",
+            "Primitive Etchings",
             1,
             false,
+            RevealObligation::Always,
         ),
         (
             "Reveal the first card you draw each turn. Whenever you reveal a basic land card this way, draw a card.",
+            "Rowen",
             1,
             false,
+            RevealObligation::Always,
         ),
         (
             "Reveal the first card you draw on each of your turns. Whenever you reveal a land card this way, draw a card. Whenever you reveal a nonland card this way, Keranos deals 3 damage to any target.",
+            "Keranos, God of Storms",
             2,
             true,
+            RevealObligation::Always,
+        ),
+        (
+            "You may reveal the first card you draw each turn as you draw it. Whenever you reveal an instant or sorcery card this way, create Cherubael, a legendary 4/4 black Demon creature token with flying.",
+            "Inquisitor Eisenhorn",
+            1,
+            false,
+            RevealObligation::May,
         ),
     ] {
-        let parsed = parse_oracle_text(text, "Keranos, God of Storms", &[], &["Enchantment".into()], &[]);
+        let parsed = parse_oracle_text(text, name, &[], &["Enchantment".into()], &[]);
         assert_eq!(parsed.statics.len(), 1, "{text}: {:#?}", parsed.statics);
-        assert_eq!(parsed.statics[0].mode, StaticMode::RevealFirstDraw, "{text}");
+        assert_eq!(
+            parsed.statics[0].mode,
+            StaticMode::RevealFirstDraw { obligation },
+            "{text}"
+        );
         assert_eq!(
             parsed.statics[0].condition,
             your_turns.then_some(StaticCondition::DuringYourTurn),
@@ -126133,43 +126151,12 @@ fn reveal_first_draw_line_is_a_static_and_one_drawn_trigger_per_sentence() {
         );
         assert_eq!(parsed.triggers.len(), triggers, "{text}: {:#?}", parsed.triggers);
         for trigger in &parsed.triggers {
-            assert_eq!(trigger.mode, TriggerMode::Drawn, "{text}");
+            assert_eq!(trigger.mode, TriggerMode::FirstDrawRevealed, "{text}");
             assert!(trigger.valid_card.is_some(), "{text}");
-            assert_eq!(
-                trigger.constraint,
-                Some(TriggerConstraint::NthDrawThisTurn {
-                    n: 1,
-                    comparator: Comparator::EQ
-                }),
-                "{text}"
-            );
-            assert_eq!(
-                trigger.condition.is_some(),
-                your_turns,
-                "{text}: {:?}",
-                trigger.condition
-            );
-            if your_turns {
-                assert!(matches!(
-                    trigger.condition,
-                    Some(TriggerCondition::DuringPlayersTurn { .. })
-                ));
-            }
             assert!(trigger.execute.is_some(), "{text}");
+            assert!(!chain_has_unimplemented(trigger.execute.as_ref().unwrap()), "{text}");
         }
     }
-    // The optional "You may reveal" wording stays unclaimed.
-    let kefnet = parse_oracle_text(
-        "You may reveal the first card you draw each turn as you draw it. Whenever you reveal an instant or sorcery card this way, draw a card.",
-        "God-Eternal Kefnet",
-        &[],
-        &["Creature".into()],
-        &[],
-    );
-    assert!(kefnet
-        .statics
-        .iter()
-        .all(|s| s.mode != StaticMode::RevealFirstDraw));
 }
 
 #[test]

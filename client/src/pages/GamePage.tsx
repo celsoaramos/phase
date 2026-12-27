@@ -115,6 +115,7 @@ import { ModalFaceModal } from "../components/modal/ModalFaceModal.tsx";
 import { AlternativeCostModal } from "../components/modal/AlternativeCostModal.tsx";
 import { CastingVariantModal } from "../components/modal/CastingVariantModal.tsx";
 import { MiracleRevealModal } from "../components/modal/MiracleRevealModal.tsx";
+import { FirstDrawRevealModal } from "../components/modal/FirstDrawRevealModal.tsx";
 import { SpliceOfferModal } from "../components/modal/SpliceOfferModal.tsx";
 import { CardChoiceModal } from "../components/modal/CardChoiceModal.tsx";
 import { ChoiceModal } from "../components/modal/ChoiceModal.tsx";
@@ -2509,6 +2510,7 @@ function GamePageContent({
             <FreeCastWindowModal />
             <ModalFaceModal />
             <MiracleRevealModal />
+            <FirstDrawRevealModal />
             {waitingFor?.type === "SpliceOffer" &&
               canActForWaitingState && (
                 <SpliceOfferModal />
