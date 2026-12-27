@@ -281,15 +281,31 @@ fn controller_verb_plural(input: &str) -> OracleResult<'_, ControllerTense> {
 }
 
 fn demonstrative_controller_subject(input: &str) -> OracleResult<'_, ControllerSubject> {
-    map(
-        preceded(
-            tag("that "),
-            alt((
-                value(PlayerAnaphor::ThatPlayer, tag("player")),
-                value(PlayerAnaphor::ThatOpponent, tag("opponent")),
-            )),
-        ),
-        ControllerSubject::Anaphoric,
+    preceded(
+        tag("that "),
+        alt((
+            // CR 115.1 + CR 608.2c: "that player or by that planeswalker's
+            // controller" names one player through a "target player or
+            // planeswalker": the player if a player was chosen, else the chosen
+            // permanent's controller (Concussive Bolt). Before the bare
+            // "player" arm, which is a prefix of it.
+            value(
+                ControllerSubject::Direct(ControllerRef::ParentTargetController),
+                (
+                    tag("player or by that "),
+                    alt((tag("planeswalker"), tag("permanent"), tag("creature"))),
+                    super::condition::parse_apostrophe_s,
+                    tag(" controller"),
+                ),
+            ),
+            map(
+                alt((
+                    value(PlayerAnaphor::ThatPlayer, tag("player")),
+                    value(PlayerAnaphor::ThatOpponent, tag("opponent")),
+                )),
+                ControllerSubject::Anaphoric,
+            ),
+        )),
     )
     .parse(input)
 }
@@ -1885,6 +1901,33 @@ mod tests {
     /// motion; see `admits_suffix_controller`), declines every anaphor (no
     /// context to bind it), and stops at a word boundary so a past-tense
     /// look-back is not half-consumed.
+    #[test]
+    fn controlled_by_that_player_or_that_permanents_controller_is_the_parent_target_controller() {
+        for text in [
+            "controlled by that player or by that planeswalker's controller",
+            "controlled by that player or by that planeswalker\u{2019}s controller",
+        ] {
+            let (rest, phrase) = parse_controller_phrase(text).unwrap();
+            assert_eq!(rest, "", "{text}");
+            assert_eq!(
+                phrase.subject,
+                ControllerSubject::Direct(ControllerRef::ParentTargetController),
+            );
+            assert_eq!(phrase.form, ControllerForm::Passive);
+        }
+        // The bare demonstrative stays an anaphor.
+        let (rest, phrase) = parse_controller_phrase("controlled by that player can't").unwrap();
+        assert_eq!(rest, " can't");
+        assert_eq!(
+            phrase.subject,
+            ControllerSubject::Anaphoric(PlayerAnaphor::ThatPlayer)
+        );
+        // A disjunct naming no permanent is not this phrase.
+        let (rest, _) =
+            parse_controller_phrase("controlled by that player or by that opponent").unwrap();
+        assert_eq!(rest, " or by that opponent");
+    }
+
     #[test]
     fn parse_controller_suffix_is_the_direct_present_projection() {
         // Positive guard: the projection is reached and keeps the remainder.

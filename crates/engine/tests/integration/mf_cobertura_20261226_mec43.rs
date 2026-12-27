@@ -7053,3 +7053,114 @@ fn astral_confrontation_has_no_coverage_gaps() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+const CONCUSSIVE_BOLT: &str = "Concussive Bolt deals 4 damage to target player or planeswalker.\nMetalcraft — If you control three or more artifacts, creatures controlled by that player or by that planeswalker's controller can't block this turn.";
+
+/// Who Concussive Bolt aims at in [`concussive_bolt_blockable`].
+#[derive(Clone, Copy)]
+enum BoltAim {
+    /// The defending player P1.
+    Defender,
+    /// A planeswalker P1 controls.
+    DefendersPlaneswalker,
+    /// The third player, who is not attacked.
+    Bystander,
+}
+
+/// Three players. P0 controls `artifacts` artifacts and casts Concussive Bolt
+/// at `aim`; if `lose_artifact`, one artifact leaves afterwards. P0 then
+/// attacks P1. Returns P1's life after the Bolt and whether P1's Bears may
+/// block.
+fn concussive_bolt_blockable(aim: BoltAim, artifacts: usize, lose_artifact: bool) -> (i32, bool) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let trinkets: Vec<ObjectId> = (0..artifacts)
+        .map(|i| {
+            sc.add_artifact_from_oracle(P0, &format!("Trinket {i}"), "")
+                .id()
+        })
+        .collect();
+    let walker = sc
+        .add_planeswalker_from_oracle(P1, "Test Walker", "Gideon", 7, "")
+        .id();
+    let bears = sc.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    let brute = sc.add_creature(P0, "Hill Giant", 3, 3).id();
+    let bolt = sc
+        .add_spell_to_hand_from_oracle(P0, "Concussive Bolt", false, CONCUSSIVE_BOLT)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    let cast = runner.cast(bolt);
+    let _ = match aim {
+        BoltAim::Defender => cast.target_players(&[P1]).resolve(),
+        BoltAim::DefendersPlaneswalker => cast.target_objects(&[walker]).resolve(),
+        BoltAim::Bystander => cast.target_players(&[p2]).resolve(),
+    };
+    pass_until_stack_empty(&mut runner);
+    let life = runner.state().players[1].life;
+    if lose_artifact {
+        let mut events = Vec::new();
+        engine::game::zones::move_to_zone(
+            runner.state_mut(),
+            trinkets[0],
+            Zone::Graveyard,
+            &mut events,
+        );
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(brute, AttackTarget::Player(P1))])
+        .expect("attack declared");
+    for _ in 0..12 {
+        match &runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => {
+                return (life, runner.declare_blockers(&[(bears, brute)]).is_ok());
+            }
+            WaitingFor::Priority { .. } if runner.state().phase == Phase::DeclareAttackers => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => return (life, false),
+        }
+    }
+    panic!("combat never left the declare-attackers step");
+}
+
+/// CR 115.1 + CR 608.2c + CR 509.1a: with metalcraft, creatures controlled by
+/// the target player, or by the target planeswalker's controller, can't block
+/// this turn; metalcraft is checked as the spell resolves, so losing an
+/// artifact later does not end the effect.
+#[test]
+fn concussive_bolt_stops_the_targets_controllers_blockers_with_metalcraft() {
+    assert_eq!(
+        concussive_bolt_blockable(BoltAim::Defender, 3, false),
+        (16, false)
+    );
+    assert_eq!(
+        concussive_bolt_blockable(BoltAim::DefendersPlaneswalker, 3, false),
+        (20, false)
+    );
+    assert_eq!(
+        concussive_bolt_blockable(BoltAim::Defender, 3, true),
+        (16, false)
+    );
+    // Control: no metalcraft, or another player targeted.
+    assert_eq!(
+        concussive_bolt_blockable(BoltAim::Defender, 2, false),
+        (16, true)
+    );
+    assert_eq!(
+        concussive_bolt_blockable(BoltAim::Bystander, 3, false),
+        (20, true)
+    );
+}
+
+#[test]
+fn concussive_bolt_has_no_coverage_gaps() {
+    assert!(
+        gaps_with_subtypes("Concussive Bolt", &[], &["Sorcery"], &[], CONCUSSIVE_BOLT).is_empty()
+    );
+}

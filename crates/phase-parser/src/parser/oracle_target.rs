@@ -8594,6 +8594,13 @@ fn demonstrative_controller_suffix_requires_an_antecedent_for_that_opponent() {
 /// The controller phrases this reader admits.
 fn legacy_reader_admits(phrase: &nom_target::ControllerPhrase) -> bool {
     match (&phrase.subject, phrase.tense) {
+        // CR 115.1 + CR 608.2c: "controlled by that player or by that
+        // planeswalker's controller" — the parent target's controller, read
+        // through the player-or-permanent target it names.
+        (
+            ControllerSubject::Direct(ControllerRef::ParentTargetController),
+            ControllerTense::Present,
+        ) if phrase.form == nom_target::ControllerForm::Passive => true,
         (ControllerSubject::Direct(controller), ControllerTense::Present) => {
             nom_target::admits_type_phrase_controller(controller)
         }
