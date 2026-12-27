@@ -117,6 +117,7 @@ mod mf_flags_1226;
 pub(crate) mod mf_flags_1226b;
 mod mf_flags_1226d;
 mod mf_flags_1226e;
+mod mf_flags_1227;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -739,6 +740,12 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // 26/12/2026 ("jogada ruim do robô" bd71d78f): Collective Resistance on the opponent's
     // only creature. Proof-backed; fails open.
     if let Some(decision) = mf_flags_1226b::assess_modal_gift_to_an_opponent(ctx) {
+        return decision;
+    }
+
+    // 27/12/2026 ("jogada ruim do robô" f2e26a6d): Moment of Craving (-2/-2) on a 2/3 before
+    // attackers. Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1227::assess_shrink_that_kills_nothing(ctx) {
         return decision;
     }
 
