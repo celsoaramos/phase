@@ -36197,3 +36197,72 @@ fn delifs_cone_declined_deals_the_damage() {
 fn delifs_cube_stops_the_damage_and_gains_a_counter() {
     assert_eq!(delif("Delif's Cube", DELIFS_CUBE, true), (0, 0, 1));
 }
+
+// ---------------------------------------------------------------------------
+// Sideswipe — "You may change any targets of target Arcane spell."
+// ---------------------------------------------------------------------------
+
+const SIDESWIPE: &str = "You may change any targets of target Arcane spell.";
+const GLACIAL_RAY: &str = "Glacial Ray deals 2 damage to any target.\nSplice onto Arcane {1}{R} (As you cast an Arcane spell, you may reveal this card from your hand and pay its splice cost. If you do, add this card's effects to that spell.)";
+const SHOCK: &str = "Shock deals 2 damage to any target.";
+
+/// P0 lança `name` (Arcano se `arcane`) no Urso A e responde com Sideswipe.
+/// Devolve se Sideswipe pôde mirar a mágica e, se pôde, as zonas dos Ursos A e
+/// B depois de mudar o alvo para B.
+fn sideswipe(name: &str, text: &str, arcane: bool) -> Option<(Zone, Zone)> {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let a = s.add_creature(P1, "Urso A", 2, 2).id();
+    let b = s.add_creature(P1, "Urso B", 2, 2).id();
+    let mut spell = s.add_spell_to_hand_from_oracle(P0, name, true, text);
+    spell.with_mana_cost(ManaCost::generic(0));
+    if arcane {
+        spell.with_subtypes(vec!["Arcane"]);
+    }
+    let spell = spell.id();
+    let swipe = s
+        .add_spell_to_hand_from_oracle(P0, "Sideswipe", true, SIDESWIPE)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = s.build();
+    runner.cast(spell).target_objects(&[a]).commit();
+    if !arcane {
+        // CR 601.2c: sem alvo legal, Sideswipe não pode ser lançada.
+        assert!(!try_cast(&mut runner, swipe), "Sideswipe sem alvo legal");
+        return None;
+    }
+    runner.cast(swipe).target_objects(&[spell]).commit();
+    for _ in 0..12 {
+        match runner.state().waiting_for {
+            WaitingFor::Priority { .. } => runner.act(GameAction::PassPriority).expect("passa"),
+            WaitingFor::OptionalEffectChoice { .. } => runner
+                .act(GameAction::DecideOptionalEffect { accept: true })
+                .expect("aceita"),
+            WaitingFor::RetargetChoice { .. } => break,
+            ref other => panic!("prompt inesperado: {other:?}"),
+        };
+    }
+    runner
+        .act(GameAction::RetargetSpell {
+            new_targets: vec![Some(TargetRef::Object(b))],
+        })
+        .expect("A -> B");
+    runner.advance_until_stack_empty();
+    let zone = |id| runner.state().objects[&id].zone;
+    Some((zone(a), zone(b)))
+}
+
+/// CR 115.7c: Sideswipe muda o alvo do Glacial Ray (Arcano) do Urso A para o B.
+#[test]
+fn sideswipe_changes_the_target_of_an_arcane_spell() {
+    assert_eq!(
+        sideswipe("Glacial Ray", GLACIAL_RAY, true),
+        Some((Zone::Battlefield, Zone::Graveyard))
+    );
+}
+
+/// Controle: Shock não é Arcano, então não é alvo legal de Sideswipe.
+#[test]
+fn sideswipe_cannot_target_a_spell_that_is_not_arcane() {
+    assert_eq!(sideswipe("Shock", SHOCK, false), None);
+}

@@ -5711,3 +5711,30 @@ fn this_turn_when_is_a_delayed_trigger_with_its_whole_body() {
         "{cone:?}"
     );
 }
+
+/// CR 115.7c: "change any targets of target <spell>" retargets any number of
+/// the targeted spell's targets — the whole-set retarget (Sideswipe).
+#[test]
+fn change_any_targets_of_target_spell_is_a_whole_set_retarget() {
+    use crate::types::game_state_kinds::RetargetScope;
+    let card = parse(
+        "You may change any targets of target Arcane spell.",
+        "Sideswipe",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let root = &card.abilities[0];
+    assert!(root.optional, "{root:?}");
+    let Effect::ChangeTargets {
+        target,
+        scope,
+        forced_to,
+    } = &*root.effect
+    else {
+        panic!("{root:?}");
+    };
+    assert_eq!(*scope, RetargetScope::All);
+    assert!(forced_to.is_none());
+    assert!(format!("{target:?}").contains("Arcane"), "{target:?}");
+}
