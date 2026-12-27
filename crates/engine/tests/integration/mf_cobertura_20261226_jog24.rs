@@ -3,6 +3,7 @@
 //! verbatim.
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::events::GameEvent;
 use engine::types::game_state::WaitingFor;
@@ -957,4 +958,170 @@ fn mutalith_vortex_beast_draws_for_every_won_flip_and_deals_no_damage() {
         assert_eq!(life(p), 20);
     }
     assert_eq!(hand_size(&runner, P0), 3);
+}
+
+// --- Fortunate Few -----------------------------------------------------------
+
+const FORTUNATE_FEW: &str = "Choose a nonland permanent you don't control, then each other player chooses a nonland permanent they don't control that hasn't been chosen this way. Destroy all other nonland permanents.";
+
+struct FortunateBoard {
+    runner: GameRunner,
+    /// One creature per player, indexed by seat.
+    creatures: [ObjectId; 4],
+    /// One more creature per player, indexed by seat.
+    extras: [ObjectId; 4],
+    lands: [ObjectId; 4],
+}
+
+fn fortunate_board() -> FortunateBoard {
+    let mut sc = GameScenario::new_n_player(4, 43);
+    sc.at_phase(Phase::PreCombatMain);
+    let seats = [P0, P1, P2, P3];
+    // CR 115.10a: P1's creature has hexproof; a choice is not a target.
+    let creatures = seats.map(|p| {
+        let mut creature = sc.add_creature(p, &format!("Creature {}", p.0), 2, 2);
+        if p == P1 {
+            creature.with_keyword(Keyword::Hexproof);
+        }
+        creature.id()
+    });
+    let extras = seats.map(|p| sc.add_creature(p, &format!("Extra {}", p.0), 1, 1).id());
+    let lands = seats.map(|p| sc.add_land(p, &format!("Land {}", p.0)).id());
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Fortunate Few", false, FORTUNATE_FEW)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = sc.build();
+    cast(&mut runner, spell);
+    FortunateBoard {
+        runner,
+        creatures,
+        extras,
+        lands,
+    }
+}
+
+/// Resolve Fortunate Few, answering each player's choice with `picks` in the
+/// order the prompts come. Returns every prompt as (chooser, eligible objects).
+fn resolve_fortunate(
+    runner: &mut GameRunner,
+    picks: &[ObjectId],
+) -> Vec<(PlayerId, Vec<ObjectId>)> {
+    let mut prompts = Vec::new();
+    let mut picks = picks.iter();
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(runner, GameAction::PassPriority);
+            }
+            WaitingFor::ChooseObjectsSelection {
+                player, eligible, ..
+            } => {
+                let eligible: Vec<ObjectId> = eligible
+                    .iter()
+                    .filter_map(|target| match target {
+                        TargetRef::Object(id) => Some(*id),
+                        TargetRef::Player(_) => None,
+                    })
+                    .collect();
+                prompts.push((player, eligible));
+                let pick = *picks.next().expect("a pick for every prompt");
+                act(
+                    runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(pick)],
+                    },
+                );
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    prompts
+}
+
+#[test]
+fn fortunate_few_spares_one_permanent_per_player_and_destroys_the_rest() {
+    let FortunateBoard {
+        mut runner,
+        creatures,
+        extras,
+        lands,
+    } = fortunate_board();
+    // P0 picks P1's hexproof creature; P1 picks P2's; P2 picks P3's; P3 picks P0's.
+    let picks = [creatures[1], creatures[2], creatures[3], creatures[0]];
+    let prompts = resolve_fortunate(&mut runner, &picks);
+
+    // CR 101.4: the caster chooses first, then the other players in turn order.
+    let choosers: Vec<PlayerId> = prompts.iter().map(|(p, _)| *p).collect();
+    assert_eq!(choosers, vec![P0, P1, P2, P3]);
+    // Each player chooses only among permanents they don't control.
+    for (chooser, eligible) in &prompts {
+        let seat = chooser.0 as usize;
+        assert!(!eligible.contains(&creatures[seat]));
+        assert!(!eligible.contains(&extras[seat]));
+        assert!(eligible.iter().all(|id| !lands.contains(id)));
+    }
+    // CR 101.4b: a permanent already chosen this way is not offered again —
+    // P2 sees neither P0's pick (P1's creature) nor P1's pick, and P3 sees none
+    // of the three earlier picks, though each still sees those players' other
+    // creatures.
+    assert!(!prompts[2].1.contains(&creatures[1]));
+    assert!(prompts[2].1.contains(&extras[1]));
+    for id in [creatures[1], creatures[2]] {
+        assert!(!prompts[3].1.contains(&id));
+    }
+    assert!(prompts[3].1.contains(&extras[1]));
+    assert!(prompts[3].1.contains(&extras[2]));
+
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    for id in creatures {
+        assert_eq!(zone(id), Zone::Battlefield, "chosen permanents survive");
+    }
+    for id in extras {
+        assert_eq!(
+            zone(id),
+            Zone::Graveyard,
+            "every other nonland permanent is destroyed"
+        );
+    }
+    for id in lands {
+        assert_eq!(zone(id), Zone::Battlefield, "lands are untouched");
+    }
+}
+
+#[test]
+fn fortunate_few_rejects_a_permanent_already_chosen_this_way() {
+    let FortunateBoard {
+        mut runner,
+        creatures,
+        ..
+    } = fortunate_board();
+    // P0 picks P2's creature.
+    for _ in 0..10 {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::ChooseObjectsSelection { .. }
+        ) {
+            break;
+        }
+        act(&mut runner, GameAction::PassPriority);
+    }
+    act(
+        &mut runner,
+        GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(creatures[2])],
+        },
+    );
+    // P1 may not choose the creature P0 already chose.
+    let WaitingFor::ChooseObjectsSelection { player, .. } = runner.state().waiting_for.clone()
+    else {
+        panic!("P1 chooses next");
+    };
+    assert_eq!(player, P1);
+    assert!(runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(creatures[2])],
+        })
+        .is_err());
 }

@@ -4714,15 +4714,20 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 }
                 None => {}
             }
-            if let Some(ObjectSelectionEligibility::RemovableCounter { counter_type }) = eligibility
-            {
-                d.push((
-                    "eligibility".into(),
-                    counter_type.as_ref().map_or_else(
-                        || "removable counter".to_string(),
-                        |counter_type| format!("removable {} counter", counter_type.as_str()),
-                    ),
-                ));
+            match eligibility {
+                Some(ObjectSelectionEligibility::RemovableCounter { counter_type }) => {
+                    d.push((
+                        "eligibility".into(),
+                        counter_type.as_ref().map_or_else(
+                            || "removable counter".to_string(),
+                            |counter_type| format!("removable {} counter", counter_type.as_str()),
+                        ),
+                    ));
+                }
+                Some(ObjectSelectionEligibility::NotChosenThisWay) => {
+                    d.push(("eligibility".into(), "not chosen this way".to_string()));
+                }
+                None => {}
             }
             if constraint.is_some() {
                 d.push(("constraint".into(), format!("{constraint:?}")));

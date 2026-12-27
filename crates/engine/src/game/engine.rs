@@ -19807,6 +19807,7 @@ fn apply_non_priority_pass_action(
                 max,
                 trigger_event,
                 constraint,
+                eligibility,
             },
             GameAction::SelectTargets { targets },
         ) => apply_choose_objects_selection(
@@ -19819,6 +19820,7 @@ fn apply_non_priority_pass_action(
                 max: *max,
                 trigger_event: trigger_event.clone(),
                 constraint: constraint.as_ref(),
+                eligibility: eligibility.as_ref(),
                 targets,
             },
         )?,
@@ -19835,6 +19837,7 @@ fn apply_non_priority_pass_action(
                 max: max @ Some(1),
                 trigger_event,
                 constraint,
+                eligibility,
             },
             GameAction::ChooseTarget { target },
         ) => apply_choose_objects_selection(
@@ -19847,6 +19850,7 @@ fn apply_non_priority_pass_action(
                 max: *max,
                 trigger_event: trigger_event.clone(),
                 constraint: constraint.as_ref(),
+                eligibility: eligibility.as_ref(),
                 targets: target.into_iter().collect(),
             },
         )?,
@@ -20899,6 +20903,7 @@ struct ChooseObjectsSubmission<'a> {
     max: Option<u32>,
     trigger_event: Option<GameEvent>,
     constraint: Option<&'a crate::types::ability::ChooseFromZoneConstraint>,
+    eligibility: Option<&'a crate::types::ability::ObjectSelectionEligibility>,
     targets: Vec<TargetRef>,
 }
 
@@ -20931,6 +20936,7 @@ fn apply_choose_objects_selection(
         max,
         trigger_event: pending_event,
         constraint,
+        eligibility,
         targets,
     } = submission;
     let selected_count = targets.len();
@@ -20995,10 +21001,23 @@ fn apply_choose_objects_selection(
                     .to_string(),
             ));
         }
-        // CR 608.2c: Always allocate a fresh tracked set — a player-chosen
-        // "those creatures" set is a new resolution scope. An empty
-        // selection yields an empty fresh set (size 0).
-        effects::publish_fresh_tracked_set(state, ids);
+        match eligibility {
+            // CR 101.4 + CR 101.4b + CR 608.2c: a "not chosen this way" pick
+            // joins the population chosen earlier in this resolution, so a
+            // later "all other ..." reads every player's choice.
+            Some(crate::types::ability::ObjectSelectionEligibility::NotChosenThisWay) => {
+                effects::publish_tracked_set(state, ids);
+            }
+            // CR 608.2c: Always allocate a fresh tracked set — a player-chosen
+            // "those creatures" set is a new resolution scope. An empty
+            // selection yields an empty fresh set (size 0).
+            Some(crate::types::ability::ObjectSelectionEligibility::RemovableCounter {
+                ..
+            })
+            | None => {
+                effects::publish_fresh_tracked_set(state, ids);
+            }
+        }
         events.push(GameEvent::EffectResolved {
             kind: crate::types::ability::EffectKind::ChooseObjectsIntoTrackedSet,
             source_id: ObjectId(0), // Source not tracked through choice state

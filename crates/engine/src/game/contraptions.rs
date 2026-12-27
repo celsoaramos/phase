@@ -175,6 +175,7 @@ pub fn perform_contraption_upkeep_turn_based_action(
         max: None,
         trigger_event: None,
         constraint: None,
+        eligibility: None,
     };
     let _ = events;
     Some(state.waiting_for.clone())

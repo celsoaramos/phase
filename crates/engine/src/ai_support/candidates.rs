@@ -8479,6 +8479,7 @@ mod tests {
             max: Some(2),
             trigger_event: None,
             constraint: None,
+            eligibility: None,
         };
 
         let actions = candidate_actions(&state);
@@ -8517,6 +8518,7 @@ mod tests {
             max: Some(2),
             trigger_event: None,
             constraint: None,
+            eligibility: None,
         };
         let required_actions = candidate_actions(&state);
         assert!(required_actions.iter().all(|candidate| matches!(

@@ -25462,6 +25462,205 @@ fn parse_coin_flip_per_player_ir(
     })
 }
 
+/// CR 101.4 + CR 101.4b + CR 115.10a + CR 608.2c: "Choose <object>, then each
+/// other player chooses <object> that hasn't been chosen this way." (Fortunate
+/// Few). No object is targeted: each pick is made while the spell resolves, the
+/// controller first and then the other players in turn order, each seeing the
+/// earlier picks and barred from repeating them. Lowered as a one-object
+/// `ChooseObjectsIntoTrackedSet` for the controller, then a per-player
+/// `ChooseObjectsIntoTrackedSet` with `ObjectSelectionEligibility::NotChosenThisWay`,
+/// whose picks join the controller's in one chosen population; a trailing
+/// "<verb> all other ..." sentence then reads that population through
+/// `rewrite_choose_tracked_set_exclusion`.
+///
+/// Grammar:
+/// ```text
+/// "choose " OBJECT ", then " ("each other player" | "each opponent")
+///   " chooses " OBJECT " that " ("hasn't" | "has not") " been chosen this way"
+///   ["."] [" " SENTENCE]
+/// ```
+fn parse_sequential_distinct_object_choice_ir(
+    text: &str,
+    kind: AbilityKind,
+    ctx: &mut ParseContext,
+) -> Option<EffectChainIr> {
+    let lower = text.to_lowercase();
+    let ((first_len, scope, second_at, second_len), rest) = nom_on_lower(text, &lower, |input| {
+        let (input, _) = tag("choose ").parse(input)?;
+        let (input, first) = take_until(", then ").parse(input)?;
+        let (input, _) = tag(", then ").parse(input)?;
+        let (input, scope) = alt((
+            value(
+                PlayerFilter::AllExcept {
+                    exclude: Box::new(PlayerFilter::Controller),
+                    relation: PlayerRelation::All,
+                },
+                tag("each other player"),
+            ),
+            value(PlayerFilter::Opponent, tag("each opponent")),
+        ))
+        .parse(input)?;
+        let (input, _) = tag(" chooses ").parse(input)?;
+        let second_at = input.len();
+        let (input, second) = take_until(" that ").parse(input)?;
+        let (input, _) = (
+            tag(" that "),
+            alt((tag("hasn't"), tag("has not"))),
+            tag(" been chosen this way"),
+            opt(tag(".")),
+        )
+            .parse(input)?;
+        Ok((input, (first.len(), scope, second_at, second.len())))
+    })?;
+    let first_start = "choose ".len();
+    let first_text = text.get(first_start..first_start + first_len)?;
+    let second_start = lower.len() - second_at;
+    let second_text = text.get(second_start..second_start + second_len)?;
+    let first = singular_battlefield_object_choice(first_text, ctx)?;
+    let second = chooser_relative_object_choice(second_text, ctx)?;
+    // A trailing printed instruction is parsed as its own clause; anything past
+    // one sentence leaves the line to the ordinary chain parser.
+    let remainder = rest.trim();
+    let remainder_source = if remainder.is_empty() {
+        None
+    } else {
+        let (after, _) = terminated(
+            nom::bytes::complete::take_till1::<_, _, OracleError<'_>>(|c: char| c == '.'),
+            opt(tag(".")),
+        )
+        .parse(remainder)
+        .ok()?;
+        if !after.trim().is_empty() {
+            return None;
+        }
+        Some(remainder.trim_end_matches('.').trim_end())
+    };
+
+    let selection = |filter: TargetFilter, eligibility| {
+        parsed_clause(Effect::ChooseObjectsIntoTrackedSet {
+            chooser: TargetFilter::Controller,
+            filter,
+            min: 1,
+            max: Some(1),
+            cardinality: Some(crate::types::ability::ObjectSelectionCardinality::Exactly {
+                count: 1,
+            }),
+            eligibility,
+            constraint: None,
+        })
+    };
+    let first_source = text.get(..first_start + first_len)?;
+    let second_source = text
+        .get(first_source.len()..text.len() - rest.len())?
+        .trim_start_matches(',')
+        .trim();
+    let mut builder = ClauseIrBuilder::new(text);
+    builder
+        .clause(
+            first_source,
+            selection(first, None),
+            Some(ClauseBoundary::Then),
+            ClauseDisposition::Emit {
+                followup: None,
+                intrinsic: None,
+            },
+        )
+        .push();
+    builder
+        .clause(
+            second_source,
+            selection(
+                second,
+                Some(crate::types::ability::ObjectSelectionEligibility::NotChosenThisWay),
+            ),
+            remainder_source.map(|_| ClauseBoundary::Sentence),
+            ClauseDisposition::Emit {
+                followup: None,
+                intrinsic: None,
+            },
+        )
+        .player_scope(Some(scope))
+        .push();
+    if let Some(remainder_text) = remainder_source {
+        let parsed = parse_effect_clause(remainder_text, ctx);
+        builder
+            .clause(
+                remainder_text,
+                parsed,
+                None,
+                ClauseDisposition::Emit {
+                    followup: None,
+                    intrinsic: None,
+                },
+            )
+            .push();
+    }
+    Some(EffectChainIr {
+        clauses: builder.finish(),
+        kind,
+        continuation_kind: Some(kind),
+        player_scope_rewrite: PlayerScopeRewrite::Preserve,
+        chain_rounding: None,
+        actor: ctx.actor.clone(),
+        in_trigger: ctx.in_trigger,
+        repeat_until: None,
+        injected_color_choice: InjectedColorChoice::Permitted,
+    })
+}
+
+/// CR 109.4 + CR 608.2c: the object a per-player subject chooses, where "they"
+/// is the choosing player. The selection reads its filter from the chooser's
+/// point of view, so "they don't control" is the chooser's "you don't control"
+/// and "they control" the chooser's "you control".
+fn chooser_relative_object_choice(text: &str, ctx: &mut ParseContext) -> Option<TargetFilter> {
+    let lower = text.to_lowercase();
+    let suffix = || {
+        alt((
+            value(
+                ControllerRef::Opponent,
+                alt((tag(" they don't control"), tag(" they do not control"))),
+            ),
+            value(ControllerRef::You, tag(" they control")),
+        ))
+    };
+    let Ok((_, (head, controller))) = (
+        take_until::<_, _, OracleError<'_>>(" they "),
+        terminated(suffix(), eof),
+    )
+        .parse(lower.as_str())
+    else {
+        return singular_battlefield_object_choice(text, ctx);
+    };
+    let mut filter = singular_battlefield_object_choice(text.get(..head.len())?, ctx)?;
+    let TargetFilter::Typed(tf) = &mut filter else {
+        return None;
+    };
+    if tf.controller.is_some() {
+        return None;
+    }
+    tf.controller = Some(controller);
+    Some(filter)
+}
+
+/// CR 115.10a + CR 608.2d: a singular "a/an <permanent phrase>" chosen while the
+/// effect resolves: a fully consumed battlefield `Typed` filter, never a target.
+fn singular_battlefield_object_choice(text: &str, ctx: &mut ParseContext) -> Option<TargetFilter> {
+    let lower = text.to_lowercase();
+    nom_primitives::parse_article(lower.as_str()).ok()?;
+    if nom_primitives::scan_contains(&lower, "target") {
+        return None;
+    }
+    let (filter, rem) = parse_target_with_ctx(text, ctx);
+    if !rem.trim().is_empty() || !matches!(filter, TargetFilter::Typed(_)) {
+        return None;
+    }
+    filter
+        .extract_zones()
+        .iter()
+        .all(|zone| *zone == Zone::Battlefield)
+        .then_some(filter)
+}
+
 /// A coin branch that did not parse leaves the whole sentence to the
 /// ordinary chain parser and its honest gap.
 fn flip_branch_has_gap(def: &AbilityDefinition) -> bool {
@@ -63968,6 +64167,9 @@ fn parse_effect_chain_ir_body(
         return ir;
     }
     if let Some(ir) = parse_coin_flip_per_player_ir(text, kind, ctx) {
+        return ir;
+    }
+    if let Some(ir) = parse_sequential_distinct_object_choice_ir(text, kind, ctx) {
         return ir;
     }
     if let Some(ir) = parse_balance_equalization_ir(text, kind, ctx) {

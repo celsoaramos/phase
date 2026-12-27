@@ -414,10 +414,16 @@ impl ObjectSelectionCardinality {
 }
 
 /// CR 608.2d + CR 101.2: Additional eligibility required before an object may
-/// be selected for a counter-removal instruction.
+/// be selected for a resolution-time object selection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ObjectSelectionEligibility {
+    /// CR 122.1 + CR 101.2: only objects holding a removable matching counter.
     RemovableCounter { counter_type: Option<CounterType> },
+    /// CR 101.4 + CR 101.4b + CR 608.2c: "that hasn't been chosen this way" —
+    /// an object already chosen earlier in this resolution is not eligible, and
+    /// the pick joins that same chosen population instead of replacing it, so a
+    /// later "all other ..." reads every player's choice (Fortunate Few).
+    NotChosenThisWay,
 }
 
 #[cfg(test)]
