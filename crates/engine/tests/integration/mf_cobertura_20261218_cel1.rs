@@ -38960,3 +38960,181 @@ fn abstract_performance_lets_you_look_at_and_cast_from_the_face_down_pile() {
     );
 }
 
+// Berserker's Frenzy — "Cast this spell only before combat or during combat
+// before blockers are declared.\nRoll two d20 and ignore the lower roll.\n1—14 |
+// Choose any number of creatures. They block this turn if able.\n15—20 | You
+// choose which creatures block this turn and how those creatures block."
+const BERSERKERS_FRENZY: &str = "Cast this spell only before combat or during combat before blockers are declared.\nRoll two d20 and ignore the lower roll.\n1—14 | Choose any number of creatures. They block this turn if able.\n15—20 | You choose which creatures block this turn and how those creatures block.";
+
+struct FrenzyBoard {
+    runner: GameRunner,
+    raider: ObjectId,
+    guard_a: ObjectId,
+    guard_b: ObjectId,
+    kept: u8,
+}
+
+/// P0 casts Berserker's Frenzy in its precombat main phase (the window opens
+/// before combat), choosing only P1's Guard A on a 1–14, then attacks with its
+/// 3/3; the board stops at the blockers declaration.
+fn berserkers_frenzy_to_blockers(seed: u64) -> FrenzyBoard {
+    use engine::game::combat::AttackTarget;
+    use engine::types::events::GameEvent;
+    let mut s = GameScenario::new_n_player(2, seed);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Berserker's Frenzy", true)
+        .from_oracle_text(BERSERKERS_FRENZY)
+        .with_mana_cost(free())
+        .id();
+    let raider = s.add_creature(P0, "Raider", 3, 3).id();
+    let guard_a = s.add_creature(P1, "Guard A", 2, 2).id();
+    let guard_b = s.add_creature(P1, "Guard B", 2, 2).id();
+    let mut runner = s.build();
+    assert!(
+        try_cast(&mut runner, spell),
+        "seed {seed}: castable before combat"
+    );
+    let mut kept = Vec::new();
+    let mut ignored = Vec::new();
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => break,
+            WaitingFor::ChooseObjectsSelection { player, .. } => {
+                assert_eq!(*player, P0, "seed {seed}: the caster chooses");
+                GameAction::SelectTargets {
+                    targets: vec![TargetRef::Object(guard_a)],
+                }
+            }
+            // CR 706.6: tied rolls — the roller names the one to ignore.
+            WaitingFor::DieKeepChoice { player, .. } => {
+                assert_eq!(*player, P0, "seed {seed}: the roller breaks the tie");
+                GameAction::SelectDieRolls {
+                    ignore_indices: vec![0],
+                }
+            }
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![(raider, AttackTarget::Player(P1))],
+                bands: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("seed {seed}: unexpected prompt {other:?}"),
+        };
+        let result = runner.act(action).expect("action accepted");
+        for event in &result.events {
+            match event {
+                GameEvent::DieRolled {
+                    sides: 20,
+                    result: Some(result),
+                    ..
+                } => kept.push(*result),
+                GameEvent::DieRollIgnored {
+                    sides: 20, result, ..
+                } => ignored.push(*result),
+                _ => {}
+            }
+        }
+    }
+    // CR 706.6: the lower roll is ignored and never happened; the higher one
+    // is the result.
+    assert_eq!(
+        (kept.len(), ignored.len()),
+        (1, 1),
+        "seed {seed}: two d20, one ignored: {kept:?} {ignored:?}"
+    );
+    assert!(
+        kept[0] >= ignored[0],
+        "seed {seed}: the lower roll is ignored"
+    );
+    FrenzyBoard {
+        runner,
+        raider,
+        guard_a,
+        guard_b,
+        kept: kept[0],
+    }
+}
+
+/// CR 706.2 + CR 509.1c + CR 101.1 + CR 509.1a: the higher of two d20 decides.
+/// On 1–14 the chosen Guard A must block (a declaration without it is refused)
+/// and Guard B stays free; on 15–20 P0 declares P1's blocks.
+#[test]
+fn berserkers_frenzy_keeps_the_higher_roll_and_applies_its_row() {
+    let (mut saw_forced, mut saw_declared) = (false, false);
+    for seed in 1..=40 {
+        let mut board = berserkers_frenzy_to_blockers(seed);
+        let WaitingFor::DeclareBlockers {
+            player,
+            declaring_for,
+            ..
+        } = board.runner.state().waiting_for.clone()
+        else {
+            panic!("seed {seed}: blockers prompt expected");
+        };
+        if board.kept <= 14 {
+            saw_forced = true;
+            assert_eq!((player, declaring_for), (P1, None), "seed {seed}");
+            assert!(
+                board.runner.declare_blockers(&[]).is_err(),
+                "seed {seed}: Guard A must block if able"
+            );
+            board
+                .runner
+                .declare_blockers(&[(board.guard_a, board.raider)])
+                .expect("Guard A blocks, Guard B stays home");
+            let _ = board.guard_b;
+        } else {
+            saw_declared = true;
+            assert_eq!(
+                (player, declaring_for),
+                (P0, Some(P1)),
+                "seed {seed}: P0 declares P1's blocks"
+            );
+            board
+                .runner
+                .declare_blockers(&[(board.guard_b, board.raider)])
+                .expect("P0 declares P1's block");
+        }
+        if saw_forced && saw_declared {
+            return;
+        }
+    }
+    panic!("both rows seen: forced={saw_forced} declared={saw_declared}");
+}
+
+/// CR 601.3 + CR 506.1 + CR 509.1: the spell can't be cast once blockers are
+/// declared.
+#[test]
+fn berserkers_frenzy_cant_be_cast_after_blockers_are_declared() {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new_n_player(2, 3);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Berserker's Frenzy", true)
+        .from_oracle_text(BERSERKERS_FRENZY)
+        .with_mana_cost(free())
+        .id();
+    let raider = s.add_creature(P0, "Raider", 3, 3).id();
+    s.add_creature(P1, "Guard A", 2, 2);
+    let mut runner = s.build();
+    for _ in 0..20 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![(raider, AttackTarget::Player(P1))],
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("no blocks");
+                continue;
+            }
+            WaitingFor::Priority { .. } if runner.state().phase == Phase::DeclareBlockers => {
+                break;
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("action accepted");
+    }
+    assert_eq!(runner.state().phase, Phase::DeclareBlockers);
+    assert!(!try_cast(&mut runner, spell), "the window has closed");
+}

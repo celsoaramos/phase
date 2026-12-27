@@ -11374,7 +11374,14 @@ fn effective_oracle_lines_for_card(oracle_text: &str, card_name: &str) -> Vec<Ef
         // Check if this line contains a modal header ("choose one —", "choose two.", etc.)
         // Handles standalone headers, triggered modals ("when enters, choose one —"),
         // activated modals ("{cost}: choose one —"), and period-terminated ("choose three.")
-        if is_modal_header_line(&lower) {
+        // CR 706.3a: an outcome row of a roll's table is folded below, even when
+        // its result reads like a modal header ("1—14 | Choose any number of
+        // creatures." — Berserker's Frenzy chooses objects, not modes).
+        let is_table_row = !effective.is_empty()
+            && (is_attraction_line(&lower)
+                || is_level_effect_line(&lower)
+                || is_em_dash_die_result_row_line(stripped));
+        if is_modal_header_line(&lower) && !is_table_row {
             effective.push(EffectiveOracleLine {
                 index,
                 text: stripped.to_owned(),
@@ -11402,11 +11409,7 @@ fn effective_oracle_lines_for_card(oracle_text: &str, card_name: &str) -> Vec<Ef
         // fully parsed roll is not counted as N+1 lines against 1 root. The
         // `!effective.is_empty()` guard keeps a row that opens a card (no header to
         // belong to) countable.
-        if !effective.is_empty()
-            && (is_attraction_line(&lower)
-                || is_level_effect_line(&lower)
-                || is_em_dash_die_result_row_line(stripped))
-        {
+        if is_table_row {
             continue;
         }
 
@@ -24190,6 +24193,19 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         assert!(
             missing.is_empty(),
             "outcome rows are covered by the ability their header produced: {missing:?}"
+        );
+    }
+
+    /// CR 706.3a: a row whose result opens with "Choose any number of …" is
+    /// still a row of the table, not a modal header (Berserker's Frenzy).
+    #[test]
+    fn an_outcome_row_that_chooses_objects_folds_into_its_header() {
+        assert_eq!(
+            effective_oracle_lines(
+                "Roll two d20 and ignore the lower roll.\n1\u{2014}14 | Choose any number of creatures. They block this turn if able.\n15\u{2014}20 | You choose which creatures block this turn and how those creatures block."
+            )
+            .len(),
+            1
         );
     }
 
