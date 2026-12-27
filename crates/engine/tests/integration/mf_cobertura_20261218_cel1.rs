@@ -36266,3 +36266,84 @@ fn sideswipe_changes_the_target_of_an_arcane_spell() {
 fn sideswipe_cannot_target_a_spell_that_is_not_arcane() {
     assert_eq!(sideswipe("Shock", SHOCK, false), None);
 }
+
+// ---------------------------------------------------------------------------
+// Moratorium Stone — "{2}, {T}: Exile target card from a graveyard.
+// {2}{W}{B}, {T}, Sacrifice this artifact: Exile target nonland card from a
+// graveyard, all other cards from graveyards with the same name as that card,
+// and all permanents with that name."
+// ---------------------------------------------------------------------------
+
+const MORATORIUM_STONE: &str = "{2}, {T}: Exile target card from a graveyard.\n{2}{W}{B}, {T}, Sacrifice this artifact: Exile target nonland card from a graveyard, all other cards from graveyards with the same name as that card, and all permanents with that name.";
+
+/// Mesa de 3. Cemitérios: "Urso" (alvo) de P1, outro "Urso" e um "Lobo" de P2.
+/// Campo: um "Urso" de P2 e um "Lobo" de P1. P0 ativa a habilidade
+/// `ability_index` da Pedra mirando o Urso do cemitério de P1. Devolve quantos
+/// Ursos e Lobos ficaram fora do exílio.
+fn moratorium_stone(ability_index: usize) -> (usize, usize) {
+    let mut s = GameScenario::new_n_player(3, 11);
+    s.at_phase(Phase::PreCombatMain);
+    let stone = s
+        .add_artifact_from_oracle(P0, "Moratorium Stone", MORATORIUM_STONE)
+        .id();
+    let target = s.add_creature_to_graveyard(P1, "Urso", 2, 2).id();
+    let ursos = [
+        target,
+        s.add_creature_to_graveyard(P2, "Urso", 2, 2).id(),
+        s.add_creature(P2, "Urso", 2, 2).id(),
+    ];
+    let lobos = [
+        s.add_creature_to_graveyard(P2, "Lobo", 2, 2).id(),
+        s.add_creature(P1, "Lobo", 2, 2).id(),
+    ];
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::White,
+            ManaType::Black,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: stone,
+            ability_index,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa");
+    let target_ref = TargetRef::Object(target);
+    while let WaitingFor::TargetSelection { selection, .. } = &runner.state().waiting_for {
+        assert!(
+            selection.current_legal_targets.contains(&target_ref),
+            "o Urso do cemitério é alvo legal"
+        );
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(target_ref.clone()),
+            })
+            .expect("mira");
+    }
+    resolve_stack(&mut runner);
+    let outside = |ids: &[ObjectId]| {
+        ids.iter()
+            .filter(|id| runner.state().objects[id].zone != Zone::Exile)
+            .count()
+    };
+    (outside(&ursos), outside(&lobos))
+}
+
+/// CR 201.2 + CR 608.2c: a segunda habilidade exila o Urso alvo, o outro Urso
+/// do cemitério e o Urso no campo; os Lobos ficam.
+#[test]
+fn moratorium_stone_exiles_every_card_and_permanent_with_the_target_name() {
+    assert_eq!(moratorium_stone(1), (0, 2));
+}
+
+/// Controle: a primeira habilidade exila só o card alvo.
+#[test]
+fn moratorium_stone_first_ability_exiles_only_the_target() {
+    assert_eq!(moratorium_stone(0), (2, 2));
+}

@@ -5779,6 +5779,30 @@ fn parse_type_phrase_folding_unbound<'a>(
     }
     pos += zone_consumed;
 
+    // CR 201.2 + CR 608.2c: the name relation may follow the zone phrase
+    // ("all other cards from graveyards with the same name as that card" —
+    // Moratorium Stone). Only when the pre-zone pass found none, so a phrase
+    // carries at most one name relation.
+    if zone_consumed > 0
+        && !properties.iter().any(|prop| {
+            matches!(
+                prop,
+                FilterProp::SameName
+                    | FilterProp::SameNameAsParentTarget
+                    | FilterProp::SameNameAsExiledBySource
+                    | FilterProp::SharesQuality {
+                        quality: SharedQuality::Name,
+                        ..
+                    }
+            )
+        })
+    {
+        if let Ok((rest, prop)) = parse_same_name_suffix(&lower[pos..]) {
+            properties.push(prop);
+            pos = lower.len() - rest.len();
+        }
+    }
+
     // Check "of the chosen type" / "of that type" suffix (Cavern of Souls,
     // Metallic Mimic; Selfless Safewright). CR 205.3m + CR 608.2c: "of that
     // type" is the anaphor form of "of the chosen type" — same typed reference,

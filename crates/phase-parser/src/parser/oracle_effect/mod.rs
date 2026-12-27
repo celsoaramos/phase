@@ -3437,6 +3437,115 @@ fn mass_tail_names_whole_population(text: &str, ctx: &ParseContext) -> bool {
         .is_some_and(|(_, _, consumed)| only_punctuation(&zone_text[consumed..]))
 }
 
+/// CR 201.2 + CR 608.2c: split a trailing "with that name" off a verbless mass
+/// list slot ("Exile target nonland card from a graveyard, …, and all
+/// permanents with that name" — Moratorium Stone). Returns the population text
+/// before it. The caller binds the name to the instruction's announced object
+/// target or leaves the slot an honest gap; the qualifier is never dropped.
+fn split_that_name_tail(text: &str) -> Option<&str> {
+    let lower = text.to_ascii_lowercase();
+    let (before, _) = nom_primitives::scan_split_at_phrase(&lower, |input| {
+        (
+            tag::<_, _, OracleError<'_>>("with that name"),
+            take_till(|c: char| !(c.is_ascii_punctuation() || c.is_ascii_whitespace())),
+            eof,
+        )
+            .parse(input)
+    })?;
+    // allow-noncombinator: structural trim of the separator before the tail.
+    let population = text[..before.len()].trim_end();
+    (!population.is_empty()).then_some(population)
+}
+
+/// CR 201.2 + CR 608.2c: in "target X and all other Xs with the same name as
+/// that X", "other" excludes the named target, not the ability's source.
+#[inline(never)]
+fn same_name_other_excludes_parent_target(effect: &mut Effect) {
+    each_target_filter_mut(effect, &mut |target| {
+        if let TargetFilter::Typed(tf) = target {
+            let has_same_name = tf
+                .properties
+                .iter()
+                .any(|p| matches!(p, FilterProp::SameNameAsParentTarget));
+            let has_another = tf
+                .properties
+                .iter()
+                .any(|p| matches!(p, FilterProp::Another));
+            if has_same_name && has_another {
+                tf.properties.retain(|p| !matches!(p, FilterProp::Another));
+                tf.properties.push(FilterProp::DistinctFrom {
+                    reference: Box::new(TargetFilter::ParentTarget),
+                });
+            }
+        }
+    });
+}
+
+/// CR 608.2c: the verb a verbless list slot re-heads with — the previous
+/// instruction's. A "with that name" slot names the list's announced target,
+/// so it reads past earlier mass slots of the same list to the verb that
+/// announced it ("Exile target nonland card …, all other cards …, and all
+/// permanents with that name" — Moratorium Stone).
+#[inline(never)]
+fn list_slot_carry_verb(clauses: &[ClauseIr], names_target: bool) -> Option<&'static str> {
+    let last = clauses
+        .last()
+        .and_then(|prev| extract_effect_verb(&prev.parsed.effect));
+    if last.is_some() || !names_target {
+        return last;
+    }
+    clauses
+        .iter()
+        .rev()
+        .find_map(|prev| extract_effect_verb(&prev.parsed.effect))
+}
+
+/// CR 201.2 + CR 608.2c: the chunk loop's mass-slot population when the slot
+/// ends "with that name" and the chain announced an object target before it.
+#[inline(never)]
+fn mass_slot_that_name_population<'a>(text: &'a str, clauses: &[ClauseIr]) -> Option<&'a str> {
+    split_that_name_tail(text).filter(|_| {
+        clauses.iter().any(|clause| {
+            has_typed_target_widened(&clause.parsed.effect)
+                && mass_population_filter(&clause.parsed.effect).is_none()
+        })
+    })
+}
+
+/// CR 201.2 + CR 608.2c: "with that name" after an announced object target is
+/// that target's name, read through the shared `SameNameAsParentTarget`
+/// relation on every typed population filter of the slot's effect.
+/// Returns false when the slot's effect has no typed mass population to bind,
+/// so the caller keeps the slot an honest gap.
+#[inline(never)]
+fn bind_population_to_parent_target_name(effect: &mut Effect) -> bool {
+    fn bind(tf: &mut TypedFilter) {
+        if !tf.properties.contains(&FilterProp::SameNameAsParentTarget) {
+            tf.properties.push(FilterProp::SameNameAsParentTarget);
+        }
+    }
+    if let Some(population) = mass_population_filter_mut(effect) {
+        return match population {
+            TargetFilter::Typed(tf) => {
+                bind(tf);
+                true
+            }
+            _ => false,
+        };
+    }
+    // The mass zone change ("exile all permanents …") keeps its population on
+    // its target filter rather than in the mass-population list.
+    if let Effect::ChangeZoneAll {
+        target: TargetFilter::Typed(tf),
+        ..
+    } = effect
+    {
+        bind(tf);
+        return true;
+    }
+    false
+}
+
 /// CR 110.2 + CR 608.2c: a resolution-scoped `Choose(Opponent)` followed by
 /// `GainControl` names the chosen opponent as the new controller ("an
 /// opponent gains control of ..."). For the source itself (`SelfRef`, Wishclaw
@@ -32241,10 +32350,24 @@ fn try_split_targeted_compound(text: &str, ctx: &mut ParseContext) -> Option<Par
         .is_ok()
         && !subject_application_is_player_scoped(sub_text, &mut continuation_ctx)
     {
-        if let Some(verb) = extract_effect_verb(&primary_effect) {
-            let reparsed_text = format!("{verb} {sub_text}");
-            let reparsed = parse_imperative_effect(&reparsed_text, &mut continuation_ctx);
-            if !matches!(reparsed.effect, Effect::Unimplemented { .. }) {
+        // CR 201.2 + CR 608.2c: a trailing "with that name" names the primary
+        // instruction's object target; with no object target the slot stays a gap.
+        let that_name_tail = split_that_name_tail(sub_text);
+        let primary_names_object = extract_target_filter_from_effect(&primary_effect)
+            .is_some_and(|filter| !is_player_scoped_filter(filter));
+        let population_text = match that_name_tail {
+            Some(population) if primary_names_object => Some(population),
+            Some(_) => None,
+            None => Some(sub_text),
+        };
+        if let (Some(verb), Some(population_text)) =
+            (extract_effect_verb(&primary_effect), population_text)
+        {
+            let reparsed_text = format!("{verb} {population_text}");
+            let mut reparsed = parse_imperative_effect(&reparsed_text, &mut continuation_ctx);
+            let name_bound = that_name_tail.is_none()
+                || bind_population_to_parent_target_name(&mut reparsed.effect);
+            if name_bound && !matches!(reparsed.effect, Effect::Unimplemented { .. }) {
                 sub_clause = reparsed;
                 shares_primary_verb = true;
             }
@@ -32256,24 +32379,7 @@ fn try_split_targeted_compound(text: &str, ctx: &mut ParseContext) -> Option<Par
     // target, not the source. The "all other" quantifier adds FilterProp::Another
     // (source exclusion), but for same-name continuations we need target-relative
     // exclusion via DistinctFrom { ParentTarget }.
-    crate::parser::oracle_effect::each_target_filter_mut(&mut sub_clause.effect, &mut |target| {
-        if let TargetFilter::Typed(tf) = target {
-            let has_same_name = tf
-                .properties
-                .iter()
-                .any(|p| matches!(p, FilterProp::SameNameAsParentTarget));
-            let has_another = tf
-                .properties
-                .iter()
-                .any(|p| matches!(p, FilterProp::Another));
-            if has_same_name && has_another {
-                tf.properties.retain(|p| !matches!(p, FilterProp::Another));
-                tf.properties.push(FilterProp::DistinctFrom {
-                    reference: Box::new(TargetFilter::ParentTarget),
-                });
-            }
-        }
-    });
+    same_name_other_excludes_parent_target(&mut sub_clause.effect);
 
     // CR 608.2c + CR 701.8a: Self-reference carry-forward for compound actions.
     // "destroy that creature and ~" splits on " and " into sub-text "~" which
@@ -69355,6 +69461,12 @@ fn parse_effect_chain_ir_body(
         // clauses ("each of your opponents loses life") are excluded by the
         // same guard the `try_split` arm uses, so they never re-head.
         let text_no_qty_lower = text_no_qty.to_lowercase();
+        // CR 201.2 + CR 608.2c: a mass slot's trailing "with that name" names the
+        // chain's announced object target (Moratorium Stone); the population is
+        // the text before it. With no such target the tail stays unconsumed and
+        // the slot an honest gap.
+        let that_name_population = mass_slot_that_name_population(&text_no_qty, builder.clauses());
+        let population_text = that_name_population.unwrap_or(text_no_qty.as_str());
         let chunk_opens_new_sentence = chunk_idx == 0
             || chunks.get(chunk_idx - 1).is_some_and(|prev| {
                 prev.boundary_after == Some(crate::parser::oracle_ir::ast::ClauseBoundary::Sentence)
@@ -69372,20 +69484,21 @@ fn parse_effect_chain_ir_body(
                         .parse(text_no_qty_lower.as_str())
                         .is_ok()
                         && !subject_application_is_player_scoped(&text_no_qty, ctx)
-                        && mass_tail_names_whole_population(&text_no_qty, ctx)))
+                        && mass_tail_names_whole_population(population_text, ctx)))
             {
-                if let Some(verb) = builder
-                    .clauses()
-                    .last()
-                    .and_then(|prev| extract_effect_verb(&prev.parsed.effect))
+                if let Some(verb) =
+                    list_slot_carry_verb(builder.clauses(), that_name_population.is_some())
                 {
-                    let reparsed_text = format!("{verb} {text_no_qty}");
-                    let reparsed = parse_effect_clause_with_damage_context(
+                    let reparsed_text = format!("{verb} {population_text}");
+                    let mut reparsed = parse_effect_clause_with_damage_context(
                         &reparsed_text,
                         ctx,
                         damage_context,
                     );
-                    if !matches!(reparsed.effect, Effect::Unimplemented { .. }) {
+                    let name_bound = that_name_population.is_none()
+                        || bind_population_to_parent_target_name(&mut reparsed.effect);
+                    same_name_other_excludes_parent_target(&mut reparsed.effect);
+                    if name_bound && !matches!(reparsed.effect, Effect::Unimplemented { .. }) {
                         (reparsed, InstructionJoin::ListSlot)
                     } else {
                         (clause, InstructionJoin::Own)

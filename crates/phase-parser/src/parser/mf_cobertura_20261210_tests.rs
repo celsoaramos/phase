@@ -5738,3 +5738,67 @@ fn change_any_targets_of_target_spell_is_a_whole_set_retarget() {
     assert!(forced_to.is_none());
     assert!(format!("{target:?}").contains("Arcane"), "{target:?}");
 }
+
+/// CR 201.2 + CR 608.2c: every mass slot of Moratorium Stone's list keeps its
+/// name relation to the target card — the zone phrase before "with the same
+/// name as that card" no longer hides it, and "with that name" binds to the
+/// announced target instead of being dropped (which exiled every permanent).
+#[test]
+fn moratorium_stone_mass_slots_keep_the_target_name() {
+    use crate::types::ability::FilterProp;
+    let card = parse(
+        "{2}, {T}: Exile target card from a graveyard.\n{2}{W}{B}, {T}, Sacrifice this artifact: Exile target nonland card from a graveyard, all other cards from graveyards with the same name as that card, and all permanents with that name.",
+        "Moratorium Stone",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    let root = &card.abilities[1];
+    assert!(
+        matches!(&*root.effect, Effect::ChangeZone { .. }),
+        "{root:?}"
+    );
+    let mut slot = root.sub_ability.as_deref();
+    let mut slots = 0;
+    while let Some(def) = slot {
+        let Effect::ChangeZoneAll {
+            target: TargetFilter::Typed(tf),
+            ..
+        } = &*def.effect
+        else {
+            panic!("mass exile slot: {def:?}");
+        };
+        assert!(
+            tf.properties.contains(&FilterProp::SameNameAsParentTarget),
+            "{tf:?}"
+        );
+        slots += 1;
+        slot = def.sub_ability.as_deref();
+    }
+    assert_eq!(slots, 2);
+}
+
+/// CR 201.2 + CR 608.2c: the same binding on the bare-"and" compound path.
+#[test]
+fn and_all_permanents_with_that_name_binds_the_target_name() {
+    use crate::types::ability::FilterProp;
+    let card = parse(
+        "Destroy target artifact and all permanents with that name.",
+        "Test",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let sub = card.abilities[0].sub_ability.as_deref().expect("mass slot");
+    let Effect::DestroyAll {
+        target: TargetFilter::Typed(tf),
+        ..
+    } = &*sub.effect
+    else {
+        panic!("{sub:?}");
+    };
+    assert!(
+        tf.properties.contains(&FilterProp::SameNameAsParentTarget),
+        "{tf:?}"
+    );
+}
