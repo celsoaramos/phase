@@ -7572,3 +7572,105 @@ fn tsabos_assassin_has_no_coverage_gaps() {
     )
     .is_empty());
 }
+
+const RHYSTIC_SYPHON: &str =
+    "Unless target player pays {3}, that player loses 5 life and you gain 5 life.";
+const RHYSTIC_TUTOR: &str = "Unless any player pays {2}, search your library for a card, put that card into your hand, then shuffle.";
+
+/// Three players, each with three Islands. P0 casts the free sorcery `text`
+/// (targeting P1 when it targets). Every unless prompt is answered by
+/// `pays(player)`; a library search takes its first card. Returns who was
+/// asked to pay, in order, P0's and P1's life, and whether P0's tutored card
+/// reached P0's hand.
+fn rhystic(
+    text: &str,
+    pays: impl Fn(engine::types::player::PlayerId) -> bool,
+) -> (Vec<engine::types::player::PlayerId>, i32, i32, bool) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    for player in [P0, P1, p2] {
+        for _ in 0..3 {
+            sc.add_basic_land(player, ManaColor::Blue);
+        }
+    }
+    let tutored = sc.add_card_to_library_top(P0, "Hidden Treasure");
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Rhystic Spell", false, text)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("cast");
+    let mut asked = Vec::new();
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                targets: vec![TargetRef::Player(P1)],
+            },
+            WaitingFor::UnlessPayment { player, .. } => {
+                asked.push(*player);
+                GameAction::PayUnlessCost { pay: pays(*player) }
+            }
+            WaitingFor::SearchChoice { cards, .. } => GameAction::SelectCards {
+                cards: vec![cards[0]],
+            },
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    let in_hand = runner.state().objects[&tutored].zone == Zone::Hand;
+    (asked, runner.life(P0), runner.life(P1), in_hand)
+}
+
+/// CR 118.12a + CR 115.1a: the targeted player is asked; declining drains 5,
+/// paying stops both the loss and the gain.
+#[test]
+fn rhystic_syphon_drains_only_when_the_target_declines() {
+    assert_eq!(
+        rhystic(RHYSTIC_SYPHON, |_| false),
+        (vec![P1], 25, 15, false)
+    );
+    assert_eq!(rhystic(RHYSTIC_SYPHON, |_| true), (vec![P1], 20, 20, false));
+}
+
+/// CR 118.12a: every player is polled in APNAP order; the first payment stops
+/// the search, and the search happens only when nobody pays.
+#[test]
+fn rhystic_tutor_searches_only_when_no_player_pays() {
+    let p2 = engine::types::player::PlayerId(2);
+    assert_eq!(
+        rhystic(RHYSTIC_TUTOR, |_| false),
+        (vec![P0, P1, p2], 20, 20, true)
+    );
+    assert_eq!(
+        rhystic(RHYSTIC_TUTOR, |player| player == P1),
+        (vec![P0, P1], 20, 20, false)
+    );
+}
+
+#[test]
+fn rhystic_leading_unless_cards_have_no_coverage_gaps() {
+    for (name, text) in [
+        ("Rhystic Syphon", RHYSTIC_SYPHON),
+        ("Rhystic Tutor", RHYSTIC_TUTOR),
+    ] {
+        assert!(
+            gaps_with_subtypes(name, &[], &["Sorcery"], &[], text).is_empty(),
+            "{name}"
+        );
+    }
+}
