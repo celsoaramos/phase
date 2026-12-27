@@ -7744,7 +7744,10 @@ fn static_this_spell_cost_less_for_each_energy_paid_or_lost_this_turn() {
 /// `megasloth_counts_counters_among_players_and_permanents`).
 #[test]
 fn static_cost_reduction_with_unreadable_for_each_count_fails_closed() {
-    let line = "This spell costs {1} less to cast for each opponent you're attacking.";
+    // "for each opponent you're attacking" became readable with Astral
+    // Confrontation (`PlayerCount { OpponentAttacked }`, pinned in
+    // mec43::astral_confrontation_*), so the unreadable sample is another phrase.
+    let line = "This spell costs {1} less to cast for each spell you've copied this game.";
     let def = parse_static_line(line);
     assert!(
         !matches!(

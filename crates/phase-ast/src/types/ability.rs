@@ -56457,14 +56457,27 @@ mod tests {
             ],
         }
         .supports_cumulative_upkeep_payment());
-
-        assert!(!AbilityCost::Composite {
+        // CR 118.3 + CR 702.24a: mana then life is paid in sequence
+        // ("Pay {B} and 1 life" — Infernal Darkness).
+        assert!(AbilityCost::Composite {
             costs: vec![
                 AbilityCost::Mana {
                     cost: ManaCost::generic(1),
                 },
                 AbilityCost::PayLife {
                     amount: QuantityExpr::Fixed { value: 1 },
+                },
+            ],
+        }
+        .supports_cumulative_upkeep_payment());
+
+        assert!(!AbilityCost::Composite {
+            costs: vec![
+                AbilityCost::PayLife {
+                    amount: QuantityExpr::Fixed { value: 1 },
+                },
+                AbilityCost::Mana {
+                    cost: ManaCost::generic(1),
                 },
             ],
         }
