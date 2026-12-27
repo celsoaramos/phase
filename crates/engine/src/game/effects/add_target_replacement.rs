@@ -439,6 +439,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
             | PlayerFilter::All
             | PlayerFilter::AllExcept { .. }
             | PlayerFilter::HighestSpeed
+            | PlayerFilter::DieRollRankThisWay { .. }
             | PlayerFilter::ZoneChangedThisWay
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::OwnersOfCardsExiledBySource

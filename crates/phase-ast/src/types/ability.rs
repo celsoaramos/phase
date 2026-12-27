@@ -11439,6 +11439,7 @@ pub fn player_filter_contains(filter: &PlayerFilter, leaf: &dyn Fn(&TargetFilter
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
@@ -11776,6 +11777,7 @@ pub fn player_filter_grammar_any(
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
@@ -12585,6 +12587,7 @@ pub fn rewrite_player_filter_props<C>(
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
@@ -15347,6 +15350,7 @@ fn player_filter_has_unsupported_selected_ref(player: &PlayerFilter) -> bool {
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
@@ -18720,6 +18724,18 @@ pub enum PlayerFilter {
     },
     /// CR 702.179f: Each player whose speed is tied for the highest speed among players.
     HighestSpeed,
+    /// CR 706.2 + CR 608.2c: players matching `relation` whose die result this
+    /// resolution is tied for the `function` (`Max` "highest" / `Min`
+    /// "lowest") result among every die the resolution rolled — "if one or
+    /// more opponents had the highest result" (Chaos Dragon). Ranked over all
+    /// rollers, then narrowed by `relation`: an opponent tied with the
+    /// controller for highest still matches. A player who rolled several dice
+    /// ranks by their best (`Max`) or worst (`Min`) one. No roll this
+    /// resolution matches no one.
+    DieRollRankThisWay {
+        relation: PlayerRelation,
+        function: AggregateFunction,
+    },
     /// "each player who [verb]ed a card this way" — scoped to players who owned objects
     /// that changed zones in the preceding effect (tracked via `last_zone_changed_ids`).
     ZoneChangedThisWay,
@@ -33849,6 +33865,7 @@ fn quantity_ref_recipient_read_with(
             | PlayerFilter::All
             | PlayerFilter::AllExcept { .. }
             | PlayerFilter::HighestSpeed
+            | PlayerFilter::DieRollRankThisWay { .. }
             | PlayerFilter::ZoneChangedThisWay
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::OwnersOfCardsExiledBySource

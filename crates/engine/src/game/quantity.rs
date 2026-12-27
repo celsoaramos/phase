@@ -12478,6 +12478,12 @@ pub(crate) fn player_count_matching_ids(
                     PlayerFilter::AnyOf { .. } => crate::game::effects::matches_player_scope(
                         state, p.id, filter, controller, source_id,
                     ),
+                    // CR 706.2 + CR 608.2c: tied for the highest/lowest die result.
+                    PlayerFilter::DieRollRankThisWay { relation, function } => {
+                        crate::game::players::has_die_roll_rank_this_way(
+                            state, p.id, controller, *relation, *function,
+                        )
+                    }
                     PlayerFilter::HighestSpeed => {
                         let highest_speed = state
                             .players

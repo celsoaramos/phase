@@ -1019,6 +1019,9 @@ pub(crate) fn resume_after_ignore(
         rolled_any = true;
         // CR 706.4 + CR 706.6: only a surviving roll joins the result list.
         state.record_die_result(actual_amount);
+        // CR 706.2 + CR 608.2c: the per-roller record of the whole resolution
+        // ("each player rolls … the highest result") spans player iterations.
+        state.record_die_roll_this_way(roller, actual_amount);
 
         // CR 706.2 + CR 706.3a: The stored value is this die's actual result
         // while its results-table branch resolves.

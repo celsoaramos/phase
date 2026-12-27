@@ -2410,6 +2410,14 @@ impl std::ops::Deref for SettledDiscardReceipt {
     }
 }
 
+/// CR 706.2 + CR 706.4: one surviving die result and the player who rolled
+/// it, during the current top-level resolution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayerDieResult {
+    pub player: PlayerId,
+    pub result: i32,
+}
+
 /// CR 400.7: Snapshot of an object's properties at the time of a zone change,
 /// enabling data-driven filtered counting at resolution time and event-time
 /// trigger-filter evaluation (CR 603.10) after the object has moved zones.
@@ -35875,9 +35883,11 @@ declare_game_state! {
     /// player, consuming the offer regardless of accept/decline so a second
     /// draw in the same resolution step queues its own prompt. Reset at turn
     /// start (stale offers from prior turns are never valid per CR 702.94a's
-    /// "first card drawn this turn" condition).
+    /// "first card drawn this turn" condition). Boxed to keep `GameState`'s
+    /// inline size under its stack budget (`game_state_size.rs`): it is filled
+    /// only between a first draw and its offer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pending_miracle_offers: Vec<MiracleOffer>,
+    pub pending_miracle_offers: Box<Vec<MiracleOffer>>,
     /// CR 701.20a + CR 121.1: optional first-draw reveal choices queued by the
     /// draw pipeline, flushed one at a time as
     /// `WaitingFor::FirstDrawRevealChoice` where priority would otherwise be
@@ -36799,6 +36809,18 @@ declare_game_state! {
     /// CR 608.2c: The settled discard instruction read by its later clauses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settled_discards_this_way: Option<Box<SettledDiscardReceipt>>,
+
+    /// CR 706.2 + CR 706.4 + CR 608.2c: every surviving die result of the
+    /// current top-level resolution, with the player who rolled it — what
+    /// "if one or more opponents had the highest result" (Chaos Dragon) and
+    /// "the player with the lowest result" read after "each player rolls".
+    /// Unlike `die_results_this_resolution` it is not restarted per roll
+    /// instruction, so it spans a `player_scope` fan-out. Reset where the
+    /// top-level chain starts, like `player_actions_this_way`. Boxed and
+    /// optional (8 B inline): populated only between a roll and the end of
+    /// its resolution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub die_rolls_this_way: Option<Box<Vec<PlayerDieResult>>>,
 
     /// CR 608.2c: Numeric result from the preceding effect in a sub_ability chain.
     /// Set after resolve_effect for effects producing a numeric result (life loss,
@@ -46842,6 +46864,21 @@ impl GameState {
             .push(result);
     }
 
+    /// CR 706.2 + CR 706.4: the surviving die results of this top-level
+    /// resolution, with their rollers (empty when none).
+    pub fn die_rolls_this_way(&self) -> &[PlayerDieResult] {
+        self.die_rolls_this_way
+            .as_deref()
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// CR 706.4: record one surviving die result and its roller.
+    pub(crate) fn record_die_roll_this_way(&mut self, player: PlayerId, result: i32) {
+        self.die_rolls_this_way
+            .get_or_insert_with(Box::default)
+            .push(PlayerDieResult { player, result });
+    }
+
     /// Start a fresh result list (a new roll, or the end of a resolution).
     pub(crate) fn clear_die_results(&mut self) {
         self.die_results_this_resolution = None;
@@ -47428,7 +47465,7 @@ impl GameState {
             cards_exiled_with_source_this_turn: HashMap::new(),
             first_card_drawn_this_turn: HashMap::new(),
             cards_drawn_this_turn: HashMap::new(),
-            pending_miracle_offers: Vec::new(),
+            pending_miracle_offers: Box::default(),
             pending_first_draw_reveal_offers: None,
             pending_paradigm_remaining_offers: None,
             spells_cast_this_game: HashMap::new(),
@@ -47556,6 +47593,7 @@ impl GameState {
             last_vote_ballots: im::Vector::new(),
             player_actions_this_way: HashSet::new(),
             settled_discards_this_way: None,
+            die_rolls_this_way: None,
             last_effect_amount: None,
             last_effect_excess_amount: None,
             die_result_this_resolution: None,
@@ -51909,6 +51947,7 @@ impl GameState {
             last_vote_ballots: _,
             player_actions_this_way: _,
             settled_discards_this_way: _,
+            die_rolls_this_way: _,
             last_effect_amount: _,
             last_effect_excess_amount: _,
             die_result_this_resolution: _,
@@ -53610,6 +53649,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         last_vote_ballots: _,
         player_actions_this_way: _,
         settled_discards_this_way: _,
+        die_rolls_this_way: _,
         last_effect_amount: _,
         last_effect_excess_amount: _,
         die_result_this_resolution: _,
@@ -54379,6 +54419,7 @@ impl PartialEq for GameState {
             && self.last_vote_ballots == other.last_vote_ballots
             && self.player_actions_this_way == other.player_actions_this_way
             && self.settled_discards_this_way == other.settled_discards_this_way
+            && self.die_rolls_this_way == other.die_rolls_this_way
             && self.last_effect_count == other.last_effect_count
             && self.last_effect_counts_by_player == other.last_effect_counts_by_player
             && self.current_trigger_match_count == other.current_trigger_match_count

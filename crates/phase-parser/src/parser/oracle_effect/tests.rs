@@ -84500,6 +84500,7 @@ fn player_filter_has_chosen_color(pf: &PlayerFilter) -> bool {
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
@@ -128324,4 +128325,66 @@ fn and_if_chained_target_conditions_form_one_guard() {
     };
     assert_eq!(typed.controller, Some(ControllerRef::SourceChosenPlayer));
     assert!(typed.properties.is_empty());
+}
+
+/// CR 706.2 + CR 608.2c + CR 508.1c: "if one or more <players> had the
+/// <highest|lowest> result, ~ can't attack those players …" runs the attack
+/// prohibition once for each player tied for that result, protecting the
+/// iterated player for the stated duration.
+#[test]
+fn die_roll_rank_condition_scopes_a_self_attack_prohibition() {
+    use crate::types::triggers::AttackTargetFilter;
+    for (text, relation, function, defended, expiry) in [
+        (
+            "Each player rolls a d20. If one or more opponents had the highest result, ~ can't attack those players or planeswalkers they control this combat.",
+            PlayerRelation::Opponent,
+            AggregateFunction::Max,
+            AttackTargetFilter::PlayerOrPlaneswalker,
+            RestrictionExpiry::EndOfCombat,
+        ),
+        (
+            "Each player rolls a d6. If one or more players had the lowest result, ~ can't attack those players this turn.",
+            PlayerRelation::All,
+            AggregateFunction::Min,
+            AttackTargetFilter::Player,
+            RestrictionExpiry::EndOfTurn,
+        ),
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        assert!(!chain_has_unimplemented(&def), "{text}: {def:?}");
+        assert_eq!(def.player_scope, Some(PlayerFilter::All), "{text}");
+        let sub = def.sub_ability.as_deref().expect("the conditional instruction");
+        assert_eq!(
+            sub.player_scope,
+            Some(PlayerFilter::DieRollRankThisWay { relation, function }),
+            "{text}"
+        );
+        assert_eq!(
+            *sub.effect,
+            Effect::AddRestriction {
+                restriction: GameRestriction::ProhibitActivity {
+                    source: ObjectId(0),
+                    affected_players: RestrictionPlayerScope::AllPlayers,
+                    expiry,
+                    activity: ProhibitedActivity::Attack {
+                        defended,
+                        protected_player: None,
+                        protected_scope: Some(RestrictionPlayerScope::ScopedPlayer),
+                        attackers: Some(TargetFilter::SelfRef),
+                    },
+                },
+            },
+            "{text}"
+        );
+    }
+}
+
+/// A rank condition followed by an instruction this grammar does not own is
+/// left to the general chain parser.
+#[test]
+fn die_roll_rank_condition_needs_a_scoped_attack_prohibition() {
+    assert!(super::die_roll_rank_conditional_clause(
+        "If one or more opponents had the highest result, draw a card."
+    )
+    .is_none());
 }

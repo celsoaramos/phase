@@ -134,6 +134,18 @@ pub(crate) fn players_for_filter(
                 .map(|player| player.id)
                 .collect()
         }
+        // CR 706.2 + CR 608.2c: tied for the highest/lowest die result.
+        PlayerFilter::DieRollRankThisWay { relation, function } => state
+            .players
+            .iter()
+            .filter(|player| !player.is_eliminated)
+            .filter(|player| {
+                crate::game::players::has_die_roll_rank_this_way(
+                    state, player.id, controller, *relation, *function,
+                )
+            })
+            .map(|player| player.id)
+            .collect(),
         PlayerFilter::HighestSpeed => {
             let highest_speed = state
                 .players

@@ -7057,6 +7057,16 @@ fn collect_matching_players(
                             source_id,
                         )
                     }
+                    // CR 706.2 + CR 608.2c: tied for the highest/lowest die result.
+                    PlayerFilter::DieRollRankThisWay { relation, function } => {
+                        crate::game::players::has_die_roll_rank_this_way(
+                            state,
+                            p.id,
+                            source_controller,
+                            relation,
+                            function,
+                        )
+                    }
                     PlayerFilter::HighestSpeed => {
                         let highest_speed = state
                             .players
@@ -7512,6 +7522,16 @@ fn collect_each_player_damage<'a>(
                                 ability.source_id,
                                 p.id,
                             )
+                    }
+                    // CR 706.2 + CR 608.2c: tied for the highest/lowest die result.
+                    PlayerFilter::DieRollRankThisWay { relation, function } => {
+                        crate::game::players::has_die_roll_rank_this_way(
+                            state,
+                            p.id,
+                            ability.controller,
+                            *relation,
+                            *function,
+                        )
                     }
                     PlayerFilter::HighestSpeed => {
                         let highest_speed = state

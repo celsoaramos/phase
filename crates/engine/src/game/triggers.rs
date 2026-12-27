@@ -21929,6 +21929,7 @@ pub(crate) fn player_filter_binding_diverges(player: &PlayerFilter, reader: Bind
         | PlayerFilter::All
         | PlayerFilter::HasLostTheGame
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::OpponentAttackingEnchantedPlayer => false,
@@ -25771,6 +25772,7 @@ fn evaluate_trigger_condition_with_source(
             | PlayerFilter::AllExcept { .. }
             | PlayerFilter::AnyOf { .. }
             | PlayerFilter::HighestSpeed
+            | PlayerFilter::DieRollRankThisWay { .. }
             | PlayerFilter::ZoneChangedThisWay
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::VotedFor { .. }

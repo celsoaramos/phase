@@ -22950,6 +22950,7 @@ fn player_filter_reads_chain_local_result(filter: &PlayerFilter) -> bool {
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
@@ -65483,6 +65484,92 @@ fn copy_for_each_other_could_target_clause(
     Some(Box::new(clause))
 }
 
+/// CR 706.2 + CR 608.2c: "if one or more <opponents|players> had the
+/// <highest|lowest> result, <instruction about those players>" after an
+/// "each player rolls" instruction (Chaos Dragon). The condition names a set
+/// of players, so the instruction runs once for each of them (an empty set
+/// runs it for no one) and its "those players" is the iterated player.
+/// Returns the instruction and that iteration scope. Kept out of
+/// `parse_effect_chain_ir_body` (and boxed) so its locals do not grow that
+/// recursive function's frame.
+#[inline(never)]
+fn die_roll_rank_conditional_clause(text: &str) -> Option<Box<(ParsedEffectClause, PlayerFilter)>> {
+    let lower = text.to_lowercase();
+    let (scope, body) = nom_on_lower(text, &lower, |i| {
+        let (i, _) = tag("if one or more ").parse(i)?;
+        let (i, relation) = alt((
+            value(PlayerRelation::Opponent, tag("opponents")),
+            value(PlayerRelation::All, tag("players")),
+        ))
+        .parse(i)?;
+        let (i, _) = alt((tag(" had the "), tag(" rolled the "))).parse(i)?;
+        let (i, function) = alt((
+            value(AggregateFunction::Max, tag("highest")),
+            value(AggregateFunction::Min, tag("lowest")),
+        ))
+        .parse(i)?;
+        let (i, _) = (tag(" result"), opt(tag("s")), tag(", ")).parse(i)?;
+        Ok((i, PlayerFilter::DieRollRankThisWay { relation, function }))
+    })?;
+    let clause = scoped_player_attack_prohibition_clause(body)?;
+    Some(Box::new((clause, scope)))
+}
+
+/// CR 508.1c + CR 109.5: "<this creature> can't attack those players [or
+/// planeswalkers they control] this combat/turn" inside a per-player
+/// iteration — a temporary attack prohibition on the source creature whose
+/// protected player is the iterated player (`protected_scope: ScopedPlayer`,
+/// snapshotted when the restriction is created). It binds the creature, not
+/// a player, so it holds whoever controls it (`affected_players: AllPlayers`
+/// narrowed by `attackers: SelfRef`).
+fn scoped_player_attack_prohibition_clause(text: &str) -> Option<ParsedEffectClause> {
+    use crate::types::triggers::AttackTargetFilter;
+    let lower = text.to_lowercase();
+    let ((defended, expiry), rest) = nom_on_lower(text, &lower, |i| {
+        let (i, _) = crate::parser::oracle_nom::target::parse_self_reference(i)?;
+        let (i, _) = preceded(
+            (tag(" "), alt((tag("can't"), tag("cannot")))),
+            tag(" attack "),
+        )
+        .parse(i)?;
+        let (i, _) = alt((tag("those players"), tag("that player"), tag("them"))).parse(i)?;
+        let (i, defended) = opt(value(
+            AttackTargetFilter::PlayerOrPlaneswalker,
+            preceded(
+                tag(" or planeswalkers "),
+                alt((
+                    tag("they control"),
+                    tag("those players control"),
+                    tag("that player controls"),
+                )),
+            ),
+        ))
+        .parse(i)?;
+        let (i, expiry) = alt((
+            value(RestrictionExpiry::EndOfCombat, tag(" this combat")),
+            value(RestrictionExpiry::EndOfTurn, tag(" this turn")),
+        ))
+        .parse(i)?;
+        Ok((i, (defended.unwrap_or(AttackTargetFilter::Player), expiry)))
+    })?;
+    if !rest.trim_matches(['.', ' ']).is_empty() {
+        return None;
+    }
+    Some(parsed_clause(Effect::AddRestriction {
+        restriction: GameRestriction::ProhibitActivity {
+            source: ObjectId(0),
+            affected_players: RestrictionPlayerScope::AllPlayers,
+            expiry,
+            activity: ProhibitedActivity::Attack {
+                defended,
+                protected_player: None,
+                protected_scope: Some(RestrictionPlayerScope::ScopedPlayer),
+                attackers: Some(TargetFilter::SelfRef),
+            },
+        },
+    }))
+}
+
 fn parse_effect_chain_ir_body(
     text: &str,
     kind: AbilityKind,
@@ -66010,6 +66097,24 @@ fn parse_effect_chain_ir_body(
         builder.set_pending_leading_duration(chunk.leading_duration.clone());
         let normalized_text = strip_leading_sequence_connector(&chunk.text).trim();
         if normalized_text.is_empty() {
+            continue;
+        }
+        // CR 706.2 + CR 608.2c: "if one or more opponents had the highest
+        // result, ~ can't attack those players …" runs for each such player.
+        if let Some(scoped) = die_roll_rank_conditional_clause(normalized_text) {
+            let (clause, scope) = *scoped;
+            builder
+                .clause(
+                    normalized_text,
+                    clause,
+                    chunk.boundary_after,
+                    ClauseDisposition::Emit {
+                        followup: None,
+                        intrinsic: None,
+                    },
+                )
+                .player_scope(Some(scope))
+                .push();
             continue;
         }
         if let Some(clause) = chunk

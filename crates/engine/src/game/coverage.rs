@@ -2837,6 +2837,22 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 .join(" and ");
         }
         PlayerFilter::HighestSpeed => "each player with the highest speed",
+        PlayerFilter::DieRollRankThisWay { relation, function } => {
+            let who = match relation {
+                PlayerRelation::Controller => "you",
+                PlayerRelation::Opponent => "each opponent",
+                PlayerRelation::All => "each player",
+                PlayerRelation::AttackedByTriggeringPlayer => "each player being attacked",
+                PlayerRelation::Defending => "each defending player",
+            };
+            let rank = match function {
+                AggregateFunction::Max => "highest",
+                AggregateFunction::Min => "lowest",
+                AggregateFunction::Sum => "summed",
+                AggregateFunction::DistinctCardTypes => "distinct-card-type",
+            };
+            return format!("{who} with the {rank} die result this way");
+        }
         PlayerFilter::ZoneChangedThisWay => "each player who changed a card this way",
         // CR 608.2c: the player scope and the action kind both select — "each
         // opponent who discarded this way" is not "you who sacrificed this way".
@@ -14144,6 +14160,8 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
             ("OpponentAttackingEnchantedPlayer", Handled)
         }
         PlayerFilter::HighestSpeed => ("HighestSpeed", Handled),
+        // CR 706.2: resolved by `players::has_die_roll_rank_this_way`.
+        PlayerFilter::DieRollRankThisWay { .. } => ("DieRollRankThisWay", Handled),
         // CR 109.4: the ability's controller alone. Resolved by
         // `speed_effects::players_for_filter` and `matches_player_scope`.
         PlayerFilter::Controller => ("Controller", Handled),

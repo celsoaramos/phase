@@ -38625,7 +38625,9 @@ fn cast_archangel(
     let mut asked = Vec::new();
     for _ in 0..40 {
         let action = match runner.state().waiting_for.clone() {
-            WaitingFor::NamedChoice { player, options, .. } => {
+            WaitingFor::NamedChoice {
+                player, options, ..
+            } => {
                 asked.push(player);
                 let label = choices
                     .iter()
@@ -38700,7 +38702,11 @@ fn archangel_of_strife_reads_only_the_choices_made_for_it() {
         .with_mana_cost(free())
         .id();
     let mut runner = s.build();
-    cast_archangel(&mut runner, first, &[(P0, "War"), (P1, "Peace"), (P2, "War")]);
+    cast_archangel(
+        &mut runner,
+        first,
+        &[(P0, "War"), (P1, "Peace"), (P2, "War")],
+    );
     cast_archangel(
         &mut runner,
         second,
@@ -38710,4 +38716,120 @@ fn archangel_of_strife_reads_only_the_choices_made_for_it() {
     assert_eq!(power_and_toughness(&runner, bears[0]), (5, 5));
     assert_eq!(power_and_toughness(&runner, bears[1]), (2, 8));
     assert_eq!(power_and_toughness(&runner, bears[2]), (5, 5));
+}
+
+// ---------------------------------------------------------------------------
+// Chaos Dragon — "At the beginning of combat on your turn, each player rolls a
+// d20. If one or more opponents had the highest result, this creature can't
+// attack those players or planeswalkers they control this combat."
+// ---------------------------------------------------------------------------
+
+const CHAOS_DRAGON: &str = "Flying, haste\nThis creature attacks each combat if able.\nAt the beginning of combat on your turn, each player rolls a d20. If one or more opponents had the highest result, this creature can't attack those players or planeswalkers they control this combat.";
+
+/// Três jogadores, vez de P0, com a Chaos Dragon de P0 e um planeswalker de
+/// cada oponente. Passa até o pedido de declarar atacantes e devolve o runner,
+/// o dragão, os planeswalkers por dono e as rolagens (jogador, resultado).
+fn chaos_dragon_to_declare_attackers(
+    seed: u64,
+) -> (
+    GameRunner,
+    ObjectId,
+    Vec<(PlayerId, ObjectId)>,
+    Vec<(PlayerId, u8)>,
+) {
+    use engine::types::events::GameEvent;
+    const P2: PlayerId = PlayerId(2);
+    let mut s = GameScenario::new_n_player(3, seed);
+    s.at_phase(Phase::PreCombatMain);
+    let dragon = s
+        .add_creature_from_oracle(P0, "Chaos Dragon", 5, 5, CHAOS_DRAGON)
+        .with_subtypes(vec!["Dragon"])
+        .id();
+    let walkers = vec![
+        (
+            P1,
+            s.add_planeswalker_from_oracle(P1, "Walker of P1", "Jace", 5, "")
+                .id(),
+        ),
+        (
+            P2,
+            s.add_planeswalker_from_oracle(P2, "Walker of P2", "Chandra", 5, "")
+                .id(),
+        ),
+    ];
+    let mut runner = s.build();
+    let mut rolls = Vec::new();
+    for _ in 0..30 {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareAttackers { .. }
+        ) {
+            break;
+        }
+        let result = runner.act(GameAction::PassPriority).expect("passa");
+        rolls.extend(result.events.iter().filter_map(|event| match event {
+            GameEvent::DieRolled {
+                player_id,
+                sides: 20,
+                result: Some(result),
+                ..
+            } => Some((*player_id, *result)),
+            _ => None,
+        }));
+    }
+    (runner, dragon, walkers, rolls)
+}
+
+/// CR 706.2 + CR 508.1c: o dragão não pode atacar o oponente (nem os
+/// planeswalkers dele) que tirou o maior resultado, empatado ou não; se o maior
+/// foi só de P0, ataca quem quiser.
+#[test]
+fn chaos_dragon_cant_attack_the_opponents_with_the_highest_roll() {
+    use engine::game::combat::AttackTarget;
+    let mut saw_barred = false;
+    let mut saw_free = false;
+    for seed in 1..=40 {
+        let (runner, dragon, walkers, rolls) = chaos_dragon_to_declare_attackers(seed);
+        assert_eq!(
+            rolls.len(),
+            3,
+            "seed {seed}: cada jogador rola um d20: {rolls:?}"
+        );
+        let highest = rolls.iter().map(|(_, r)| *r).max().unwrap();
+        let barred: Vec<PlayerId> = rolls
+            .iter()
+            .filter(|(p, r)| *p != P0 && *r == highest)
+            .map(|(p, _)| *p)
+            .collect();
+        let WaitingFor::DeclareAttackers {
+            valid_attack_targets_by_attacker: Some(by_attacker),
+            ..
+        } = &runner.state().waiting_for
+        else {
+            panic!(
+                "seed {seed}: esperava declarar atacantes, veio {:?}",
+                runner.state().waiting_for
+            );
+        };
+        let targets = by_attacker.get(&dragon).cloned().unwrap_or_default();
+        for (player, walker) in &walkers {
+            let allowed = !barred.contains(player);
+            assert_eq!(
+                targets.contains(&AttackTarget::Player(*player)),
+                allowed,
+                "seed {seed}: rolagens {rolls:?}, alvos {targets:?}"
+            );
+            assert_eq!(
+                targets.contains(&AttackTarget::Planeswalker(*walker)),
+                allowed,
+                "seed {seed}: rolagens {rolls:?}, alvos {targets:?}"
+            );
+        }
+        if barred.is_empty() {
+            saw_free = true;
+        } else {
+            saw_barred = true;
+        }
+    }
+    assert!(saw_barred && saw_free, "as sementes cobrem os dois casos");
 }
