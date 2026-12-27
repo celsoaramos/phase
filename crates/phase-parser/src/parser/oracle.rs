@@ -6508,6 +6508,7 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
     apply_linked_exile(&mut result, ir, &trigger_ids, &ability_ids);
     bind_defined_x_activation_costs(&mut result);
     bind_defined_x_spell_text(&mut result);
+    bind_additional_sacrifice_this_way_counts(&mut result);
     apply_active_player_punisher(&mut result, &ir.relations, &ability_ids);
 
     // PLACEMENT PIN: after every document relation has composed the final
@@ -7221,6 +7222,88 @@ fn bind_defined_x_spell_text(result: &mut ParsedAbilities) {
             });
             node = current.sub_ability.as_deref_mut();
         }
+    }
+}
+
+/// CR 601.2h + CR 608.2c: "for each <type> sacrificed this way" in a spell
+/// whose only sacrifice is its printed optional additional cost ("As an
+/// additional cost to cast this spell, you may sacrifice any number of
+/// Spirits", Devouring Greed / Devouring Rage) counts the permanents that cost
+/// sacrificed. No instruction of the resolving spell sacrifices anything, so
+/// the "this way" look-back cannot read a tracked set produced during
+/// resolution: the referent is the cost payment recorded on the spell itself
+/// (`AdditionalCostPaymentCountFor { measure: ObjectsPaid }`, the authority
+/// Plumb the Forbidden's copy count already reads). Binding the count to the
+/// spell's own payment record keeps it correct across the stack, where a
+/// response may publish unrelated tracked sets. The rewrite requires the
+/// counted type to be exactly the cost's sacrifice filter, so every object the
+/// cost paid is one the clause names.
+fn bind_additional_sacrifice_this_way_counts(result: &mut ParsedAbilities) {
+    use crate::types::ability::{
+        AdditionalCostOrigin, AdditionalCostPaymentMeasure, AdditionalCostRepeatability,
+        ThisWayCause,
+    };
+    let Some(AdditionalCost::Optional {
+        cost: AbilityCost::Sacrifice(cost),
+        printed_additional_cost_ordinal,
+        repeatability: AdditionalCostRepeatability::Once,
+    }) = result.additional_cost.as_mut()
+    else {
+        return;
+    };
+    // A spell face exports one printed additional-cost slot.
+    let ordinal = 0;
+    let paid = QuantityRef::AdditionalCostPaymentCountFor {
+        measure: AdditionalCostPaymentMeasure::ObjectsPaid,
+        origin: AdditionalCostOrigin::Printed,
+        origin_ordinal: Some(ordinal),
+    };
+    let counts_cost = |leaf: &QuantityRef| {
+        matches!(
+            leaf,
+            QuantityRef::FilteredTrackedSetSize {
+                filter,
+                caused_by: Some(ThisWayCause::Sacrificed),
+                destination: None,
+            } if **filter == cost.target
+        )
+    };
+    let mut bound = false;
+    for ability in result
+        .abilities
+        .iter_mut()
+        .filter(|ability| ability.kind == AbilityKind::Spell)
+    {
+        // An instruction that sacrifices during resolution is its own
+        // "this way" producer; leave such a chain on the tracked-set read.
+        let mut sacrifices = false;
+        let mut node = Some(&*ability);
+        while let Some(current) = node {
+            sacrifices |= matches!(current.effect.as_ref(), Effect::Sacrifice { .. });
+            node = current.sub_ability.as_deref();
+        }
+        if sacrifices {
+            continue;
+        }
+        let mut node = Some(&mut *ability);
+        while let Some(current) = node {
+            let mut rebind = |quantity: &mut QuantityExpr| {
+                quantity.each_ref_mut(&mut |leaf| {
+                    if counts_cost(leaf) {
+                        *leaf = paid.clone();
+                        bound = true;
+                    }
+                });
+            };
+            current.effect.for_each_quantity_expr_mut(&mut rebind);
+            if let Some(repeat) = current.repeat_for.as_mut() {
+                rebind(repeat);
+            }
+            node = current.sub_ability.as_deref_mut();
+        }
+    }
+    if bound {
+        *printed_additional_cost_ordinal = Some(ordinal);
     }
 }
 

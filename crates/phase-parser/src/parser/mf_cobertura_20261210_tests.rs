@@ -5255,3 +5255,67 @@ fn exotic_pets_puts_each_kind_on_a_chosen_fish() {
         "{place:#?}"
     );
 }
+
+/// CR 601.2h + CR 608.2c: "for each Spirit sacrificed this way" after a printed
+/// optional sacrifice cost reads the spell's own payment record, and the cost
+/// is linked to that record; a resolving sacrifice keeps the tracked-set read.
+#[test]
+fn optional_sacrifice_cost_count_reads_the_payment_record() {
+    use crate::types::ability::{
+        AdditionalCost, AdditionalCostOrigin, AdditionalCostPaymentMeasure, QuantityExpr,
+        QuantityRef,
+    };
+    let paid = QuantityRef::AdditionalCostPaymentCountFor {
+        measure: AdditionalCostPaymentMeasure::ObjectsPaid,
+        origin: AdditionalCostOrigin::Printed,
+        origin_ordinal: Some(0),
+    };
+    let reads_paid = |q: &QuantityExpr| q.any_ref(&mut |leaf| *leaf == paid);
+    let greed = parse(
+        "As an additional cost to cast this spell, you may sacrifice any number of Spirits.\nTarget player loses 2 life plus 2 life for each Spirit sacrificed this way. You gain that much life.",
+        "Devouring Greed",
+        &[],
+        &["Sorcery"],
+        &["Arcane"],
+    );
+    let Effect::LoseLife { amount, .. } = greed.abilities[0].effect.as_ref() else {
+        panic!("expected LoseLife, got {:?}", greed.abilities[0].effect);
+    };
+    assert!(reads_paid(amount), "{amount:?}");
+    assert!(matches!(
+        greed.additional_cost,
+        Some(AdditionalCost::Optional {
+            printed_additional_cost_ordinal: Some(0),
+            ..
+        })
+    ));
+    let rage = parse(
+        "As an additional cost to cast this spell, you may sacrifice any number of Spirits.\nTarget creature gets +3/+0 until end of turn. For each Spirit sacrificed this way, that creature gets an additional +3/+0 until end of turn.",
+        "Devouring Rage",
+        &[],
+        &["Instant"],
+        &["Arcane"],
+    );
+    let repeat = rage.abilities[0]
+        .sub_ability
+        .as_ref()
+        .and_then(|sub| sub.repeat_for.as_ref())
+        .expect("the additional pump repeats");
+    assert!(reads_paid(repeat), "{repeat:?}");
+    // No printed sacrifice cost: the clause stays on the tracked set.
+    let plain = parse(
+        "Sacrifice any number of Spirits. You gain 2 life for each Spirit sacrificed this way.",
+        "Probe",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert!(plain.additional_cost.is_none());
+    let mut node = Some(&plain.abilities[0]);
+    while let Some(current) = node {
+        current
+            .effect
+            .for_each_quantity_expr(&mut |q| assert!(!reads_paid(q), "{q:?}"));
+        node = current.sub_ability.as_deref();
+    }
+}

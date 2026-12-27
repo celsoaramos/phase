@@ -34794,3 +34794,136 @@ fn exotic_pets_can_stack_every_kind_on_one_fish() {
     );
     assert!(counters[1].is_empty(), "a segunda não tem nenhum");
 }
+
+// --- Devouring Greed / Devouring Rage: count the Spirits the optional cost sacrificed ---
+
+const DEVOURING_GREED: &str = "As an additional cost to cast this spell, you may sacrifice any number of Spirits.\nTarget player loses 2 life plus 2 life for each Spirit sacrificed this way. You gain that much life.";
+const DEVOURING_RAGE: &str = "As an additional cost to cast this spell, you may sacrifice any number of Spirits.\nTarget creature gets +3/+0 until end of turn. For each Spirit sacrificed this way, that creature gets an additional +3/+0 until end of turn.";
+
+/// Três jogadores; P0 controla três Espíritos 1/1 e um Urso 2/2 e conjura o
+/// feitiço sacrificando os `sacrifice` primeiros Espíritos (nenhum = recusa o
+/// custo opcional). `target` responde à escolha de alvo. Devolve o runner, os
+/// Espíritos e o Urso.
+fn devouring_cast(
+    name: &str,
+    text: &str,
+    instant: bool,
+    sacrifice: usize,
+    target: impl Fn(&GameRunner) -> TargetRef,
+) -> (GameRunner, Vec<ObjectId>, ObjectId) {
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    let spirits: Vec<ObjectId> = (0..3)
+        .map(|i| {
+            s.add_creature(P0, &format!("Espírito {i}"), 1, 1)
+                .with_subtypes(vec!["Spirit"])
+                .id()
+        })
+        .collect();
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let spell = s
+        .add_spell_to_hand(P0, name, instant)
+        .with_mana_cost(free())
+        .with_subtypes(vec!["Arcane"])
+        .from_oracle_text(text)
+        .id();
+    let mut runner = s.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("declara a conjuração");
+    for _ in 0..40 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalCostChoice { .. } => GameAction::DecideOptionalCost {
+                index: if sacrifice > 0 { 0 } else { 1 },
+            },
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX {
+                value: sacrifice as u32,
+            },
+            WaitingFor::PayCost { .. } => GameAction::SelectCards {
+                cards: spirits[..sacrifice].to_vec(),
+            },
+            WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                targets: vec![target(&runner)],
+            },
+            other => panic!("espera inesperada: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (runner, spirits, bear)
+}
+
+fn on_battlefield(runner: &GameRunner, ids: &[ObjectId]) -> usize {
+    ids.iter()
+        .filter(|id| {
+            runner
+                .state()
+                .objects
+                .get(id)
+                .is_some_and(|o| o.zone == Zone::Battlefield)
+        })
+        .count()
+}
+
+/// CR 601.2h + CR 119.3: sacrificando dois Espíritos, o alvo (P2) perde
+/// 2 + 2×2 = 6 e P0 ganha 6; o outro oponente não muda.
+#[test]
+fn devouring_greed_counts_the_spirits_sacrificed_as_its_cost() {
+    let (runner, spirits, _) = devouring_cast("Devouring Greed", DEVOURING_GREED, false, 2, |_| {
+        TargetRef::Player(PlayerId(2))
+    });
+    assert_eq!(on_battlefield(&runner, &spirits), 1);
+    assert_eq!(
+        (
+            life(&runner, P0),
+            life(&runner, P1),
+            life(&runner, PlayerId(2))
+        ),
+        (26, 20, 14)
+    );
+}
+
+/// Sacrificando os três, perde 8; recusando o custo, perde só 2.
+#[test]
+fn devouring_greed_drain_scales_with_the_payment() {
+    let (runner, spirits, _) = devouring_cast("Devouring Greed", DEVOURING_GREED, false, 3, |_| {
+        TargetRef::Player(PlayerId(2))
+    });
+    assert_eq!(on_battlefield(&runner, &spirits), 0);
+    assert_eq!((life(&runner, P0), life(&runner, PlayerId(2))), (28, 12));
+    let (runner, spirits, _) = devouring_cast("Devouring Greed", DEVOURING_GREED, false, 0, |_| {
+        TargetRef::Player(PlayerId(2))
+    });
+    assert_eq!(on_battlefield(&runner, &spirits), 3);
+    assert_eq!((life(&runner, P0), life(&runner, PlayerId(2))), (22, 18));
+}
+
+/// CR 601.2h + CR 613.4c: o Urso 2/2 ganha +3/+0 e mais +3/+0 por Espírito
+/// sacrificado — com dois, fica 11/2.
+#[test]
+fn devouring_rage_pumps_three_more_per_spirit_sacrificed() {
+    let bear_of = |r: &GameRunner| {
+        let id = r
+            .state()
+            .battlefield
+            .iter()
+            .copied()
+            .find(|id| r.state().objects[id].name == "Urso")
+            .unwrap();
+        TargetRef::Object(id)
+    };
+    let (runner, _, bear) = devouring_cast("Devouring Rage", DEVOURING_RAGE, true, 2, bear_of);
+    let obj = &runner.state().objects[&bear];
+    assert_eq!((obj.power, obj.toughness), (Some(11), Some(2)));
+    let (runner, _, bear) = devouring_cast("Devouring Rage", DEVOURING_RAGE, true, 0, bear_of);
+    let obj = &runner.state().objects[&bear];
+    assert_eq!((obj.power, obj.toughness), (Some(5), Some(2)));
+}
