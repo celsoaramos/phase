@@ -164,6 +164,7 @@ mod tests {
                 target: TargetFilter::Any,
                 scope: engine::types::game_state::RetargetScope::Single,
                 forced_to: Some(TargetFilter::SelfRef),
+                new_target: None,
             },
         ));
         id

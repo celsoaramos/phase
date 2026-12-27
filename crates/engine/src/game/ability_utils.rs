@@ -7908,7 +7908,9 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -7954,6 +7956,7 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -11159,6 +11162,17 @@ fn defers_conditional_target_selection(sub: &ResolvedAbility) -> bool {
                 sub.effect,
                 Effect::ChangeZone {
                     target: TargetFilter::ParentTarget,
+                    ..
+                }
+            )
+            // CR 601.2c + CR 608.2d: "you may exile a card from your hand"
+            // (The Wedding of River Song) picks only its own card while it
+            // resolves; the targets of the instructions after it are still
+            // announced as the spell is cast.
+            && !matches!(
+                sub.effect,
+                Effect::ChangeZone {
+                    origin: Some(Zone::Hand),
                     ..
                 }
             ))
@@ -29064,7 +29078,9 @@ mod tests {
             .affected(TargetFilter::Typed(
                 TypedFilter::creature().controller(ControllerRef::TargetPlayer),
             ))
-            .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+            .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                except: None,
+            }]);
         let mut ability = ResolvedAbility::new(
             Effect::GenericEffect {
                 static_abilities: vec![static_def],
@@ -29116,7 +29132,9 @@ mod tests {
             .affected(TargetFilter::Typed(
                 TypedFilter::creature().controller(ControllerRef::TargetPlayer),
             ))
-            .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+            .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                except: None,
+            }]);
         let ability = ResolvedAbility::new(
             Effect::GenericEffect {
                 static_abilities: vec![static_def],

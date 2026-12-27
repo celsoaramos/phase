@@ -891,7 +891,7 @@ pub(crate) fn parse_enchanted_becomes_type_with_ability(
         return None;
     }
 
-    modifications.push(ContinuousModification::RemoveAllAbilities);
+    modifications.push(ContinuousModification::RemoveAllAbilities { except: None });
     // GrantAbility AFTER RemoveAllAbilities so the granted ability survives.
     modifications.extend(grant_modifications);
 
@@ -1177,7 +1177,7 @@ pub(crate) fn parse_enchanted_is_type(
     ))
     .parse(after_type_lower)
     {
-        modifications.push(ContinuousModification::RemoveAllAbilities);
+        modifications.push(ContinuousModification::RemoveAllAbilities { except: None });
         r
     } else if let Ok((r, _)) =
         alt((tag::<_, _, VE>("is a "), tag::<_, _, VE>("is an "))).parse(after_type_lower)

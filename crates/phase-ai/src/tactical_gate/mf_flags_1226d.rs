@@ -14,7 +14,6 @@ use engine::game::functioning_abilities::{
     battlefield_active_statics, battlefield_active_triggers,
 };
 use engine::game::layers::{evaluate_layers, mark_layers_full};
-use engine::game::zones::move_to_zone;
 use engine::types::ability::{ContinuousModification, TargetFilter};
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
@@ -143,8 +142,19 @@ fn sees_the_creature_come_and_go(mode: &TriggerMode) -> bool {
 
 /// CR 613: the toughness the creature would have on the board as it is now.
 fn toughness_on_the_battlefield(state: &GameState, id: ObjectId) -> Option<i32> {
+    // A throwaway copy: plain zone membership is enough for the layers to read it. The engine's
+    // zone primitives are private to it outside test builds.
     let mut board = state.clone();
-    move_to_zone(&mut board, id, Zone::Battlefield, &mut Vec::new());
+    let owner = board.objects.get(&id)?.owner;
+    board
+        .players
+        .iter_mut()
+        .find(|p| p.id == owner)?
+        .hand
+        .retain(|card| *card != id);
+    board.command_zone.retain(|card| *card != id);
+    board.battlefield.push_back(id);
+    board.objects.get_mut(&id)?.zone = Zone::Battlefield;
     mark_layers_full(&mut board);
     evaluate_layers(&mut board);
     let entered = board.objects.get(&id)?;

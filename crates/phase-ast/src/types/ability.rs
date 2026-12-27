@@ -355,6 +355,16 @@ pub enum ObjectSelectionCardinality {
     AtRandom {
         count: u32,
     },
+    /// CR 608.2c + CR 608.2d: "for each different <quality> among <objects>,
+    /// choose a <object> with that <quality>" (Celestial Judgment) — one
+    /// chosen object per distinct value of `quality` among the eligible
+    /// objects, so the count is the number of distinct values when the
+    /// instruction resolves and the chosen objects pairwise differ in it.
+    /// Meant for qualities an object has one value of (power, toughness,
+    /// mana value).
+    OnePerDistinct {
+        quality: SharedQuality,
+    },
 }
 
 impl ObjectSelectionCardinality {
@@ -381,6 +391,9 @@ impl ObjectSelectionCardinality {
                 usize::try_from(*count).is_ok_and(|count| chosen == count)
             }
             Self::AnyNumber => true,
+            // The count depends on the objects' qualities, which the
+            // resolver publishes as the prompt's exact range.
+            Self::OnePerDistinct { .. } => true,
         }
     }
 
@@ -397,6 +410,9 @@ impl ObjectSelectionCardinality {
             Self::AnyNumber => eligible >= 1,
             // The game picks: no player has a selection to make.
             Self::AtRandom { .. } => false,
+            // Two objects either share the quality (two answers: either one)
+            // or not (one answer: both); answer conservatively.
+            Self::OnePerDistinct { .. } => eligible >= 2,
         }
     }
 
@@ -408,16 +424,22 @@ impl ObjectSelectionCardinality {
             Self::Exactly { count } => {
                 eligible > 0 && usize::try_from(*count).is_ok_and(|count| count == eligible)
             }
-            Self::AnyNumber | Self::AtRandom { .. } => false,
+            Self::AnyNumber | Self::AtRandom { .. } | Self::OnePerDistinct { .. } => false,
         }
     }
 }
 
 /// CR 608.2d + CR 101.2: Additional eligibility required before an object may
-/// be selected for a counter-removal instruction.
+/// be selected for a resolution-time object selection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ObjectSelectionEligibility {
+    /// CR 122.1 + CR 101.2: only objects holding a removable matching counter.
     RemovableCounter { counter_type: Option<CounterType> },
+    /// CR 101.4 + CR 101.4b + CR 608.2c: "that hasn't been chosen this way" —
+    /// an object already chosen earlier in this resolution is not eligible, and
+    /// the pick joins that same chosen population instead of replacing it, so a
+    /// later "all other ..." reads every player's choice (Fortunate Few).
+    NotChosenThisWay,
 }
 
 #[cfg(test)]
@@ -8371,7 +8393,7 @@ impl AttachmentKind {
 
 /// Qualities that can be shared across multi-target selections.
 /// Used by `FilterProp::SharesQuality` for group constraint validation at resolution time.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SharedQuality {
     /// CR 201.2: object names compared by shared name.
     Name,
@@ -9038,6 +9060,13 @@ pub enum FilterProp {
     /// Used for "of the chosen color" patterns (Hall of Triumph, Runed Stalactite).
     /// Reads `ChosenAttribute::Color` from the source permanent.
     IsChosenColor,
+    /// CR 105.1 + CR 608.2c: Matches objects whose colors include the color
+    /// the object's own controller chose this resolution — "the color its
+    /// controller chose" after "Each player chooses a color" (Selective
+    /// Obliteration). Reads `ChosenAttribute::Color` from that player, where
+    /// a per-player choice records each answer; an object whose controller
+    /// chose no color matches nothing.
+    IsColorItsControllerChose,
     /// Matches objects whose core type includes the source object's chosen card type.
     /// Used for "spells of the chosen type" patterns (Archon of Valor's Reach).
     /// Reads `ChosenAttribute::CardType` from the source permanent.
@@ -9047,6 +9076,23 @@ pub enum FilterProp {
     /// "of the chosen kind" library filters and guess-resolution conditions.
     MatchesLastChosenCardPredicate,
     HasSingleTarget,
+    /// CR 113.7 + CR 109.2: an ability on the stack whose SOURCE (the object
+    /// that generated it) matches `filter` — "activated ability from an
+    /// artifact source" (Rust, Brown Ouphe), "from an artifact, creature,
+    /// enchantment, or land" (Interdict). Meaningful only on a stack-ability
+    /// entry; an object or a spell never matches. "Source" names no zone
+    /// (CR 109.2), and a source that left its zone is read from its last known
+    /// information (CR 113.7a).
+    AbilitySourceMatches {
+        filter: Box<TargetFilter>,
+    },
+    /// CR 105.2: the object shares a color with the most common color among
+    /// all permanents on the battlefield, or a color tied for most common
+    /// ("if that permanent shares a color with the most common color among all
+    /// permanents or a color tied for most common" — Barrin's Unmaking,
+    /// Tsabo's Assassin). A colorless object, or a battlefield with no colored
+    /// permanent, never matches.
+    SharesColorWithMostCommonColor,
     /// CR 700.2: Matches a spell/ability on the stack that is modal (its printed
     /// text offers two or more options in a bulleted list). Evaluated against the
     /// stack object's static printed modality (`obj.modal.is_some()`), a printed
@@ -9574,6 +9620,7 @@ impl FilterProp {
             | FilterProp::PairedWith { .. }
             | FilterProp::SharesQuality { .. }
             | FilterProp::Targets { .. }
+            | FilterProp::AbilitySourceMatches { .. }
             | FilterProp::TargetsOnly { .. }
             | FilterProp::CanEnchant { .. } => false,
             // Player-axis sub-structure: a controller quality
@@ -9644,7 +9691,9 @@ impl FilterProp {
             | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
+            | FilterProp::SharesColorWithMostCommonColor
             | FilterProp::IsChosenColor
+            | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
             | FilterProp::HasSingleTarget
@@ -10975,7 +11024,9 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -11020,6 +11071,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -11182,7 +11234,9 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         } => recurse(filter),
         FilterProp::SharesQuality { reference, .. } => reference.as_deref().is_some_and(recurse),
         // CR 115.9b/9c: the stack entry's target-side filters.
-        FilterProp::Targets { filter } | FilterProp::TargetsOnly { filter } => recurse(filter),
+        FilterProp::Targets { filter }
+        | FilterProp::TargetsOnly { filter }
+        | FilterProp::AbilitySourceMatches { filter } => recurse(filter),
         // CR 608.2c: prop-level combinators.
         FilterProp::Not { prop } => filter_prop_contains(prop, leaf),
         FilterProp::AnyOf { props } => props.iter().any(|p| filter_prop_contains(p, leaf)),
@@ -11266,7 +11320,9 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -11369,6 +11425,7 @@ pub fn player_filter_contains(filter: &PlayerFilter, leaf: &dyn Fn(&TargetFilter
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::GrantingObjectCaster => false,
     }
@@ -11509,9 +11566,9 @@ pub fn filter_prop_grammar_any(
             FilterProp::SharesQuality { reference, .. } => reference
                 .as_deref()
                 .is_some_and(|inner| filter_grammar_any(inner, visit)),
-            FilterProp::Targets { filter } | FilterProp::TargetsOnly { filter } => {
-                filter_grammar_any(filter, visit)
-            }
+            FilterProp::Targets { filter }
+            | FilterProp::TargetsOnly { filter }
+            | FilterProp::AbilitySourceMatches { filter } => filter_grammar_any(filter, visit),
             // The filter-matched host is part of the filter grammar: its inner
             // filter can itself name a target, event subject or typed quality.
             FilterProp::AttachedTo {
@@ -11594,7 +11651,9 @@ pub fn filter_prop_grammar_any(
             | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
+            | FilterProp::SharesColorWithMostCommonColor
             | FilterProp::IsChosenColor
+            | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
             | FilterProp::HasSingleTarget
@@ -11702,6 +11761,7 @@ pub fn player_filter_grammar_any(
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::GrantingObjectCaster => false,
     }
@@ -12199,17 +12259,17 @@ pub fn rewrite_filter_prop<C>(
                 )
             })
         }
-        FilterProp::Targets { filter } | FilterProp::TargetsOnly { filter } => {
-            rewrite_filter_props(
-                filter,
-                rewrite_node,
-                rewrite,
-                post_property,
-                complete,
-                object_information_available,
-                slot_context,
-            )
-        }
+        FilterProp::Targets { filter }
+        | FilterProp::TargetsOnly { filter }
+        | FilterProp::AbilitySourceMatches { filter } => rewrite_filter_props(
+            filter,
+            rewrite_node,
+            rewrite,
+            post_property,
+            complete,
+            object_information_available,
+            slot_context,
+        ),
         FilterProp::Not { prop } => rewrite_filter_prop(
             prop,
             rewrite_node,
@@ -12327,7 +12387,9 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -12507,6 +12569,7 @@ pub fn rewrite_player_filter_props<C>(
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::GrantingObjectCaster => {}
     }
@@ -14388,11 +14451,16 @@ pub enum PlayerScope {
 /// (`ContinuousModification::ChangeControllerToDesignation`), which is why
 /// the enum carries a tagged serde shape even though no condition serializes
 /// it directly. New leaves arrive here — never as sibling
-/// `ContinuousModification` variants.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// `ContinuousModification` variants. The attack-target axis ("attacks the
+/// monarch", "attack the player who has the initiative") names its defender
+/// by this enum too (`AttackTargetFilter::DesignationHolder`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum Designation {
     Monarch,
+    /// CR 726.1: the initiative. CR 726.4 always reassigns it when its holder
+    /// leaves; it has no CR 725.5-style vacancy rule.
+    Initiative,
 }
 
 /// CR 109.5: SINGLE serde default for every [`PlayerScope`] subject axis — a
@@ -15018,7 +15086,9 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         FilterProp::CanEnchant { target } => {
             target_filter_has_unsupported_selected_ref(target, true)
         }
-        FilterProp::Targets { filter } | FilterProp::TargetsOnly { filter } => {
+        FilterProp::Targets { filter }
+        | FilterProp::TargetsOnly { filter }
+        | FilterProp::AbilitySourceMatches { filter } => {
             target_filter_has_unsupported_selected_ref(filter, true)
         }
         FilterProp::DifferentNameFrom { filter } => {
@@ -15134,7 +15204,9 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -15201,6 +15273,7 @@ fn player_filter_has_unsupported_selected_ref(player: &PlayerFilter) -> bool {
         PlayerFilter::ParentObjectTargetController
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::ChosenPlayer { .. } => true,
         PlayerFilter::OpponentDealtDamage { source, .. } => source
@@ -18357,6 +18430,15 @@ pub enum PlayerRelation {
     /// included, can be attacked; a planeswalker or battle attack attacks no
     /// player.
     AttackedByTriggeringPlayer,
+    /// CR 506.2 + CR 802.2: the defending players of the combat in progress —
+    /// the active player's opponents during the combat phase (all of them
+    /// under the attack-multiple-players option), none outside it. CR 802.2a:
+    /// "defending player" names one of them, chosen by the controller when
+    /// several could be, so a condition reads the population through an
+    /// aggregate ("only if defending player controls a snow land" — Arcum's
+    /// Sleigh: the most snow lands any defending player controls is one or
+    /// more).
+    Defending,
 }
 
 fn player_relation_all() -> PlayerRelation {
@@ -18785,6 +18867,14 @@ pub enum PlayerFilter {
     /// sibling. Ability-aware only: resolved by `players_for_filter`; the
     /// generic `matches_player_scope` answers `false`.
     TargetPlayer,
+    /// CR 115.10 + CR 608.2c: the player whose copy of a `player_scope`
+    /// fan-out is resolving — "For each player, ~ deals damage to that player
+    /// and each creature that player controls" (Incite Rebellion). The player
+    /// axis of `ControllerRef::ScopedPlayer`; outside iteration it names the
+    /// ability's controller, as `CountScope::ScopedPlayer` does. Ability-aware
+    /// only: resolved by `players_for_filter`; the generic
+    /// `matches_player_scope` answers `false`.
+    ScopedPlayer,
     /// CR 115.1 + CR 608.2b + CR 608.2c + CR 800.4a: every player announced by
     /// the chain node tagged `declares_chosen_group == Some(group)`, excluding
     /// slots stamped illegal and players who have left the game.
@@ -30781,12 +30871,18 @@ pub enum Effect {
     /// `scope` controls whether a single target or all targets are changed.
     /// `forced_to` is `Some` only when the new target is specified in Oracle text
     /// (e.g. "change the target of that spell to [target]").
+    /// `new_target` is `Some` when the Oracle text narrows what the new target
+    /// may be beyond the spell's own legality ("The new target must be a
+    /// player." — Rebound, Silver Wyvern, Reflecting Mirror); the chooser may
+    /// pick only a legal target that also matches it (CR 115.7a).
     ChangeTargets {
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
         scope: RetargetScope,
         #[serde(default)]
         forced_to: Option<TargetFilter>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        new_target: Option<TargetFilter>,
     },
     /// CR 701.40a: Manifest — put the top card of a player's library onto the
     /// battlefield face down as a 2/2 creature with no text, no name, no
@@ -31461,6 +31557,53 @@ pub enum Effect {
 /// because the field is a resolution-time population scan, not a targeting filter.
 /// Single authority for the mass-target variant list.
 pub fn mass_all_target_filter(effect: &Effect) -> Option<&TargetFilter> {
+    match effect {
+        Effect::PutCounterAll { target, .. }
+        // CR 122.1 + CR 115.10a: mass counter removal ("remove all counters
+        // from all permanents") reads its population at resolution.
+        | Effect::RemoveCounter {
+            scope: EffectScope::All,
+            target,
+            ..
+        }
+        | Effect::DestroyAll { target, .. }
+        | Effect::GainControlAll { target, .. }
+        | Effect::MutualGainControlAll { target, .. }
+        | Effect::PumpAll { target, .. }
+        | Effect::DamageAll { target, .. }
+        | Effect::SetTapState {
+            scope: EffectScope::All,
+            target,
+            ..
+        }
+        | Effect::BounceAll { target, .. }
+        | Effect::CounterAll { target, .. }
+        | Effect::ChangeZoneAll { target, .. }
+        // CR 701.27a + CR 115.10a: mass Transform's `target` is a resolution-time
+        // population scan (`target_filter()`==None), exactly like `TapAll`/`DestroyAll`.
+        | Effect::Transform {
+            scope: EffectScope::All,
+            target,
+            ..
+        }
+        | Effect::DoublePTAll { target, .. }
+        // CR 508.1d + CR 109.4: the mass forced-attack population (Gideon Jura's
+        // "creatures that player controls"). Listed here — not just excluded from
+        // `target_filter()` — so its `ControllerRef::TargetOpponent` still
+        // surfaces the COMPANION PLAYER slot the ability genuinely targets.
+        | Effect::ForceAttack {
+            scope: EffectScope::All,
+            target,
+            ..
+        } => Some(target),
+        _ => None,
+    }
+}
+
+/// The mutable twin of [`mass_all_target_filter`]: the same arms, addressing
+/// the same population field, for a parser rider that narrows the population
+/// (CR 608.2c: "… unless it's …").
+pub fn mass_all_target_filter_mut(effect: &mut Effect) -> Option<&mut TargetFilter> {
     match effect {
         Effect::PutCounterAll { target, .. }
         // CR 122.1 + CR 115.10a: mass counter removal ("remove all counters
@@ -32888,7 +33031,7 @@ fn immediate_modification_target_slot_filter(
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
         | ContinuousModification::GrantTrigger { .. }
         | ContinuousModification::GrantReplacement { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::AddSubtype { .. }
@@ -33658,6 +33801,7 @@ fn quantity_ref_recipient_read_with(
             | PlayerFilter::ChosenPlayer { .. }
             | PlayerFilter::ParentObjectTargetOwner
             | PlayerFilter::TargetPlayer
+            | PlayerFilter::ScopedPlayer
             | PlayerFilter::DeclaredPlayers { .. }
             | PlayerFilter::GrantingObjectCaster
             | PlayerFilter::OpponentDealtDamage { .. }
@@ -33912,6 +34056,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::DistinctFrom { .. }
         | FilterProp::PairedWith { .. }
         | FilterProp::Targets { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::TargetsOnly { .. }
         // CR 701.3a: the filter-matched host axis resolves its host set from the
         // resolving ability's parent targets, the creation snapshot, or the
@@ -33986,7 +34131,9 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -34288,7 +34435,9 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::PowerEqualsToughness
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -34331,6 +34480,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -42747,6 +42897,10 @@ pub enum ActivationRestriction {
     DuringYourUpkeep,
     DuringCombat,
     BeforeAttackersDeclared,
+    /// CR 509.1: "Activate only before blockers are declared" (Acidic Dagger) —
+    /// open until the turn's declare blockers step begins, like the casting
+    /// restriction of the same name.
+    BeforeBlockersDeclared,
     BeforeCombatDamage,
     OnlyOnceEachTurn,
     OnlyOnce,
@@ -44466,6 +44620,12 @@ pub enum InstructionJoin {
     /// preceding sibling began (same verb, same sentence): a further target of
     /// a target list, or a further kind of a counter list.
     ListSlot,
+    /// CR 608.2c: the node repeats an earlier instruction for another subject
+    /// ("Then target opponent does the same" — The Wedding of River Song). It
+    /// is an instruction of its own, but the objects it affects join the
+    /// population that instruction began, so a following "cards exiled this
+    /// way" names every subject's objects.
+    Repeat,
 }
 
 impl InstructionJoin {
@@ -44521,6 +44681,14 @@ pub enum RepeatContinuation {
     /// each iteration fully resolves, the controller is prompted
     /// (`WaitingFor::RepeatDecision`) to repeat or stop.
     ControllerChoice,
+    /// CR 107.1c + CR 608.2c: "As many times as you choose, <instruction>" —
+    /// the repetition covers THIS instruction alone, and the controller decides
+    /// before every run, the first included (zero runs is a legal choice), whether
+    /// to run it. The instructions after it resolve once, after the controller
+    /// stops (Dance with Calamity: "As many times as you choose, you may exile the
+    /// top card of your library. If the total mana value of the cards exiled this
+    /// way is 13 or less, …").
+    AsManyTimesAsChosen,
     /// CR 608.2c + CR 107.1c: "repeat this process until [stop conditions],
     /// whichever comes first" — after each iteration fully resolves, the engine
     /// checks the configured stop predicates and auto-repeats when none fired.
@@ -46807,6 +46975,11 @@ pub enum TriggerCondition {
         controller: Option<ControllerRef>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         owner: Option<ControllerRef>,
+        /// CR 601.2i + CR 603.4: "if it was the second spell you cast this turn"
+        /// (Codespell Cleric) — the entering object's own cast is the Nth spell
+        /// its caster cast this turn. `None` asks nothing about the order.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        nth_spell_this_turn: Option<u32>,
     },
     /// CR 305.1 + CR 603.4: Intervening/event condition for zone-change
     /// triggers whose subject must have been played as a land. Negation
@@ -46865,6 +47038,12 @@ pub enum TriggerCondition {
     /// CR 606.4 + CR 603.4: "if you removed N or more loyalty counters to activate it".
     /// Reads the actual loyalty-only removal from that activation's event snapshot.
     LoyaltyCountersRemovedAtLeast { minimum: u32 },
+    /// CR 602.2b + CR 701.21a + CR 603.4: "if one or more permanents were
+    /// sacrificed to activate it". Reads how many permanents the activation's own
+    /// cost sacrificed, from that activation's event snapshot. A permanent
+    /// sacrificed to pay a mana ability's cost while paying for the activation is
+    /// that mana ability's payment, not this one's (CR 605.3b), so it never counts.
+    PermanentsSacrificedToActivateAtLeast { minimum: u32 },
 
     /// CR 700.4 + CR 120.1: "a creature dealt damage by ~ this turn dies" — death trigger
     /// gated on the dying creature having been dealt damage by the trigger source this turn.
@@ -47400,6 +47579,9 @@ pub enum TriggerConditionAnchor<'a> {
     OwnTriggerDefinition,
     /// CR 603.4: the exact loyalty activation event and its completed payment result.
     LoyaltyActivationEvent,
+    /// CR 602.2b + CR 603.4: the exact activation event and the count of
+    /// permanents its completed payment sacrificed.
+    SacrificeActivationEvent,
     /// CR 506.6 + CR 508.1b + CR 603.4: a same-attack-target co-attacker leaf
     /// requires active combat AND a resolvable `AttackTarget` for the excluded
     /// attacking creature; without both, the leaf is unanswerable (never false),
@@ -47471,6 +47653,7 @@ impl TriggerCondition {
             | TriggerCondition::CastVariantPaidPersistent { .. }
             | TriggerCondition::ActivatedAbilityIsNonMana
             | TriggerCondition::LoyaltyCountersRemovedAtLeast { .. }
+            | TriggerCondition::PermanentsSacrificedToActivateAtLeast { .. }
             | TriggerCondition::DealtDamageBySourceThisTurn
             | TriggerCondition::DealtDamageThisTurnBySource { .. }
             | TriggerCondition::FirstTimeObjectTappedThisTurn
@@ -47593,6 +47776,9 @@ impl TriggerCondition {
             }
             TriggerCondition::LoyaltyCountersRemovedAtLeast { .. } => {
                 Some(TriggerConditionAnchor::LoyaltyActivationEvent)
+            }
+            TriggerCondition::PermanentsSacrificedToActivateAtLeast { .. } => {
+                Some(TriggerConditionAnchor::SacrificeActivationEvent)
             }
             TriggerCondition::MinCoAttackers {
                 scope: CoAttackerScope::SameAttackTarget,
@@ -51879,6 +52065,14 @@ impl CostDerivation {
     }
 }
 
+/// CR 613.1f + CR 605.1: a class of an object's abilities that an
+/// ability-removing effect leaves in place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RetainedAbilityClass {
+    /// CR 605.1a + CR 605.1b: mana abilities — activated and triggered alike.
+    Mana,
+}
+
 /// What modification a continuous effect applies to an object.
 /// Each variant knows its own layer implicitly.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -52029,7 +52223,14 @@ pub enum ContinuousModification {
     GrantReplacement {
         replacement: Box<ReplacementDefinition>,
     },
-    RemoveAllAbilities,
+    /// CR 613.1f: "loses all abilities" / "has no abilities". `except` names the
+    /// class of the object's abilities the removal keeps ("loses all abilities
+    /// except mana abilities" — Blood Sun, Town-Razer Tyrant); `None` removes
+    /// every ability.
+    RemoveAllAbilities {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        except: Option<RetainedAbilityClass>,
+    },
     AddType {
         core_type: CoreType,
     },
@@ -57918,7 +58119,7 @@ mod tests {
                     },
                 )),
             },
-            ContinuousModification::RemoveAllAbilities,
+            ContinuousModification::RemoveAllAbilities { except: None },
             ContinuousModification::AddType {
                 core_type: CoreType::Artifact,
             },

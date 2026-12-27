@@ -203,6 +203,40 @@ fn fight_eligible(state: &GameState, id: ObjectId) -> bool {
     })
 }
 
+/// CR 701.14a + CR 701.14b + CR 608.2c: the creatures that fought when this
+/// `Fight` instruction resolved ("a creature that fought this way"). Read
+/// after the instruction: both fighters must still be creatures on the
+/// battlefield (damage alone moves nothing before state-based actions) and
+/// both incarnations must be recorded as having fought this turn, which the
+/// resolver does only once the CR 701.14b checks pass. A fight that did not
+/// happen names no creature, so its "this way" population is empty.
+pub(crate) fn fought_this_resolution(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> Vec<ObjectId> {
+    let Ok(Some((subject, fought))) = resolve_fight_fighters(state, ability) else {
+        return Vec::new();
+    };
+    let fighters: Vec<ObjectId> = if subject == fought {
+        vec![subject]
+    } else {
+        vec![subject, fought]
+    };
+    let happened = fighters.iter().all(|&id| {
+        fight_eligible(state, id)
+            && state.objects.get(&id).is_some_and(|obj| {
+                state
+                    .creatures_fought_this_turn
+                    .contains(&ObjectIncarnationRef::from_object(obj))
+            })
+    });
+    if happened {
+        fighters
+    } else {
+        Vec::new()
+    }
+}
+
 /// CR 701.14a: Fight — each creature deals damage equal to its power to the other.
 ///
 /// CR 701.14a + CR 608.2f: both directions are one simultaneous damage event, so they

@@ -87,6 +87,7 @@ use super::oracle_util::{
 };
 use crate::parser::oracle_ir::diagnostic::OracleDiagnostic;
 use crate::types::ability::AttackRelationReading;
+use crate::types::ability::Designation;
 use crate::types::ability::ManaProduction;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
@@ -1772,12 +1773,32 @@ fn parse_you_attack_player_object(rest: &str) -> OracleResult<'_, AttackTargetFi
             AttackTargetFilter::Player,
             tag::<_, _, OracleError<'_>>(" a player"),
         ),
-        // CR 725.1: exactly one player holds the monarch designation, so the
+        // CR 725.1 + CR 726.1: exactly one player holds a designation, so the
         // per-attacked-player split is degenerate here — but binding it still
-        // beats the batch-global defender when the monarch is attacked
+        // beats the batch-global defender when the holder is attacked
         // alongside another player.
-        value(AttackTargetFilter::Monarch, tag(" the monarch")),
+        parse_attacked_designation_holder,
     ))
+    .parse(rest)
+}
+
+/// CR 508.1a + CR 725.1 + CR 726.1: " the monarch" / " the player who has the
+/// initiative" — the defender named by the player designation they hold. The
+/// holder check is stateful and lives in `attack_target_matches`.
+fn parse_attacked_designation_holder(rest: &str) -> OracleResult<'_, AttackTargetFilter> {
+    map(
+        alt((
+            value(
+                Designation::Monarch,
+                tag::<_, _, OracleError<'_>>(" the monarch"),
+            ),
+            value(
+                Designation::Initiative,
+                tag(" the player who has the initiative"),
+            ),
+        )),
+        |designation| AttackTargetFilter::DesignationHolder { designation },
+    )
     .parse(rest)
 }
 
@@ -9755,7 +9776,7 @@ pub(crate) fn attack_intervening_if_anaphor_is_attacked_player(def: &TriggerDefi
 /// never fires at all. Exhaustive — a future attack scope must decide here.
 fn attack_clause_names_attacked_player(def: &TriggerDefinition) -> bool {
     match def.attack_target_filter.as_ref() {
-        Some(AttackTargetFilter::Monarch) => true,
+        Some(AttackTargetFilter::DesignationHolder { .. }) => true,
         Some(AttackTargetFilter::Player | AttackTargetFilter::PlayerOrPlaneswalker) => {
             def.valid_target.is_some()
         }
@@ -9953,6 +9974,7 @@ pub fn static_condition_to_trigger_condition(sc: &StaticCondition) -> Option<Tri
             zone: *zone,
             controller: None,
             owner: None,
+            nth_spell_this_turn: None,
         }),
 
         // CR 702.176a + CR 603.4: Impending's battlefield trigger checks the
@@ -10275,6 +10297,7 @@ fn zone_origin_or_condition(
                 zone: Some(cast_zone),
                 controller: caster,
                 owner: cast_owner,
+                nth_spell_this_turn: None,
             },
         ],
     }
@@ -10435,6 +10458,7 @@ fn parse_graveyard_origin_intervening_if(input: &str) -> OracleResult<'_, Trigge
             zone: Some(Zone::Graveyard),
             controller: None,
             owner,
+            nth_spell_this_turn: None,
         },
     );
     // Trailing anchor: the clause must end at the clause comma or end of input.
@@ -10705,11 +10729,36 @@ fn parse_cast_from_anywhere_other_than_zone_intervening_if(
                     zone: None,
                     controller: Some(ControllerRef::You),
                     owner: None,
+                    nth_spell_this_turn: None,
                 },
                 TriggerCondition::Not {
                     condition: Box::new(scoped_you_cast_from_zone(zone)),
                 },
             ],
+        },
+    ))
+}
+
+/// CR 601.2i + CR 603.4: "if it was the second spell you cast this turn"
+/// (Codespell Cleric) — the entering permanent was cast by you, as the Nth spell
+/// you cast this turn. The cast trigger's own "if it's the Nth spell" reads the
+/// spell being cast instead (`parse_nth_spell_this_turn_intervening_if`).
+fn parse_cast_ordinal_intervening_if(input: &str) -> OracleResult<'_, TriggerCondition> {
+    let (rest, _) = tag("if it was the ").parse(input)?;
+    let (n, rest) = parse_ordinal(rest).ok_or_else(|| oracle_err(rest))?;
+    // `parse_ordinal` hands back the remainder with leading space trimmed.
+    let (rest, _) = (
+        tag("spell "),
+        alt((tag("you cast this turn"), tag("you've cast this turn"))),
+    )
+        .parse(rest)?;
+    Ok((
+        rest,
+        TriggerCondition::WasCast {
+            zone: None,
+            controller: Some(ControllerRef::You),
+            owner: None,
+            nth_spell_this_turn: Some(n),
         },
     ))
 }
@@ -10732,6 +10781,7 @@ fn scoped_you_cast_from_zone(zone: Zone) -> TriggerCondition {
         zone: Some(zone),
         controller: Some(ControllerRef::You),
         owner,
+        nth_spell_this_turn: None,
     }
 }
 
@@ -10784,6 +10834,7 @@ fn parse_cast_and_condition_intervening_if(input: &str) -> OracleResult<'_, Trig
             zone: None,
             controller: None,
             owner: None,
+            nth_spell_this_turn: None,
         },
         scoped_you_cast_from_zone,
     );
@@ -11050,15 +11101,33 @@ fn extract_if_condition_with_card_name(
     // CR 606.4 + CR 603.4: bind the payment-specific threshold to the
     // activation event. Reuse the shared grammar for both threshold forms;
     // the clause itself is consumed completely before it is hoisted.
+    //
+    // CR 602.2b + CR 701.21a + CR 603.4: "if one or more permanents were
+    // sacrificed to activate it" reads the same activation event's count of
+    // permanents its own cost sacrificed (Ashnod the Uncaring).
     let leading_if_start = lower.len() - lower.trim_start().len();
-    let loyalty_threshold = map(
-        delimited(
-            tag("if you removed "),
-            verify(parse_ge_threshold, |minimum| *minimum > 0),
-            (tag("loyalty counters to activate it"), peek(tag(", "))),
+    let loyalty_threshold = alt((
+        map(
+            delimited(
+                tag("if you removed "),
+                verify(parse_ge_threshold, |minimum| *minimum > 0),
+                (tag("loyalty counters to activate it"), peek(tag(", "))),
+            ),
+            |minimum| TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum },
         ),
-        |minimum| TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum },
-    )
+        map(
+            delimited(
+                tag("if "),
+                verify(parse_ge_threshold, |minimum| *minimum > 0),
+                (
+                    alt((tag("permanents were "), tag("permanent was "))),
+                    tag("sacrificed to activate it"),
+                    peek(tag(", ")),
+                ),
+            ),
+            |minimum| TriggerCondition::PermanentsSacrificedToActivateAtLeast { minimum },
+        ),
+    ))
     .parse(&lower[leading_if_start..]);
     if let Ok((rest, condition)) = loyalty_threshold {
         let consumed = lower.len() - leading_if_start - rest.len();
@@ -11265,6 +11334,15 @@ fn extract_if_condition_with_card_name(
         return IfExtraction::hoisted(strip_condition_clause(text, pos, clause_len), condition);
     }
 
+    // CR 601.2i + CR 603.4: "if it was the Nth spell you cast this turn".
+    if let Some((before, condition, rest)) =
+        scan_preceded(&lower, parse_cast_ordinal_intervening_if)
+    {
+        let pos = before.len();
+        let clause_len = lower.len() - before.len() - rest.len();
+        return IfExtraction::hoisted(strip_condition_clause(text, pos, clause_len), condition);
+    }
+
     // CR 603.4 + CR 601.2: "if you cast it/them [from <zone>] and <game-state
     // condition>". This must precede both simple positive and bare cast scanners,
     // which otherwise truncate the condition after its cast-provenance prefix.
@@ -11290,6 +11368,7 @@ fn extract_if_condition_with_card_name(
                         zone: None,
                         controller: None,
                         owner: None,
+                        nth_spell_this_turn: None,
                     },
                     TriggerCondition::CastDuringPhase {
                         phases: vec![Phase::PreCombatMain, Phase::PostCombatMain],
@@ -11324,6 +11403,7 @@ fn extract_if_condition_with_card_name(
                         zone: None,
                         controller: None,
                         owner: None,
+                        nth_spell_this_turn: None,
                     },
                 );
             }
@@ -11360,6 +11440,7 @@ fn extract_if_condition_with_card_name(
                             zone: None,
                             controller: None,
                             owner: None,
+                            nth_spell_this_turn: None,
                         }),
                     },
                     TriggerCondition::ManaSpentCondition {
@@ -11484,6 +11565,7 @@ fn extract_if_condition_with_card_name(
                 zone: None,
                 controller: None,
                 owner: None,
+                nth_spell_this_turn: None,
             },
         );
     }
@@ -11497,6 +11579,7 @@ fn extract_if_condition_with_card_name(
                     zone: None,
                     controller: None,
                     owner: None,
+                    nth_spell_this_turn: None,
                 }),
             },
         );
@@ -18580,7 +18663,7 @@ fn trigger_condition_objects(
         None
         | Some(AttackTargetFilter::Player)
         | Some(AttackTargetFilter::Owner)
-        | Some(AttackTargetFilter::Monarch)
+        | Some(AttackTargetFilter::DesignationHolder { .. })
         // CR 508.6: a player the source already attacked this turn — a player.
         | Some(AttackTargetFilter::PlayerAttackedBySourceThisTurn) => true,
         Some(
@@ -21369,12 +21452,11 @@ fn try_parse_event(
                 // `valid_target = AttachedTo` (Curse of Predation, Curse of Chaos,
                 // Curse of Inertia).
                 value(AttackTargetFilter::Player, tag(" enchanted player")),
-                // CR 508.1a + CR 725.1: "attacks the monarch" — a Player-type
-                // attack whose defending player must currently hold the monarch
-                // designation. The monarch-identity check is stateful and lives
-                // in `attack_target_matches`, not in this pure type parse (The
-                // Spear of Bashenga).
-                value(AttackTargetFilter::Monarch, tag(" the monarch")),
+                // CR 508.1a + CR 725.1 + CR 726.1: "attacks the monarch" /
+                // "attacks the player who has the initiative" — a Player-type
+                // attack whose defending player must currently hold the
+                // designation (The Spear of Bashenga).
+                parse_attacked_designation_holder,
                 value(AttackTargetFilter::Battle, tag(" a battle")),
             ))
             .parse(input)
@@ -21449,7 +21531,8 @@ fn try_parse_event(
                         && matches!(def.mode, TriggerMode::Attacks)
                         && matches!(
                             filter,
-                            AttackTargetFilter::Player | AttackTargetFilter::Monarch
+                            AttackTargetFilter::Player
+                                | AttackTargetFilter::DesignationHolder { .. }
                         )
                         && nom_primitives::peek_clause_terminator(after_alone).is_ok()
                     {
@@ -30519,8 +30602,8 @@ fn graveyard_owner_scope(possessive: Option<PlayerRelation>) -> Option<Controlle
         None | Some(PlayerRelation::All) => None,
         Some(PlayerRelation::Controller) => Some(ControllerRef::You),
         Some(PlayerRelation::Opponent) => Some(ControllerRef::Opponent),
-        // No graveyard possessive names the attacked players.
-        Some(PlayerRelation::AttackedByTriggeringPlayer) => None,
+        // No graveyard possessive names the attacked or defending players.
+        Some(PlayerRelation::AttackedByTriggeringPlayer | PlayerRelation::Defending) => None,
     }
 }
 

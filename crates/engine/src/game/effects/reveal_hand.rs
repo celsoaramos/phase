@@ -526,6 +526,8 @@ fn achievable_cardinality(
         ObjectSelectionCardinality::AtRandom { count } => ObjectSelectionCardinality::AtRandom {
             count: count.min(u32::try_from(available).unwrap_or(u32::MAX)),
         },
+        // Counted from the eligible objects themselves, so always achievable.
+        one_per_distinct @ ObjectSelectionCardinality::OnePerDistinct { .. } => one_per_distinct,
     }
 }
 

@@ -1564,7 +1564,8 @@ pub fn candidate_actions_broad_with_probe(
                 | ObjectSelectionCardinality::AtRandom { count } => {
                     select_cards_variants(*player, cards, Some(*count as usize))
                 }
-                ObjectSelectionCardinality::AnyNumber => {
+                ObjectSelectionCardinality::AnyNumber
+                | ObjectSelectionCardinality::OnePerDistinct { .. } => {
                     select_cards_variants(*player, cards, None)
                 }
             };
@@ -3922,6 +3923,7 @@ pub fn candidate_actions_broad_with_probe(
             slot_pools,
             keep_is_distinct: _,
             legal_new_targets,
+            new_target: _,
         } => retarget_actions(
             state,
             *stack_entry_index,
@@ -8491,6 +8493,7 @@ mod tests {
             max: Some(2),
             trigger_event: None,
             constraint: None,
+            eligibility: None,
         };
 
         let actions = candidate_actions(&state);
@@ -8529,6 +8532,7 @@ mod tests {
             max: Some(2),
             trigger_event: None,
             constraint: None,
+            eligibility: None,
         };
         let required_actions = candidate_actions(&state);
         assert!(required_actions.iter().all(|candidate| matches!(

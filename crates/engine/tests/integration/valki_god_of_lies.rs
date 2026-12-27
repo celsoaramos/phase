@@ -2549,7 +2549,7 @@ fn tibalt_granted_ability_provenance_is_fixed_at_announcement() {
         P0,
         Duration::UntilHostLeavesPlay,
         TargetFilter::SpecificObject { id: tibalt },
-        vec![ContinuousModification::RemoveAllAbilities],
+        vec![ContinuousModification::RemoveAllAbilities { except: None }],
         None,
     );
     state.add_transient_continuous_effect(

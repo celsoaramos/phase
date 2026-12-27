@@ -10233,6 +10233,7 @@ fn collect_pending_triggers_with_collection(
                         zone: None,
                         controller: None,
                         owner: None,
+                        nth_spell_this_turn: None,
                     });
                 let mut cascade_ability =
                     ResolvedAbility::new(Effect::Cascade, Vec::new(), *cast_obj_id, controller);
@@ -18984,7 +18985,9 @@ fn latched_property_kind(
         | FilterProp::TriggerBatchMember
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -19026,6 +19029,7 @@ fn latched_property_kind(
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -21511,7 +21515,8 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         FilterProp::CanEnchant { target } => filter_binding_diverges(target, reader),
         FilterProp::DifferentNameFrom { filter }
         | FilterProp::TargetsOnly { filter }
-        | FilterProp::Targets { filter } => filter_binding_diverges(filter, reader),
+        | FilterProp::Targets { filter }
+        | FilterProp::AbilitySourceMatches { filter } => filter_binding_diverges(filter, reader),
         // CR 701.3a: the filter-matched host axis resolves its host set from the
         // RESOLVING ability (the parent target) or from the trigger event
         // (`TriggeringSource`), so it diverges exactly when the nested filter
@@ -21673,7 +21678,9 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::ControllerChoseLabel { .. }
         // CR 400.7 + CR 301.5 + CR 303.4: source-relative reads, all served by
@@ -21841,6 +21848,7 @@ pub(crate) fn player_filter_binding_diverges(player: &PlayerFilter, reader: Bind
         PlayerFilter::ParentObjectTargetController
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::GrantingObjectCaster
         | PlayerFilter::ChosenPlayer { .. }
@@ -21991,8 +21999,9 @@ fn player_relation_binding_diverges(relation: &crate::types::ability::PlayerRela
         // CR 109.5 + CR 102.3 + CR 102.1: every relation is derived from the
         // delayed ability's own controller, which the fire-time leg is handed.
         PlayerRelation::Controller | PlayerRelation::Opponent | PlayerRelation::All => false,
-        // CR 603.7c: a later firing answers a different attack event.
-        PlayerRelation::AttackedByTriggeringPlayer => true,
+        // CR 603.7c: a later firing answers a different attack event, and
+        // CR 506.2: a different combat's defending players.
+        PlayerRelation::AttackedByTriggeringPlayer | PlayerRelation::Defending => true,
     }
 }
 
@@ -24529,6 +24538,22 @@ fn zone_changed_condition_provenance_is_coherent(event: &GameEvent) -> bool {
 /// Mirrors the battlefield-entry LKI dispatch in `game/filter.rs`
 /// (`matches_zone_change_event_object_filter`), which solves the same problem for ETB
 /// trigger FILTERS.
+/// CR 601.2i + CR 117.1: the position (1-based) of the subject's own cast in its
+/// caster's spells cast this turn. Records keep the spell's storage id, which
+/// stays stable across zone changes, so the subject's own cast is the LAST
+/// record with that id (a card cast, countered and recast leaves two; the
+/// later one is this object's). An object that wasn't cast has no position.
+fn cast_ordinal_this_turn(state: &GameState, read: TriggerSourceRead<'_, '_>) -> Option<u32> {
+    let caster = read.cast_controller()?;
+    let id = read.object_id();
+    let position = state
+        .spells_cast_this_turn_by_player
+        .get(&caster)?
+        .iter()
+        .rposition(|record| record.spell_object_id == Some(id))?;
+    u32::try_from(position + 1).ok()
+}
+
 fn trigger_subject_read<'event, 'state>(
     state: &'state GameState,
     trigger_event: Option<&'event GameEvent>,
@@ -24832,6 +24857,17 @@ fn trigger_condition_anchors_resolvable(
                 })
             );
         }
+        // CR 602.2b + CR 603.4: unanswerable without the activation event and
+        // its tracked sacrifice count (never false under `Not`).
+        Some(TriggerConditionAnchor::SacrificeActivationEvent) => {
+            return matches!(
+                trigger_event,
+                Some(GameEvent::AbilityActivated {
+                    permanents_sacrificed: Some(_),
+                    ..
+                })
+            );
+        }
         // CR 506.6 + CR 508.1b + CR 603.4: a same-attack-target co-attacker leaf
         // needs active combat and a resolvable `AttackTarget` for the excluded
         // attacker, or the leaf is unanswerable (never false under `Not`).
@@ -25129,6 +25165,7 @@ fn evaluate_trigger_condition_with_source(
             zone,
             controller: caster_scope,
             owner: owner_scope,
+            nth_spell_this_turn,
         } => trigger_subject_read(state, trigger_event, source_context).is_some_and(|read| {
             // CR 601.2a + CR 707.13: a cast from outside the game satisfies a bare
             // "was cast" but no named origin zone.
@@ -25140,6 +25177,8 @@ fn evaluate_trigger_condition_with_source(
             }) && owner_scope
                 .as_ref()
                 .is_none_or(|scope| controller_ref_matches_player(read.owner(), controller, scope))
+                && nth_spell_this_turn
+                    .is_none_or(|n| cast_ordinal_this_turn(state, read) == Some(n))
         }),
         // CR 603.4 + CR 603.6a: "put onto the battlefield with this ability" —
         // the entering object was placed by THIS trigger's source ability.
@@ -25330,6 +25369,16 @@ fn evaluate_trigger_condition_with_source(
                 loyalty_counters_removed: Some(removed),
                 ..
             }) if removed >= minimum
+        ),
+        // CR 602.2b + CR 701.21a + CR 603.4: the count of permanents the
+        // activation's own cost sacrificed, as attached to this exact
+        // activation event, at both the trigger and resolution checks.
+        TriggerCondition::PermanentsSacrificedToActivateAtLeast { minimum } => matches!(
+            trigger_event,
+            Some(GameEvent::AbilityActivated {
+                permanents_sacrificed: Some(sacrificed),
+                ..
+            }) if sacrificed >= minimum
         ),
         // CR 700.4 + CR 120.1: True when the dying creature was dealt damage by the
         // trigger source this turn.
@@ -25731,6 +25780,7 @@ fn evaluate_trigger_condition_with_source(
             // predicates — no "whose turn" semantic. Fail-closed.
             | PlayerFilter::ParentObjectTargetOwner
             | PlayerFilter::TargetPlayer
+            | PlayerFilter::ScopedPlayer
             | PlayerFilter::DeclaredPlayers { .. }
             | PlayerFilter::GrantingObjectCaster
             | PlayerFilter::ChosenPlayer { .. }
@@ -30371,6 +30421,7 @@ pub mod tests {
             stack_entry: None,
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
         };
         let seed = |effect: Effect| {
             let mut ability = ResolvedAbility::new(effect, vec![], source, PlayerId(0));
@@ -32842,6 +32893,7 @@ pub mod tests {
             stack_entry: None,
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
         };
         assert!(check_trigger_condition(
             &state,
@@ -32859,6 +32911,7 @@ pub mod tests {
             stack_entry: None,
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
         };
         assert!(!check_trigger_condition(
             &state,
@@ -52813,6 +52866,7 @@ pub mod tests {
                 zone: None,
                 controller: None,
                 owner: None,
+                nth_spell_this_turn: None,
             },
             PlayerId(0),
             Some(light_paws),
@@ -52863,6 +52917,7 @@ pub mod tests {
                 zone: None,
                 controller: None,
                 owner: None,
+                nth_spell_this_turn: None,
             },
             PlayerId(0),
             Some(light_paws),
@@ -52896,6 +52951,7 @@ pub mod tests {
             zone: Some(Zone::Graveyard),
             controller: Some(ControllerRef::You),
             owner: None,
+            nth_spell_this_turn: None,
         };
         let event = zone_changed_event(
             entering,
@@ -53033,6 +53089,7 @@ pub mod tests {
                 zone: Some(Zone::Graveyard),
                 controller: None,
                 owner: Some(ControllerRef::You),
+                nth_spell_this_turn: None,
             },
             "bare 'cast from your graveyard' must scope the origin-zone OWNER, not the caster"
         );
@@ -53127,6 +53184,7 @@ pub mod tests {
                 zone: Some(Zone::Graveyard),
                 controller: Some(ControllerRef::You),
                 owner: Some(ControllerRef::You),
+                nth_spell_this_turn: None,
             },
             "'you cast it from your graveyard' must scope both caster and owner to you"
         );
@@ -53302,6 +53360,7 @@ pub mod tests {
                     zone: None,
                     controller: None,
                     owner: None,
+                    nth_spell_this_turn: None,
                 },
                 PlayerId(0),
                 Some(light_paws),
@@ -53349,6 +53408,7 @@ pub mod tests {
                     zone: None,
                     controller: None,
                     owner: None,
+                    nth_spell_this_turn: None,
                 },
                 PlayerId(0),
                 Some(light_paws),
@@ -53384,6 +53444,7 @@ pub mod tests {
                     zone: None,
                     controller: None,
                     owner: None,
+                    nth_spell_this_turn: None,
                 },
                 PlayerId(0),
                 Some(cascade_spell),
@@ -53404,6 +53465,7 @@ pub mod tests {
                     zone: None,
                     controller: None,
                     owner: None,
+                    nth_spell_this_turn: None,
                 },
                 PlayerId(0),
                 Some(cascade_spell),
@@ -53427,6 +53489,7 @@ pub mod tests {
                     zone: None,
                     controller: None,
                     owner: None,
+                    nth_spell_this_turn: None,
                 },
                 PlayerId(0),
                 Some(source),
@@ -53507,6 +53570,7 @@ pub mod tests {
                     zone: None,
                     controller: None,
                     owner: None,
+                    nth_spell_this_turn: None,
                 },
                 PlayerId(0),
                 Some(source),
@@ -53531,6 +53595,7 @@ pub mod tests {
                     zone: Some(Zone::Hand),
                     controller: Some(ControllerRef::You),
                     owner: Some(ControllerRef::You),
+                    nth_spell_this_turn: None,
                 },
                 PlayerId(0),
                 Some(source),
@@ -53552,6 +53617,7 @@ pub mod tests {
                     zone: Some(Zone::Hand),
                     controller: Some(ControllerRef::Opponent),
                     owner: Some(ControllerRef::You),
+                    nth_spell_this_turn: None,
                 },
                 PlayerId(0),
                 Some(source),
@@ -53643,6 +53709,7 @@ pub mod tests {
                     zone: None,
                     controller: None,
                     owner: None,
+                    nth_spell_this_turn: None,
                 },
                 PlayerId(0),
                 Some(source),
@@ -53765,6 +53832,7 @@ pub mod tests {
                     zone: None,
                     controller: None,
                     owner: None,
+                    nth_spell_this_turn: None,
                 },
                 PlayerId(0),
                 Some(source),
@@ -53818,6 +53886,7 @@ pub mod tests {
                     zone: Some(Zone::Hand),
                     controller: Some(ControllerRef::You),
                     owner: Some(ControllerRef::You),
+                    nth_spell_this_turn: None,
                 },
                 PlayerId(0),
                 Some(wild_pair),
@@ -53866,6 +53935,7 @@ pub mod tests {
                 zone: None,
                 controller: None,
                 owner: None,
+                nth_spell_this_turn: None,
             }),
         };
 
@@ -53914,6 +53984,7 @@ pub mod tests {
                 zone: None,
                 controller: None,
                 owner: None,
+                nth_spell_this_turn: None,
             }),
         };
 
@@ -54069,6 +54140,7 @@ pub mod tests {
                 zone: None,
                 controller: None,
                 owner: None,
+                nth_spell_this_turn: None,
             },
             PlayerId(0),
             Some(cast_spell),
@@ -54083,6 +54155,7 @@ pub mod tests {
                 zone: None,
                 controller: None,
                 owner: None,
+                nth_spell_this_turn: None,
             },
             PlayerId(0),
             Some(cast_spell),
@@ -69561,6 +69634,7 @@ pub mod tests {
             stack_entry: Some(ObjectId(92)),
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed,
+            permanents_sacrificed: None,
         };
         let positive = event(ActivatedAbilityKind::Loyalty, Some(3));
         assert!(
@@ -70411,7 +70485,9 @@ pub mod tests {
                 AttackTargetFilter::Owner,
                 AttackTargetFilter::OwnerOrPlaneswalker,
                 AttackTargetFilter::PlayerOrPermanents,
-                AttackTargetFilter::Monarch,
+                AttackTargetFilter::DesignationHolder {
+                    designation: crate::types::ability::Designation::Monarch,
+                },
             ]
         };
         for other in every_filter() {

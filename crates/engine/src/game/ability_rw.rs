@@ -2020,9 +2020,9 @@ fn legacy_target_constraint(c: &TargetSelectionConstraint) -> bool {
 fn legacy_repeat_continuation(r: &RepeatContinuation) -> bool {
     match r {
         RepeatContinuation::WhileCondition { condition, .. } => legacy_ability_condition(condition),
-        RepeatContinuation::ControllerChoice | RepeatContinuation::UntilStopConditions { .. } => {
-            false
-        }
+        RepeatContinuation::ControllerChoice
+        | RepeatContinuation::AsManyTimesAsChosen
+        | RepeatContinuation::UntilStopConditions { .. } => false,
     }
 }
 
@@ -2113,6 +2113,7 @@ fn legacy_trigger_condition(x: &TriggerCondition) -> bool {
         | TriggerCondition::CastVariantPaidPersistent { .. }
         | TriggerCondition::ActivatedAbilityIsNonMana
         | TriggerCondition::LoyaltyCountersRemovedAtLeast { .. }
+        | TriggerCondition::PermanentsSacrificedToActivateAtLeast { .. }
         | TriggerCondition::FirstTimeObjectTappedThisTurn
         | TriggerCondition::ObjectTappedByAttackDeclaration
         // Both first-time siblings are terminal here: neither carries a legacy
@@ -2569,6 +2570,7 @@ fn legacy_player_filter(x: &PlayerFilter) -> bool {
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::GrantingObjectCaster
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::Controller
         | PlayerFilter::SourceOwner
@@ -2727,7 +2729,8 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         FilterProp::CanEnchant { target } => legacy_target_filter(target),
         FilterProp::DifferentNameFrom { filter }
         | FilterProp::TargetsOnly { filter }
-        | FilterProp::Targets { filter } => legacy_target_filter(filter),
+        | FilterProp::Targets { filter }
+        | FilterProp::AbilitySourceMatches { filter } => legacy_target_filter(filter),
         FilterProp::DistinctFrom { reference }
         | FilterProp::PairedWith { reference } => legacy_target_filter(reference),
         FilterProp::SharesQuality { reference, .. } => {
@@ -2825,7 +2828,9 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -3069,7 +3074,8 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         FilterProp::CanEnchant { target } => member_bound_target_filter(target),
         FilterProp::DifferentNameFrom { filter }
         | FilterProp::TargetsOnly { filter }
-        | FilterProp::Targets { filter } => member_bound_target_filter(filter),
+        | FilterProp::Targets { filter }
+        | FilterProp::AbilitySourceMatches { filter } => member_bound_target_filter(filter),
         FilterProp::DistinctFrom { reference }
         | FilterProp::PairedWith { reference } => member_bound_target_filter(reference),
         FilterProp::SharesQuality { reference, .. } => {
@@ -3196,7 +3202,9 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -3312,7 +3320,7 @@ fn legacy_continuous_modification(m: &ContinuousModification) -> bool {
         | ContinuousModification::AddKeyword { .. }
         | ContinuousModification::AddKeywordWithDerivedCost { .. }
         | ContinuousModification::RemoveKeyword { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::AddSubtype { .. }
@@ -4698,6 +4706,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         }
         | FilterProp::SharesQuality { .. }
         | FilterProp::Targets { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::TargetsOnly { .. }
         | FilterProp::Not { .. }
         | FilterProp::AnyOf { .. }
@@ -4767,7 +4776,9 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -5312,7 +5323,9 @@ fn rw_modal_choice(m: &ModalChoice) -> RwProfile {
 
 fn rw_repeat_continuation(r: &RepeatContinuation) -> RwProfile {
     match r {
-        RepeatContinuation::ControllerChoice => RwProfile::empty(),
+        RepeatContinuation::ControllerChoice | RepeatContinuation::AsManyTimesAsChosen => {
+            RwProfile::empty()
+        }
         RepeatContinuation::UntilStopConditions {
             stop_on_put_to_hand: _,
             stop_on_duplicate_exiled_names: _,
@@ -6843,6 +6856,7 @@ fn rw_effect(
             target,
             scope: _,
             forced_to,
+            ..
         } => {
             let mut p = ext_write(StateKind::StackShape);
             flag_legacy_write_target(&mut p, target);
@@ -8288,6 +8302,7 @@ fn rw_trigger_condition(x: &TriggerCondition) -> RwProfile {
         | TriggerCondition::CastVariantPaidPersistent { .. }
         | TriggerCondition::ActivatedAbilityIsNonMana
         | TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum: _ }
+        | TriggerCondition::PermanentsSacrificedToActivateAtLeast { minimum: _ }
         | TriggerCondition::FirstTimeObjectTappedThisTurn
         | TriggerCondition::WasType { .. }
         | TriggerCondition::AttackedThisTurn
@@ -8743,6 +8758,7 @@ fn rw_player_filter(x: &PlayerFilter) -> RwProfile {
         // CR 115.1: a declared-target read, the same read as
         // `ControllerRef::TargetPlayer` (no sibling-mutable state).
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::ChosenPlayer { .. } => RwProfile::empty(),
         // CR 603.2: the event attackers are read from the trigger event, like
@@ -11442,6 +11458,7 @@ mod tests {
             target: TargetFilter::StackSpell,
             scope: crate::types::game_state::RetargetScope::Single,
             forced_to: None,
+            new_target: None,
         }));
         assert!(
             ct.writes_external.stack_shape,
@@ -11457,6 +11474,7 @@ mod tests {
                     target: TargetFilter::StackSpell,
                     scope: crate::types::game_state::RetargetScope::Single,
                     forced_to: None,
+                    new_target: None,
                 }),
                 &batch()
             ),

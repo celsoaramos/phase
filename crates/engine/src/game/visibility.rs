@@ -8452,6 +8452,7 @@ mod tests {
                     max: None,
                     trigger_event: Some(event.clone()),
                     constraint: None,
+                    eligibility: None,
                 },
             ),
             (

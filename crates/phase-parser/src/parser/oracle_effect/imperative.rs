@@ -74,6 +74,7 @@ use crate::types::ability::{
     TypedFilter, ZoneChoiceCandidateSource, ZoneOwner, ZoneRef,
 };
 use crate::types::ability::{ChoiceRepetition, DistributedZoneChoice};
+use crate::types::ability::{SharedQuality, SharedQualityRelation};
 use crate::types::card_type::CoreType;
 use crate::types::phase::{Phase, PhaseGroup, TurnSegment};
 use crate::types::player::PlayerCounterKind;
@@ -337,10 +338,23 @@ fn parse_library_owner_or_opponent_scope<'a>(
     {
         return Some(found);
     }
-    tag::<_, _, OracleError<'_>>("each opponent's library")
-        .parse(input)
-        .ok()
-        .map(|(tail, _)| (tail, TargetFilter::Opponent))
+    alt((
+        value(
+            TargetFilter::Opponent,
+            tag::<_, _, OracleError<'_>>("each opponent's library"),
+        ),
+        // CR 603.2c + CR 608.2c: "each of those opponents' libraries" after a
+        // "deal damage to your opponents" batch trigger names one library per
+        // opponent the batch names (Breeches, Brazen Plunderer).
+        value(
+            TargetFilter::PlayerMatching {
+                player: Box::new(PlayerFilter::TriggeringPlayer),
+            },
+            tag("each of those opponents' libraries"),
+        ),
+    ))
+    .parse(input)
+    .ok()
 }
 
 /// CR 701.20a + CR 701.20e: Step over the head noun of a dig instruction — the
@@ -2048,6 +2062,29 @@ fn parse_discard_unless_filter<'a>(
 /// not recognized, so the instruction fails closed; the inner `None` means a
 /// plain "card(s)", which any card in the hand satisfies.
 pub(super) fn parse_discard_noun_filter(noun: &str) -> Option<Option<TargetFilter>> {
+    // CR 201.2a + CR 109.2a: "<noun> with the same name as another card in
+    // their hand" (Hint of Insanity) compares each card of the discarding
+    // player's hand with the other cards of that same hand.
+    if let Some((base, relation)) = parse_discard_hand_name_relation(noun) {
+        let property = FilterProp::SharesQuality {
+            quality: SharedQuality::Name,
+            reference: Some(Box::new(relation)),
+            relation: SharedQualityRelation::Shares,
+        };
+        return Some(Some(match parse_discard_noun_filter(base)? {
+            None => TargetFilter::Typed(TypedFilter::card().properties(vec![property])),
+            Some(TargetFilter::Typed(mut typed)) => {
+                typed.properties.push(property);
+                TargetFilter::Typed(typed)
+            }
+            Some(filter) => TargetFilter::And {
+                filters: vec![
+                    filter,
+                    TargetFilter::Typed(TypedFilter::default().properties(vec![property])),
+                ],
+            },
+        }));
+    }
     // CR 201.2a + CR 608.2c: a trailing "with that name" binds the discard to the
     // card name chosen earlier in this resolution (Brain Pry). It composes onto
     // whatever type qualifier precedes it.
@@ -2079,6 +2116,42 @@ pub(super) fn parse_discard_noun_filter(noun: &str) -> Option<Option<TargetFilte
             filters: vec![filter, TargetFilter::HasChosenName],
         }),
     })
+}
+
+/// CR 201.2a + CR 109.2a: split "<base> with the same name as another <noun>
+/// in their hand" into the base noun and the reference population: the other
+/// cards (CR 201.2a compares two or more objects, so "another" excludes the
+/// compared card) in the discarding player's hand. The discard filter is
+/// evaluated with that player as the scoped player, so `Owned { ScopedPlayer }`
+/// names the same hand the discard reads.
+fn parse_discard_hand_name_relation(noun: &str) -> Option<(&str, TargetFilter)> {
+    let lower = noun.to_lowercase();
+    let (_, (base, reference_noun)) = (
+        terminated(
+            take_until::<_, _, OracleError<'_>>(" with the same name as another "),
+            tag(" with the same name as another "),
+        ),
+        terminated(
+            take_until(" in their hand"),
+            all_consuming((tag(" in their hand"), opt(tag(".")))),
+        ),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    let reference = match parse_discard_noun_filter(reference_noun)? {
+        None => TypedFilter::card(),
+        Some(TargetFilter::Typed(typed)) => typed,
+        Some(_) => return None,
+    };
+    let mut reference = reference;
+    reference.properties.extend([
+        FilterProp::Another,
+        FilterProp::InZone { zone: Zone::Hand },
+        FilterProp::Owned {
+            controller: ControllerRef::ScopedPlayer,
+        },
+    ]);
+    Some((&noun[..base.len()], TargetFilter::Typed(reference)))
 }
 
 /// CR 608.2k + CR 202.3: the noun of "discard all <noun> with that spell's mana
@@ -2143,6 +2216,10 @@ fn outside_chosen_set(filter: TargetFilter) -> TargetFilter {
 }
 
 fn discard_all_filter_is_representable(filter: &TargetFilter) -> bool {
+    // CR 109.2a: a name-relation reference may name its own zone (the hand of
+    // Hint of Insanity's "another card in their hand"); only the discarded
+    // pool itself must not.
+    let filter = &without_name_relation_references(filter);
     !crate::types::ability::filter_contains_filter_prop(filter, &|prop| {
         matches!(prop, FilterProp::InZone { .. })
             || matches!(prop, FilterProp::Cmc { value, .. }
@@ -2152,6 +2229,40 @@ fn discard_all_filter_is_representable(filter: &TargetFilter) -> bool {
                     ObjectScope::Demonstrative,
                 ))
     })
+}
+
+/// The discard pool filter with its name-relation (`SharesQuality { Name }`)
+/// properties removed, so a check of the pool does not read the reference
+/// population nested inside them.
+fn without_name_relation_references(filter: &TargetFilter) -> TargetFilter {
+    match filter {
+        TargetFilter::Typed(typed) => {
+            let mut typed = typed.clone();
+            typed.properties.retain(|prop| {
+                !matches!(
+                    prop,
+                    FilterProp::SharesQuality {
+                        quality: SharedQuality::Name,
+                        ..
+                    }
+                )
+            });
+            TargetFilter::Typed(typed)
+        }
+        TargetFilter::And { filters } => TargetFilter::And {
+            filters: filters
+                .iter()
+                .map(without_name_relation_references)
+                .collect(),
+        },
+        TargetFilter::Or { filters } => TargetFilter::Or {
+            filters: filters
+                .iter()
+                .map(without_name_relation_references)
+                .collect(),
+        },
+        other => other.clone(),
+    }
 }
 
 /// CR 201.4a: the gap an "all … with that name" discard lowers to when the
@@ -2461,6 +2572,23 @@ pub(super) fn add_another_to_filter_recursive(filter: &mut TargetFilter) {
 
 fn add_another_to_legs(filter: &mut TargetFilter) {
     match filter {
+        // CR 608.2c + CR 115.1: "another attacking creature with lesser power"
+        // after a declared target (Kamiz, Obscura Oculus) — "another" contrasts
+        // with that target, whose power the class is compared against, not
+        // with the ability source.
+        TargetFilter::Typed(typed)
+            if typed
+                .properties
+                .iter()
+                .any(crate::parser::oracle_target::compares_with_declared_target) =>
+        {
+            let distinct = FilterProp::DistinctFrom {
+                reference: Box::new(TargetFilter::ParentTarget),
+            };
+            if !typed.properties.contains(&distinct) {
+                typed.properties.push(distinct);
+            }
+        }
         TargetFilter::Typed(typed) if !typed.properties.contains(&FilterProp::Another) => {
             typed.properties.push(FilterProp::Another);
         }
@@ -2944,6 +3072,18 @@ pub(super) fn parse_targeted_action_ast(
         // share the exclusion across both legs.
         if matches!(count_word, CountWord::SourceExclusion) {
             add_another_to_filter_recursive(&mut target);
+        }
+        // CR 115.1 + CR 608.2k: "sacrifice a permanent other than that creature
+        // [or this Equipment]" (Saw) excludes the clause's object antecedent
+        // through the shared distinctness rider.
+        let (target, rem) = super::apply_other_than_that_object_suffix(target, rem, ctx);
+        // CR 109.1: an exclusion the rider could not attach must not be dropped.
+        if nom_parse_lower(&rem.trim_start().to_lowercase(), |input| {
+            value((), tag::<_, _, OracleError<'_>>("other than ")).parse(input)
+        })
+        .is_some()
+        {
+            return None;
         }
         // CR 301.5a + CR 701.21a: "sacrifice an Equipment attached to ~" names a population,
         // not every Equipment you control (Outfitted Jouster; Three Dog, Galaxy News DJ).
@@ -10814,19 +10954,27 @@ pub(super) fn parse_utility_imperative_ast(
             target: TargetFilter::AttachedTo,
         });
     }
-    // CR 701.3d: "unattach it" names one attachment by anaphor and no host, so
-    // it is unattached from whatever it is attached to. Only a parent-referent
-    // anaphor is admitted: other operands ("unattach ~", "unattach enchanted
-    // Equipment") have no resolver binding here and stay unimplemented.
+    // CR 701.3d: "unattach it" / "unattach enchanted Equipment" names one
+    // attachment and no host, so it is unattached from whatever it is attached
+    // to. Admitted operands are a parent-referent anaphor and the source's own
+    // host ("enchanted <type>" / "equipped <type>", Carry Away) — both name a
+    // known object without a target. Other operands stay unimplemented.
     if let Some(((), object_text)) = nom_on_lower(text, lower, |input| {
         value((), tag("unattach ")).parse(input)
     }) {
         let (attachment, rem) = parse_target_with_ctx(object_text, ctx);
+        let names_source_host = matches!(
+            &attachment,
+            TargetFilter::Typed(tf) if tf.properties.iter().any(|p| {
+                matches!(p, FilterProp::EnchantedBy | FilterProp::EquippedBy)
+            })
+        );
         if rem.trim().is_empty()
-            && matches!(
-                attachment,
-                TargetFilter::ParentTarget | TargetFilter::ParentTargetSlot { .. }
-            )
+            && (names_source_host
+                || matches!(
+                    attachment,
+                    TargetFilter::ParentTarget | TargetFilter::ParentTargetSlot { .. }
+                ))
         {
             return Some(UtilityImperativeAst::UnattachAll {
                 attachment,
@@ -11445,6 +11593,15 @@ fn parse_attach_recipient<'a>(text: &'a str, ctx: &mut ParseContext) -> (TargetF
         let lower = trimmed.to_ascii_lowercase();
         if parse_gendered_attach_self_recipient(lower.trim()).is_ok() {
             return (TargetFilter::SelfRef, &trimmed[lower.len()..]);
+        }
+        // CR 608.2c: inside a per-member iteration ("for each of those tokens,
+        // you may attach an Equipment you control to it"), a bare "it" host
+        // names that iteration's member, the nearest antecedent, not the whole
+        // population the chain's producer made.
+        if parse_neuter_attach_self_recipient(lower.trim()).is_ok() {
+            if let Some(member) = ctx.iterated_member_ref.clone() {
+                return (member, &trimmed[lower.len()..]);
+            }
         }
         // CR 608.2c: a bare "it" host names what the chain's most recent
         // producer made, whatever the attachment operand is.
@@ -12742,7 +12899,11 @@ enum GraveyardTopOwner {
     /// CR 506.2 + CR 404.2: "defending player's graveyard" (Bone Dancer): the
     /// object phrase binds the one defending player as the owner.
     DefendingPlayer,
-    /// Any other owner ("their", "target player's", "an opponent's", "a"),
+    /// CR 115.1 + CR 404.2: "target player's graveyard" / "target opponent's
+    /// graveyard" (Guiding Spirit): the object phrase binds the targeted player
+    /// as the owner (`FilterProp::Owned`).
+    TargetPlayer,
+    /// Any other owner ("their", "an opponent's", "a"),
     /// which the object phrase does not bind to one player yet.
     Other,
 }
@@ -12774,6 +12935,14 @@ fn parse_graveyard_top_source_owner(input: &str) -> Option<(&str, GraveyardTopOw
     .is_ok()
     {
         GraveyardTopOwner::DefendingPlayer
+    } else if alt((
+        tag::<_, _, OracleError<'_>>("target player's "),
+        tag("target opponent's "),
+    ))
+    .parse(rest)
+    .is_ok()
+    {
+        GraveyardTopOwner::TargetPlayer
     } else {
         GraveyardTopOwner::Other
     };
@@ -22552,8 +22721,11 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                     Some(count),
                     Some(ObjectSelectionEligibility::RemovableCounter { counter_type }),
                 ),
+                // The removal leads ("each of N", "any number of") never yield
+                // a one-per-quality selection; it would carry no fixed count.
                 ObjectSelectionCardinality::AnyNumber
-                | ObjectSelectionCardinality::AtRandom { .. } => (0, None, None),
+                | ObjectSelectionCardinality::AtRandom { .. }
+                | ObjectSelectionCardinality::OnePerDistinct { .. } => (0, None, None),
             };
             let mut clause = parsed_clause(Effect::ChooseObjectsIntoTrackedSet {
                 chooser: TargetFilter::Controller,
@@ -24160,6 +24332,18 @@ pub(super) fn parse_zone_counter_ast<'a>(
                 count,
                 target_condition,
             }) = super::counter::try_parse_put_chosen_counter(&after_put.to_ascii_lowercase())
+                .filter(|effect| {
+                    // CR 608.2d: a choice among "those tokens" needs a token
+                    // creation earlier in the chain to name them.
+                    ctx.token_created_in_chain
+                        || !matches!(
+                            effect,
+                            Effect::PutChosenCounter {
+                                target: TargetFilter::LastCreated,
+                                ..
+                            }
+                        )
+                })
             {
                 return Some(Ok(ZoneCounterImperativeAst::PutChosenCounter {
                     target,

@@ -525,7 +525,7 @@ impl<'a> CopyExceptionOperation<'a> {
             | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
             | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
             | ContinuousModification::GrantReplacement { .. }
-            | ContinuousModification::RemoveAllAbilities
+            | ContinuousModification::RemoveAllAbilities { .. }
             | ContinuousModification::RemoveType { .. }
             | ContinuousModification::RemoveSubtype { .. }
             | ContinuousModification::SetDynamicPower { .. }

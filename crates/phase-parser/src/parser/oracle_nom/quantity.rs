@@ -279,9 +279,9 @@ pub(in crate::parser) fn player_property_leader_filter(
                 PlayerRelation::Opponent => PlayerScope::Opponent {
                     aggregate: AggregateFunction::Max,
                 },
-                PlayerRelation::Controller | PlayerRelation::AttackedByTriggeringPlayer => {
-                    return None
-                }
+                PlayerRelation::Controller
+                | PlayerRelation::AttackedByTriggeringPlayer
+                | PlayerRelation::Defending => return None,
             };
             Some(PlayerFilter::PlayerAttribute {
                 relation,
@@ -830,6 +830,12 @@ fn controller_you_or_they<'a>(
             }
             (ControllerSubject::Anaphoric(PlayerAnaphor::They), ControllerTense::Present) => {
                 bind_controller_phrase(&phrase, antecedents)
+            }
+            // CR 608.2c: "that player controls" binds only to a "that player"
+            // the caller declared (a phase trigger's intervening-if — Mask of
+            // Intolerance); without one the phrase declines.
+            (ControllerSubject::Anaphoric(PlayerAnaphor::ThatPlayer), ControllerTense::Present) => {
+                antecedents.declared_that_player.clone()
             }
             (ControllerSubject::Direct(_), _) | (ControllerSubject::Anaphoric(_), _) => None,
         }
@@ -4483,7 +4489,9 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -4526,6 +4534,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -5818,7 +5827,12 @@ fn parse_for_each_life_change_players(input: &str) -> OracleResult<'_, QuantityR
         // The population axis above yields only Opponent or All; a Controller
         // population has no "for each player" reading and is not constructible
         // here. Fail closed rather than fabricate a filter.
-        (PlayerRelation::Controller | PlayerRelation::AttackedByTriggeringPlayer, _) => {
+        (
+            PlayerRelation::Controller
+            | PlayerRelation::AttackedByTriggeringPlayer
+            | PlayerRelation::Defending,
+            _,
+        ) => {
             return Err(oracle_err(input));
         }
     };
@@ -7637,7 +7651,7 @@ fn parse_target_life_ref(input: &str) -> OracleResult<'_, QuantityRef> {
 /// the "there are N ..." condition form (see `parse_there_are_conditions` in
 /// `oracle_nom/condition.rs`) share a single tag authority. The singular form
 /// appears after "for each"; the plural form appears after "the number of".
-fn parse_basic_land_types_among_lands_controlled_by_ref<'a>(
+pub(crate) fn parse_basic_land_types_among_lands_controlled_by_ref<'a>(
     input: &'a str,
     antecedents: &PlayerAntecedents,
 ) -> OracleResult<'a, QuantityRef> {

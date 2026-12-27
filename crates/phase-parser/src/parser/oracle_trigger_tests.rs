@@ -2046,6 +2046,7 @@ fn extract_hand_cast_battlefield_threshold_leaves_effect_text() {
             zone: Some(crate::types::zones::Zone::Hand),
             controller: Some(ControllerRef::You),
             owner: Some(ControllerRef::You),
+            ..
         }
     ));
     let TriggerCondition::QuantityComparison {
@@ -2159,6 +2160,7 @@ fn extract_zoned_cast_and_threshold_preserves_graveyard_and_exile_scopes() {
                 zone: Some(zone),
                 controller: Some(ControllerRef::You),
                 owner,
+                ..
             } => {
                 assert_eq!(zone, &expected_zone, "unexpected origin zone for {origin}");
                 assert_eq!(
@@ -5980,6 +5982,7 @@ fn trigger_intervening_if_negated_cast_from_hand_chainer() {
                         zone: Some(Zone::Hand),
                         controller: Some(ControllerRef::You),
                         owner: Some(ControllerRef::You),
+                        ..
                     }
                 ),
                 "expected WasCast {{ zone: Hand, you/you }}, got {:?}",
@@ -7936,7 +7939,9 @@ fn trigger_attacks_the_monarch_scopes_to_monarch_filter() {
     assert_eq!(def.mode, TriggerMode::Attacks);
     assert_eq!(
         def.attack_target_filter,
-        Some(AttackTargetFilter::Monarch),
+        Some(AttackTargetFilter::DesignationHolder {
+            designation: crate::types::ability::Designation::Monarch
+        }),
         "'attacks the monarch' must scope the attack target to the Monarch filter"
     );
     // The subject "equipped creature" scopes the attacker via `valid_card`
@@ -10464,7 +10469,7 @@ fn extract_if_condition_negated_cast_from_hand() {
                 TriggerCondition::WasCast {
                     zone: Some(Zone::Hand),
                     controller: Some(ControllerRef::You),
-                    owner: Some(ControllerRef::You),
+                    owner: Some(ControllerRef::You), ..
                 }
             )
         ),
@@ -10491,6 +10496,7 @@ fn extract_if_condition_cast_from_hand() {
                 zone: Some(Zone::Hand),
                 controller: Some(ControllerRef::You),
                 owner: Some(ControllerRef::You),
+                ..
             })
         ),
         "expected WasCast {{ zone: Hand, you/you }}, got {cond:?}",
@@ -10515,6 +10521,7 @@ fn extract_if_condition_cast_from_exile_owner_unscoped() {
                 zone: Some(Zone::Exile),
                 controller: Some(ControllerRef::You),
                 owner: None,
+                ..
             })
         ),
         "expected WasCast {{ zone: Exile, caster=you, owner=None }}, got {cond:?}",
@@ -24765,9 +24772,10 @@ fn trigger_may_have_self_become_named_equipment_if_you_do() {
     ));
     let sub_modifications = &static_abilities[0].modifications;
     assert!(
-        sub_modifications
-            .iter()
-            .any(|modification| matches!(modification, ContinuousModification::RemoveAllAbilities)),
+        sub_modifications.iter().any(|modification| matches!(
+            modification,
+            ContinuousModification::RemoveAllAbilities { .. }
+        )),
         "expected RemoveAllAbilities in {sub_modifications:?}",
     );
 }
@@ -36497,6 +36505,7 @@ fn trigger_self_and_or_other_nontoken_creatures_enter() {
                         zone: None,
                         controller: None,
                         owner: None,
+                        nth_spell_this_turn: None,
                     }),
                 }
             );
@@ -36531,6 +36540,7 @@ fn trigger_if_it_wasnt_cast() {
                 zone: None,
                 controller: None,
                 owner: None,
+                nth_spell_this_turn: None,
             }),
         })
     );
@@ -44088,6 +44098,7 @@ fn split_graveyard_origin_owner_axes() {
                 zone: Some(Zone::Graveyard),
                 controller: Some(ControllerRef::You),
                 owner: cast_owner,
+                nth_spell_this_turn: None,
             }
         );
     }
@@ -44112,6 +44123,7 @@ fn graveyard_origin_or(
                 zone: Some(Zone::Graveyard),
                 controller: caster,
                 owner: cast_owner,
+                nth_spell_this_turn: None,
             },
         ],
     }
@@ -44179,6 +44191,7 @@ fn batched_partitive_graveyard_origin_positive_matrix() {
             zone: Some(Zone::Graveyard),
             controller: None,
             owner: None,
+            nth_spell_this_turn: None,
         }
     );
 }
@@ -44268,6 +44281,7 @@ fn exile_origin_condition_extraordinary_journey() {
                 zone: Some(Zone::Exile),
                 controller: None,
                 owner: None,
+                nth_spell_this_turn: None,
             },
         ],
     };
@@ -50313,7 +50327,9 @@ fn you_attack_head_tail_grammar() {
         (
             "whenever you attack the monarch",
             Some(AttackedPlayer {
-                target: AttackTargetFilter::Monarch,
+                target: AttackTargetFilter::DesignationHolder {
+                    designation: crate::types::ability::Designation::Monarch,
+                },
                 attacker_filter: None,
             }),
         ),
@@ -50325,7 +50341,12 @@ fn you_attack_head_tail_grammar() {
         ("whenever you attack enchanted opponent", Some(Unrecognized)),
         (
             "whenever you attack the player who has the initiative",
-            Some(Unrecognized),
+            Some(AttackedPlayer {
+                target: AttackTargetFilter::DesignationHolder {
+                    designation: crate::types::ability::Designation::Initiative,
+                },
+                attacker_filter: None,
+            }),
         ),
         ("whenever you attacked this turn", None),
         ("whenever you attack.", None),
@@ -50426,18 +50447,11 @@ fn you_attack_head_tail_grammar() {
 /// another legendary creature" are modelled instead.
 #[test]
 fn you_attack_unrecognized_tail_fails_closed() {
-    for (line, name, head) in [
-        (
-            "Whenever you attack with both ~ and its partner, support 4 and investigate four times.",
-            "Sol, Advocate Eternal",
-            "Whenever you attack with both ~ and its partner",
-        ),
-        (
-            "Whenever you attack the player who has the initiative, create a Treasure token.",
-            "Loot Dispute",
-            "Whenever you attack the player who has the initiative",
-        ),
-    ] {
+    for (line, name, head) in [(
+        "Whenever you attack with both ~ and its partner, support 4 and investigate four times.",
+        "Sol, Advocate Eternal",
+        "Whenever you attack with both ~ and its partner",
+    )] {
         let mode = parse_trigger_line(line, name).mode;
         assert_eq!(mode, TriggerMode::Unknown(head.to_string()), "{name}");
     }
@@ -52684,7 +52698,9 @@ fn attacks_a_player_alone_composes_with_player_destinations_cr_506_6() {
     assert_eq!(monarch.mode, TriggerMode::Attacks);
     assert_eq!(
         monarch.attack_target_filter,
-        Some(AttackTargetFilter::Monarch)
+        Some(AttackTargetFilter::DesignationHolder {
+            designation: crate::types::ability::Designation::Monarch
+        })
     );
     assert_eq!(monarch.condition, expected_condition);
 

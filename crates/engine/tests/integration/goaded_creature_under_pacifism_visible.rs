@@ -265,7 +265,7 @@ fn sound_of_drums_uses_auras_controller_and_survives_layer_refresh() {
         P0,
         Duration::Permanent,
         TargetFilter::SpecificObject { id: host },
-        vec![ContinuousModification::RemoveAllAbilities],
+        vec![ContinuousModification::RemoveAllAbilities { except: None }],
         None,
     );
     evaluate_layers(&mut recipient_abilities_removed);
@@ -282,7 +282,7 @@ fn sound_of_drums_uses_auras_controller_and_survives_layer_refresh() {
         P1,
         Duration::Permanent,
         TargetFilter::SpecificObject { id: aura },
-        vec![ContinuousModification::RemoveAllAbilities],
+        vec![ContinuousModification::RemoveAllAbilities { except: None }],
         None,
     );
     evaluate_layers(&mut aura_abilities_removed);
@@ -434,7 +434,7 @@ fn war_games_registered_chapter_token_tracks_saga_presence() {
         P1,
         Duration::Permanent,
         TargetFilter::SpecificObject { id: saga },
-        vec![ContinuousModification::RemoveAllAbilities],
+        vec![ContinuousModification::RemoveAllAbilities { except: None }],
         None,
     );
     evaluate_layers(&mut ability_lost);

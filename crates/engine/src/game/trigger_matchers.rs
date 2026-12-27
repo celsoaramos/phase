@@ -2770,7 +2770,7 @@ pub(super) fn attack_firings(
                 trigger.attack_target_filter,
                 Some(
                     AttackTargetFilter::Player
-                        | AttackTargetFilter::Monarch
+                        | AttackTargetFilter::DesignationHolder { .. }
                         | AttackTargetFilter::PlayerOrPlaneswalker
                 )
             );
@@ -3071,24 +3071,13 @@ fn attack_target_matches(
     source_context: &TriggerSourceContext,
 ) -> bool {
     if let Some(filter) = trigger.attack_target_filter.as_ref() {
-        if !attack_target_type_matches(target, filter) {
+        let defending_player = crate::game::combat::defending_player_for_target_or(
+            state,
+            target,
+            fallback_defending_player,
+        );
+        if !attack_target_filter_matches(state, target, defending_player, filter) {
             return false;
-        }
-        // CR 725.1: "attacks the monarch" additionally requires the defending
-        // player to currently hold the monarch designation. The monarch is a
-        // dynamic single-player identity, so it cannot be evaluated by the pure
-        // type matcher above — it is checked here against `state.monarch`. If no
-        // player is the monarch (CR 725.1), the trigger does not fire (The Spear
-        // of Bashenga).
-        if matches!(filter, crate::types::triggers::AttackTargetFilter::Monarch) {
-            let defending_player = crate::game::combat::defending_player_for_target_or(
-                state,
-                target,
-                fallback_defending_player,
-            );
-            if state.monarch != Some(defending_player) {
-                return false;
-            }
         }
     }
 
@@ -3101,6 +3090,38 @@ fn attack_target_matches(
         valid_player_matches(trigger, state, defending_player, source_context)
     } else {
         true
+    }
+}
+
+/// CR 508.3a + CR 725.1 + CR 726.1: the single authority for an attacked
+/// object against a trigger's `attack_target_filter`. The type of the attacked
+/// object is checked by [`attack_target_type_matches`]; "attacks the monarch" /
+/// "attack the player who has the initiative" additionally requires
+/// `defending_player` to hold the designation now. The holder is a dynamic
+/// single-player identity, so it is read from the live state; while nobody holds
+/// it, the filter matches nothing (The Spear of Bashenga, Loot Dispute).
+pub(super) fn attack_target_filter_matches(
+    state: &GameState,
+    target: crate::game::combat::AttackTarget,
+    defending_player: PlayerId,
+    filter: &crate::types::triggers::AttackTargetFilter,
+) -> bool {
+    if !attack_target_type_matches(target, filter) {
+        return false;
+    }
+    match filter {
+        crate::types::triggers::AttackTargetFilter::DesignationHolder { designation } => {
+            state.designation_holder(*designation) == Some(defending_player)
+        }
+        crate::types::triggers::AttackTargetFilter::Player
+        | crate::types::triggers::AttackTargetFilter::Planeswalker { .. }
+        | crate::types::triggers::AttackTargetFilter::PlayerOrPlaneswalker
+        | crate::types::triggers::AttackTargetFilter::Battle
+        | crate::types::triggers::AttackTargetFilter::Owner
+        | crate::types::triggers::AttackTargetFilter::OwnerOrPlaneswalker
+        | crate::types::triggers::AttackTargetFilter::PlayerOrPermanents
+        | crate::types::triggers::AttackTargetFilter::PlayerAttackedBySourceThisTurn
+        | crate::types::triggers::AttackTargetFilter::PlaneswalkerWithSubtype { .. } => true,
     }
 }
 
@@ -3124,10 +3145,10 @@ pub(super) fn attack_target_type_matches(
             crate::types::triggers::AttackTargetFilter::Battle,
             crate::game::combat::AttackTarget::Battle(_)
         ) | (
-            // CR 725.1: "attacks the monarch" is a Player-type attack; the
-            // monarch-identity constraint is applied statefully in
-            // `attack_target_matches` (The Spear of Bashenga).
-            crate::types::triggers::AttackTargetFilter::Monarch,
+            // CR 725.1 + CR 726.1: "attacks the monarch" / "the player who has
+            // the initiative" is a Player-type attack; the holder constraint is
+            // applied statefully in `attack_target_matches`.
+            crate::types::triggers::AttackTargetFilter::DesignationHolder { .. },
             crate::game::combat::AttackTarget::Player(_)
         )
     )
@@ -5517,7 +5538,14 @@ fn becomes_blocked_attacker_matches(
                     .attackers
                     .iter()
                     .find(|info| info.object_id == attacker)
-                    .is_some_and(|info| attack_target_type_matches(info.attack_target, filter))
+                    .is_some_and(|info| {
+                        attack_target_filter_matches(
+                            state,
+                            info.attack_target,
+                            info.defending_player,
+                            filter,
+                        )
+                    })
             })
         })
 }
@@ -5996,11 +6024,14 @@ pub(super) fn matching_you_attack_unblocked_pairs(
             }) {
                 return None;
             }
-            if trigger
-                .attack_target_filter
-                .as_ref()
-                .is_some_and(|filter| !attack_target_type_matches(attacker.attack_target, filter))
-            {
+            if trigger.attack_target_filter.as_ref().is_some_and(|filter| {
+                !attack_target_filter_matches(
+                    state,
+                    attacker.attack_target,
+                    attacker.defending_player,
+                    filter,
+                )
+            }) {
                 return None;
             }
             if trigger.valid_target.is_some() {
@@ -6083,11 +6114,14 @@ pub(super) fn matching_you_attack_pairs(
             // battle") lives solely in `attack_target_filter`; `valid_target` carries
             // only attacking-player scope (CR 506.2), mirroring
             // `matching_you_attack_unblocked_pairs`.
-            if trigger
-                .attack_target_filter
-                .as_ref()
-                .is_some_and(|filter| !attack_target_type_matches(target, filter))
-            {
+            if trigger.attack_target_filter.as_ref().is_some_and(|filter| {
+                let defending = crate::game::combat::defending_player_for_target_or(
+                    state,
+                    target,
+                    *defending_player,
+                );
+                !attack_target_filter_matches(state, target, defending, filter)
+            }) {
                 return None;
             }
             Some((*id, target))
@@ -6109,7 +6143,7 @@ pub(super) fn you_attack_binds_attacked_player(trig_def: &TriggerDefinition) -> 
         trig_def.attack_target_filter,
         Some(
             crate::types::triggers::AttackTargetFilter::Player
-                | crate::types::triggers::AttackTargetFilter::Monarch
+                | crate::types::triggers::AttackTargetFilter::DesignationHolder { .. }
         )
     )
 }
@@ -7981,7 +8015,7 @@ mod tests {
     }
 
     /// Issue #5249 — The Spear of Bashenga: "Whenever equipped creature attacks
-    /// the monarch, ...". `AttackTargetFilter::Monarch` is a Player-type attack
+    /// the monarch, ...". `AttackTargetFilter::DesignationHolder` is a Player-type attack
     /// whose defending player must currently hold the monarch designation
     /// (CR 725.1). The identity check is stateful (`state.monarch`), so it lives
     /// in `attack_target_matches`, not the pure type matcher. Attacking the
@@ -7991,7 +8025,11 @@ mod tests {
     fn attack_target_matches_monarch_requires_monarch_defender() {
         let mut state = setup();
         let mut trigger = make_trigger(TriggerMode::Attacks);
-        trigger.attack_target_filter = Some(crate::types::triggers::AttackTargetFilter::Monarch);
+        trigger.attack_target_filter = Some(
+            crate::types::triggers::AttackTargetFilter::DesignationHolder {
+                designation: crate::types::ability::Designation::Monarch,
+            },
+        );
         let source_id = ObjectId(99);
 
         // P1 is the monarch; attacking P1 matches.
@@ -9964,6 +10002,7 @@ mod tests {
                     stack_entry: None,
                     activation_cost: BoundActivationCost::Cost(Box::new(AbilityCost::Tap)),
                     loyalty_counters_removed: None,
+                    permanents_sacrificed: None,
                 },
                 trigger,
                 &test_trigger_source_context(&state, source),
@@ -10013,6 +10052,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             },
             &trigger,
             &test_trigger_source_context(&state, source),
@@ -10029,6 +10069,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             },
             &trigger,
             &test_trigger_source_context(&state, source),
@@ -10072,6 +10113,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             },
             &trigger,
             &test_trigger_source_context(&state, source),
@@ -10088,6 +10130,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             },
             &trigger,
             &test_trigger_source_context(&state, source),
@@ -10133,6 +10176,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             };
             assert!(!match_ability_activated(
                 &collected, &trigger, &context, &state
@@ -10235,6 +10279,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             },
             &trigger,
             &test_trigger_source_context(&state, regulator),
@@ -10269,6 +10314,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             },
             &trigger,
             &test_trigger_source_context(&state, source),
@@ -10284,6 +10330,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             },
             &trigger,
             &test_trigger_source_context(&state, source),
@@ -10318,6 +10365,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             },
             &trigger,
             &test_trigger_source_context(&state, regulator),
@@ -10354,6 +10402,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             },
             &trigger,
             &test_trigger_source_context(&state, regulator),
@@ -10391,6 +10440,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             },
             &trigger,
             &test_trigger_source_context(&state, regulator),
@@ -10443,6 +10493,7 @@ mod tests {
                     stack_entry: None,
                     activation_cost: crate::types::events::BoundActivationCost::Unknown,
                     loyalty_counters_removed: None,
+                    permanents_sacrificed: None,
                 };
                 assert_eq!(
                     match_loyalty_ability_activated(&event, &trigger, &context, state),
@@ -10532,6 +10583,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             };
             let matches = |state: &GameState, player, source| {
                 match_loyalty_ability_activated(
@@ -22054,7 +22106,12 @@ mod tests {
             "a restriction-only scope binds no attacked player"
         );
         // Paired positives: the player-typed slots still bind.
-        for filter in [AttackTargetFilter::Player, AttackTargetFilter::Monarch] {
+        for filter in [
+            AttackTargetFilter::Player,
+            AttackTargetFilter::DesignationHolder {
+                designation: crate::types::ability::Designation::Monarch,
+            },
+        ] {
             let mut sibling = make_trigger(TriggerMode::Attacks);
             sibling.attack_target_filter = Some(filter);
             assert!(

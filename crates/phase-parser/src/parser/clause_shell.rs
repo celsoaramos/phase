@@ -429,9 +429,18 @@ fn try_peel_opponent_may_prefix(
         value((), tag("each player may ")).parse(i)
     }) {
         let rest_lower = rest.trim_start().to_lowercase();
+        // CR 608.2g + CR 118.9: "each player may cast <card> without paying
+        // its mana cost" (Guff Rewrites History) is a cast each player makes
+        // while the spell resolves, so it fans out per player like any other
+        // optional instruction; only the lingering play/cast permission
+        // (Rocco, Street Chef) keeps its subject for the grant parser.
         if alt((tag::<_, _, OracleError<'_>>("play "), tag("cast ")))
             .parse(rest_lower.as_str())
             .is_err()
+            || crate::parser::oracle_nom::primitives::scan_contains(
+                &rest_lower,
+                "without paying its mana cost",
+            )
         {
             return Some((None, Some(PlayerFilter::All), rest.to_string()));
         }
@@ -595,6 +604,17 @@ fn is_specialized_duration_carrier(text_lower: &str) -> bool {
         // requires the " this turn" suffix to discriminate the turn-scoped
         // grant from the printed static ("on each of your turns") form.
         parse_additional_land_head,
+        // CR 603.7: "when you cast it this turn, <body> until end of turn"
+        // (Havengul Lich) — the duration belongs to the delayed trigger's
+        // body, which `try_parse_when_you_cast_parent` parses whole.
+        value(
+            (),
+            (
+                tag("when you cast "),
+                alt((tag("it"), tag("that card"), tag("that spell"))),
+                tag(" this turn, "),
+            ),
+        ),
     ))
     .parse(text_lower);
     bare_tracked_exile_grant || head.is_ok()

@@ -11519,10 +11519,12 @@ fn parse_combat_context_conditions(input: &str) -> OracleResult<'_, StaticCondit
     .parse(input)
 }
 
-/// CR 509.1b: "defending player controls a/an [type]" → DefendingPlayerControls.
+/// CR 509.1b: "defending player controls a/an [type]" → DefendingPlayerControls;
+/// "defending player controls no [type]" (Kjeldoran Guard) → its negation.
 fn parse_defending_player_controls(input: &str) -> OracleResult<'_, StaticCondition> {
     let (rest, _) = tag("defending player controls ").parse(input)?;
-    let (rest, _) = parse_article(rest)?;
+    let (rest, negated) =
+        alt((value(true, tag("no ")), value(false, parse_article))).parse(rest)?;
     // parse_type_phrase_folding returns (filter, remaining_str) — bridge to nom remainder
     let (filter, type_rest) = parse_type_phrase_folding(rest);
     if matches!(filter, TargetFilter::Any) {
@@ -11532,9 +11534,16 @@ fn parse_defending_player_controls(input: &str) -> OracleResult<'_, StaticCondit
         )));
     }
     let consumed = rest.len() - type_rest.len();
+    let controls = StaticCondition::DefendingPlayerControls { filter };
     Ok((
         &rest[consumed..],
-        StaticCondition::DefendingPlayerControls { filter },
+        if negated {
+            StaticCondition::Not {
+                condition: Box::new(controls),
+            }
+        } else {
+            controls
+        },
     ))
 }
 
@@ -13478,6 +13487,16 @@ fn parse_there_are_conditions_with_quantity(
                 n,
             ),
         ));
+    }
+    // CR 305.6 + CR 603.4: "there are N basic land types among lands that
+    // player controls" in a phase trigger's intervening-if counts the domain of
+    // the player whose phase fired the trigger (see
+    // `PlayerAntecedents::phase_trigger_condition`).
+    if let Ok((rest, qty)) = nom_quantity::parse_basic_land_types_among_lands_controlled_by_ref(
+        rest,
+        &crate::parser::oracle_ir::context::PlayerAntecedents::phase_trigger_condition(),
+    ) {
+        return Ok((rest, make_quantity_comparison(qty, comparator, n)));
     }
     let (rest, qty) = parse_quantity(rest)?;
     Ok((

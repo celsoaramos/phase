@@ -2700,6 +2700,21 @@ fn target_ref_matches_resolved_filter(
     target_ref_matches_resolved_filter_with_context(state, &target_filter, target, &ctx)
 }
 
+/// CR 115.7a: whether `target` satisfies an effect's restriction on a new
+/// target ("The new target must be a creature."), read for `controller` and
+/// `source_id` through the same zone- and player-aware legality door explicit
+/// targets use.
+pub(crate) fn target_ref_matches_restriction(
+    state: &GameState,
+    restriction: &TargetFilter,
+    target: &TargetRef,
+    source_id: ObjectId,
+    controller: PlayerId,
+) -> bool {
+    let ctx = super::filter::FilterContext::from_source_with_controller(source_id, controller);
+    target_ref_matches_resolved_filter_with_context(state, restriction, target, &ctx)
+}
+
 fn target_ref_matches_resolved_filter_with_context(
     state: &GameState,
     target_filter: &TargetFilter,
@@ -4957,6 +4972,16 @@ fn stack_ability_matches_filter(
                     filter,
                     true,
                 ),
+                // CR 113.7 + CR 601.2c: "activated ability from an artifact
+                // source" is legal only while the ability's source matches.
+                FilterProp::AbilitySourceMatches { filter } => {
+                    super::filter::stack_entry_source_matches(
+                        state,
+                        entry,
+                        filter,
+                        &super::filter::FilterContext::from_source(state, source_id),
+                    )
+                }
                 _ => true,
             })
         }
@@ -11180,6 +11205,7 @@ mod tests {
             stack_entry,
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
         };
 
         state.current_trigger_event = Some(activation(Some(ObjectId(100))));
@@ -11344,6 +11370,7 @@ mod tests {
             stack_entry: None,
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
         };
         assert_eq!(extract_player_from_event(&event, &state), Some(PlayerId(1)));
     }

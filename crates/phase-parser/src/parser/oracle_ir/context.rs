@@ -183,6 +183,19 @@ impl PlayerAntecedents {
         }
     }
 
+    /// CR 603.2b + CR 603.4 + CR 102.1: inside a phase trigger's intervening-if
+    /// ("At the beginning of each player's upkeep, if there are four or more
+    /// basic land types among lands that player controls" — Mask of
+    /// Intolerance), "that player" is the player whose phase fired the trigger:
+    /// the `ScopedPlayer` bound to the active player at trigger time, the same
+    /// binding `parse_that_player_has_conditions` gives "that player has".
+    pub(crate) fn phase_trigger_condition() -> Self {
+        PlayerAntecedents {
+            declared_that_player: Some(ControllerRef::ScopedPlayer),
+            ..Default::default()
+        }
+    }
+
     /// CR 608.2k: only the characteristic rung of `ctx`'s antecedents. The
     /// count slot's where-X binder (`oracle_util::parse_count_slot`) reads
     /// "its power" against the trigger's "it" antecedent, but it has never
@@ -619,6 +632,11 @@ pub enum TrackedSetProducer {
     /// by "those cards" / "the cards revealed this way", never by a bare
     /// pronoun.
     Revealed,
+    /// An instruction that put permanents into graveyards (sacrifice CR
+    /// 701.21a, destroy CR 701.8a): its cards are named only by "put into a
+    /// graveyard this way", never by a bare pronoun. Seeds only a die-result
+    /// table read after the roll that follows it (CR 706.3b).
+    PutIntoGraveyard,
 }
 
 impl ParseContext {
@@ -1533,6 +1551,12 @@ pub struct ParseContext {
     /// ones it found, and "the other cards exiled this way" are the rest
     /// (Invasion of Alara). `None` when the chain has no such loop.
     pub chain_prior_exile_until_match: Option<TargetFilter>,
+    /// CR 608.2c: the same stop filter, only when that loop is the clause
+    /// IMMEDIATELY before this one ("exiles cards … until they exile a nonland
+    /// card, then puts the rest on the bottom …" — Guff Rewrites History). No
+    /// instruction has moved the found card yet, so "the rest" is the loop's
+    /// batch minus its match. `None` when another clause intervenes.
+    pub chain_adjacent_exile_until_match: Option<TargetFilter>,
     /// CR 608.2c: the candidate source for cards the `NextMatches` loop found.
     /// `Some(ParentTargets)` only when every
     /// clause after the loop is the one-cast window over its batch (Invasion

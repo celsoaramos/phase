@@ -1417,7 +1417,9 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -1463,6 +1465,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -17393,7 +17396,9 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::IsChosenCreatureType
                 | FilterProp::IsChosenPlaneswalkerType
                 | FilterProp::MostPrevalentCreatureTypeIn { .. }
+                | FilterProp::SharesColorWithMostCommonColor
                 | FilterProp::IsChosenColor
+                | FilterProp::IsColorItsControllerChose
                 | FilterProp::IsChosenCardType
                 | FilterProp::MatchesLastChosenCardPredicate
                 | FilterProp::HasSingleTarget
@@ -17436,6 +17441,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::FaceDown
                 | FilterProp::Transformed
                 | FilterProp::TargetsOnly { .. }
+                | FilterProp::AbilitySourceMatches { .. }
                 | FilterProp::Targets { .. }
                 | FilterProp::CouldBeTargetedByTriggeringSpell
                 | FilterProp::HasXInManaCost
@@ -26120,7 +26126,7 @@ fn transient_preserves_cast_offer_targets(
             | GrantAllTriggeredAbilitiesOf { .. }
             | GrantTrigger { .. }
             | GrantReplacement { .. }
-            | RemoveAllAbilities
+            | RemoveAllAbilities { .. }
             | AddType { .. }
             | RemoveType { .. }
             | AddSubtype { .. }
@@ -39273,6 +39279,12 @@ pub(crate) fn record_activation_announcement(
     {
         ability.context.loyalty_counters_removed = Some(0);
     }
+    // CR 602.2b + CR 701.21a: a newly announced activation has a known count of
+    // permanents its own cost sacrificed, starting at zero; each sacrifice-cost
+    // payment credits it as it commits.
+    if ability.context.permanents_sacrificed_for_cost.is_none() {
+        ability.context.permanents_sacrificed_for_cost = Some(0);
+    }
     bind_activation_provenance(state, source_id, ability_index, ability);
     // CR 400.7 + CR 602.2a: capture the source incarnation at this announcement
     // — the authoritative pre-payment moment (CR 602.2a creates the ability
@@ -40544,6 +40556,7 @@ fn player_filter_reads_chosen_target(filter: &PlayerFilter, read: TargetRead) ->
         PlayerFilter::ParentObjectTargetController
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. } => true,
         PlayerFilter::AllExcept { exclude, .. } => player_filter_reads_chosen_target(exclude, read),
         PlayerFilter::AnyOf { filters } => filters
@@ -40763,7 +40776,8 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::DistinctFrom { reference: filter }
         | FilterProp::PairedWith { reference: filter }
         | FilterProp::TargetsOnly { filter }
-        | FilterProp::Targets { filter } => target_filter_reads_chosen_target(filter, read),
+        | FilterProp::Targets { filter }
+        | FilterProp::AbilitySourceMatches { filter } => target_filter_reads_chosen_target(filter, read),
         // CR 701.3a: the filter-matched host axis nests its own `TargetFilter`, so
         // whether it reads a chosen target is exactly whether that filter does.
         FilterProp::AttachedTo {
@@ -40831,7 +40845,9 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget

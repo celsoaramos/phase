@@ -1060,8 +1060,9 @@ mod tests {
             },
         });
 
-        let source_static = StaticDefinition::continuous()
-            .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+        let source_static = StaticDefinition::continuous().modifications(vec![
+            ContinuousModification::RemoveAllAbilities { except: None },
+        ]);
 
         let counter_ability = ResolvedAbility::new(
             Effect::Counter {
@@ -1110,7 +1111,7 @@ mod tests {
         );
         assert_eq!(
             tce.modifications,
-            vec![ContinuousModification::RemoveAllAbilities],
+            vec![ContinuousModification::RemoveAllAbilities { except: None }],
             "should remove all abilities"
         );
     }
@@ -1169,8 +1170,9 @@ mod tests {
             },
         });
 
-        let source_static = StaticDefinition::continuous()
-            .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+        let source_static = StaticDefinition::continuous().modifications(vec![
+            ContinuousModification::RemoveAllAbilities { except: None },
+        ]);
 
         let counter_ability = ResolvedAbility::new(
             Effect::Counter {
@@ -1242,8 +1244,9 @@ mod tests {
             },
         });
 
-        let source_static = StaticDefinition::continuous()
-            .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+        let source_static = StaticDefinition::continuous().modifications(vec![
+            ContinuousModification::RemoveAllAbilities { except: None },
+        ]);
 
         let counter_ability = ResolvedAbility::new(
             Effect::Counter {

@@ -43,15 +43,15 @@ expression: "&ir"
           "first_line": 1,
           "last_line": 1,
           "start_byte": 6,
-          "end_byte": 200,
+          "end_byte": 197,
           "precision": "Exact",
           "ordinal_within_span": 0
         },
-        "fragment": "Boast — {1}: You may change Arni's base power to 1 plus the greatest power among other creatures you control until end of turn. (Activate only if ~ attacked this turn and only once each turn.)"
+        "fragment": "Boast — {1}: You may change ~'s base power to 1 plus the greatest power among other creatures you control until end of turn. (Activate only if ~ attacked this turn and only once each turn.)"
       },
       "node": {
         "Spell": {
-          "source_text": "You may change Arni's base power to 1 plus the greatest power among other creatures you control until end of turn",
+          "source_text": "You may change ~'s base power to 1 plus the greatest power among other creatures you control until end of turn",
           "body": {
             "clauses": [
               {
@@ -65,11 +65,11 @@ expression: "&ir"
                     "first_line": 0,
                     "last_line": 0,
                     "start_byte": 0,
-                    "end_byte": 113,
+                    "end_byte": 110,
                     "precision": "ChainRelative",
                     "ordinal_within_span": 0
                   },
-                  "fragment": "You may change Arni's base power to 1 plus the greatest power among other creatures you control until end of turn"
+                  "fragment": "You may change ~'s base power to 1 plus the greatest power among other creatures you control until end of turn"
                 },
                 "disposition": {
                   "Emit": {
@@ -79,9 +79,55 @@ expression: "&ir"
                 },
                 "parsed": {
                   "effect": {
-                    "type": "Unimplemented",
-                    "name": "unrecognized_clause_head",
-                    "description": "change Arni's base power to 1 plus the greatest power among other creatures you control"
+                    "type": "GenericEffect",
+                    "static_abilities": [
+                      {
+                        "mode": "Continuous",
+                        "affected": {
+                          "type": "SelfRef"
+                        },
+                        "modifications": [
+                          {
+                            "type": "SetPowerDynamic",
+                            "value": {
+                              "type": "Offset",
+                              "inner": {
+                                "type": "Ref",
+                                "qty": {
+                                  "type": "PropertyAggregate",
+                                  "function": "Max",
+                                  "property": "Power",
+                                  "source": {
+                                    "type": "Objects",
+                                    "filter": {
+                                      "type": "Typed",
+                                      "type_filters": [
+                                        "Creature"
+                                      ],
+                                      "controller": "You",
+                                      "properties": [
+                                        {
+                                          "type": "Another"
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              "offset": 1
+                            }
+                          }
+                        ],
+                        "condition": null,
+                        "affected_zone": null,
+                        "effect_zone": null,
+                        "active_zones": [],
+                        "characteristic_defining": false,
+                        "description": "change ~'s base power to 1 plus the greatest power among other creatures you control"
+                      }
+                    ],
+                    "duration": "UntilEndOfTurn",
+                    "target": null
                   },
                   "duration": "UntilEndOfTurn",
                   "sub_ability": null,
@@ -139,7 +185,7 @@ expression: "&ir"
             "ability_tag": {
               "type": "Boast"
             },
-            "description": "Boast — {1}: You may change Arni's base power to 1 plus the greatest power among other creatures you control until end of turn.",
+            "description": "Boast — {1}: You may change ~'s base power to 1 plus the greatest power among other creatures you control until end of turn.",
             "stages": [
               "ExtractCostReduction",
               "ExtractManaSpendTrigger"

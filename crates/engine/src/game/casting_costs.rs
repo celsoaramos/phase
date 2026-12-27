@@ -8457,6 +8457,12 @@ pub(crate) fn handle_sacrifice_for_cost(
         chosen,
         "sacrifice cost selection must be live before cost move",
     );
+    // CR 602.2b + CR 701.21a: every chosen permanent is sacrificed to pay this
+    // activation's own cost (a spell's context keeps no tally).
+    pending
+        .ability
+        .context
+        .credit_permanents_sacrificed_for_cost(u32::try_from(chosen.len()).unwrap_or(u32::MAX));
 
     // CR 702.48c / CR 702.119a: Offering and Emerge use different reduction
     // rules, but both must read the sacrificed permanent before it leaves.
@@ -15926,6 +15932,12 @@ fn pay_additional_cost_with_source(
                         "Cannot sacrifice this permanent as a cost".into(),
                     ));
                 }
+                // CR 602.2b + CR 701.21a: the source is sacrificed to pay this
+                // activation's own cost (a spell's context keeps no tally).
+                pending
+                    .ability
+                    .context
+                    .credit_permanents_sacrificed_for_cost(1);
                 // CR 118.3 + CR 616.1: The cost itself has no selection prompt,
                 // but its battlefield-to-graveyard move can still require a
                 // replacement ordering choice. Preserve the automatic tail on

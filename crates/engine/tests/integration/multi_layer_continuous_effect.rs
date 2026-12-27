@@ -134,7 +134,9 @@ fn add_ability_suppressor(state: &mut GameState, target: ObjectId) {
     let suppressor = make_creature(state, "Suppressor", 1, 1, PlayerId(1));
     let suppression = StaticDefinition::continuous()
         .affected(TargetFilter::SpecificObject { id: target })
-        .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+        .modifications(vec![ContinuousModification::RemoveAllAbilities {
+            except: None,
+        }]);
     state
         .objects
         .get_mut(&suppressor)
@@ -420,7 +422,9 @@ fn started_multi_layer_effect_survives_source_ability_removal() {
     let suppressor = make_creature(&mut state, "Suppressor", 1, 1, PlayerId(1));
     let suppression = StaticDefinition::continuous()
         .affected(TargetFilter::SpecificObject { id: source })
-        .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+        .modifications(vec![ContinuousModification::RemoveAllAbilities {
+            except: None,
+        }]);
     state
         .objects
         .get_mut(&suppressor)

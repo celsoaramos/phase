@@ -1382,6 +1382,29 @@ fn parse_target_with_referent<'a>(
                 return parse_target_with_referent(original_rest, ctx, referent);
             }
         }
+        // CR 115.10a + CR 608.2d (override): "a random opponent" / "a random
+        // player" (Alexander, Ship's Fool) is the prenominal form of "an
+        // opponent chosen at random": no target, the game picks the player.
+        if let Ok((after_player, filter)) = preceded(
+            tag::<_, _, OracleError<'_>>("random "),
+            terminated(
+                alt((
+                    value(
+                        TargetFilter::Typed(
+                            TypedFilter::default().controller(ControllerRef::Opponent),
+                        ),
+                        tag("opponent"),
+                    ),
+                    value(TargetFilter::Player, tag("player")),
+                )),
+                not(satisfy(|c: char| c.is_alphanumeric())),
+            ),
+        )
+        .parse(after_article)
+        {
+            ctx.target_selection_mode = TargetSelectionMode::Random;
+            return (filter, &text[lower.len() - after_player.len()..], syntax);
+        }
         // CR 608.2d (override): "a random <card phrase> from <zone>" ("exile a
         // random creature card from that player's library", Fear of Ridicule)
         // is the prenominal form of "<card phrase> at random from <zone>": the
@@ -5779,6 +5802,30 @@ fn parse_type_phrase_folding_unbound<'a>(
     }
     pos += zone_consumed;
 
+    // CR 201.2 + CR 608.2c: the name relation may follow the zone phrase
+    // ("all other cards from graveyards with the same name as that card" —
+    // Moratorium Stone). Only when the pre-zone pass found none, so a phrase
+    // carries at most one name relation.
+    if zone_consumed > 0
+        && !properties.iter().any(|prop| {
+            matches!(
+                prop,
+                FilterProp::SameName
+                    | FilterProp::SameNameAsParentTarget
+                    | FilterProp::SameNameAsExiledBySource
+                    | FilterProp::SharesQuality {
+                        quality: SharedQuality::Name,
+                        ..
+                    }
+            )
+        })
+    {
+        if let Ok((rest, prop)) = parse_same_name_suffix(&lower[pos..]) {
+            properties.push(prop);
+            pos = lower.len() - rest.len();
+        }
+    }
+
     // Check "of the chosen type" / "of that type" suffix (Cavern of Souls,
     // Metallic Mimic; Selfless Safewright). CR 205.3m + CR 608.2c: "of that
     // type" is the anaphor form of "of the chosen type" — same typed reference,
@@ -7127,8 +7174,41 @@ fn finalize_or_disjunction(combined: TargetFilter, shared_props: &[FilterProp]) 
     let combined = distribute_core_type_to_or(combined);
     let combined = distribute_trailing_core_type(combined);
     let combined = distribute_neg_type_filters_to_or(combined);
+    let combined = distribute_trailing_chosen_name(combined);
     let combined = distribute_shared_properties(combined, shared_props);
     distribute_properties_to_or(combined)
+}
+
+/// CR 201.2a: "an instant or sorcery spell with the chosen name" (Double
+/// Stroke, Iterative Analysis) names one noun with two types, and the name
+/// suffix restricts the noun, so it holds for every leg — like a shared mana
+/// value suffix. The suffix is a `HasChosenName` conjunct rather than a
+/// `FilterProp`, so the property distribution never sees it: the last leg
+/// alone carries `And[<typed>, HasChosenName]`. Every earlier leg that is a
+/// bare typed leg gains the same conjunct.
+fn distribute_trailing_chosen_name(filter: TargetFilter) -> TargetFilter {
+    let TargetFilter::Or { mut filters } = filter else {
+        return filter;
+    };
+    let named_last = matches!(
+        filters.last(),
+        Some(TargetFilter::And { filters: last })
+            if matches!(last.as_slice(), [TargetFilter::Typed(_), TargetFilter::HasChosenName])
+    );
+    let (_, earlier) = filters.split_last_mut().expect("an Or has legs");
+    if named_last
+        && earlier
+            .iter()
+            .all(|leg| matches!(leg, TargetFilter::Typed(_)))
+    {
+        for leg in earlier {
+            let typed = std::mem::replace(leg, TargetFilter::Any);
+            *leg = TargetFilter::And {
+                filters: vec![typed, TargetFilter::HasChosenName],
+            };
+        }
+    }
+    TargetFilter::Or { filters }
 }
 
 /// Expand the recorded property groups that the Oracle grammar joined with
@@ -7708,7 +7788,9 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -7750,6 +7832,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -9822,6 +9905,9 @@ fn parse_power_suffix(
     // resolves the first object target, while this parser cannot prove that it
     // is the particular choice named by the printed clause.
     if let Ok((after, (stat, comparator))) = nom_filter::parse_relative_pt_comparison(trimmed) {
+        if let Some(prop) = prior_declared_target_relative_pt(ctx, properties, stat, comparator) {
+            return Some((prop, text.len() - after.len()));
+        }
         let has_prior_object = ctx.chain_declared_object_target.is_some();
         let has_trigger_event_context = ctx.in_trigger
             || !matches!(
@@ -9887,6 +9973,80 @@ fn parse_power_suffix(
     // combinator's remainder (`text.len() - rest.len()`).
     let (rest, prop) = nom_filter::parse_pt_comparison(trimmed).ok()?;
     Some((prop, text.len() - rest.len()))
+}
+
+/// CR 608.2c + CR 115.1: whether `prop` compares a candidate against the
+/// chain's one declared object target (see
+/// [`prior_declared_target_relative_pt`]).
+pub(crate) fn compares_with_declared_target(prop: &FilterProp) -> bool {
+    matches!(
+        prop,
+        FilterProp::PtComparison {
+            value: QuantityExpr::Ref {
+                qty: QuantityRef::Power {
+                    scope: ObjectScope::Target,
+                    target_slot: crate::types::ability::PowerTargetSlot::ReadsAnnounced,
+                },
+            },
+            ..
+        }
+    )
+}
+
+/// CR 608.2c + CR 115.1: a bare lesser-power/toughness suffix after an earlier
+/// instruction declared exactly one object target ("target attacking creature
+/// can't be blocked this turn. … Then choose another attacking creature with
+/// lesser power" — Kamiz, Obscura Oculus) compares against that target: it is
+/// the only object the chain has named, and the declared-slot registry proves
+/// there is no other slot it could mean. The comparison reads the announced
+/// slot (`ReadsAnnounced`), never minting a slot of its own. "Another" in the
+/// same noun phrase contrasts with that target, not with the ability source
+/// (the source may be the creature chosen), so it becomes `DistinctFrom` the
+/// parent target. Any other registry shape declines, keeping the earlier
+/// refusal.
+fn prior_declared_target_relative_pt(
+    ctx: &ParseContext,
+    properties: &mut [FilterProp],
+    stat: PtStat,
+    comparator: Comparator,
+) -> Option<FilterProp> {
+    ctx.chain_declared_object_target.as_ref()?;
+    let DeclaredSlotRegistry::Known(entries) = &ctx.chain_declared_slots else {
+        return None;
+    };
+    let [only] = entries.as_slice() else {
+        return None;
+    };
+    only.index?;
+    let TargetFilter::Typed(declared) = &only.filter else {
+        return None;
+    };
+    if !declared.type_filters.contains(&TypeFilter::Creature) {
+        return None;
+    }
+    let qty = match stat {
+        PtStat::Power => QuantityRef::Power {
+            scope: ObjectScope::Target,
+            target_slot: crate::types::ability::PowerTargetSlot::ReadsAnnounced,
+        },
+        // `Toughness { Target }` carries no slot marker, so it cannot say it
+        // reads the announced slot rather than deriving one; decline.
+        PtStat::Toughness | PtStat::TotalPowerToughness => return None,
+    };
+    if let Some(property) = properties
+        .iter_mut()
+        .find(|property| **property == FilterProp::Another)
+    {
+        *property = FilterProp::DistinctFrom {
+            reference: Box::new(TargetFilter::ParentTarget),
+        };
+    }
+    Some(FilterProp::PtComparison {
+        stat,
+        scope: PtValueScope::Current,
+        comparator,
+        value: QuantityExpr::Ref { qty },
+    })
 }
 
 /// CR 608.2c: "a creature an opponent controls with the greatest power among
@@ -15514,6 +15674,7 @@ fn parse_zone_position_ref<'a>(text: &'a str, lower: &str) -> Option<(TargetFilt
     // CR 506.2 + CR 404.2: "defending player's graveyard" names the one
     // defending player as the pile's owner (Bone Dancer).
     let mut owner_prop: Option<FilterProp> = None;
+    let mut targeted_graveyard_owner: Option<FilterProp> = None;
     // Check "each player's" / "each opponent's" / "target player's" / "target opponent's"
     let (controller, after_possessive) =
         if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("each player's ").parse(after_of) {
@@ -15537,13 +15698,21 @@ fn parse_zone_position_ref<'a>(text: &'a str, lower: &str) -> Option<(TargetFilt
         .parse(after_of)
         {
             (Some(ControllerRef::Opponent), rest)
-        } else if let Ok((rest, _)) = alt((
-            tag::<_, _, OracleError<'_>>("target player's "),
-            tag("target opponent's "),
+        } else if let Ok((rest, owner)) = alt((
+            value(
+                ControllerRef::TargetPlayer,
+                tag::<_, _, OracleError<'_>>("target player's "),
+            ),
+            value(ControllerRef::TargetOpponent, tag("target opponent's ")),
         ))
         .parse(after_of)
         {
-            (None, rest) // Targeted player — resolved at runtime
+            // CR 115.1 + CR 404.2: "the top card of target player's graveyard"
+            // (Guiding Spirit) names the targeted player as the pile's owner,
+            // the same `Owned` binding "target card from target player's
+            // graveyard" carries. A library keeps its runtime player binding.
+            targeted_graveyard_owner = Some(FilterProp::Owned { controller: owner });
+            (None, rest)
         } else if let Some((_, rest)) = strip_possessive(after_of) {
             // Generic possessive: "your library", "their library"
             let ctrl = if tag::<_, _, OracleError<'_>>("your ")
@@ -15566,6 +15735,9 @@ fn parse_zone_position_ref<'a>(text: &'a str, lower: &str) -> Option<(TargetFilt
             if let Ok((zone_rest, _)) = tag::<_, _, OracleError<'_>>(word).parse(after_possessive) {
                 let consumed = lower.len() - zone_rest.len();
                 let mut properties: Vec<FilterProp> = owner_prop.iter().cloned().collect();
+                if *zone == Zone::Graveyard {
+                    properties.extend(targeted_graveyard_owner.iter().cloned());
+                }
                 properties.push(FilterProp::InZone { zone: *zone });
                 // CR 404.1 + CR 404.2: "the top [type] card of <possessive>
                 // graveyard" is ONE card — the topmost among that pile's cards

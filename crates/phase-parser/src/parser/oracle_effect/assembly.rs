@@ -1866,11 +1866,57 @@ enum ActorBindingWindow {
     DeferredDelayedTrigger,
 }
 
+/// CR 608.2c + CR 608.2e: "Then each player reveals the top card of their
+/// library. If the card a player revealed has the name they chose, that player
+/// puts it into their hand. If it doesn't, that player puts it on the bottom of
+/// their library." (Conundrum Sphinx) — the sentence after a per-player reveal
+/// whose actor is "that player" and whose object is "it" is that same player's
+/// next action on their own revealed card, so it runs inside each player's
+/// iteration of the reveal: it carries the reveal's player scope.
+fn per_seat_reveal_follow_up_scope(
+    def: &AbilityDefinition,
+    prev: Option<&AbilityDefinition>,
+) -> Option<PlayerFilter> {
+    // The reveal is the last instruction emitted so far: the previous
+    // sentence's own last node.
+    let mut prev = prev?;
+    while let Some(next) = prev.sub_ability.as_deref() {
+        prev = next;
+    }
+    // The reveal is still the "reveal the top card" `Dig` here; it becomes a
+    // `RevealTop` once the chain is finished.
+    let reveals_each_seats_card = matches!(
+        &*prev.effect,
+        Effect::RevealTop {
+            player: TargetFilter::ScopedPlayer,
+            ..
+        } | Effect::Dig {
+            player: TargetFilter::ScopedPlayer,
+            reveal: true,
+            destination: None,
+            ..
+        }
+    );
+    let that_player_moves_it = matches!(
+        &*def.effect,
+        Effect::ChangeZone {
+            actor: crate::types::ability::LibraryInstructionActor::Player {
+                player: TargetFilter::ScopedPlayer,
+            },
+            target: TargetFilter::ParentTarget,
+            ..
+        }
+    );
+    (reveals_each_seats_card && that_player_moves_it)
+        .then(|| prev.player_scope.clone())
+        .flatten()
+}
+
 /// CR 107.1 + CR 608.2c: "Choose 1, 2, or 3 at random. Its controller mills
 /// that many cards" (Tibalt's Trickery) — a "that many" instruction that
 /// DIRECTLY follows a number choice counts the number just chosen. A resolving
 /// spell has no event amount, so the unbound `EventContextAmount` would read 0;
-/// the choice records the number for its controller (`record_player_chosen_number`),
+/// the choice records the number for its controller (`record_player_chosen_answer`),
 /// which is what `PlayerChosenNumber { Controller }` reads.
 fn bind_that_many_to_chosen_number(def: &mut AbilityDefinition, prev: Option<&AbilityDefinition>) {
     let Some(prev) = prev else {
@@ -4129,11 +4175,12 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         // which the referent walk in `oracle_effect::mod` also consults.
         def.sub_link = clause_ir.incoming_link(prev_boundary);
         def.sibling_condition = clause_ir.sibling_condition;
-        // CR 608.2c: a chunk the chunk loop stamped as a further target slot
-        // keeps that identity; a clause parse's own list marker (a splitter
-        // product on the clause head) is never `ListSlot`, so this only adds.
-        if clause_ir.instruction_join == InstructionJoin::ListSlot {
-            def.instruction_join = InstructionJoin::ListSlot;
+        // CR 608.2c: a chunk the chunk loop stamped as a further target slot,
+        // or a repeat of an earlier instruction for another subject, keeps
+        // that identity; a clause parse's own list marker (a splitter product
+        // on the clause head) is never either, so this only adds.
+        if clause_ir.instruction_join != InstructionJoin::Own {
+            def.instruction_join = clause_ir.instruction_join;
         }
         // CR 608.2c + CR 614.1a: carry the clause seam's deferred guard verdict onto the
         // def, so `parser::oracle::resolve_unlowered_guards` can settle it on the
@@ -4618,7 +4665,15 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                 def.repeat_timing = clause_ir.repeat_timing;
             }
         }
+        // CR 107.1c + CR 608.2c: a loop over this clause alone ("As many times
+        // as you choose, <instruction>") rides its own definition, so the
+        // instructions after it stay outside the repetition.
+        if let Some(repeat) = clause_ir.repeat_until.clone() {
+            def.repeat_until = Some(repeat);
+        }
         if let Some(scope) = clause_ir.player_scope.clone() {
+            def.player_scope = Some(scope);
+        } else if let Some(scope) = per_seat_reveal_follow_up_scope(&def, defs.last()) {
             def.player_scope = Some(scope);
         }
         // CR 101.4 + CR 800.4: Stamp the turn-order override from the chunk's
@@ -4768,6 +4823,14 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                     constraint: Some(
                         crate::types::ability::ChooseFromZoneConstraint::SharesQualities { .. }
                     ),
+                    ..
+                }
+                // CR 608.2d: "up to N cards put into graveyards this way" is a
+                // choice among the tracked cards; its count and `up_to` are on
+                // the effect, and it announces no targets.
+                | Effect::ChooseFromZone {
+                    candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Tracked,
+                    up_to: true,
                     ..
                 }
         ) {
@@ -5230,6 +5293,18 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                                     ..
                                 }
                             )
+                        {
+                            continue;
+                        }
+                        // CR 608.2c: in a per-member iteration over the
+                        // published population ("for each of those tokens, you
+                        // may attach an Equipment you control to it"), the
+                        // body's `ParentTarget` is the member the repeat driver
+                        // binds, not the whole set.
+                        if current
+                            .repeat_for
+                            .as_ref()
+                            .is_some_and(QuantityExpr::iterates_published_population)
                         {
                             continue;
                         }

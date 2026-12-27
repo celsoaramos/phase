@@ -617,4 +617,6 @@ mod mf_relatos_20261225_19;
 mod mf_relatos_20261226_00;
 mod mf_relatos_20261226_05;
 mod mf_relatos_20261226_14;
+mod mf_relatos_20261227_05;
+mod mf_relatos_20261227_09;
 mod x_tap_restore;

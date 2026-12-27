@@ -612,6 +612,11 @@ pub(super) fn try_parse_put_chosen_counter(input: &str) -> Option<Effect> {
     .parse(recipient_text)
     {
         (TargetFilter::ParentTarget, remainder)
+    } else if let Ok((remainder, ())) = parse_created_token_choice(recipient_text) {
+        // CR 608.2d: "either of those tokens" names no target; one of the
+        // tokens the chain just created is chosen as the instruction resolves.
+        // The caller admits it only after a token creation.
+        (TargetFilter::LastCreated, remainder)
     } else {
         let (target, remainder) = parse_target(recipient_text);
         // `Any` is this parser's "no recipient recognized", not a legal
@@ -647,6 +652,19 @@ pub(super) fn try_parse_put_chosen_counter(input: &str) -> Option<Effect> {
         count: QuantityExpr::Fixed { value: 1 },
         target_condition,
     })
+}
+
+/// CR 608.2d: "either of those tokens" / "one of those tokens" — a single
+/// recipient chosen from the tokens the chain just created.
+fn parse_created_token_choice(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            alt((tag("either of "), tag("one of "))),
+            tag("those tokens"),
+        ),
+    )
+    .parse(input)
 }
 
 /// CR 122.1: The anaphor naming the permanent or player whose counters an

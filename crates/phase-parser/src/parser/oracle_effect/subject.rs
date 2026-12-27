@@ -22,7 +22,7 @@ use crate::types::ability::{
     AbilityDefinition, AbilityKind, ChooseOneOfKind, ChosenSubtypeKind, ColorChangeMode,
     ContinuousEffectOnset, ContinuousModification, ControllerRef, CopyRecipient, DamageKindFilter,
     Duration, EachDamageRecipient, Effect, EffectScope, FilterProp, MultiTargetSpec, ObjectScope,
-    PlayerFilter, PlayerRelation, PlayerScope, PtValue, QuantityExpr, StaticCondition,
+    PlayerFilter, PlayerRelation, PlayerScope, PtValue, QuantityExpr, QuantityRef, StaticCondition,
     StaticDefinition, TargetFilter, ThisWayCause, TypeFilter, TypedFilter,
 };
 use crate::types::game_state_kinds::DayNight;
@@ -1528,6 +1528,47 @@ enum BasePtSetValue {
     },
 }
 
+/// CR 208.4a + CR 613.4b: the bare value of a single-axis set — "~'s base power
+/// becomes 1 plus the greatest power among other creatures you control" (Arni
+/// Brokenbrow). With one characteristic there is no "N/M" pair, so the value is
+/// a number or a quantity expression, read by the same grammar as a "where X
+/// is" definition. Both axes take the pair forms above instead.
+fn parse_single_axis_base_value<'a>(
+    remainder: &'a str,
+    axes: &BasePtSetAxes,
+) -> Option<(BasePtSetValue, &'a str)> {
+    if axes.set_power == axes.set_toughness {
+        return None;
+    }
+    let expression = remainder.trim().trim_end_matches('.').trim();
+    let lower = expression.to_lowercase();
+    let value = match all_consuming(nom_primitives::parse_number).parse(lower.as_str()) {
+        Ok((_, n)) => {
+            let n = i32::try_from(n).ok()?;
+            BasePtSetValue::Fixed {
+                power: n,
+                toughness: n,
+            }
+        }
+        Err(_) => {
+            let quantity = super::lower::parse_where_x_quantity_expression(&lower)?;
+            // CR 107.3c: a bare value defines nothing for X, so an expression the
+            // where-X grammar leaves as `Variable` (a comparator bound, "equal to
+            // …" it could not read) would set the characteristic to an unbound X.
+            if matches!(
+                quantity,
+                QuantityExpr::Ref {
+                    qty: QuantityRef::Variable { .. }
+                }
+            ) {
+                return None;
+            }
+            BasePtSetValue::Dynamic(quantity)
+        }
+    };
+    Some((value, ""))
+}
+
 /// CR 208.4a + CR 613.4b: Parse the value following the "become[s] " copula of a base-P/T-set
 /// clause. Tries the fixed "N/M" form first (so "6/6" is not mis-routed through
 /// the quantity grammar), then a paired "<X>'s power and toughness" referent
@@ -1542,6 +1583,19 @@ fn parse_base_pt_set_value(remainder: &str) -> Option<(BasePtSetValue, &str)> {
         super::animation::parse_fixed_become_pt_prefix(remainder)
     {
         return Some((BasePtSetValue::Fixed { power, toughness }, after_pt));
+    }
+    // CR 107.3a + CR 107.3c: "X/X" — both axes read the same X. It is the X
+    // paid for the cost unless a "where X is" clause defines it, which the
+    // where-X binding substitutes into these modifications afterwards (Unruly
+    // Krasis: "… become X/X until end of turn, where X is this creature's
+    // power"). Mirrors the animation path's X/X reading.
+    if let Some(after_pt) = super::animation::parse_cost_x_become_pt_prefix(remainder) {
+        return Some((
+            BasePtSetValue::Dynamic(QuantityExpr::Ref {
+                qty: QuantityRef::CostXPaid,
+            }),
+            after_pt,
+        ));
     }
     // CR 208.4a + CR 613.4b: "[each] equal to <quantity>" dynamic value. "each equal to" and
     // "equal to" are the two surface forms (each/each-not are not independent
@@ -1880,11 +1934,13 @@ fn try_parse_subject_base_pt_set_clause_ast(
     let (value, after_pt) = if is_change {
         parse_change_base_pt_value(remainder)?
     } else {
-        parse_base_pt_set_value(remainder).or_else(|| {
-            parse_split_base_pt_dynamic_values(remainder).map(|(power, toughness, after)| {
-                (BasePtSetValue::SplitDynamic { power, toughness }, after)
+        parse_base_pt_set_value(remainder)
+            .or_else(|| {
+                parse_split_base_pt_dynamic_values(remainder).map(|(power, toughness, after)| {
+                    (BasePtSetValue::SplitDynamic { power, toughness }, after)
+                })
             })
-        })?
+            .or_else(|| parse_single_axis_base_value(remainder, &axes))?
     };
 
     // Parse the optional trailing grant conjunct ("and they gain trample").
@@ -3205,8 +3261,14 @@ fn try_parse_subject_restriction_clause(
     }
 
     // CR 510.1a: "[subject] assigns no combat damage [this turn/this combat]"
-    // Transient rule modification that prevents combat damage assignment.
-    if let Some((before, after)) = tp.split_around(" assigns no combat damage") {
+    // Transient rule modification that prevents combat damage assignment. The
+    // base form "assign" is the same predicate after a causative "have"
+    // (Cloak of Confusion: "you may have it assign no combat damage this
+    // turn" — `try_parse_have_redirection` strips the "have").
+    if let Some((before, after)) = tp
+        .split_around(" assigns no combat damage")
+        .or_else(|| tp.split_around(" assign no combat damage"))
+    {
         let subject = before.original.trim();
         let application =
             parse_subject_application_for(subject, ctx, AnaphorConsumer::AffectedObject)?;
@@ -7088,6 +7150,25 @@ fn parse_keyword_choice(
         return Some((operation, keywords, duration));
     }
 
+    // Shape 1c: "gain X, Y, or Z" / "gain X or Y" with no "your choice of"
+    // (Flowstone Sculpture, Nature's Blessing: "gains flying, first strike, or
+    // trample"). CR 608.2d: an "or" list of keywords the object gains is a
+    // choice made as the effect resolves, the same menu as "gain your choice
+    // of". The list's final separator must be "or" (an "and" list grants every
+    // keyword) and every item must be a keyword.
+    if let Ok((choice_text, _)) = tag::<_, _, OracleError<'_>>("gain ").parse(lower.as_str()) {
+        let (keyword_text, duration) = super::strip_trailing_duration(choice_text);
+        if let Some(items) = super::split_bare_disjunctive_choice_list_items(keyword_text.trim()) {
+            if let Some(keywords) = items
+                .iter()
+                .map(|item| parse_granted_keyword_fragment(item.trim()))
+                .collect::<Option<Vec<Keyword>>>()
+            {
+                return Some((KeywordChoiceOperation::Add, keywords, duration));
+            }
+        }
+    }
+
     // Shape 1b: "lose X or Y" with no "your choice of" (Urborg: "Target creature
     // loses first strike or swampwalk until end of turn"). CR 608.2d: an "or"
     // between two keywords the object loses is a choice made as the effect is
@@ -7642,14 +7723,25 @@ fn build_continuous_clause(
     // whose `Some(Permanent)` sentinel treatment is documented in `ast.rs` —
     // and the flag preserves the emblem/perpetual-fallback shapes
     // byte-identically until their follow-up lands.
+    //
+    // CR 611.2a + CR 613.1f: an ability removal stated in the same clause as the
+    // trigger grant ("loses all abilities except mana abilities and gains 'At
+    // the beginning of your upkeep, ...'" — Town-Razer Tyrant) is part of the
+    // same duration-less continuous effect, so it lasts until end of game too.
+    // The grant must still be present: a bare removal keeps the parsed duration.
     let duration = if duration.is_none()
         && ctx.stated_clause_duration.is_none()
         && !names_deferred
-        && !modifications.is_empty()
         && modifications
             .iter()
-            .all(|m| matches!(m, ContinuousModification::GrantTrigger { .. }))
-    {
+            .any(|m| matches!(m, ContinuousModification::GrantTrigger { .. }))
+        && modifications.iter().all(|m| {
+            matches!(
+                m,
+                ContinuousModification::GrantTrigger { .. }
+                    | ContinuousModification::RemoveAllAbilities { .. }
+            )
+        }) {
         Some(Duration::Permanent)
     } else {
         duration
@@ -7784,25 +7876,51 @@ pub(super) fn try_parse_exiled_this_way_keyword_grant(
     // of them here would silently overgrant — see the fn doc for the full
     // explanation.
     let after_head_lower = after_head.to_lowercase();
-    let has_restrictive = nom_on_lower(after_head, &after_head_lower, |i| {
+    let restrictive = nom_on_lower(after_head, &after_head_lower, |i| {
         let (i, _) = tag(" that do").parse(i)?;
         let (i, _) = opt(tag("es")).parse(i)?;
         let (i, _) = alt((tag("n't"), tag(" not"))).parse(i)?;
-        let (i, _) = tag(" have ").parse(i)?;
-        let (i, _) = take_until(" gain").parse(i)?;
-        Ok((i, ()))
+        value((), tag(" have ")).parse(i)
+    })
+    .map(|((), keyword_and_rest)| {
+        let split = take_until::<_, _, OracleError<'_>>(" gain")
+            .parse(keyword_and_rest)
+            .map_or(keyword_and_rest.len(), |(_, keyword)| keyword.len());
+        keyword_and_rest.split_at(split)
     });
-    if has_restrictive.is_some() {
-        return None;
-    }
+    // CR 702.62a + CR 611.2c: "that don't have <kw>" is a per-member predicate,
+    // read once as the grant resolves: only the members lacking the keyword
+    // ability at that moment receive it, and the affected set stays fixed.
+    let (after_head, affected) = match restrictive {
+        Some((keyword_text, rest)) => {
+            let value = super::conditions::pronoun_keyword_presence_kind(keyword_text)?;
+            (
+                rest,
+                TargetFilter::And {
+                    filters: vec![
+                        TargetFilter::ParentTarget,
+                        TargetFilter::Typed(TypedFilter {
+                            properties: vec![FilterProp::WithoutKeywordKind { value }],
+                            ..Default::default()
+                        }),
+                    ],
+                },
+            )
+        }
+        None => (after_head, TargetFilter::ParentTarget),
+    };
 
     // The predicate must be a "gain <kw>" continuous keyword grant; reuse the
     // shared `build_continuous_clause` machinery (which applies the keyword-driven
     // `Suspend → Permanent` duration rule per CR 611.2a). `target.is_some()` maps
     // `affected` to the runtime-bound `ParentTarget` back-reference.
+    // A qualified set keeps its qualifier as the static's `affected`; the bare
+    // set binds through the `ParentTarget` back-reference.
+    let target =
+        matches!(affected, TargetFilter::ParentTarget).then_some(TargetFilter::ParentTarget);
     let application = SubjectApplication {
-        affected: TargetFilter::ParentTarget,
-        target: Some(TargetFilter::ParentTarget),
+        affected,
+        target,
         multi_target: None,
         inherits_parent: false,
         is_optional: false,
@@ -11370,7 +11488,21 @@ pub(crate) fn starts_with_subject_prefix(lower: &str) -> bool {
             ),
             value((), tag("they ")),
             value((), tag("this ")),
-            value((), tag("those ")),
+            // CR 108.3 + CR 400.3: "those <nouns>' owners shuffle them into
+            // their libraries" (Guff Rewrites History) is read whole by the
+            // shuffle family, whose owner subject names who acts on the
+            // declared objects; it is not the "those <nouns>" object subject.
+            value(
+                (),
+                (
+                    not((
+                        tag::<_, _, OracleError<'_>>("those "),
+                        take_till1(|c: char| c == ' ' || c == '\''),
+                        tag("' owners "),
+                    )),
+                    tag("those "),
+                ),
+            ),
             value((), tag("up to ")),
             value((), tag("you ")),
             // CR 109.3: Gendered self-ref pronouns (e.g., Metalhead's
@@ -12628,29 +12760,47 @@ mod tests {
         )));
     }
 
-    // Strict-failure guard: the "that don't have <kw>" restrictive clause
-    // produces a documented strict-failure (None) because the correct per-card
-    // object-scoped condition is not yet implemented. Both keyword variants must
-    // be rejected so the chunk falls through to Unimplemented.
+    // CR 608.2c + CR 611.2c: the "that don't have <kw>" restrictive clause
+    // narrows the set at resolution — the grant's `affected` is the exiled set
+    // AND the keyword's absence, so a member that already has the keyword is
+    // not granted a second instance.
     #[test]
-    fn exiled_this_way_with_restrictive_clause_is_strict_failure() {
+    fn exiled_this_way_with_restrictive_clause_narrows_the_set() {
+        use crate::types::ability::{FilterProp, TypedFilter};
+        use crate::types::keywords::KeywordKind;
         let ctx = ParseContext::default();
-        assert!(
-            try_parse_exiled_this_way_keyword_grant(
+        for (text, kind) in [
+            (
                 "Cards exiled this way that don't have suspend gain suspend",
-                &ctx,
-            )
-            .is_none(),
-            "suspend restrictive clause must strict-fail"
-        );
-        assert!(
-            try_parse_exiled_this_way_keyword_grant(
+                KeywordKind::Suspend,
+            ),
+            (
                 "Cards exiled this way that don't have flying gain flying",
-                &ctx,
-            )
-            .is_none(),
-            "flying restrictive clause must strict-fail"
-        );
+                KeywordKind::Flying,
+            ),
+        ] {
+            let clause = try_parse_exiled_this_way_keyword_grant(text, &ctx)
+                .unwrap_or_else(|| panic!("{text} must parse"));
+            let Effect::GenericEffect {
+                static_abilities, ..
+            } = &clause.effect
+            else {
+                panic!("expected GenericEffect, got {:?}", clause.effect);
+            };
+            assert_eq!(
+                static_abilities[0].affected,
+                Some(TargetFilter::And {
+                    filters: vec![
+                        TargetFilter::ParentTarget,
+                        TargetFilter::Typed(
+                            TypedFilter::default()
+                                .properties(vec![FilterProp::WithoutKeywordKind { value: kind }])
+                        ),
+                    ],
+                }),
+                "{text}"
+            );
+        }
     }
 
     // Strict-failure guard: a non-"gain <kw>" predicate after the subject head
@@ -12666,16 +12816,15 @@ mod tests {
         .is_none());
     }
 
-    // CR 608.2c: The Wedding of River Song — full spell chain. Both Defect B
-    // ("then target opponent does the same") and Defect C ("cards exiled this
-    // way that don't have suspend gain suspend") are documented strict-failures
-    // (`Unimplemented`): Defect B pending cross-cutting opponent-choice routing,
-    // Defect C pending an object-scoped condition variant that applies per
-    // exiled card rather than per spell source (see
-    // try_parse_exiled_this_way_keyword_grant). Neither should degenerate into
-    // the prior silent `ChangeZone{empty, Opponent}` misparse.
+    // CR 608.2c + CR 115.1: The Wedding of River Song — full spell chain.
+    // "Then target opponent does the same" replays the previous sentence's
+    // instructions for the announced opponent (a `TargetOnly` head, then
+    // replicas scoped to that player and marked `InstructionJoin::Repeat`), and
+    // "cards exiled this way that don't have suspend gain suspend" grants
+    // suspend only to the exiled cards without it.
     #[test]
-    fn wedding_of_river_song_chain_strict_failures_are_documented() {
+    fn wedding_of_river_song_chain_replays_for_target_opponent() {
+        use crate::types::ability::{EffectKind, InstructionJoin};
         let def = super::super::parse_effect_chain(
             "Draw two cards, then you may exile a nonland card from your hand with a \
              number of time counters on it equal to its mana value. Then target \
@@ -12683,64 +12832,66 @@ mod tests {
              gain suspend.\nTime travel.",
             AbilityKind::Spell,
         );
-
-        // Walk the whole def + sub_ability tree collecting every effect.
-        fn collect<'a>(def: &'a AbilityDefinition, out: &mut Vec<&'a Effect>) {
-            out.push(&def.effect);
-            if let Some(sub) = &def.sub_ability {
-                collect(sub, out);
-            }
-            if let Some(els) = &def.else_ability {
-                collect(els, out);
-            }
-        }
-        let mut effects = Vec::new();
-        collect(&def, &mut effects);
-
-        // Defect B: "does the same" lowers to a DOCUMENTED strict-failure keyed on
-        // the typed subject — never the degenerate `ChangeZone{empty, Opponent}`.
-        assert!(
-            effects.iter().any(|e| matches!(
-                e,
-                // allow-noncombinator: test assertion on the stable snake_case Unimplemented pattern-class key, not parser dispatch
-                Effect::Unimplemented { name, .. } if name == "target_opponent_does_the_same"
-            )),
-            "expected the documented 'does the same' strict-failure, got {effects:#?}"
-        );
-        assert!(
-            !effects.iter().any(|e| matches!(
-                e,
-                Effect::ChangeZone {
-                    destination: crate::types::zones::Zone::Exile,
-                    target: TargetFilter::Typed(tf),
-                    ..
-                } if tf.controller == Some(ControllerRef::Opponent) && tf.type_filters.is_empty()
-            )),
-            "the degenerate empty-Opponent exile misparse must be gone"
-        );
-
-        // Defect C: "cards exiled this way that don't have suspend gain suspend"
-        // must NOT produce a GenericEffect suspend grant. The "that don't have"
-        // restrictive clause strict-fails until an object-scoped condition exists.
-        fn chain_has_suspend_grant(def: &AbilityDefinition) -> bool {
-            use crate::types::keywords::Keyword;
-            let here = matches!(
-                &*def.effect,
-                Effect::GenericEffect { static_abilities, .. }
-                    if static_abilities.iter().any(|s| s.modifications.iter().any(|m| matches!(
-                        m,
-                        ContinuousModification::AddKeyword { keyword: Keyword::Suspend { .. } }
-                    )))
-            );
-            here || def
-                .sub_ability
-                .as_ref()
-                .is_some_and(|s| chain_has_suspend_grant(s))
+        let mut nodes = Vec::new();
+        let mut node = Some(&def);
+        while let Some(current) = node {
+            nodes.push(current);
+            node = current.sub_ability.as_deref();
         }
         assert!(
-            !chain_has_suspend_grant(&def),
-            "Defect C must not produce a GenericEffect suspend grant (strict-failure expected)"
+            !nodes
+                .iter()
+                .any(|n| matches!(&*n.effect, Effect::Unimplemented { .. })),
+            "no strict failure may remain: {nodes:#?}"
         );
+        let shape: Vec<_> = nodes
+            .iter()
+            .map(|n| {
+                (
+                    EffectKind::from(&*n.effect),
+                    n.player_scope.clone(),
+                    n.instruction_join,
+                )
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            vec![
+                (EffectKind::Draw, None, InstructionJoin::Own),
+                (EffectKind::ChangeZone, None, InstructionJoin::Own),
+                (EffectKind::TargetOnly, None, InstructionJoin::Own),
+                (
+                    EffectKind::Draw,
+                    Some(PlayerFilter::TargetPlayer),
+                    InstructionJoin::Repeat
+                ),
+                (
+                    EffectKind::ChangeZone,
+                    Some(PlayerFilter::TargetPlayer),
+                    InstructionJoin::Repeat
+                ),
+                (EffectKind::GenericEffect, None, InstructionJoin::Own),
+                (EffectKind::TimeTravel, None, InstructionJoin::Own),
+            ]
+        );
+        assert!(nodes[1].optional && nodes[4].optional);
+        let Effect::TargetOnly {
+            target: TargetFilter::Typed(tf),
+        } = &*nodes[2].effect
+        else {
+            panic!("expected TargetOnly head, got {:?}", nodes[2].effect);
+        };
+        assert_eq!(tf.controller, Some(ControllerRef::Opponent));
+        let Effect::GenericEffect {
+            static_abilities, ..
+        } = &*nodes[5].effect
+        else {
+            panic!("expected GenericEffect, got {:?}", nodes[5].effect);
+        };
+        assert!(matches!(
+            &static_abilities[0].affected,
+            Some(TargetFilter::And { filters }) if filters[0] == TargetFilter::ParentTarget
+        ));
     }
 
     // CR 611.3a + CR 702.16: Dominaria's Judgment — "creatures you control gain
@@ -14178,7 +14329,7 @@ mod tests {
         assert!(
             sub_modifications.iter().any(|modification| matches!(
                 modification,
-                ContinuousModification::RemoveAllAbilities
+                ContinuousModification::RemoveAllAbilities { except: None }
             )),
             "expected RemoveAllAbilities in {sub_modifications:?}",
         );
@@ -17693,8 +17844,9 @@ mod entry_onset_tests {
         use crate::parser::oracle::parse_oracle_text;
         use crate::types::zones::Zone;
         let strings = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let remove_all =
-            |m: &ContinuousModification| matches!(m, ContinuousModification::RemoveAllAbilities);
+        let remove_all = |m: &ContinuousModification| {
+            matches!(m, ContinuousModification::RemoveAllAbilities { .. })
+        };
 
         let xu = parse_oracle_text(
             "{T}: Return target creature card from your graveyard to the battlefield. It's a Skeleton in addition to its other types and has no abilities. Activate only as a sorcery.",

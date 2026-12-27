@@ -579,7 +579,9 @@ fn resolved_ability_axes(a: &ResolvedAbility, mode: ScanMode) -> Axes<'_> {
 /// boolean-stop variants read no dynamic resource.
 fn scan_repeat_continuation(r: &RepeatContinuation, mode: ScanMode) -> Axes<'_> {
     match r {
-        RepeatContinuation::ControllerChoice => Axes::NONE,
+        RepeatContinuation::ControllerChoice | RepeatContinuation::AsManyTimesAsChosen => {
+            Axes::NONE
+        }
         RepeatContinuation::UntilStopConditions {
             stop_on_put_to_hand: _,
             stop_on_duplicate_exiled_names: _,
@@ -2823,10 +2825,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             target,
             forced_to,
             scope: _,
+            new_target,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
-            if let Some(x) = forced_to {
+            for x in forced_to.iter().chain(new_target) {
                 acc = acc.or(scan_target_filter(x, target_ctx, mode));
             }
             acc
@@ -5981,7 +5984,8 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
         }
         TriggerCondition::CastVariantPaidPersistent { variant: _ } => Axes::NONE,
         TriggerCondition::ActivatedAbilityIsNonMana => Axes::NONE,
-        TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum: _ } => Axes {
+        TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum: _ }
+        | TriggerCondition::PermanentsSacrificedToActivateAtLeast { minimum: _ } => Axes {
             event: true,
             sibling: SiblingReads::None,
             projected: false,
@@ -6926,7 +6930,9 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -7025,6 +7031,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         }
         FilterProp::TargetsOnly { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::Targets { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
+        FilterProp::AbilitySourceMatches { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
 
         // --- Box<PlayerFilter>-bearing: recurse (OpponentLostLife/… is projected).
         FilterProp::ControllerMatches { player } => scan_player_filter(player, mode),
@@ -7199,7 +7206,9 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
             .fold(Axes::NONE, |acc, f| acc.or(scan_player_filter(f, mode))),
         // CR 115.1: a declared-target read, the same read as
         // `ControllerRef::TargetPlayer` (`scan_controller_ref`).
-        PlayerFilter::TargetPlayer | PlayerFilter::DeclaredPlayers { group: _ } => Axes::NONE,
+        PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
+        | PlayerFilter::DeclaredPlayers { group: _ } => Axes::NONE,
         PlayerFilter::HighestSpeed => Axes::NONE,
         PlayerFilter::ZoneChangedThisWay => Axes::NONE,
         PlayerFilter::PerformedActionThisWay {
@@ -9256,7 +9265,7 @@ fn scan_continuous_modification(m: &ContinuousModification, mode: ScanMode) -> A
         | ContinuousModification::AddToughness { .. }
         | ContinuousModification::SetPower { .. }
         | ContinuousModification::SetToughness { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::AddSubtype { .. }
@@ -9793,6 +9802,7 @@ fn scan_activation_restriction(
         // The turn's step tally: a bare window closes once the first combat phase has ended; a
         // card's cast prohibitions read the turn's cast journal (Rule of Law).
         ActivationRestriction::BeforeAttackersDeclared
+        | ActivationRestriction::BeforeBlockersDeclared
         | ActivationRestriction::BeforeCombatDamage
         | ActivationRestriction::MatchesCardCastTiming => Axes {
             event: false,
@@ -9822,7 +9832,7 @@ fn attack_defended_history(defended: Option<&AttackTargetFilter>) -> HistoryRead
             | AttackTargetFilter::Owner
             | AttackTargetFilter::OwnerOrPlaneswalker
             | AttackTargetFilter::PlayerOrPermanents
-            | AttackTargetFilter::Monarch,
+            | AttackTargetFilter::DesignationHolder { .. },
         ) => HistoryReads::NONE,
     }
 }

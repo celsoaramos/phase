@@ -402,7 +402,7 @@ fn settle_cast_cost_caster_scope(
             crate::game::players::is_opponent(state, ability.controller, grantee)
         }
         PlayerRelation::Controller => grantee == ability.controller,
-        relation @ PlayerRelation::AttackedByTriggeringPlayer => {
+        relation @ (PlayerRelation::AttackedByTriggeringPlayer | PlayerRelation::Defending) => {
             crate::game::players::matches_relation(state, grantee, ability.controller, relation)
         }
     };

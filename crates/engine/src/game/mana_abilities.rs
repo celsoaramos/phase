@@ -13645,6 +13645,7 @@ mod tests {
             stack_entry: None,
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
         };
         assert!(!is_triggered_mana_ability(&ability, Some(&ev)));
     }

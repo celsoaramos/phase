@@ -311,7 +311,8 @@ fn filter_prop_deps(prop: &FilterProp) -> RetargetDeps {
         FilterProp::Not { prop } => filter_prop_deps(prop),
         FilterProp::DifferentNameFrom { filter }
         | FilterProp::TargetsOnly { filter }
-        | FilterProp::Targets { filter } => retarget_dependencies(filter),
+        | FilterProp::Targets { filter }
+        | FilterProp::AbilitySourceMatches { filter } => retarget_dependencies(filter),
         FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
             retarget_dependencies(reference)
         }
@@ -344,7 +345,9 @@ fn filter_prop_deps(prop: &FilterProp) -> RetargetDeps {
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget

@@ -365,6 +365,7 @@ fn rocket_powered_goblin_glider_etb_condition_is_owner_scoped_was_cast() {
             zone: Some(Zone::Graveyard),
             controller: None,
             owner: Some(ControllerRef::You),
+            nth_spell_this_turn: None,
         }),
         "\"cast from your graveyard\" must scope the origin-zone OWNER (owner=You), \
          never the caster (controller stays None)"

@@ -6886,12 +6886,15 @@ fn collect_all_damage(
     // The player set is part of the same damage event as the object set.
     let matching_players: Vec<PlayerId> = match player_filter {
         // CR 115.1 + CR 608.2c: an audience anchored to this resolving chain —
-        // the announced player target, or the players an earlier instruction
-        // declared ("that player and each creature that player controls") — is
+        // the announced player target, the players an earlier instruction
+        // declared ("that player and each creature that player controls"), or
+        // the player of the running "for each player" copy (CR 115.10) — is
         // read from the ability itself, not from a global predicate.
-        Some(pf @ (PlayerFilter::TargetPlayer | PlayerFilter::DeclaredPlayers { .. })) => {
-            crate::game::effects::speed_effects::players_for_filter(state, &pf, ability)
-        }
+        Some(
+            pf @ (PlayerFilter::TargetPlayer
+            | PlayerFilter::ScopedPlayer
+            | PlayerFilter::DeclaredPlayers { .. }),
+        ) => crate::game::effects::speed_effects::players_for_filter(state, &pf, ability),
         Some(pf) => collect_matching_players(
             state,
             pf,
@@ -7140,6 +7143,7 @@ fn collect_matching_players(
                     PlayerFilter::ParentObjectTargetController
                     | PlayerFilter::ParentObjectTargetOwner
                     | PlayerFilter::TargetPlayer
+                    | PlayerFilter::ScopedPlayer
                     | PlayerFilter::DeclaredPlayers { .. }
                     | PlayerFilter::GrantingObjectCaster
                     | PlayerFilter::ChosenPlayer { .. } => false,
@@ -7595,6 +7599,7 @@ fn collect_each_player_damage<'a>(
                     PlayerFilter::ParentObjectTargetController
                     | PlayerFilter::ParentObjectTargetOwner
                     | PlayerFilter::TargetPlayer
+                    | PlayerFilter::ScopedPlayer
                     | PlayerFilter::DeclaredPlayers { .. }
                     | PlayerFilter::GrantingObjectCaster
                     | PlayerFilter::ChosenPlayer { .. } => false,

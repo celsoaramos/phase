@@ -1644,6 +1644,7 @@ fn activation_restriction_is_cast_stable_for_pre_cast(
         | crate::types::ability::ActivationRestriction::DuringYourUpkeep
         | crate::types::ability::ActivationRestriction::DuringCombat
         | crate::types::ability::ActivationRestriction::BeforeAttackersDeclared
+        | crate::types::ability::ActivationRestriction::BeforeBlockersDeclared
         | crate::types::ability::ActivationRestriction::BeforeCombatDamage
         | crate::types::ability::ActivationRestriction::OnlyOnceEachTurn
         | crate::types::ability::ActivationRestriction::OnlyOnce
@@ -1855,9 +1856,9 @@ fn repeat_continuation_is_cast_stable_for_pre_cast(repeat: &RepeatContinuation) 
         RepeatContinuation::WhileCondition { condition, .. } => {
             ability_condition_is_cast_stable_for_pre_cast(condition)
         }
-        RepeatContinuation::ControllerChoice | RepeatContinuation::UntilStopConditions { .. } => {
-            true
-        }
+        RepeatContinuation::ControllerChoice
+        | RepeatContinuation::AsManyTimesAsChosen
+        | RepeatContinuation::UntilStopConditions { .. } => true,
     }
 }
 
@@ -2944,7 +2945,7 @@ pub(crate) fn continuous_modification_dynamic_quantity(
         // A granted object-hosted replacement carries no `QuantityExpr`
         // magnitude — its `execute` (ChangeZone→Exile) has no dynamic value.
         | ContinuousModification::GrantReplacement { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::AddSubtype { .. }
@@ -12178,7 +12179,8 @@ pub(crate) fn opponent_dealt_damage_matches(
                 return false;
             }
         }
-        crate::types::ability::PlayerRelation::AttackedByTriggeringPlayer => {
+        crate::types::ability::PlayerRelation::AttackedByTriggeringPlayer
+        | crate::types::ability::PlayerRelation::Defending => {
             if !crate::game::players::matches_relation(state, player, controller, relation) {
                 return false;
             }
@@ -12252,8 +12254,11 @@ pub(crate) fn possessed_tracked_set_member(
     // CR 701.24d-e: an explicitly designated player remains a participant in a
     // shuffle instruction when the designated set contains zero cards. This
     // cause-filtered ledger is owner-only: controller possession still requires
-    // an actual object whose live/LKI controller can be inspected below.
+    // an actual object whose live/LKI controller can be inspected below. A
+    // qualified population ("who shuffled a nontoken creature into their
+    // library this way", Collision of Realms) needs an actual matching member.
     if matches!(possession, PossessionAxis::Owner)
+        && matches!(filter, TargetFilter::Any)
         && caused_by.is_some_and(|cause| {
             state
                 .tracked_set_participants
@@ -12571,6 +12576,7 @@ pub(crate) fn player_count_matching_ids(
                     PlayerFilter::ParentObjectTargetController
                     | PlayerFilter::ParentObjectTargetOwner
                     | PlayerFilter::TargetPlayer
+                    | PlayerFilter::ScopedPlayer
                     | PlayerFilter::DeclaredPlayers { .. }
                     | PlayerFilter::GrantingObjectCaster
                     | PlayerFilter::ChosenPlayer { .. } => false,

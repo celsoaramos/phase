@@ -1686,7 +1686,8 @@ fn parse_as_enters_exile_from_graveyards(
 /// permanent enters, before its characteristic-defining P/T is first read. It
 /// lowers to the same `Moved` self-replacement the Devour-shaped "As ~ enters,
 /// you may sacrifice …" line uses, with the mill as its execute. Only a plain
-/// mill is accepted; any other instruction stays a gap.
+/// mill is accepted, optionally gated on "if it was kicked" (Monstrous
+/// War-Leech); any other instruction stays a gap.
 fn parse_as_enters_mill(norm_lower: &str, original_text: &str) -> Option<ReplacementDefinition> {
     let (rest, _) = (
         tag::<_, _, OracleError<'_>>("as "),
@@ -1698,9 +1699,12 @@ fn parse_as_enters_mill(norm_lower: &str, original_text: &str) -> Option<Replace
     )
         .parse(norm_lower)
         .ok()?;
-    if !rest.starts_with("mill ") {
-        return None;
-    }
+    // CR 702.33d: "if it was kicked, mill N cards" (Monstrous War-Leech) gates
+    // the replacement on the entering permanent's kicker payment.
+    let (rest, kicked) = opt(tag::<_, _, OracleError<'_>>("if it was kicked, "))
+        .parse(rest)
+        .ok()?;
+    tag::<_, _, OracleError<'_>>("mill ").parse(rest).ok()?;
     let mill = parse_effect_chain(rest.trim_end_matches('.'), AbilityKind::Spell);
     if mill.sub_ability.is_some() || mill.condition.is_some() {
         return None;
@@ -1708,13 +1712,18 @@ fn parse_as_enters_mill(norm_lower: &str, original_text: &str) -> Option<Replace
     if !matches!(&*mill.effect, Effect::Mill { .. }) {
         return None;
     }
-    Some(
-        ReplacementDefinition::new(ReplacementEvent::Moved)
-            .execute(mill)
-            .valid_card(TargetFilter::SelfRef)
-            .destination_zone(Zone::Battlefield)
-            .description(original_text.to_string()),
-    )
+    let def = ReplacementDefinition::new(ReplacementEvent::Moved)
+        .execute(mill)
+        .valid_card(TargetFilter::SelfRef)
+        .destination_zone(Zone::Battlefield)
+        .description(original_text.to_string());
+    Some(match kicked {
+        Some(_) => def.condition(ReplacementCondition::CastViaKicker {
+            variant: None,
+            kicker_cost: None,
+        }),
+        None => def,
+    })
 }
 
 /// CR 614.1c + CR 614.12a: the printed Devour shape — "As ~ enters, you may
@@ -7464,7 +7473,7 @@ fn quoted_rider_grant_is_unsupported(modification: &ContinuousModification) -> b
         | ContinuousModification::GrantReplacement { .. }
         | ContinuousModification::GrantStaticAbility { .. }
         | ContinuousModification::AddStaticMode { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::RetainPrintedTriggerFromSource { .. }
         | ContinuousModification::RetainPrintedAbilityFromSource { .. }
         | ContinuousModification::RetainAllOtherAbilitiesFromSource => false,

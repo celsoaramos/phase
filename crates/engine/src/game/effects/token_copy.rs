@@ -3598,7 +3598,7 @@ fn add_copy_subtype(
                 | GrantAllTriggeredAbilitiesOf { .. }
                 | GrantTrigger { .. }
                 | GrantReplacement { .. }
-                | RemoveAllAbilities
+                | RemoveAllAbilities { .. }
                 | RemoveType { .. }
                 | AddSubtype { .. }
                 | RemoveSubtype { .. }

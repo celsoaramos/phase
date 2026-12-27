@@ -858,9 +858,12 @@ pub(crate) fn node_modifiers_offer_choice(a: &ResolvedAbility) -> bool {
     if modal.is_some() || !mode_abilities.is_empty() {
         return true;
     }
-    // CR 608.2c + CR 107.1c: only the controller-prompted repeat variant is a
+    // CR 608.2c + CR 107.1c: only the controller-prompted repeat variants are a
     // player choice; while / until-stop predicates are pure re-evaluation.
-    if matches!(repeat_until, Some(RepeatContinuation::ControllerChoice)) {
+    if matches!(
+        repeat_until,
+        Some(RepeatContinuation::ControllerChoice | RepeatContinuation::AsManyTimesAsChosen)
+    ) {
         return true;
     }
     // CR 608.2d + CR 107.1c: an "up to N" REPEAT COUNT is a resolution-time choice

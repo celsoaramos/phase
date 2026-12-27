@@ -1754,8 +1754,8 @@ pub(super) fn parse_continuous_modifications_for(
     // yields the same Abilities member (CR 613.1f).
     for member in scan_loss_enumeration(unquoted_tp.lower) {
         match member {
-            LossMember::Abilities => {
-                modifications.push(ContinuousModification::RemoveAllAbilities);
+            LossMember::Abilities { except } => {
+                modifications.push(ContinuousModification::RemoveAllAbilities { except });
             }
             LossMember::CreatureTypes => {
                 modifications.push(ContinuousModification::RemoveAllSubtypes {

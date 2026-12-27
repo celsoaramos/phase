@@ -1514,13 +1514,30 @@ fn bind_transient_effect(
         // TriggeringSource is handled via early short-circuit to avoid target propagation bugs.
         // CR 730.3c: the parent's chain set as its finder reads it: the members,
         // then the components this reader finds (D2, D7).
-        Some(TargetFilter::ParentTarget) if ability.targets.is_empty() => {
+        Some(filter @ (TargetFilter::ParentTarget | TargetFilter::And { .. }))
+            if ability.targets.is_empty()
+                && (matches!(filter, TargetFilter::ParentTarget)
+                    || parent_target_conjuncts(filter).is_some()) =>
+        {
             let tracked = state
                 .chain_tracked_set_id
                 .map(|id| {
                     crate::game::merge::tracked_set_found_objects(state, id, Some(ability), None)
                 })
                 .unwrap_or_default();
+            // CR 611.2c: a qualified set ("cards exiled this way that don't
+            // have suspend") is read once, now; only the members matching the
+            // qualifier receive the effect, and that set stays fixed.
+            let qualifiers = parent_target_conjuncts(filter).unwrap_or_default();
+            let ctx = filter::FilterContext::from_ability(ability);
+            let tracked: Vec<_> = tracked
+                .into_iter()
+                .filter(|id| {
+                    qualifiers
+                        .iter()
+                        .all(|conjunct| filter::matches_target_filter(state, *id, conjunct, &ctx))
+                })
+                .collect();
             for obj_id in tracked {
                 install_transient(
                     state,
@@ -2619,7 +2636,7 @@ fn defended_scope_uses_source_controller_anchor(
         // CR 508.6: source-OBJECT relative like `Owner` — the history belongs to
         // the permanent carrying the restriction, not to its controller.
         | AttackTargetFilter::PlayerAttackedBySourceThisTurn
-        | AttackTargetFilter::Monarch => false,
+        | AttackTargetFilter::DesignationHolder { .. } => false,
     }
 }
 
@@ -3010,7 +3027,12 @@ mod tests {
                         AttackTargetFilter::PlayerOrPlaneswalker,
                     ),
                     (StaticMode::CantAttack, AttackTargetFilter::Owner),
-                    (StaticMode::CantAttack, AttackTargetFilter::Monarch),
+                    (
+                        StaticMode::CantAttack,
+                        AttackTargetFilter::DesignationHolder {
+                            designation: crate::types::ability::Designation::Monarch,
+                        },
+                    ),
                 ]
                 .into_iter()
                 .map(
@@ -3063,7 +3085,12 @@ mod tests {
                     Some(PlayerId(0))
                 ),
                 (Some(AttackTargetFilter::Owner), None),
-                (Some(AttackTargetFilter::Monarch), None),
+                (
+                    Some(AttackTargetFilter::DesignationHolder {
+                        designation: crate::types::ability::Designation::Monarch
+                    }),
+                    None
+                ),
             ]
         );
 
@@ -3880,7 +3907,7 @@ mod tests {
                 TypedFilter::creature().controller(ControllerRef::TargetPlayer),
             ))
             .modifications(vec![
-                ContinuousModification::RemoveAllAbilities,
+                ContinuousModification::RemoveAllAbilities { except: None },
                 ContinuousModification::SetPower { value: 0 },
                 ContinuousModification::SetToughness { value: 2 },
             ]);
@@ -3911,7 +3938,7 @@ mod tests {
         );
         assert!(tce
             .modifications
-            .contains(&ContinuousModification::RemoveAllAbilities));
+            .contains(&ContinuousModification::RemoveAllAbilities { except: None }));
         assert!(tce
             .modifications
             .contains(&ContinuousModification::SetPower { value: 0 }));

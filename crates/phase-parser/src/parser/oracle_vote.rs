@@ -192,6 +192,7 @@ fn parse_vote_block_body_ir(text: &str, kind: AbilityKind, ctx: &ParseContext) -
     //   * "For each <choice> vote, <effect>."                     (Tivit / classic)
     //   * "For each player who chose <choice>, <effect>."          (Master of Ceremonies)
     //   * "Each <choice> <effect>."                                (Battlebond friend-or-foe)
+    // The first two run once per ballot, with the voter as the scoped player.
     // For `ControllerLabels`, every per-class effect implicitly distributes
     // across labeled players and the body refers to "they" / "their" — these
     // are the labeled players, not the spell controller. Wire each parsed
@@ -274,7 +275,16 @@ fn parse_vote_block_body_ir(text: &str, kind: AbilityKind, ctx: &ParseContext) -
                 kind,
                 who_chose.then_some(ControllerRef::ScopedPlayer),
             );
-            (rest, idx, parsed, who_chose)
+            // CR 608.2c + CR 701.38c: "For each player who chose <choice>,
+            // <effect>" is performed by the ability's controller once for each
+            // such player, with "that player" naming that player; it is not
+            // performed by the player who chose. Each such player made exactly
+            // one choice ("chooses" is not a vote, so no extra votes apply), so
+            // the per-ballot iteration ("For each <choice> vote", Expropriate)
+            // is exactly once per such player: it binds the chooser as the
+            // scoped player and leaves "you" as the controller. A `VotedFor`
+            // fan-out would instead make each chooser the acting controller.
+            (rest, idx, parsed, false)
         } else if let Some((rest, idx, parsed_def, setup)) =
             parse_vote_for_each_suffix_clause(walk, &choices, kind)
         {
@@ -331,15 +341,10 @@ fn parse_vote_block_body_ir(text: &str, kind: AbilityKind, ctx: &ParseContext) -
             return None;
         }
         if voted_for {
-            // CR 701.38 + CR 101.4: Wire the per-vote sub-effect to fan out
-            // across the players who received this choice index.
-            // - "for each player who chose <choice>, <effect>" (Master of
-            //   Ceremonies-style) routes to controller + voters who picked
-            //   the option.
-            // - "Each <choice> <effect>" under ControllerLabels (Battlebond
-            //   friend-or-foe; no explicit CR section) routes to every
-            //   labeled player, re-binding the sub-effect controller to
-            //   each labeled player so "they" / "their" refers correctly.
+            // CR 101.4: "Each <choice> <effect>" under ControllerLabels
+            // (Battlebond friend-or-foe; no explicit CR section) routes to
+            // every labeled player, re-binding the sub-effect controller to
+            // each labeled player so "they" / "their" refers correctly.
             parsed.value.player_scope = Some(PlayerFilter::VotedFor {
                 choice_index: idx as u32,
             });
@@ -1211,8 +1216,7 @@ fn parse_each_player_votes_clause(input: &str) -> Option<ParsedVoteOpener<'_>> {
 ///
 /// Returns the unconsumed remainder, the matched choice (lowercase), the
 /// inner effect text, and a flag indicating whether the clause was the
-/// "who chose" shape (which triggers `PlayerFilter::VotedFor` wiring on
-/// the parsed sub-effect).
+/// "who chose" shape (whose body reads "that player" as the scoped chooser).
 ///
 /// Whitespace handling:
 /// * Accepts both upper- and lowercase "For"/"for".
@@ -1229,7 +1233,7 @@ fn parse_for_each_vote_clause<'a>(
 
     // Try the "<player-noun> who chose <choice>, " shape first — its prefix
     // is alphabetic-leading just like the simple "<choice> vote, " shape, so
-    // a successful match here unambiguously routes to the VotedFor wiring.
+    // a successful match here unambiguously names the chooser shape.
     if let Some((after_clause, choice_lower)) =
         parse_who_chose_player_clause(rest_after_for, choices)
     {
@@ -1404,9 +1408,9 @@ fn read_effect_until_each_class<'a>(input: &'a str, choices: &[String]) -> (&'a 
     (head_no_period.trim(), tail.trim_start())
 }
 
-/// CR 608.2c: a per-choice body that fans out over the players who chose its
-/// option (`PlayerFilter::VotedFor`, run once per such player by the
-/// `player_scope` driver) is parsed with the iterated player as its
+/// CR 608.2c: a per-choice body that runs once for each player who chose its
+/// option (a "who chose" clause, run once per ballot with the chooser as the
+/// scoped player; or a friend-or-foe label) is parsed with that player as its
 /// third-person antecedent, so "that player", "they control" and a "they" that
 /// acts as a player name that player; a "they" that a continuous modification
 /// affects right after a clause acting on an object set ("Untap those creatures
@@ -1869,20 +1873,12 @@ mod tests {
                 );
                 assert_eq!(voter_scope, VoterScope::EachOpponent);
                 assert_eq!(per_choice_effect.len(), 3);
-                // Each per-choice sub-effect is wired to PlayerFilter::VotedFor
-                // with its own choice index.
-                assert_eq!(
-                    per_choice_effect[0].player_scope,
-                    Some(PlayerFilter::VotedFor { choice_index: 0 })
-                );
-                assert_eq!(
-                    per_choice_effect[1].player_scope,
-                    Some(PlayerFilter::VotedFor { choice_index: 1 })
-                );
-                assert_eq!(
-                    per_choice_effect[2].player_scope,
-                    Some(PlayerFilter::VotedFor { choice_index: 2 })
-                );
+                // CR 608.2c + CR 701.38c: each per-choice body runs once per
+                // ballot, with the chooser as the scoped player; no body fans
+                // out with the chooser as the acting controller.
+                for body in per_choice_effect {
+                    assert_eq!(body.player_scope, None);
+                }
 
                 // CR 109.5: Each per-choice body has been distributed by the
                 // compound-subject combinator. The top-level effect's recipient
@@ -2504,9 +2500,8 @@ mod tests {
         };
         let fame = per_choice_effect.swap_remove(0);
         assert_eq!(
-            fame.player_scope,
-            Some(PlayerFilter::VotedFor { choice_index: 0 }),
-            "reach-guard: the fame body fans out over the players who chose it"
+            fame.player_scope, None,
+            "reach-guard: the fame body runs once per ballot, not as a fan-out"
         );
         let untap = fame
             .sub_ability

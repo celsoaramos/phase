@@ -311,6 +311,13 @@ pub(crate) fn players_for_filter(
                 .into_iter()
                 .collect()
         }
+        // CR 115.10 + CR 608.2c: the player whose `player_scope` copy is
+        // resolving; outside iteration, the ability's controller.
+        PlayerFilter::ScopedPlayer => {
+            live_player(state, ability.scoped_player.unwrap_or(controller))
+                .into_iter()
+                .collect()
+        }
         // CR 101.4: order the declared recipients' simultaneous choices in APNAP order.
         PlayerFilter::DeclaredPlayers { group } => {
             let players =

@@ -2230,6 +2230,83 @@ pub(crate) fn lower_effect_chain_ir(ir: &EffectChainIr) -> AbilityDefinition {
 pub(crate) fn lower_effect_chain_ir_with_provenance(
     ir: &EffectChainIr,
 ) -> crate::parser::oracle_ir::history_provenance::Lowered<AbilityDefinition> {
+    let mut lowered = lower_effect_chain_ir_unrebound(ir);
+    rebind_repeated_exile_aggregates(&mut lowered.value);
+    lowered
+}
+
+/// CR 107.1c + CR 608.2c: "the cards exiled this way" after an "As many times as
+/// you choose" exile names the card of every run, while the chain's published set
+/// holds only the last run's. The exile links the resolving source records hold
+/// exactly the cards its runs exiled, so a tracked-set aggregate in a later sentence
+/// (Dance with Calamity: "If the total mana value of the cards exiled this way is
+/// 13 or less, …") reads `ExiledBySource`.
+fn rebind_repeated_exile_aggregates(def: &mut AbilityDefinition) {
+    #[derive(PartialEq)]
+    enum Scope {
+        Before,
+        InRepeatedSentence,
+        After,
+    }
+    let mut scope = Scope::Before;
+    let mut node = Some(def);
+    while let Some(current) = node {
+        if scope == Scope::InRepeatedSentence
+            && current.sub_link == crate::types::ability::SubAbilityLink::SequentialSibling
+        {
+            scope = Scope::After;
+        }
+        if scope == Scope::After {
+            // CR 607.2a + CR 608.2g: the runs' cards reach a later window only
+            // through the source's exile links (no single exile step hands
+            // them on), so the window's pool is the source-linked ledger.
+            if let Effect::CastFromZone {
+                target,
+                driver: crate::types::ability::CastFromZoneDriver::ResolutionWindow { bounds },
+                ..
+            } = current.effect.as_mut()
+            {
+                if target.references_exiled_by_source() {
+                    bounds.pool = ResolutionCastPool::SourceLinked;
+                }
+            }
+            if let Some(AbilityCondition::QuantityCheck { lhs, rhs, .. }) =
+                current.condition.as_mut()
+            {
+                for side in [lhs, rhs] {
+                    super::each_quantity_ref_mut(side, &mut |qty| {
+                        if let QuantityRef::PropertyAggregate(aggregate) = qty {
+                            if matches!(
+                                aggregate.source(),
+                                CardTypeSetSource::TrackedSet {
+                                    set: crate::types::ability::TrackedAnaphorSource::ChainSet,
+                                    filter: None,
+                                    ..
+                                }
+                            ) {
+                                *aggregate.source_mut() = CardTypeSetSource::ExiledBySource;
+                            }
+                        }
+                    });
+                }
+            }
+        }
+        if scope == Scope::Before
+            && matches!(
+                current.repeat_until,
+                Some(crate::types::ability::RepeatContinuation::AsManyTimesAsChosen)
+            )
+            && matches!(*current.effect, Effect::ExileTop { .. })
+        {
+            scope = Scope::InRepeatedSentence;
+        }
+        node = current.sub_ability.as_deref_mut();
+    }
+}
+
+fn lower_effect_chain_ir_unrebound(
+    ir: &EffectChainIr,
+) -> crate::parser::oracle_ir::history_provenance::Lowered<AbilityDefinition> {
     let unseeded = {
         let _pass = tracing::debug_span!(target: "engine::parser::binding", "assembly_attempt", pass = "unseeded").entered();
         super::assembly::assemble_effect_chain_with_provenance(ir)
@@ -3333,6 +3410,17 @@ pub(super) fn target_choice_timing_for_parsed(
             true
         }
         Effect::CastFromZone { .. } => true,
+        // CR 115.10a + CR 608.2d: "gain control of a creature that player
+        // controls" (Seize the Spotlight) names a described object, chosen by
+        // the controller while the control change is applied; "gain control of
+        // target creature" stays a stack-time target through the guard below.
+        Effect::GainControl { target }
+            if !target.is_context_ref()
+                && !target.contains_source_attachment_host()
+                && !target.denotes_player_target() =>
+        {
+            true
+        }
         _ => false,
     };
     if has_untargeted_resolution_choice {
@@ -3368,6 +3456,18 @@ pub(super) fn target_choice_timing_for_parsed(
         // choice at ITS OWN resolution (CR 608.2d), not inherit one shared
         // choice made once when the whole ability went on the stack.
         if !nom_primitives::scan_contains(&lower, "target ") && !target.is_context_ref() {
+            return TargetChoiceTiming::Resolution;
+        }
+    }
+    // CR 608.2d: "put a counter of that kind on either of those tokens"
+    // (Exotic Pets) chooses one of the tokens the chain created while the
+    // instruction resolves; the recipient is never a target.
+    if let Effect::PutChosenCounter {
+        target: TargetFilter::LastCreated,
+        ..
+    } = &parsed.effect
+    {
+        if !nom_primitives::scan_contains(&lower, "target ") {
             return TargetChoiceTiming::Resolution;
         }
     }
@@ -4781,7 +4881,11 @@ pub(super) fn rebind_attach_attachment_to_forwarded_source_if_anaphor_names_move
     ) {
         return false;
     }
-    if matches!(target, TargetFilter::LastCreated) || *target == *attachment {
+    // CR 608.2c + CR 701.3a: "attach it to ~" (Auriok Survivors) keeps the
+    // printed source as host (`SelfRef`); the attachment anaphor is still the
+    // moved card.
+    if matches!(target, TargetFilter::LastCreated | TargetFilter::SelfRef) || *target == *attachment
+    {
         *attachment = TargetFilter::SelfRef;
         return true;
     }
@@ -8637,6 +8741,16 @@ fn strip_each_player_subject_with_discard_antecedent(
                         relation: PlayerRelation::All,
                     },
                 ),
+                // CR 102.3 + CR 102.4: "each player on your team" — every player
+                // who is not your opponent, you included; in a game that isn't
+                // between teams, only you.
+                value(
+                    PlayerFilter::AllExcept {
+                        exclude: Box::new(PlayerFilter::Opponent),
+                        relation: PlayerRelation::All,
+                    },
+                    tag("each player on your team "),
+                ),
                 value(PlayerFilter::All, tag("each player ")),
                 value(PlayerFilter::Opponent, tag("for each opponent, you ")),
                 value(PlayerFilter::All, tag("for each player, you ")),
@@ -9904,6 +10018,7 @@ fn strip_performed_action_this_way_clause(
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::GrantingObjectCaster
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::TrackedSetPossessor { .. } => return None,
     };
@@ -9912,6 +10027,9 @@ fn strip_performed_action_this_way_clause(
     // preceding sacrifice's tracked set, the same possessor scope the "who
     // controlled a <type> sacrificed this way" quantity reads.
     if let Some((possessor, verb_phrase)) = strip_who_sacrificed_this_way(relation, rest) {
+        return Some((possessor, verb_phrase));
+    }
+    if let Some((possessor, verb_phrase)) = strip_who_controlled_one_of_those(relation, rest) {
         return Some((possessor, verb_phrase));
     }
     let (remainder, action) =
@@ -9931,27 +10049,48 @@ fn strip_performed_action_this_way_clause(
     ))
 }
 
-/// "who sacrificed a/an <type phrase> this way <verb …>" → the possessor scope
-/// over the sacrifice's tracked set, plus the remaining verb phrase.
+/// "who sacrificed a/an <type phrase> this way <verb …>" / "who shuffled a/an
+/// <type phrase> into their library this way <verb …>" → the possessor scope
+/// over the producing instruction's tracked set, plus the remaining verb phrase.
 fn strip_who_sacrificed_this_way(
     relation: crate::types::ability::PlayerRelation,
     rest: &str,
 ) -> Option<(PlayerFilter, String)> {
+    use crate::types::ability::{PossessionAxis, ThisWayCause};
     let lower = rest.to_lowercase();
-    let (after_article, _) = (
-        tag::<_, _, OracleError<'_>>("who sacrificed "),
+    // CR 701.21a: a sacrificed permanent was its controller's. CR 400.3: a
+    // card shuffled into a library goes to its owner's.
+    let (after_article, (possession, cause, tail)) = terminated(
+        alt((
+            value(
+                (PossessionAxis::Controller, ThisWayCause::Sacrificed, ""),
+                tag::<_, _, OracleError<'_>>("who sacrificed "),
+            ),
+            value(
+                (
+                    PossessionAxis::Owner,
+                    ThisWayCause::OwnerLibraryShuffleSubject,
+                    " into their library",
+                ),
+                tag("who shuffled "),
+            ),
+        )),
         alt((tag("a "), tag("an "))),
     )
-        .parse(lower.as_str())
-        .ok()?;
+    .parse(lower.as_str())
+    .ok()?;
     let (filter, remainder) =
         crate::parser::oracle_target::parse_type_phrase_folding(after_article);
     match &filter {
         TargetFilter::Typed(typed) if typed.controller.is_none() => {}
         _ => return None,
     }
-    let (verb, _) = tag::<_, _, OracleError<'_>>("this way ")
-        .parse(remainder.trim_start())
+    let (verb, _) = (
+        tag::<_, _, OracleError<'_>>(tail),
+        multispace0,
+        tag("this way "),
+    )
+        .parse(remainder)
         .ok()?;
     if verb.trim().is_empty() {
         return None;
@@ -9960,9 +10099,51 @@ fn strip_who_sacrificed_this_way(
     Some((
         PlayerFilter::TrackedSetPossessor {
             relation,
-            possession: crate::types::ability::PossessionAxis::Controller,
+            possession,
             filter,
-            caused_by: Some(crate::types::ability::ThisWayCause::Sacrificed),
+            caused_by: Some(cause),
+        },
+        subject::deconjugate_verb(&rest[consumed..]),
+    ))
+}
+
+/// CR 608.2c + CR 608.2h + CR 109.4: "who controlled one of those <nouns>
+/// <verb …>" / "who controlled one of them <verb …>" (Guff Rewrites History) —
+/// the players who controlled a member of the preceding instruction's tracked
+/// set, read from its last known information when the member has left the
+/// battlefield.
+fn strip_who_controlled_one_of_those(
+    relation: crate::types::ability::PlayerRelation,
+    rest: &str,
+) -> Option<(PlayerFilter, String)> {
+    let lower = rest.to_lowercase();
+    let (after_head, _) = (
+        tag::<_, _, OracleError<'_>>("who controlled one of "),
+        alt((
+            value((), tag("them")),
+            value(
+                (),
+                (
+                    tag("those "),
+                    take_till1(|c: char| c == ' '),
+                    peek(tag(" ")),
+                ),
+            ),
+        )),
+        tag(" "),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    if after_head.trim().is_empty() {
+        return None;
+    }
+    let consumed = lower.len() - after_head.len();
+    Some((
+        PlayerFilter::TrackedSetPossessor {
+            relation,
+            possession: crate::types::ability::PossessionAxis::Controller,
+            filter: TargetFilter::Any,
+            caused_by: None,
         },
         subject::deconjugate_verb(&rest[consumed..]),
     ))
@@ -11424,7 +11605,48 @@ pub(crate) fn strip_temporal_prefix(text: &str) -> (&str, Option<DelayedTriggerC
     }) {
         return (rest, Some(condition));
     }
+    if let Some((condition, rest)) = nom_on_lower(text, &lower, parse_step_of_player_next_turn) {
+        return (rest, Some(condition));
+    }
     (text, None)
+}
+
+/// CR 500.1 + CR 603.7a: "at the beginning of the <step> of {your | that
+/// player's} next turn, " (Suppress, Kardum, Patron of Flames). The step is the
+/// one in that player's next turn, so the creation turn's own step is skipped
+/// (`AfterCreationTurn`, as for "the end step on your next turn"). CR 608.2c:
+/// "that player" is the owner of the objects the parent moved.
+fn parse_step_of_player_next_turn(input: &str) -> OracleResult<'_, DelayedTriggerCondition> {
+    use crate::types::ability::{DelayedTriggerPlayerBinding, TurnGate};
+    let (rest, (_, phase, _, binding, _)) = (
+        tag("at the beginning of the "),
+        map_opt(
+            super::conditions::parse_phase_name_set,
+            |phases| match phases.as_slice() {
+                [phase] => Some(*phase),
+                _ => None,
+            },
+        ),
+        tag(" of "),
+        alt((
+            value(DelayedTriggerPlayerBinding::Controller, tag("your")),
+            value(
+                DelayedTriggerPlayerBinding::ParentTargetOwner,
+                tag("that player's"),
+            ),
+        )),
+        tag(" next turn, "),
+    )
+        .parse(input)?;
+    Ok((
+        rest,
+        DelayedTriggerCondition::AtNextPhaseForPlayer {
+            phase,
+            player: crate::types::player::PlayerId(0),
+            gate: TurnGate::AfterCreationTurn,
+            binding,
+        },
+    ))
 }
 
 /// CR 115.1 + CR 601.2c: Extract the announced target-set spec from counter-placement text.
@@ -17604,7 +17826,7 @@ fn apply_where_x_continuous_modification(
         | ContinuousModification::GrantAbility { .. }
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::AddSubtype { .. }
@@ -17780,7 +18002,7 @@ fn rebind_target_anaphor_continuous_modification(
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
         | ContinuousModification::GrantTrigger { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::AddSubtype { .. }

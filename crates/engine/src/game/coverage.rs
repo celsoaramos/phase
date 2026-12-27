@@ -1472,8 +1472,17 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::Targets { filter } => {
                 parts.push(format!("targets {}", fmt_target(filter)));
             }
+            FilterProp::AbilitySourceMatches { filter } => {
+                parts.push(format!("from a source that is {}", fmt_target(filter)));
+            }
+            FilterProp::SharesColorWithMostCommonColor => {
+                parts.push("shares a color with the most common color among all permanents".into());
+            }
             FilterProp::Named { name } => parts.push(format!("named \"{name}\"")),
             FilterProp::IsChosenColor => parts.push("chosen color".into()),
+            FilterProp::IsColorItsControllerChose => {
+                parts.push("color its controller chose".into())
+            }
             FilterProp::PowerGTSource => parts.push("power > source".into()),
             FilterProp::AnyOf { props } => {
                 let inner_tf = TypedFilter::default().properties(props.clone());
@@ -2697,6 +2706,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 PlayerRelation::Opponent => "opponent",
                 PlayerRelation::All => "player",
                 PlayerRelation::AttackedByTriggeringPlayer => "player being attacked",
+                PlayerRelation::Defending => "defending player",
             };
             format!(
                 "# of {} controlled by {population} with {func}",
@@ -2753,6 +2763,7 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 PlayerRelation::Opponent => "each opponent",
                 PlayerRelation::All => "each player",
                 PlayerRelation::AttackedByTriggeringPlayer => "each player being attacked",
+                PlayerRelation::Defending => "each defending player",
             };
             let mut rendered = format!("{who} who was dealt {kind_text}");
             if let Some(source) = source.as_deref() {
@@ -2805,6 +2816,7 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 PlayerRelation::Opponent => "each opponent",
                 PlayerRelation::All => "each player",
                 PlayerRelation::AttackedByTriggeringPlayer => "each player being attacked",
+                PlayerRelation::Defending => "each defending player",
             };
             return format!("{who} other than {}", fmt_player_filter(exclude));
         }
@@ -2827,6 +2839,7 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 PlayerRelation::Opponent => "each opponent",
                 PlayerRelation::All => "each player",
                 PlayerRelation::AttackedByTriggeringPlayer => "each player being attacked",
+                PlayerRelation::Defending => "each defending player",
             };
             return format!("{who} who performed {action:?} this way");
         }
@@ -2853,6 +2866,7 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
         PlayerFilter::ParentObjectTargetOwner => "the parent target's owner",
         PlayerFilter::GrantingObjectCaster => "the player who cast the granting object",
         PlayerFilter::TargetPlayer => "the target player",
+        PlayerFilter::ScopedPlayer => "that player",
         PlayerFilter::DeclaredPlayers { .. } => "each of the target players",
         // CR 109.4 + CR 109.5: "each [player class] who controls [comparator]
         // [count] matching permanents"
@@ -2867,6 +2881,7 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 PlayerRelation::Opponent => "each opponent",
                 PlayerRelation::All => "each player",
                 PlayerRelation::AttackedByTriggeringPlayer => "each player being attacked",
+                PlayerRelation::Defending => "each defending player",
             };
             // Render the nested population. Dropping it made "a player who
             // controls eight or more LANDS" (Owlbear Cub) and "... artifacts"
@@ -2890,6 +2905,7 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 PlayerRelation::Opponent => "each opponent",
                 PlayerRelation::All => "each player",
                 PlayerRelation::AttackedByTriggeringPlayer => "each player being attacked",
+                PlayerRelation::Defending => "each defending player",
             };
             return format!("{who} whose {attr:?} {comparator:?} {value:?}");
         }
@@ -2906,6 +2922,7 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 PlayerRelation::Opponent => "each opponent",
                 PlayerRelation::All => "each player",
                 PlayerRelation::AttackedByTriggeringPlayer => "each player being attacked",
+                PlayerRelation::Defending => "each defending player",
             };
             let verb = match possession {
                 PossessionAxis::Controller => "controlled",
@@ -4785,17 +4802,25 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 Some(ObjectSelectionCardinality::AtRandom { count }) => {
                     d.push(("cardinality".into(), format!("{count} at random")));
                 }
+                Some(ObjectSelectionCardinality::OnePerDistinct { quality }) => {
+                    d.push(("cardinality".into(), format!("one per distinct {quality:?}")));
+                }
                 None => {}
             }
-            if let Some(ObjectSelectionEligibility::RemovableCounter { counter_type }) = eligibility
-            {
-                d.push((
-                    "eligibility".into(),
-                    counter_type.as_ref().map_or_else(
-                        || "removable counter".to_string(),
-                        |counter_type| format!("removable {} counter", counter_type.as_str()),
-                    ),
-                ));
+            match eligibility {
+                Some(ObjectSelectionEligibility::RemovableCounter { counter_type }) => {
+                    d.push((
+                        "eligibility".into(),
+                        counter_type.as_ref().map_or_else(
+                            || "removable counter".to_string(),
+                            |counter_type| format!("removable {} counter", counter_type.as_str()),
+                        ),
+                    ));
+                }
+                Some(ObjectSelectionEligibility::NotChosenThisWay) => {
+                    d.push(("eligibility".into(), "not chosen this way".to_string()));
+                }
+                None => {}
             }
             if constraint.is_some() {
                 d.push(("constraint".into(), format!("{constraint:?}")));
@@ -5894,6 +5919,9 @@ fn fmt_trigger_condition(
         TC::LoyaltyCountersRemovedAtLeast { minimum } => {
             format!("loyalty counters removed ≥ {minimum}")
         }
+        TC::PermanentsSacrificedToActivateAtLeast { minimum } => {
+            format!("permanents sacrificed to activate it ≥ {minimum}")
+        }
         TC::DealtDamageBySourceThisTurn => "dealt damage by source this turn".into(),
         TC::DealtDamageThisTurnBySource { source } => {
             format!("dealt damage this turn by {}", fmt_target(source))
@@ -6188,9 +6216,14 @@ fn fmt_attack_target_filter(filter: &crate::types::triggers::AttackTargetFilter)
         // CR 310.5 + CR 506.2: battles may be attacked, so this scope covers them
         // as well as planeswalkers — unlike `PlayerOrPlaneswalker`.
         ATF::PlayerOrPermanents => "a player or permanents they control".to_string(),
-        // CR 725.1: the monarch is a player designation, and no player is the
-        // monarch until an effect creates one.
-        ATF::Monarch => "the monarch".to_string(),
+        // CR 725.1 + CR 726.1: the monarch and the initiative are player
+        // designations, and no player holds one until an effect creates it.
+        ATF::DesignationHolder { designation } => match designation {
+            crate::types::ability::Designation::Monarch => "the monarch".to_string(),
+            crate::types::ability::Designation::Initiative => {
+                "the player who has the initiative".to_string()
+            }
+        },
         // CR 508.6: the source's own attack history, so the label names the
         // history rather than a player class the card does not print.
         ATF::PlayerAttackedBySourceThisTurn => {
@@ -6439,7 +6472,12 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
         }
         ContinuousModification::GrantTrigger { .. } => "grant trigger".into(),
         ContinuousModification::GrantReplacement { .. } => "grant replacement".into(),
-        ContinuousModification::RemoveAllAbilities => "remove all abilities".into(),
+        ContinuousModification::RemoveAllAbilities { except: None } => {
+            "remove all abilities".into()
+        }
+        ContinuousModification::RemoveAllAbilities {
+            except: Some(crate::types::ability::RetainedAbilityClass::Mana),
+        } => "remove all abilities except mana abilities".into(),
         ContinuousModification::AddType { core_type } => {
             format!("add type {}", fmt_core_type(core_type))
         }
@@ -6509,6 +6547,9 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
             match designation {
                 crate::types::ability::Designation::Monarch => {
                     "change controller to monarch".into()
+                }
+                crate::types::ability::Designation::Initiative => {
+                    "change controller to the initiative holder".into()
                 }
             }
         }
@@ -11271,6 +11312,14 @@ fn effective_oracle_lines_for_card(oracle_text: &str, card_name: &str) -> Vec<Ef
             continue;
         }
 
+        // CR 702.106a + CR 702.106f + CR 905.4a: the agenda keyword line
+        // ("Hidden agenda" / "Double agenda") is read from the face by
+        // `conspiracy::agenda_name_count`, which starts the conspiracy face
+        // down and asks for the secret name(s) — it yields no parsed ability.
+        if crate::game::conspiracy::is_agenda_keyword_line(stripped) {
+            continue;
+        }
+
         // Fork (MagicFinder): the parser reads the restriction after the card
         // name becomes "~" ("You can't cast Jace Reawakened during your first,
         // second, or third turns of the game."), so the line is recognized in
@@ -13056,6 +13105,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::CastVariantPaidPersistent { .. }
         | TriggerCondition::ActivatedAbilityIsNonMana
         | TriggerCondition::LoyaltyCountersRemovedAtLeast { .. }
+        | TriggerCondition::PermanentsSacrificedToActivateAtLeast { .. }
         | TriggerCondition::DealtDamageBySourceThisTurn
         | TriggerCondition::DealtDamageThisTurnBySource { .. }
         | TriggerCondition::FirstTimeObjectTappedThisTurn
@@ -14099,6 +14149,9 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
         // CR 115.1: resolved from the declared player target by
         // `speed_effects::players_for_filter`.
         PlayerFilter::TargetPlayer => ("TargetPlayer", Handled),
+        // CR 115.10 + CR 608.2c: the iterated player, bound per copy by the
+        // `player_scope` fan-out and read by `speed_effects::players_for_filter`.
+        PlayerFilter::ScopedPlayer => ("ScopedPlayer", Handled),
         PlayerFilter::DeclaredPlayers { .. } => ("DeclaredPlayers", Handled),
         PlayerFilter::ControlsCount { .. } => ("ControlsCount", Handled),
         PlayerFilter::PlayerAttribute { attr, .. } => {
@@ -15334,6 +15387,14 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
         // CR 905.1a + CR 905.2: Draft-procedure lines are handled by the
         // Draft engine, not by constructed-game card abilities.
         if is_draft_matters_sentence(stripped) {
+            continue;
+        }
+
+        // CR 702.106a + CR 702.106f + CR 905.4a: the agenda keyword line
+        // ("Hidden agenda" / "Double agenda") is read from the face by
+        // `conspiracy::agenda_name_count`, which starts the conspiracy face
+        // down and asks for the secret name(s) — it yields no parsed ability.
+        if crate::game::conspiracy::is_agenda_keyword_line(stripped) {
             continue;
         }
 
@@ -17781,14 +17842,6 @@ mod tests {
                  ({W/U} can be paid with either {W} or {U}.)\nWhenever three or more creatures \
                  you control with flying attack, each player gains control of a nonland \
                  permanent of your choice controlled by the player to their right.",
-            ),
-            (
-                "Seize the Spotlight",
-                "Sorcery",
-                "Each opponent chooses fame or fortune. For each player who chose fame, gain \
-                 control of a creature that player controls until end of turn. Untap those \
-                 creatures and they gain haste until end of turn. For each player who chose \
-                 fortune, you draw a card and create a Treasure token.",
             ),
             (
                 "Aminatou, the Fateshifter",
@@ -20364,7 +20417,9 @@ mod tests {
             AttackTargetFilter::Owner,
             AttackTargetFilter::OwnerOrPlaneswalker,
             AttackTargetFilter::PlayerOrPermanents,
-            AttackTargetFilter::Monarch,
+            AttackTargetFilter::DesignationHolder {
+                designation: crate::types::ability::Designation::Monarch,
+            },
             AttackTargetFilter::PlayerAttackedBySourceThisTurn,
         ]
         .iter()

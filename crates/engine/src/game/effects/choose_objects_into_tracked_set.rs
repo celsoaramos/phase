@@ -126,6 +126,14 @@ pub fn resolve(
         Some(ObjectSelectionCardinality::AtRandom { .. }) => {
             unreachable!("a random pick never prompts")
         }
+        // CR 608.2c + CR 608.2d: one object for each distinct value of the
+        // quality among the eligible objects, counted as the instruction
+        // resolves; the chosen objects pairwise differ in it (the constraint
+        // below).
+        Some(ObjectSelectionCardinality::OnePerDistinct { quality }) => {
+            let count = distinct_quality_value_count(state, &eligible, quality);
+            (count, Some(count))
+        }
         None => {
             let available = u32::try_from(eligible.len()).unwrap_or(u32::MAX);
             let max = max.map(|maximum| maximum.min(available));
@@ -143,6 +151,22 @@ pub fn resolve(
     // pause so the stashed `PayCost { payer: TriggeringPlayer }` continuation
     // resolves the payer correctly. PART 1 has already restored
     // `current_trigger_event`, so this clone captures the real event.
+    // CR 608.2d: "one per distinct value" is satisfied only by objects that
+    // pairwise differ in the quality, so the prompt carries that relation.
+    let constraint = match cardinality {
+        Some(ObjectSelectionCardinality::OnePerDistinct { quality }) => constraint.or(Some(
+            crate::types::ability::ChooseFromZoneConstraint::SharesQualities {
+                qualities: vec![quality],
+                relation: crate::types::ability::SharedQualityRelation::DoesNotShare,
+            },
+        )),
+        Some(
+            ObjectSelectionCardinality::Exactly { .. }
+            | ObjectSelectionCardinality::AnyNumber
+            | ObjectSelectionCardinality::AtRandom { .. },
+        )
+        | None => constraint,
+    };
     state.waiting_for = WaitingFor::ChooseObjectsSelection {
         player: chooser,
         eligible,
@@ -150,20 +174,50 @@ pub fn resolve(
         max,
         trigger_event: state.current_trigger_event.clone(),
         constraint,
+        eligibility,
     };
 
     Ok(())
 }
 
+/// CR 608.2d: how many distinct values of `quality` the eligible objects hold —
+/// the size of a "one per distinct value" choice.
+fn distinct_quality_value_count(
+    state: &GameState,
+    eligible: &[TargetRef],
+    quality: crate::types::ability::SharedQuality,
+) -> u32 {
+    let mut values = std::collections::HashSet::new();
+    for target in eligible {
+        let TargetRef::Object(id) = target else {
+            continue;
+        };
+        if let Some(object) = state.objects.get(id) {
+            values.extend(crate::game::filter::object_shared_quality_values_public(
+                object,
+                &quality,
+                &state.all_creature_types,
+            ));
+        }
+    }
+    u32::try_from(values.len()).unwrap_or(u32::MAX)
+}
+
 /// CR 122.1 + CR 101.2: A counter-removal selection may include only objects
-/// that hold a removable matching counter. This is shared by the prompt and the
-/// optional-effect feasibility gate so they cannot disagree about availability.
+/// that hold a removable matching counter. CR 101.4b + CR 608.2c: a "not
+/// chosen this way" selection excludes the objects already chosen earlier in
+/// this resolution. This is shared by the prompt and the optional-effect
+/// feasibility gate so they cannot disagree about availability.
 fn eligible_targets(
     state: &GameState,
     filter: &crate::types::ability::TargetFilter,
     ctx: &FilterContext,
     eligibility: Option<&ObjectSelectionEligibility>,
 ) -> Vec<TargetRef> {
+    let chosen_this_way: &[crate::types::identifiers::ObjectId] = state
+        .chain_tracked_set_id
+        .and_then(|set_id| state.tracked_object_sets.get(&set_id))
+        .map_or(&[], Vec::as_slice);
     state
         .battlefield
         .iter()
@@ -180,6 +234,9 @@ fn eligible_targets(
                             && !counter_removal_blocked(state, obj_id, kind)
                     })
                 })
+            }
+            Some(ObjectSelectionEligibility::NotChosenThisWay) => {
+                !chosen_this_way.contains(&obj_id)
             }
         })
         .map(|&obj_id| TargetRef::Object(obj_id))

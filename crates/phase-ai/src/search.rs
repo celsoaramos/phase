@@ -20524,6 +20524,7 @@ mod tests {
             max: Some(2),
             trigger_event: None,
             constraint: None,
+            eligibility: None,
         };
 
         let contract = AiDecisionContract::issue(&state, ai);

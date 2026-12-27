@@ -267,6 +267,8 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         // Structurally board-population dependent.
         FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::NameMatchesAnyPermanent { .. } => true,
+        // CR 105.2: the most common color is a tally over every permanent.
+        FilterProp::SharesColorWithMostCommonColor => true,
         // Membership depends on the names of every battlefield permanent matched
         // by the inner filter ("with a different name than each X you control"),
         // so any entry/exit of a matching permanent can flip membership for a
@@ -330,6 +332,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::HasAttachment { .. }
         | FilterProp::HasAnyAttachmentOf { .. }
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }
@@ -387,6 +390,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -934,8 +938,14 @@ fn filter_prop_characteristic_reads_at(
         // ---- CR 613.1e (layer 5): color reads. ----
         FilterProp::HasColor { .. }
         | FilterProp::NotColor { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::ColorCount { .. } => CharacteristicKinds::COLOR,
+        // CR 105.1 + CR 613.1b: the color its controller chose reads both the
+        // candidate's color and whose choice it is.
+        FilterProp::IsColorItsControllerChose => {
+            CharacteristicKinds::COLOR.union(CharacteristicKinds::CONTROLLER)
+        }
         // CR 205.2 + CR 608.2c: the transient card predicate is matched on both
         // the card types and the color of the candidate.
         FilterProp::MatchesLastChosenCardPredicate => {
@@ -999,7 +1009,10 @@ fn filter_prop_characteristic_reads_at(
         // CR 608.2c: negation does not change WHICH state the inner prop reads.
         FilterProp::Not { prop } => filter_prop_characteristic_reads_at(prop, depth, binding),
         // CR 115.9b/c: the stack entry's targets are matched by the inner filter.
-        FilterProp::TargetsOnly { filter } | FilterProp::Targets { filter } => {
+        // CR 113.7: likewise the ability's source.
+        FilterProp::TargetsOnly { filter }
+        | FilterProp::Targets { filter }
+        | FilterProp::AbilitySourceMatches { filter } => {
             target_filter_characteristic_reads_at(filter, depth)
         }
         // CR 603.4: the shared quality names exactly which characteristic is
@@ -1262,6 +1275,8 @@ fn entered_object_perturbs_filter_prop(
         // matches any permanent).
         FilterProp::MostPrevalentCreatureTypeIn { .. } => true,
         FilterProp::NameMatchesAnyPermanent { .. } => true,
+        // CR 105.2: an entering colored permanent can change the tally.
+        FilterProp::SharesColorWithMostCommonColor => true,
         // CR 701.15b: An entering printed source can goad a pre-existing
         // creature; conservatively refresh the live designation query.
         FilterProp::Goaded => true,
@@ -1326,6 +1341,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::HasAttachment { .. }
         | FilterProp::HasAnyAttachmentOf { .. }
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }
@@ -1383,6 +1399,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -3374,17 +3391,17 @@ fn filter_prop_contains_input(
                     )
                 })
             }
-            FilterProp::Targets { filter } | FilterProp::TargetsOnly { filter } => {
-                filter_contains_input(
-                    filter,
-                    predicate,
-                    raw_reference,
-                    scalar_filter,
-                    population_leaf,
-                    object_information_available,
-                    slot_context,
-                )
-            }
+            FilterProp::Targets { filter }
+            | FilterProp::TargetsOnly { filter }
+            | FilterProp::AbilitySourceMatches { filter } => filter_contains_input(
+                filter,
+                predicate,
+                raw_reference,
+                scalar_filter,
+                population_leaf,
+                object_information_available,
+                slot_context,
+            ),
             FilterProp::Not { prop } => filter_prop_contains_input(
                 prop,
                 predicate,
@@ -3502,7 +3519,9 @@ fn filter_prop_contains_input(
             | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
+            | FilterProp::SharesColorWithMostCommonColor
             | FilterProp::IsChosenColor
+            | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
             | FilterProp::HasSingleTarget
@@ -3681,6 +3700,7 @@ fn player_filter_contains_input(
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::GrantingObjectCaster => false,
     }
@@ -4354,7 +4374,9 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -4399,6 +4421,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -4975,7 +4998,9 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -5021,6 +5046,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -5541,6 +5567,11 @@ fn matches_stack_entry_filter(
                 ),
                 FilterProp::InZone { zone } => *zone == Zone::Stack,
                 FilterProp::InAnyZone { zones } => zones.contains(&Zone::Stack),
+                // CR 113.7: "an ability from an artifact source" asks the
+                // ability's source, never the stack entry itself.
+                FilterProp::AbilitySourceMatches { filter } => {
+                    stack_entry_source_matches(state, entry, filter, ctx)
+                }
                 _ => {
                     state.objects.contains_key(&stack_obj_id)
                         && matches_target_filter(state, stack_obj_id, filter, ctx)
@@ -5559,6 +5590,28 @@ fn matches_stack_entry_filter(
                 && matches_target_filter(state, stack_obj_id, filter, ctx)
         }
     }
+}
+
+/// CR 113.7 + CR 113.7a + CR 109.2: whether the source of an ability on the
+/// stack (the object whose ability was activated or triggered) matches
+/// `filter`. A spell entry has no separate source and never matches. "Source"
+/// names no zone, so the live object is read wherever it is; a source that no
+/// longer exists is read from its last known information.
+pub(crate) fn stack_entry_source_matches(
+    state: &GameState,
+    entry: &crate::types::game_state::StackEntry,
+    filter: &TargetFilter,
+    ctx: &FilterContext<'_>,
+) -> bool {
+    if matches!(entry.kind, StackEntryKind::Spell { .. }) {
+        return false;
+    }
+    if state.objects.contains_key(&entry.source_id) {
+        return matches_target_filter(state, entry.source_id, filter, ctx);
+    }
+    state.lki_cache.get(&entry.source_id).is_some_and(|lki| {
+        matches_target_filter_on_lki_snapshot(state, entry.source_id, lki, filter, ctx)
+    })
 }
 
 fn stack_entry_controller_matches(
@@ -7808,7 +7861,9 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -7853,6 +7908,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -9726,6 +9782,23 @@ fn filter_inner_for_object(
         // names is the chosen name; a fused split spell on the stack has both
         // halves' names, so its right half's name counts.
         TargetFilter::HasChosenName => {
+            // CR 608.2c + CR 201.2a: while a player's own seat of a per-player
+            // instruction resolves, "the name they chose" is the name THAT
+            // player chose this resolution (Conundrum Sphinx). A seat whose
+            // player chose no name reads the source's chosen name, as outside
+            // a per-player instruction.
+            let seat_name = scoped_iteration_player
+                .or_else(|| ability.and_then(|ability| ability.scoped_player))
+                .and_then(|seat| state.players.iter().find(|p| p.id == seat))
+                .and_then(|player| {
+                    player.chosen_attributes.iter().find_map(|a| match a {
+                        ChosenAttribute::CardName(n) => Some(n),
+                        _ => None,
+                    })
+                });
+            if let Some(name) = seat_name {
+                return source_has_chosen_name(Some(obj), None, name);
+            }
             let source_ctx = source_context_from_filter(
                 state,
                 source_id,
@@ -11215,7 +11288,9 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::IsChosenCreatureType
             | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
+            | FilterProp::SharesColorWithMostCommonColor
             | FilterProp::IsChosenColor
+            | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
             | FilterProp::HasSingleTarget
@@ -11258,6 +11333,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::FaceDown
             | FilterProp::Transformed
             | FilterProp::TargetsOnly { .. }
+            | FilterProp::AbilitySourceMatches { .. }
             | FilterProp::Targets { .. }
             | FilterProp::CouldBeTargetedByTriggeringSpell
             | FilterProp::HasXInManaCost
@@ -11486,6 +11562,19 @@ fn spell_object_matches_property(
                 .is_some_and(|source| {
                     source
                         .current_chosen_colors()
+                        .iter()
+                        .any(|color| record.colors.contains(color))
+                })
+        }),
+        // CR 105.1 + CR 608.2c: a spell's controller is its caster.
+        FilterProp::IsColorItsControllerChose => context.is_some_and(|context| {
+            context
+                .state
+                .players
+                .iter()
+                .find(|player| player.id == context.caster)
+                .is_some_and(|player| {
+                    crate::types::ability::current_chosen_colors(&player.chosen_attributes)
                         .iter()
                         .any(|color| record.colors.contains(color))
                 })
@@ -11873,7 +11962,9 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -11918,6 +12009,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         // CR 201.2: Source-/target-relative name predicates require
         // resolution context the spell-history scan doesn't currently plumb
@@ -14430,6 +14522,18 @@ fn matches_filter_prop(
                 // CR 709.4b: combined colors off the stack for a split card.
                 .any(|chosen| obj.effective_colors().contains(chosen))
         }
+        // CR 105.1 + CR 608.2c: "the color its controller chose" (Selective
+        // Obliteration) — the answer the object's own controller gave to a
+        // per-player color choice, recorded on that player.
+        FilterProp::IsColorItsControllerChose => state
+            .players
+            .iter()
+            .find(|player| player.id == obj.controller)
+            .is_some_and(|player| {
+                crate::types::ability::current_chosen_colors(&player.chosen_attributes)
+                    .iter()
+                    .any(|chosen| obj.effective_colors().contains(chosen))
+            }),
         // CR 205 + CR 205.2a: Match objects whose core type includes the
         // source's chosen card type. Used for "spells of the chosen type"
         // (Archon of Valor's Reach) and "all cards of the chosen type revealed
@@ -14782,6 +14886,15 @@ fn matches_filter_prop(
             filter,
             false,
         ),
+        // CR 113.7: only an ability on the stack has a source distinct from
+        // itself; that case is answered by `matches_stack_entry_filter`. An
+        // object (a card, a permanent, a spell) never matches.
+        FilterProp::AbilitySourceMatches { .. } => false,
+        // CR 105.2: shares a color with the most common color among all
+        // permanents, ties included (Barrin's Unmaking, Tsabo's Assassin).
+        FilterProp::SharesColorWithMostCommonColor => {
+            crate::game::conditions::eval_shares_color_with_most_common_color(state, object_id)
+        }
         // CR 903.3d: "If an effect refers to controlling a commander, it refers
         // to a permanent on the battlefield that is a commander." `is_commander`
         // is the deck-construction designation per CR 903.3.
@@ -15683,7 +15796,9 @@ fn zone_change_record_matches_property(
         // (evaluated once when attackers are declared), not a resolution
         // recheck. A departed source therefore fails closed here.
         FilterProp::IsSaddled
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::HasSingleTarget
         // ZoneChangeRecord carries no modal field — conservative gap (CR 700.2
@@ -15724,6 +15839,7 @@ fn zone_change_record_matches_property(
         // object id; a zone-change snapshot does not carry it. Fail closed.
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         // CR 107.3 + CR 202.1: X-in-cost is a spell-cast-time predicate; it has no
         // meaning for a zone-change record (the object has already left the stack
@@ -18388,7 +18504,7 @@ mod tests {
             ContinuousModification::AddSubtype {
                 subtype: "Skeleton".to_string(),
             },
-            ContinuousModification::RemoveAllAbilities,
+            ContinuousModification::RemoveAllAbilities { except: None },
         ];
         let event = carried_entry(
             troll,
@@ -18692,7 +18808,7 @@ mod tests {
             ContinuousModification::AddSubtype {
                 subtype: "Skeleton".to_string(),
             },
-            ContinuousModification::RemoveAllAbilities,
+            ContinuousModification::RemoveAllAbilities { except: None },
         ];
         let event = carried_entry(
             troll,
@@ -32583,7 +32699,9 @@ mod characteristic_read_classification_tests {
             | FilterProp::IsChosenCreatureType
             | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::IsAnyChosenCreatureType
+            | FilterProp::SharesColorWithMostCommonColor
             | FilterProp::IsChosenColor
+            | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
             | FilterProp::HasSingleTarget
@@ -32629,6 +32747,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::FaceDown
             | FilterProp::Transformed
             | FilterProp::TargetsOnly { .. }
+            | FilterProp::AbilitySourceMatches { .. }
             | FilterProp::Targets { .. }
             | FilterProp::CouldBeTargetedByTriggeringSpell
             | FilterProp::HasXInManaCost

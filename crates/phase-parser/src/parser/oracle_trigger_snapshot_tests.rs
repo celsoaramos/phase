@@ -1257,6 +1257,7 @@ fn twilight_diviner_second_trigger_has_graveyard_origin_condition() {
                     zone: Some(Zone::Graveyard),
                     controller: None,
                     owner: None,
+                    nth_spell_this_turn: None,
                 }
             );
         }
@@ -1287,6 +1288,7 @@ fn entered_or_cast_from_graveyard_singular_form() {
                     zone: Some(Zone::Graveyard),
                     controller: None,
                     owner: None,
+                    nth_spell_this_turn: None,
                 }
             );
         }

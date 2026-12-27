@@ -736,13 +736,14 @@ fn agatha_body_reflexive_targets_after_a_creature_card_is_exiled() {
     }
 }
 
-/// Augusta, Order Returned (fail closed): "each player exiles a card from their
-/// graveyard" resolves its gated clause once per player, so the single CR
-/// 603.12 event "one or more nonland cards are exiled this way" would create
-/// one reflexive per player. Measured on the spell form: the first reflexive's
-/// target prompt opened while the opponent's card was still in the graveyard.
+/// Augusta, Order Returned: "each player exiles a card from their graveyard"
+/// is ONE instruction each player performs (CR 608.2e). The gated "When one or
+/// more nonland cards are exiled this way" clause is detached from the player
+/// iteration, so it resolves once over the whole instruction's zone changes and
+/// creates one reflexive trigger (CR 603.12). Played in
+/// `mf_cobertura_20261226_jog24`.
 #[test]
-fn augusta_reflexive_over_a_player_iteration_fails_closed() {
+fn augusta_reflexive_over_a_player_iteration_is_supported() {
     let parsed = parse_oracle_text(
         "Whenever Augusta attacks, each player exiles a card from their graveyard. When one or more nonland cards are exiled this way, put that many +1/+1 counters on target attacking creature.",
         "Augusta, Order Returned",
@@ -755,11 +756,19 @@ fn augusta_reflexive_over_a_player_iteration_fails_closed() {
         execute.player_scope.is_some(),
         "reach guard: the producer iterates players"
     );
-    assert_eq!(
-        unimplemented_name(execute).as_deref(),
-        Some("zone_change_reflexive_event_source"),
-        "{execute:?}"
+    assert_eq!(unimplemented_name(execute), None, "{execute:?}");
+    let gated = execute
+        .sub_ability
+        .as_deref()
+        .expect("the reflexive clause");
+    assert!(
+        gated
+            .condition
+            .as_ref()
+            .is_some_and(|condition| condition.zone_changed_this_way_head().is_some()),
+        "{gated:?}"
     );
+    assert!(gated.player_scope.is_none(), "{gated:?}");
 }
 
 // ---------------------------------------------------------------------------
