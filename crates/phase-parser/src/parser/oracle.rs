@@ -10819,6 +10819,18 @@ fn parse_normalized_oracle_ir(
         // standalone replacement line (Nexus of Fate), a windowed installer
         // (Yawgmoth's Will), a durational lead (Plagiarize) — keep every route
         // below.
+        // CR 615.1a + CR 608.2c: a prevention instruction followed by an
+        // exemption for some sources (Undergrowth) is one spell ability whose
+        // shield excludes those sources. The head is prevention-shaped, so the
+        // replacement routes below would claim the whole unit and lose the
+        // exemption.
+        if is_spell {
+            if let Some(def) = super::oracle_effect::parse_prevention_with_exempt_sources(&line) {
+                emitter.ability_at(item_line, def.description(line.clone()));
+                i += 1;
+                continue;
+            }
+        }
         let is_spell_instruction_with_replacement_rider =
             is_spell && is_instruction_led_replacement_rider(&lower);
         if !is_spell_instruction_with_replacement_rider

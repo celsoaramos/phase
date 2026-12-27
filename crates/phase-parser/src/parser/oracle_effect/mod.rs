@@ -62719,6 +62719,87 @@ pub(crate) fn parse_effect_chain_with_provenance(
     lower_ability_ir_with_provenance(&parse_ability_ir_standalone(text, kind))
 }
 
+/// nom combinator: "this effect doesn't affect <damage> that would be dealt
+/// by ", the exemption clause a prevention spell may add after its shield
+/// (Undergrowth). Returns whether the exemption names combat damage only.
+fn parse_prevention_exemption_head(input: &str) -> OracleResult<'_, PreventionScope> {
+    preceded(
+        (
+            tag("this effect "),
+            alt((tag("doesn't"), tag("does not"))),
+            tag(" affect "),
+        ),
+        terminated(
+            alt((
+                value(PreventionScope::CombatDamage, tag("combat damage")),
+                value(PreventionScope::AllDamage, tag("damage")),
+            )),
+            tag(" that would be dealt by "),
+        ),
+    )
+    .parse(input)
+}
+
+/// CR 615.1a + CR 608.2c: a prevention spell followed by an exemption for some
+/// sources — "Prevent all combat damage that would be dealt this turn. If this
+/// spell's additional cost was paid, this effect doesn't affect combat damage
+/// that would be dealt by red creatures." (Undergrowth). The exemption narrows
+/// the same shield: damage from the named sources is not prevented. When the
+/// exemption is gated on the spell's additional cost (CR 601.2b), the shield is
+/// built both ways and the gate chooses as the spell resolves.
+///
+/// Returns `None` unless the unit is exactly a single prevention instruction
+/// plus one exemption sentence whose damage class it covers, so every other
+/// line keeps its existing route.
+pub(crate) fn parse_prevention_with_exempt_sources(line: &str) -> Option<AbilityDefinition> {
+    let units = nom_primitives::split_sentence_units(line);
+    let [head, rider] = units.as_slice() else {
+        return None;
+    };
+    let (condition, exemption) = conditions::strip_additional_cost_conditional(rider);
+    let exemption_lower = exemption.trim().trim_end_matches('.').to_ascii_lowercase();
+    let (subject, exempt_scope) = parse_prevention_exemption_head(&exemption_lower).ok()?;
+    let exempt_sources =
+        crate::parser::oracle_replacement::parse_damage_source_subject_filter(subject.trim())?;
+
+    let shield = parse_effect_chain(head, AbilityKind::Spell);
+    if shield.sub_ability.is_some() || shield.condition.is_some() {
+        return None;
+    }
+    let mut exempted = shield.clone();
+    let Effect::PreventDamage {
+        scope,
+        damage_source_filter,
+        ..
+    } = exempted.effect.as_mut()
+    else {
+        return None;
+    };
+    // The exemption must stay within the shield's own damage class: an
+    // exemption for all damage on a combat-only shield, or the reverse, is
+    // not this shape.
+    if *scope != exempt_scope {
+        return None;
+    }
+    let not_exempt = TargetFilter::Not {
+        filter: Box::new(exempt_sources),
+    };
+    *damage_source_filter = Some(match damage_source_filter.take() {
+        None => not_exempt,
+        Some(existing) => TargetFilter::And {
+            filters: vec![existing, not_exempt],
+        },
+    });
+    Some(match condition {
+        None => exempted,
+        Some(condition) => {
+            exempted.condition = Some(condition);
+            exempted.else_ability = Some(Box::new(shield));
+            exempted
+        }
+    })
+}
+
 pub fn parse_effect_chain(text: &str, kind: AbilityKind) -> AbilityDefinition {
     lower_ability_ir(&parse_ability_ir_standalone(text, kind))
 }

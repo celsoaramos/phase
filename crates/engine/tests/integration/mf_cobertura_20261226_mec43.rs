@@ -7865,3 +7865,101 @@ fn moonhold_restricts_by_the_colors_spent() {
 fn moonhold_has_no_coverage_gaps() {
     assert!(gaps_with_subtypes("Moonhold", &[], &["Instant"], &[], MOONHOLD).is_empty());
 }
+
+const UNDERGROWTH: &str = "As an additional cost to cast this spell, you may pay {2}{R}.\nPrevent all combat damage that would be dealt this turn. If this spell's additional cost was paid, this effect doesn't affect combat damage that would be dealt by red creatures.";
+
+/// Three players. P0 controls a red 3/3 and a green 2/2 plus four lands; P0
+/// casts Undergrowth ({G}), paying the {2}{R} additional cost when `kicked`,
+/// then both creatures attack P1 unblocked. Returns P1's life after combat.
+fn undergrowth(kicked: bool) -> i32 {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let red = sc
+        .add_creature(P0, "Red Brute", 3, 3)
+        .with_color(vec![ManaColor::Red])
+        .id();
+    let green = sc
+        .add_creature(P0, "Green Bear", 2, 2)
+        .with_color(vec![ManaColor::Green])
+        .id();
+    sc.add_basic_land(P0, ManaColor::Green);
+    for _ in 0..3 {
+        sc.add_basic_land(P0, ManaColor::Red);
+    }
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Undergrowth", true, UNDERGROWTH)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 0,
+        })
+        .id();
+    let mut runner = sc.build();
+    for id in [red, green] {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&id)
+            .unwrap()
+            .summoning_sick = false;
+    }
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("cast Undergrowth");
+    for _ in 0..20 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::OptionalCostChoice { .. } => GameAction::DecideOptionalCost {
+                index: if kicked { 0 } else { 1 },
+            },
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (red, AttackTarget::Player(P1)),
+            (green, AttackTarget::Player(P1)),
+        ])
+        .expect("attack declared");
+    for _ in 0..40 {
+        let state = runner.state();
+        if state.phase == Phase::PostCombatMain && state.stack.is_empty() {
+            break;
+        }
+        let action = match &state.waiting_for {
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt in combat: {other:?}"),
+        };
+        runner.act(action).expect("answer");
+    }
+    runner.life(P1)
+}
+
+/// CR 615.1a + CR 601.2b: unpaid, every attacker's combat damage is
+/// prevented; paid, the red creature's damage gets through and the green
+/// creature's is still prevented.
+#[test]
+fn undergrowth_exempts_red_creatures_only_when_kicked() {
+    assert_eq!(undergrowth(false), 20);
+    assert_eq!(undergrowth(true), 17);
+}
+
+#[test]
+fn undergrowth_has_no_coverage_gaps() {
+    assert!(gaps_with_subtypes("Undergrowth", &[], &["Instant"], &[], UNDERGROWTH).is_empty());
+}
