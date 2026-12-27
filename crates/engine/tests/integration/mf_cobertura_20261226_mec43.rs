@@ -7777,3 +7777,91 @@ fn scarwood_bandits_has_no_coverage_gaps() {
     )
     .is_empty());
 }
+
+const MOONHOLD: &str = "Target player can't play lands this turn if {R} was spent to cast this spell and can't cast creature spells this turn if {W} was spent to cast this spell. (Do both if {R}{W} was spent.)";
+
+/// Three players. P0 casts Moonhold ({2}{R/W}) at P1, paying with exactly the
+/// given lands. Returns (P1 can't play lands, P1's flash creature is refused,
+/// P2 can't play lands).
+fn moonhold(lands: &[ManaColor]) -> (bool, bool, bool) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    for color in lands {
+        sc.add_basic_land(P0, *color);
+    }
+    let moonhold = sc
+        .add_spell_to_hand_from_oracle(P0, "Moonhold", false, MOONHOLD)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::RedWhite],
+            generic: 2,
+        })
+        .id();
+    let flash = sc
+        .add_creature_to_hand_from_oracle(P1, "Quick Bear", 2, 2, "Flash")
+        .with_keyword(Keyword::Flash)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&moonhold].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: moonhold,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("cast Moonhold");
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                targets: vec![TargetRef::Player(P1)],
+            },
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    engine::game::layers::flush_layers(runner.state_mut());
+    let lands_locked = |player| {
+        engine::game::static_abilities::player_has_static_other(
+            runner.state(),
+            player,
+            "CantPlayLand",
+        )
+    };
+    let (p1_lands, p2_lands) = (lands_locked(P1), lands_locked(p2));
+    runner
+        .act(GameAction::PassPriority)
+        .expect("P0 passes to P1");
+    let flash_card = runner.state().objects[&flash].card_id;
+    let creature_refused = runner
+        .act(GameAction::CastSpell {
+            object_id: flash,
+            card_id: flash_card,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .is_err();
+    (p1_lands, creature_refused, p2_lands)
+}
+
+/// CR 601.2h + CR 608.2c: each restriction reads its own color of mana spent;
+/// both apply when both colors were spent, and only the target is restricted.
+#[test]
+fn moonhold_restricts_by_the_colors_spent() {
+    use ManaColor::{Blue, Red, White};
+    assert_eq!(moonhold(&[Red, Blue, Blue]), (true, false, false));
+    assert_eq!(moonhold(&[White, Blue, Blue]), (false, true, false));
+    assert_eq!(moonhold(&[Red, White, Blue]), (true, true, false));
+}
+
+#[test]
+fn moonhold_has_no_coverage_gaps() {
+    assert!(gaps_with_subtypes("Moonhold", &[], &["Instant"], &[], MOONHOLD).is_empty());
+}
