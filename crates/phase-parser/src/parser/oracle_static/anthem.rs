@@ -1103,10 +1103,15 @@ fn parse_singular_pronoun_rewrite(input: &str) -> OracleResult<'_, String> {
         // "it entered …" arm above (Agent Frank Horrigan's indestructible gate,
         // The Lunar Whale's play-from-top gate). Same SelfRef-only bound-pronoun
         // contract: re-emit the canonical "~ attacked this turn" the grammar types
-        // as `SourceMatchesFilter(AttackedThisTurn)`. "this combat" is not modeled
-        // (no combat-scoped tracking), and the `eof` anchor is what refuses it.
+        // as `SourceMatchesFilter(AttackedThisTurn)`. "it attacked or blocked this
+        // turn" (Lurker) is the disjunctive sibling (CR 508.1a + CR 509.1a), typed
+        // as `SourceMatchesFilter(AttackedOrBlockedThisTurn)`. "this combat" is not
+        // modeled (no combat-scoped tracking), and the `eof` anchor is what refuses it.
         map(
-            preceded((tag("it attacked "), space0), exact_tail("this turn")),
+            preceded(
+                (tag("it attacked "), space0),
+                alt((exact_tail("this turn"), exact_tail("or blocked this turn"))),
+            ),
             |tail: &str| format!("~ attacked {tail}"),
         ),
         // CR 702.1 + CR 611.3a: "it has <keyword>" — the keyword-presence

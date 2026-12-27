@@ -5560,3 +5560,81 @@ fn shah_of_naar_isle_unpaid_echo_draws_nothing() {
     assert_eq!(runner.state().players[1].hand.len(), p1);
     assert_eq!(runner.state().players[2].hand.len(), p2);
 }
+
+// ── Lurker ─────────────────────────────────────────────────────────────────
+
+const LURKER: &str =
+    "This creature can't be the target of spells unless it attacked or blocked this turn.";
+
+/// Which combat history the Lurker carries before the probe announces.
+#[derive(Clone, Copy)]
+enum LurkerHistory {
+    None,
+    Attacked,
+    Blocked,
+}
+
+/// Seeds Lurker (P0) beside a vanilla bear (P1) and reports which of the two a
+/// probe may target once Lurker carries `history`.
+fn lurker_targetable(history: LurkerHistory, probe: Probe) -> (bool, bool) {
+    let mut ids = Vec::new();
+    let legal = targetable_after(
+        |sc| {
+            let lurker = sc.add_creature_from_oracle(P0, "Lurker", 2, 3, LURKER).id();
+            let bear = sc.add_creature(P1, "Bear", 2, 2).id();
+            ids = vec![lurker, bear];
+            ids.clone()
+        },
+        |runner| {
+            let lurker = runner
+                .state()
+                .objects
+                .values()
+                .find(|o| o.name == "Lurker")
+                .map(|o| o.id)
+                .expect("Lurker on the battlefield");
+            let state = runner.state_mut();
+            match history {
+                LurkerHistory::None => {}
+                LurkerHistory::Attacked => {
+                    state.creatures_attacked_this_turn.insert(lurker);
+                }
+                LurkerHistory::Blocked => {
+                    state.creatures_blocked_this_turn.insert(lurker);
+                }
+            }
+        },
+        probe,
+    );
+    (legal.contains(&ids[0]), legal.contains(&ids[1]))
+}
+
+/// CR 601.2c + CR 611.3a: Lurker's prohibition holds only while the creature has
+/// neither attacked nor blocked this turn; a spell can't choose it until then.
+#[test]
+fn lurker_is_untargetable_by_spells_until_it_attacks_or_blocks() {
+    let (lurker, bear) = lurker_targetable(LurkerHistory::None, Probe::Spell(ManaColor::Red));
+    assert!(!lurker, "a spell can't target a Lurker that hasn't fought");
+    assert!(bear, "control: the bear stays targetable");
+}
+
+/// CR 508.1a + CR 509.1a: once Lurker has attacked — or blocked — this turn, the
+/// "unless" rider lifts the prohibition.
+#[test]
+fn lurker_becomes_targetable_after_attacking_or_blocking() {
+    for history in [LurkerHistory::Attacked, LurkerHistory::Blocked] {
+        let (lurker, _) = lurker_targetable(history, Probe::Spell(ManaColor::Red));
+        assert!(
+            lurker,
+            "a Lurker that fought this turn can be a spell's target"
+        );
+    }
+}
+
+/// CR 115.1a + CR 115.1c: the prohibition names spells only — an activated ability may
+/// target Lurker even before it fights.
+#[test]
+fn lurker_never_hides_from_abilities() {
+    let (lurker, _) = lurker_targetable(LurkerHistory::None, Probe::Ability(ManaColor::Red));
+    assert!(lurker, "abilities aren't spells");
+}

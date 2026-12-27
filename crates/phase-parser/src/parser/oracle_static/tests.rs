@@ -47556,6 +47556,46 @@ fn cant_be_targeted_non_self_subject_uses_parsed_filter() {
     );
 }
 
+/// CR 601.2c + CR 611.3a: a trailing "unless <condition>" rider gates the
+/// targeting prohibition instead of hiding it (Lurker); the bound "it" names the
+/// source. Control: without a rider the prohibition stays unconditional, and an
+/// unread rider never unlocks a blanket prohibition.
+#[test]
+fn cant_be_targeted_unless_rider_gates_the_prohibition() {
+    let def = parse_static_line(
+        "This creature can't be the target of spells unless it attacked or blocked this turn.",
+    )
+    .unwrap();
+    assert!(
+        matches!(def.mode, StaticMode::CantBeTargetedBy { ref restriction } if restriction.spells && !restriction.abilities),
+        "got {:?}",
+        def.mode
+    );
+    assert_eq!(def.affected, Some(TargetFilter::SelfRef));
+    assert_eq!(
+        def.condition,
+        Some(StaticCondition::Not {
+            condition: Box::new(StaticCondition::SourceMatchesFilter {
+                filter: TargetFilter::Typed(
+                    TypedFilter::default().properties(vec![FilterProp::AttackedOrBlockedThisTurn]),
+                ),
+            }),
+        })
+    );
+
+    let bare = parse_static_line("This creature can't be the target of spells.").unwrap();
+    assert_eq!(bare.condition, None);
+
+    let unread = parse_static_line(
+        "This creature can't be the target of spells unless it danced a jig this turn.",
+    )
+    .unwrap();
+    assert!(
+        unread.condition.is_some() || matches!(unread.mode, StaticMode::Other(_)),
+        "an unread rider must not leave an ungated prohibition, got {unread:?}"
+    );
+}
+
 /// CR 115.1 + CR 702.11b: a true self-subject still binds the source.
 #[test]
 fn cant_be_targeted_self_subject_stays_self_ref() {
