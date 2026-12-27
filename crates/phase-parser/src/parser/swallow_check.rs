@@ -6512,6 +6512,9 @@ fn detect_condition_if(
     // sentences of a scope-free top-tally vote are the `Effect::Vote`'s own
     // per-choice branches and tie breaker, not swallowed conditions.
     let stripped = strip_represented_vote_threshold_sentences(&stripped, parsed);
+    // CR 608.2d: "If two or more cards are tied for greatest power, you choose one
+    // of them" restates the resolution pick of a ranked zone description.
+    let stripped = strip_represented_superlative_tie_break_sentences(&stripped, evidence);
     // CR 608.2c: "if a player is dealt damage this way, they discard" — the ParentTarget
     // discard rider is structurally represented (Effect::Discard{target:ParentTarget}); the
     // leading "if" is the CR 608.2c back-reference, not a swallowed game-state condition.
@@ -6896,6 +6899,39 @@ fn has_condition_slot_besides_search_gate(evidence: &UnitEvidence) -> bool {
 /// or a card whose search chain did not lower — must stay visible to the `if`/`unless`/
 /// `as long as` detectors. Byte-identical for every sentence the predicate does not match
 /// (same `split('.')`/rejoin as the function this replaces).
+/// CR 608.2d: drop each controller tie-break sentence ("If two or more cards
+/// are tied for greatest power, you choose one of them") whose rank is the rank
+/// of a ranked zone description this unit's effects pick from — that pick IS the
+/// tie-break. Any other sentence is kept, on its own line as in the input.
+fn strip_represented_superlative_tie_break_sentences(
+    stripped: &str,
+    evidence: &UnitEvidence,
+) -> String {
+    use super::oracle_effect::sequence::{
+        effect_picks_ranked_zone_description, parse_superlative_tie_break_sentence,
+    };
+    let represented = |sentence: &str| {
+        parse_superlative_tie_break_sentence(&sentence.to_lowercase()).is_some_and(
+            |(function, property)| {
+                evidence.any_effect(|effect| {
+                    effect_picks_ranked_zone_description(effect, function, property)
+                })
+            },
+        )
+    };
+    stripped
+        .lines()
+        .map(|line| {
+            crate::parser::oracle_nom::primitives::split_sentence_units(line)
+                .into_iter()
+                .filter(|sentence| !represented(sentence))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn strip_represented_search_guard_sentences(cleaned: &str, evidence: &UnitEvidence) -> String {
     if !evidence.any::<AbilityCondition>(is_search_this_way_gate) {
         return cleaned.to_string();
@@ -9372,6 +9408,26 @@ mod tests {
             parsed.parse_warnings
         );
         found[0]
+    }
+
+    /// CR 608.2d: a controller tie-break that restates the rank of the move's
+    /// own ranked zone description is represented by that pick (Desecrator Hag);
+    /// one naming another rank is still reported.
+    #[test]
+    fn ranked_zone_pick_represents_its_tie_break_sentence() {
+        const HAG: &str = "When this creature enters, return to your hand the creature card in your graveyard with the greatest power. If two or more cards are tied for greatest power, you choose one of them.";
+        let parsed = parse_named(HAG, "Desecrator Hag", &["Creature"]);
+        assert!(
+            swallows_for(&parsed, "Condition_If").is_empty(),
+            "{:?}",
+            parsed.parse_warnings
+        );
+        let mismatched = HAG.replace("tied for greatest power", "tied for greatest toughness");
+        let parsed = parse_named(&mismatched, "Desecrator Hag", &["Creature"]);
+        assert!(
+            !parsed.parse_warnings.is_empty(),
+            "reach guard: the mismatched tie-break must still be reported"
+        );
     }
 
     /// CR 201.5 + CR 614.1a: a replacement antecedent behind an ability word

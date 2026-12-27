@@ -12720,9 +12720,21 @@ pub(super) fn parse_next_spell_anaphoric_rider(
 /// Hag): the controller already chooses among the tied cards as that
 /// instruction resolves.
 fn restates_superlative_tie_break(previous: &Effect, lower: &str) -> bool {
-    use crate::parser::oracle_target::filter_prop_names_non_battlefield_zone;
-    use crate::types::ability::{QuantityExpr, QuantityRef};
-    let parsed = (
+    parse_superlative_tie_break_sentence(lower).is_some_and(|(function, property)| {
+        effect_picks_ranked_zone_description(previous, function, property)
+    })
+}
+
+/// CR 608.2d: the rank a controller tie-break sentence names — "if two or more
+/// <noun phrase> are tied for [the] <greatest|least> <property>, you choose one
+/// [of them]". Shared by the follow-up absorber and the swallow detector.
+pub(crate) fn parse_superlative_tie_break_sentence(
+    lower: &str,
+) -> Option<(
+    crate::types::ability::AggregateFunction,
+    crate::types::ability::ObjectProperty,
+)> {
+    let (_, (_, _, _, _, function, _, property, ..)) = (
         tag::<_, _, OracleError<'_>>("if two or more "),
         take_until(" are tied for "),
         tag(" are tied for "),
@@ -12735,11 +12747,22 @@ fn restates_superlative_tie_break(previous: &Effect, lower: &str) -> bool {
         opt(tag(".")),
         eof,
     )
-        .parse(lower.trim());
-    let Ok((_, (_, _, _, _, function, _, property, ..))) = parsed else {
-        return false;
-    };
-    let Some(TargetFilter::Typed(typed)) = previous.target_filter() else {
+        .parse(lower.trim())
+        .ok()?;
+    Some((function, property))
+}
+
+/// CR 109.2a + CR 608.2d: does `effect` pick its object from a zone description
+/// singled out by `function` over `property` ("the creature card in your
+/// graveyard with the greatest power")?
+pub(crate) fn effect_picks_ranked_zone_description(
+    effect: &Effect,
+    function: crate::types::ability::AggregateFunction,
+    property: crate::types::ability::ObjectProperty,
+) -> bool {
+    use crate::parser::oracle_target::filter_prop_names_non_battlefield_zone;
+    use crate::types::ability::{QuantityExpr, QuantityRef};
+    let Some(TargetFilter::Typed(typed)) = effect.target_filter() else {
         return false;
     };
     typed
