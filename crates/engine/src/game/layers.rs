@@ -6011,6 +6011,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget

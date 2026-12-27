@@ -200,13 +200,18 @@ pub fn resolve(
 
     // `ControllerLabels` gives each labeled player exactly one choice
     // (no extra-vote stacking — labels are not votes per CR 701.38d).
-    // Other scopes honor the `GrantsExtraVote` static via
-    // `votes_per_session_for`.
+    // CR 701.38c: "each opponent chooses" (`EachOpponent`) is a choice, not a
+    // vote, so "While voting" grants don't apply to it either: each opponent
+    // makes exactly one choice. Other scopes honor the `GrantsExtraVote`
+    // static via `votes_per_session_for`.
     let voter_queue: Vec<(PlayerId, u32)> = voters_in_order
         .into_iter()
         .map(|pid| match scope {
-            VoterScope::ControllerLabels => (pid, 1),
-            _ => (pid, votes_per_session_for(state, pid)),
+            VoterScope::ControllerLabels | VoterScope::EachOpponent => (pid, 1),
+            VoterScope::AllPlayers
+            | VoterScope::AnOpponent
+            | VoterScope::TargetPlayerByController
+            | VoterScope::Controller => (pid, votes_per_session_for(state, pid)),
         })
         .collect();
 

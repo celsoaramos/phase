@@ -1472,6 +1472,9 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             }
             FilterProp::Named { name } => parts.push(format!("named \"{name}\"")),
             FilterProp::IsChosenColor => parts.push("chosen color".into()),
+            FilterProp::IsColorItsControllerChose => {
+                parts.push("color its controller chose".into())
+            }
             FilterProp::PowerGTSource => parts.push("power > source".into()),
             FilterProp::AnyOf { props } => {
                 let inner_tf = TypedFilter::default().properties(props.clone());
@@ -4796,15 +4799,20 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 }
                 None => {}
             }
-            if let Some(ObjectSelectionEligibility::RemovableCounter { counter_type }) = eligibility
-            {
-                d.push((
-                    "eligibility".into(),
-                    counter_type.as_ref().map_or_else(
-                        || "removable counter".to_string(),
-                        |counter_type| format!("removable {} counter", counter_type.as_str()),
-                    ),
-                ));
+            match eligibility {
+                Some(ObjectSelectionEligibility::RemovableCounter { counter_type }) => {
+                    d.push((
+                        "eligibility".into(),
+                        counter_type.as_ref().map_or_else(
+                            || "removable counter".to_string(),
+                            |counter_type| format!("removable {} counter", counter_type.as_str()),
+                        ),
+                    ));
+                }
+                Some(ObjectSelectionEligibility::NotChosenThisWay) => {
+                    d.push(("eligibility".into(), "not chosen this way".to_string()));
+                }
+                None => {}
             }
             if constraint.is_some() {
                 d.push(("constraint".into(), format!("{constraint:?}")));
@@ -17819,14 +17827,6 @@ mod tests {
                  ({W/U} can be paid with either {W} or {U}.)\nWhenever three or more creatures \
                  you control with flying attack, each player gains control of a nonland \
                  permanent of your choice controlled by the player to their right.",
-            ),
-            (
-                "Seize the Spotlight",
-                "Sorcery",
-                "Each opponent chooses fame or fortune. For each player who chose fame, gain \
-                 control of a creature that player controls until end of turn. Untap those \
-                 creatures and they gain haste until end of turn. For each player who chose \
-                 fortune, you draw a card and create a Treasure token.",
             ),
             (
                 "Aminatou, the Fateshifter",

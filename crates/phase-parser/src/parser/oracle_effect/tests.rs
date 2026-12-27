@@ -84361,6 +84361,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::Other { .. } => false,
     }
 }
@@ -127705,5 +127706,222 @@ fn for_each_flip_won_counts_after_the_run() {
             other => panic!("{name}: unexpected instruction {other:?}"),
         };
         assert!(counted, "{name}: counted by the won flips: {next:#?}");
+    }
+}
+
+/// CR 701.24c + CR 400.3 + CR 608.2c: "each player who shuffled a <type> into
+/// their library this way <verb>" scopes the verb to the owners of the
+/// preceding owner-library shuffle's matching subjects; "who sacrificed a
+/// <type> this way" keeps the controller axis.
+#[test]
+fn who_this_way_subject_reads_the_producing_actions_possession_axis() {
+    use crate::types::ability::{AbilityKind, PlayerFilter, PossessionAxis, ThisWayCause};
+
+    fn reveal_scope(text: &str) -> PlayerFilter {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let mut node = Some(&def);
+        while let Some(current) = node {
+            if matches!(&*current.effect, Effect::RevealUntil { .. }) {
+                return current.player_scope.clone().expect("scoped reveal");
+            }
+            node = current.sub_ability.as_deref();
+        }
+        panic!("no RevealUntil in {def:?}");
+    }
+
+    let shuffled = reveal_scope(
+        "Each player shuffles all creatures they own into their library. Each player who shuffled a nontoken creature into their library this way reveals cards from the top of their library until they reveal a creature card, then puts that card onto the battlefield and the rest on the bottom of their library in a random order.",
+    );
+    assert!(
+        matches!(
+            &shuffled,
+            PlayerFilter::TrackedSetPossessor {
+                possession: PossessionAxis::Owner,
+                caused_by: Some(ThisWayCause::OwnerLibraryShuffleSubject),
+                filter: TargetFilter::Typed(typed),
+                ..
+            } if typed.type_filters.contains(&TypeFilter::Creature)
+        ),
+        "{shuffled:?}"
+    );
+
+    let sacrificed = reveal_scope(
+        "Each player sacrifices a creature. Each player who sacrificed a creature this way reveals cards from the top of their library until they reveal a creature card, then puts that card onto the battlefield and the rest on the bottom of their library in a random order.",
+    );
+    assert!(
+        matches!(
+            &sacrificed,
+            PlayerFilter::TrackedSetPossessor {
+                possession: PossessionAxis::Controller,
+                caused_by: Some(ThisWayCause::Sacrificed),
+                ..
+            }
+        ),
+        "{sacrificed:?}"
+    );
+}
+
+/// CR 608.2c + CR 608.2g + CR 400.3: "each player who controlled one of those
+/// permanents exiles … until …, then puts the rest on the bottom … in a random
+/// order. Each player may cast the nonland card they exiled without paying its
+/// mana cost." — the scope reads who controlled the targets, the rest is the
+/// batch minus the found card, and the cast fans out per player over that
+/// player's own card this source exiled.
+#[test]
+fn controlled_one_of_those_dig_then_each_player_casts_the_card_they_exiled() {
+    use crate::types::ability::{AbilityKind, PlayerFilter, PossessionAxis};
+
+    let def = parse_effect_chain(
+        "Those permanents' owners shuffle them into their libraries. Each player who controlled one of those permanents exiles cards from the top of their library until they exile a nonland card, then puts the rest on the bottom of their library in a random order. Each player may cast the nonland card they exiled without paying its mana cost.",
+        AbilityKind::Spell,
+    );
+    let mut nodes = Vec::new();
+    let mut node = Some(&def);
+    while let Some(current) = node {
+        nodes.push(current);
+        node = current.sub_ability.as_deref();
+    }
+    assert!(
+        matches!(
+            &*nodes[0].effect,
+            Effect::ChangeZoneAll {
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "{:?}",
+        nodes[0].effect
+    );
+    let dig = nodes
+        .iter()
+        .find(|n| matches!(&*n.effect, Effect::ExileFromTopUntil { .. }))
+        .expect("exile-until step");
+    assert!(
+        matches!(
+            &dig.player_scope,
+            Some(PlayerFilter::TrackedSetPossessor {
+                possession: PossessionAxis::Controller,
+                filter: TargetFilter::Any,
+                caused_by: None,
+                ..
+            })
+        ),
+        "{:?}",
+        dig.player_scope
+    );
+    let rest = nodes
+        .iter()
+        .find(|n| {
+            matches!(
+                &*n.effect,
+                Effect::ChangeZoneAll {
+                    random_order: true,
+                    ..
+                }
+            )
+        })
+        .expect("random-bottom rest");
+    assert!(
+        matches!(
+            &*rest.effect,
+            Effect::ChangeZoneAll {
+                target: TargetFilter::TrackedSetFiltered { filter, .. },
+                ..
+            } if matches!(&**filter, TargetFilter::Not { .. })
+        ),
+        "{:?}",
+        rest.effect
+    );
+    let cast = nodes
+        .iter()
+        .find(|n| matches!(&*n.effect, Effect::CastFromZone { .. }))
+        .expect("cast step");
+    assert!(cast.optional);
+    assert_eq!(cast.player_scope, Some(PlayerFilter::All));
+    let Effect::CastFromZone {
+        target: TargetFilter::And { filters },
+        without_paying_mana_cost: true,
+        caster: TargetFilter::Controller,
+        driver: CastFromZoneDriver::DuringResolution,
+        ..
+    } = &*cast.effect
+    else {
+        panic!("{:?}", cast.effect);
+    };
+    assert!(filters.contains(&TargetFilter::ExiledBySource));
+    assert!(filters.iter().any(|f| matches!(
+        f,
+        TargetFilter::Typed(t) if t.properties.contains(&FilterProp::Owned {
+            controller: ControllerRef::ScopedPlayer,
+        })
+    )));
+}
+
+/// CR 706.3b + CR 608.2c + CR 608.2d: a die-result row after a sacrifice reads
+/// the cards that sacrifice put into graveyards: "a creature card" is one card
+/// chosen as the row resolves, "up to two creature cards" up to two; without
+/// that set the row stays refused.
+#[test]
+fn die_result_rows_return_cards_the_sacrifice_put_into_graveyards() {
+    use crate::parser::oracle_ir::context::{
+        PendingTrackedSet, SpellAnaphorBinding, TrackedSetProducer,
+    };
+    use crate::parser::oracle_special::parse_die_result_branches_ir;
+    const LINES: [&str; 2] = [
+        "1—14 | Return a creature card put into a graveyard this way to the battlefield under your control.",
+        "15+ | Return up to two creature cards put into graveyards this way to the battlefield under your control.",
+    ];
+    let seeded = Some(PendingTrackedSet {
+        zone: Zone::Graveyard,
+        producer: TrackedSetProducer::PutIntoGraveyard,
+    });
+    let (branches, _) = parse_die_result_branches_ir(
+        &LINES,
+        0,
+        AbilityKind::Spell,
+        SpellAnaphorBinding::ParentTarget,
+        seeded,
+    );
+    assert_eq!(branches.len(), 2);
+    for (branch, (expected_count, expected_up_to)) in branches.iter().zip([(1, false), (2, true)]) {
+        let row = super::lower_ability_ir(&branch.effect);
+        let Effect::ChooseFromZone {
+            count,
+            up_to,
+            zone: Zone::Graveyard,
+            candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Tracked,
+            filter: Some(TargetFilter::Typed(tf)),
+            ..
+        } = &*row.effect
+        else {
+            panic!("expected a tracked graveyard choice, got {row:#?}");
+        };
+        assert_eq!((*count, *up_to), (expected_count, expected_up_to));
+        assert!(tf.type_filters.contains(&TypeFilter::Creature));
+        assert_eq!(row.multi_target, None, "the choice announces no targets");
+        assert!(matches!(
+            row.sub_ability.as_deref().map(|sub| &*sub.effect),
+            Some(Effect::ChangeZone {
+                origin: Some(Zone::Graveyard),
+                destination: Zone::Battlefield,
+                enters_under: Some(ControllerRef::You),
+                ..
+            })
+        ));
+    }
+    // Control: a row with no set before the roll keeps its honest refusal.
+    let (unseeded, _) = parse_die_result_branches_ir(
+        &LINES,
+        0,
+        AbilityKind::Spell,
+        SpellAnaphorBinding::ParentTarget,
+        None,
+    );
+    for branch in &unseeded {
+        let row = super::lower_ability_ir(&branch.effect);
+        assert!(
+            !matches!(&*row.effect, Effect::ChooseFromZone { .. }),
+            "an unseeded row must not invent a population: {row:#?}"
+        );
     }
 }

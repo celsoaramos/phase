@@ -174,6 +174,7 @@ pub fn resolve(
         max,
         trigger_event: state.current_trigger_event.clone(),
         constraint,
+        eligibility,
     };
 
     Ok(())
@@ -203,14 +204,20 @@ fn distinct_quality_value_count(
 }
 
 /// CR 122.1 + CR 101.2: A counter-removal selection may include only objects
-/// that hold a removable matching counter. This is shared by the prompt and the
-/// optional-effect feasibility gate so they cannot disagree about availability.
+/// that hold a removable matching counter. CR 101.4b + CR 608.2c: a "not
+/// chosen this way" selection excludes the objects already chosen earlier in
+/// this resolution. This is shared by the prompt and the optional-effect
+/// feasibility gate so they cannot disagree about availability.
 fn eligible_targets(
     state: &GameState,
     filter: &crate::types::ability::TargetFilter,
     ctx: &FilterContext,
     eligibility: Option<&ObjectSelectionEligibility>,
 ) -> Vec<TargetRef> {
+    let chosen_this_way: &[crate::types::identifiers::ObjectId] = state
+        .chain_tracked_set_id
+        .and_then(|set_id| state.tracked_object_sets.get(&set_id))
+        .map_or(&[], Vec::as_slice);
     state
         .battlefield
         .iter()
@@ -227,6 +234,9 @@ fn eligible_targets(
                             && !counter_removal_blocked(state, obj_id, kind)
                     })
                 })
+            }
+            Some(ObjectSelectionEligibility::NotChosenThisWay) => {
+                !chosen_this_way.contains(&obj_id)
             }
         })
         .map(|&obj_id| TargetRef::Object(obj_id))

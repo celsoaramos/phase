@@ -67,7 +67,9 @@ pub(super) fn advance_after_cleanup_settlement(
 ///
 /// It does not for counter-placement continuations (Bolster, Gluntch: their
 /// `sub_ability` is an independent trailing clause), nor for a parked
-/// untargeted `TargetOnly` chooser, whose pick is the whole choice (CR 115.10a).
+/// untargeted `TargetOnly` chooser or a described control-change object ("gain
+/// control of a creature that player controls"), whose pick is the whole
+/// choice (CR 115.10a).
 /// A `Stack`-timed `TargetOnly` is an ordinary wrapper and keeps the forward.
 /// Nor for a continuation that reveals the pick (CR 701.20a): revealing shows
 /// the chosen card and leaves it where it is, so the next instruction ("If you
@@ -84,8 +86,10 @@ fn continuation_forwards_unchosen_complement(chain: &ResolvedAbility) -> bool {
                 target: TargetFilter::ParentTarget,
                 ..
             }
-    ) && !(matches!(chain.effect, Effect::TargetOnly { .. })
-        && chain.target_choice_timing == TargetChoiceTiming::Resolution)
+    ) && !(matches!(
+        chain.effect,
+        Effect::TargetOnly { .. } | Effect::GainControl { .. }
+    ) && chain.target_choice_timing == TargetChoiceTiming::Resolution)
 }
 
 /// CR 115.1a + CR 601.2c + CR 702.47d: Dig's selected result cannot replace
@@ -8072,6 +8076,13 @@ pub(super) fn handle_resolution_choice(
                     cont.chain.set_unpinned_targets(
                         chosen.iter().map(|&id| TargetRef::Object(id)).collect(),
                     );
+                    // CR 608.2d + CR 609.3: an "up to N" choice answered with
+                    // nothing hands the instruction that acts on the pick no
+                    // object; it does nothing rather than choosing anew.
+                    if chosen.is_empty() && up_to {
+                        cont.chain.parent_target_missing_reason =
+                            Some(crate::types::ability::ParentTargetMissingReason::ChooseFromZone);
+                    }
                 }
                 // CR 607.2a + CR 608.2g: A `FreeCastFromZones` continuation
                 // over "the other cards exiled this way" (Plargg and Nassari)
@@ -8851,8 +8862,9 @@ pub(super) fn handle_resolution_choice(
                 duration,
                 performed_by,
                 // The prompt-owned scope is retired by replacing
-                // `waiting_for`; the answer path does not read it.
-                privacy_zones: _,
+                // `waiting_for`; the answer path reads it only to recheck a
+                // multi-zone cast pick's candidates (below).
+                privacy_zones,
             },
             GameAction::SelectCards { cards: chosen },
         ) => {
@@ -8975,8 +8987,16 @@ pub(super) fn handle_resolution_choice(
                 let is_library_relocation = matches!(effect_kind, EffectKind::PutAtLibraryPosition)
                     && current_zone.is_some_and(Zone::is_library_relocation_origin)
                     && !resolving_mass_library_order;
+                // CR 400.7 + CR 608.2g: a cast pick spanning the caster's hand
+                // and graveyard names both zones in its scope; a candidate still
+                // in either of them is current.
+                let in_multi_zone_cast_scope = matches!(effect_kind, EffectKind::CastFromZone)
+                    && privacy_zones.as_ref().is_some_and(|zones| {
+                        current_zone.is_some_and(|current| zones.contains(&current))
+                    });
                 if !matches!(effect_kind, EffectKind::ChangeZone)
                     && current_zone != Some(zone)
+                    && !in_multi_zone_cast_scope
                     && !typed_mass_library_order_is_current
                     && !legacy_mass_library_order_is_current
                     && !is_library_relocation
@@ -10957,11 +10977,11 @@ pub(super) fn handle_resolution_choice(
                 persist_player,
                 None,
             );
-            // CR 101.4 + CR 608.2d: additionally record a chosen NUMBER on the
-            // player who chose it, so a later clause can read every player's
-            // answer back ("the highest number", "each player who didn't choose
-            // the lowest number"). Additive to the source binding above.
-            effects::choose::record_player_chosen_number(state, player, &choice_type, &choice);
+            // CR 101.4 + CR 608.2d: additionally record a chosen NUMBER or card
+            // NAME on the player who chose it, so a later clause can read every
+            // player's answer back ("the highest number", "the name they
+            // chose"). Additive to the source binding above.
+            effects::choose::record_player_chosen_answer(state, player, &choice_type, &choice);
             if let Some(context) = updated_context {
                 if let Some(frame) = state.active_ability_continuation_frame_mut() {
                     if matches!(choice_type, ChoiceType::CardName { .. }) {

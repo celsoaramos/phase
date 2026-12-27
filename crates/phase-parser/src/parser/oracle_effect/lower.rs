@@ -3410,6 +3410,17 @@ pub(super) fn target_choice_timing_for_parsed(
             true
         }
         Effect::CastFromZone { .. } => true,
+        // CR 115.10a + CR 608.2d: "gain control of a creature that player
+        // controls" (Seize the Spotlight) names a described object, chosen by
+        // the controller while the control change is applied; "gain control of
+        // target creature" stays a stack-time target through the guard below.
+        Effect::GainControl { target }
+            if !target.is_context_ref()
+                && !target.contains_source_attachment_host()
+                && !target.denotes_player_target() =>
+        {
+            true
+        }
         _ => false,
     };
     if has_untargeted_resolution_choice {
@@ -10018,6 +10029,9 @@ fn strip_performed_action_this_way_clause(
     if let Some((possessor, verb_phrase)) = strip_who_sacrificed_this_way(relation, rest) {
         return Some((possessor, verb_phrase));
     }
+    if let Some((possessor, verb_phrase)) = strip_who_controlled_one_of_those(relation, rest) {
+        return Some((possessor, verb_phrase));
+    }
     let (remainder, action) =
         crate::parser::oracle_quantity::parse_who_action_this_way(rest).ok()?;
     if action == crate::types::event_kinds::PlayerActionKind::Discard
@@ -10035,27 +10049,48 @@ fn strip_performed_action_this_way_clause(
     ))
 }
 
-/// "who sacrificed a/an <type phrase> this way <verb …>" → the possessor scope
-/// over the sacrifice's tracked set, plus the remaining verb phrase.
+/// "who sacrificed a/an <type phrase> this way <verb …>" / "who shuffled a/an
+/// <type phrase> into their library this way <verb …>" → the possessor scope
+/// over the producing instruction's tracked set, plus the remaining verb phrase.
 fn strip_who_sacrificed_this_way(
     relation: crate::types::ability::PlayerRelation,
     rest: &str,
 ) -> Option<(PlayerFilter, String)> {
+    use crate::types::ability::{PossessionAxis, ThisWayCause};
     let lower = rest.to_lowercase();
-    let (after_article, _) = (
-        tag::<_, _, OracleError<'_>>("who sacrificed "),
+    // CR 701.21a: a sacrificed permanent was its controller's. CR 400.3: a
+    // card shuffled into a library goes to its owner's.
+    let (after_article, (possession, cause, tail)) = terminated(
+        alt((
+            value(
+                (PossessionAxis::Controller, ThisWayCause::Sacrificed, ""),
+                tag::<_, _, OracleError<'_>>("who sacrificed "),
+            ),
+            value(
+                (
+                    PossessionAxis::Owner,
+                    ThisWayCause::OwnerLibraryShuffleSubject,
+                    " into their library",
+                ),
+                tag("who shuffled "),
+            ),
+        )),
         alt((tag("a "), tag("an "))),
     )
-        .parse(lower.as_str())
-        .ok()?;
+    .parse(lower.as_str())
+    .ok()?;
     let (filter, remainder) =
         crate::parser::oracle_target::parse_type_phrase_folding(after_article);
     match &filter {
         TargetFilter::Typed(typed) if typed.controller.is_none() => {}
         _ => return None,
     }
-    let (verb, _) = tag::<_, _, OracleError<'_>>("this way ")
-        .parse(remainder.trim_start())
+    let (verb, _) = (
+        tag::<_, _, OracleError<'_>>(tail),
+        multispace0,
+        tag("this way "),
+    )
+        .parse(remainder)
         .ok()?;
     if verb.trim().is_empty() {
         return None;
@@ -10064,9 +10099,51 @@ fn strip_who_sacrificed_this_way(
     Some((
         PlayerFilter::TrackedSetPossessor {
             relation,
-            possession: crate::types::ability::PossessionAxis::Controller,
+            possession,
             filter,
-            caused_by: Some(crate::types::ability::ThisWayCause::Sacrificed),
+            caused_by: Some(cause),
+        },
+        subject::deconjugate_verb(&rest[consumed..]),
+    ))
+}
+
+/// CR 608.2c + CR 608.2h + CR 109.4: "who controlled one of those <nouns>
+/// <verb …>" / "who controlled one of them <verb …>" (Guff Rewrites History) —
+/// the players who controlled a member of the preceding instruction's tracked
+/// set, read from its last known information when the member has left the
+/// battlefield.
+fn strip_who_controlled_one_of_those(
+    relation: crate::types::ability::PlayerRelation,
+    rest: &str,
+) -> Option<(PlayerFilter, String)> {
+    let lower = rest.to_lowercase();
+    let (after_head, _) = (
+        tag::<_, _, OracleError<'_>>("who controlled one of "),
+        alt((
+            value((), tag("them")),
+            value(
+                (),
+                (
+                    tag("those "),
+                    take_till1(|c: char| c == ' '),
+                    peek(tag(" ")),
+                ),
+            ),
+        )),
+        tag(" "),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    if after_head.trim().is_empty() {
+        return None;
+    }
+    let consumed = lower.len() - after_head.len();
+    Some((
+        PlayerFilter::TrackedSetPossessor {
+            relation,
+            possession: crate::types::ability::PossessionAxis::Controller,
+            filter: TargetFilter::Any,
+            caused_by: None,
         },
         subject::deconjugate_verb(&rest[consumed..]),
     ))

@@ -430,10 +430,16 @@ impl ObjectSelectionCardinality {
 }
 
 /// CR 608.2d + CR 101.2: Additional eligibility required before an object may
-/// be selected for a counter-removal instruction.
+/// be selected for a resolution-time object selection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ObjectSelectionEligibility {
+    /// CR 122.1 + CR 101.2: only objects holding a removable matching counter.
     RemovableCounter { counter_type: Option<CounterType> },
+    /// CR 101.4 + CR 101.4b + CR 608.2c: "that hasn't been chosen this way" —
+    /// an object already chosen earlier in this resolution is not eligible, and
+    /// the pick joins that same chosen population instead of replacing it, so a
+    /// later "all other ..." reads every player's choice (Fortunate Few).
+    NotChosenThisWay,
 }
 
 #[cfg(test)]
@@ -9054,6 +9060,13 @@ pub enum FilterProp {
     /// Used for "of the chosen color" patterns (Hall of Triumph, Runed Stalactite).
     /// Reads `ChosenAttribute::Color` from the source permanent.
     IsChosenColor,
+    /// CR 105.1 + CR 608.2c: Matches objects whose colors include the color
+    /// the object's own controller chose this resolution — "the color its
+    /// controller chose" after "Each player chooses a color" (Selective
+    /// Obliteration). Reads `ChosenAttribute::Color` from that player, where
+    /// a per-player choice records each answer; an object whose controller
+    /// chose no color matches nothing.
+    IsColorItsControllerChose,
     /// Matches objects whose core type includes the source object's chosen card type.
     /// Used for "spells of the chosen type" patterns (Archon of Valor's Reach).
     /// Reads `ChosenAttribute::CardType` from the source permanent.
@@ -9680,6 +9693,7 @@ impl FilterProp {
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
             | FilterProp::SharesColorWithMostCommonColor
             | FilterProp::IsChosenColor
+            | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
             | FilterProp::HasSingleTarget
@@ -11012,6 +11026,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -11307,6 +11322,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -11637,6 +11653,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
             | FilterProp::SharesColorWithMostCommonColor
             | FilterProp::IsChosenColor
+            | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
             | FilterProp::HasSingleTarget
@@ -12372,6 +12389,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -15188,6 +15206,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -31549,6 +31568,53 @@ pub fn mass_all_target_filter(effect: &Effect) -> Option<&TargetFilter> {
     }
 }
 
+/// The mutable twin of [`mass_all_target_filter`]: the same arms, addressing
+/// the same population field, for a parser rider that narrows the population
+/// (CR 608.2c: "… unless it's …").
+pub fn mass_all_target_filter_mut(effect: &mut Effect) -> Option<&mut TargetFilter> {
+    match effect {
+        Effect::PutCounterAll { target, .. }
+        // CR 122.1 + CR 115.10a: mass counter removal ("remove all counters
+        // from all permanents") reads its population at resolution.
+        | Effect::RemoveCounter {
+            scope: EffectScope::All,
+            target,
+            ..
+        }
+        | Effect::DestroyAll { target, .. }
+        | Effect::GainControlAll { target, .. }
+        | Effect::MutualGainControlAll { target, .. }
+        | Effect::PumpAll { target, .. }
+        | Effect::DamageAll { target, .. }
+        | Effect::SetTapState {
+            scope: EffectScope::All,
+            target,
+            ..
+        }
+        | Effect::BounceAll { target, .. }
+        | Effect::CounterAll { target, .. }
+        | Effect::ChangeZoneAll { target, .. }
+        // CR 701.27a + CR 115.10a: mass Transform's `target` is a resolution-time
+        // population scan (`target_filter()`==None), exactly like `TapAll`/`DestroyAll`.
+        | Effect::Transform {
+            scope: EffectScope::All,
+            target,
+            ..
+        }
+        | Effect::DoublePTAll { target, .. }
+        // CR 508.1d + CR 109.4: the mass forced-attack population (Gideon Jura's
+        // "creatures that player controls"). Listed here — not just excluded from
+        // `target_filter()` — so its `ControllerRef::TargetOpponent` still
+        // surfaces the COMPANION PLAYER slot the ability genuinely targets.
+        | Effect::ForceAttack {
+            scope: EffectScope::All,
+            target,
+            ..
+        } => Some(target),
+        _ => None,
+    }
+}
+
 /// Shared walker behind the target-player / target-opponent companion-slot
 /// detectors. Returns true if any filter seam (`Attach` operands, a non-targeted
 /// `GenericEffect`'s static `affected`, the effect's own `target_filter()`, or a
@@ -34035,6 +34101,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -34338,6 +34405,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -44513,6 +44581,12 @@ pub enum InstructionJoin {
     /// preceding sibling began (same verb, same sentence): a further target of
     /// a target list, or a further kind of a counter list.
     ListSlot,
+    /// CR 608.2c: the node repeats an earlier instruction for another subject
+    /// ("Then target opponent does the same" — The Wedding of River Song). It
+    /// is an instruction of its own, but the objects it affects join the
+    /// population that instruction began, so a following "cards exiled this
+    /// way" names every subject's objects.
+    Repeat,
 }
 
 impl InstructionJoin {

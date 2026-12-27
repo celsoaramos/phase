@@ -4036,21 +4036,50 @@ fn detect_dynamic_qty(
     // Boing! lowers "scry a number of cards equal to the result" to `Scry { count: Fixed(1) }`
     // — the quantity IS dropped, and the warning it silenced was a true positive.
     // CR 705.2: no `QuantityRef` counts lost flips, so "for each flip you
-    // lose" is never carried; a won-flip count beside it in the same unit
-    // (Mutalith Vortex Beast) must not discharge it.
-    let lost_flip_count = scan_at_word_boundaries(marker_text, |input: &str| {
-        value(
-            (),
-            (
-                tag::<_, _, OracleError<'_>>("for each "),
-                alt((tag("flips"), tag("flip"))),
-                tag(" you "),
-                alt((tag("lost"), tag("lose"))),
-            ),
-        )
-        .parse(input)
-    })
-    .is_some();
+    // lose" is never carried by a count; a won-flip count beside it in the
+    // same unit must not discharge it.
+    let names_flip_quantifier = |won: bool| {
+        scan_at_word_boundaries(marker_text, |input: &str| {
+            value(
+                (),
+                (
+                    tag::<_, _, OracleError<'_>>("for each "),
+                    alt((tag("flips"), tag("flip"))),
+                    tag(" you "),
+                    |i| {
+                        if won {
+                            alt((tag("won"), tag("win"))).parse(i)
+                        } else {
+                            alt((tag("lost"), tag("lose"))).parse(i)
+                        }
+                    },
+                ),
+            )
+            .parse(input)
+        })
+        .is_some()
+    };
+    // CR 705.1 + CR 608.2c: a per-flip branch of the flip itself
+    // (`FlipCoins { win_effect, lose_effect }`) carries "for each flip you
+    // win/lose, <instruction>" — one coin per player, each coin's branch
+    // carried out for it (Mutalith Vortex Beast).
+    let flip_branch_carried = |won: bool| {
+        evidence.any_effect(|effect| {
+            matches!(
+                effect,
+                Effect::FlipCoins { win_effect, lose_effect, .. }
+                    if if won { win_effect.is_some() } else { lose_effect.is_some() }
+            )
+        })
+    };
+    let names_won = names_flip_quantifier(true);
+    let lost_flip_count = names_flip_quantifier(false);
+    if (names_won || lost_flip_count)
+        && (!names_won || flip_branch_carried(true))
+        && (!lost_flip_count || flip_branch_carried(false))
+    {
+        return;
+    }
     if !lost_flip_count
         && (evidence.any_quantity_ref(|_| true)
             || evidence.any_quantity_expr(|q| !matches!(q, QuantityExpr::Fixed { .. })))
@@ -4157,8 +4186,11 @@ fn detect_dynamic_qty(
     //   CR 701.38a  "For each <choice> vote" (Council's dilemma, Expropriate) —
     //              `Vote { tally_mode: PerVote }` fans each choice's effect out
     //              per vote.
+    //   CR 608.2c + CR 701.38c  "For each player who chose <choice>" (Master of
+    //              Ceremonies, Seize the Spotlight) runs the same per-ballot fan-out,
+    //              one ballot per player who chose.
     // allow-noncombinator: swallow detector marker scan on classified text
-    if cleaned.contains(" vote, ")
+    if (cleaned.contains(" vote, ") || cleaned.contains(" who chose "))
         && evidence.any_effect(|e| {
             matches!(
                 e,
@@ -4270,7 +4302,7 @@ fn detect_dynamic_qty(
     if evidence.any::<AbilityCost>(|c| matches!(c, AbilityCost::PerCounter { .. })) {
         return;
     }
-    //   CR 608.2c + CR 701.38  "For each player who chose <choice>" vote bodies resolve
+    //   CR 608.2c + CR 101.4  friend-or-foe class bodies ("Each friend …") resolve
     //              against the ballot ledger via `PlayerFilter::VotedFor`.
     if evidence.any::<PlayerFilter>(|p| matches!(p, PlayerFilter::VotedFor { .. })) {
         return;
@@ -7312,6 +7344,23 @@ fn detect_condition_unless(
     }
     // CR 118.12: `StaticCondition::UnlessPay` — the payment gate itself.
     if evidence.any::<StaticCondition>(|c| matches!(c, StaticCondition::UnlessPay { .. })) {
+        return;
+    }
+    // CR 608.2c: "<mass instruction> unless it's <quality>" spares those members
+    // of the population — the guard is the `Not` conjunct of the mass population
+    // filter (Selective Obliteration: "exile each permanent unless it's colorless
+    // or it's only the color its controller chose").
+    let unless_it_is = cleaned.contains(" unless it's ") // allow-noncombinator: swallow detector marker scan on classified text
+        || cleaned.contains(" unless it is "); // allow-noncombinator: swallow detector marker scan on classified text
+    if unless_it_is
+        && evidence.any_effect(|effect| {
+            matches!(
+                crate::types::ability::mass_all_target_filter(effect),
+                Some(TargetFilter::And { filters })
+                    if filters.iter().any(|f| matches!(f, TargetFilter::Not { .. }))
+            )
+        })
+    {
         return;
     }
     // CR 508.1f + CR 701.26a: "... can't become tapped unless [they're/it's]
@@ -22829,15 +22878,31 @@ mod name_flip_vote_exemption_tests {
         }
     }
 
-    /// Mutalith Vortex Beast's "for each flip you lose" has no lost-flip count:
-    /// it reports even beside the represented won-flip count of its other
-    /// sentence. Ral Zarek's "for each coin that comes up heads" is the run's
-    /// heads count (CR 705.2), so it is carried and does not report.
+    /// Mutalith Vortex Beast's "for each flip you win / lose" are carried by the
+    /// per-flip branches of its one-coin-per-opponent flip, so neither reports.
+    /// A lost-flip count no branch carries still reports: no `QuantityRef`
+    /// counts lost flips. Ral Zarek's "for each coin that comes up heads" is the
+    /// run's heads count (CR 705.2), so it is carried and does not report.
     #[test]
     fn lost_flip_quantifier_keeps_warning() {
         let parsed = parse(&MUTALITH_VORTEX_BEAST);
         assert!(audit_ran(&parsed));
-        assert!(warns(&parsed, "DynamicQty"), "{:?}", parsed.parse_warnings);
+        assert!(!warns(&parsed, "DynamicQty"), "{:?}", parsed.parse_warnings);
+        let uncarried = parse(&Printed {
+            name: "Test Gambler",
+            text:
+                "When this creature enters, flip three coins. For each flip you win, draw a card. \
+                   For each flip you lose, this creature deals 3 damage to target opponent.",
+            types: &["Creature"],
+            subtypes: &[],
+            keywords: &[],
+        });
+        assert!(audit_ran(&uncarried));
+        assert!(
+            warns(&uncarried, "DynamicQty"),
+            "{:?}",
+            uncarried.parse_warnings
+        );
         let parsed = parse(&RAL_ZAREK);
         assert!(audit_ran(&parsed));
         assert!(!warns(&parsed, "DynamicQty"), "{:?}", parsed.parse_warnings);

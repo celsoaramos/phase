@@ -1036,6 +1036,7 @@ impl EventObjectSnapshot {
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
             | FilterProp::SharesColorWithMostCommonColor
             | FilterProp::IsChosenColor
+            | FilterProp::IsColorItsControllerChose
             | FilterProp::MatchesLastChosenCardPredicate
             | FilterProp::DistinctFrom { .. }
             | FilterProp::PairedWith { .. }

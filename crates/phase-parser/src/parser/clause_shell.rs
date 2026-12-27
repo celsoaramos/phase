@@ -429,9 +429,18 @@ fn try_peel_opponent_may_prefix(
         value((), tag("each player may ")).parse(i)
     }) {
         let rest_lower = rest.trim_start().to_lowercase();
+        // CR 608.2g + CR 118.9: "each player may cast <card> without paying
+        // its mana cost" (Guff Rewrites History) is a cast each player makes
+        // while the spell resolves, so it fans out per player like any other
+        // optional instruction; only the lingering play/cast permission
+        // (Rocco, Street Chef) keeps its subject for the grant parser.
         if alt((tag::<_, _, OracleError<'_>>("play "), tag("cast ")))
             .parse(rest_lower.as_str())
             .is_err()
+            || crate::parser::oracle_nom::primitives::scan_contains(
+                &rest_lower,
+                "without paying its mana cost",
+            )
         {
             return Some((None, Some(PlayerFilter::All), rest.to_string()));
         }

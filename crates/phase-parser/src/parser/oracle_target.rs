@@ -1382,6 +1382,29 @@ fn parse_target_with_referent<'a>(
                 return parse_target_with_referent(original_rest, ctx, referent);
             }
         }
+        // CR 115.10a + CR 608.2d (override): "a random opponent" / "a random
+        // player" (Alexander, Ship's Fool) is the prenominal form of "an
+        // opponent chosen at random": no target, the game picks the player.
+        if let Ok((after_player, filter)) = preceded(
+            tag::<_, _, OracleError<'_>>("random "),
+            terminated(
+                alt((
+                    value(
+                        TargetFilter::Typed(
+                            TypedFilter::default().controller(ControllerRef::Opponent),
+                        ),
+                        tag("opponent"),
+                    ),
+                    value(TargetFilter::Player, tag("player")),
+                )),
+                not(satisfy(|c: char| c.is_alphanumeric())),
+            ),
+        )
+        .parse(after_article)
+        {
+            ctx.target_selection_mode = TargetSelectionMode::Random;
+            return (filter, &text[lower.len() - after_player.len()..], syntax);
+        }
         // CR 608.2d (override): "a random <card phrase> from <zone>" ("exile a
         // random creature card from that player's library", Fear of Ridicule)
         // is the prenominal form of "<card phrase> at random from <zone>": the
@@ -7767,6 +7790,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget

@@ -2049,8 +2049,12 @@ pub(super) fn resolve_with_arrivals(
     // before `resolved_targets`, whose unresolved-`ParentTarget` fallback would
     // otherwise bind the ability's own source — an empty-library Tainted Pact
     // would put itself into its controller's hand.
-    if matches!(target_filter, TargetFilter::ParentTarget)
-        && ability.parent_target_missing_reason.is_some()
+    // A bare `Any` move reads its parent's pick the same way ("return a creature
+    // card put into a graveyard this way" after the choose that picked it).
+    if matches!(
+        target_filter,
+        TargetFilter::ParentTarget | TargetFilter::Any
+    ) && ability.parent_target_missing_reason.is_some()
     {
         state.last_effect_count = Some(0);
         events.push(GameEvent::EffectResolved {
@@ -2531,11 +2535,17 @@ pub(super) fn resolve_with_arrivals(
             .any(|zone| !zone.is_public())
             .then_some(scan_zones.clone());
         // CR 608.2c: a later slot of a list instruction ("exile it and up to
-        // one creature …") adds its chosen members to the set the earlier
-        // slots published; any other prompt starts its own.
-        state.list_slot_choice_joins_chain_set = ability.instruction_join
-            == Some(crate::types::ability::InstructionJoin::ListSlot)
-            && state.chain_tracked_set_id.is_some();
+        // one creature …") or a repeat of an earlier instruction for another
+        // subject ("target opponent does the same") adds its chosen members to
+        // the set the earlier instruction published; any other prompt starts
+        // its own.
+        state.list_slot_choice_joins_chain_set = matches!(
+            ability.instruction_join,
+            Some(
+                crate::types::ability::InstructionJoin::ListSlot
+                    | crate::types::ability::InstructionJoin::Repeat
+            )
+        ) && state.chain_tracked_set_id.is_some();
         // CR 608.2d + CR 107.3: an aggregate budget on the selection ("any
         // number of cards with total mana value X or less") binds the choice
         // offered here; X is fixed now, as the choice is made.

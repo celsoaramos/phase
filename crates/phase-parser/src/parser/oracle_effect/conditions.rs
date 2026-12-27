@@ -2051,7 +2051,11 @@ pub(super) fn is_bare_reflexive_outcome_gate(condition: &AbilityCondition) -> bo
 pub(super) enum UnlessSuffixStrip {
     Absent,
     Parsed(AbilityCondition),
-    Unrecognized { rider: String },
+    /// `head` is the instruction before " unless ", in its original case.
+    Unrecognized {
+        rider: String,
+        head: String,
+    },
 }
 
 pub(super) fn strip_unless_entered_suffix(
@@ -2089,6 +2093,7 @@ pub(super) fn strip_unless_entered_suffix(
         return (
             UnlessSuffixStrip::Unrecognized {
                 rider: condition_text.to_string(),
+                head: text[..effect_part.len()].trim().to_string(),
             },
             text.to_string(),
         );
@@ -11921,7 +11926,7 @@ fn keyword_presence_kind(keyword: &Keyword) -> Option<crate::types::keywords::Ke
 /// cost ("unearth") does not parse as a concrete `Keyword`, so the kind-level
 /// keyword vocabulary (`parse_leading_keyword_match`) is the fallback; the
 /// whole phrase must be the keyword.
-fn pronoun_keyword_presence_kind(
+pub(super) fn pronoun_keyword_presence_kind(
     keyword_text: &str,
 ) -> Option<crate::types::keywords::KeywordKind> {
     let text = keyword_text.trim();
@@ -12130,13 +12135,28 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
     // Sliver, Cursed Scroll, Mise) — or "it has the same name as <reference>",
     // the revealed card sharing a name with a described object (Candles of Leng:
     // "a card in your graveyard"), through the shared same-name frame.
+    //
+    // CR 608.2c: in a per-player instruction, "the card a player revealed" is
+    // that player's own revealed card and "the name they chose" that player's
+    // own chosen name (Conundrum Sphinx); `HasChosenName` reads the seat's name.
     if let Ok((rest, name_filter)) = preceded(
         pair(
-            alt((tag::<_, _, OracleError<'_>>("that card"), tag("it"))),
+            alt((
+                tag::<_, _, OracleError<'_>>("that card"),
+                tag("it"),
+                recognize((
+                    tag("the card "),
+                    alt((tag("a player"), tag("that player"), tag("they"))),
+                    tag(" revealed"),
+                )),
+            )),
             tag(" "),
         ),
         alt((
-            value(TargetFilter::HasChosenName, tag("has the chosen name")),
+            value(
+                TargetFilter::HasChosenName,
+                alt((tag("has the chosen name"), tag("has the name they chose"))),
+            ),
             map(
                 |i| crate::parser::oracle_effect::parse_search_name_reference_suffix(i, None),
                 |prop| TargetFilter::Typed(TypedFilter::default().properties(vec![prop])),

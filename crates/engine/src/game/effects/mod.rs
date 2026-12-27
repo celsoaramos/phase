@@ -678,12 +678,20 @@ pub fn matches_player_scope(
                         object_owner_with_lki(state, source_id) == Some(p.id)
                     }
                     // CR 603.7c: Match only the triggering player extracted from
-                    // `state.current_trigger_event`.
-                    PlayerFilter::TriggeringPlayer => state
-                        .current_trigger_event
-                        .as_ref()
-                        .and_then(|e| crate::game::targeting::extract_player_from_event(e, state))
-                        .is_some_and(|pid| pid == p.id),
+                    // `state.current_trigger_event`. CR 603.2c: a batched trigger
+                    // ("deal damage to your opponents") names every player in its
+                    // event batch, so each of them matches.
+                    PlayerFilter::TriggeringPlayer => {
+                        let names = |e: &crate::types::events::GameEvent| {
+                            crate::game::targeting::extract_player_from_event(e, state)
+                                == Some(p.id)
+                        };
+                        if state.current_trigger_events.is_empty() {
+                            state.current_trigger_event.as_ref().is_some_and(names)
+                        } else {
+                            state.current_trigger_events.iter().any(names)
+                        }
+                    }
                     // CR 608.2k + CR 608.2h + CR 109.4: the trigger event object's
                     // controller, live or last-known; names nobody outside a trigger.
                     PlayerFilter::TriggeringSourceController => state
@@ -18861,7 +18869,11 @@ pub(crate) fn awaits_resolution_object_choice(ability: &ResolvedAbility) -> bool
         // populated chooser skip its own legitimate prompt. A chooser that found
         // no candidates retires itself by switching its own timing instead (see
         // the park block in `resolve_chain_body`).
-        Effect::TargetOnly { target } => {
+        //
+        // CR 115.10a + CR 608.2d: "gain control of a creature that player
+        // controls" names a described object, not a target, so the controller
+        // chooses it while the control change is applied.
+        Effect::TargetOnly { target } | Effect::GainControl { target } => {
             !target.is_context_ref()
                 && !target.contains_source_attachment_host()
                 && !ability
@@ -27332,15 +27344,40 @@ pub(crate) fn publish_player_scope_clause_results(
             ClauseLedgerOutcome::Preserve => ledger_before_clause,
         };
     if next_sub_needs_tracked_set(outer) {
-        publish_tracked_set_for_resolution(
-            state,
-            outer,
-            TrackedSetPublicationInput::ResolvedEvents {
+        // CR 701.24c-d + CR 400.3: an owner-library shuffle clause run seat by
+        // seat ("Each player shuffles all creatures they own into their
+        // library") publishes its subject population once for the whole
+        // clause. Each seat leg resolves with the clause's tail detached, so
+        // none of them sees the owner-shuffle consumer; every seat that
+        // completed the clause is a participant even when it moved nothing.
+        let input = match tracked_set_publication_mode(outer) {
+            TrackedSetPublicationMode::Prospective { .. } => {
+                let mut participants: Vec<PlayerId> = affected_ids
+                    .iter()
+                    .filter_map(|id| state.objects.get(id).map(|object| object.owner))
+                    .chain(zero_fill_domain.iter().copied())
+                    .collect();
+                participants.sort_unstable_by_key(|player| player.0);
+                participants.dedup();
+                publish_tracked_set_for_resolution(
+                    state,
+                    outer,
+                    TrackedSetPublicationInput::FinalizedSubjects {
+                        objects: &affected_ids,
+                        participants: &participants,
+                    },
+                );
+                None
+            }
+            TrackedSetPublicationMode::Normal => Some(TrackedSetPublicationInput::ResolvedEvents {
                 ability: scoped_template,
                 events: scoped_events,
                 selection: &[],
-            },
-        );
+            }),
+        };
+        if let Some(input) = input {
+            publish_tracked_set_for_resolution(state, outer, input);
+        }
     }
     let linked_exile = linked_exile_batch_from_events(state, outer.source_id, scoped_events);
     PlayerScopeClauseBatches { linked_exile }
@@ -31215,12 +31252,18 @@ fn reset_top_level_resolution_state(state: &mut GameState) {
     // controller" — would fold in bystanders' numbers left over from an
     // earlier Wheel of Misfortune. Cleared alongside `last_vote_ballots`, the
     // sibling per-player choice ledger, for the same reason. The player axis
-    // stores no other `Number`, so nothing else is disturbed.
+    // stores no other `Number`, so nothing else is disturbed. The per-player
+    // card NAME ("the name they chose") is the same kind of per-resolution
+    // answer and the player axis stores no other `CardName`; so is the
+    // per-player COLOR ("the color its controller chose").
     for player in state.players.iter_mut() {
         player.chosen_attributes.retain(|attribute| {
             !matches!(
                 attribute,
-                ChosenAttribute::Number(_) | ChosenAttribute::RevealedNumber(_)
+                ChosenAttribute::Number(_)
+                    | ChosenAttribute::RevealedNumber(_)
+                    | ChosenAttribute::CardName(_)
+                    | ChosenAttribute::Color(_)
             )
         });
     }
@@ -34129,6 +34172,36 @@ fn resolve_chain_body(
         }
     }
 
+    // CR 115.10a + CR 608.2d: an untargeted described control-change object
+    // ("For each player who chose fame, gain control of a creature that player
+    // controls", Seize the Spotlight) is chosen by the controller while the
+    // control change is applied. The choice is a plain scan of the live
+    // population, never targeting legality, so hexproof and shroud don't
+    // restrict it. No candidate: the instruction changes control of nothing
+    // (CR 609.3); one candidate is forced; several park the controller's
+    // choice, and the answer binds this instruction's object.
+    if awaits_resolution_object_choice(ability) {
+        if let Effect::GainControl { target } = &ability.effect {
+            let legal = resolution_choice_candidates(state, ability, target, |_| true);
+            match legal.as_slice() {
+                [] => {}
+                [only] => {
+                    let mut bound = ability.clone();
+                    bound.set_unpinned_targets(vec![TargetRef::Object(*only)]);
+                    return resolve_chain_body(state, &bound, events, depth, payment_choice);
+                }
+                _ => {
+                    return Ok(park_resolution_object_choice(
+                        state,
+                        ability,
+                        ability.clone(),
+                        legal,
+                    ));
+                }
+            }
+        }
+    }
+
     // CR 115.10a + CR 608.2d + CR 609.3: an untargeted described damage
     // recipient ("a creature or player", "another creature you control" — no
     // literal "target") is chosen while the damage is APPLIED, at THIS
@@ -34169,6 +34242,7 @@ fn resolve_chain_body(
                     max: Some(1),
                     trigger_event: state.current_trigger_event.clone(),
                     constraint: None,
+                    eligibility: None,
                 };
                 return Ok(ResolutionProgress::Waiting);
             }

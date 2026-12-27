@@ -442,8 +442,10 @@ pub(super) fn bind_random_bottom_cleanup(
     }
     let mut bound = false;
     if ability.effect.is_random_bottom_from_exile() {
+        // CR 608.2c: "the rest" of the batch (`TrackedSetFiltered`, Guff
+        // Rewrites History) binds to the same concrete batch as the whole one.
         if let Effect::ChangeZoneAll {
-            target: TargetFilter::TrackedSet { id },
+            target: TargetFilter::TrackedSet { id } | TargetFilter::TrackedSetFiltered { id, .. },
             ..
         } = &mut ability.effect
         {

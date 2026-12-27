@@ -33,6 +33,7 @@ use engine::types::ability::{
     Effect, ObjectProperty, QuantityExpr, QuantityRef, TargetFilter, TargetRef,
     TrackedAnaphorSource, TypedFilter,
 };
+use engine::types::actions::GameAction;
 use engine::types::events::GameEvent;
 use engine::types::game_state::WaitingFor;
 use engine::types::phase::Phase;
@@ -638,13 +639,14 @@ fn d20_total(events: &[GameEvent]) -> u8 {
 /// B-2 — RUNTIME cast drive. Danse Macabre resolves end to end: both players
 /// sacrifice (mandatory fast path — one eligible creature each, so no prompt),
 /// the d20 rolls with the filtered toughness bonus, and the winning die row
-/// resolves to an honest no-op recorded in `unimplemented_oracle_ids`.
+/// offers exactly the cards the sacrifice put into graveyards; the one the
+/// caster picks returns under their control (CR 608.2c + CR 608.2d).
 ///
-/// The lying green this guards: before the Option-1 refusal, row 1 parsed as
-/// an over-broad "return any creature card from a graveyard" and would have
-/// reanimated here. Post-refusal nothing leaves either graveyard.
+/// The lying green this guards: an over-broad row ("return any creature card
+/// from a graveyard") would offer unrelated cards; a refused row would return
+/// nothing at all.
 #[test]
-fn danse_macabre_cast_sacrifices_both_sides_and_honestly_no_ops_the_row() {
+fn danse_macabre_cast_sacrifices_both_sides_and_returns_a_chosen_sacrificed_card() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let oak = scenario.add_creature(P0, "Oak", 2, 3).id();
@@ -658,27 +660,20 @@ fn danse_macabre_cast_sacrifices_both_sides_and_honestly_no_ops_the_row() {
 
     // Both edicts paid: the sacrificed creatures rest in their owners' graveyards.
     outcome.assert_zone(&[oak, elm], Zone::Graveyard);
-    // The sorcery itself resolved to its owner's graveyard (CR 608.2n).
-    outcome.assert_zone(&[danse], Zone::Graveyard);
-    // Nothing reanimated: no creature is on the battlefield.
-    assert!(
-        outcome.state().battlefield.is_empty(),
-        "no row may reanimate while the put-into-zone anaphor is unwired; \
-         battlefield holds {:?}",
-        outcome.state().battlefield
-    );
-    // No `unimplemented_oracle_ids` assertion: `resolve_ability_chain` skips
-    // `Effect::Unimplemented` nodes without recording the telemetry marker
-    // (effects/mod.rs) — the marker only fires on the direct `resolve_effect`
-    // path. That under-reporting is a pre-existing telemetry gap, out of scope
-    // for unit 8c; the honest behavior pinned here is the no-op itself
-    // (battlefield empty above) plus the clean halt below.
-    // Clean halt: resolution finished with no dangling prompt.
-    assert!(
-        matches!(outcome.final_waiting_for(), WaitingFor::Priority { .. }),
-        "expected a clean return to priority, got {:?}",
-        outcome.final_waiting_for()
-    );
+    // The winning row asks the caster to choose among exactly the two cards
+    // put into graveyards this way.
+    let WaitingFor::ChooseFromZoneChoice { player, cards, .. } = outcome.final_waiting_for() else {
+        panic!(
+            "the die row must offer the sacrificed cards, got {:?}",
+            outcome.final_waiting_for()
+        );
+    };
+    assert_eq!(*player, P0, "the caster chooses");
+    let mut offered = cards.clone();
+    offered.sort();
+    let mut sacrificed = vec![oak, elm];
+    sacrificed.sort();
+    assert_eq!(offered, sacrificed, "only the sacrificed cards are offered");
 
     // The die modifier through the pipeline: Danse's post-modifier total
     // minus the natural from an identical control cast (same seed, same RNG
@@ -701,6 +696,22 @@ fn danse_macabre_cast_sacrifices_both_sides_and_honestly_no_ops_the_row() {
         3,
         "Danse's d20 modifier must be the filtered toughness bonus (oak's 3): \
          post-modifier total {danse_total}, control natural {natural}"
+    );
+
+    // The caster takes the opponent's creature: it returns under the caster's
+    // control, the other card stays put, and the sorcery finishes.
+    runner
+        .act(GameAction::SelectCards { cards: vec![elm] })
+        .expect("the pick is legal");
+    let state = runner.state();
+    assert_eq!(state.objects[&elm].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&elm].controller, P0);
+    assert_eq!(state.objects[&oak].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&danse].zone, Zone::Graveyard);
+    assert!(
+        matches!(state.waiting_for, WaitingFor::Priority { .. }),
+        "expected a clean return to priority, got {:?}",
+        state.waiting_for
     );
 }
 
@@ -950,12 +961,14 @@ fn danse_macabre_roll_tail_survives_automatic_sacrifice_replacement_pause() {
     // The resolving sorcery is itself a card put into a graveyard (CR
     // 608.2n), so Rest in Peace exiles it too.
     outcome.assert_zone(&[danse], Zone::Exile);
-    // Nothing reanimated: only the two replacement enchantments remain.
+    // CR 614.6: the sacrifices were replaced, so nothing was put into a
+    // graveyard this way and the row has nothing to return: only the two
+    // replacement enchantments remain.
     outcome.assert_zone(&[rip, leyline], Zone::Battlefield);
     assert_eq!(
         outcome.state().battlefield.len(),
         2,
-        "no row may reanimate while the put-into-zone anaphor is unwired"
+        "an exiled creature was not put into a graveyard, so it can't return"
     );
 
     // Exactly one d20 (the resumed tail rolls once) with exactly the
@@ -1415,24 +1428,24 @@ fn scoped_player_member_filter_follows_the_resolution_scope() {
     );
 }
 
-/// B-6 — SHAPE. Danse's put-into-zone rows refuse honestly (unit 8e, Option 1)
-/// while the neighboring shapes keep parsing: the particle-less and bare
-/// forms still reach `ChangeZone`, and Danse's own sacrifice + roll preamble
-/// stays supported — only the two rows are red.
+/// B-6 — SHAPE. Danse's put-into-zone rows read the set its sacrifice
+/// produced: inside Danse both rows parse to a choice among the tracked
+/// cards in graveyards, while the same rows standing alone (no prior
+/// instruction names a set) keep refusing honestly, and the particle-less
+/// and bare forms still reach `ChangeZone`.
 #[test]
-fn danse_put_into_zone_rows_refuse_honestly_while_neighbors_parse() {
+fn danse_put_into_zone_rows_read_the_sacrifice_set_while_neighbors_parse() {
     let sorcery = vec!["Sorcery".to_string()];
-    // The two FULL bodies — singular "a graveyard" and "up to two" plural
-    // "graveyards" — both surface as Unimplemented.
+    // Standalone rows have no "this way" set to read, so they stay red.
     assert_eq!(
         unimplemented_count("Probe Row", DANSE_ROW_1, &sorcery),
         1,
-        "row 1 names a put-into-zone set the engine cannot execute"
+        "row 1 alone names a set no instruction produced"
     );
     assert_eq!(
         unimplemented_count("Probe Row", DANSE_ROW_2, &sorcery),
         1,
-        "row 2 (up to two, plural graveyards) refuses the same way"
+        "row 2 alone (up to two, plural graveyards) refuses the same way"
     );
 
     // Reach-guards against over-refusal: without "this way" both shapes parse
@@ -1450,8 +1463,7 @@ fn danse_put_into_zone_rows_refuse_honestly_while_neighbors_parse() {
         );
     }
 
-    // Danse itself: the sacrifice preamble and the d20 roll stay supported —
-    // exactly the two die rows are red, no more.
+    // Danse itself: the edict, the roll and both rows are all supported.
     let parsed = parse_oracle_text(DANSE, "Danse Macabre", &[], &sorcery, &[]);
     let json = serde_json::to_string(&parsed).expect("serializes");
     assert!(
@@ -1462,20 +1474,13 @@ fn danse_put_into_zone_rows_refuse_honestly_while_neighbors_parse() {
         json.contains("\"type\":\"RollDie\""),
         "the d20 roll must stay supported, got {json}"
     );
-    assert_eq!(
-        json.matches("\"type\":\"Unimplemented\"").count(),
-        2,
-        "exactly the two die rows may be red, got {json}"
+    assert!(
+        !json.contains("\"type\":\"Unimplemented\""),
+        "no part of Danse may be red, got {json}"
     );
 
-    // The results table itself: both rows keep their printed ranges and both
-    // bodies refuse as honest-red `Unimplemented`. Main's evolved row-body
-    // taxonomy names the marker "unparsed_verb_arguments" (verb recognized,
-    // arguments not modeled) where our tree said "return" — equally red, so
-    // the pin follows main's vocabulary while keeping the full-sentence
-    // description assertion. The participle axis that would bind them
-    // (unit 8e) is DEFERRED(phase 7), so refusal — not an over-broad
-    // reanimation — is the honest shape.
+    // The results table: both rows keep their printed ranges, and each is a
+    // tracked graveyard choice (one card, then up to two) feeding the return.
     fn roll_results(def: &AbilityDefinition) -> Option<&Vec<DieResultBranch>> {
         if let Effect::RollDie { results, .. } = &*def.effect {
             return Some(results);
@@ -1495,19 +1500,30 @@ fn danse_put_into_zone_rows_refuse_honestly_while_neighbors_parse() {
         vec![(1, 14), (15, 255)],
         "both die rows keep their printed ranges"
     );
-    for (index, row) in results.iter().enumerate() {
+    for (row, (expected_count, expected_up_to)) in results.iter().zip([(1, false), (2, true)]) {
         assert!(
-            matches!(&*row.effect.effect, Effect::Unimplemented { name, description, .. }
-            if name == "unparsed_verb_arguments"
-                && description.as_deref().is_some_and(|d| {
-                    d.contains("Return")
-                        && d.contains("put into")
-                        && d.contains("graveyard")
-                        && d.contains("battlefield under your control")
-                })),
-            "row {index} body must refuse as honest-red Unimplemented keeping \
-             the full return sentence, got {:?}",
+            matches!(&*row.effect.effect, Effect::ChooseFromZone {
+                count,
+                up_to,
+                zone: Zone::Graveyard,
+                ..
+            } if *count == expected_count && *up_to == expected_up_to),
+            "row {}-{} must choose among the tracked graveyard cards, got {:?}",
+            row.min,
+            row.max,
             row.effect.effect
+        );
+        assert!(
+            matches!(
+                row.effect.sub_ability.as_deref().map(|sub| &*sub.effect),
+                Some(Effect::ChangeZone {
+                    destination: Zone::Battlefield,
+                    ..
+                })
+            ),
+            "row {}-{} must return the pick to the battlefield",
+            row.min,
+            row.max
         );
     }
 }

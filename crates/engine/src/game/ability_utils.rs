@@ -7910,6 +7910,7 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -11161,6 +11162,17 @@ fn defers_conditional_target_selection(sub: &ResolvedAbility) -> bool {
                 sub.effect,
                 Effect::ChangeZone {
                     target: TargetFilter::ParentTarget,
+                    ..
+                }
+            )
+            // CR 601.2c + CR 608.2d: "you may exile a card from your hand"
+            // (The Wedding of River Song) picks only its own card while it
+            // resolves; the targets of the instructions after it are still
+            // announced as the spell is cast.
+            && !matches!(
+                sub.effect,
+                Effect::ChangeZone {
+                    origin: Some(Zone::Hand),
                     ..
                 }
             ))

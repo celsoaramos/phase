@@ -338,10 +338,23 @@ fn parse_library_owner_or_opponent_scope<'a>(
     {
         return Some(found);
     }
-    tag::<_, _, OracleError<'_>>("each opponent's library")
-        .parse(input)
-        .ok()
-        .map(|(tail, _)| (tail, TargetFilter::Opponent))
+    alt((
+        value(
+            TargetFilter::Opponent,
+            tag::<_, _, OracleError<'_>>("each opponent's library"),
+        ),
+        // CR 603.2c + CR 608.2c: "each of those opponents' libraries" after a
+        // "deal damage to your opponents" batch trigger names one library per
+        // opponent the batch names (Breeches, Brazen Plunderer).
+        value(
+            TargetFilter::PlayerMatching {
+                player: Box::new(PlayerFilter::TriggeringPlayer),
+            },
+            tag("each of those opponents' libraries"),
+        ),
+    ))
+    .parse(input)
+    .ok()
 }
 
 /// CR 701.20a + CR 701.20e: Step over the head noun of a dig instruction — the
