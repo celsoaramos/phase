@@ -553,10 +553,10 @@
   },
   {
    "carta": "Havengul Lich",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 48,
-   "motivo": "\"quando conjurá-la neste turno, esta criatura ganha todas as habilidades ativadas daquele card\": falta o gatilho atrelado à conjuração concedida e a cópia de habilidades ativadas",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "lido e jogado: \"when you cast it this turn\" é um gatilho atrasado na conjuração do card escolhido, e ele ganha as habilidades ativadas desse card até o fim do turno; teste de motor em mesa de 3 conjurando a criatura do cemitério de um oponente e usando a habilidade emprestada, e controle sem conjurar",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Firesong and Sunspeaker",
@@ -971,10 +971,10 @@
   },
   {
    "carta": "Ashnod the Uncaring",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 112,
-   "motivo": "Copiar habilidade 'if one or more permanents were sacrificed to activate it' não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "lido e jogado: \"if one or more permanents were sacrificed to activate it\" conta as permanentes sacrificadas pelo próprio custo da ativação; teste de motor copiando habilidade que sacrificou a própria fonte e uma criatura escolhida, e controles sem sacrifício e com Tesouro sacrificado para mana (não conta)",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Ertai's Meddling",
@@ -2175,10 +2175,10 @@
   },
   {
    "carta": "Reckless Crew",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 290,
-   "motivo": "'For each of those tokens, you may attach an Equipment you control to it' — o parser exclui de propósito um corpo de anexar na população das fichas (CR 701.3a), e o anexar por ficha com escolha opcional de Equipamento não existe.",
-   "branch": "card/mf-cobertura-20261220-cel12"
+   "motivo": "lido e jogado: \"for each of those tokens, you may attach an Equipment you control to it\" anexa um Equipamento diferente a cada ficha; teste de motor com um Equipamento por ficha e controle em que falta Equipamento e uma ficha fica sem",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Smoke Spirits' Aid",
@@ -3963,10 +3963,10 @@
   },
   {
    "carta": "Goldwardens' Gambit",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 250,
-   "motivo": "\"for each of those tokens, attach an Equipment ... to it\" precisa de laço com vínculo por objeto criado; o repeat só conta",
-   "branch": "card/mf-cobertura-20261219-cel2"
+   "motivo": "lido e jogado: o mesmo \"for each of those tokens\" espalha os Equipamentos pelas fichas criadas, olhando através do \"they gain haste\" no meio; teste de motor com os Equipamentos distribuídos",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Curse of Fool's Wisdom",
@@ -4264,10 +4264,10 @@
   },
   {
    "carta": "Exotic Pets",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 480,
-   "motivo": "\"put a counter of that kind on either of those tokens\" pede escolher, a cada tipo de marcador, um dos dois tokens criados; o laço por tipo existe mas não há escolha entre os tokens criados",
-   "branch": "card/mf-cobertura-20261219-cel2"
+   "motivo": "lido e jogado: para cada tipo de marcador entre as suas criaturas, um marcador daquele tipo vai para uma das fichas criadas, escolhida na resolução; teste de motor espalhando os tipos entre os Peixes e colocando todos no mesmo Peixe",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Not Forgotten",
@@ -4450,9 +4450,9 @@
   },
   {
    "carta": "T'Pring, Never Parted",
-   "estado": "bloqueada",
-   "motivo": "\"Whenever a creature that fought this way dies this turn\" precisa de registro de quem lutou POR ESTA fonte (o motor só guarda creatures_fought_this_turn, sem a fonte) e de gatilho atrasado de vários disparos sobre o conjunto que lutou",
-   "branch": "card/mf-cobertura-20261218-16"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"whenever a creature that fought this way dies this turn\" vigia as duas criaturas da luta; teste de motor com a criatura que morre na luta, a outra morrendo depois no mesmo turno e controle sem luta",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Plasm Capture",
@@ -8715,8 +8715,9 @@
   },
   {
    "carta": "Town-Razer Tyrant",
-   "estado": "bloqueada",
-   "motivo": "'loses all abilities except mana abilities' vira RemoveAllAbilities sem a exceção: o terreno perderia a habilidade de mana. O sacrifício de si mesmo no gatilho dado já é lido (Withercrown), mas tirar a lacuna do 'unless' entre aspas deixaria esse erro como suportado."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o terreno não básico alvo perde todas as habilidades exceto as de mana e ganha \"no começo da sua manutenção, causa 2 de dano a você a menos que você o sacrifique\" (o \"unless\" fica dentro da habilidade concedida); teste de motor com o terreno mantendo só a habilidade de mana e os dois ramos do gatilho",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Treacherous Pit-Dweller",
@@ -9330,9 +9331,9 @@
   },
   {
    "carta": "Loot Dispute",
-   "estado": "bloqueada",
-   "motivo": "\"Whenever you attack the player who has the initiative\": o filtro de defensor só conhece o monarca (CR 725); a iniciativa (CR 726) pede transformar esse filtro em \"quem tem a designação\" com o monarca e a iniciativa como valores, em vez de criar um irmão para uma carta só",
-   "branch": "card/mf-cobertura-20261225-cel50"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"whenever you attack the player who has the initiative\" lê a iniciativa como designação de quem é atacado; teste de motor em mesa de 3 atacando quem tem a iniciativa (cria o Tesouro), atacando outro jogador e sem ninguém com a iniciativa (não cria)",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Getaway Barrel",
@@ -10183,9 +10184,9 @@
   },
   {
    "carta": "Devouring Greed",
-   "estado": "bloqueada",
-   "motivo": "\"for each Spirit sacrificed this way\" conta os Spirits sacrificados no custo adicional opcional, mas o lançamento registra esse pagamento como custo genérico, sem a contagem de objetos (CR 601.2h); ligar a contagem pede o fluxo de custo impresso também para o sacrifício opcional, que é o mesmo caminho de Rottenmouth Viper, Torgaar e Dargo, e fica para um lote próprio",
-   "branch": "card/mf-cobertura-20261225-cel50"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"for each Spirit sacrificed this way\" lê o custo adicional opcional pago pela própria mágica; teste de motor em mesa de 3 com o jogador alvo perdendo vida conforme o pagamento",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Dimir Strandcatcher",
@@ -10814,8 +10815,9 @@
   },
   {
    "carta": "Elkin Lair",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:delayed_unplayed_exile_sweep: No engine handler for Effect:delayed_unplayed_exile_sweep"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"if the player hasn't played the card, they put it into their graveyard\" varre o card exilado que o jogador não jogou, e a permissão é do dono do card; teste de motor em mesa de 3 com o card não jogado indo ao cemitério e controle com o card jogado",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Dense Foliage",
@@ -11937,8 +11939,9 @@
   },
   {
    "carta": "Carry Away",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: unattach enchanted Equipment"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"unattach enchanted Equipment\" solta o Equipamento encantado de quem ele equipa, e o controle passa para você; teste de motor com o Equipamento solto e sob seu controle",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Snowblind",
@@ -12088,8 +12091,9 @@
   },
   {
    "carta": "Three Wishes",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:delayed_unplayed_exile_sweep: No engine handler for Effect:delayed_unplayed_exile_sweep"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"put any of those cards you didn't play into your graveyard\" varre só os cards exilados não jogados; teste de motor com um card jogado e os outros indo ao cemitério",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Thirsting Axe",
@@ -12116,8 +12120,9 @@
   },
   {
    "carta": "Suppress",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: At the beginning of the end step of that player's next turn, that player returns those cards to their hand"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: os cards da mão vão para o exílio virados para baixo e voltam para a mão no começo da etapa final do próximo turno daquele jogador; teste de motor em mesa de 3 mirando um oponente e mirando a si mesmo (espera o seu próximo turno)",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Reclamation",
@@ -12779,8 +12784,9 @@
   },
   {
    "carta": "Ogre Geargrabber",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: When you lose control of that Equipment, unattach it"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o Equipamento roubado é anexado a ele e, quando você perde o controle, é desanexado; teste de motor em mesa de 3 com o Equipamento preso a ele no ataque e solto quando o controle volta",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Rhystic Syphon",
@@ -13017,8 +13023,9 @@
   },
   {
    "carta": "Mask of Intolerance",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if there are four or more basic land types among lands that player controls, ~ deals 3 damage to that player"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"basic land types among lands that player controls\" lê o jogador da manutenção; teste de motor em mesa de 3 com o dano indo só para o jogador ativo com quatro tipos básicos",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Bartel Runeaxe",
@@ -13619,8 +13626,9 @@
   },
   {
    "carta": "Secret Summoning",
-   "estado": "bloqueada",
-   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: quando uma criatura sua com o nome escolhido entra, a agenda oculta busca todos os cards com esse nome; teste de motor buscando todas as cópias",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Demonic Tourist Laser",
@@ -13649,8 +13657,9 @@
   },
   {
    "carta": "Echoing Boon",
-   "estado": "bloqueada",
-   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a agenda oculta copia a mágica instantânea ou feitiço que mira uma criatura sua com o nome escolhido; teste de motor com a cópia",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Giant Mana Cake",
@@ -13686,13 +13695,15 @@
   },
   {
    "carta": "Brago's Favor",
-   "estado": "bloqueada",
-   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a agenda oculta é lida da face e as mágicas com o nome escolhido custam {1} a menos; teste de motor com o desconto",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Natural Unity",
-   "estado": "bloqueada",
-   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a agenda oculta é lida da face e as criaturas com o nome escolhido ganham \"no começo do combate no seu turno, você pode pagar {G}; se pagar, coloque um marcador +1/+1\"; teste de motor pagando e recebendo o marcador",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Sticky Kavu Daredevil",
@@ -13737,8 +13748,9 @@
   },
   {
    "carta": "Adriana's Valor",
-   "estado": "bloqueada",
-   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: quando a criatura com o nome escolhido ataca, pagar {W} a torna indestrutível até o fim do turno; teste de motor em combate",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Cursed Firebreathing Yogurt",
@@ -13758,8 +13770,9 @@
   },
   {
    "carta": "Immediate Action",
-   "estado": "bloqueada",
-   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a agenda oculta concede ímpeto às criaturas com o nome escolhido; teste de motor com o ímpeto",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Squid Fire Knight",
@@ -13814,8 +13827,9 @@
   },
   {
    "carta": "Incendiary Dissent",
-   "estado": "bloqueada",
-   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: as criaturas com o nome escolhido ganham \"{R}: +1/+0 até o fim do turno\"; teste de motor ativando a habilidade",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Darkpact",
@@ -13835,8 +13849,9 @@
   },
   {
    "carta": "Iterative Analysis",
-   "estado": "bloqueada",
-   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"an instant or sorcery spell with the chosen name\" põe o nome nas duas pernas; teste de motor comprando ao conjurar a mágica com o nome escolhido",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Trained Blessed Mind",
@@ -13875,8 +13890,9 @@
   },
   {
    "carta": "Assemble the Rank and Vile",
-   "estado": "bloqueada",
-   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: as criaturas com o nome escolhido ganham \"quando morrer, você pode pagar {B} e criar um Zumbi 2/2 virado\"; teste de motor com o Zumbi criado",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Unique Charmed Pants",
@@ -13916,8 +13932,9 @@
   },
   {
    "carta": "Hired Heist",
-   "estado": "bloqueada",
-   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: quando a criatura com o nome escolhido causa dano de combate a um jogador, pagar {U} compra um card; teste de motor em combate",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Cool Fluffy Loxodon",
@@ -13973,8 +13990,9 @@
   },
   {
    "carta": "Double Stroke",
-   "estado": "bloqueada",
-   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"an instant or sorcery spell with the chosen name\" põe o nome nas duas pernas da união; teste de motor copiando a mágica com o nome escolhido",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Unhinged Beast Hunt",
@@ -13999,8 +14017,9 @@
   },
   {
    "carta": "Secrets of Paradise",
-   "estado": "bloqueada",
-   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: as criaturas com o nome escolhido ganham \"{T}: adicione um mana de qualquer cor\"; teste de motor com a mana",
+   "branch": "card/mf-cobertura-20261227-cel53"
   },
   {
    "carta": "Falling Star",
