@@ -1791,6 +1791,14 @@ pub enum TriggerSourceRead<'context, 'state> {
 }
 
 impl<'context, 'state> TriggerSourceRead<'context, 'state> {
+    /// The storage id of the object read (live, or the latched incarnation's).
+    pub fn object_id(self) -> ObjectId {
+        match self {
+            Self::ExactLive(object) => object.id,
+            Self::Latched(context) => context.identity.reference.object_id,
+        }
+    }
+
     pub fn controller(self) -> PlayerId {
         match self {
             Self::ExactLive(object) => object.controller,

@@ -2046,6 +2046,7 @@ fn extract_hand_cast_battlefield_threshold_leaves_effect_text() {
             zone: Some(crate::types::zones::Zone::Hand),
             controller: Some(ControllerRef::You),
             owner: Some(ControllerRef::You),
+            ..
         }
     ));
     let TriggerCondition::QuantityComparison {
@@ -2159,6 +2160,7 @@ fn extract_zoned_cast_and_threshold_preserves_graveyard_and_exile_scopes() {
                 zone: Some(zone),
                 controller: Some(ControllerRef::You),
                 owner,
+                ..
             } => {
                 assert_eq!(zone, &expected_zone, "unexpected origin zone for {origin}");
                 assert_eq!(
@@ -5980,6 +5982,7 @@ fn trigger_intervening_if_negated_cast_from_hand_chainer() {
                         zone: Some(Zone::Hand),
                         controller: Some(ControllerRef::You),
                         owner: Some(ControllerRef::You),
+                        ..
                     }
                 ),
                 "expected WasCast {{ zone: Hand, you/you }}, got {:?}",
@@ -10466,7 +10469,7 @@ fn extract_if_condition_negated_cast_from_hand() {
                 TriggerCondition::WasCast {
                     zone: Some(Zone::Hand),
                     controller: Some(ControllerRef::You),
-                    owner: Some(ControllerRef::You),
+                    owner: Some(ControllerRef::You), ..
                 }
             )
         ),
@@ -10493,6 +10496,7 @@ fn extract_if_condition_cast_from_hand() {
                 zone: Some(Zone::Hand),
                 controller: Some(ControllerRef::You),
                 owner: Some(ControllerRef::You),
+                ..
             })
         ),
         "expected WasCast {{ zone: Hand, you/you }}, got {cond:?}",
@@ -10517,6 +10521,7 @@ fn extract_if_condition_cast_from_exile_owner_unscoped() {
                 zone: Some(Zone::Exile),
                 controller: Some(ControllerRef::You),
                 owner: None,
+                ..
             })
         ),
         "expected WasCast {{ zone: Exile, caster=you, owner=None }}, got {cond:?}",
@@ -36464,6 +36469,7 @@ fn trigger_self_and_or_other_nontoken_creatures_enter() {
                         zone: None,
                         controller: None,
                         owner: None,
+                        nth_spell_this_turn: None,
                     }),
                 }
             );
@@ -36498,6 +36504,7 @@ fn trigger_if_it_wasnt_cast() {
                 zone: None,
                 controller: None,
                 owner: None,
+                nth_spell_this_turn: None,
             }),
         })
     );
@@ -44055,6 +44062,7 @@ fn split_graveyard_origin_owner_axes() {
                 zone: Some(Zone::Graveyard),
                 controller: Some(ControllerRef::You),
                 owner: cast_owner,
+                nth_spell_this_turn: None,
             }
         );
     }
@@ -44079,6 +44087,7 @@ fn graveyard_origin_or(
                 zone: Some(Zone::Graveyard),
                 controller: caster,
                 owner: cast_owner,
+                nth_spell_this_turn: None,
             },
         ],
     }
@@ -44146,6 +44155,7 @@ fn batched_partitive_graveyard_origin_positive_matrix() {
             zone: Some(Zone::Graveyard),
             controller: None,
             owner: None,
+            nth_spell_this_turn: None,
         }
     );
 }
@@ -44235,6 +44245,7 @@ fn exile_origin_condition_extraordinary_journey() {
                 zone: Some(Zone::Exile),
                 controller: None,
                 owner: None,
+                nth_spell_this_turn: None,
             },
         ],
     };

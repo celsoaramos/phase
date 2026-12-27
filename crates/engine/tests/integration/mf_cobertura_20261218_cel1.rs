@@ -37177,9 +37177,11 @@ fn resolve_accepting_with_target(runner: &mut GameRunner, target: Option<ObjectI
         let action = match &st.waiting_for {
             WaitingFor::Priority { .. } if st.stack.is_empty() => return,
             WaitingFor::Priority { .. } => GameAction::PassPriority,
-            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
-                target: target.map(TargetRef::Object),
-            },
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: target.map(TargetRef::Object),
+                }
+            }
             WaitingFor::OptionalEffectChoice { .. } => {
                 GameAction::DecideOptionalEffect { accept: true }
             }
@@ -37288,4 +37290,60 @@ fn unruly_krasis_makes_the_target_x_x() {
     add_p1p1(&mut runner, krasis);
     assert_eq!(power_of(&runner, krasis), 4);
     assert_eq!(power_of(&runner, bear), 3, "o X foi fixado na resolução");
+}
+
+// ---------------------------------------------------------------------------
+// Codespell Cleric — "if it was the second spell you cast this turn".
+// ---------------------------------------------------------------------------
+
+const CODESPELL_CLERIC: &str = "Vigilance\nWhen this creature enters, if it was the second spell you cast this turn, put a +1/+1 counter on target creature.";
+
+/// Dois jogadores, vez de P0, com um Urso no campo. P0 conjura `before`
+/// mágicas grátis (criaturas sem texto) e depois a Clérigo pagando {W}.
+/// Devolve os marcadores +1/+1 no Urso.
+fn codespell_cleric(before: usize) -> u32 {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let fillers: Vec<ObjectId> = (0..before)
+        .map(|i| {
+            s.add_creature_to_hand_from_oracle(P0, &format!("Memnite {i}"), 1, 1, "")
+                .with_mana_cost(free())
+                .id()
+        })
+        .collect();
+    let cleric = s
+        .add_creature_to_hand_from_oracle(P0, "Codespell Cleric", 1, 1, CODESPELL_CLERIC)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![engine::types::mana::ManaCostShard::White],
+            generic: 0,
+        })
+        .id();
+    let mut runner = s.build();
+    for filler in fillers {
+        assert!(
+            try_cast(&mut runner, filler),
+            "a criatura grátis é conjurada"
+        );
+        resolve_accepting_with_target(&mut runner, None);
+    }
+    give_mana(&mut runner, 0, &[ManaType::White]);
+    assert!(try_cast(&mut runner, cleric), "a Clérigo é conjurada");
+    resolve_accepting_with_target(&mut runner, Some(bear));
+    let cleric_obj = &runner.state().objects[&cleric];
+    assert_eq!(cleric_obj.zone, Zone::Battlefield);
+    assert!(
+        cleric_obj.has_keyword(&engine::types::keywords::Keyword::Vigilance),
+        "a Vigilância vem do próprio texto"
+    );
+    p1p1(&runner, bear)
+}
+
+/// CR 601.2i + CR 603.4: como segunda mágica do turno, a Clérigo põe o
+/// marcador; como primeira ou terceira, a habilidade não dispara.
+#[test]
+fn codespell_cleric_counts_only_as_the_second_spell() {
+    assert_eq!(codespell_cleric(1), 1, "segunda mágica");
+    assert_eq!(codespell_cleric(0), 0, "primeira mágica");
+    assert_eq!(codespell_cleric(2), 0, "terceira mágica");
 }

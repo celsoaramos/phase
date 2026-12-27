@@ -9869,6 +9869,7 @@ pub fn static_condition_to_trigger_condition(sc: &StaticCondition) -> Option<Tri
             zone: *zone,
             controller: None,
             owner: None,
+            nth_spell_this_turn: None,
         }),
 
         // CR 702.176a + CR 603.4: Impending's battlefield trigger checks the
@@ -10191,6 +10192,7 @@ fn zone_origin_or_condition(
                 zone: Some(cast_zone),
                 controller: caster,
                 owner: cast_owner,
+                nth_spell_this_turn: None,
             },
         ],
     }
@@ -10351,6 +10353,7 @@ fn parse_graveyard_origin_intervening_if(input: &str) -> OracleResult<'_, Trigge
             zone: Some(Zone::Graveyard),
             controller: None,
             owner,
+            nth_spell_this_turn: None,
         },
     );
     // Trailing anchor: the clause must end at the clause comma or end of input.
@@ -10621,11 +10624,36 @@ fn parse_cast_from_anywhere_other_than_zone_intervening_if(
                     zone: None,
                     controller: Some(ControllerRef::You),
                     owner: None,
+                    nth_spell_this_turn: None,
                 },
                 TriggerCondition::Not {
                     condition: Box::new(scoped_you_cast_from_zone(zone)),
                 },
             ],
+        },
+    ))
+}
+
+/// CR 601.2i + CR 603.4: "if it was the second spell you cast this turn"
+/// (Codespell Cleric) — the entering permanent was cast by you, as the Nth spell
+/// you cast this turn. The cast trigger's own "if it's the Nth spell" reads the
+/// spell being cast instead (`parse_nth_spell_this_turn_intervening_if`).
+fn parse_cast_ordinal_intervening_if(input: &str) -> OracleResult<'_, TriggerCondition> {
+    let (rest, _) = tag("if it was the ").parse(input)?;
+    let (n, rest) = parse_ordinal(rest).ok_or_else(|| oracle_err(rest))?;
+    // `parse_ordinal` hands back the remainder with leading space trimmed.
+    let (rest, _) = (
+        tag("spell "),
+        alt((tag("you cast this turn"), tag("you've cast this turn"))),
+    )
+        .parse(rest)?;
+    Ok((
+        rest,
+        TriggerCondition::WasCast {
+            zone: None,
+            controller: Some(ControllerRef::You),
+            owner: None,
+            nth_spell_this_turn: Some(n),
         },
     ))
 }
@@ -10648,6 +10676,7 @@ fn scoped_you_cast_from_zone(zone: Zone) -> TriggerCondition {
         zone: Some(zone),
         controller: Some(ControllerRef::You),
         owner,
+        nth_spell_this_turn: None,
     }
 }
 
@@ -10700,6 +10729,7 @@ fn parse_cast_and_condition_intervening_if(input: &str) -> OracleResult<'_, Trig
             zone: None,
             controller: None,
             owner: None,
+            nth_spell_this_turn: None,
         },
         scoped_you_cast_from_zone,
     );
@@ -11199,6 +11229,15 @@ fn extract_if_condition_with_card_name(
         return IfExtraction::hoisted(strip_condition_clause(text, pos, clause_len), condition);
     }
 
+    // CR 601.2i + CR 603.4: "if it was the Nth spell you cast this turn".
+    if let Some((before, condition, rest)) =
+        scan_preceded(&lower, parse_cast_ordinal_intervening_if)
+    {
+        let pos = before.len();
+        let clause_len = lower.len() - before.len() - rest.len();
+        return IfExtraction::hoisted(strip_condition_clause(text, pos, clause_len), condition);
+    }
+
     // CR 603.4 + CR 601.2: "if you cast it/them [from <zone>] and <game-state
     // condition>". This must precede both simple positive and bare cast scanners,
     // which otherwise truncate the condition after its cast-provenance prefix.
@@ -11224,6 +11263,7 @@ fn extract_if_condition_with_card_name(
                         zone: None,
                         controller: None,
                         owner: None,
+                        nth_spell_this_turn: None,
                     },
                     TriggerCondition::CastDuringPhase {
                         phases: vec![Phase::PreCombatMain, Phase::PostCombatMain],
@@ -11258,6 +11298,7 @@ fn extract_if_condition_with_card_name(
                         zone: None,
                         controller: None,
                         owner: None,
+                        nth_spell_this_turn: None,
                     },
                 );
             }
@@ -11294,6 +11335,7 @@ fn extract_if_condition_with_card_name(
                             zone: None,
                             controller: None,
                             owner: None,
+                            nth_spell_this_turn: None,
                         }),
                     },
                     TriggerCondition::ManaSpentCondition {
@@ -11418,6 +11460,7 @@ fn extract_if_condition_with_card_name(
                 zone: None,
                 controller: None,
                 owner: None,
+                nth_spell_this_turn: None,
             },
         );
     }
@@ -11431,6 +11474,7 @@ fn extract_if_condition_with_card_name(
                     zone: None,
                     controller: None,
                     owner: None,
+                    nth_spell_this_turn: None,
                 }),
             },
         );

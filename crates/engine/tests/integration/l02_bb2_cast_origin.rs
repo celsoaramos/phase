@@ -179,6 +179,7 @@ fn anti_venom_trigger_condition_is_was_cast() {
             zone: None,
             controller: None,
             owner: None,
+            nth_spell_this_turn: None,
         }),
         "expected zoneless WasCast on the ETB trigger"
     );
@@ -207,6 +208,7 @@ fn ran_and_shaw_trigger_condition_is_cast_and_graveyard_count() {
             zone: None,
             controller: None,
             owner: None,
+            nth_spell_this_turn: None,
         },
         "first conjunct is the unscoped WasCast (you cast them)"
     );
@@ -273,6 +275,7 @@ fn deathbringer_regent_trigger_condition_is_hand_cast_and_other_creature_count()
             zone: Some(Zone::Hand),
             controller: Some(engine::types::ability::ControllerRef::You),
             owner: Some(engine::types::ability::ControllerRef::You),
+            nth_spell_this_turn: None,
         },
         "first conjunct scopes both caster and owner for 'you cast it from your hand'"
     );
@@ -330,6 +333,7 @@ fn simple_zoned_cast_gate_remains_a_single_condition() {
             zone: Some(Zone::Hand),
             controller: Some(engine::types::ability::ControllerRef::You),
             owner: Some(engine::types::ability::ControllerRef::You),
+            nth_spell_this_turn: None,
         })
     );
     assert!(!has_condition_if_swallow(&parsed));
@@ -384,6 +388,7 @@ fn channel_b_class_covers_he_she_they_pronouns() {
                 zone: None,
                 controller: None,
                 owner: None,
+                nth_spell_this_turn: None,
             }),
             "pronoun subject '{subject} {verb} cast' must lower to zoneless WasCast"
         );

@@ -6270,3 +6270,33 @@ fn base_pt_set_reads_x_and_single_axis_values() {
         vec![ContinuousModification::SetToughness { value: 5 }]
     );
 }
+
+/// CR 601.2i + CR 603.4: "if it was the second spell you cast this turn" is a
+/// cast-provenance intervening-if with an ordinal (Codespell Cleric).
+#[test]
+fn was_the_nth_spell_you_cast_is_an_ordinal_was_cast() {
+    use crate::types::ability::{ControllerRef, TriggerCondition};
+    let parsed = parse(
+        "When this creature enters, if it was the second spell you cast this turn, put a +1/+1 counter on target creature.",
+        "Codespell Cleric",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let trigger = &parsed.triggers[0];
+    assert_eq!(
+        trigger.condition,
+        Some(TriggerCondition::WasCast {
+            zone: None,
+            controller: Some(ControllerRef::You),
+            owner: None,
+            nth_spell_this_turn: Some(2),
+        })
+    );
+    let execute = trigger.execute.as_deref().expect("execute");
+    assert!(
+        matches!(*execute.effect, Effect::PutCounter { .. }),
+        "{:?}",
+        execute.effect
+    );
+}

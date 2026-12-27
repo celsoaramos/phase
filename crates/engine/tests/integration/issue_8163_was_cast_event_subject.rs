@@ -352,6 +352,7 @@ fn light_paws_parses_with_no_unimplemented() {
             zone: None,
             controller: None,
             owner: None,
+            nth_spell_this_turn: None,
         }),
         "Light-Paws' intervening-if must be the zoneless WasCast"
     );

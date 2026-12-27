@@ -46653,6 +46653,11 @@ pub enum TriggerCondition {
         controller: Option<ControllerRef>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         owner: Option<ControllerRef>,
+        /// CR 601.2i + CR 603.4: "if it was the second spell you cast this turn"
+        /// (Codespell Cleric) — the entering object's own cast is the Nth spell
+        /// its caster cast this turn. `None` asks nothing about the order.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        nth_spell_this_turn: Option<u32>,
     },
     /// CR 305.1 + CR 603.4: Intervening/event condition for zone-change
     /// triggers whose subject must have been played as a land. Negation
