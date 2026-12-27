@@ -602,10 +602,10 @@
   },
   {
    "carta": "God-Eternal Kefnet",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 55,
-   "motivo": "'You may reveal the first card you draw each turn' + copiar se for instantânea/feitiço exige rastrear a primeira compra revelada.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "lido e jogado: a primeira compra revelada, se for instantânea ou feitiço, pode ser copiada e a cópia conjurada pagando {2} a menos; teste de motor god_eternal_kefnet_casts_the_copy_for_two_less, com controles em que a cópia é recusada e em que a carta não revelada não é copiada",
+   "branch": "card/mf-cobertura-20261227-cel55"
   },
   {
    "carta": "Hollow Marauder",
@@ -769,10 +769,10 @@
   },
   {
    "carta": "Archangel of Strife",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 80,
-   "motivo": "as peças por jogador já existem pela Two Streams Facility (escolha de rótulo guardada por jogador e o filtro ControllerChoseLabel), e \"When ~ enters, each player chooses war or peace\" já é lido; faltam (1) a forma \"As ~ enters\" (escolha de cada jogador como substituição de entrada, CR 614.12), e (2) \"players who chose war\" ligado a ESTA Archangel: com duas Archangels cada jogador escolhe uma vez para cada uma, e a escolha guardada por jogador (a \"última\") faria a segunda escolha apagar a primeira; é preciso guardar a escolha de cada jogador no próprio objeto (CR 607.2d)",
-   "branch": "card/mf-cobertura-20261224-jog17"
+   "motivo": "lido e jogado: ao entrar, cada jogador escolhe guerra ou paz, e cada criatura recebe o bônus pela escolha do seu controlador, lida por objeto; testes de motor archangel_of_strife_buffs_each_side_by_its_own_choice e archangel_of_strife_reads_only_the_choices_made_for_it, em mesa de 3 jogadores",
+   "branch": "card/mf-cobertura-20261227-cel55"
   },
   {
    "carta": "Vedalken Squirrel-Whacker",
@@ -1362,10 +1362,10 @@
   },
   {
    "carta": "Inquisitor Eisenhorn",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 174,
-   "motivo": "a revelação opcional \"You may reveal the first card you draw each turn as you draw it\" precisa de uma pergunta no meio da compra (como a oferta de milagre) e de gatilhos que só disparam se a carta foi de fato revelada; hoje só a forma obrigatória (Primitive Etchings) é modelada",
-   "branch": "card/mf-cobertura-20261222-cel27"
+   "motivo": "lido e jogado: \"You may reveal the first card you draw each turn as you draw it\" pergunta no meio da primeira compra do turno (FirstDrawRevealChoice), e a instantânea ou feitiço revelada cria o Cherubael; testes de motor inquisitor_eisenhorn_revealed_instant_creates_cherubael, com controles em que a revelação é recusada, em que a carta revelada é criatura e em que só a primeira compra do turno é oferecida",
+   "branch": "card/mf-cobertura-20261227-cel55"
   },
   {
    "carta": "Priority Boarding",
@@ -3203,10 +3203,10 @@
   },
   {
    "carta": "Scythe Specter",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 457,
-   "motivo": "\"each player who discarded a card with the greatest mana value among cards discarded this way\" pede escopo de jogador pelo máximo entre os descartados e a perda de vida pelo valor desse card; não existe",
-   "branch": "card/mf-cobertura-20261224-jog15"
+   "motivo": "lido e jogado: cada jogador que descartou o card de maior valor de mana entre os descartados perde vida igual a esse valor, em mesa de 3 jogadores; testes de motor scythe_specter_only_the_greatest_mana_value_discarder_loses_life e scythe_specter_tied_discarders_each_lose_that_mana_value",
+   "branch": "card/mf-cobertura-20261227-cel55"
   },
   {
    "carta": "Collision of Realms",
@@ -10456,9 +10456,9 @@
   },
   {
    "carta": "Serene Master",
-   "estado": "bloqueada",
-   "motivo": "\"exchange its power and the power of target creature it's blocking until end of combat\": o motor não tem troca de poder entre duas criaturas (só troca de totais de vida)",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"exchange its power and the power of target creature it's blocking until end of combat\" troca os poderes das duas criaturas (Effect::ExchangeStat) e o alvo é a criatura que ela bloqueia; teste de motor serene_master_exchanges_power_with_the_blocked_creature_until_end_of_combat, que confere a troca no dano e o fim dela depois do combate",
+   "branch": "card/mf-cobertura-20261227-cel55"
   },
   {
    "carta": "Emissary of Grudges",
@@ -12538,9 +12538,9 @@
   },
   {
    "carta": "Desecrator Hag",
-   "estado": "bloqueada",
-   "motivo": "a carta de criatura \"with the greatest power\" no cemitério é recusada de propósito pelo parser de alvos (superlativo em zona não-campo), e a primeira frase vira ParentTarget.",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a carta de criatura de maior poder no cemitério volta para a mão, com empate escolhido pelo controlador; testes de motor desecrator_hag_returns_the_greatest_power_creature_card, desecrator_hag_tie_lets_the_controller_choose_one_of_the_tied e desecrator_hag_with_no_creature_card_returns_nothing; o medidor deixou de acusar a frase de empate",
+   "branch": "card/mf-cobertura-20261227-cel55"
   },
   {
    "carta": "Vengeful Firebrand",
