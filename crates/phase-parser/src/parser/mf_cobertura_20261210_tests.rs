@@ -5840,3 +5840,64 @@ fn discard_all_with_the_same_name_as_another_card_in_their_hand() {
         zone: crate::types::zones::Zone::Hand
     }));
 }
+
+/// CR 113.7 + CR 109.2: "activated ability from an artifact source" (and the
+/// "from <type list> [source]" spellings) restricts the countered ability by
+/// its source instead of being dropped into "any activated ability".
+#[test]
+fn counter_target_ability_from_a_typed_source_keeps_the_source_filter() {
+    use crate::types::ability::FilterProp;
+    fn source_filter(effect: &Effect) -> Option<TargetFilter> {
+        let Effect::Counter { target, .. } = effect else {
+            return None;
+        };
+        let TargetFilter::And { filters } = target else {
+            return None;
+        };
+        filters.iter().find_map(|leg| match leg {
+            TargetFilter::Typed(tf) => tf.properties.iter().find_map(|p| match p {
+                FilterProp::AbilitySourceMatches { filter } => Some((**filter).clone()),
+                _ => None,
+            }),
+            _ => None,
+        })
+    }
+    for (text, name, types) in [
+        (
+            "Counter target activated ability from an artifact source. (Mana abilities can't be targeted.)",
+            "Rust",
+            &["Instant"][..],
+        ),
+        (
+            "Counter target activated ability from an artifact, creature, enchantment, or land. That permanent's activated abilities can't be activated this turn. (Mana abilities can't be targeted.)\nDraw a card.",
+            "Interdict",
+            &["Instant"][..],
+        ),
+    ] {
+        let card = parse(text, name, &[], types, &[]);
+        let filter = source_filter(&card.abilities[0].effect)
+            .unwrap_or_else(|| panic!("{name}: {:?}", card.abilities[0].effect));
+        assert!(!matches!(filter, TargetFilter::Any), "{name}");
+    }
+    // Ouphe Vandals: the conjoined "destroy that artifact" names the source.
+    let card = parse(
+        "{G}, Sacrifice this creature: Counter target activated ability from an artifact source and destroy that artifact if it's on the battlefield. (Mana abilities can't be targeted.)",
+        "Ouphe Vandals",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let ability = &card.abilities[0];
+    assert!(source_filter(&ability.effect).is_some(), "{ability:?}");
+    assert!(
+        matches!(
+            &*ability.effect,
+            Effect::Counter {
+                source_rider: Some(crate::types::ability::CounterSourceRider::Destroy),
+                ..
+            }
+        ),
+        "{ability:?}"
+    );
+    assert!(ability.sub_ability.is_none(), "{ability:?}");
+}

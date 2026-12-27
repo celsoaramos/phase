@@ -1464,6 +1464,9 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::Targets { filter } => {
                 parts.push(format!("targets {}", fmt_target(filter)));
             }
+            FilterProp::AbilitySourceMatches { filter } => {
+                parts.push(format!("from a source that is {}", fmt_target(filter)));
+            }
             FilterProp::Named { name } => parts.push(format!("named \"{name}\"")),
             FilterProp::IsChosenColor => parts.push("chosen color".into()),
             FilterProp::PowerGTSource => parts.push("power > source".into()),

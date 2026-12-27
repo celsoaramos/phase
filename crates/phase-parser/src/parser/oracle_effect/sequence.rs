@@ -7124,6 +7124,34 @@ fn recognize_counter_destroy_rider(lower: &str) -> bool {
     .is_ok()
 }
 
+/// CR 113.7: whether a counter's target restricts the countered ability by
+/// its source ("activated ability from an artifact source"), so a following
+/// "that artifact" can only name that source.
+fn counter_target_names_ability_source(target: &TargetFilter) -> bool {
+    crate::types::ability::filter_contains_filter_prop(target, &|prop| {
+        matches!(prop, FilterProp::AbilitySourceMatches { .. })
+    })
+}
+
+/// CR 701.8 + CR 113.7: "destroy that <noun> [if it's on the battlefield]"
+/// conjoined to a source-restricted counter (Ouphe Vandals). Only a permanent
+/// can be destroyed, so the battlefield condition is the destroy's own guard.
+fn recognize_counter_conjunct_destroy_source(lower: &str) -> bool {
+    let clause = lower.trim().trim_end_matches('.').trim_end();
+    (
+        tag::<_, _, OracleError<'_>>("destroy that "),
+        alt((tag("artifact"), tag("permanent"), tag("source"))),
+        opt((
+            tag(" if it"),
+            alt((tag("'s"), tag("\u{2019}s"), tag(" is"))),
+            tag(" on the battlefield"),
+        )),
+        eof,
+    )
+        .parse(clause)
+        .is_ok()
+}
+
 /// Outcome of recognizing the Tishana's Tidebinder-shaped loses-all-abilities
 /// rider clause (see [`recognize_counter_loses_abilities_rider`]).
 enum CounterLosesAbilitiesRider {
@@ -12901,6 +12929,15 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         // this clause as a continuation prevents the generic sequence parser
         // from emitting a stray chained `Destroy { ParentTarget }`.
         Effect::Counter { .. } if recognize_counter_destroy_rider(&lower) => {
+            Some(ContinuationAst::CounterSourceRiderDestroy)
+        }
+        // CR 113.7 + CR 701.8: the conjunct "… and destroy that artifact if it's
+        // on the battlefield" (Ouphe Vandals) after countering an ability "from
+        // an artifact source" names that ability's source.
+        Effect::Counter { target, .. }
+            if counter_target_names_ability_source(target)
+                && recognize_counter_conjunct_destroy_source(&lower) =>
+        {
             Some(ContinuationAst::CounterSourceRiderDestroy)
         }
         // CR 701.6a + CR 614.1a: "If that spell is countered this way, put it

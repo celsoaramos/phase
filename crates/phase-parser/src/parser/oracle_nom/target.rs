@@ -1051,11 +1051,17 @@ pub fn parse_the_player_recipient(input: &str) -> OracleResult<'_, TargetFilter>
 pub fn parse_stack_object_target(input: &str) -> OracleResult<'_, TargetFilter> {
     let (rest, mut legs) = parse_stack_object_legs(input)?;
     let (rest, controller) = opt(preceded(tag(" "), parse_controller_suffix)).parse(rest)?;
-    let (rest, properties) =
+    let (rest, source) = opt(parse_ability_source_suffix).parse(rest)?;
+    let (rest, mut properties) =
         match crate::parser::oracle_target::parse_that_clause_suffix(rest, None) {
             Some((properties, consumed)) => (&rest[consumed..], properties),
             None => (rest, Vec::new()),
         };
+    if let Some(source) = source {
+        properties.push(FilterProp::AbilitySourceMatches {
+            filter: Box::new(source),
+        });
+    }
     if controller.is_some() || !properties.is_empty() {
         // CR 115.1 + CR 115.9b + CR 113.8 / CR 405.4: a trailing controller phrase and/or
         // "that targets …" clause restricts every leg; each leg stays a top-level
@@ -1076,6 +1082,22 @@ pub fn parse_stack_object_target(input: &str) -> OracleResult<'_, TargetFilter> 
         Ok([leg]) => leg,
         Err(filters) => TargetFilter::Or { filters },
     };
+    Ok((rest, filter))
+}
+
+/// CR 113.7 + CR 109.2: the source qualifier of a stack-ability phrase —
+/// " from an artifact source" (Rust), " from an artifact or enchantment
+/// source" (Green Slime), " from an artifact, creature, enchantment, or land"
+/// (Interdict). The type list is read by the shared type-phrase grammar; the
+/// trailing "source" is optional. A list the grammar cannot read fails, so the
+/// qualifier is never silently dropped into an unrestricted target.
+fn parse_ability_source_suffix(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (after_from, _) = (tag(" from "), opt(alt((tag("an "), tag("a "))))).parse(input)?;
+    let (filter, rest) = crate::parser::oracle_target::parse_type_phrase_folding(after_from);
+    if matches!(filter, TargetFilter::Any) || rest.len() == after_from.len() {
+        return Err(oracle_err(input));
+    }
+    let (rest, _) = opt(tag(" source")).parse(rest)?;
     Ok((rest, filter))
 }
 

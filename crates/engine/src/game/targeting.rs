@@ -4954,6 +4954,16 @@ fn stack_ability_matches_filter(
                     filter,
                     true,
                 ),
+                // CR 113.7 + CR 601.2c: "activated ability from an artifact
+                // source" is legal only while the ability's source matches.
+                FilterProp::AbilitySourceMatches { filter } => {
+                    super::filter::stack_entry_source_matches(
+                        state,
+                        entry,
+                        filter,
+                        &super::filter::FilterContext::from_source(state, source_id),
+                    )
+                }
                 _ => true,
             })
         }

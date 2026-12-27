@@ -36397,3 +36397,108 @@ fn hint_of_insanity_discards_only_repeated_nonland_names_of_that_hand() {
     assert_eq!(names, vec!["Floresta", "Floresta", "Lobo"]);
     assert_eq!(p2_hand, 1);
 }
+
+// ---------------------------------------------------------------------------
+// Ouphe Vandals — "{G}, Sacrifice this creature: Counter target activated
+// ability from an artifact source and destroy that artifact if it's on the
+// battlefield. (Mana abilities can't be targeted.)"
+// ---------------------------------------------------------------------------
+
+const OUPHE_VANDALS: &str = "{G}, Sacrifice this creature: Counter target activated ability from an artifact source and destroy that artifact if it's on the battlefield. (Mana abilities can't be targeted.)";
+
+enum VandalsSource {
+    Artifact,
+    SacrificedArtifact,
+    Creature,
+}
+
+/// P0 ativa a habilidade da fonte (fica na pilha) e, em resposta, ativa os
+/// Ouphe Vandals mirando essa habilidade. Devolve `None` quando a habilidade
+/// não é alvo legal; senão, a vida de P0 depois de tudo (a habilidade daria
+/// 1 de vida) e a zona final da fonte.
+fn ouphe_vandals(kind: VandalsSource) -> Option<(i32, Zone)> {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let vandals = s
+        .add_creature_from_oracle(P0, "Ouphe Vandals", 2, 2, OUPHE_VANDALS)
+        .id();
+    let source = match kind {
+        VandalsSource::Artifact => s
+            .add_artifact_from_oracle(P0, "Bugiganga", "{T}: You gain 1 life.")
+            .id(),
+        VandalsSource::SacrificedArtifact => s
+            .add_artifact_from_oracle(P0, "Bugiganga", "Sacrifice this artifact: You gain 1 life.")
+            .id(),
+        VandalsSource::Creature => s
+            .add_creature_from_oracle(P0, "Bicho", 1, 1, "{T}: You gain 1 life.")
+            .id(),
+    };
+    let mut runner = s.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa a fonte");
+    let ability = runner.state().stack.back().expect("habilidade na pilha").id;
+    let life_before = runner.state().players[0].life;
+    give_mana(&mut runner, 0, &[ManaType::Green]);
+    if runner
+        .act(GameAction::ActivateAbility {
+            source_id: vandals,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .is_err()
+    {
+        return None;
+    }
+    let target = TargetRef::Object(ability);
+    while let WaitingFor::TargetSelection { selection, .. } = &runner.state().waiting_for {
+        if !selection.current_legal_targets.contains(&target) {
+            return None;
+        }
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(target.clone()),
+            })
+            .expect("mira a habilidade");
+    }
+    resolve_stack(&mut runner);
+    assert_eq!(
+        runner.state().players[0].life,
+        life_before,
+        "a habilidade foi anulada"
+    );
+    Some((
+        runner.state().players[0].life - life_before,
+        runner.state().objects[&source].zone,
+    ))
+}
+
+/// CR 113.7 + CR 701.6a + CR 701.8: a habilidade do artefato é anulada e o
+/// artefato é destruído.
+#[test]
+fn ouphe_vandals_counters_an_artifact_ability_and_destroys_the_artifact() {
+    assert_eq!(
+        ouphe_vandals(VandalsSource::Artifact),
+        Some((0, Zone::Graveyard))
+    );
+}
+
+/// CR 113.7a + CR 109.2: a fonte já sacrificada continua sendo fonte
+/// artefato; a habilidade é anulada e não há o que destruir.
+#[test]
+fn ouphe_vandals_counters_the_ability_of_a_sacrificed_artifact() {
+    assert_eq!(
+        ouphe_vandals(VandalsSource::SacrificedArtifact),
+        Some((0, Zone::Graveyard))
+    );
+}
+
+/// CR 113.7 + CR 601.2c: a habilidade de uma criatura não é alvo legal.
+#[test]
+fn ouphe_vandals_cannot_target_a_creature_ability() {
+    assert_eq!(ouphe_vandals(VandalsSource::Creature), None);
+}
