@@ -61773,9 +61773,90 @@ pub(crate) fn finalize_effect_chain(def: &mut AbilityDefinition) {
     sequence::rewrite_reorder_dig_backref_reveal_to_top(def);
     fold_speed_floor_sentences(def);
     rewrite_choose_tracked_set_exclusion(def);
+    lower_random_player_recipient_to_choice(def);
     fold_additional_combat_attacker_restriction(def);
     normalize_each_player_search_shuffle(def);
     normalize_optional_scoped_search_shuffle(def);
+}
+
+/// CR 115.10a + CR 608.2d + CR 701.9b (analogous): "a random opponent" / "an
+/// opponent chosen at random" names no target — the game picks the player as
+/// the instruction resolves. A later instruction of the chain that reads its
+/// player this way becomes a random `Effect::Choose` followed by the
+/// instruction reading that chosen player (Alexander, Ship's Fool: "Alexander
+/// deals X damage to a random opponent"). The chain's first instruction keeps
+/// its random announcement, which the cast and activation paths already pick.
+fn lower_random_player_recipient_to_choice(def: &mut AbilityDefinition) {
+    let chooses_player = |node: &AbilityDefinition| matches!(&*node.effect, Effect::Choose { choice_type, .. } if choice_type.chooses_player());
+    let mut chosen_players = u8::from(chooses_player(def));
+    let mut node = def.sub_ability.as_deref_mut();
+    while let Some(sub) = node {
+        if chooses_player(sub) {
+            chosen_players = chosen_players.saturating_add(1);
+            node = sub.sub_ability.as_deref_mut();
+            continue;
+        }
+        // A gated, optional or per-player instruction keeps its announced pick.
+        let choice_type = (sub.target_selection_mode == TargetSelectionMode::Random
+            && sub.condition.is_none()
+            && sub.player_scope.is_none()
+            && !sub.optional)
+            .then(|| {
+                sub.effect
+                    .target_filter()
+                    .and_then(random_player_choice_type)
+            })
+            .flatten();
+        let Some(choice_type) = choice_type else {
+            node = sub.sub_ability.as_deref_mut();
+            continue;
+        };
+        let mut reader = sub.clone();
+        reader.target_selection_mode = TargetSelectionMode::Chosen;
+        reader.declares_chosen_group = None;
+        reader.sub_link = SubAbilityLink::ContinuationStep;
+        if let Some(target) = reader.effect.target_filter_mut() {
+            *target = TargetFilter::Typed(TypedFilter::default().controller(
+                ControllerRef::ChosenPlayer {
+                    index: chosen_players,
+                },
+            ));
+        }
+        *sub.effect = Effect::Choose {
+            choice_type,
+            chooser: ControllerRef::You,
+            persist: false,
+            selection: TargetSelectionMode::Random,
+        };
+        sub.target_selection_mode = TargetSelectionMode::Chosen;
+        sub.declares_chosen_group = None;
+        sub.sub_ability = Some(Box::new(reader));
+        chosen_players = chosen_players.saturating_add(1);
+        node = sub
+            .sub_ability
+            .as_deref_mut()
+            .and_then(|reader| reader.sub_ability.as_deref_mut());
+    }
+}
+
+/// The player choice a random player recipient makes: any opponent, or any
+/// player.
+fn random_player_choice_type(target: &TargetFilter) -> Option<ChoiceType> {
+    match target {
+        TargetFilter::Player => Some(ChoiceType::Player {
+            restriction: None,
+            distinctness: PlayerChoiceDistinctness::Independent,
+        }),
+        TargetFilter::Typed(tf)
+            if *tf == TypedFilter::default().controller(ControllerRef::Opponent) =>
+        {
+            Some(ChoiceType::Opponent {
+                restriction: None,
+                distinctness: PlayerChoiceDistinctness::Independent,
+            })
+        }
+        _ => None,
+    }
 }
 
 /// CR 701.23i + CR 701.24a: When the affected players may each search their own

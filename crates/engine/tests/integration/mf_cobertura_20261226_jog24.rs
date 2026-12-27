@@ -1125,3 +1125,98 @@ fn fortunate_few_rejects_a_permanent_already_chosen_this_way() {
         })
         .is_err());
 }
+
+// --- Alexander, Ship's Fool -------------------------------------------------
+
+const ALEXANDER_SHIPS_FOOL: &str = "Vigilance, haste\n{T}: Each player reveals the top card of their library, then draws a card. Alexander deals X damage to a random opponent, where X is the greatest mana value among cards revealed this way.";
+
+fn mana_value(generic: u32) -> ManaCost {
+    ManaCost::Cost {
+        generic,
+        shards: vec![],
+    }
+}
+
+/// Four players; each library's top card has the given mana value. P0
+/// activates Alexander. Returns the runner and each player's top card.
+fn alexander_activates(seed: u64, top_values: [u32; 4]) -> (GameRunner, [ObjectId; 4]) {
+    let mut sc = GameScenario::new_n_player(4, seed);
+    sc.at_phase(Phase::PreCombatMain);
+    let alexander = sc
+        .add_creature_from_oracle(P0, "Alexander, Ship's Fool", 3, 3, ALEXANDER_SHIPS_FOOL)
+        .id();
+    let seats = [P0, P1, P2, P3];
+    for p in seats {
+        sc.add_card_to_library_top(p, &format!("Bottom {}", p.0));
+    }
+    let tops = [0, 1, 2, 3].map(|i| {
+        sc.add_creature_to_library_top(seats[i], &format!("Top {i}"), 1, 1)
+            .with_mana_cost(mana_value(top_values[i]))
+            .id()
+    });
+    let mut runner = sc.build();
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: alexander,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    (runner, tops)
+}
+
+#[test]
+fn alexander_each_player_draws_and_one_random_opponent_takes_the_greatest_mana_value() {
+    let (runner, tops) = alexander_activates(47, [2, 5, 1, 3]);
+    // Each player drew the card they revealed.
+    for (i, top) in tops.iter().enumerate() {
+        assert_eq!(
+            runner.state().objects[top].zone,
+            Zone::Hand,
+            "player {i} drew"
+        );
+    }
+    let life = |p: PlayerId| runner.state().players[p.0 as usize].life;
+    assert_eq!(life(P0), 20, "Alexander never hits its controller");
+    let damaged: Vec<i32> = [P1, P2, P3]
+        .map(life)
+        .into_iter()
+        .filter(|l| *l != 20)
+        .collect();
+    // CR 120.3: one opponent takes X = 5, the greatest revealed mana value
+    // (P1's card), once.
+    assert_eq!(damaged, vec![15]);
+}
+
+#[test]
+fn alexander_reads_every_players_revealed_card_and_picks_the_opponent_at_random() {
+    let mut victims = std::collections::BTreeSet::new();
+    for seed in 1..=12 {
+        // The controller's own card has the greatest mana value.
+        let (runner, _) = alexander_activates(seed, [7, 1, 2, 3]);
+        let life = |p: PlayerId| runner.state().players[p.0 as usize].life;
+        assert_eq!(life(P0), 20);
+        let hit: Vec<PlayerId> = [P1, P2, P3]
+            .into_iter()
+            .filter(|p| life(*p) != 20)
+            .collect();
+        assert_eq!(hit.len(), 1, "exactly one opponent is dealt damage");
+        assert_eq!(life(hit[0]), 13, "X is 7, the controller's revealed card");
+        victims.insert(hit[0].0);
+    }
+    // CR 701.9b (analogous): the game picks the opponent, not a fixed seat.
+    assert!(
+        victims.len() > 1,
+        "different opponents across games: {victims:?}"
+    );
+}
