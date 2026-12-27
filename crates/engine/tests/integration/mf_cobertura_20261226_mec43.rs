@@ -3856,3 +3856,162 @@ fn jegantha_face_has_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+// --- New Blood -----------------------------------------------------------------
+
+const NEW_BLOOD: &str = "As an additional cost to cast this spell, tap an untapped Vampire you control.\nGain control of target creature. Change the text of that creature by replacing all instances of one creature type with Vampire.";
+
+const GOBLIN_LORD: &str = "Other Goblin creatures you control get +1/+1.";
+
+struct NewBloodBoard {
+    runner: GameRunner,
+    spell: ObjectId,
+    /// P0's Vampire tapped for the additional cost.
+    tapper: ObjectId,
+    /// P0's other Vampire, a 2/2.
+    vampire: ObjectId,
+    /// P1's Goblin lord, the target.
+    lord: ObjectId,
+    /// P1's other Goblin, a 1/1.
+    goblin: ObjectId,
+}
+
+fn new_blood_board() -> NewBloodBoard {
+    let mut sc = GameScenario::new_n_player(2, 71);
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..4 {
+        sc.add_basic_land(P0, ManaColor::Black);
+    }
+    let tapper = sc
+        .add_creature(P0, "Vampire Tapper", 1, 1)
+        .with_subtypes(vec!["Vampire"])
+        .id();
+    let vampire = sc
+        .add_creature(P0, "Vampire Ally", 2, 2)
+        .with_subtypes(vec!["Vampire"])
+        .id();
+    let lord = sc
+        .add_creature_from_oracle(P1, "Goblin Lord", 2, 2, GOBLIN_LORD)
+        .with_subtypes(vec!["Goblin"])
+        .id();
+    let goblin = sc
+        .add_creature(P1, "Goblin Grunt", 1, 1)
+        .with_subtypes(vec!["Goblin"])
+        .id();
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "New Blood", false, NEW_BLOOD)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Black, ManaCostShard::Black],
+            generic: 2,
+        })
+        .id();
+    NewBloodBoard {
+        runner: sc.build(),
+        spell,
+        tapper,
+        vampire,
+        lord,
+        goblin,
+    }
+}
+
+/// Casts New Blood on the lord, tapping the first Vampire, names `named` and
+/// resolves it.
+fn cast_new_blood(board: &mut NewBloodBoard, named: &str) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    let runner = &mut board.runner;
+    let card_id = runner.state().objects[&board.spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: board.spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("New Blood can be cast");
+    for _ in 0..12 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(board.lord)),
+            },
+            WaitingFor::PayCost { .. } => GameAction::SelectCards {
+                cards: vec![board.tapper],
+            },
+            WaitingFor::NamedChoice { .. } => GameAction::ChooseOption {
+                choice: named.to_string(),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => {
+                runner.resolve_top();
+                continue;
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("the prompt answer is legal");
+    }
+    panic!("New Blood did not finish resolving");
+}
+
+fn power(runner: &GameRunner, id: ObjectId) -> Option<i32> {
+    runner.state().objects[&id].power
+}
+
+#[test]
+fn new_blood_takes_the_creature_and_turns_its_creature_type_into_vampire() {
+    let mut board = new_blood_board();
+    cast_new_blood(&mut board, "Goblin");
+    let runner = &board.runner;
+    let lord = &runner.state().objects[&board.lord];
+    assert_eq!(lord.controller, P0, "control is gained");
+    assert!(!lord.tapped);
+    assert!(
+        lord.card_types.subtypes.iter().any(|s| s == "Vampire")
+            && !lord.card_types.subtypes.iter().any(|s| s == "Goblin"),
+        "the type line reads Vampire: {:?}",
+        lord.card_types.subtypes
+    );
+    assert!(
+        runner.state().objects[&board.tapper].tapped,
+        "the cost tapped a Vampire"
+    );
+    assert_eq!(
+        power(runner, board.vampire),
+        Some(3),
+        "\"Other Vampire creatures you control get +1/+1\""
+    );
+    assert_eq!(
+        power(runner, board.goblin),
+        Some(1),
+        "the Goblin lost its lord"
+    );
+}
+
+#[test]
+fn new_blood_naming_a_type_the_creature_lacks_changes_no_text() {
+    let mut board = new_blood_board();
+    cast_new_blood(&mut board, "Elf");
+    let runner = &board.runner;
+    let lord = &runner.state().objects[&board.lord];
+    assert_eq!(lord.controller, P0, "control is still gained");
+    assert!(lord.card_types.subtypes.iter().any(|s| s == "Goblin"));
+    assert_eq!(
+        power(runner, board.vampire),
+        Some(2),
+        "Vampires get nothing"
+    );
+    assert_eq!(
+        power(runner, board.goblin),
+        Some(1),
+        "the lord now pumps only Goblins its new controller controls"
+    );
+}
+
+#[test]
+fn new_blood_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes("New Blood", &[], &["Sorcery"], &[], NEW_BLOOD),
+        Vec::<String>::new()
+    );
+}

@@ -6449,6 +6449,9 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
             crate::types::ability::TextSubstitutionSpec::Chosen { .. } => {
                 "substitute chosen text word".into()
             }
+            crate::types::ability::TextSubstitutionSpec::ChosenReplaced { with, .. } => {
+                format!("substitute chosen text word with {with}")
+            }
         },
         ContinuousModification::AssignNoCombatDamage => "assign no combat damage".into(),
         ContinuousModification::RetainPrintedTriggerFromSource {

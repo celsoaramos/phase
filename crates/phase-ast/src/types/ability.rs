@@ -2418,10 +2418,12 @@ impl std::str::FromStr for BasicLandType {
 pub enum TextWordDomain {
     ColorWord,
     BasicLandType,
+    /// CR 205.3m + CR 612.2: a creature type word used as a creature type.
+    CreatureType,
 }
 
 /// CR 612.2: one concrete from-to word replacement; both words are of one class.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum TextSubstitution {
     Color {
@@ -2432,6 +2434,12 @@ pub enum TextSubstitution {
         from: BasicLandType,
         to: BasicLandType,
     },
+    /// CR 205.3m: creature types are an open list, so both words are carried
+    /// in their canonical spelling.
+    CreatureType {
+        from: String,
+        to: String,
+    },
 }
 
 /// `Fixed` is what the text layer applies, while `Chosen` is the parse-time form latched to `Fixed` when the effect installs (CR 608.2d + CR 611.2c) and inert if it reaches the layer.
@@ -2439,7 +2447,16 @@ pub enum TextSubstitution {
 #[serde(tag = "type", content = "data")]
 pub enum TextSubstitutionSpec {
     Fixed(TextSubstitution),
-    Chosen { domains: Vec<TextWordDomain> },
+    Chosen {
+        domains: Vec<TextWordDomain>,
+    },
+    /// CR 612.2 + CR 608.2d: the controller names only the replaced word of
+    /// `domain` as the effect resolves; the printed word replaces it ("one
+    /// creature type with Vampire", New Blood).
+    ChosenReplaced {
+        domain: TextWordDomain,
+        with: String,
+    },
 }
 
 impl TextSubstitution {
@@ -2465,11 +2482,20 @@ impl TextSubstitution {
         (from != to).then_some(Self::BasicLandType { from, to })
     }
 
+    /// Builds a creature-type substitution; `from == to` is rejected.
+    pub fn creature_type(from: &str, to: &str) -> Option<Self> {
+        (from != to).then(|| Self::CreatureType {
+            from: from.to_owned(),
+            to: to.to_owned(),
+        })
+    }
+
     /// The word class this substitution acts on.
     pub fn domain(&self) -> TextWordDomain {
         match self {
             Self::Color { .. } => TextWordDomain::ColorWord,
             Self::BasicLandType { .. } => TextWordDomain::BasicLandType,
+            Self::CreatureType { .. } => TextWordDomain::CreatureType,
         }
     }
 
@@ -2493,16 +2519,21 @@ impl TextSubstitution {
                         }
                     }
                 }
+                // CR 205.3m: the creature-type list is open, so no pair list
+                // is enumerated here; the replaced type is a creature-type
+                // choice instead (`TextSubstitutionSpec::ChosenReplaced`).
+                TextWordDomain::CreatureType => {}
             }
         }
         out
     }
 
     /// The (from, to) words as the serialized carriers and the type line spell them.
-    pub fn words(&self) -> (&'static str, &'static str) {
+    pub fn words(&self) -> (&str, &str) {
         match self {
             Self::Color { from, to } => (Self::color_word(*from), Self::color_word(*to)),
             Self::BasicLandType { from, to } => (from.as_subtype_str(), to.as_subtype_str()),
+            Self::CreatureType { from, to } => (from, to),
         }
     }
 
@@ -2525,6 +2556,8 @@ impl TextSubstitution {
                 from.parse::<BasicLandType>().ok()?,
                 to.parse::<BasicLandType>().ok()?,
             ),
+            // Never offered as a labeled pair (see `options`).
+            TextWordDomain::CreatureType => None,
         })
     }
 }
