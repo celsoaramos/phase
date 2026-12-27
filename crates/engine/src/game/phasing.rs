@@ -530,6 +530,47 @@ mod tests {
         );
     }
 
+    /// CR 702.26a + CR 702.26b: a printed "Permanents can't phase in." static
+    /// names phased-out permanents, so its affected filter must match them
+    /// despite the phased-out exclusion every other filter read applies. With
+    /// the static on the battlefield the untap-step phase-in skips the
+    /// permanent; once the carrier leaves, the same step phases it in.
+    #[test]
+    fn printed_cant_phase_in_static_holds_phased_out_permanents() {
+        use crate::types::ability::{StaticDefinition, TargetFilter, TypedFilter};
+        use crate::types::statics::StaticMode;
+
+        let mut state = GameState::new_two_player(42);
+        state.active_player = PlayerId(0);
+        let carrier = setup_creature(&mut state, "Disciple", PlayerId(1));
+        state
+            .objects
+            .get_mut(&carrier)
+            .unwrap()
+            .static_definitions
+            .push(
+                StaticDefinition::new(StaticMode::CantPhaseIn)
+                    .affected(TargetFilter::Typed(TypedFilter::permanent())),
+            );
+        let held = setup_creature(&mut state, "Held", PlayerId(0));
+        let mut events = Vec::new();
+        phase_out_object(&mut state, held, PhaseOutCause::Directly, &mut events);
+        assert!(crate::game::static_abilities::object_has_active_cant_phase_in(&state, held));
+
+        execute_untap_step_phasing(&mut state, &mut events);
+        assert!(
+            state.objects[&held].is_phased_out(),
+            "the printed restriction keeps the permanent phased out"
+        );
+
+        crate::game::zones::move_to_zone(&mut state, carrier, Zone::Graveyard, &mut events);
+        execute_untap_step_phasing(&mut state, &mut events);
+        assert!(
+            state.objects[&held].is_phased_in(),
+            "without the static the permanent phases in"
+        );
+    }
+
     #[test]
     fn phase_out_cascades_to_attached_aura() {
         let mut state = GameState::new_two_player(42);

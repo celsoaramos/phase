@@ -1474,15 +1474,33 @@ pub(crate) fn object_has_active_cant_phase_in(state: &GameState, object_id: Obje
         return true;
     }
 
-    // (3) Printed static (parity with the CantUntap intrinsic path).
-    check_static_ability(
-        state,
-        StaticMode::CantPhaseIn,
-        &StaticCheckContext {
-            target_id: Some(object_id),
-            ..Default::default()
-        },
-    )
+    // (3) Printed static ("Permanents can't phase in." — Disciple of Caelus
+    // Nin). CR 702.26b: a phased-out permanent is treated as though it doesn't
+    // exist "except for rules and effects that specifically mention phased-out
+    // permanents" — and "can't phase in" names exactly those. So the affected
+    // filter is evaluated without the phased-out exclusion that
+    // `check_static_ability`'s `matches_target_filter` choke point applies,
+    // which would otherwise make this static unable to match its only subjects.
+    let mode = StaticMode::CantPhaseIn;
+    if !static_kind_present(state, mode.kind()) {
+        return false;
+    }
+    let context = StaticCheckContext {
+        target_id: Some(object_id),
+        ..Default::default()
+    };
+    game_functioning_statics(state).any(|(obj, def)| {
+        def.mode == mode
+            && def.affected.as_ref().is_none_or(|affected| {
+                crate::game::filter::matches_target_filter_including_phased_out(
+                    state,
+                    object_id,
+                    affected,
+                    &FilterContext::from_source(state, obj.id),
+                )
+            })
+            && static_condition_matches_context(state, obj.id, obj.controller, def, &context)
+    })
 }
 
 /// CR 609.4b + CR 118.14: The unfiltered ("any spell/cost") "spend mana as any
