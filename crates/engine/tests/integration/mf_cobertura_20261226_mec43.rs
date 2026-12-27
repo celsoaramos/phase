@@ -6891,3 +6891,99 @@ fn mirrorwood_treefolk_has_no_coverage_gaps() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+const ASTRAL_CONFRONTATION: &str =
+    "This spell costs {1} less to cast for each opponent you're attacking.\nExile target creature.";
+
+/// P0 controls five Plains and attacks the listed opponents (none keeps P0 in
+/// its main phase), then casts Astral Confrontation on P1's Hill Giant.
+/// Returns how many Plains stay untapped and whether the Giant was exiled.
+fn astral_confrontation_leftover(attacked: &[engine::types::player::PlayerId]) -> (usize, bool) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let plains: Vec<ObjectId> = (0..5)
+        .map(|_| sc.add_basic_land(P0, ManaColor::White))
+        .collect();
+    let attackers: Vec<ObjectId> = attacked
+        .iter()
+        .map(|_| sc.add_creature(P0, "Grizzly Bears", 2, 2).id())
+        .collect();
+    let giant = sc.add_creature(P1, "Hill Giant", 3, 3).id();
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Astral Confrontation", true, ASTRAL_CONFRONTATION)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White],
+            generic: 4,
+        })
+        .id();
+    let mut runner = sc.build();
+    if !attacked.is_empty() {
+        runner.advance_to_combat();
+        let pairs: Vec<(ObjectId, AttackTarget)> = attackers
+            .iter()
+            .zip(attacked)
+            .map(|(&id, &p)| (id, AttackTarget::Player(p)))
+            .collect();
+        runner.declare_attackers(&pairs).expect("attack declared");
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { player } if player == P0
+        ));
+    }
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![giant],
+            payment_mode: Default::default(),
+        })
+        .expect("cast Astral Confrontation");
+    for _ in 0..6 {
+        match &runner.state().waiting_for {
+            WaitingFor::ManaPayment { .. } => {
+                runner.act(GameAction::PassPriority).expect("pay");
+            }
+            WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(giant)],
+                    })
+                    .expect("target");
+            }
+            _ => break,
+        }
+    }
+    runner.resolve_top();
+    let s = runner.state();
+    (
+        plains.iter().filter(|id| !s.objects[*id].tapped).count(),
+        s.objects[&giant].zone == Zone::Exile,
+    )
+}
+
+/// CR 601.2f + CR 508.6: the reduction counts the opponents P0 is attacking
+/// right now — two opponents make it {2}{W}, one {3}{W}, none {4}{W}.
+#[test]
+fn astral_confrontation_costs_less_per_attacked_opponent() {
+    use engine::types::player::PlayerId;
+    assert_eq!(astral_confrontation_leftover(&[P1, PlayerId(2)]), (2, true));
+    assert_eq!(astral_confrontation_leftover(&[P1]), (1, true));
+    assert_eq!(astral_confrontation_leftover(&[]), (0, true));
+}
+
+#[test]
+fn astral_confrontation_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Astral Confrontation",
+        &[],
+        &["Instant"],
+        &[],
+        ASTRAL_CONFRONTATION,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
