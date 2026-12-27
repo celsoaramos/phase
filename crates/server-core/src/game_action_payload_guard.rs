@@ -198,7 +198,8 @@ fn guard_mana_restrictions_payload(
             | ManaRestriction::OnlyForSpellProperty(_)
             | ManaRestriction::OnlyForSpecialAction(_)
             | ManaRestriction::Impossible
-            | ManaRestriction::ConvokePayment => {}
+            | ManaRestriction::ConvokePayment
+            | ManaRestriction::NotForGenericMana => {}
         }
     }
     Ok(())

@@ -4889,6 +4889,9 @@ pub enum ManaSpendRestriction {
     /// "Spend this mana only on costs that include {X}."
     /// Only permits spending on spells or abilities with {X} in their cost.
     XCostOnly,
+    /// CR 106.6 + CR 107.4b: "This mana can't be spent to pay generic mana
+    /// costs" (Jegantha, the Wellspring).
+    NotForGenericMana,
     /// "Spend this mana only to cast spells with flashback."
     SpellWithKeywordKind(KeywordKind),
     /// "Spend this mana only to cast spells with flashback from a graveyard."
@@ -5018,6 +5021,8 @@ impl ManaSpendRestriction {
         match self {
             // LIVE — production coverage exists via `SpellMeta.has_x_in_cost`.
             ManaSpendRestriction::XCostOnly => true,
+            // LIVE — the payment allocator keeps the mana off generic symbols.
+            ManaSpendRestriction::NotForGenericMana => true,
             // CR 708.4: gate is `meta.is_face_down`, which `build_spell_meta` now
             // sets `true` at a `PaymentContext::Spell` site for a morph/megamorph/
             // disguise face-down cast (`AlternativeCastKeyword::FaceDown` →

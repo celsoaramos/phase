@@ -703,6 +703,7 @@
     "onlyForSpellProperty": "Spend only to cast spells with a specific property",
     "impossible": "This mana can't be spent",
     "convokePayment": "Convoke payment",
+    "notForGenericMana": "Can't pay generic costs",
     "grantsProperty": "Grants a property to the spell",
     "grantCantBeCountered": "Spend on this spell to make it uncounterable"
   },
@@ -1360,6 +1361,7 @@
       },
       "impossible": "This mana can't be spent.",
       "convokePayment": "Only for this convoke payment.",
+      "notForGenericMana": "Can't be spent to pay generic mana costs.",
       "anySpell": "any"
     },
     "defiler": {

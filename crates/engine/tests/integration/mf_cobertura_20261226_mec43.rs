@@ -3726,3 +3726,133 @@ fn bio_titan_face_has_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+// --- Jegantha, the Wellspring --------------------------------------------------
+
+const JEGANTHA: &str = "Companion — No card in your starting deck has more than one of the same mana symbol in its mana cost. (If this card is your chosen companion, you may put it into your hand from outside the game for {3} as a sorcery.)\n{T}: Add {W}{U}{B}{R}{G}. This mana can't be spent to pay generic mana costs.";
+
+/// The same mana ability without the generic-cost restriction.
+const UNRESTRICTED_FIVE_COLOR_TAP: &str = "{T}: Add {W}{U}{B}{R}{G}.";
+
+/// P0 has tapped a five-color creature built from `oracle` for its mana
+/// (`forests` Forests stay untapped) and holds a "Draw a card." sorcery
+/// costing `shards` plus `generic`. Returns the runner and the sorcery.
+fn five_color_pool_board(
+    oracle: &str,
+    forests: usize,
+    shards: Vec<ManaCostShard>,
+    generic: u32,
+) -> (GameRunner, ObjectId) {
+    use engine::types::actions::GameAction;
+    let mut sc = GameScenario::new_n_player(2, 67);
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..forests {
+        sc.add_basic_land(P0, ManaColor::Green);
+    }
+    let source = sc
+        .add_creature_from_oracle(P0, "Jegantha, the Wellspring", 5, 5, oracle)
+        .id();
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Divination Echo", false, "Draw a card.")
+        .with_mana_cost(ManaCost::Cost { shards, generic })
+        .id();
+    let mut runner = sc.build();
+    let index = runner.state().objects[&source]
+        .abilities
+        .iter()
+        .position(engine::game::mana_abilities::is_mana_ability)
+        .expect("the five-color mana ability");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index: index,
+            payment_mode: Default::default(),
+        })
+        .expect("tapping for five mana is legal");
+    assert_eq!(pool_total(&runner), 5, "{{W}}{{U}}{{B}}{{R}}{{G}} floats");
+    (runner, spell)
+}
+
+fn pool_total(runner: &GameRunner) -> usize {
+    runner.state().players[0].mana_pool.total()
+}
+
+/// Casts the sorcery; returns whether it reached the stack.
+fn cast_from_pool(runner: &mut GameRunner, spell: ObjectId) -> bool {
+    use engine::types::actions::GameAction;
+    let card_id = runner.state().objects[&spell].card_id;
+    let _ = runner.act(GameAction::CastSpell {
+        object_id: spell,
+        card_id,
+        targets: vec![],
+        payment_mode: Default::default(),
+    });
+    runner.state().objects[&spell].zone == Zone::Stack
+}
+
+#[test]
+fn jegantha_mana_pays_colored_symbols() {
+    let (mut runner, spell) = five_color_pool_board(
+        JEGANTHA,
+        0,
+        vec![ManaCostShard::Red, ManaCostShard::Green],
+        0,
+    );
+    assert!(cast_from_pool(&mut runner, spell), "{{R}}{{G}} is paid");
+    assert_eq!(pool_total(&runner), 3, "{{W}}{{U}}{{B}} still float");
+}
+
+#[test]
+fn jegantha_mana_cannot_pay_a_generic_symbol() {
+    let (mut runner, spell) = five_color_pool_board(JEGANTHA, 0, vec![ManaCostShard::Green], 1);
+    assert!(
+        !cast_from_pool(&mut runner, spell),
+        "{{W}}{{U}}{{B}}{{R}} can't pay the {{1}}"
+    );
+}
+
+#[test]
+fn jegantha_mana_pays_the_colored_part_while_other_mana_pays_generic() {
+    let (mut runner, spell) = five_color_pool_board(JEGANTHA, 1, vec![ManaCostShard::Green], 1);
+    assert!(
+        cast_from_pool(&mut runner, spell),
+        "the Forest pays {{1}} and Jegantha's {{G}} pays {{G}}"
+    );
+    assert_eq!(pool_total(&runner), 4, "only Jegantha's {{G}} was spent");
+}
+
+#[test]
+fn unrestricted_five_color_mana_pays_a_generic_symbol() {
+    let (mut runner, spell) = five_color_pool_board(
+        UNRESTRICTED_FIVE_COLOR_TAP,
+        0,
+        vec![ManaCostShard::Green],
+        1,
+    );
+    assert!(
+        cast_from_pool(&mut runner, spell),
+        "any of the four pays {{1}}"
+    );
+    assert_eq!(pool_total(&runner), 3);
+}
+
+#[test]
+fn jegantha_mana_cannot_pay_the_generic_half_of_a_two_hybrid_symbol() {
+    let (mut runner, spell) = five_color_pool_board(JEGANTHA, 0, vec![ManaCostShard::TwoWhite], 0);
+    assert!(cast_from_pool(&mut runner, spell), "{{W}} pays {{2/W}}");
+    assert_eq!(pool_total(&runner), 4);
+}
+
+#[test]
+fn jegantha_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Jegantha, the Wellspring",
+            &["Companion"],
+            &["Creature"],
+            &["Elemental", "Elk"],
+            JEGANTHA
+        ),
+        Vec::<String>::new()
+    );
+}

@@ -1747,8 +1747,21 @@ fn parse_negative_mana_spend_restriction(lower: &str) -> Option<ManaSpendRestric
         // ASCII (') and curly (U+2019) apostrophe forms of "can't".
         let (i, _) = tag("this mana ca").parse(i)?;
         let (i, _) = alt((tag("n't"), tag("n\u{2019}t"))).parse(i)?;
-        value((), tag(" be spent to cast ")).parse(i)
+        value((), tag(" be spent to ")).parse(i)
     })?;
+    // CR 107.4b: "... to pay generic mana costs" (Jegantha, the Wellspring)
+    // limits the symbols the mana pays rather than what it pays for.
+    let rest_lower = rest.to_lowercase();
+    if nom_on_lower(rest, &rest_lower, |i| {
+        let (i, _) = tag("pay generic mana costs").parse(i)?;
+        value((), opt(alt((tag("."), tag("\""))))).parse(i)
+    })
+    .is_some_and(|(_, tail)| tail.trim().is_empty())
+    {
+        return Some(ManaSpendRestriction::NotForGenericMana);
+    }
+    let rest_lower = rest.to_lowercase();
+    let (_, rest) = nom_on_lower(rest, &rest_lower, |i| value((), tag("cast ")).parse(i))?;
     let rest = rest.trim().trim_end_matches(['.', '"']).trim();
 
     if let Some((zone, polarity)) = parse_spell_from_zone(rest) {
@@ -5408,6 +5421,28 @@ mod tests {
             }]
         );
         assert!(grants.is_empty());
+    }
+
+    #[test]
+    fn negated_generic_cost_spend_is_a_symbol_restriction() {
+        // CR 106.6 + CR 107.4b: Jegantha — the mana may pay any symbol but a
+        // generic one; both apostrophe forms, with or without the period.
+        for text in [
+            "this mana can't be spent to pay generic mana costs.",
+            "this mana can\u{2019}t be spent to pay generic mana costs",
+        ] {
+            let (restriction, grants) = parse_mana_spend_restriction(text)
+                .expect("the generic-cost restriction must parse");
+            assert_eq!(restriction, vec![ManaSpendRestriction::NotForGenericMana]);
+            assert!(grants.is_empty());
+        }
+        assert!(
+            parse_mana_spend_restriction(
+                "this mana can't be spent to pay generic mana costs of spells"
+            )
+            .is_none(),
+            "a trailing qualifier is not swallowed"
+        );
     }
 
     #[test]

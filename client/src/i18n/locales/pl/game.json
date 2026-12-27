@@ -667,6 +667,7 @@
     "onlyForSpellProperty": "Wydaj tylko na rzucanie czarów o określonej właściwości",
     "impossible": "Ta mana nie może zostać wydana",
     "convokePayment": "Płatność Convoke",
+    "notForGenericMana": "Nie opłaca kosztów ogólnych",
     "grantsProperty": "Nadaje czarowi właściwość",
     "grantCantBeCountered": "Wydaj na ten czar, aby nie można było go skontrować"
   },
@@ -1324,6 +1325,7 @@
       },
       "impossible": "Ta mana nie może zostać wydana.",
       "convokePayment": "Tylko do tej płatności konwokacji.",
+      "notForGenericMana": "Nie można wydać na opłacenie kosztów many ogólnej.",
       "anySpell": "dowolny"
     },
     "defiler": {

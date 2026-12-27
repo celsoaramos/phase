@@ -42,6 +42,7 @@ export const RESTRICTION_LABEL_KEYS = {
   OnlyForSpecialAction: "manaPool.onlyForSpecialAction",
   Impossible: "manaPool.impossible",
   ConvokePayment: "manaPool.convokePayment",
+  NotForGenericMana: "manaPool.notForGenericMana",
 } as const satisfies Record<ManaRestrictionTag, ParseKeys<"game">>;
 
 export function restrictionTag(restriction: ManaRestriction): ManaRestrictionTag {

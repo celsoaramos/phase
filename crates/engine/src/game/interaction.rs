@@ -6254,6 +6254,7 @@ fn interaction_mana_restriction(restriction: &ManaRestriction) -> InteractionMan
         }
         ManaRestriction::Impossible => InteractionManaRestriction::Impossible,
         ManaRestriction::ConvokePayment => InteractionManaRestriction::ConvokePayment,
+        ManaRestriction::NotForGenericMana => InteractionManaRestriction::NotForGenericMana,
     }
 }
 
@@ -10597,7 +10598,8 @@ fn bound_outbound_mana_restriction(
         // CR 106.6: the payload is a fieldless enum, not a variable-length string.
         | InteractionManaRestriction::OnlyForSpellProperty { .. }
         | InteractionManaRestriction::Impossible
-        | InteractionManaRestriction::ConvokePayment => {}
+        | InteractionManaRestriction::ConvokePayment
+        | InteractionManaRestriction::NotForGenericMana => {}
         InteractionManaRestriction::OnlyForSpellType { spell_type }
         | InteractionManaRestriction::OnlyForCreatureType {
             creature_type: spell_type,
