@@ -2019,6 +2019,44 @@ fn parse_as_enters_exile_action(
     )
 }
 
+/// CR 608.2c: Chain `next` after the last instruction of `head`, whose result
+/// it reads.
+fn append_to_chain_tail(mut head: AbilityDefinition, next: AbilityDefinition) -> AbilityDefinition {
+    let mut tail = &mut head;
+    while tail.sub_ability.is_some() {
+        tail = tail
+            .sub_ability
+            .as_deref_mut()
+            .expect("checked by the loop");
+    }
+    tail.sub_ability = Some(Box::new(next));
+    head
+}
+
+/// CR 107.3a + CR 608.2c: "~ enters with X <kind> counters on it, where X is
+/// <amount>" — the counter sentence of an as-enters action whose amount is a
+/// defined quantity of what the action did ("twice the number of counters
+/// removed this way", Sin, Unending Cataclysm).
+fn parse_where_x_enters_with_counters(sentence: &str) -> Option<(CounterType, QuantityExpr)> {
+    let (amount, (_, counter_type, _)) = (
+        alt((
+            tag::<_, _, OracleError<'_>>("it enters with x "),
+            tag("~ enters with x "),
+        )),
+        nom_primitives::parse_counter_type_typed,
+        (
+            alt((tag(" counters"), tag(" counter"))),
+            tag(" on it, where x is "),
+        ),
+    )
+        .parse(sentence)
+        .ok()?;
+    let amount = amount.strip_suffix('.').unwrap_or(amount);
+    let count = crate::parser::oracle_quantity::parse_event_context_quantity(amount)
+        .or_else(|| crate::parser::oracle_quantity::parse_cda_quantity(amount))?;
+    Some((counter_type, count))
+}
+
 /// CR 614.1c + CR 614.12a + CR 608.2c: "As ~ enters, <action>. It enters with N
 /// <kind> counters on it for each <thing> <verb> this way." — a one-shot action
 /// performed as the permanent enters, whose result count scales the counters it
@@ -2057,59 +2095,79 @@ fn parse_as_enters_action_for_each_counters(
 
     // The counter sentence: N counters of one kind on this object for each
     // thing the action produced ("… this way").
-    let (_, ((count, counter_type), clause)) = all_consuming(terminated(
-        preceded(
-            alt((
-                tag::<_, _, OracleError<'_>>("it enters with "),
-                tag("~ enters with "),
-            )),
-            (
-                (
-                    terminated(
-                        alt((
-                            value(1u32, alt((tag("a"), tag("an")))),
-                            nom_primitives::parse_number,
-                        )),
-                        tag(" "),
-                    ),
-                    terminated(
-                        nom_primitives::parse_counter_type_typed,
+    // CR 107.3a + CR 608.2c: or "~ enters with X <kind> counters on it, where X
+    // is <amount>" (Sin, Unending Cataclysm: "twice the number of counters
+    // removed this way").
+    let (counter_type, count) =
+        if let Some(scaled) = parse_where_x_enters_with_counters(counter_sentence.trim_end()) {
+            scaled
+        } else {
+            let (_, ((count, counter_type), clause)) = all_consuming(terminated(
+                preceded(
+                    alt((
+                        tag::<_, _, OracleError<'_>>("it enters with "),
+                        tag("~ enters with "),
+                    )),
+                    (
                         (
-                            alt((tag(" counters"), tag(" counter"))),
-                            tag(" on it for each "),
+                            terminated(
+                                alt((
+                                    value(1u32, alt((tag("a"), tag("an")))),
+                                    nom_primitives::parse_number,
+                                )),
+                                tag(" "),
+                            ),
+                            terminated(
+                                nom_primitives::parse_counter_type_typed,
+                                (
+                                    alt((tag(" counters"), tag(" counter"))),
+                                    tag(" on it for each "),
+                                ),
+                            ),
                         ),
+                        recognize(terminated(take_until(" this way"), tag(" this way"))),
                     ),
                 ),
-                recognize(terminated(take_until(" this way"), tag(" this way"))),
-            ),
-        ),
-        opt(tag(".")),
-    ))
-    .parse(counter_sentence.trim_end())
-    .ok()?;
-    if count == 0 {
-        return None;
-    }
-    let per_thing = crate::parser::oracle_quantity::parse_for_each_clause_expr(clause)?;
+                opt(tag(".")),
+            ))
+            .parse(counter_sentence.trim_end())
+            .ok()?;
+            if count == 0 {
+                return None;
+            }
+            let per_thing = crate::parser::oracle_quantity::parse_for_each_clause_expr(clause)?;
+            let count = if count == 1 {
+                per_thing
+            } else {
+                QuantityExpr::Multiply {
+                    factor: count as i32,
+                    inner: Box::new(per_thing),
+                }
+            };
+            (counter_type, count)
+        };
 
-    // The action, read whole by the shared imperative parser: one instruction
-    // the count can observe.
+    // The action, read whole by the shared imperative parser: an unconditional
+    // instruction the count can observe. CR 608.2d: a resolution-time selection
+    // lowers to a choice whose chained removal is that instruction ("remove all
+    // counters from any number of …" → choose, then remove from the chosen).
     let action = parse_effect_chain(action_text, AbilityKind::Spell);
+    let mut link = Some(&action);
+    while let Some(step) = link {
+        if step.condition.is_some() || step.effect.unimplemented_description().is_some() {
+            return None;
+        }
+        link = step.sub_ability.as_deref();
+    }
     if action.sub_ability.is_some()
-        || action.condition.is_some()
-        || action.effect.unimplemented_description().is_some()
+        && !matches!(
+            action.effect.as_ref(),
+            Effect::ChooseObjectsIntoTrackedSet { .. }
+        )
     {
         return None;
     }
 
-    let count = if count == 1 {
-        per_thing
-    } else {
-        QuantityExpr::Multiply {
-            factor: count as i32,
-            inner: Box::new(per_thing),
-        }
-    };
     let mut counters = AbilityDefinition::new(
         AbilityKind::Spell,
         Effect::PutCounter {
@@ -2122,7 +2180,7 @@ fn parse_as_enters_action_for_each_counters(
 
     Some(
         ReplacementDefinition::new(ReplacementEvent::Moved)
-            .execute(action.sub_ability(counters))
+            .execute(append_to_chain_tail(action, counters))
             .valid_card(TargetFilter::SelfRef)
             // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
             .destination_zone(Zone::Battlefield)

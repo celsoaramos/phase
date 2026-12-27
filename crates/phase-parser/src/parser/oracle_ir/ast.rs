@@ -2694,11 +2694,13 @@ pub(crate) enum ZoneCounterImperativeAst {
         /// CR 122.1 + CR 115.10a: `All` for a mass removal ("from all
         /// permanents", "from each creature you control"); see
         /// `Effect::RemoveCounter::scope`. Always `Single` when
-        /// `exact_selection` or `multi_target` is set.
+        /// `selection` or `multi_target` is set.
         scope: EffectScope,
-        /// CR 115.1d + CR 122.1: A fixed `each of N <permanents>` phrase is
-        /// an untargeted resolution-time selection, not N target slots.
-        exact_selection: Option<u32>,
+        /// CR 115.1d + CR 122.1 + CR 608.2d: An untargeted resolution-time
+        /// selection of the objects to remove from — a fixed "each of N
+        /// <permanents>" (`Exactly`) or "any number of <permanents>"
+        /// (`AnyNumber`, CR 107.1c), not target slots.
+        selection: Option<crate::types::ability::ObjectSelectionCardinality>,
         /// CR 601.2c: A fixed "each of N target <objects>" phrase keeps its
         /// announced target cardinality instead of becoming an untargeted
         /// resolution-time selection.

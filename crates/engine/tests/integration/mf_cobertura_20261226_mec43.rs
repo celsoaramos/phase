@@ -4825,3 +4825,221 @@ fn infinite_reflection_face_has_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+const SIN: &str = "Flying, trample\nAs Sin enters, remove all counters from any number of artifacts, creatures, and enchantments. Sin enters with X +1/+1 counters on it, where X is twice the number of counters removed this way.\nWhen Sin dies, put its counters on target creature you control, then shuffle this card into its owner's library.";
+
+struct SinBoard {
+    runner: GameRunner,
+    sin: ObjectId,
+    elf: ObjectId,
+    relic: ObjectId,
+    other: ObjectId,
+}
+
+/// P0 holds Sin; P0's Elf has two +1/+1 counters, P1's Relic (an artifact)
+/// has three charge counters, and P1's Other creature has one +1/+1 counter.
+fn sin_board() -> SinBoard {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let sin = sc
+        .add_creature_to_hand(P0, "Sin, Unending Cataclysm", 5, 5)
+        .with_subtypes(vec!["Leviathan", "Avatar"])
+        .from_oracle_text_with_keywords(&["Flying", "Trample"], SIN)
+        .id();
+    let elf = sc.add_creature(P0, "Elf", 1, 1).id();
+    let other = sc.add_creature(P1, "Other", 2, 2).id();
+    let relic = sc.add_artifact_from_oracle(P1, "Relic", "").id();
+    let mut runner = sc.build();
+    {
+        let st = runner.state_mut();
+        st.objects
+            .get_mut(&elf)
+            .unwrap()
+            .counters
+            .insert(CounterType::Plus1Plus1, 2);
+        st.objects
+            .get_mut(&other)
+            .unwrap()
+            .counters
+            .insert(CounterType::Plus1Plus1, 1);
+        st.objects
+            .get_mut(&relic)
+            .unwrap()
+            .counters
+            .insert(CounterType::Generic("charge".to_string()), 3);
+    }
+    SinBoard {
+        runner,
+        sin,
+        elf,
+        relic,
+        other,
+    }
+}
+
+fn counters_on(runner: &GameRunner, id: ObjectId) -> u32 {
+    runner.state().objects[&id].counters.values().sum()
+}
+
+/// Cast Sin and answer its as-enters choice with `chosen`.
+fn cast_sin(board: &mut SinBoard, chosen: &[ObjectId]) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    board.runner.cast(board.sin).free_cast().resolve();
+    for _ in 0..40 {
+        let action = match board.runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if board.runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => {
+                let offered = engine::ai_support::legal_actions(board.runner.state());
+                let pick = offered
+                    .iter()
+                    .find(|action| match action {
+                        GameAction::SelectCards { cards } => {
+                            let mut a = cards.clone();
+                            a.sort();
+                            let mut b = chosen.to_vec();
+                            b.sort();
+                            a == b
+                        }
+                        GameAction::SelectTargets { targets } => {
+                            let mut a: Vec<ObjectId> = targets
+                                .iter()
+                                .filter_map(|t| match t {
+                                    engine::types::ability::TargetRef::Object(id) => Some(*id),
+                                    _ => None,
+                                })
+                                .collect();
+                            a.sort();
+                            let mut b = chosen.to_vec();
+                            b.sort();
+                            a == b
+                        }
+                        _ => false,
+                    })
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        panic!("no answer {chosen:?} for {other:?}; offered {offered:?}")
+                    });
+                pick
+            }
+        };
+        board
+            .runner
+            .act(action.clone())
+            .unwrap_or_else(|e| panic!("{action:?}: {e:?}"));
+    }
+    panic!("Sin did not settle");
+}
+
+/// CR 614.1c + CR 614.12a + CR 608.2c: Sin removes every counter from the
+/// chosen permanents (any controller) and enters with twice that many
+/// +1/+1 counters; an unchosen permanent keeps its counters.
+#[test]
+fn sin_enters_with_twice_the_counters_it_removed() {
+    let mut board = sin_board();
+    let chosen = [board.elf, board.relic];
+    cast_sin(&mut board, &chosen);
+    let runner = &board.runner;
+    assert_eq!(runner.state().objects[&board.sin].zone, Zone::Battlefield);
+    assert_eq!(counters_on(runner, board.elf), 0);
+    assert_eq!(counters_on(runner, board.relic), 0);
+    assert_eq!(
+        counters_on(runner, board.other),
+        1,
+        "unchosen keeps its counter"
+    );
+    assert_eq!(
+        runner.state().objects[&board.sin]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied(),
+        Some(10),
+        "twice the five removed"
+    );
+}
+
+/// Control: choosing nothing removes nothing and Sin enters without counters.
+#[test]
+fn sin_choosing_nothing_enters_without_counters() {
+    let mut board = sin_board();
+    cast_sin(&mut board, &[]);
+    let runner = &board.runner;
+    assert_eq!(counters_on(runner, board.elf), 2);
+    assert_eq!(counters_on(runner, board.relic), 3);
+    assert_eq!(counters_on(runner, board.sin), 0);
+}
+
+#[test]
+fn sin_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Sin, Unending Cataclysm",
+            &["Flying", "Trample"],
+            &["Creature"],
+            &["Leviathan", "Avatar"],
+            SIN
+        ),
+        Vec::<String>::new()
+    );
+}
+
+/// CR 603.10a + CR 122.2: when Sin dies, its last-known counters go on the
+/// target creature P0 controls, then Sin is shuffled into P0's library. P1's
+/// creature is not a legal target and gets nothing.
+#[test]
+fn sin_dying_moves_its_counters_and_shuffles_itself_away() {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    let sin = sc
+        .add_creature(P0, "Sin, Unending Cataclysm", 5, 5)
+        .with_subtypes(vec!["Leviathan", "Avatar"])
+        .from_oracle_text_with_keywords(&["Flying", "Trample"], SIN)
+        .id();
+    let elf = sc.add_creature(P0, "Elf", 1, 1).id();
+    let other = sc.add_creature(P1, "Other", 2, 2).id();
+    let doom = sc
+        .add_spell_to_hand_from_oracle(P0, "Doom Blade", true, "Destroy target creature.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&sin)
+        .unwrap()
+        .counters
+        .insert(CounterType::Plus1Plus1, 6);
+    runner.cast(doom).target_objects(&[sin]).resolve();
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TriggerTargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Object(elf)),
+            },
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("act");
+    }
+    let state = runner.state();
+    assert_eq!(
+        state.objects[&elf]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied(),
+        Some(6),
+        "Sin's six counters move to the Elf"
+    );
+    assert_eq!(counters_on(&runner, other), 0);
+    let owner_library = &state.players.iter().find(|p| p.id == P0).unwrap().library;
+    assert!(
+        owner_library
+            .iter()
+            .any(|id| state.objects[id].name == "Sin, Unending Cataclysm"),
+        "Sin is shuffled into its owner's library"
+    );
+}

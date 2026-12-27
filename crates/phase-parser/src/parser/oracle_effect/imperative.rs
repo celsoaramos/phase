@@ -14,10 +14,9 @@ use nom::sequence::{delimited, pair, preceded, terminated};
 use nom::Parser;
 
 use super::counter::{
-    parse_counter_anaphor, remove_counter_exact_selection_count,
-    remove_counter_exact_target_multi_target, try_parse_double_effect,
-    try_parse_move_counters_from, try_parse_multiply_pt_effect, try_parse_put_counter,
-    try_parse_remove_counter,
+    parse_counter_anaphor, remove_counter_exact_target_multi_target,
+    remove_counter_object_selection, try_parse_double_effect, try_parse_move_counters_from,
+    try_parse_multiply_pt_effect, try_parse_put_counter, try_parse_remove_counter,
 };
 use super::lower::{
     parse_multi_target_count_expr, parse_where_x_quantity_expression_with_owner,
@@ -1887,7 +1886,7 @@ fn parse_loyalty_symbol_effect(lower: &str) -> Option<ImperativeFamilyAst> {
                 count: QuantityExpr::Fixed { value: delta.abs() },
                 target: TargetFilter::SelfRef,
                 scope: EffectScope::Single,
-                exact_selection: None,
+                selection: None,
                 multi_target: None,
             },
         )),
@@ -22334,16 +22333,20 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
         // creatures you control" is an untargeted exact selection followed by
         // removal from the selected set. It must not become a blank typed target
         // filter, which the targeting layer correctly interprets as a player.
+        // CR 107.1c + CR 608.2d: "remove all counters from any number of
+        // artifacts, creatures, and enchantments" (Sin, Unending Cataclysm) is
+        // the same selection with any number of the described objects, zero
+        // included; each object may be chosen whether or not it has a counter.
         ImperativeFamilyAst::ZoneCounter(ZoneCounterImperativeAst::RemoveCounter {
             counter_type,
             count,
             target,
             scope,
-            exact_selection: Some(selection_count),
+            selection: Some(selection),
             multi_target: None,
         }) => {
-            // "each of N" is a `Chosen` lead in `try_parse_remove_counter`, so a
-            // fixed exact selection is never a mass removal.
+            // "each of N" and "any number of" are `Chosen` leads in
+            // `try_parse_remove_counter`, so a selection is never a mass removal.
             debug_assert_eq!(scope, EffectScope::Single);
             let removal = AbilityDefinition::new(
                 AbilityKind::Spell,
@@ -22356,15 +22359,22 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                     scope: EffectScope::Single,
                 },
             );
+            let (min, max, eligibility) = match selection {
+                ObjectSelectionCardinality::Exactly { count } => (
+                    count,
+                    Some(count),
+                    Some(ObjectSelectionEligibility::RemovableCounter { counter_type }),
+                ),
+                ObjectSelectionCardinality::AnyNumber
+                | ObjectSelectionCardinality::AtRandom { .. } => (0, None, None),
+            };
             let mut clause = parsed_clause(Effect::ChooseObjectsIntoTrackedSet {
                 chooser: TargetFilter::Controller,
                 filter: target,
-                min: selection_count,
-                max: Some(selection_count),
-                cardinality: Some(ObjectSelectionCardinality::Exactly {
-                    count: selection_count,
-                }),
-                eligibility: Some(ObjectSelectionEligibility::RemovableCounter { counter_type }),
+                min,
+                max,
+                cardinality: Some(selection),
+                eligibility,
                 constraint: None,
             });
             clause.sub_ability = Some(Box::new(removal));
@@ -22587,7 +22597,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
         // cardinality through lowering.
         ImperativeFamilyAst::ZoneCounter(
             ast @ ZoneCounterImperativeAst::RemoveCounter {
-                exact_selection: None,
+                selection: None,
                 multi_target: Some(_),
                 ..
             },
@@ -24116,7 +24126,7 @@ pub(super) fn parse_zone_counter_ast<'a>(
                     count,
                     target,
                     scope,
-                    exact_selection: remove_counter_exact_selection_count(lower),
+                    selection: remove_counter_object_selection(lower),
                     multi_target: remove_counter_exact_target_multi_target(lower),
                 })),
                 _ => None,
@@ -24320,7 +24330,7 @@ pub(super) fn lower_zone_counter_ast(ast: ZoneCounterImperativeAst) -> Effect {
             count,
             target,
             scope,
-            exact_selection: _,
+            selection: _,
             multi_target: _,
         } => Effect::RemoveCounter {
             counter_type,
