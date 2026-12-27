@@ -4792,7 +4792,11 @@ pub(super) fn rebind_attach_attachment_to_forwarded_source_if_anaphor_names_move
     ) {
         return false;
     }
-    if matches!(target, TargetFilter::LastCreated) || *target == *attachment {
+    // CR 608.2c + CR 701.3a: "attach it to ~" (Auriok Survivors) keeps the
+    // printed source as host (`SelfRef`); the attachment anaphor is still the
+    // moved card.
+    if matches!(target, TargetFilter::LastCreated | TargetFilter::SelfRef) || *target == *attachment
+    {
         *attachment = TargetFilter::SelfRef;
         return true;
     }
@@ -11435,7 +11439,48 @@ pub(crate) fn strip_temporal_prefix(text: &str) -> (&str, Option<DelayedTriggerC
     }) {
         return (rest, Some(condition));
     }
+    if let Some((condition, rest)) = nom_on_lower(text, &lower, parse_step_of_player_next_turn) {
+        return (rest, Some(condition));
+    }
     (text, None)
+}
+
+/// CR 500.1 + CR 603.7a: "at the beginning of the <step> of {your | that
+/// player's} next turn, " (Suppress, Kardum, Patron of Flames). The step is the
+/// one in that player's next turn, so the creation turn's own step is skipped
+/// (`AfterCreationTurn`, as for "the end step on your next turn"). CR 608.2c:
+/// "that player" is the owner of the objects the parent moved.
+fn parse_step_of_player_next_turn(input: &str) -> OracleResult<'_, DelayedTriggerCondition> {
+    use crate::types::ability::{DelayedTriggerPlayerBinding, TurnGate};
+    let (rest, (_, phase, _, binding, _)) = (
+        tag("at the beginning of the "),
+        map_opt(
+            super::conditions::parse_phase_name_set,
+            |phases| match phases.as_slice() {
+                [phase] => Some(*phase),
+                _ => None,
+            },
+        ),
+        tag(" of "),
+        alt((
+            value(DelayedTriggerPlayerBinding::Controller, tag("your")),
+            value(
+                DelayedTriggerPlayerBinding::ParentTargetOwner,
+                tag("that player's"),
+            ),
+        )),
+        tag(" next turn, "),
+    )
+        .parse(input)?;
+    Ok((
+        rest,
+        DelayedTriggerCondition::AtNextPhaseForPlayer {
+            phase,
+            player: crate::types::player::PlayerId(0),
+            gate: TurnGate::AfterCreationTurn,
+            binding,
+        },
+    ))
 }
 
 /// CR 115.1 + CR 601.2c: Extract the announced target-set spec from counter-placement text.

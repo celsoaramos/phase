@@ -54650,7 +54650,7 @@ fn attach_to_another_creature_keeps_another_through_anaphor_scan() {
     // non-explicit host to ParentTarget, or the preservation asserted above could
     // pass vacuously (e.g. if the scan arm were removed entirely).
     let mut collapsed = Effect::Attach {
-        attachment: TargetFilter::ParentTarget,
+        attachment: TargetFilter::SelfRef,
         target: TargetFilter::SelfRef,
         selection: AttachSelection::Targeted,
     };
@@ -72385,10 +72385,9 @@ fn attach_just_moved_collapsed_recipient_anaphor_rebinds_to_forwarded_source() {
 }
 
 /// Shape-only sibling of the test above — **no behavioral claim**. Auriok
-/// Survivors' recipient operand ("attach it to *this creature*") is a separate,
-/// unfixed misparse: it lowers to `ParentTarget` where `SelfRef` is correct, so
-/// the card self-attaches (a CR 301.5c no-op) both before and after this
-/// rebind. Only the attachment operand is asserted here.
+/// Survivors' recipient operand ("attach it to *this creature*") now keeps the
+/// printed source (`SelfRef`) as host; no runtime test covers the card, so only
+/// the attachment operand and the forwarding are asserted here.
 #[test]
 fn attach_just_moved_collapsed_recipient_anaphor_auriok_survivors_shape_only() {
     let parsed = parse_oracle_text(
@@ -72528,17 +72527,12 @@ fn rebind_rejects_self_ref_attachment_operand() {
     );
 }
 
-/// The caller gate, not the predicate, is what protects the equal-operand pairs
-/// whose parent moves nothing to a public zone. Ogre Geargrabber has the SAME
-/// `Attach { ParentTarget, ParentTarget }` shape as Sword of the Meek, but under
-/// a `GainControl` parent — CR 400.7j never applies, so there is no moved card
-/// for "it" to name and the rebind must not fire.
-///
-/// The reach-guard is path-scoped: the card carries one `Effect::Unimplemented`
-/// on the sibling "when you lose control" clause, so a card-wide zero assertion
-/// would be unsatisfiable.
+/// The caller gate, not the predicate, is what protects attach anaphors whose
+/// parent moves nothing to a public zone. Ogre Geargrabber's "attach it to this
+/// creature" sits under a `GainControl` parent — CR 400.7j never applies, so
+/// there is no moved card for "it" to name and the rebind must not fire.
 #[test]
-fn attach_just_moved_negative_equal_operands_under_gain_control_are_not_rebound() {
+fn attach_just_moved_negative_gain_control_attachment_is_not_rebound() {
     let parsed = parse_oracle_text(
         OGRE_GEARGRABBER_ORACLE,
         "Ogre Geargrabber",
@@ -72555,20 +72549,21 @@ fn attach_just_moved_negative_equal_operands_under_gain_control_are_not_rebound(
         matches!(effect, Effect::GainControl { .. })
     })
     .expect("Attach under the GainControl");
-    // Reach-guard: the card carries exactly one `Unimplemented` — the sibling
-    // "when you lose control of that Equipment" clause hanging off the Attach —
-    // so a parse failure that swallowed the GainControl→Attach path would move
-    // this count and fail here before the negative below could pass vacuously.
+    // Reach-guard: the whole chain parses (the lose-control "unattach it"
+    // clause is the single-target delayed trigger), so a parse failure that
+    // swallowed the GainControl→Attach path would show here first.
     assert_eq!(
         chain_unimplemented_count(execute),
-        1,
-        "expected only the trailing lose-control clause to be unimplemented"
+        0,
+        "expected the whole attack trigger to parse"
     );
+    // "attach it to this creature": the anaphor is the gained Equipment and
+    // the host is the printed source.
     assert_eq!(
         &*attach.effect,
         &Effect::Attach {
             attachment: TargetFilter::ParentTarget,
-            target: TargetFilter::ParentTarget,
+            target: TargetFilter::SelfRef,
             selection: AttachSelection::AtResolution {
                 count: AttachCardinality::One,
             },
@@ -78885,16 +78880,12 @@ fn unattach_source_and_enchanted_operands_are_read() {
     );
 }
 
-/// C2 (honest Ogre pin — measured limitation, NOT a false unlock): Ogre
-/// Geargrabber's identical-shape last sentence STAYS `Effect::Unimplemented`.
-/// Ogre is single-target ("gain control of target Equipment"), so the dual-target
-/// head parser never registers a slot, `parse_definite_parent_reference` returns
-/// `None` on the empty registry, and the recognizer declines rather than guess.
-/// This documents block-D's Stolen-only runtime unlock as a measured fact; it
-/// will fail loudly the day a single-target gain-control registry lands (forcing
-/// a deliberate Ogre flip). Do NOT hand-feed a slot — that would falsely pass.
+/// CR 603.7 + CR 701.3d + CR 608.2c: Ogre Geargrabber is single-target
+/// ("gain control of target Equipment"), so no slot registry exists; the
+/// definite anaphor in "When you lose control of that Equipment, unattach it"
+/// names the one parent target, and the clause is the delayed unattach trigger.
 #[test]
-fn ogre_geargrabber_lose_control_stays_unimplemented() {
+fn ogre_geargrabber_lose_control_is_a_delayed_unattach() {
     let parsed = parse_oracle_text(
         "Whenever this creature attacks, gain control of target Equipment an opponent controls \
          until end of turn. Attach it to this creature. When you lose control of that Equipment, \
@@ -78904,16 +78895,12 @@ fn ogre_geargrabber_lose_control_stays_unimplemented() {
         &["Creature".to_string()],
         &["Ogre".to_string(), "Warrior".to_string()],
     );
-
-    // Ogre's gain-control clause is an attack TRIGGER; its last sentence is the
-    // deferred lose-control clause. Assert an Unimplemented("when"/"unattach")
-    // survives somewhere in the parse (the empty-registry decline).
     let dbg = format!("{parsed:#?}");
     assert!(
-        dbg.contains("Unimplemented"),
-        "Ogre Geargrabber (single-target, empty slot registry) must keep its \
-         lose-control last sentence Unimplemented — block-D runtime-unlocks Stolen \
-         ONLY. Parse:\n{dbg}"
+        !dbg.contains("Unimplemented")
+            && dbg.contains("CreateDelayedTrigger")
+            && dbg.contains("UnattachAll"),
+        "Ogre Geargrabber: the lose-control clause is a delayed unattach. Parse:\n{dbg}"
     );
 }
 

@@ -2151,6 +2151,17 @@ impl ClauseDraft<'_> {
         }
         self.builder.next_clause_id += 1;
         let exile_concealment = classify_exile_concealment(&self.parsed.effect, &self.source_text);
+        // CR 406.3 + CR 608.2c: "Target player exiles all cards from their hand
+        // face down" (Suppress) lowers to a `TargetOnly` whose `sub_ability` is
+        // the subject's exile. The clause-level concealment cannot reach that
+        // nested definition through assembly, so it is stamped here.
+        if matches!(self.parsed.effect, Effect::TargetOnly { .. }) {
+            if let Some(sub) = self.parsed.sub_ability.as_deref_mut() {
+                if classify_exile_concealment(&sub.effect, &self.source_text).is_face_down() {
+                    sub.face_down_in_exile = ExileConcealment::FaceDown;
+                }
+            }
+        }
         let token_creation_result = self.declare_token_creation_result();
         let (repeat_for, repeat_timing) = RepeatCount::into_parts(self.repeat_for);
         self.builder.clauses.push(ClauseIr {

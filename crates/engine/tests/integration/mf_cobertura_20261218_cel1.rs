@@ -35638,3 +35638,174 @@ fn carry_away_unattaches_and_takes_the_equipment() {
     assert_eq!(st.objects[&bearer].power, Some(2));
     assert_eq!(st.objects[&sword].controller, P0);
 }
+
+const SUPPRESS: &str = "Target player exiles all cards from their hand face down. At the beginning of the end step of that player's next turn, that player returns those cards to their hand.";
+
+/// Três jogadores; P0 conjura Suppress em `target`, que tem duas cartas na mão.
+/// Devolve as zonas dessas cartas (e se estão viradas para baixo) logo depois
+/// da resolução, no começo do turno seguinte e no começo do turno de
+/// `turns_until_back` turnos à frente.
+fn suppress(target: PlayerId, turns_until_back: u32) -> Vec<Vec<(Zone, bool)>> {
+    let mut s = GameScenario::new_n_player(3, 20);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Suppress", false)
+        .with_mana_cost(free())
+        .from_oracle_text(SUPPRESS)
+        .id();
+    let cards: Vec<ObjectId> = (0..2)
+        .map(|i| s.add_card_to_hand(target, &format!("Carta {i}")))
+        .collect();
+    for player in [P0, P1, PlayerId(2)] {
+        for _ in 0..6 {
+            s.add_card_to_library_top(player, "Carta comprada");
+        }
+    }
+    let mut runner = s.build();
+    let start = runner.state().turn_number;
+    cast_with_target(
+        &mut runner,
+        spell,
+        engine::types::ability::TargetRef::Player(target),
+    )
+    .expect("Suppress em jogo");
+    drive_until(&mut runner, |r| r.state().stack.is_empty());
+    let read = |r: &GameRunner| {
+        cards
+            .iter()
+            .map(|c| (r.state().objects[c].zone, r.state().objects[c].face_down))
+            .collect::<Vec<_>>()
+    };
+    let mut seen = vec![read(&runner)];
+    for turn in [start + 1, start + turns_until_back] {
+        drive_until(&mut runner, |r| {
+            r.state().turn_number == turn && r.state().phase == Phase::Upkeep
+        });
+        seen.push(read(&runner));
+    }
+    seen
+}
+
+/// CR 406.3 + CR 603.7a: as cartas de P1 vão ao exílio viradas para baixo,
+/// seguem lá no fim do turno de P0 e voltam à mão no fim do turno de P1.
+#[test]
+fn suppress_returns_the_cards_at_the_targets_next_end_step() {
+    let seen = suppress(P1, 2);
+    assert!(
+        seen[0].iter().all(|&s| s == (Zone::Exile, true)),
+        "{seen:?}"
+    );
+    assert!(seen[1].iter().all(|&(z, _)| z == Zone::Exile), "{seen:?}");
+    assert!(seen[2].iter().all(|&(z, _)| z == Zone::Hand), "{seen:?}");
+}
+
+/// CR 603.7a: em si mesmo, "o próximo turno daquele jogador" não é o turno
+/// atual: as cartas de P0 não voltam no fim deste turno, só no próximo dele.
+#[test]
+fn suppress_on_yourself_waits_for_your_next_turn() {
+    let seen = suppress(P0, 4);
+    assert!(
+        seen[0].iter().all(|&s| s == (Zone::Exile, true)),
+        "{seen:?}"
+    );
+    assert!(seen[1].iter().all(|&(z, _)| z == Zone::Exile), "{seen:?}");
+    assert!(seen[2].iter().all(|&(z, _)| z == Zone::Hand), "{seen:?}");
+}
+
+const OGRE_GEARGRABBER: &str = "Whenever this creature attacks, gain control of target Equipment an opponent controls until end of turn. Attach it to this creature. When you lose control of that Equipment, unattach it.";
+
+/// CR 701.3d + CR 603.7: o Ogre toma o Equipamento de P1 ao atacar e o equipa;
+/// no fim do turno o controle volta a P1 e o Equipamento fica desanexado.
+#[test]
+fn ogre_geargrabber_borrows_the_equipment_and_unattaches_it() {
+    let mut s = GameScenario::new_n_player(3, 20);
+    s.at_phase(Phase::PreCombatMain);
+    let ogre = s
+        .add_creature_from_oracle(P0, "Ogre Geargrabber", 4, 4, OGRE_GEARGRABBER)
+        .id();
+    let sword = s
+        .add_artifact_from_oracle(P1, "Espada", "Equipped creature gets +2/+0.\nEquip {2}")
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let bearer = s.add_creature(P1, "Portador", 2, 2).id();
+    for player in [P0, P1, PlayerId(2)] {
+        for _ in 0..4 {
+            s.add_card_to_library_top(player, "Carta comprada");
+        }
+    }
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), sword, bearer);
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&ogre)
+        .unwrap()
+        .summoning_sick = false;
+    let start = runner.state().turn_number;
+    attack_once(&mut runner, ogre);
+    let st = runner.state();
+    assert_eq!(st.objects[&sword].controller, P0);
+    assert_eq!(
+        st.objects[&sword]
+            .attached_to
+            .as_ref()
+            .and_then(|t| t.as_object()),
+        Some(ogre)
+    );
+    assert_eq!(st.objects[&ogre].power, Some(6));
+    drive_until(&mut runner, |r| {
+        r.state().turn_number == start + 1 && r.state().phase == Phase::Upkeep
+    });
+    let st = runner.state();
+    assert_eq!(st.objects[&sword].controller, P1);
+    assert!(
+        st.objects[&sword].attached_to.is_none(),
+        "{:?}",
+        st.objects[&sword].attached_to
+    );
+    assert_eq!(st.objects[&ogre].power, Some(4));
+}
+
+const HAVENGUL_LICH: &str = "{1}: You may cast target creature card in a graveyard this turn. When you cast it this turn, this creature gains all activated abilities of that card until end of turn.";
+
+/// CR 603.7 + CR 113.10: o Lich permite conjurar o Golem do cemitério de P1;
+/// ao conjurá-lo, o Lich ganha a habilidade ativada do Golem até o fim do
+/// turno. Devolve o poder do Lich depois de ativar a habilidade emprestada
+/// (ou `None` se o Lich não a ganhou).
+fn havengul_lich(cast: bool) -> Option<i32> {
+    let mut s = GameScenario::new_n_player(3, 20);
+    s.at_phase(Phase::PreCombatMain);
+    let lich = s
+        .add_creature_from_oracle(P0, "Havengul Lich", 4, 4, HAVENGUL_LICH)
+        .id();
+    let golem = s
+        .add_creature_to_graveyard(P1, "Golem", 2, 2)
+        .with_mana_cost(free())
+        .from_oracle_text("{1}: This creature gets +1/+0 until end of turn.")
+        .id();
+    let mut runner = s.build();
+    let printed = runner.state().objects[&lich].abilities.len();
+    give_mana(&mut runner, 0, &[ManaType::Colorless]);
+    runner.activate(lich, 0).target_object(golem).resolve();
+    if cast {
+        runner.cast(golem).resolve();
+        assert_eq!(runner.state().objects[&golem].zone, Zone::Battlefield);
+    }
+    if runner.state().objects[&lich].abilities.len() == printed {
+        return None;
+    }
+    give_mana(&mut runner, 0, &[ManaType::Colorless]);
+    runner.activate(lich, printed).resolve();
+    runner.state().objects[&lich].power
+}
+
+#[test]
+fn havengul_lich_borrows_the_activated_ability_of_the_card_it_cast() {
+    assert_eq!(havengul_lich(true), Some(5));
+}
+
+/// Controle: sem conjurar o Golem, o Lich não ganha nada.
+#[test]
+fn havengul_lich_gains_nothing_without_the_cast() {
+    assert_eq!(havengul_lich(false), None);
+}

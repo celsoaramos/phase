@@ -457,7 +457,16 @@ pub fn resolve(
         | DelayedTriggerCondition::WhenEntersBattlefield { .. }
         | DelayedTriggerCondition::WhenDiesOrExiled { .. } => Vec::new(),
     };
-    let references_empty_parent = ability.targets.is_empty()
+    // CR 608.2c: a forwarding producer is the most recent antecedent — "Attach
+    // it to this creature. When you lose control of that Equipment, unattach
+    // it." (Ogre Geargrabber) names the object the Attach handed on, as
+    // `targeting::parent_chain_referents` reads it (tier 1).
+    let parent_targets: Vec<TargetRef> = ability
+        .context
+        .forwarded_result_context
+        .as_ref()
+        .map_or_else(|| ability.targets.clone(), |forwarded| forwarded.targets.clone());
+    let references_empty_parent = parent_targets.is_empty()
         && over_fire_prone_triggers.iter().any(|trigger| {
             [
                 &trigger.valid_source,
@@ -477,7 +486,7 @@ pub fn resolve(
         return Ok(());
     }
 
-    bind_contextual_filter_to_condition(&mut condition, &ability.targets);
+    bind_contextual_filter_to_condition(&mut condition, &parent_targets);
 
     // CR 603.7b: The next-turn window is fixed at creation. The parser emits the
     // symbolic `AfterCreationTurn` floor (compile-time AST has no runtime turn
@@ -2630,6 +2639,11 @@ fn bind_tracked_set_to_effect(effect: &mut Effect, real_id: TrackedSetId) {
             count: crate::types::ability::SacrificeSelection::EntireReferent,
             ..
         } => {
+            target.rebind_tracked_set_sentinel(real_id);
+        }
+        // CR 603.7c: "returns those cards to their hand" (Suppress) — pin the
+        // return to THIS creation's published set, as for the mass moves above.
+        Effect::Bounce { target, .. } => {
             target.rebind_tracked_set_sentinel(real_id);
         }
         // Upgrade ChangeZone → ChangeZoneAll: ChangeZone uses ability.targets (empty for

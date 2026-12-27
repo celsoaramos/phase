@@ -5368,15 +5368,12 @@ fn build_when_next_delayed_trigger(
 /// General recognizer in SHAPE — the anaphor type, the `this turn` window, and
 /// the intervening-if are all parameterized (`opt`) so the head/body grammar
 /// covers the whole "lose control of that <permanent> … unattach it" class. But
-/// the runtime unlock is Stolen Uniform ONLY: the "that <permanent>" anaphor
+/// the slot form is Stolen Uniform's: the "that <permanent>" anaphor
 /// resolves to a declared target slot via `parse_definite_parent_reference`,
 /// which returns `None` on an empty slot registry. Only the dual-target head
 /// parser (`try_parse_two_targets`) populates `ctx.declared_target_slots`;
-/// single-target gain-control cards (Ogre Geargrabber) never register a slot, so
-/// their last sentence stays honestly `Effect::unimplemented` until the front
-/// half registers single-target gain-control slots — deliberately NOT done here,
-/// as it would reopen broad single-target anaphor coverage-regression risk, and
-/// Ogre is out of this tranche.
+/// single-target gain-control cards (Ogre Geargrabber) register no slot; their
+/// definite anaphor names the one parent target (see the empty-registry arm).
 ///
 /// CR 603.4 intervening-if FOLD: "if it's attached to a creature you control" is
 /// folded into `UnattachAll.target = Typed{Creature, You}` (the host scope), NOT
@@ -5412,9 +5409,11 @@ fn try_parse_lose_control_delayed_trigger(
     // of the creature, tap it." — Ray of Command, Magus of the Unseen) declares
     // no slot registry; its definite anaphor names the one parent target, which
     // the delayed trigger binds to that object when it is created (CR 608.2c).
-    // Scoped to the "tap it" body: the single-target "unattach it" form (Ogre
-    // Geargrabber) stays unsupported until its Attach referent is proven.
-    let tap_body = tag::<_, _, OracleError<'_>>("tap it")
+    // The same holds for the "unattach it" body (Ogre Geargrabber: "gain
+    // control of target Equipment … Attach it to this creature. When you lose
+    // control of that Equipment, unattach it."): the one target is the
+    // Equipment, so the anaphor and the unattached object are that target.
+    let tap_body = alt((tag::<_, _, OracleError<'_>>("tap it"), tag("unattach it")))
         .parse(body.lower.trim_start())
         .is_ok();
     let (valid_card, after_anaphor) =
@@ -5861,8 +5860,62 @@ fn lift_generic_effect_parent_target_to_triggering_source_in_ability(
                 *target = TargetFilter::TriggeringSource;
             }
         }
+        // CR 113.10 + CR 608.2k: "~ gains all activated abilities of that card"
+        // in a cast delayed trigger (Havengul Lich) — the donor is the cast spell.
+        if let Effect::GainActivatedAbilitiesOfTarget { target, .. } = link.effect.as_mut() {
+            if matches!(target, TargetFilter::ParentTarget) {
+                *target = TargetFilter::TriggeringSource;
+            }
+        }
         node = link.sub_ability.as_deref_mut();
     }
+}
+
+/// CR 603.7 + CR 601.2a: "when you cast it this turn, <effect>" (Havengul
+/// Lich: "You may cast target creature card in a graveyard this turn. When you
+/// cast it this turn, this creature gains all activated abilities of that card
+/// until end of turn.") — a one-shot delayed trigger on the cast of the card
+/// the parent named. `valid_card` is that parent target, bound when the
+/// delayed trigger is created; the body's "it"/"that card" is the cast spell.
+fn try_parse_when_you_cast_parent(tp: TextPair) -> Option<ParsedEffectClause> {
+    use crate::types::triggers::TriggerMode;
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("when you cast "),
+        alt((tag("it"), tag("that card"), tag("that spell"))),
+        tag(" this turn, "),
+    )
+        .parse(tp.lower)
+        .ok()?;
+    let effect_text = &tp.original[tp.original.len() - rest.len()..];
+    let lowered =
+        lower_ability_ir_with_provenance(&parse_ability_ir_standalone_with_object_pronoun(
+            effect_text,
+            AbilityKind::Spell,
+            SpellAnaphorBinding::EventSource,
+            Some(TargetFilter::TriggeringSource),
+        ));
+    let history = lowered
+        .history
+        .into_iter()
+        .map(|record| {
+            crate::parser::oracle_ir::history_provenance::PendingHistory::nested(
+                record,
+                crate::parser::oracle_ir::history_provenance::InstructionStep::DelayedPayload,
+            )
+        })
+        .collect();
+    let mut inner = lowered.value;
+    lift_generic_effect_parent_target_to_triggering_source_in_ability(&mut inner);
+    let mut clause = build_when_next_delayed_trigger(
+        TriggerMode::SpellCast,
+        Some(TargetFilter::ParentTarget),
+        Some(TargetFilter::Controller),
+        inner,
+        None,
+    );
+    clause.history = history;
+    clause.head_text = Some(tp.original[..tp.original.len() - effect_text.len()].to_string());
+    Some(clause)
 }
 
 /// CR 602.2b + CR 603.7: "when you next activate <ability> this turn by spending
@@ -18270,6 +18323,11 @@ fn parse_effect_clause_inner_with_damage_context(
 
     // CR 603.7: "When you next cast a [type] spell this turn, ..." — one-shot delayed trigger.
     if let Some(clause) = try_parse_when_next_event(tp) {
+        return clause;
+    }
+
+    // CR 603.7 + CR 601.2a: "When you cast it this turn, ..." (Havengul Lich).
+    if let Some(clause) = try_parse_when_you_cast_parent(tp) {
         return clause;
     }
 
@@ -37979,9 +38037,15 @@ fn replace_target_with_parent(effect: &mut Effect) {
         {
             *target = TargetFilter::ParentTarget;
         }
-        Effect::Attach { target, .. }
-            if !matches!(target, TargetFilter::LastCreated)
-                && !attach_recipient_is_explicitly_typed(target) =>
+        // CR 608.2c + CR 701.3a: in "attach it to ~" (Ogre Geargrabber) the
+        // anaphor is the attachment, already bound to the parent; the host is
+        // the source itself and is not a second reading of "it".
+        Effect::Attach {
+            attachment, target, ..
+        } if !matches!(target, TargetFilter::LastCreated)
+            && !attach_recipient_is_explicitly_typed(target)
+            && !(matches!(attachment, TargetFilter::ParentTarget)
+                && matches!(target, TargetFilter::SelfRef)) =>
         {
             *target = TargetFilter::ParentTarget;
         }

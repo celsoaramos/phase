@@ -5419,3 +5419,93 @@ fn mask_of_intolerance_domain_condition_reads_that_player() {
         }
     ));
 }
+
+/// CR 500.1 + CR 603.7a + CR 406.3: "at the beginning of the end step of
+/// {that player's | your} next turn" is a delayed trigger in that player's
+/// next turn, skipping the current one (Suppress, Kardum). Suppress's exile is
+/// face down, even under the target-player subject wrapper.
+#[test]
+fn end_step_of_a_players_next_turn_is_a_delayed_trigger() {
+    use crate::types::ability::{
+        DelayedTriggerCondition, DelayedTriggerPlayerBinding, ExileConcealment, TurnGate,
+    };
+    use crate::types::phase::Phase;
+    let suppress = parse(
+        "Target player exiles all cards from their hand face down. At the beginning of the end step of that player's next turn, that player returns those cards to their hand.",
+        "Suppress",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let exile = suppress.abilities[0].sub_ability.as_deref().expect("exile");
+    assert!(
+        matches!(*exile.effect, Effect::ChangeZoneAll { .. }),
+        "{exile:?}"
+    );
+    assert_eq!(exile.face_down_in_exile, ExileConcealment::FaceDown);
+    let delayed = exile.sub_ability.as_deref().expect("delayed");
+    let Effect::CreateDelayedTrigger { condition, .. } = &*delayed.effect else {
+        panic!("{delayed:?}");
+    };
+    assert!(matches!(
+        condition,
+        DelayedTriggerCondition::AtNextPhaseForPlayer {
+            phase: Phase::End,
+            gate: TurnGate::AfterCreationTurn,
+            binding: DelayedTriggerPlayerBinding::ParentTargetOwner,
+            ..
+        }
+    ));
+    let kardum = parse(
+        "When Kardum dies, put all cards you own exiled with it into your hand. At the beginning of the end step of your next turn, discard those cards.",
+        "Kardum, Patron of Flames",
+        &[],
+        &["Creature"],
+        &["Demon"],
+    );
+    let text = format!("{:?}", kardum.triggers);
+    assert!(!text.contains("Unimplemented"), "{text}");
+    assert!(text.contains("AfterCreationTurn"), "{text}");
+}
+
+/// CR 603.7 + CR 601.2a: "When you cast it this turn, ..." after a
+/// cast-permission instruction is a one-shot delayed trigger on the cast of
+/// the card the permission named; "that card" in the body is the cast spell,
+/// and the body keeps its own duration (Havengul Lich).
+#[test]
+fn when_you_cast_it_this_turn_is_a_delayed_cast_trigger() {
+    use crate::types::ability::{DelayedTriggerCondition, Duration};
+    use crate::types::triggers::TriggerMode;
+    let lich = parse(
+        "{1}: You may cast target creature card in a graveyard this turn. When you cast it this turn, this creature gains all activated abilities of that card until end of turn.",
+        "Havengul Lich",
+        &[],
+        &["Creature"],
+        &["Zombie", "Wizard"],
+    );
+    let delayed = lich.abilities[0].sub_ability.as_deref().expect("delayed");
+    let Effect::CreateDelayedTrigger {
+        condition, effect, ..
+    } = &*delayed.effect
+    else {
+        panic!("{delayed:?}");
+    };
+    let DelayedTriggerCondition::WhenNextEvent { trigger, .. } = condition else {
+        panic!("{condition:?}");
+    };
+    assert_eq!(trigger.mode, TriggerMode::SpellCast);
+    assert_eq!(trigger.valid_card, Some(TargetFilter::ParentTarget));
+    assert_eq!(trigger.valid_target, Some(TargetFilter::Controller));
+    let Effect::GainActivatedAbilitiesOfTarget {
+        target,
+        recipient,
+        duration,
+        ..
+    } = &*effect.effect
+    else {
+        panic!("{effect:?}");
+    };
+    assert_eq!(*target, TargetFilter::TriggeringSource);
+    assert_eq!(*recipient, TargetFilter::SelfRef);
+    assert_eq!(*duration, Some(Duration::UntilEndOfTurn));
+}

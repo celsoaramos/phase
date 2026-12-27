@@ -595,6 +595,17 @@ fn is_specialized_duration_carrier(text_lower: &str) -> bool {
         // requires the " this turn" suffix to discriminate the turn-scoped
         // grant from the printed static ("on each of your turns") form.
         parse_additional_land_head,
+        // CR 603.7: "when you cast it this turn, <body> until end of turn"
+        // (Havengul Lich) — the duration belongs to the delayed trigger's
+        // body, which `try_parse_when_you_cast_parent` parses whole.
+        value(
+            (),
+            (
+                tag("when you cast "),
+                alt((tag("it"), tag("that card"), tag("that spell"))),
+                tag(" this turn, "),
+            ),
+        ),
     ))
     .parse(text_lower);
     bare_tracked_exile_grant || head.is_ok()
