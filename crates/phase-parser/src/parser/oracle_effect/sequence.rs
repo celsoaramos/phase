@@ -4147,7 +4147,7 @@ fn starts_with_damage_amount_continuation(trimmed_lower: &str) -> bool {
     else {
         return false;
     };
-    tag::<_, _, OracleError<'_>>("damage").parse(rest).is_ok()
+    super::parse_damage_amount_noun(rest).is_ok()
 }
 
 /// CR 707.9a: True when `trimmed_lower` (post-comma text) begins with a

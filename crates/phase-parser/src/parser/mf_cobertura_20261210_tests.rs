@@ -6057,3 +6057,36 @@ fn bare_or_keyword_list_is_a_choice() {
     ));
     assert_eq!(keyword_branches(&branches[1].effect).len(), 3);
 }
+
+/// CR 120.1 + CR 608.2c: "and N additional damage to <recipients>" is the
+/// same damage continuation as "and N damage to <recipients>" (Tropical
+/// Storm).
+#[test]
+fn additional_damage_continuation_keeps_its_recipients() {
+    use crate::types::ability::{FilterProp, QuantityExpr};
+    use crate::types::mana::ManaColor;
+    let card = parse(
+        "Tropical Storm deals X damage to each creature with flying and 1 additional damage to each blue creature.",
+        "Tropical Storm",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let ability = &card.abilities[0];
+    assert!(
+        matches!(&*ability.effect, Effect::DamageAll { .. }),
+        "{:?}",
+        ability.effect
+    );
+    let second = ability.sub_ability.as_deref().expect("second segment");
+    let Effect::DamageAll { amount, target, .. } = &*second.effect else {
+        panic!("{:?}", second.effect);
+    };
+    assert_eq!(*amount, QuantityExpr::Fixed { value: 1 });
+    let TargetFilter::Typed(filter) = target else {
+        panic!("{target:?}");
+    };
+    assert!(filter.properties.contains(&FilterProp::HasColor {
+        color: ManaColor::Blue
+    }));
+}

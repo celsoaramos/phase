@@ -36793,3 +36793,78 @@ fn natures_blessing_counter_goes_on_the_target() {
 fn natures_blessing_keyword_goes_on_the_target() {
     assert_eq!(natures_blessing(&[1, 2]), (0, true, true));
 }
+
+// ---------------------------------------------------------------------------
+// Tropical Storm — "deals X damage to each creature with flying and 1
+// additional damage to each blue creature."
+// ---------------------------------------------------------------------------
+
+const TROPICAL_STORM: &str =
+    "Tropical Storm deals X damage to each creature with flying and 1 additional damage to each blue creature.";
+
+/// CR 107.3a + CR 120.1: com X = 2, uma voadora azul leva 2 + 1, uma voadora
+/// verde leva 2, uma criatura azul sem voar leva 1 e uma vermelha sem voar
+/// não leva nada.
+#[test]
+fn tropical_storm_adds_one_damage_to_each_blue_creature() {
+    use engine::types::mana::{ManaColor, ManaCostShard};
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let storm = s
+        .add_spell_to_hand_from_oracle(P0, "Tropical Storm", false, TROPICAL_STORM)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Green],
+            generic: 0,
+        })
+        .id();
+    let blue_flyer = s
+        .add_creature(P1, "Voadora azul", 1, 10)
+        .with_color(vec![ManaColor::Blue])
+        .flying()
+        .id();
+    let green_flyer = s
+        .add_creature(P1, "Voadora verde", 1, 10)
+        .with_color(vec![ManaColor::Green])
+        .flying()
+        .id();
+    let blue_ground = s
+        .add_creature(P1, "Azul no chão", 1, 10)
+        .with_color(vec![ManaColor::Blue])
+        .id();
+    let red_ground = s
+        .add_creature(P1, "Vermelha no chão", 1, 10)
+        .with_color(vec![ManaColor::Red])
+        .id();
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::Green, ManaType::Colorless, ManaType::Colorless],
+    );
+    assert!(try_cast(&mut runner, storm), "conjura Tropical Storm");
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: 2 },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let damage = |id: ObjectId| runner.state().objects[&id].damage_marked;
+    assert_eq!(
+        [
+            damage(blue_flyer),
+            damage(green_flyer),
+            damage(blue_ground),
+            damage(red_ground)
+        ],
+        [3, 2, 1, 0]
+    );
+}

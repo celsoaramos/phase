@@ -34298,6 +34298,22 @@ fn parse_bare_counter_continuation<'a>(
     Some((effect, &text[text_consumed..], multi_target))
 }
 
+/// CR 120.1 + CR 608.2c: the noun after a damage continuation's amount —
+/// "damage", or "additional damage" ("X damage to each creature with flying
+/// and 1 additional damage to each blue creature", Tropical Storm). The
+/// qualifier only says the amount is dealt besides the first segment's; each
+/// segment already carries its own amount.
+pub(super) fn parse_damage_amount_noun(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        preceded(
+            opt(tag::<_, _, OracleError<'_>>("additional ")),
+            tag("damage"),
+        ),
+    )
+    .parse(input)
+}
+
 /// Parse one bare-form damage continuation: `"N damage to T"` (no leading
 /// "deals" verb), with optional `, rounded up/down` qualifier and required
 /// `to <target>` recipient. Returns the parsed `DealDamage` effect and the
@@ -34315,13 +34331,11 @@ fn parse_bare_damage_continuation<'a>(
     let lower = text.to_lowercase();
     let (amount, after_damage_offset) =
         if let Some((qty, rest)) = super::oracle_util::parse_count_expr(&lower).ok()? {
-            if tag::<_, _, OracleError<'_>>("damage").parse(rest).is_ok() {
+            if let Ok((after_noun, _)) = parse_damage_amount_noun(rest) {
                 // Compute the byte offset of the post-`damage` slice in the
                 // original-case string. Both `text` and `lower` share the same
                 // ASCII byte length.
-                let after_amount = text.len() - rest.len();
-                let after_damage = after_amount + "damage".len();
-                (qty, after_damage)
+                (qty, text.len() - after_noun.len())
             } else {
                 return None;
             }
