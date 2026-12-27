@@ -12122,6 +12122,13 @@ pub(super) fn parse_oneshot_damage_replacement_with_subject(
         return Some((effect, None));
     }
 
+    // CR 614.9 + CR 614.5: the passive whole-event form — "the next time damage
+    // would be dealt to <recipient> this turn, that damage is dealt to
+    // <destination> instead" (Mirrorwood Treefolk).
+    if let Some(effect) = parse_oneshot_next_time_damage_dealt_redirect(norm_lower) {
+        return Some((effect, None));
+    }
+
     // CR 614.9 + CR 609.7a: the ACTIVE-voice next-N form — "the next N damage
     // that <a source of your choice> would deal to <victim> this turn is dealt
     // to <destination> instead" (Harm's Way). Disjoint from both passive forms
@@ -13232,6 +13239,53 @@ fn parse_oneshot_next_n_damage_to_target_redirect(norm_lower: &str) -> Option<Ef
         redirect_amount: Some(PreventionAmount::Next(amount)),
         redirect_object_filter,
         recipient_object_filter: Some(recipient_filter),
+        redirect_lifetime: RedirectionLifetime::OneOpportunity,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
+    })
+}
+
+/// CR 614.9 + CR 614.5: one-shot redirection of the whole next damage event to
+/// a recipient — "the next time damage would be dealt to <recipient> this turn,
+/// that damage is dealt to <destination> instead" (Mirrorwood Treefolk). The
+/// recipient is the source itself (`~`) or a declared target; the destination
+/// grammar is the one the "next N damage" productions share. Unlike those, no
+/// amount caps the redirection: it is spent by the single event it replaces.
+fn parse_oneshot_next_time_damage_dealt_redirect(norm_lower: &str) -> Option<Effect> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("the next time damage would be dealt to ")
+        .parse(norm_lower)
+        .ok()?;
+    let (rest, recipient_text) =
+        take_until::<_, _, OracleError<'_>>(" this turn, that damage is dealt to ")
+            .parse(rest)
+            .ok()?;
+    let recipient = parse_continuous_redirect_original_recipient(recipient_text, None)?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" this turn, that damage is dealt to ")
+        .parse(rest)
+        .ok()?;
+    let (rest, destination) = take_until::<_, _, OracleError<'_>>(" instead")
+        .parse(rest)
+        .ok()?;
+    let (_, (redirect_to, redirect_object_filter)) =
+        all_consuming(parse_next_n_redirect_destination)
+            .parse(destination)
+            .ok()?;
+    let _ = (
+        tag::<_, _, OracleError<'_>>(" instead"),
+        opt(char('.')),
+        eof,
+    )
+        .parse(rest)
+        .ok()?;
+    Some(Effect::CreateDamageReplacement {
+        source_filter: None,
+        combat_scope: None,
+        target_filter: None,
+        modification: None,
+        redirect_to: Some(redirect_to),
+        redirect_amount: None,
+        redirect_object_filter,
+        recipient_object_filter: Some(recipient),
+        // CR 614.5: "the next time …" is spent by its single event.
         redirect_lifetime: RedirectionLifetime::OneOpportunity,
         mode: crate::types::ability::ReplacementMode::Mandatory,
     })
@@ -34794,6 +34848,32 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
     /// target — with or without a chosen source, either window order, and a
     /// `~` / `you` / fresh-target destination — and the declared-source form
     /// whose destination is the effect's own source.
+    /// CR 614.9 + CR 614.5: the passive whole-event "next time" redirection
+    /// (Mirrorwood Treefolk) — a self recipient, a chosen destination, no
+    /// amount; a compound recipient ("~ and/or you" — Glarecaster) declines.
+    #[test]
+    fn next_time_damage_dealt_redirect_reads_the_whole_event() {
+        let ctx = ParseContext::default();
+        assert!(matches!(
+            parse_oneshot_damage_replacement(
+                "the next time damage would be dealt to ~ this turn, that damage is dealt to any target instead.",
+                &ctx,
+            ),
+            Some(Effect::CreateDamageReplacement {
+                redirect_to: Some(DamageRedirectTarget::ChosenTarget),
+                redirect_object_filter: Some(TargetFilter::Any),
+                recipient_object_filter: Some(TargetFilter::SelfRef),
+                redirect_amount: None,
+                redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                ..
+            })
+        ));
+        assert!(parse_oneshot_next_time_damage_dealt_redirect(
+            "the next time damage would be dealt to ~ and/or you this turn, that damage is dealt to any target instead."
+        )
+        .is_none());
+    }
+
     #[test]
     fn continuous_target_recipient_redirects_read_every_destination() {
         let parse = |text: &str| {

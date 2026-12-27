@@ -6828,3 +6828,66 @@ fn stonewise_fortifier_has_no_coverage_gaps() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+const MIRRORWOOD_TREEFOLK: &str = "{2}{R}{W}: The next time damage would be dealt to this creature this turn, that damage is dealt to any target instead.";
+
+/// P0 activates Mirrorwood Treefolk at P1's Hill Giant (when `activate`), then
+/// Shocks the Treefolk twice. Returns (the Treefolk's zone, damage on the
+/// Treefolk, damage on the Giant).
+fn mirrorwood_treefolk_shocked_twice(activate: bool) -> (Zone, u32, u32) {
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let treefolk = sc
+        .add_creature_from_oracle(P0, "Mirrorwood Treefolk", 2, 4, MIRRORWOOD_TREEFOLK)
+        .id();
+    sc.add_basic_land(P0, ManaColor::Red);
+    for _ in 0..3 {
+        sc.add_basic_land(P0, ManaColor::White);
+    }
+    let shocks: Vec<ObjectId> = (0..2)
+        .map(|_| {
+            sc.add_spell_to_hand_from_oracle(P0, "Shock", true, SHOCK)
+                .with_mana_cost(ManaCost::zero())
+                .id()
+        })
+        .collect();
+    let giant = sc.add_creature(P1, "Hill Giant", 3, 3).id();
+    let mut runner = sc.build();
+    if activate {
+        runner.activate(treefolk, 0).target_object(giant).resolve();
+        pass_until_stack_empty(&mut runner);
+    }
+    for shock in shocks {
+        runner.cast(shock).target_objects(&[treefolk]).resolve();
+        pass_until_stack_empty(&mut runner);
+    }
+    let s = runner.state();
+    (
+        s.objects[&treefolk].zone,
+        s.objects[&treefolk].damage_marked,
+        s.objects[&giant].damage_marked,
+    )
+}
+
+/// CR 614.9 + CR 614.5: only the next damage event is redirected; without the
+/// shield the 2/4 Treefolk dies to the two Shocks.
+#[test]
+fn mirrorwood_treefolk_redirects_only_the_next_damage() {
+    assert_eq!(
+        mirrorwood_treefolk_shocked_twice(true),
+        (Zone::Battlefield, 2, 2)
+    );
+    assert_eq!(mirrorwood_treefolk_shocked_twice(false).0, Zone::Graveyard);
+}
+
+#[test]
+fn mirrorwood_treefolk_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Mirrorwood Treefolk",
+        &[],
+        &["Creature"],
+        &["Treefolk"],
+        MIRRORWOOD_TREEFOLK,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
