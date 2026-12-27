@@ -5623,5 +5623,36 @@ fn activate_only_before_blockers_are_declared_is_a_window() {
         dagger.abilities[0].activation_restrictions,
         vec![ActivationRestriction::BeforeBlockersDeclared]
     );
-    assert!(!format!("{dagger:?}").contains("Unimplemented"), "{dagger:?}");
+    assert!(
+        !format!("{dagger:?}").contains("Unimplemented"),
+        "{dagger:?}"
+    );
+}
+
+/// CR 510.1a: the base-form predicate "assign no combat damage" after a
+/// causative "have" is the same transient grant (Cloak of Confusion).
+#[test]
+fn causative_have_assign_no_combat_damage_is_read() {
+    use crate::types::statics::StaticMode;
+    let cloak = parse(
+        "Enchant creature you control\nWhenever enchanted creature attacks and isn't blocked, you may have it assign no combat damage this turn. If you do, defending player discards a card at random.",
+        "Cloak of Confusion",
+        &[],
+        &["Enchantment"],
+        &["Aura"],
+    );
+    let execute = cloak.triggers[0].execute.as_deref().expect("execute");
+    assert!(execute.optional);
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &*execute.effect
+    else {
+        panic!("{execute:?}");
+    };
+    assert_eq!(static_abilities[0].mode, StaticMode::AssignNoCombatDamage);
+    assert_eq!(
+        static_abilities[0].affected,
+        Some(TargetFilter::TriggeringSource)
+    );
+    assert!(!format!("{cloak:?}").contains("Unimplemented"), "{cloak:?}");
 }

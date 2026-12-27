@@ -3162,8 +3162,14 @@ fn try_parse_subject_restriction_clause(
     }
 
     // CR 510.1a: "[subject] assigns no combat damage [this turn/this combat]"
-    // Transient rule modification that prevents combat damage assignment.
-    if let Some((before, after)) = tp.split_around(" assigns no combat damage") {
+    // Transient rule modification that prevents combat damage assignment. The
+    // base form "assign" is the same predicate after a causative "have"
+    // (Cloak of Confusion: "you may have it assign no combat damage this
+    // turn" — `try_parse_have_redirection` strips the "have").
+    if let Some((before, after)) = tp
+        .split_around(" assigns no combat damage")
+        .or_else(|| tp.split_around(" assign no combat damage"))
+    {
         let subject = before.original.trim();
         let application =
             parse_subject_application_for(subject, ctx, AnaphorConsumer::AffectedObject)?;

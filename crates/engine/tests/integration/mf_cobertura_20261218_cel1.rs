@@ -36052,3 +36052,68 @@ fn acidic_dagger_cannot_activate_after_blockers_are_declared() {
         (false, Zone::Battlefield, Zone::Battlefield)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Cloak of Confusion — "you may have it assign no combat damage this turn".
+// ---------------------------------------------------------------------------
+
+const CLOAK_OF_CONFUSION: &str = "Enchant creature you control\nWhenever enchanted creature attacks and isn't blocked, you may have it assign no combat damage this turn. If you do, defending player discards a card at random.";
+
+/// O Urso 2/2 de P0, encantado com a Cloak, ataca sem bloqueio; P0 aceita ou
+/// recusa (`accept`). Devolve (vida perdida por P1, cartas descartadas por P1).
+fn cloak_of_confusion(accept: bool) -> (i32, usize) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let cloak = s
+        .add_enchantment_from_oracle(P0, "Cloak of Confusion", "")
+        .with_subtypes(vec!["Aura"])
+        .from_oracle_text_with_keywords(&["Enchant"], CLOAK_OF_CONFUSION)
+        .id();
+    for i in 0..3 {
+        s.add_card_to_hand(P1, &format!("Mão P1 {i}"));
+    }
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), cloak, bear);
+    let (life_before, hand_before) = (life(&runner, P1), hand_size(&runner, P1));
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bear, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..40 {
+        if runner.state().phase >= Phase::CombatDamage {
+            break;
+        }
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect { accept },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    runner.combat_damage();
+    (
+        life_before - life(&runner, P1),
+        hand_before - hand_size(&runner, P1),
+    )
+}
+
+/// CR 510.1a: aceitando, o Urso não causa dano de combate e P1 descarta uma
+/// carta ao acaso.
+#[test]
+fn cloak_of_confusion_trades_the_damage_for_a_random_discard() {
+    assert_eq!(cloak_of_confusion(true), (0, 1));
+}
+
+/// Controle: recusando, o dano acontece e ninguém descarta.
+#[test]
+fn cloak_of_confusion_declined_deals_the_damage() {
+    assert_eq!(cloak_of_confusion(false), (2, 0));
+}
