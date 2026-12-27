@@ -4092,6 +4092,54 @@ fn parse_dealt_damage_this_way_dies_trigger(
     Some(trigger)
 }
 
+/// CR 701.14a + CR 603.7c + CR 700.4: Parse delayed "a creature that fought
+/// this way dies [this turn]" (T'Pring, Never Parted). The creatures that
+/// fought are the creating resolution's published set, so the subject is the
+/// typed phrase narrowed to the `TrackedSet(0)` sentinel the delayed trigger
+/// binds when it is created. A declined or impossible fight publishes no
+/// fighter, and the trigger then watches nothing.
+fn parse_fought_this_way_dies_trigger(
+    condition_text: &str,
+    ctx: &mut ParseContext,
+) -> Option<TriggerDefinition> {
+    let condition_lower = condition_text.to_lowercase();
+    let (rest, subject) = take_until::<_, _, OracleError<'_>>(" that fought this way dies")
+        .parse(condition_lower.as_str())
+        .ok()?;
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>(" that fought this way dies"),
+        opt(tag(" this turn")),
+        eof,
+    )
+        .parse(rest)
+        .ok()?;
+    debug_assert!(rest.is_empty());
+
+    let (valid_card, rem) =
+        parse_type_phrase_folding_with_ctx(subject, &mut ctx.clone_player_antecedents());
+    if !rem.trim().is_empty() || matches!(valid_card, TargetFilter::Any) {
+        ctx.push_diagnostic(OracleDiagnostic::TargetFallback {
+            context: "unrecognized delayed fight subject".into(),
+            text: subject.trim().into(),
+            line_index: 0,
+        });
+        return None;
+    }
+
+    let mut trigger = TriggerDefinition::new(TriggerMode::ChangesZone);
+    trigger.origin = Some(Zone::Battlefield);
+    trigger.destination = Some(Zone::Graveyard);
+    trigger.valid_card = Some(TargetFilter::And {
+        filters: vec![
+            valid_card,
+            TargetFilter::TrackedSet {
+                id: TrackedSetId(0),
+            },
+        ],
+    });
+    Some(trigger)
+}
+
 /// Delegates to the shared word-boundary scanning primitive in `oracle_nom::primitives`.
 fn scan_contains_phrase(text: &str, phrase: &str) -> bool {
     nom_primitives::scan_contains(text, phrase)
@@ -4839,6 +4887,7 @@ fn try_parse_whenever_this_turn_from<'a>(
         None | Some((DelayedPlayerDamageAdmission::OutsideFamily, _)) => (
             false,
             parse_dealt_damage_this_way_dies_trigger(condition_text, &mut inner_ctx)
+                .or_else(|| parse_fought_this_way_dies_trigger(condition_text, &mut inner_ctx))
                 .unwrap_or_else(|| {
                     let (_, trigger_def) = super::oracle_trigger::parse_trigger_condition(
                         condition_text,

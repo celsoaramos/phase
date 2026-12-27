@@ -20982,6 +20982,10 @@ fn affected_objects_from_events(
                 _ => None,
             })
             .collect(),
+        // CR 701.14a + CR 608.2c: "a creature that fought this way" names both
+        // fighters, including one dealt no damage; a fight that did not happen
+        // (CR 701.14b) names none.
+        Effect::Fight { .. } => fight::fought_this_resolution(state, ability),
         _ => {
             let dest_zone = match effect {
                 Effect::ChangeZone { destination, .. }

@@ -5160,3 +5160,56 @@ fn ashnod_reads_permanents_sacrificed_to_activate_it() {
     );
     assert!(body.optional, "{body:#?}");
 }
+
+#[test]
+fn tpring_watches_the_creatures_that_fought_this_way() {
+    use crate::types::ability::{DelayedTriggerCondition, Effect, TargetFilter};
+    use crate::types::identifiers::TrackedSetId;
+    let tpring = parse(
+        "Kal-if-fee — When T'Pring enters, choose another target creature you control and target creature an opponent controls. You may have the chosen creatures fight each other. Whenever a creature that fought this way dies this turn, you draw a card.",
+        "T'Pring, Never Parted",
+        &[],
+        &["Legendary", "Creature"],
+        &["Vulcan", "Citizen"],
+    );
+    assert_eq!(tpring.triggers.len(), 1, "{:#?}", tpring.triggers);
+    let mut node = tpring.triggers[0].execute.as_deref();
+    let mut fight = None;
+    let mut delayed = None;
+    while let Some(def) = node {
+        match &*def.effect {
+            Effect::Fight { .. } => fight = Some(def),
+            Effect::CreateDelayedTrigger { .. } => delayed = Some(def),
+            _ => {}
+        }
+        node = def.sub_ability.as_deref();
+    }
+    assert!(fight.expect("fight").optional, "{:#?}", tpring.triggers);
+    let Effect::CreateDelayedTrigger {
+        condition: DelayedTriggerCondition::WheneverEvent { trigger, .. },
+        effect,
+        uses_tracked_set,
+    } = &*delayed.expect("delayed trigger").effect
+    else {
+        panic!("{:#?}", tpring.triggers);
+    };
+    assert!(*uses_tracked_set);
+    assert_eq!(trigger.origin, Some(crate::types::zones::Zone::Battlefield));
+    assert_eq!(
+        trigger.destination,
+        Some(crate::types::zones::Zone::Graveyard)
+    );
+    let Some(TargetFilter::And { filters }) = &trigger.valid_card else {
+        panic!("{trigger:#?}");
+    };
+    assert!(
+        filters.contains(&TargetFilter::TrackedSet {
+            id: TrackedSetId(0)
+        }),
+        "{trigger:#?}"
+    );
+    assert!(
+        matches!(&*effect.effect, Effect::Draw { .. }),
+        "{effect:#?}"
+    );
+}

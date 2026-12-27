@@ -81,6 +81,37 @@ fn payload_names_tracked_set(effect: &Effect) -> bool {
         .is_some_and(super::filter_references_tracked_set)
 }
 
+/// CR 603.7c + CR 608.2c: does a future event's object filter name the
+/// creating resolution's set through the explicit `TrackedSet(0)` sentinel
+/// ("whenever a creature that fought this way dies")? Such a condition names
+/// that publication, so an empty one is still its referent: an older set must
+/// never stand in for a population this resolution left empty.
+fn event_condition_names_tracked_set(condition: &DelayedTriggerCondition) -> bool {
+    fn names_sentinel(filter: &TargetFilter) -> bool {
+        match filter {
+            TargetFilter::TrackedSet {
+                id: TrackedSetId(0),
+            } => true,
+            TargetFilter::And { filters } | TargetFilter::Or { filters } => {
+                filters.iter().any(names_sentinel)
+            }
+            TargetFilter::Not { filter } => names_sentinel(filter),
+            _ => false,
+        }
+    }
+    let DelayedTriggerCondition::WheneverEvent { trigger, .. } = condition else {
+        return false;
+    };
+    [
+        &trigger.valid_card,
+        &trigger.valid_source,
+        &trigger.valid_target,
+    ]
+    .into_iter()
+    .flatten()
+    .any(names_sentinel)
+}
+
 fn declared_death_watch_slot(condition: &DelayedTriggerCondition) -> Option<usize> {
     use crate::types::ability::{TriggerDefinition, WheneverEventExpiry};
     use crate::types::triggers::TriggerMode;
@@ -304,7 +335,9 @@ pub fn resolve(
         ) {
             // CR 400.7j: a payload naming the source finds only what this ability's own move moved, so it binds that publication as is, empty included.
             state.chain_tracked_set_id
-        } else if payload_names_tracked_set(&effect_def.effect) {
+        } else if payload_names_tracked_set(&effect_def.effect)
+            || event_condition_names_tracked_set(&condition)
+        {
             // CR 608.2c: the set is named, so a chain publication IS the
             // referent — empty included. With no chain publication at all
             // (a manually built ability, or a publisher that ran in an earlier

@@ -34414,3 +34414,151 @@ fn ashnod_ignores_a_treasure_sacrificed_for_mana() {
     );
     assert_eq!(hand_size(&runner, P0), hand + 1);
 }
+
+// --- T'Pring, Never Parted: "a creature that fought this way dies this turn" ---
+
+const TPRING_NEVER_PARTED: &str = "Kal-if-fee — When T'Pring enters, choose another target creature you control and target creature an opponent controls. You may have the chosen creatures fight each other. Whenever a creature that fought this way dies this turn, you draw a card.";
+
+struct TpringBoard {
+    runner: GameRunner,
+    tpring: ObjectId,
+    mine: ObjectId,
+    theirs: ObjectId,
+    bystander: ObjectId,
+    bolt: ObjectId,
+}
+
+/// P0 tem uma criatura 2/2 e T'Pring na mão; P1 tem uma 3/3 e outra 1/1 que
+/// nunca luta. Um raio de 3 de custo zero fica na mão de P0.
+fn tpring_board() -> TpringBoard {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let tpring = {
+        let mut b = s.add_creature_to_hand(P0, "T'Pring, Never Parted", 3, 3);
+        b.with_mana_cost(free())
+            .with_subtypes(vec!["Vulcan", "Citizen"])
+            .from_oracle_text(TPRING_NEVER_PARTED);
+        b.id()
+    };
+    let mine = s.add_creature(P0, "Lutadora Aliada", 2, 2).id();
+    let theirs = s.add_creature(P1, "Lutadora Rival", 3, 3).id();
+    let bystander = s.add_creature(P1, "Espectadora", 1, 1).id();
+    let bolt = s
+        .add_spell_to_hand(P0, "Raio Triplo", true)
+        .with_mana_cost(free())
+        .from_oracle_text("This spell deals 3 damage to target creature.")
+        .id();
+    for i in 0..6 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    TpringBoard {
+        runner: s.build(),
+        tpring,
+        mine,
+        theirs,
+        bystander,
+        bolt,
+    }
+}
+
+/// Resolve a pilha escolhendo `targets` na ordem pedida e respondendo à luta
+/// opcional com `fight`.
+fn tpring_drive(runner: &mut GameRunner, targets: &[ObjectId], fight: bool) {
+    let mut queue = targets.iter().copied();
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(queue.next().expect("alvo previsto"))),
+                }
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: fight }
+            }
+            other => panic!("pedido inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    panic!("a pilha não esvaziou");
+}
+
+#[test]
+fn tpring_draws_for_each_creature_that_fought_and_died_this_turn() {
+    let TpringBoard {
+        mut runner,
+        tpring,
+        mine,
+        theirs,
+        bystander,
+        bolt,
+    } = tpring_board();
+    assert!(try_cast(&mut runner, tpring), "conjura T'Pring");
+    let hand_after_cast = hand_size(&runner, P0);
+    tpring_drive(&mut runner, &[mine, theirs], true);
+
+    // A aliada 2/2 levou 3 e morreu: uma carta. A rival 3/3 levou 2 e vive.
+    assert_eq!(runner.state().objects[&mine].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&theirs].zone, Zone::Battlefield);
+    assert_eq!(hand_size(&runner, P0), hand_after_cast + 1);
+
+    // A espectadora nunca lutou: morrer não compra nada.
+    assert!(try_cast(&mut runner, bolt), "conjura o raio");
+    tpring_drive(&mut runner, &[bystander], true);
+    assert_eq!(runner.state().objects[&bystander].zone, Zone::Graveyard);
+    assert_eq!(hand_size(&runner, P0), hand_after_cast);
+}
+
+#[test]
+fn tpring_draws_again_when_the_other_fighter_dies_later_this_turn() {
+    let TpringBoard {
+        mut runner,
+        tpring,
+        mine,
+        theirs,
+        bolt,
+        ..
+    } = tpring_board();
+    assert!(try_cast(&mut runner, tpring), "conjura T'Pring");
+    let hand_after_cast = hand_size(&runner, P0);
+    tpring_drive(&mut runner, &[mine, theirs], true);
+    assert_eq!(hand_size(&runner, P0), hand_after_cast + 1);
+
+    // O raio sai da mão (-1) e mata a rival, que lutou: mais uma carta (+1).
+    assert!(try_cast(&mut runner, bolt), "conjura o raio");
+    tpring_drive(&mut runner, &[theirs], true);
+    assert_eq!(runner.state().objects[&theirs].zone, Zone::Graveyard);
+    assert_eq!(hand_size(&runner, P0), hand_after_cast + 1);
+}
+
+#[test]
+fn tpring_declined_fight_watches_no_creature() {
+    let TpringBoard {
+        mut runner,
+        tpring,
+        mine,
+        theirs,
+        bolt,
+        ..
+    } = tpring_board();
+    // Um conjunto antigo, deixado por outra resolução, contém a rival.
+    {
+        let state = runner.state_mut();
+        let id = engine::types::identifiers::TrackedSetId(state.next_tracked_set_id);
+        state.next_tracked_set_id += 1;
+        state.tracked_object_sets.insert(id, vec![theirs]);
+        state.chain_tracked_set_id = None;
+    }
+    assert!(try_cast(&mut runner, tpring), "conjura T'Pring");
+    let hand_after_cast = hand_size(&runner, P0);
+    tpring_drive(&mut runner, &[mine, theirs], false);
+    assert_eq!(runner.state().objects[&mine].zone, Zone::Battlefield);
+    assert_eq!(hand_size(&runner, P0), hand_after_cast);
+
+    // Sem luta, a rival não lutou: morrer não compra nada (só o raio sai).
+    assert!(try_cast(&mut runner, bolt), "conjura o raio");
+    tpring_drive(&mut runner, &[theirs], false);
+    assert_eq!(runner.state().objects[&theirs].zone, Zone::Graveyard);
+    assert_eq!(hand_size(&runner, P0), hand_after_cast - 1);
+}
