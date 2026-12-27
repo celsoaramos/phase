@@ -387,6 +387,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
         QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::SharedCardTypes { .. } => true,

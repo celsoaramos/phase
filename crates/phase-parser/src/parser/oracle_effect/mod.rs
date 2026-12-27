@@ -22351,6 +22351,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -33277,6 +33278,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::CostXPaid
             | QuantityRef::KickerCount
             | QuantityRef::AdditionalCostPaymentCount
+            | QuantityRef::AdditionalCostCountersRemoved
             | QuantityRef::AdditionalCostPaymentCountFor { .. }
             | QuantityRef::ConvokedCreatureCount
             | QuantityRef::TimesCostPaidThisResolution

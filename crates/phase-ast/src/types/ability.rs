@@ -11815,6 +11815,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -12741,6 +12742,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -15406,6 +15408,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::DungeonsCompleted
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -17326,6 +17329,13 @@ pub enum QuantityRef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         origin_ordinal: Option<u32>,
     },
+    /// CR 601.2f + CR 122.1: Number of counters removed to pay the source
+    /// spell's optional additional cost — "This spell costs {2} less to cast
+    /// for each counter removed this way" (Hierophant Bio-Titan). The count is
+    /// a fact of the cost payment (CR 601.2h), so the cast's cost authority
+    /// applies the reduction as that payment is made; nothing else can observe
+    /// it, and any other read is 0.
+    AdditionalCostCountersRemoved,
     /// CR 702.51c: Number of creatures that convoked the source spell or the
     /// spell that became the source permanent. Reads `GameObject::convoked_creatures`;
     /// ETB replacement contexts resolve against the entering object.
@@ -17641,6 +17651,7 @@ impl QuantityRef {
             | QuantityRef::CostXPaid
             | QuantityRef::KickerCount
             | QuantityRef::AdditionalCostPaymentCount
+            | QuantityRef::AdditionalCostCountersRemoved
             | QuantityRef::AdditionalCostPaymentCountFor { .. }
             | QuantityRef::ConvokedCreatureCount
             | QuantityRef::TimesCostPaidThisResolution
@@ -17821,6 +17832,7 @@ impl QuantityRef {
             | QuantityRef::CostXPaid
             | QuantityRef::KickerCount
             | QuantityRef::AdditionalCostPaymentCount
+            | QuantityRef::AdditionalCostCountersRemoved
             | QuantityRef::AdditionalCostPaymentCountFor { .. }
             | QuantityRef::ConvokedCreatureCount
             | QuantityRef::TimesCostPaidThisResolution
@@ -17948,6 +17960,7 @@ impl QuantityRef {
             | QuantityRef::CostXPaid
             | QuantityRef::KickerCount
             | QuantityRef::AdditionalCostPaymentCount
+            | QuantityRef::AdditionalCostCountersRemoved
             | QuantityRef::AdditionalCostPaymentCountFor { .. }
             | QuantityRef::ConvokedCreatureCount
             | QuantityRef::TimesCostPaidThisResolution
@@ -18911,6 +18924,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::ChosenNumber | QuantityRef::DescendedThisTurn
         | QuantityRef::DungeonsCompleted | QuantityRef::CostXPaid | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount | QuantityRef::AdditionalCostPaymentCountFor { .. }
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::ConvokedCreatureCount | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ColorsInCommandersColorIdentity | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::VoteCount { .. } => ObjectScopeRead::Unscoped,
@@ -33472,6 +33486,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution

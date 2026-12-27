@@ -3036,7 +3036,9 @@ fn illusionists_gambit_cant_be_cast_outside_the_declare_blockers_step() {
         })
         .id();
     let mut runner = sc.build();
-    runner.act(engine::types::actions::GameAction::PassPriority).expect("pass");
+    runner
+        .act(engine::types::actions::GameAction::PassPriority)
+        .expect("pass");
     let state = runner.state();
     assert!(
         !engine::ai_support::legal_actions(state).iter().any(|a| matches!(
@@ -3202,7 +3204,10 @@ fn odric_controller_declares_the_defenders_blocks() {
         .runner
         .declare_blockers(&[(board.bear, board.others[0])])
         .expect("P0 declares P1's block");
-    assert_eq!(blocker_pairs(&board.runner), vec![(board.bear, board.others[0])]);
+    assert_eq!(
+        blocker_pairs(&board.runner),
+        vec![(board.bear, board.others[0])]
+    );
     assert!(!blocker_pairs(&board.runner)
         .iter()
         .any(|(b, _)| *b == board.wall));
@@ -3380,7 +3385,10 @@ fn hordechief_without_activation_leaves_blocks_to_the_defender() {
         ),
         "the defender declares, got {prompt:?}"
     );
-    board.runner.declare_blockers(&[]).expect("no block is legal");
+    board
+        .runner
+        .declare_blockers(&[])
+        .expect("no block is legal");
 }
 
 #[test]
@@ -3512,7 +3520,10 @@ fn master_warcraft_uncast_leaves_attacks_to_the_active_player() {
     use engine::types::actions::GameAction;
     use engine::types::game_state::WaitingFor;
     let mut board = warcraft_board();
-    board.runner.act(GameAction::PassPriority).expect("P0 passes");
+    board
+        .runner
+        .act(GameAction::PassPriority)
+        .expect("P0 passes");
     let prompt = pass_to_declaration(&mut board.runner);
     assert!(
         matches!(
@@ -3531,6 +3542,187 @@ fn master_warcraft_uncast_leaves_attacks_to_the_active_player() {
 fn master_warcraft_face_has_no_coverage_gap() {
     assert_eq!(
         gaps_with_subtypes("Master Warcraft", &[], &["Instant"], &[], MASTER_WARCRAFT),
+        Vec::<String>::new()
+    );
+}
+
+const HIEROPHANT_BIO_TITAN: &str = "Frenzied Metabolism — As an additional cost to cast this spell, you may remove any number of +1/+1 counters from among creatures you control. This spell costs {2} less to cast for each counter removed this way.\nReach, vigilance, ward {2}\nTitanic — This creature can't be blocked by creatures with power 2 or less.";
+
+struct BioTitanBoard {
+    runner: GameRunner,
+    titan: ObjectId,
+    elf_a: ObjectId,
+    elf_b: ObjectId,
+    forests: Vec<ObjectId>,
+}
+
+/// P0 holds Hierophant Bio-Titan with `forests` Forests and controls two
+/// creatures carrying three and two +1/+1 counters.
+fn bio_titan_board(forests: usize) -> BioTitanBoard {
+    let mut sc = GameScenario::new_n_player(2, 61);
+    sc.at_phase(Phase::PreCombatMain);
+    let forests = (0..forests)
+        .map(|_| sc.add_basic_land(P0, ManaColor::Green))
+        .collect();
+    let elf_a = sc.add_creature(P0, "Elf A", 1, 1).id();
+    let elf_b = sc.add_creature(P0, "Elf B", 1, 1).id();
+    sc.with_counter(elf_a, CounterType::Plus1Plus1, 3);
+    sc.with_counter(elf_b, CounterType::Plus1Plus1, 2);
+    let titan = sc
+        .add_creature_to_hand_from_oracle(P0, "Hierophant Bio-Titan", 12, 12, HIEROPHANT_BIO_TITAN)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green, ManaCostShard::Green],
+            generic: 10,
+        })
+        .id();
+    BioTitanBoard {
+        runner: sc.build(),
+        titan,
+        elf_a,
+        elf_b,
+        forests,
+    }
+}
+
+/// Casts the Titan, paying the optional cost with `removals` (none declines
+/// it), and resolves it. Returns whether the cast was accepted.
+fn cast_bio_titan(board: &mut BioTitanBoard, removals: &[(ObjectId, u32)]) -> bool {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CounterCostChoice, WaitingFor};
+    let titan = board.titan;
+    let runner = &mut board.runner;
+    let card_id = runner.state().objects[&titan].card_id;
+    if runner
+        .act(GameAction::CastSpell {
+            object_id: titan,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .is_err()
+    {
+        return false;
+    }
+    let total: u32 = removals.iter().map(|(_, n)| n).sum();
+    for _ in 0..12 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::OptionalCostChoice { .. } => GameAction::DecideOptionalCost {
+                index: if removals.is_empty() { 1 } else { 0 },
+            },
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: total },
+            WaitingFor::PayCost { .. } => GameAction::ChooseRemoveCounterCostDistribution {
+                distribution: removals
+                    .iter()
+                    .map(|&(object_id, count)| CounterCostChoice {
+                        object_id,
+                        counter_type: CounterType::Plus1Plus1,
+                        count,
+                    })
+                    .collect(),
+            },
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+            _ => break,
+        };
+        if runner.act(action).is_err() {
+            return false;
+        }
+    }
+    if runner.state().stack.is_empty() {
+        return false;
+    }
+    runner.resolve_top();
+    true
+}
+
+fn untapped(board: &BioTitanBoard) -> usize {
+    board
+        .forests
+        .iter()
+        .filter(|id| !board.runner.state().objects[id].tapped)
+        .count()
+}
+
+/// CR 601.2b + CR 601.2f + CR 601.2h: removing five +1/+1 counters from among
+/// two creatures takes {10} off the Titan, so two Forests cast it.
+#[test]
+fn bio_titan_costs_two_less_for_each_counter_removed() {
+    let mut board = bio_titan_board(2);
+    let (a, b) = (board.elf_a, board.elf_b);
+    assert!(cast_bio_titan(&mut board, &[(a, 3), (b, 2)]));
+    let state = board.runner.state();
+    assert_eq!(state.objects[&board.titan].zone, Zone::Battlefield);
+    assert_eq!(
+        state.objects[&a]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+        0
+    );
+    assert_eq!(
+        state.objects[&b]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+        0
+    );
+    assert_eq!(untapped(&board), 0);
+}
+
+/// Removing three counters takes only {6} off: {4}{G}{G} taps six of seven
+/// Forests and leaves the two counters on the other creature.
+#[test]
+fn bio_titan_reduction_follows_the_counters_actually_removed() {
+    let mut board = bio_titan_board(7);
+    let (a, b) = (board.elf_a, board.elf_b);
+    assert!(cast_bio_titan(&mut board, &[(a, 3)]));
+    let state = board.runner.state();
+    assert_eq!(state.objects[&board.titan].zone, Zone::Battlefield);
+    assert_eq!(
+        state.objects[&b]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied(),
+        Some(2)
+    );
+    assert_eq!(untapped(&board), 1);
+}
+
+/// Control: declining the optional cost keeps the full {10}{G}{G}; with only
+/// two Forests the Titan can't be cast and the counters stay.
+#[test]
+fn bio_titan_without_removing_counters_costs_full_price() {
+    let mut board = bio_titan_board(2);
+    let (a, titan) = (board.elf_a, board.titan);
+    assert!(!cast_bio_titan(&mut board, &[]));
+    let state = board.runner.state();
+    assert_ne!(state.objects[&titan].zone, Zone::Battlefield);
+    assert_eq!(
+        state.objects[&a]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied(),
+        Some(3)
+    );
+}
+
+#[test]
+fn bio_titan_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Hierophant Bio-Titan",
+            &[
+                "Reach",
+                "Vigilance",
+                "Ward",
+                "Titanic",
+                "Frenzied Metabolism"
+            ],
+            &["Creature"],
+            &["Tyranid"],
+            HIEROPHANT_BIO_TITAN
+        ),
         Vec::<String>::new()
     );
 }

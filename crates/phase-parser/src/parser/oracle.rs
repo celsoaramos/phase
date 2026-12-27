@@ -3160,6 +3160,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -8845,12 +8846,31 @@ fn parse_normalized_oracle_ir(
             }
             if let Some(reduction_text) = trailing_reduction {
                 if let Some(mut def) = parse_static_line(reduction_text) {
+                    // CR 601.2f + CR 601.2h + CR 122.1: when the linked optional additional
+                    // cost removes counters, "for each counter removed this way" counts the
+                    // counters that payment removed (Hierophant Bio-Titan), a fact the cast's
+                    // cost authority reads as the payment is made.
+                    if let StaticMode::ModifyCost {
+                        dynamic_count: dynamic @ Some(QuantityRef::PreviousEffectAmount { .. }),
+                        ..
+                    } = &mut def.mode
+                    {
+                        if matches!(
+                            result.additional_cost,
+                            Some(AdditionalCost::Optional {
+                                cost: AbilityCost::RemoveCounter { .. },
+                                ..
+                            })
+                        ) {
+                            *dynamic = Some(QuantityRef::AdditionalCostCountersRemoved);
+                        }
+                    }
                     // CR 601.2f + CR 608.2c: a reduction linked to this spell's additional cost
                     // counts what that cost did "this way". `PreviousEffectAmount` is the
                     // look-back at the preceding instruction of a resolving ability; while the
                     // spell is being cast no instruction has been followed, so it cannot be the
-                    // count of counters removed to pay the cost (Hierophant Bio-Titan). Surface
-                    // the reduction instead of lowering a static that reads the wrong authority.
+                    // count of anything another kind of cost did. Surface the reduction instead
+                    // of lowering a static that reads the wrong authority.
                     if matches!(
                         &def.mode,
                         StaticMode::ModifyCost {
