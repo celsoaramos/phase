@@ -1460,6 +1460,11 @@ pub(crate) fn parse_static_line_inner(
         return Some(def);
     }
 
+    // CR 601.2b + CR 614.1c: an elective additional cost granted to spells.
+    if let Some(def) = try_parse_granted_spell_additional_cost(&text, &lower) {
+        return Some(def);
+    }
+
     if let Some(mode) = parse_max_combat_creatures_static(&lower) {
         return Some(StaticDefinition::new(mode).description(text.to_string()));
     }

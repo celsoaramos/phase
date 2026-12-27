@@ -3394,6 +3394,54 @@ fn static_spell_keyword_grants<'a>(
         .collect()
 }
 
+/// CR 601.2b + CR 611.3b: each functioning `GrantSpellAdditionalCost` static
+/// whose `affected` filter admits this spell, with the permanent generating it,
+/// the elective cost it grants, and that cost's per-payment entry counter
+/// (Chorus of the Conclave), in scan order.
+pub(super) fn granted_spell_additional_costs(
+    state: &GameState,
+    caster: PlayerId,
+    object_id: ObjectId,
+) -> Vec<(
+    ObjectId,
+    crate::types::ability::AdditionalCost,
+    Option<crate::types::counter::CounterType>,
+)> {
+    if !static_kind_present(state, StaticModeKind::GrantSpellAdditionalCost) {
+        return Vec::new();
+    }
+    let Some(spell_obj) = state.objects.get(&object_id) else {
+        return Vec::new();
+    };
+    let origin_zone = spell_cast_origin_zone(state, spell_obj);
+    super::functioning_abilities::game_active_statics(state)
+        .filter_map(|(source_obj, def)| {
+            let StaticMode::GrantSpellAdditionalCost {
+                cost,
+                entry_counter_per_payment,
+            } = &def.mode
+            else {
+                return None;
+            };
+            def.affected
+                .as_ref()
+                .is_none_or(|filter| {
+                    super::filter::spell_object_matches_filter_from_state_for(
+                        state,
+                        spell_obj,
+                        origin_zone,
+                        caster,
+                        filter,
+                        source_obj.id,
+                        &state.all_creature_types,
+                        false,
+                    )
+                })
+                .then(|| (source_obj.id, cost.clone(), *entry_counter_per_payment))
+        })
+        .collect()
+}
+
 /// CR 601.2i + CR 611.3b: stamp the cast-time snapshot read by the SpellCast
 /// trigger seams: the spell's effective keyword instances, and which
 /// permanents' casualty grants still apply. Taken before the spell is recorded

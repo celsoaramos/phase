@@ -1578,6 +1578,23 @@ pub enum StaticMode {
         spell_filter: Option<TargetFilter>,
         action: AdditionalCostTaxAction,
     },
+    /// CR 601.2b + CR 601.2f: Grants each spell matching the definition's
+    /// `affected` filter an additional cost its caster may choose to pay while
+    /// casting it — Chorus of the Conclave: "As an additional cost to cast
+    /// creature spells, you may pay any amount of mana." Distinct from
+    /// [`StaticMode::ImposeAdditionalCost`], a mandatory tax folded into the
+    /// total cost: this grant is an elective instance in the cast's CR 601.2b
+    /// announcement queue, naming this permanent as its grant source. The
+    /// spell filter lives in `affected`, as for [`StaticMode::CastWithKeyword`].
+    GrantSpellAdditionalCost {
+        cost: super::ability::AdditionalCost,
+        /// CR 614.1c + CR 122.6: the linked "If you do, that creature enters
+        /// with that many additional [counter] counters on it" — one counter of
+        /// this type per payment. Fixed by the payment and carried on the spell,
+        /// so it holds even if this permanent leaves before the spell resolves.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entry_counter_per_payment: Option<super::counter::CounterType>,
+    },
     /// CR 601.2f + CR 118.7: Modifies the generic mana cost of activated abilities
     /// matching a keyword type, in the direction given by `mode`.
     /// E.g., "Ninjutsu abilities you activate cost {1} less to activate." (`Reduce`)
@@ -3031,6 +3048,7 @@ pub enum StaticModeKind {
     AlternativeKeywordCost,
     ModifyCost,
     ImposeAdditionalCost,
+    GrantSpellAdditionalCost,
     ReduceAbilityCost,
     ReduceActionCost,
     ModifyActivationLimit,
@@ -3238,6 +3256,9 @@ impl StaticMode {
             StaticMode::AlternativeKeywordCost { .. } => StaticModeKind::AlternativeKeywordCost,
             StaticMode::ModifyCost { .. } => StaticModeKind::ModifyCost,
             StaticMode::ImposeAdditionalCost { .. } => StaticModeKind::ImposeAdditionalCost,
+            StaticMode::GrantSpellAdditionalCost { .. } => {
+                StaticModeKind::GrantSpellAdditionalCost
+            }
             StaticMode::ReduceAbilityCost { .. } => StaticModeKind::ReduceAbilityCost,
             StaticMode::ReduceActionCost { .. } => StaticModeKind::ReduceActionCost,
             StaticMode::ModifyActivationLimit { .. } => StaticModeKind::ModifyActivationLimit,

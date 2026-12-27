@@ -24798,6 +24798,11 @@ pub enum AdditionalCostOrigin {
     Gift,
     /// An additional cost declared by the spell's own rules text.
     Printed,
+    /// CR 601.2b: an additional cost a permanent's static ability grants the
+    /// spell (Chorus of the Conclave). The instance names that permanent in its
+    /// `grant_source`; a dedicated origin keeps the spell's own "if its
+    /// additional cost was paid" readers from counting this payment.
+    Granted,
     #[default]
     Other,
 }

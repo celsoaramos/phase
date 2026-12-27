@@ -1149,6 +1149,7 @@ type AdditionalCostOrigin =
   | "Teamwork"
   | "Gift"
   | "Printed"
+  | "Granted"
   | "Other";
 
 // CR 118.12 + CR 601.2b + CR 605.3b + CR 702.37e: resumption context after a `PayCost`

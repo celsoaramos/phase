@@ -1771,6 +1771,12 @@ pub struct AdditionalCostInstance {
     /// grant no permanent generates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant_source: Option<ObjectId>,
+    /// CR 614.1c + CR 122.6: each payment of this instance makes the spell's
+    /// permanent enter with one more counter of this type (Chorus of the
+    /// Conclave's "that many additional +1/+1 counters"). `None` for every
+    /// instance without such a linked rider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_counter_per_payment: Option<CounterType>,
 }
 
 /// Identity of one additional cost within a cast.
@@ -1796,11 +1802,17 @@ impl AdditionalCostInstance {
             origin_ordinal: 0,
             cost,
             grant_source: None,
+            entry_counter_per_payment: None,
         }
     }
 
     pub fn with_grant_source(mut self, grant_source: Option<ObjectId>) -> Self {
         self.grant_source = grant_source;
+        self
+    }
+
+    pub fn with_entry_counter_per_payment(mut self, counter: Option<CounterType>) -> Self {
+        self.entry_counter_per_payment = counter;
         self
     }
 
@@ -1814,6 +1826,7 @@ impl AdditionalCostInstance {
             origin_ordinal,
             cost,
             grant_source: None,
+            entry_counter_per_payment: None,
         }
     }
 }
@@ -1835,6 +1848,10 @@ pub struct AdditionalCostInstancePayment {
     /// for, so a trigger reads the payment of its own instance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant_source: Option<ObjectId>,
+    /// CR 614.1c + CR 122.6: the instance's per-payment entry counter, fixed
+    /// when the cost is paid (see `AdditionalCostInstance::entry_counter_per_payment`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_counter_per_payment: Option<CounterType>,
 }
 
 impl AdditionalCostInstancePayment {
@@ -1845,6 +1862,7 @@ impl AdditionalCostInstancePayment {
             count,
             objects_paid: 0,
             grant_source: None,
+            entry_counter_per_payment: None,
         }
     }
 
@@ -1855,6 +1873,7 @@ impl AdditionalCostInstancePayment {
             count,
             objects_paid: 0,
             grant_source: None,
+            entry_counter_per_payment: None,
         }
     }
 }
@@ -2956,6 +2975,7 @@ impl SpellContext {
     pub fn record_payment_for_instance(&mut self, instance: &AdditionalCostInstance, count: u32) {
         self.record_instance_payment(AdditionalCostInstancePayment {
             grant_source: instance.grant_source,
+            entry_counter_per_payment: instance.entry_counter_per_payment,
             ..AdditionalCostInstancePayment::new_with_ordinal(
                 instance.origin,
                 instance.origin_ordinal,

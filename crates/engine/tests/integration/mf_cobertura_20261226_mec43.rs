@@ -8068,3 +8068,99 @@ fn valiant_changeling_has_no_coverage_gaps() {
     )
     .is_empty());
 }
+
+// ── Chorus of the Conclave ─────────────────────────────────────────────────
+// CR 601.2b + CR 601.2f + CR 614.1c: "As an additional cost to cast creature
+// spells, you may pay any amount of mana. If you do, that creature enters with
+// that many additional +1/+1 counters on it." Paying N extra mana is paying
+// {1} N times; the creature enters with N counters.
+
+const CHORUS_OF_THE_CONCLAVE: &str = "Forestwalk (This creature can't be blocked as long as defending player controls a Forest.)\nAs an additional cost to cast creature spells, you may pay any amount of mana. If you do, that creature enters with that many additional +1/+1 counters on it.";
+
+/// Casts Grizzly Bears with five Forests while `chorus_controller` controls
+/// Chorus of the Conclave, paying the granted cost `payments` times when it is
+/// offered. Returns (whether the cost was offered, +1/+1 counters on the
+/// Bears, untapped Forests).
+fn chorus_of_the_conclave(chorus_controller: engine::types::player::PlayerId, payments: u32) -> (bool, u32, usize) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 48);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature(chorus_controller, "Chorus of the Conclave", 3, 8)
+        .from_oracle_text_with_keywords(&["Forestwalk"], CHORUS_OF_THE_CONCLAVE);
+    let forests: Vec<ObjectId> = (0..5)
+        .map(|_| sc.add_basic_land(P0, ManaColor::Green))
+        .collect();
+    let bears = sc
+        .add_creature_to_hand_from_oracle(P0, "Grizzly Bears", 2, 2, "")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        })
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&bears].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: bears,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("Grizzly Bears can be cast");
+    let mut offered = false;
+    let mut paid = 0;
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::OptionalCostChoice { .. } => {
+                offered = true;
+                let pay = paid < payments;
+                paid += u32::from(pay);
+                GameAction::DecideOptionalCost {
+                    index: if pay { 0 } else { 1 },
+                }
+            }
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("the cast proceeds");
+    }
+    let bears_obj = &runner.state().objects[&bears];
+    assert_eq!(bears_obj.zone, Zone::Battlefield);
+    (
+        offered,
+        bears_obj
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+        forests
+            .iter()
+            .filter(|id| !runner.state().objects[id].tapped)
+            .count(),
+    )
+}
+
+#[test]
+fn chorus_of_the_conclave_mana_paid_becomes_counters() {
+    // Three extra mana: {1}{G} + {3} taps all five Forests, three counters.
+    assert_eq!(chorus_of_the_conclave(P0, 3), (true, 3, 0));
+    // Control: declining pays only {1}{G} and adds no counter.
+    assert_eq!(chorus_of_the_conclave(P0, 0), (true, 0, 3));
+    // CR 601.2a: an opponent's Chorus grants nothing to this player's spells.
+    assert_eq!(chorus_of_the_conclave(P1, 3), (false, 0, 3));
+}
+
+#[test]
+fn chorus_of_the_conclave_has_no_coverage_gaps() {
+    assert!(gaps_with_subtypes(
+        "Chorus of the Conclave",
+        &["Forestwalk"],
+        &["Creature"],
+        &["Dryad"],
+        CHORUS_OF_THE_CONCLAVE
+    )
+    .is_empty());
+}

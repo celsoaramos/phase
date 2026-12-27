@@ -17401,6 +17401,9 @@ pub(super) fn build_effective_additional_cost_queue(
     additional_cost_queue.extend(effective_gift_additional_cost_instances(
         state, player, object_id,
     ));
+    additional_cost_queue.extend(effective_granted_additional_cost_instances(
+        state, player, object_id,
+    ));
     // CR 702.78a: Conspire (printed or granted) is an optional additional cost.
     additional_cost_queue.extend(
         effective_conspire_additional_cost(state, player, object_id)
@@ -17408,6 +17411,30 @@ pub(super) fn build_effective_additional_cost_queue(
     );
     additional_cost_queue.extend(printed_linked_additional_cost_instance(state, object_id));
     additional_cost_queue
+}
+
+/// CR 601.2b + CR 611.3b: one queued instance per functioning static that
+/// grants this spell an elective additional cost (Chorus of the Conclave),
+/// naming the permanent that generates it and carrying the cost's linked
+/// per-payment entry counter onto the payment record.
+pub(super) fn effective_granted_additional_cost_instances(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+) -> Vec<AdditionalCostInstance> {
+    super::casting::granted_spell_additional_costs(state, player, object_id)
+        .into_iter()
+        .enumerate()
+        .map(|(ordinal, (source, cost, entry_counter))| {
+            AdditionalCostInstance::new_with_ordinal(
+                AdditionalCostOrigin::Granted,
+                u32::try_from(ordinal).unwrap_or(u32::MAX),
+                cost,
+            )
+            .with_grant_source(Some(source))
+            .with_entry_counter_per_payment(entry_counter)
+        })
+        .collect()
 }
 
 pub(super) fn effective_casualty_additional_cost(
