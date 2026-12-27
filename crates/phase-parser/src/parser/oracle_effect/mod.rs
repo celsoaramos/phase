@@ -13253,6 +13253,25 @@ fn retarget_put_counter_to_parent(effect: &mut Effect) {
     }
 }
 
+/// CR 608.2d: the boundary between the two instructions of an inline "A or B"
+/// choice. A comma-qualified ", or " is the clearer boundary, unless the text
+/// before it still holds an " or " — then that comma closes an "or" list
+/// inside the second instruction ("put a +1/+1 counter on ~ or ~ gains
+/// flying, first strike, or trample", Flowstone Sculpture) and the boundary is
+/// the first " or ".
+fn inline_choice_split(lower: &str) -> Option<(&str, &str)> {
+    match split_around(lower, ", or ") {
+        Some((before, after))
+            if take_until::<_, _, OracleError<'_>>(" or ")
+                .parse(before)
+                .is_err() =>
+        {
+            Some((before, after))
+        }
+        _ => split_around(lower, " or "),
+    }
+}
+
 /// CR 608.2d: Detect inline binary-choice imperatives of the form
 /// "A or B" where both A and B parse independently as supported effects.
 /// Emits `Effect::ChooseOneOf { branches: [A, B] }` so the second branch is
@@ -13370,8 +13389,7 @@ fn try_parse_choose_one_of_inline(
     {
         return None;
     }
-    let (before_lower, after_lower) =
-        split_around(tp.lower, ", or ").or_else(|| split_around(tp.lower, " or "))?;
+    let (before_lower, after_lower) = inline_choice_split(tp.lower)?;
 
     // CR 205.2 + CR 112.1: A bare " or " between two card-type words is a TYPE
     // disjunction ("an instant or sorcery spell", "an artifact or creature
@@ -13549,6 +13567,16 @@ fn try_parse_choose_one_of_inline(
     rebind_anaphoric_generic_effect_subject_to_parent(&left_orig.to_lowercase(), &mut left_def);
     rebind_anaphoric_generic_effect_subject_to_parent(&right_orig.to_lowercase(), &mut right_def);
 
+    // CR 601.2c + CR 608.2d: "put a +1/+1 counter on target creature or that
+    // creature gains …" (Nature's Blessing) — the target is announced as the
+    // ability is put on the stack, before the branch is chosen, and the other
+    // branch names it back. Lift it out of the choice.
+    let shared_target = if scoped_choice_player {
+        None
+    } else {
+        lift_inline_choice_shared_target(&left_orig.to_lowercase(), &mut left_def, &right_def)
+    };
+
     // CR 701.55a vs CR 608.2d: the "faces a villainous choice —" prefix is
     // the only printed villainous-choice instruction; every other inline
     // "A or B" parses ordinary, so Valeyard doubling never touches it.
@@ -13573,7 +13601,66 @@ fn try_parse_choose_one_of_inline(
             )
         }));
     }
+    if let Some(shared_target) = shared_target {
+        let (choice, history) = ability_definition_from_clause(AbilityKind::Spell, clause);
+        let mut outer = parsed_clause(Effect::TargetOnly {
+            target: shared_target,
+        });
+        outer.head_text = Some(String::new());
+        outer.sub_ability = Some(Box::new(choice));
+        carry_nested_clause_history(
+            &mut outer.history,
+            history,
+            crate::parser::oracle_ir::history_provenance::InstructionStep::SubAbility,
+        );
+        return Some(outer);
+    }
     Some(clause)
+}
+
+/// CR 601.2c + CR 608.2c: when the first branch of an inline choice announces
+/// a single target ("target creature") and the second names it back ("that
+/// creature"), the target belongs to the whole ability: the first branch's
+/// slot becomes `ParentTarget` and the announced filter is returned for the
+/// enclosing `TargetOnly`.
+#[inline(never)]
+fn lift_inline_choice_shared_target(
+    left_lower: &str,
+    left: &mut AbilityDefinition,
+    right: &AbilityDefinition,
+) -> Option<TargetFilter> {
+    if left.multi_target.is_some() || !definition_refs_parent_target(right) {
+        return None;
+    }
+    nom_primitives::scan_at_word_boundaries(left_lower, |i| {
+        tag::<_, _, OracleError<'_>>("target ").parse(i)
+    })?;
+    let slot = left.effect.target_filter_mut()?;
+    if !matches!(slot, TargetFilter::Typed(_) | TargetFilter::Or { .. }) {
+        return None;
+    }
+    Some(std::mem::replace(slot, TargetFilter::ParentTarget))
+}
+
+/// CR 608.2c: whether an instruction (or a choice among instructions) names
+/// its parent's target.
+fn definition_refs_parent_target(def: &AbilityDefinition) -> bool {
+    let effect_refs = match &*def.effect {
+        Effect::ChooseOneOf { branches, .. } => branches.iter().any(definition_refs_parent_target),
+        Effect::GenericEffect {
+            static_abilities, ..
+        } => static_abilities.iter().any(|st| {
+            st.affected
+                .as_ref()
+                .is_some_and(crate::types::ability::filter_refs_parent_target)
+        }),
+        effect => crate::types::ability::effect_refs_parent_target(effect),
+    };
+    effect_refs
+        || def
+            .sub_ability
+            .as_deref()
+            .is_some_and(definition_refs_parent_target)
 }
 
 #[inline(never)]

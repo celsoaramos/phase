@@ -36661,3 +36661,135 @@ fn azra_bladeseeker_declined_discard_draws_nothing() {
     assert!(!discarded);
     assert_eq!(hands, vec![1, 1, 1]);
 }
+
+// ---------------------------------------------------------------------------
+// Flowstone Sculpture / Nature's Blessing — "Put a +1/+1 counter on <X> or
+// <X> gains <A>, <B>, or <C>. (This effect lasts indefinitely.)"
+// ---------------------------------------------------------------------------
+
+const FLOWSTONE_SCULPTURE: &str = "{2}, Discard a card: Put a +1/+1 counter on this creature or this creature gains flying, first strike, or trample. (This effect lasts indefinitely.)";
+const NATURES_BLESSING: &str = "{G}{W}, Discard a card: Put a +1/+1 counter on target creature or that creature gains banding, first strike, or trample. (This effect lasts indefinitely. Any creatures with banding, and up to one without, can attack in a band. Bands are blocked as a group. If any creatures with banding a player controls are blocking or being blocked by a creature, that player divides that creature's combat damage, not its controller, among any of the creatures it's being blocked by or is blocking.)";
+
+/// Ativa a habilidade 0 de `source`, escolhendo `target` quando pedido e os
+/// ramos `picks` na ordem; descarta a primeira carta oferecida. Devolve os
+/// rótulos dos ramos oferecidos em cada escolha.
+fn activate_choosing_branches(
+    runner: &mut GameRunner,
+    source: ObjectId,
+    target: Option<ObjectId>,
+    picks: &[usize],
+) -> Vec<Vec<String>> {
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa");
+    let mut picks = picks.iter().copied();
+    let mut offered = Vec::new();
+    let needle = target.map(|t| format!("{t:?}"));
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::ChooseOneOfBranch {
+                branch_descriptions,
+                ..
+            } => {
+                offered.push(branch_descriptions);
+                let index = picks.next().expect("há escolha prevista");
+                runner
+                    .act(GameAction::ChooseBranch { index })
+                    .expect("escolhe o ramo");
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let pick = needle
+                    .as_ref()
+                    .and_then(|n| actions.iter().find(|a| format!("{a:?}").contains(n)))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("há uma ação legal");
+                runner.act(pick).expect("responde");
+            }
+        }
+    }
+    offered
+}
+
+fn flowstone_sculpture(picks: &[usize]) -> (u32, Vec<bool>, Vec<Vec<String>>) {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let sculpture = s
+        .add_creature_from_oracle(P0, "Flowstone Sculpture", 4, 4, FLOWSTONE_SCULPTURE)
+        .as_artifact()
+        .id();
+    s.add_card_to_hand(P0, "Descarte");
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Colorless, ManaType::Colorless]);
+    let offered = activate_choosing_branches(&mut runner, sculpture, None, picks);
+    let obj = &runner.state().objects[&sculpture];
+    let keywords = [Keyword::Flying, Keyword::FirstStrike, Keyword::Trample]
+        .iter()
+        .map(|k| engine::game::keywords::has_keyword(obj, k))
+        .collect();
+    (p1p1(&runner, sculpture), keywords, offered)
+}
+
+/// CR 608.2d: o contador +1/+1 é uma das escolhas.
+#[test]
+fn flowstone_sculpture_can_take_a_counter() {
+    let (counters, keywords, offered) = flowstone_sculpture(&[0]);
+    assert_eq!(counters, 1);
+    assert_eq!(keywords, vec![false, false, false]);
+    assert_eq!(offered[0].len(), 2, "contador ou palavra-chave");
+}
+
+/// CR 608.2d: "gains flying, first strike, or trample" é uma escolha de uma
+/// só palavra-chave, não as três (nem as duas primeiras).
+#[test]
+fn flowstone_sculpture_gains_only_the_chosen_keyword() {
+    let (counters, keywords, offered) = flowstone_sculpture(&[1, 2]);
+    assert_eq!(counters, 0);
+    assert_eq!(keywords, vec![false, false, true], "só trample");
+    assert_eq!(offered[1].len(), 3);
+}
+
+fn natures_blessing(picks: &[usize]) -> (u32, bool, bool) {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let blessing = s
+        .add_enchantment_from_oracle(P0, "Nature's Blessing", NATURES_BLESSING)
+        .id();
+    let target = s.add_creature(P0, "Alvo", 2, 2).id();
+    let other = s.add_creature(P0, "Outra", 2, 2).id();
+    s.add_card_to_hand(P0, "Descarte");
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Green, ManaType::White]);
+    activate_choosing_branches(&mut runner, blessing, Some(target), picks);
+    let obj = &runner.state().objects[&target];
+    let other_untouched = p1p1(&runner, other) == 0
+        && !engine::game::keywords::has_keyword(&runner.state().objects[&other], &Keyword::Trample);
+    (
+        p1p1(&runner, target),
+        engine::game::keywords::has_keyword(obj, &Keyword::Trample),
+        other_untouched,
+    )
+}
+
+/// CR 601.2c + CR 608.2d: o alvo é escolhido ao ativar; o contador vai nele.
+#[test]
+fn natures_blessing_counter_goes_on_the_target() {
+    assert_eq!(natures_blessing(&[0]), (1, false, true));
+}
+
+/// CR 608.2d: a palavra-chave escolhida vai para a mesma criatura-alvo.
+#[test]
+fn natures_blessing_keyword_goes_on_the_target() {
+    assert_eq!(natures_blessing(&[1, 2]), (0, true, true));
+}

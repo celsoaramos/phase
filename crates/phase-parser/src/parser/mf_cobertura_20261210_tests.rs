@@ -5976,3 +5976,84 @@ fn each_player_on_your_team_discard_then_draw() {
         })
     );
 }
+
+/// CR 608.2d: "gains A, B, or C" with no "your choice of" is a choice of one
+/// keyword (an "and" list still grants all of them), and "<instruction> or
+/// <subject> gains A, B, or C" splits at the first "or", the one between the
+/// two instructions (Flowstone Sculpture, Nature's Blessing).
+#[test]
+fn bare_or_keyword_list_is_a_choice() {
+    fn keyword_branches(effect: &Effect) -> Vec<String> {
+        let Effect::ChooseOneOf { branches, .. } = effect else {
+            panic!("expected a choice: {effect:?}");
+        };
+        branches
+            .iter()
+            .map(|b| b.description.clone().unwrap_or_default())
+            .collect()
+    }
+    let card = parse(
+        "{2}: This creature gains flying, first strike, or trample until end of turn.",
+        "Test Choice",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    assert_eq!(keyword_branches(&card.abilities[0].effect).len(), 3);
+
+    let card = parse(
+        "{2}: This creature gains flying and first strike until end of turn.",
+        "Test Conjunction",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    assert!(
+        !matches!(&*card.abilities[0].effect, Effect::ChooseOneOf { .. }),
+        "{:?}",
+        card.abilities[0].effect
+    );
+
+    let card = parse(
+        "{2}, Discard a card: Put a +1/+1 counter on this creature or this creature gains flying, first strike, or trample. (This effect lasts indefinitely.)",
+        "Flowstone Sculpture",
+        &[],
+        &["Artifact", "Creature"],
+        &[],
+    );
+    let Effect::ChooseOneOf { branches, .. } = &*card.abilities[0].effect else {
+        panic!("{:?}", card.abilities[0].effect);
+    };
+    assert_eq!(branches.len(), 2);
+    assert!(matches!(&*branches[0].effect, Effect::PutCounter { .. }));
+    assert_eq!(keyword_branches(&branches[1].effect).len(), 3);
+
+    // CR 601.2c: Nature's Blessing announces "target creature" before the
+    // branch is chosen; both branches act on that target.
+    let card = parse(
+        "{G}{W}, Discard a card: Put a +1/+1 counter on target creature or that creature gains banding, first strike, or trample.",
+        "Nature's Blessing",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let ability = &card.abilities[0];
+    let Effect::TargetOnly {
+        target: TargetFilter::Typed(_),
+    } = &*ability.effect
+    else {
+        panic!("{:?}", ability.effect);
+    };
+    let choice = ability.sub_ability.as_deref().expect("choice");
+    let Effect::ChooseOneOf { branches, .. } = &*choice.effect else {
+        panic!("{:?}", choice.effect);
+    };
+    assert!(matches!(
+        &*branches[0].effect,
+        Effect::PutCounter {
+            target: TargetFilter::ParentTarget,
+            ..
+        }
+    ));
+    assert_eq!(keyword_branches(&branches[1].effect).len(), 3);
+}

@@ -7051,6 +7051,25 @@ fn parse_keyword_choice(
         return Some((operation, keywords, duration));
     }
 
+    // Shape 1c: "gain X, Y, or Z" / "gain X or Y" with no "your choice of"
+    // (Flowstone Sculpture, Nature's Blessing: "gains flying, first strike, or
+    // trample"). CR 608.2d: an "or" list of keywords the object gains is a
+    // choice made as the effect resolves, the same menu as "gain your choice
+    // of". The list's final separator must be "or" (an "and" list grants every
+    // keyword) and every item must be a keyword.
+    if let Ok((choice_text, _)) = tag::<_, _, OracleError<'_>>("gain ").parse(lower.as_str()) {
+        let (keyword_text, duration) = super::strip_trailing_duration(choice_text);
+        if let Some(items) = super::split_bare_disjunctive_choice_list_items(keyword_text.trim()) {
+            if let Some(keywords) = items
+                .iter()
+                .map(|item| parse_granted_keyword_fragment(item.trim()))
+                .collect::<Option<Vec<Keyword>>>()
+            {
+                return Some((KeywordChoiceOperation::Add, keywords, duration));
+            }
+        }
+    }
+
     // Shape 1b: "lose X or Y" with no "your choice of" (Urborg: "Target creature
     // loses first strike or swampwalk until end of turn"). CR 608.2d: an "or"
     // between two keywords the object loses is a choice made as the effect is
