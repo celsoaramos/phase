@@ -10218,6 +10218,21 @@ fn evaluate_replacement_condition(
                 ..
             }
         ),
+        // CR 702.29c: "cycled" means discarded to pay an activation cost of a
+        // cycling ability. The cost payer raises the flag for the span of that
+        // discard, whose hand-to-graveyard move is the only one proposed in it;
+        // every other move applies normally.
+        ReplacementCondition::UnlessCycled => {
+            !(state.cycling_cost_discard
+                && matches!(
+                    event,
+                    ProposedEvent::ZoneChange {
+                        from: Zone::Hand,
+                        to: Zone::Graveyard,
+                        ..
+                    }
+                ))
+        }
         // CR 614.16: "if an effect would put one or more counters" — true iff
         // the event is a counter placement (an `AddCounter`, or the add stage
         // of a `MoveCounter`) whose cause is effect-driven: the resolving

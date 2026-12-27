@@ -11493,6 +11493,18 @@ struct KeywordSuffix {
 fn parse_keyword_suffix(text: &str) -> Option<(KeywordSuffix, usize)> {
     let trimmed = text.trim_start();
     let leading_ws = text.len() - trimmed.len();
+    // CR 702.1: the relative-clause head names a keyword ability only in its
+    // "a/an <keyword> ability" form ("spells that have a cycling ability" —
+    // Abandoned Sarcophagus); a bare keyword list keeps the "with " head.
+    if let Ok((after_head, head)) = alt((
+        tag::<_, _, OracleError<'_>>("that have "),
+        tag::<_, _, OracleError<'_>>("that has "),
+    ))
+    .parse(trimmed)
+    {
+        let (suffix, len) = parse_keyword_ability_suffix(after_head)?;
+        return Some((suffix, leading_ws + head.len() + len));
+    }
     let (after_with, _) = tag::<_, _, OracleError<'_>>("with ").parse(trimmed).ok()?;
     if let Some(found) = parse_keyword_ability_suffix(after_with) {
         let (suffix, len) = found;

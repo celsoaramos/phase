@@ -10723,7 +10723,7 @@ fn parse_graveyard_redirect_replacement(
         TokenOnly,
     }
 
-    let ((scope, token_scope, outcome, subject, window, origin), consequent) =
+    let ((scope, token_scope, outcome, subject, window, origin, unless_cycled), consequent) =
         nom_on_lower(normalized, norm_lower, |i| {
             // Prefix: "if <subject> would be put into <scope> graveyard[ from <zone>][ <window>], "
             // This mandatory tag is the SOLE recognition authority for the
@@ -10812,6 +10812,17 @@ fn parse_graveyard_redirect_replacement(
             // `opt`-shaped and placed BEFORE outcome dispatch: a window-free
             // clause reaches `tag(", ")` byte-identically.
             let (i, window) = opt(preceded(tag(" "), parse_duration)).parse(i)?;
+            // CR 702.29c: "and it wasn't cycled" exempts the move that is the
+            // card's own cycling discard (Abandoned Sarcophagus).
+            let (i, unless_cycled) = opt(value(
+                ReplacementCondition::UnlessCycled,
+                (
+                    tag(" and it "),
+                    alt((tag("wasn't"), tag("wasn\u{2019}t"), tag("was not"))),
+                    tag(" cycled"),
+                ),
+            ))
+            .parse(i)?;
             let (i, _) = tag(", ").parse(i)?;
 
             // Outcome dispatch. The exile variant delegates to the shared
@@ -10870,6 +10881,7 @@ fn parse_graveyard_redirect_replacement(
                     subject.to_string(),
                     window,
                     origin,
+                    unless_cycled,
                 ),
             ))
         })?;
@@ -11093,6 +11105,9 @@ fn parse_graveyard_redirect_replacement(
     }
     if let Some(filter) = valid_card {
         def = def.valid_card(filter);
+    }
+    if let Some(condition) = unless_cycled {
+        def = def.condition(condition);
     }
 
     // CR 113.6b: "An ability that states which zones it functions in functions
@@ -25192,6 +25207,35 @@ mod tests {
             def.active_zones, expected_zones,
             "from anywhere must set active_zones to all zones except Graveyard"
         );
+    }
+
+    /// CR 702.29c: "and it wasn't cycled" after the antecedent's origin exempts
+    /// the card's own cycling discard; the subject keeps its keyword-ability
+    /// narrowing, and the clause is absent everywhere it is not printed.
+    #[test]
+    fn graveyard_redirect_unless_cycled_carries_the_cycling_exemption() {
+        for wording in ["wasn't", "wasn\u{2019}t", "was not"] {
+            let def = parse_replacement_line(
+                &format!(
+                    "If a card that has a cycling ability would be put into your graveyard \
+                     from anywhere and it {wording} cycled, exile it instead."
+                ),
+                "Synthetic",
+            )
+            .expect("the cycling-exempt redirect must parse");
+            assert_eq!(def.condition, Some(ReplacementCondition::UnlessCycled));
+            let filter = format!("{:?}", def.valid_card);
+            assert!(
+                filter.contains("HasKeywordKind { value: Cycling }"),
+                "{filter}"
+            );
+        }
+        let plain = parse_replacement_line(
+            "If a card would be put into your graveyard from anywhere, exile it instead.",
+            "Synthetic",
+        )
+        .expect("Forbidden Crypt-style redirect must parse");
+        assert_eq!(plain.condition, None);
     }
 
     /// CR 113.6b: a specific "from <zone>" clause should set active_zones to only that zone.

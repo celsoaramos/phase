@@ -4015,3 +4015,179 @@ fn new_blood_face_has_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+const ABANDONED_SARCOPHAGUS: &str = "You may cast spells that have a cycling ability from your graveyard.\nIf a card that has a cycling ability would be put into your graveyard from anywhere and it wasn't cycled, exile it instead.";
+const HIEROGLYPHIC_ILLUMINATION: &str =
+    "Draw two cards.\nCycling {U} ({U}, Discard this card: Draw a card.)";
+const SWAMPCYCLING_CREATURE: &str =
+    "Swampcycling {2} ({2}, Discard this card: Search your library for a Swamp card, reveal it, put it into your hand, then shuffle.)";
+
+/// Abandoned Sarcophagus on P0's battlefield and five Islands' worth of {U}
+/// floating, with a cycling instant ready in `instant_zone`.
+fn sarcophagus_board(instant_zone: Zone) -> (GameRunner, ObjectId) {
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_artifact_from_oracle(P0, "Abandoned Sarcophagus", ABANDONED_SARCOPHAGUS);
+    let instant = match instant_zone {
+        Zone::Graveyard => scenario.add_spell_to_graveyard(P0, "Hieroglyphic Illumination", true),
+        _ => scenario.add_spell_to_hand_from_oracle(
+            P0,
+            "Hieroglyphic Illumination",
+            true,
+            HIEROGLYPHIC_ILLUMINATION,
+        ),
+    }
+    .from_oracle_text(HIEROGLYPHIC_ILLUMINATION)
+    .with_mana_cost(ManaCost::Cost {
+        shards: vec![ManaCostShard::Blue],
+        generic: 3,
+    })
+    .id();
+    scenario.with_mana_pool(
+        P0,
+        (0..5)
+            .map(|_| ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    scenario.with_library_top(P0, &["Draw A", "Draw B", "Draw C"]);
+    (scenario.build(), instant)
+}
+
+#[test]
+fn abandoned_sarcophagus_lets_a_cycling_spell_be_cast_from_the_graveyard_then_exiles_it() {
+    let (mut runner, instant) = sarcophagus_board(Zone::Graveyard);
+    assert!(
+        cast_from_pool(&mut runner, instant),
+        "a spell with a cycling ability is castable from the graveyard"
+    );
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.state().players[0].hand.len(),
+        2,
+        "Hieroglyphic Illumination resolved and drew two"
+    );
+    assert_eq!(
+        runner.state().objects[&instant].zone,
+        Zone::Exile,
+        "it would go to the graveyard without having been cycled, so it is exiled"
+    );
+}
+
+#[test]
+fn abandoned_sarcophagus_does_not_let_a_spell_without_cycling_be_cast_from_the_graveyard() {
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_artifact_from_oracle(P0, "Abandoned Sarcophagus", ABANDONED_SARCOPHAGUS);
+    let plain = scenario
+        .add_spell_to_graveyard(P0, "Divination", false)
+        .from_oracle_text("Draw two cards.")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 2,
+        })
+        .id();
+    scenario.with_mana_pool(
+        P0,
+        (0..5)
+            .map(|_| ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = scenario.build();
+    assert!(!cast_from_pool(&mut runner, plain));
+    assert_eq!(runner.state().objects[&plain].zone, Zone::Graveyard);
+}
+
+#[test]
+fn abandoned_sarcophagus_leaves_a_cycled_card_in_the_graveyard() {
+    let (mut runner, instant) = sarcophagus_board(Zone::Hand);
+    let ability_index = runner.state().objects[&instant]
+        .abilities
+        .iter()
+        .position(|ability| {
+            ability.ability_tag == Some(engine::types::ability::AbilityTag::Cycling)
+        })
+        .expect("synthesized cycling ability");
+    runner
+        .act(engine::types::actions::GameAction::ActivateAbility {
+            source_id: instant,
+            ability_index,
+            payment_mode: Default::default(),
+        })
+        .expect("cycling is activatable");
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.state().objects[&instant].zone,
+        Zone::Graveyard,
+        "CR 702.29c: the card was cycled, so the replacement does not apply"
+    );
+    assert_eq!(
+        runner.state().players[0].hand.len(),
+        1,
+        "cycling drew a card"
+    );
+}
+
+#[test]
+fn abandoned_sarcophagus_exiles_a_discarded_cycling_card_that_was_not_cycled() {
+    let (mut runner, instant) = sarcophagus_board(Zone::Hand);
+    let mut events = Vec::new();
+    let _ = engine::game::effects::discard::discard_as_cost_for_test(
+        runner.state_mut(),
+        instant,
+        P0,
+        &mut events,
+    );
+    assert_eq!(
+        runner.state().objects[&instant].zone,
+        Zone::Exile,
+        "a discard that is not a cycling cost is not cycling"
+    );
+}
+
+#[test]
+fn abandoned_sarcophagus_exiles_a_dying_typecycling_creature_but_not_a_plain_one() {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_artifact_from_oracle(P0, "Abandoned Sarcophagus", ABANDONED_SARCOPHAGUS);
+    let cycler = scenario
+        .add_creature_from_oracle(P0, "Twisted Abomination", 5, 3, SWAMPCYCLING_CREATURE)
+        .id();
+    let plain = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let opponents_cycler = scenario
+        .add_creature_from_oracle(P1, "Twisted Abomination", 5, 3, SWAMPCYCLING_CREATURE)
+        .id();
+    let bolt_text = "Destroy all creatures.";
+    let wrath = scenario
+        .add_spell_to_hand_from_oracle(P0, "Day of Judgment", false, bolt_text)
+        .id();
+    let mut runner = scenario.build();
+    assert!(cast_from_pool(&mut runner, wrath));
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.state().objects[&cycler].zone,
+        Zone::Exile,
+        "CR 702.29f: a typecycling card has a cycling ability"
+    );
+    assert_eq!(runner.state().objects[&plain].zone, Zone::Graveyard);
+    assert_eq!(
+        runner.state().objects[&opponents_cycler].zone,
+        Zone::Graveyard,
+        "only cards headed to your own graveyard are exiled"
+    );
+}
+
+#[test]
+fn abandoned_sarcophagus_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Abandoned Sarcophagus",
+            &[],
+            &["Artifact"],
+            &[],
+            ABANDONED_SARCOPHAGUS
+        ),
+        Vec::<String>::new()
+    );
+}

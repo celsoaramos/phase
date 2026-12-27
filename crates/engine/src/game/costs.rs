@@ -2108,15 +2108,34 @@ fn pay_ability_cost_inner(
         AbilityCost::Discard {
             self_scope: crate::types::ability::DiscardSelfScope::SourceCard,
             ..
-        } => match super::effects::discard::discard_as_cost(state, source_id, player, events) {
-            super::effects::discard::DiscardOutcome::Complete => {}
-            super::effects::discard::DiscardOutcome::NeedsReplacementChoice(choice_player) => {
-                pause_cost_payment_for_replacement_choice(state, choice_player);
-                return Ok(PaymentOutcome::Paused {
-                    remaining_cost: None,
-                });
+        } => {
+            // CR 702.29c + CR 702.29f: discarding a card to pay an activation
+            // cost of its own cycling or typecycling ability is cycling it.
+            // Mark it for the span of this discard only.
+            let cycled = matches!(
+                scope,
+                PaymentScope::Activation {
+                    ability_index: Some(index),
+                    ..
+                } if super::casting::activation_ability_definition(state, source_id, *index)
+                    .is_some_and(|ability| {
+                        ability.ability_tag == Some(crate::types::ability::AbilityTag::Cycling)
+                    })
+            );
+            let prior = state.cycling_cost_discard;
+            state.cycling_cost_discard = cycled;
+            let outcome = super::effects::discard::discard_as_cost(state, source_id, player, events);
+            state.cycling_cost_discard = prior;
+            match outcome {
+                super::effects::discard::DiscardOutcome::Complete => {}
+                super::effects::discard::DiscardOutcome::NeedsReplacementChoice(choice_player) => {
+                    pause_cost_payment_for_replacement_choice(state, choice_player);
+                    return Ok(PaymentOutcome::Paused {
+                        remaining_cost: None,
+                    });
+                }
             }
-        },
+        }
         // CR 702.37e + CR 118.1 + CR 118.3: Turn-face-up discard cost.
         AbilityCost::Discard {
             count,

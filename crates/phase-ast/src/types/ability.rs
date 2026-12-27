@@ -47625,6 +47625,12 @@ pub enum ReplacementCondition {
     /// turn-based action (cleanup hand-size discard). Used by Library of Leng
     /// ("If an effect causes you to discard a card...").
     EffectCausedDiscard,
+    /// CR 702.29c + CR 614.1a: Replacement applies unless the moving card is
+    /// being cycled — discarded to pay an activation cost of its own cycling
+    /// (or typecycling, CR 702.29f) ability. Abandoned Sarcophagus: "If a card
+    /// that has a cycling ability would be put into your graveyard from
+    /// anywhere and it wasn't cycled, exile it instead."
+    UnlessCycled,
     /// CR 614.16: Replacement applies only when a counter placement was caused
     /// by the effect of a resolving spell or ability, or as modified by another
     /// replacement or prevention effect — not by paying a cost or by a
@@ -47809,6 +47815,7 @@ impl ReplacementCondition {
             | Self::DealtDamageThisTurnBySource { .. }
             | Self::EventSourceControlledBy { .. }
             | Self::EffectCausedDiscard
+            | Self::UnlessCycled
             | Self::EffectCausedPlacement
             | Self::OnlyExtraTurn
             | Self::TokenSubtypeMatches { .. }

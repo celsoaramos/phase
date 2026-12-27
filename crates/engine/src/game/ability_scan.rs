@@ -7451,6 +7451,9 @@ fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<
             acc
         }
         ReplacementCondition::EffectCausedDiscard => Axes::NONE,
+        // CR 702.29c: reads only the in-flight cycling-cost discard marker for
+        // the event's own object — event-scoped, no board census.
+        ReplacementCondition::UnlessCycled => Axes::NONE,
         // CR 614.16: reads only the event's own `CounterCause` (carried on the
         // placement) — event-scoped like `EffectCausedDiscard`'s flag, no board
         // census and no projected player resource.

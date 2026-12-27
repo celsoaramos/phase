@@ -37341,6 +37341,14 @@ declare_game_state! {
     /// leaves `ability.targets` empty. Never serialized and excluded from equality.
     #[serde(skip)]
     pub(crate) current_step_targets_hydrated_from_event_context: bool,
+    /// CR 702.29c: true only for the synchronous span of the source-card
+    /// discard that pays an activation cost of that card's own cycling ability
+    /// — the card is being "cycled". The only hand-to-graveyard move proposed in
+    /// that span is that card's own, so `ReplacementCondition::UnlessCycled`
+    /// reads it off the event. Set and restored by the discard cost arm.
+    /// Transient by construction: never serialized and excluded from equality.
+    #[serde(skip)]
+    pub(crate) cycling_cost_discard: bool,
 
     /// CR 601.2h + CR 616.1: Resume a sequential discard cost after a
     /// replacement choice. Cost moves use `pending_cost_move_resume` above.
@@ -47463,6 +47471,7 @@ impl GameState {
             mana_subresolution_depth: 0,
             trigger_construction_finisher_ran_this_action: false,
             current_step_targets_hydrated_from_event_context: false,
+            cycling_cost_discard: false,
             pending_discard_for_cost: None,
             pending_cast: None,
             legacy_unrouted_pending_casts: Vec::new(),
@@ -51767,6 +51776,7 @@ impl GameState {
             mana_subresolution_depth: _,
             trigger_construction_finisher_ran_this_action: _,
             current_step_targets_hydrated_from_event_context: _,
+            cycling_cost_discard: _,
             pending_discard_for_cost: _,
             pending_cast: _,
             legacy_unrouted_pending_casts: _,
@@ -53500,6 +53510,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         mana_subresolution_depth: _,
         trigger_construction_finisher_ran_this_action: _,
         current_step_targets_hydrated_from_event_context: _,
+        cycling_cost_discard: _,
         pending_discard_for_cost: _,
         pending_cast: _,
         legacy_unrouted_pending_casts: _,
