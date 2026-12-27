@@ -12149,10 +12149,10 @@ pub(super) fn parse_oneshot_damage_replacement_with_subject(
     {
         return Some((effect, subject));
     }
-    parse_other_oneshot_damage_replacement(norm_lower).map(|effect| (effect, None))
+    parse_other_oneshot_damage_replacement(norm_lower, ctx).map(|effect| (effect, None))
 }
 
-fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
+fn parse_other_oneshot_damage_replacement(norm_lower: &str, ctx: &ParseContext) -> Option<Effect> {
     // CR 611.2a + CR 614.9: the CONTINUOUS class — "[until end of turn,] all
     // damage that would be dealt [this turn] to <victim> is dealt to <recipient>
     // instead" (Heroic Sacrifice, Gideon's Sacrifice, Saving Grace). Its required
@@ -12160,7 +12160,9 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
     // from the "the next time" spine below, so ordering here is for readability,
     // not for disambiguation.
     if let Some(effect) = parse_continuous_source_damage_redirect(norm_lower)
-        .or_else(|| parse_continuous_chosen_source_target_redirect(norm_lower))
+        .or_else(|| {
+            parse_continuous_chosen_source_target_redirect(norm_lower, ctx.subject.as_ref())
+        })
         .or_else(|| parse_continuous_all_damage_redirect(norm_lower))
         .or_else(|| parse_continuous_optional_damage_redirect(norm_lower))
         .or_else(|| parse_continuous_fixed_damage_threshold(norm_lower))
@@ -13369,7 +13371,10 @@ fn parse_oneshot_next_n_source_damage_redirect(norm_lower: &str) -> Option<Effec
 /// ([`parse_oneshot_next_n_damage_to_target_redirect`]); the optional source is
 /// the CR 609.7a chosen damage source of Harm's Way, and without it every
 /// source's damage moves. Nothing is spent (continuous, all).
-fn parse_continuous_chosen_source_target_redirect(norm_lower: &str) -> Option<Effect> {
+fn parse_continuous_chosen_source_target_redirect(
+    norm_lower: &str,
+    it_referent: Option<&TargetFilter>,
+) -> Option<Effect> {
     let (rest, _) = tag::<_, _, OracleError<'_>>("all damage that would be dealt ")
         .parse(norm_lower)
         .ok()?;
@@ -13384,18 +13389,8 @@ fn parse_continuous_chosen_source_target_redirect(norm_lower: &str) -> Option<Ef
     ))
     .parse(rest)
     .ok()?;
-    // CR 115.1: the original recipient must be an explicit chosen target; scopes
-    // ("to you", "to creatures you control") belong to the sibling parsers.
-    if tag::<_, _, OracleError<'_>>("target ")
-        .parse(recipient_text)
-        .is_err()
-    {
-        return None;
-    }
-    let (recipient_filter, leftover) = crate::parser::oracle_target::parse_target(recipient_text);
-    if !leftover.trim().is_empty() {
-        return None;
-    }
+    let recipient_filter =
+        parse_continuous_redirect_original_recipient(recipient_text, it_referent)?;
     let (rest, _) = cond(
         leading_window.is_none(),
         tag::<_, _, OracleError<'_>>(" this turn"),
@@ -13820,6 +13815,33 @@ fn parse_damage_source_controller_tail(input: &str) -> OracleResult<'_, DamageRe
         )),
     )
     .parse(input)
+}
+
+/// CR 614.9 + CR 115.1: the original recipient of an effect-created
+/// redirection with its own window — an explicit chosen target ("to target
+/// creature", Sivvi's Valor) or the effect's source itself ("to ~", or "to it"
+/// where the ability's subject is the source — Karona's Zealot's turned-face-up
+/// trigger). Scopes ("to you", "to creatures you control") belong to the
+/// sibling parsers.
+fn parse_continuous_redirect_original_recipient(
+    recipient_text: &str,
+    it_referent: Option<&TargetFilter>,
+) -> Option<TargetFilter> {
+    let self_referent = it_referent.is_some_and(|f| matches!(f, TargetFilter::SelfRef));
+    if all_consuming(alt((
+        tag::<_, _, OracleError<'_>>("~"),
+        verify(tag("it"), |_: &str| self_referent),
+    )))
+    .parse(recipient_text)
+    .is_ok()
+    {
+        return Some(TargetFilter::SelfRef);
+    }
+    tag::<_, _, OracleError<'_>>("target ")
+        .parse(recipient_text)
+        .ok()?;
+    let (recipient_filter, leftover) = crate::parser::oracle_target::parse_target(recipient_text);
+    leftover.trim().is_empty().then_some(recipient_filter)
 }
 
 /// CR 609.7a + CR 509.1h: the damage source of an effect-created redirection —
@@ -34839,13 +34861,50 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         else {
             panic!("Kjeldoran Royal Guard shape");
         };
+        // "~" as the original recipient: the source itself — a context ref, so
+        // no recipient slot.
+        let Effect::CreateDamageReplacement {
+            redirect_to: Some(DamageRedirectTarget::ChosenTarget),
+            redirect_object_filter: Some(_),
+            recipient_object_filter: Some(TargetFilter::SelfRef),
+            redirect_lifetime: RedirectionLifetime::Continuous,
+            ..
+        } = parse(
+            "all damage that would be dealt to ~ this turn is dealt to target creature instead.",
+        )
+        else {
+            panic!("self recipient shape");
+        };
+        // Karona's Zealot: "it" names the source only where the ability's subject
+        // is the source (its own turned-face-up trigger); unbound, it declines.
+        let zealot =
+            "all damage that would be dealt to it this turn is dealt to target creature instead.";
+        let self_subject = ParseContext {
+            subject: Some(TargetFilter::SelfRef),
+            ..ParseContext::default()
+        };
+        assert!(matches!(
+            parse_oneshot_damage_replacement(zealot, &self_subject),
+            Some(Effect::CreateDamageReplacement {
+                recipient_object_filter: Some(TargetFilter::SelfRef),
+                redirect_to: Some(DamageRedirectTarget::ChosenTarget),
+                ..
+            })
+        ));
+        assert!(!matches!(
+            parse_oneshot_damage_replacement(zealot, &ParseContext::default()),
+            Some(Effect::CreateDamageReplacement {
+                recipient_object_filter: Some(TargetFilter::SelfRef),
+                ..
+            })
+        ));
         // Controls: a missing window, or a scope recipient, still decline here.
         for text in [
             "all damage that would be dealt to target creature is dealt to you instead.",
             "all damage that would be dealt to target creature this turn is dealt to its owner instead.",
         ] {
             assert!(
-                parse_continuous_chosen_source_target_redirect(text).is_none(),
+                parse_continuous_chosen_source_target_redirect(text, None).is_none(),
                 "{text} must decline"
             );
         }

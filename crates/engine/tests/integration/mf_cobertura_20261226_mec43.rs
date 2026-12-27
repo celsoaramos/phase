@@ -6648,3 +6648,92 @@ fn kjeldoran_royal_guard_has_no_coverage_gaps() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+const KARONAS_ZEALOT: &str = "Morph {3}{W}{W} (You may cast this card face down as a 2/2 creature for {3}. Turn it face up any time for its morph cost.)\nWhen this creature is turned face up, all damage that would be dealt to it this turn is dealt to target creature instead.";
+
+/// P0 casts Karona's Zealot face down (or, for `flip == false`, face up) and,
+/// when flipping, turns it face up and points the trigger at P1's Hill Giant;
+/// then P0 Shocks the Zealot. Returns (damage on the Zealot, damage on the
+/// Giant).
+fn karonas_zealot_shocked(flip: bool) -> (u32, u32) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let giant = sc.add_creature(P1, "Hill Giant", 3, 3).id();
+    let zealot = if flip {
+        sc.add_creature_to_hand_from_oracle(P0, "Karona's Zealot", 2, 5, KARONAS_ZEALOT)
+            .id()
+    } else {
+        sc.add_creature_from_oracle(P0, "Karona's Zealot", 2, 5, KARONAS_ZEALOT)
+            .id()
+    };
+    let shock = sc
+        .add_spell_to_hand_from_oracle(P0, "Shock", true, SHOCK)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    if flip {
+        for _ in 0..12 {
+            let unit = ManaUnit::new(ManaType::White, ObjectId(0), false, vec![]);
+            runner.state_mut().players[0].mana_pool.add(unit);
+        }
+        let card_id = runner.state().objects[&zealot].card_id;
+        runner
+            .act(GameAction::PlayFaceDown {
+                object_id: zealot,
+                card_id,
+            })
+            .expect("cast face down for {3}");
+        runner.advance_until_stack_empty();
+        assert!(runner.state().objects[&zealot].face_down);
+        runner
+            .act(GameAction::TurnFaceUp {
+                object_id: zealot,
+                x: 0,
+            })
+            .expect("turn face up for its morph cost");
+        let mut chose = false;
+        while let WaitingFor::TriggerTargetSelection { target_slots, .. } =
+            &runner.state().waiting_for
+        {
+            let want = TargetRef::Object(giant);
+            assert!(target_slots[0].legal_targets.contains(&want));
+            chose = true;
+            runner
+                .act(GameAction::ChooseTarget { target: Some(want) })
+                .expect("choose the Giant");
+        }
+        assert!(chose, "the turned-face-up trigger must ask for its target");
+        pass_until_stack_empty(&mut runner);
+    }
+    runner.cast(shock).target_objects(&[zealot]).resolve();
+    pass_until_stack_empty(&mut runner);
+    let s = runner.state();
+    (
+        s.objects[&zealot].damage_marked,
+        s.objects[&giant].damage_marked,
+    )
+}
+
+/// CR 611.2a + CR 614.9: after the flip, damage to the Zealot goes to the
+/// chosen creature for the rest of the turn; without the flip it stays.
+#[test]
+fn karonas_zealot_sends_its_damage_to_the_chosen_creature() {
+    assert_eq!(karonas_zealot_shocked(true), (0, 2));
+    assert_eq!(karonas_zealot_shocked(false), (2, 0));
+}
+
+#[test]
+fn karonas_zealot_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Karona's Zealot",
+        &["Morph"],
+        &["Creature"],
+        &["Human", "Cleric"],
+        KARONAS_ZEALOT,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
