@@ -5342,6 +5342,17 @@ pub(crate) fn parse_affected_scoped_static_condition(
         affected
             .and_then(|population| parse_affected_population_shares_quality(text, population))
             .or_else(|| parse_recipient_pronoun_state(text))
+            .or_else(|| {
+                // CR 611.3a + CR 109.4: "as long as that player controls …" —
+                // the player the population was scoped by (Sheltering Prayers).
+                let lower = text.to_lowercase();
+                let parsed =
+                    all_consuming(nom_condition::parse_population_controller_count_condition)
+                        .parse(lower.as_str())
+                        .ok()
+                        .map(|(_, condition)| condition);
+                parsed
+            })
             .or_else(|| parse_static_condition(text))
     } else {
         parse_static_condition(text)
@@ -6606,6 +6617,25 @@ pub(crate) fn parse_continuous_subject_filter(subject: &str) -> Option<TargetFil
     // string and matches zero real creatures.
     if let Some(rest_tp) = nom_tag_tp(&tp, "each ").or_else(|| nom_tag_tp(&tp, "all ")) {
         return parse_continuous_subject_filter(rest_tp.original.trim());
+    }
+
+    // CR 109.4 + CR 611.3a: "<objects> each player controls" distributes the
+    // population over every player — each object is in it under its own
+    // controller, so the filter carries no controller restriction. The
+    // per-player reading only matters to a "that player" condition, which the
+    // condition reader binds to each recipient's controller (Sheltering
+    // Prayers: "Basic lands each player controls have shroud as long as that
+    // player controls three or fewer lands").
+    if let Ok((_, base_lower)) = all_consuming(terminated(
+        take_until::<_, _, OracleError<'_>>(" each player controls"),
+        tag::<_, _, OracleError<'_>>(" each player controls"),
+    ))
+    .parse(tp.lower)
+    {
+        if !base_lower.trim().is_empty() {
+            let base = lower_subslice_to_original(&tp, base_lower)?.trim();
+            return parse_continuous_subject_filter(base);
+        }
     }
 
     // CR 605.1 / CR 113.1: strip a trailing "with a mana ability" / "with no

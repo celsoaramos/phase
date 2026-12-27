@@ -7415,3 +7415,61 @@ fn wishmonger_and_pale_wayfarer_have_no_coverage_gaps() {
     )
     .is_empty());
 }
+
+const SHELTERING_PRAYERS: &str = "Basic lands each player controls have shroud as long as that player controls three or fewer lands. (They can't be the targets of spells or abilities.)";
+
+fn has_shroud(runner: &GameRunner, id: ObjectId) -> bool {
+    runner.state().objects[&id]
+        .keywords
+        .contains(&Keyword::Shroud)
+}
+
+/// Three players: P0 controls Sheltering Prayers and four Plains, P1 a Forest,
+/// an Ancient Tomb and `p1_extra` more Forests, P2 one Mountain. Returns the
+/// shroud of P0's first Plains, P1's first Forest, P1's Ancient Tomb and P2's
+/// Mountain.
+fn sheltering_prayers_board(p1_extra: usize) -> (bool, bool, bool, bool) {
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_enchantment_from_oracle(P0, "Sheltering Prayers", SHELTERING_PRAYERS);
+    let p0_lands: Vec<ObjectId> = (0..4)
+        .map(|_| sc.add_basic_land(P0, ManaColor::White))
+        .collect();
+    let p1_basic = sc.add_basic_land(P1, ManaColor::Green);
+    let p1_nonbasic = sc.add_land(P1, "Ancient Tomb").id();
+    for _ in 0..p1_extra {
+        sc.add_basic_land(P1, ManaColor::Green);
+    }
+    let p2_basic = sc.add_basic_land(engine::types::player::PlayerId(2), ManaColor::Red);
+    let mut runner = sc.build();
+    engine::game::layers::flush_layers(runner.state_mut());
+    (
+        has_shroud(&runner, p0_lands[0]),
+        has_shroud(&runner, p1_basic),
+        has_shroud(&runner, p1_nonbasic),
+        has_shroud(&runner, p2_basic),
+    )
+}
+
+/// CR 611.3a + CR 702.18a + CR 109.4: each basic land has shroud while ITS
+/// controller controls three or fewer lands; a nonbasic land never does.
+#[test]
+fn sheltering_prayers_reads_each_lands_controller() {
+    // P0 has four lands (no shroud); P1 three (basics shrouded, the Tomb not);
+    // P2 one (shrouded).
+    assert_eq!(sheltering_prayers_board(1), (false, true, false, true));
+    // A fourth land for P1 ends their basics' shroud; P2's stays.
+    assert_eq!(sheltering_prayers_board(2), (false, false, false, true));
+}
+
+#[test]
+fn sheltering_prayers_has_no_coverage_gaps() {
+    assert!(gaps_with_subtypes(
+        "Sheltering Prayers",
+        &[],
+        &["Enchantment"],
+        &[],
+        SHELTERING_PRAYERS
+    )
+    .is_empty());
+}

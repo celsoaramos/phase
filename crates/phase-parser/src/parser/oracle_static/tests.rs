@@ -502,6 +502,66 @@ fn recipient_controller_count_condition_binds_the_recipient() {
     }
 }
 
+/// CR 109.4 + CR 611.3a + CR 107.1: "<objects> each player controls ... as
+/// long as that player controls N or fewer|more <type>" (Sheltering Prayers)
+/// scopes the population over every player with no controller restriction and
+/// binds "that player" to each recipient's controller. "or more" is the
+/// mirror quantifier.
+#[test]
+fn each_player_population_binds_that_player_to_the_recipients_controller() {
+    for (line, comparator) in [
+        (
+            "Basic lands each player controls have shroud as long as that player controls three or fewer lands.",
+            Comparator::LE,
+        ),
+        (
+            "Basic lands each player controls have shroud as long as that player controls three or more lands.",
+            Comparator::GE,
+        ),
+    ] {
+        let defs = parse_static_line_multi(line);
+        assert_eq!(defs.len(), 1, "{line}");
+        assert_eq!(
+            defs[0].modifications,
+            vec![ContinuousModification::AddKeyword {
+                keyword: Keyword::Shroud
+            }],
+            "{line}"
+        );
+        let Some(TargetFilter::Typed(ref tf)) = defs[0].affected else {
+            panic!("{line}: expected a Typed population, got {:?}", defs[0].affected);
+        };
+        assert_eq!(tf.type_filters, vec![TypeFilter::Land], "{line}");
+        assert_eq!(tf.controller, None, "{line}: every player's lands");
+        let expected = StaticCondition::RecipientMatchesFilter {
+            filter: TargetFilter::Typed(TypedFilter {
+                properties: vec![FilterProp::ControllerMatches {
+                    player: Box::new(PlayerFilter::ControlsCount {
+                        relation: PlayerRelation::All,
+                        filter: TargetFilter::Typed(TypedFilter::new(TypeFilter::Land)),
+                        comparator,
+                        count: Box::new(QuantityExpr::Fixed { value: 3 }),
+                    }),
+                }],
+                ..Default::default()
+            }),
+        };
+        assert_eq!(defs[0].condition, Some(expected), "{line}");
+    }
+    // Control: without a distributive subject, "that player" has no antecedent
+    // in a population scoped to you, and the line is not read this way.
+    let you = parse_static_line_multi(
+        "Basic lands you control have shroud as long as you control three or fewer lands.",
+    );
+    assert!(
+        !matches!(
+            you.first().and_then(|d| d.condition.as_ref()),
+            Some(StaticCondition::RecipientMatchesFilter { .. })
+        ),
+        "a 'you control' gate stays a controller-count comparison: {you:?}"
+    );
+}
+
 /// Regression: an unqualified keyword grant keeps its own path — the color-conditional
 /// branch declines, so no spurious `HasColor` is folded in.
 #[test]

@@ -6239,11 +6239,42 @@ pub(crate) fn parse_recipient_controller_count_condition(
     input: &str,
 ) -> OracleResult<'_, StaticCondition> {
     let (rest, _) = tag("its controller controls ").parse(input)?;
+    recipient_controller_count_body(rest)
+}
+
+/// CR 611.3a + CR 109.4: "that player controls <quantifier> <type>" where "that
+/// player" is the player a typed population was scoped by ("Basic lands each
+/// player controls have shroud as long as that player controls three or fewer
+/// lands" — Sheltering Prayers). Each affected object is read against its own
+/// controller, exactly as "its controller controls …".
+///
+/// Only for a typed population: an object subject with no player in it gives
+/// "that player" no other antecedent than the objects' controller.
+pub(crate) fn parse_population_controller_count_condition(
+    input: &str,
+) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = tag("that player controls ").parse(input)?;
+    recipient_controller_count_body(rest)
+}
+
+/// The quantifier and counted type after "<recipient's controller> controls ".
+fn recipient_controller_count_body(rest: &str) -> OracleResult<'_, StaticCondition> {
     let (rest, (comparator, threshold, other)) = alt((
         value((Comparator::GE, 1, true), tag("another ")),
         value((Comparator::EQ, 0, true), tag("no other ")),
         value((Comparator::EQ, 0, false), tag("no ")),
         value((Comparator::GE, 1, false), alt((tag("an "), tag("a ")))),
+        // CR 107.1: "N or fewer" / "N or more" bound the count.
+        map(
+            (
+                parse_number,
+                alt((
+                    value(Comparator::LE, tag(" or fewer ")),
+                    value(Comparator::GE, tag(" or more ")),
+                )),
+            ),
+            |(n, comparator)| (comparator, n as i32, false),
+        ),
     ))
     .parse(rest)?;
     let (rest, mut counted) = parse_counted_type_phrase(rest)?;
