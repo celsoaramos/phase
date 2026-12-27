@@ -57735,6 +57735,7 @@ mod tests {
             target: TargetFilter::Typed(TypedFilter::creature()),
             attacker: Some(ForceBlockAttackerRef::EventSource),
             duration: Duration::UntilEndOfCombat,
+            scope: EffectScope::Single,
         };
         let json = serde_json::to_string(&named).expect("serialize named force block");
         assert_eq!(
@@ -57749,6 +57750,7 @@ mod tests {
                 target: TargetFilter::Any,
                 attacker: None,
                 duration: Duration::UntilEndOfTurn,
+                scope: EffectScope::Single,
             }
         );
     }
