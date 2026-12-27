@@ -75720,7 +75720,12 @@ fn parse_resolution_unless_payer(input: &str) -> OracleResult<'_, TargetFilter> 
             // CR 118.12a: "unless any opponent pays ..." — every opponent of the
             // controller is polled in APNAP order; the first to pay prevents the
             // effect (Sword-Point Diplomacy).
-            value(TargetFilter::Opponent, tag("any opponent pays ")),
+            // CR 118.12a: "unless an opponent pays ..." — any one opponent may
+            // pay, so every opponent is polled the same way (Scarwood Bandits).
+            value(
+                TargetFilter::Opponent,
+                alt((tag("any opponent pays "), tag("an opponent pays "))),
+            ),
         )),
     )
     .parse(input)

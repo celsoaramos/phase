@@ -7674,3 +7674,106 @@ fn rhystic_leading_unless_cards_have_no_coverage_gaps() {
         );
     }
 }
+
+const SCARWOOD_BANDITS: &str = "Forestwalk (This creature can't be blocked as long as defending player controls a Forest.)\n{2}{G}, {T}: Unless an opponent pays {2}, gain control of target artifact for as long as this creature remains on the battlefield.";
+
+/// Three players. P0 controls Scarwood Bandits and three Forests; P1 controls
+/// an artifact; P1 and P2 each control two Islands. P0 activates the Bandits at
+/// P1's artifact and each opponent answers with `pays(player)`. Returns who was
+/// asked, the artifact's controller after resolution, and its controller after
+/// the Bandits then leave the battlefield.
+fn scarwood_bandits(
+    pays: impl Fn(engine::types::player::PlayerId) -> bool,
+) -> (
+    Vec<engine::types::player::PlayerId>,
+    engine::types::player::PlayerId,
+    engine::types::player::PlayerId,
+) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let bandits = sc
+        .add_creature(P0, "Scarwood Bandits", 2, 2)
+        .from_oracle_text_with_keywords(&["Forestwalk"], SCARWOOD_BANDITS)
+        .id();
+    for _ in 0..3 {
+        sc.add_basic_land(P0, ManaColor::Green);
+    }
+    for player in [P1, p2] {
+        for _ in 0..2 {
+            sc.add_basic_land(player, ManaColor::Blue);
+        }
+    }
+    let relic = sc
+        .add_artifact_from_oracle(P1, "Brass Relic", "{T}: Add {C}.")
+        .id();
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&bandits)
+        .unwrap()
+        .summoning_sick = false;
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: bandits,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("activate the Bandits");
+    let mut asked = Vec::new();
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                targets: vec![TargetRef::Object(relic)],
+            },
+            WaitingFor::UnlessPayment { player, .. } => {
+                asked.push(*player);
+                GameAction::PayUnlessCost { pay: pays(*player) }
+            }
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    engine::game::layers::flush_layers(runner.state_mut());
+    let after_resolution = runner.state().objects[&relic].controller;
+    engine::game::zones::move_to_zone(
+        runner.state_mut(),
+        bandits,
+        Zone::Graveyard,
+        &mut Vec::new(),
+    );
+    engine::game::layers::flush_layers(runner.state_mut());
+    let after_leaving = runner.state().objects[&relic].controller;
+    (asked, after_resolution, after_leaving)
+}
+
+/// CR 118.12a + CR 611.2b: each opponent may pay; if none does, P0 controls the
+/// artifact until the Bandits leave the battlefield. One payment stops it.
+#[test]
+fn scarwood_bandits_steal_unless_an_opponent_pays() {
+    let p2 = engine::types::player::PlayerId(2);
+    assert_eq!(scarwood_bandits(|_| false), (vec![P1, p2], P0, P1));
+    assert_eq!(
+        scarwood_bandits(|player| player == p2),
+        (vec![P1, p2], P1, P1)
+    );
+}
+
+#[test]
+fn scarwood_bandits_has_no_coverage_gaps() {
+    assert!(gaps_with_subtypes(
+        "Scarwood Bandits",
+        &["Forestwalk"],
+        &["Creature"],
+        &["Human", "Rogue"],
+        SCARWOOD_BANDITS
+    )
+    .is_empty());
+}
