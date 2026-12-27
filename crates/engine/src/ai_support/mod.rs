@@ -2562,44 +2562,71 @@ fn target_selection_actions_without_simulation(state: &GameState) -> Option<Vec<
     Some(actions)
 }
 
+/// Whether choosing `action`'s target leaves another target to choose, so it cannot
+/// complete target declaration. Decided without cloning the game state.
+fn advances_target_selection(state: &GameState, action: &GameAction) -> bool {
+    let (
+        WaitingFor::TargetSelection {
+            pending_cast,
+            target_slots,
+            selection,
+            ..
+        },
+        GameAction::ChooseTarget { target },
+    ) = (&state.waiting_for, action)
+    else {
+        return false;
+    };
+    matches!(
+        choose_target_for_ability(
+            state,
+            &pending_cast.ability,
+            target_slots,
+            &pending_cast.target_constraints,
+            selection,
+            target.clone(),
+        ),
+        Ok(TargetSelectionAdvance::InProgress(_))
+    )
+}
+
 /// Returns target choices that cannot complete target declaration without
 /// cloning the game state. Terminal choices and cancellation remain on the
 /// validation pipeline because they can immediately advance into cost payment.
+///
+/// The pipeline runs over the whole list, so interchangeable targets share one
+/// simulation. Asked one candidate at a time, an Equip in front of 1,200 tokens cloned the
+/// game 1,200 times for each snapshot of the table (MagicFinder, 27/12/2026).
 fn target_selection_actions_with_nonterminal_fast_path(
     state: &GameState,
 ) -> Option<Vec<GameAction>> {
-    let WaitingFor::TargetSelection {
-        pending_cast,
-        target_slots,
-        selection,
-        ..
-    } = &state.waiting_for
-    else {
+    if !matches!(state.waiting_for, WaitingFor::TargetSelection { .. }) {
         return None;
-    };
-
-    let pipeline = FilterPipeline::default_pipeline();
-    let mut actions = Vec::new();
-    for candidate in candidate_actions(state) {
-        let advances_without_completion = match &candidate.action {
-            GameAction::ChooseTarget { target } => matches!(
-                choose_target_for_ability(
-                    state,
-                    &pending_cast.ability,
-                    target_slots,
-                    &pending_cast.target_constraints,
-                    selection,
-                    target.clone(),
-                ),
-                Ok(TargetSelectionAdvance::InProgress(_))
-            ),
-            _ => false,
-        };
-        if advances_without_completion || pipeline.accepts(state, &candidate) {
-            actions.push(candidate.action);
-        }
     }
+    let actions = FilterPipeline::default_pipeline()
+        .apply_unless(state, candidate_actions(state), None, |candidate| {
+            advances_target_selection(state, &candidate.action)
+        })
+        .into_iter()
+        .map(|candidate| candidate.action)
+        .collect();
     Some(actions)
+}
+
+/// Whether a target choice has at least one legal answer, stopping at the first. `None`
+/// when `legal_actions` would first have to prepare the state (a staged payment, dirty
+/// layers) or the decision is not a target choice.
+fn target_selection_has_a_legal_action(state: &GameState) -> Option<bool> {
+    if !matches!(state.waiting_for, WaitingFor::TargetSelection { .. })
+        || state.payment_transaction.is_some()
+        || state.layers_dirty.is_dirty()
+    {
+        return None;
+    }
+    let pipeline = FilterPipeline::default_pipeline();
+    Some(candidate_actions(state).iter().any(|candidate| {
+        advances_target_selection(state, &candidate.action) || pipeline.accepts(state, candidate)
+    }))
 }
 
 /// The flat priority-action list: validated candidate actions minus mana
@@ -3308,7 +3335,11 @@ pub fn stuck_decision_diagnostic(state: &GameState) -> Option<StuckDecisionDiagn
     // `legal_actions`, for any of them), so compute the emptiness once rather
     // than per submitter. When empty, no submitter can act and all submitter
     // seats are stuck.
-    if !legal_actions(state).is_empty() {
+    // Only the emptiness matters: a target choice answers it at the first legal target
+    // instead of validating every one, for every viewer's snapshot.
+    let actionable = target_selection_has_a_legal_action(state)
+        .unwrap_or_else(|| !legal_actions(state).is_empty());
+    if actionable {
         return None;
     }
     Some(StuckDecisionDiagnostic {

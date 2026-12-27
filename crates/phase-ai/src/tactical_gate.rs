@@ -117,6 +117,8 @@ mod mf_flags_1226;
 pub(crate) mod mf_flags_1226b;
 mod mf_flags_1226d;
 mod mf_flags_1226e;
+mod mf_flags_1227;
+mod mf_flags_1227c;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -709,6 +711,12 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
         return decision;
     }
 
+    // 27/12/2026 ("jogada ruim do robô" 3d54d9de): Skullclamp walked from one Goblin to
+    // the next for {1} each time. Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1227c::assess_futile_reequip(ctx) {
+        return decision;
+    }
+
     // 23/12/2026 ("jogada ruim do robô" b8bac02f): Solitude evoked in the opponent's
     // first upkeep, exiling a second card from hand with no creature on the
     // battlefield. Proof-backed; fails open.
@@ -739,6 +747,12 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // 26/12/2026 ("jogada ruim do robô" bd71d78f): Collective Resistance on the opponent's
     // only creature. Proof-backed; fails open.
     if let Some(decision) = mf_flags_1226b::assess_modal_gift_to_an_opponent(ctx) {
+        return decision;
+    }
+
+    // 27/12/2026 ("jogada ruim do robô" f2e26a6d): Moment of Craving (-2/-2) on a 2/3 before
+    // attackers. Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1227::assess_shrink_that_kills_nothing(ctx) {
         return decision;
     }
 
@@ -1778,6 +1792,10 @@ fn reject_futile_target(ctx: &PolicyContext<'_>, target: &TargetRef) -> Option<G
     // 05/12/2026 (flag ab5bbb83): Equip moving a keyword-only Equipment onto a
     // creature its current host dominates, while another target gains.
     if mf_flags_1205::reject_target(ctx, target) {
+        return Some(GateDecision::Reject);
+    }
+    // 27/12/2026 (flag 3d54d9de): the same for Skullclamp, while another host gains.
+    if mf_flags_1227c::reject_target(ctx, target) {
         return Some(GateDecision::Reject);
     }
     // 09/12/2026 (flag 2e46b33e): a copied pure creature boon retargeted onto

@@ -267,7 +267,24 @@ fn combat_damage_still_ahead(ctx: &PolicyContext<'_>) -> bool {
         return false;
     };
     match ctx.state.phase {
-        Phase::DeclareAttackers | Phase::DeclareBlockers => true,
+        Phase::DeclareAttackers => true,
+        // CR 509.1 + CR 510.1: with the blocks declared, only a creature in combat takes combat
+        // damage. 27/12/2026 ("jogada ruim do robô" 28c65a3d): Flawless Maneuver with the robot's
+        // only creature out of combat and one unblocked attacker.
+        Phase::DeclareBlockers => {
+            combat.blockers_declared_by.is_empty()
+                || combat
+                    .attackers
+                    .iter()
+                    .map(|attacker| attacker.object_id)
+                    .chain(combat.blocker_assignments.values().flatten().copied())
+                    .any(|id| {
+                        ctx.state
+                            .objects
+                            .get(&id)
+                            .is_none_or(|object| object.controller == ctx.ai_player)
+                    })
+        }
         Phase::CombatDamage => combat
             .attackers
             .iter()

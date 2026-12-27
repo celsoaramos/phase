@@ -1940,6 +1940,21 @@ fn trigger_mode_polarity_for_host(
             return polarity;
         }
     }
+    // "Whenever enchanted creature attacks or blocks, its controller loses 2 life" (Sinister
+    // Possession), "this Aura deals 2 damage to that land's controller" (Psychic Venom): the
+    // host's controller pays, so the Aura is a curse on whoever wears it.
+    if matches!(
+        &*execute.effect,
+        Effect::LoseLife {
+            target: Some(TargetFilter::ParentTargetController),
+            ..
+        } | Effect::DealDamage {
+            target: TargetFilter::ParentTargetController,
+            ..
+        }
+    ) {
+        return EffectPolarity::Harmful;
+    }
     match trigger.mode {
         // "Whenever enchanted land is tapped for mana, its controller adds …"
         // — bonus mana goes to the host's controller.
@@ -6923,6 +6938,31 @@ mod host_trigger_aura_polarity_tests {
                 "Fatal Attraction"
             ),
             EffectPolarity::Harmful
+        );
+    }
+
+    /// Flag fe690476: life loss or damage aimed at the host's controller makes the Aura a
+    /// curse; the same loss aimed at another player does not.
+    #[test]
+    fn loss_for_the_host_controller_is_harmful() {
+        for (text, name) in [
+            (
+                "Enchant creature\nWhenever enchanted creature attacks or blocks, its controller loses 2 life.",
+                "Sinister Possession",
+            ),
+            (
+                "Enchant land\nWhenever enchanted land becomes tapped, this Aura deals 2 damage to that land's controller.",
+                "Psychic Venom",
+            ),
+        ] {
+            assert_eq!(aura(text, name), EffectPolarity::Harmful, "{name}");
+        }
+        assert_eq!(
+            aura(
+                "Enchant creature\nWhenever enchanted creature attacks, each opponent loses 2 life.",
+                "Drain Test"
+            ),
+            EffectPolarity::Contextual
         );
     }
 }
