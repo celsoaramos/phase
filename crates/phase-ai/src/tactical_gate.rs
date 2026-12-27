@@ -115,6 +115,8 @@ mod mf_flags_1225c;
 mod mf_flags_1225d;
 mod mf_flags_1226;
 pub(crate) mod mf_flags_1226b;
+mod mf_flags_1226d;
+mod mf_flags_1226e;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -793,6 +795,18 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // cast with X = 0 the only affordable value — it entered as a 0/0 and died
     // (CR 704.5f). Proof-backed; fails open.
     if let Some(decision) = mf_flags_1129::assess_zero_toughness_x_creature(ctx) {
+        return decision;
+    }
+
+    // 26/12/2026 (report 534c555f): Giada, Font of Hope cast into the opponent's Elesh Norn,
+    // Grand Cenobite entered as a 0/0 and died. Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1226d::assess_creature_dead_on_arrival(ctx) {
+        return decision;
+    }
+
+    // 26/12/2026 ("jogada ruim do robô" 712d596d): Night Nurse flashed in during the
+    // opponent's main phase with the counterspell mana. Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1226e::assess_flash_creature_before_combat(ctx) {
         return decision;
     }
 
