@@ -621,7 +621,7 @@ fn obliterate(colors: [&str; 3]) -> (GameRunner, ObliterationTable, Vec<PlayerId
         .add_spell_to_hand_from_oracle(P0, "Selective Obliteration", false, SELECTIVE_OBLITERATION)
         .with_mana_cost(free())
         .id();
-    let mut creature = |sc: &mut GameScenario, player, name: &str, colors: Vec<ManaColor>| {
+    let creature = |sc: &mut GameScenario, player, name: &str, colors: Vec<ManaColor>| {
         sc.add_creature(player, name, 2, 2).with_color(colors).id()
     };
     let table = ObliterationTable {
