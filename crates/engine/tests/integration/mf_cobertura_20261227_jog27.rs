@@ -143,3 +143,93 @@ fn tivit_controller_may_decline_the_additional_vote() {
         (2, 1)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Bite of the Black Rose {3}{B} Sorcery, verbatim Scryfall Oracle text — the
+// vote the extra-vote permanents below modify.
+// ---------------------------------------------------------------------------
+
+const BITE_OF_THE_BLACK_ROSE: &str = "Will of the council \u{2014} Starting with you, each \
+player votes for sickness or psychosis. If sickness gets more votes, creatures your opponents \
+control get -2/-2 until end of turn. If psychosis gets more votes or the vote is tied, each \
+opponent discards two cards.";
+
+/// Three players, each opponent with a 2/2 and three cards in hand. `seat`
+/// controls a creature with `oracle`; P0 casts Bite of the Black Rose. Returns
+/// how many of the two bears died and P1's plus P2's hand size.
+fn bite_with(seat: PlayerId, name: &str, oracle: &str, ballots: &[Ballot]) -> [usize; 2] {
+    let mut sc = GameScenario::new_n_player(3, 27);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Bite of the Black Rose", false, BITE_OF_THE_BLACK_ROSE)
+        .id();
+    sc.add_creature(seat, name, 2, 3).from_oracle_text(oracle);
+    let bears = [P1, P2].map(|p| sc.add_creature(p, "Bear", 2, 2).id());
+    for p in [P1, P2] {
+        for card in ["Card A", "Card B", "Card C"] {
+            sc.add_card_to_hand(p, card);
+        }
+    }
+    let mut runner = sc.build();
+    cast_and_vote(&mut runner, spell, ballots);
+    let state = runner.state();
+    // Sickness kills both bears; psychosis leaves them and each hand at one.
+    let dead = bears
+        .iter()
+        .filter(|id| state.objects[id].zone == Zone::Graveyard)
+        .count();
+    [
+        dead,
+        state.players[1].hand.len() + state.players[2].hand.len(),
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// The Valeyard {2}{U}{B}{R} Legendary Creature — Time Lord Noble 4/5, verbatim
+// Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const VALEYARD: &str = "If an opponent would face a villainous choice, they face that choice an \
+additional time. (They can make the same or different choices.)\nWhile voting, you may vote an \
+additional time.";
+
+#[test]
+fn the_valeyard_controller_breaks_the_vote_with_the_additional_vote() {
+    // CR 701.38d: P1 controls The Valeyard. P0 sickness, P1 sickness then
+    // psychosis, P2 psychosis: 2-2, tied — each opponent discards two.
+    assert_eq!(
+        bite_with(
+            P1,
+            "The Valeyard",
+            VALEYARD,
+            &[
+                Vote("sickness"),
+                Vote("sickness"),
+                Vote("psychosis"),
+                Vote("psychosis")
+            ]
+        ),
+        [0, 2]
+    );
+}
+
+#[test]
+fn the_valeyard_controller_may_decline_the_additional_vote() {
+    // Control: P1 declines its additional vote, so sickness wins 2-1 and each
+    // opponent's bear dies, with no discard.
+    assert_eq!(
+        bite_with(
+            P1,
+            "The Valeyard",
+            VALEYARD,
+            &[
+                Vote("sickness"),
+                Vote("sickness"),
+                Decline,
+                Vote("psychosis")
+            ]
+        ),
+        [2, 6]
+    );
+}
+
