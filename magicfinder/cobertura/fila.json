@@ -320,10 +320,10 @@
   },
   {
    "carta": "Eventide's Shadow",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 13,
-   "motivo": "a remoção \"from among permanents on the battlefield\" agora é lida (escolha permanente por permanente, com a soma publicada), mas \"You draw cards and lose life equal to the number of counters removed this way\" segue sem leitura: as duas instruções compartilham a contagem da remoção, e a primeira (comprar) regrava o valor que a segunda (perder vida) leria; falta congelar a contagem para as duas.",
-   "branch": "card/mf-cobertura-20261224-cel46"
+   "motivo": "lido e jogado: \"Remove any number of counters from among permanents on the battlefield. You draw cards and lose life equal to the number of counters removed this way\" agora compra e perde vida pelo número de marcadores realmente removidos (a compra repassa o resultado da remoção para a perda de vida, CR 608.2c); testes de motor: removendo os 3 marcadores da mesa o jogador compra 3 e perde 3, e deixando um para trás compra 2 e perde 2",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Three Dog, Galaxy News DJ",
@@ -797,10 +797,10 @@
   },
   {
    "carta": "Dance with Calamity",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 86,
-   "motivo": "\"quantas vezes quiser, exile o card do topo\" (laço controlado pelo jogador até parar) e conjurar se o total for 13 ou menos: o motor não tem esse laço",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "lido e jogado: \"As many times as you choose, you may exile the top card of your library\" repete só essa frase, o jogador decidindo antes de cada vez (zero vezes também vale, CR 107.1c), e a frase seguinte soma o valor de mana de todas as cartas exiladas nas repetições (nova peça RepeatContinuation::AsManyTimesAsChosen); testes de motor: exilando 3 cartas de valor 3 (total 9) as 3 são oferecidas e conjuradas de graça, exilando 5 (total 15) nada é oferecido, e sem exilar nenhuma nada acontece",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Fortunate Few",
@@ -9373,9 +9373,9 @@
   },
   {
    "carta": "Sorin, Ravenous Neonate",
-   "estado": "bloqueada",
-   "motivo": "no −6, \"if you control a white permanent other than that creature or Sorin\": a exclusão \"other than that creature\" não é lida na contagem da condição, e a lista \"that creature or ~\" também não; \"that creature\" aponta para o alvo do −6, mas em gatilhos a mesma frase aponta para o objeto do gatilho, então a exclusão precisa saber qual referente vale em cada contexto antes de entrar (CR 608.2c)",
-   "branch": "card/mf-cobertura-20261225-cel50"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: no −6, \"Put a lifelink counter on it if you control a white permanent other than that creature or Sorin\" agora conta permanentes brancos sem a criatura roubada e sem o próprio Sorin; testes de motor: com outro permanente branco a criatura ganha o marcador, e só com o alvo branco e Sorin (branco e preto) não ganha",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Overseer of Vault 76",
@@ -9736,9 +9736,9 @@
   },
   {
    "carta": "Kamiz, Obscura Oculus",
-   "estado": "bloqueada",
-   "motivo": "\"Then choose another attacking creature with lesser power\": o \"lesser power\" relativo ao alvo anterior é recusado de propósito no parser de alvos quando a cadeia já declarou um alvo de objeto, e a prova de que esse alvo é o único (registro de slots declarados) fica indeterminada porque a primeira instrução (\"can't be blocked this turn\") é um efeito contínuo que o registro não numera; falta numerar o alvo de um GenericEffect no registro para ligar o poder ao alvo (CR 608.2c + CR 115.1)",
-   "branch": "card/mf-cobertura-20261226-jog23"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"Then choose another attacking creature with lesser power\" compara o poder com o do alvo declarado antes (\"target attacking creature\") e exclui esse alvo; \"That creature gains double strike\" vai para a criatura escolhida; testes de motor: um atacante mais fraco que o alvo ganha golpe duplo, a própria Kamiz pode ser a escolhida, e um atacante de poder igual não é escolhido",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Plague Reaver",
@@ -9960,8 +9960,9 @@
   },
   {
    "carta": "Delif's Cone",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: {T}, Sacrifice ~: This turn, when target creature you control attacks and isn't blocked, you may gain life equal to its power. If you do, it assigns no combat d"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"this turn, when target creature you control attacks and isn't blocked\" é um gatilho atrasado que vale até o fim do turno, com o corpo inteiro dentro dele (ganhar vida igual ao poder e, se ganhar, não causar dano de combate); teste de motor aceitando e recusando",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Xenosquirrels",
@@ -10179,9 +10180,9 @@
   },
   {
    "carta": "Incite Rebellion",
-   "estado": "bloqueada",
-   "motivo": "\"For each player, ~ deals damage to that player and each creature that player controls equal to the number of creatures they control\": o laço por jogador com dano no jogador e nas criaturas dele, na quantidade contada por jogador, não é lido (e a forma sem o laço deixa o sujeito composto do dano sem efeito)",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"For each player, ~ deals damage to that player and each creature that player controls equal to the number of creatures they control\" não era lido; agora, dentro do laço por jogador, o dano é um só evento sobre esse jogador e as criaturas dele (novo PlayerFilter::ScopedPlayer); teste de motor em mesa de 3 com 2, 1 e 3 criaturas: cada jogador e cada criatura dele recebem 2, 1 e 3 de dano, respectivamente",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Hyperion, Supreme Hero",
@@ -10202,8 +10203,9 @@
   },
   {
    "carta": "Arni Brokenbrow",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: Boast — {1}: You may have Arni's base power become 1 plus the greatest power among other creatures you control until end of turn."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o nome curto \"Arni's\" não era lido como a própria carta, e o poder-base de uma característica só não aceitava expressão; depois de atacar, o Boast deixa o poder-base em 1 + 4 = 5 até o fim do turno, sem Boast antes de atacar, e o valor não muda quando a maior criatura cresce depois",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Infernal Kirin",
@@ -10407,7 +10409,7 @@
   {
    "carta": "Thomil, the Destroyer",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: [−5]: Create a Lord of the Pit token."
+   "motivo": "\"[−5]: Create a Lord of the Pit token. (It's a {4}{B}{B}{B} 7/7 Demon creature with flying, trample, and …)\" pede uma ficha com custo de mana (CR 111.3 + CR 202.1b: a ficha só tem custo de mana quando o efeito que a cria o define), e Effect::Token não tem campo de custo de mana; o Lord of the Pit também não está no catálogo known-tokens.toml. Proposta, adiada para depois das cartas de precon e do resto da fase1: ver primeiro se dá para fazer sem mudar todo literal (ficha definida no catálogo known-tokens.toml, ou um campo com valor padrão dentro de uma estrutura que já existe); se não der, a peça entra num bloco só, com aviso às outras faixas antes de subir, porque um campo novo em Effect::Token toca cerca de 170 construções literais. A mesma peça destrava as outras fichas com custo de mana no lembrete (Greensleeves, Balefang, Arzakon, Ral and the Implicit Maze, entre outras)."
   },
   {
    "carta": "Sarkhan the Mad",
@@ -10428,9 +10430,9 @@
   },
   {
    "carta": "Celestial Judgment",
-   "estado": "bloqueada",
-   "motivo": "\"For each different power among creatures on the battlefield, choose a creature with that power. Destroy each creature not chosen this way\": falta a escolha de uma criatura por valor distinto de poder e a destruição das não escolhidas",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"For each different power among creatures on the battlefield, choose a creature with that power\" é uma escolha só, de uma criatura por poder diferente (nova cardinalidade OnePerDistinct), e \"Destroy each creature not chosen this way\" destrói as outras; teste de motor: com poderes 2, 2, 3, 3 e 5 o pedido é de exatamente 3 criaturas, duas de poder 2 juntas são recusadas, e as duas não escolhidas são destruídas",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Unleash the Inferno",
@@ -10901,8 +10903,9 @@
   },
   {
    "carta": "Unruly Krasis",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: have the base power and toughness of another target creature you control become X/X"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"become X/X ... where X is this creature's power\" na forma \"base power and toughness of another target creature\"; ao atacar, a outra criatura alvo vira 3/3 até o fim do turno, e crescer a Krasis depois não muda o valor (fixado na resolução)",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Blue, Loyal Raptor",
@@ -11306,8 +11309,9 @@
   },
   {
    "carta": "Codespell Cleric",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if it was the second spell you cast this turn, put a +1/+1 counter on target creature"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a condição \"if it was the second spell you cast this turn\" não era lida; agora a habilidade confere a posição da própria conjuração da criatura entre as mágicas que o controlador conjurou no turno: como segunda mágica põe o marcador na criatura alvo, como primeira ou terceira não",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Widespread Panic",
@@ -11845,8 +11849,9 @@
   },
   {
    "carta": "Monstrous War-Leech",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: As ~ enters, if it was kicked, mill four cards."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"As this creature enters, if it was kicked, mill four cards\" não era lido; com kicker ela mói quatro ao entrar, antes de o P/R ser lido (fica 5/5 com uma carta de valor 5 entre as moídas), e sem kicker não mói nada",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Forget",
@@ -11896,8 +11901,9 @@
   },
   {
    "carta": "Nature's Blessing",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:put_counter_tail: {G}{W}, Discard a card: Put a +1/+1 counter on target creature or that creature gains banding, first strike, or trample."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: mesmo defeito em \"gains banding, first strike, or trample\"; agora o alvo é escolhido ao ativar e os dois ramos agem nele (\"that creature\"); testes de motor: o marcador ou a palavra-chave escolhida vai para a criatura-alvo e não para a outra",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Erebos's Titan",
@@ -12198,8 +12204,9 @@
   },
   {
    "carta": "Rebound",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: The new target must be a player"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"The new target must be a player\" passou a restringir a troca de alvo; com três jogadores, um Lightning Bolt num jogador só oferece jogadores como novo alvo e o dano vai para o outro oponente",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Rhystic Scrying",
@@ -12320,8 +12327,9 @@
   },
   {
    "carta": "Cloak of Confusion",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: assign no combat damage"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"you may have it assign no combat damage this turn\" troca o dano de combate pelo descarte aleatório do jogador defensor; teste de motor aceitando (sem dano, um card descartado) e recusando (o dano é causado)",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Barrin's Spite",
@@ -12342,8 +12350,9 @@
   },
   {
    "carta": "Delif's Cube",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: {2}, {T}: This turn, when target creature you control attacks and isn't blocked, it assigns no combat damage this turn and you put a cube counter on ~."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o mesmo gatilho atrasado \"this turn, when …\" impede o dano de combate da criatura não bloqueada e põe um marcador de cubo no Cube; teste de motor com o dano impedido e o marcador posto",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Reviving Vapors",
@@ -12465,8 +12474,9 @@
   },
   {
    "carta": "Arcum's Sleigh",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: Activate only during combat and only if defending player controls a snow land"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"activate only during combat and only if defending player controls a snow land\" lê o jogador defensor; teste de motor ativando contra quem tem terreno nevado e controle sem terreno nevado, com a ativação recusada",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Guard Dogs",
@@ -12493,8 +12503,9 @@
   },
   {
    "carta": "Guiding Spirit",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: {T}: If the top card of target player's graveyard is a creature card, put that card on top of that player's library."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: com três jogadores, mirando um oponente, a criatura do topo do cemitério dele volta ao topo do grimório dele; com um terreno no topo nada se move, nem a criatura logo abaixo, e o cemitério do terceiro jogador fica intacto",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Pure Intentions",
@@ -12581,8 +12592,9 @@
   },
   {
    "carta": "Ouphe Vandals",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: {G}, Sacrifice this creature: Counter target activated ability from an artifact source and destroy that artifact if it's on the battlefield."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"activated ability from an artifact source\" restringe o alvo pela fonte da habilidade (o objeto, ou sua última informação conhecida se já saiu da zona) e \"destroy that artifact if it's on the battlefield\" vira a destruição da fonte; testes de motor: habilidade de artefato anulada e artefato destruído, habilidade de artefato já sacrificado anulada, habilidade de criatura não é alvo legal",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Shapeshifter",
@@ -12631,8 +12643,9 @@
   },
   {
    "carta": "Acidic Dagger",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: Activate only before blockers are declared"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"activate only before blockers are declared\" fecha a janela na declaração de bloqueadores, e a criatura não Muralha que recebe dano de combate do alvo é destruída; teste de motor destruindo a criatura, poupando uma Muralha e recusando a ativação depois dos bloqueadores",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Butcher Orgg",
@@ -12741,8 +12754,9 @@
   },
   {
    "carta": "Barrin's Unmaking",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: Return target permanent to its owner's hand if that permanent shares a color with the most common color among all permanents or a color tied for most common."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"if that permanent shares a color with the most common color among all permanents or a color tied for most common\" vira condição sobre o alvo, conferida na resolução; testes de motor: volta para a mão o alvo da cor mais comum e o de cor empatada, ficam o de cor menos comum e o incolor",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Wand of Ith",
@@ -12770,8 +12784,9 @@
   },
   {
    "carta": "Tropical Storm",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: ~ deals X damage to each creature with flying and 1 additional damage to each blue creature."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"and 1 additional damage to each blue creature\" caía fora da cadeia de dano por causa do \"additional\"; agora são X de dano em cada criatura com voar e 1 em cada criatura azul; teste de motor com X = 2: voadora azul leva 3, voadora verde 2, azul sem voar 1, vermelha sem voar 0",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Reflecting Mirror",
@@ -12808,8 +12823,9 @@
   },
   {
    "carta": "Azra Bladeseeker",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unbound_subject: who discarded a card this way draws a card"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"each player on your team\" é todo jogador que não é seu oponente (só você fora de jogo em equipe) e \"each player who discarded a card this way\" lê esse descarte opcional; testes de motor em mesa de 3: só P0 recebe a escolha, descarta e compra; recusando, ninguém compra",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Balduvian Shaman",
@@ -12961,8 +12977,9 @@
   },
   {
    "carta": "Flowstone Sculpture",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:put_counter_tail: {2}, Discard a card: Put a +1/+1 counter on ~ or ~ gains flying, first strike, or trample."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"gains flying, first strike, or trample\" virava flying + first strike (o \"or\" lido como \"and\", trample perdido); agora é a escolha entre o marcador +1/+1 e uma só dessas palavras-chave, sem prazo; testes de motor: escolhendo o marcador, só o marcador; escolhendo trample, só trample",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Keeper of the Flame",
@@ -13221,8 +13238,9 @@
   },
   {
    "carta": "Silver Wyvern",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: The new target must be a creature"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"The new target must be a creature\" passou a restringir a troca de alvo; um Lightning Bolt na própria Wyvern só oferece criaturas como novo alvo, o Ogro escolhido morre e a Wyvern não leva dano",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Exalted Dragon",
@@ -13301,8 +13319,9 @@
   },
   {
    "carta": "Kjeldoran Guard",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: Activate only during combat and only if defending player controls no snow lands"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"activate only during combat and only if defending player controls no snow lands\" lê o jogador defensor; teste de motor ativando em combate contra quem não tem terreno nevado e controle em que o defensor tem um terreno nevado e a ativação é recusada",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Shelkin Brownie",
@@ -13353,8 +13372,9 @@
   },
   {
    "carta": "Sideswipe",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: You may change any targets of target Arcane spell."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"change any targets of target Arcane spell\" muda qualquer número de alvos da mágica Arcana (CR 115.7c); teste de motor mudando o alvo do Glacial Ray de um Urso para o outro e controle em que uma mágica não Arcana não é alvo legal",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Thoughtbound Primoc",
@@ -13445,8 +13465,9 @@
   },
   {
    "carta": "Moratorium Stone",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: all other cards from graveyards with the same name as that card"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"all other cards from graveyards with the same name as that card\" e \"all permanents with that name\" leem o nome do card alvo; teste de motor em mesa de 3 exilando os cards e a permanente com o nome do alvo, poupando os de outro nome, e controle com a primeira habilidade exilando só o alvo",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Cunning Giant",
@@ -13479,8 +13500,9 @@
   },
   {
    "carta": "Hint of Insanity",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: discard all nonland cards with the same name as another card in their hand"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"with the same name as another card in their hand\" compara cada card com os outros da mesma mão; teste de motor em mesa de 3: só os nomes repetidos não-terreno saem (o Lobo sem par na mão, mesmo com um Lobo na mão de outro jogador, e as Florestas ficam)",
+   "branch": "card/mf-cobertura-20261227-cel54"
   },
   {
    "carta": "Volatile Chimera",
