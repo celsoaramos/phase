@@ -9703,6 +9703,7 @@ mod tests {
                 spell_filter: None,
                 dynamic_count: None,
                 reach: CostReductionReach::ColoredManaOnly,
+                max_reduction: None,
             }));
         let spell = scenario
             .add_creature_to_hand(P0, "Rigo, Streetwise Mentor", 2, 2)

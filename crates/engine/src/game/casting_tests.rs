@@ -3978,6 +3978,7 @@ fn visions_of_ruin_flashback_commander_mv_reduces_flashback_cost() {
                 .expect("statically valid property aggregate"),
             )),
             reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         })
         .affected(TargetFilter::SelfRef)
         .condition(StaticCondition::CastingAsVariant {
@@ -4041,6 +4042,7 @@ fn avenge_cost_reduction_gated_on_attacked_you_last_turn() {
                 spell_filter: None,
                 dynamic_count: None,
                 reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             })
             .affected(TargetFilter::SelfRef)
             .condition(StaticCondition::AnyPlayerAttackedYouLastTurn {
@@ -12290,6 +12292,7 @@ fn tolarian_terror_self_cost_reduction_applies_from_hand() {
                 scope: CountScope::Controller,
             }),
             reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         })
         .affected(TargetFilter::SelfRef);
         def.active_zones = crate::types::zones::self_spell_cost_mod_active_zones();
@@ -13313,6 +13316,7 @@ fn self_cost_reduction_applies_from_command_zone() {
                 .expect("statically valid property aggregate"),
             )),
             reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         })
         .affected(TargetFilter::SelfRef);
         def.active_zones = crate::types::zones::self_spell_cost_mod_active_zones();
@@ -13396,6 +13400,7 @@ fn self_cost_reduction_applies_from_graveyard() {
                 window: TurnWindow::ThisTurn,
             }),
             reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         })
         .affected(TargetFilter::SelfRef);
         def.active_zones = crate::types::zones::self_spell_cost_mod_active_zones();
@@ -13505,6 +13510,7 @@ fn morophon_reduces_colored_mana_for_chosen_creature_type() {
                 // reach-independent — the discriminating coverage lives in
                 // tests/integration/issue_8432_morophon_colored_only_reduction.rs.
                 reach: crate::types::statics::CostReductionReach::ColoredManaOnly,
+                max_reduction: None,
             })
             .affected(TargetFilter::Typed(
                 TypedFilter::card().controller(ControllerRef::You),
@@ -13661,6 +13667,7 @@ fn heliod_warped_eclipse_reduces_by_sum_of_opponents_draws() {
                     },
                 }),
                 reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             })
             .affected(TargetFilter::Typed(
                 TypedFilter::card().controller(ControllerRef::You),
@@ -13745,6 +13752,7 @@ fn prowler_shared_card_type_reduction(
                 dynamic_count: Some(QuantityRef::SharedCardTypes {
                     source: crate::types::ability::CardTypeSetSource::ExiledBySource,
                 }),
+                max_reduction: None,
             })
             .affected(TargetFilter::Typed(
                 TypedFilter::card().controller(ControllerRef::You),
@@ -14471,6 +14479,7 @@ fn target_gated_self_cost_reduction_applies_after_target_selection() {
             ]))),
             dynamic_count: None,
             reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         })
         .affected(TargetFilter::SelfRef);
         def.active_zones = crate::types::zones::self_spell_cost_mod_active_zones();
@@ -14601,6 +14610,7 @@ fn nested_stack_target_self_cost_reduction_matches_stack_entry_targets() {
             ]))),
             dynamic_count: None,
             reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         })
         .affected(TargetFilter::SelfRef);
         def.active_zones = crate::types::zones::self_spell_cost_mod_active_zones();
@@ -26289,6 +26299,7 @@ fn install_first_kicked_spell_reducer(state: &mut GameState, player: PlayerId) -
                 spell_filter: Some(kicked_filter.clone()),
                 dynamic_count: None,
                 reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             })
             .affected(TargetFilter::Typed(
                 TypedFilter::card().controller(ControllerRef::You),
@@ -27194,6 +27205,7 @@ fn add_esior_style_tax(state: &mut GameState) -> ObjectId {
                 spell_filter: Some(spell_filter),
                 dynamic_count: None,
                 reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             })
             .affected(TargetFilter::Typed(
                 TypedFilter::card().controller(ControllerRef::Opponent),
@@ -30467,6 +30479,7 @@ fn battlefield_cost_increase_applies_before_reduction_floor() {
                 spell_filter: None,
                 dynamic_count: None,
                 reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             })
             .affected(you_spells()),
         );
@@ -30491,6 +30504,7 @@ fn battlefield_cost_increase_applies_before_reduction_floor() {
                 spell_filter: None,
                 dynamic_count: None,
                 reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             })
             .affected(you_spells()),
         );
@@ -30827,6 +30841,7 @@ fn transient_player_wide_grant_stops_when_its_duration_lapses() {
             spell_filter: None,
             dynamic_count: None,
             reach: CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         })),
     };
     state.add_transient_continuous_effect(
@@ -30916,6 +30931,7 @@ fn transient_object_bound_grant_is_ignored_after_its_recipient_leaves() {
             })),
             dynamic_count: None,
             reach: CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         })),
     };
     state.add_transient_continuous_effect(
@@ -31081,6 +31097,7 @@ fn self_cost_reduction_applies_after_battlefield_increase_floor() {
             spell_filter: None,
             dynamic_count: None,
             reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         })
         .affected(TargetFilter::SelfRef);
         reduction.active_zones = crate::types::zones::self_spell_cost_mod_active_zones();
@@ -31106,6 +31123,7 @@ fn self_cost_reduction_applies_after_battlefield_increase_floor() {
                 spell_filter: None,
                 dynamic_count: None,
                 reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             })
             .affected(TargetFilter::Typed(
                 TypedFilter::card().controller(ControllerRef::You),
@@ -40550,6 +40568,7 @@ mod alt_cost_reduction_509 {
             spell_filter: None,
             dynamic_count: None,
             reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         })
         .affected(TargetFilter::SelfRef);
         def.active_zones = crate::types::zones::self_spell_cost_mod_active_zones();
@@ -47754,6 +47773,7 @@ fn add_trinisphere(state: &mut GameState, owner: PlayerId) -> ObjectId {
             spell_filter: None,
             dynamic_count: None,
             reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         })
         .condition(StaticCondition::Not {
             condition: Box::new(StaticCondition::SourceIsTapped),
@@ -48126,6 +48146,7 @@ fn cost_floor_building_block_tops_up_generic_to_floor() {
                 spell_filter: None,
                 dynamic_count: None,
                 reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             }));
     }
     let spell = create_stack_spell(&mut state, PlayerId(0), ManaCost::generic(2));

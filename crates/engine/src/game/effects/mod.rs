@@ -69431,6 +69431,7 @@ mod tests {
                         spell_filter: Some(filter),
                         dynamic_count: None,
                         reach: CostReductionReach::SpillsToGeneric,
+                        max_reduction: None,
                     })
                 })),
             ),

@@ -51,6 +51,7 @@ fn reducer(
         spell_filter,
         dynamic_count: None,
         reach: engine::types::statics::CostReductionReach::SpillsToGeneric,
+        max_reduction: None,
     });
     def.affected = Some(TargetFilter::Typed(TypedFilter {
         controller: Some(ControllerRef::You),
@@ -185,6 +186,7 @@ fn self_cost_reduction_does_not_count() {
         spell_filter: None,
         dynamic_count: None,
         reach: engine::types::statics::CostReductionReach::SpillsToGeneric,
+        max_reduction: None,
     });
     def.affected = Some(TargetFilter::SelfRef);
     f_card.static_abilities = vec![def];
@@ -204,6 +206,7 @@ fn opponent_scoped_reducer_does_not_count() {
         spell_filter: None,
         dynamic_count: None,
         reach: engine::types::statics::CostReductionReach::SpillsToGeneric,
+        max_reduction: None,
     });
     def.affected = Some(TargetFilter::Typed(TypedFilter {
         controller: Some(ControllerRef::Opponent),
@@ -348,6 +351,7 @@ fn parts_predicate_sums_multiple_reducing_statics() {
         spell_filter: None,
         dynamic_count: None,
         reach: engine::types::statics::CostReductionReach::SpillsToGeneric,
+        max_reduction: None,
     });
     first.affected = Some(TargetFilter::Typed(TypedFilter {
         controller: Some(ControllerRef::You),
@@ -359,6 +363,7 @@ fn parts_predicate_sums_multiple_reducing_statics() {
         spell_filter: None,
         dynamic_count: None,
         reach: engine::types::statics::CostReductionReach::SpillsToGeneric,
+        max_reduction: None,
     });
     f_card.static_abilities = vec![first, second];
 

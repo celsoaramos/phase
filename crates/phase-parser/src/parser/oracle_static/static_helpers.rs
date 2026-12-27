@@ -669,6 +669,7 @@ fn parse_drawn_cards_spell_cost_modifier(lower: &str) -> Option<StaticDefinition
             spell_filter: Some(spell_filter),
             dynamic_count: None,
             reach: CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         })
         .affected(TargetFilter::Typed(TypedFilter::card())),
     )
@@ -1130,6 +1131,7 @@ pub(crate) fn try_parse_cost_modification(
         } else {
             CostReductionReach::SpillsToGeneric
         },
+        max_reduction: None,
     };
 
     // Build the affected filter for the static definition.

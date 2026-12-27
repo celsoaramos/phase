@@ -15108,6 +15108,34 @@ pub(super) fn apply_post_x_cost_modifiers(
     }
 }
 
+/// CR 601.2f + CR 118.7a: bound one reduction so it removes at most
+/// `max_reduction` mana in total — "This effect can't reduce the amount of mana
+/// this spell costs by more than {5}" (Valiant Changeling). A generic reduction
+/// past the cap becomes a single reduction of exactly the cap; a reduction with
+/// mana symbols keeps only the whole units that fit.
+fn capped_reduction(
+    amount: &ManaCost,
+    multiplier: u32,
+    max_reduction: Option<u32>,
+) -> (ManaCost, u32) {
+    let Some(cap) = max_reduction else {
+        return (amount.clone(), multiplier);
+    };
+    match amount {
+        ManaCost::Cost { shards, generic } if shards.is_empty() => {
+            if generic.saturating_mul(multiplier) <= cap {
+                (amount.clone(), multiplier)
+            } else {
+                (ManaCost::generic(cap), 1)
+            }
+        }
+        _ => {
+            let unit = amount.mana_value().max(1);
+            (amount.clone(), multiplier.min(cap / unit))
+        }
+    }
+}
+
 /// CR 601.2f + CR 118.9d: Apply the full cost-modifier stack (commander tax,
 /// cost reductions, cost increases) to an arbitrary base mana cost. The base may
 /// be the spell's printed mana cost OR an alternative cost (warp/evoke/overload/
@@ -15781,21 +15809,22 @@ fn collect_self_spell_cost_modifiers(
             continue;
         }
 
-        let (amount, dynamic_count, is_raise, reach) = match &def.mode {
+        let (amount, dynamic_count, is_raise, reach, max_reduction) = match &def.mode {
             StaticMode::ModifyCost {
                 mode: CostModifyMode::Reduce,
                 amount,
                 dynamic_count,
                 reach,
+                max_reduction,
                 ..
-            } => (amount, dynamic_count, false, *reach),
+            } => (amount, dynamic_count, false, *reach, *max_reduction),
             StaticMode::ModifyCost {
                 mode: CostModifyMode::Raise,
                 amount,
                 dynamic_count,
                 reach,
                 ..
-            } => (amount, dynamic_count, true, *reach),
+            } => (amount, dynamic_count, true, *reach, None),
             _ => continue,
         };
 
@@ -15813,10 +15842,11 @@ fn collect_self_spell_cost_modifiers(
         } else {
             1
         };
+        let (amount, multiplier) = capped_reduction(amount, multiplier, max_reduction);
 
         collected.push(CostModification {
             is_raise,
-            amount: amount.clone(),
+            amount,
             multiplier,
             reach,
             // CR 601.2f: the spell reducing its own cost — provenance is the
@@ -16677,6 +16707,7 @@ fn collect_battlefield_cost_modifiers(
                 caster_scope: _,
                 condition: _,
                 reach,
+                max_reduction,
             } = modifier;
             let is_raise = matches!(mode, CostModifyMode::Raise);
 
@@ -16703,6 +16734,11 @@ fn collect_battlefield_cost_modifiers(
                 .max(0) as u32
             } else {
                 1
+            };
+            let (base_amount, multiplier) = if is_raise {
+                (base_amount, multiplier)
+            } else {
+                capped_reduction(&base_amount, multiplier, max_reduction)
             };
 
             // CR 601.2f: defer application so increases land before reductions.
@@ -16812,6 +16848,7 @@ fn collect_battlefield_cost_modifiers(
                     caster_scope: _,
                     condition: _,
                     reach,
+                    max_reduction,
                 } = modifier;
                 let is_raise = matches!(mode, CostModifyMode::Raise);
                 // The spell itself is the filter context, not the TCE source:
@@ -16849,6 +16886,11 @@ fn collect_battlefield_cost_modifiers(
                     .max(0) as u32
                 } else {
                     1
+                };
+                let (base_amount, multiplier) = if is_raise {
+                    (base_amount, multiplier)
+                } else {
+                    capped_reduction(&base_amount, multiplier, max_reduction)
                 };
                 collected.push(CostModification {
                     is_raise,
@@ -40777,7 +40819,9 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::PairedWith { reference: filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter }
-        | FilterProp::AbilitySourceMatches { filter } => target_filter_reads_chosen_target(filter, read),
+        | FilterProp::AbilitySourceMatches { filter } => {
+            target_filter_reads_chosen_target(filter, read)
+        }
         // CR 701.3a: the filter-matched host axis nests its own `TargetFilter`, so
         // whether it reads a chosen target is exactly whether that filter does.
         FilterProp::AttachedTo {

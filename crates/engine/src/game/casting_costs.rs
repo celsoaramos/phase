@@ -38939,6 +38939,7 @@ its replicate cost was paid.)\nDraw a card.";
                 destination: None,
             }),
             reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         })
         .affected(TargetFilter::SelfRef)
         .condition(StaticCondition::And {

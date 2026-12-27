@@ -1538,6 +1538,13 @@ pub enum StaticMode {
             skip_serializing_if = "CostReductionReach::is_spills_to_generic"
         )]
         reach: CostReductionReach,
+        /// CR 601.2f + CR 118.7a: the most generic mana this modifier may remove
+        /// — "This effect can't reduce the amount of mana this spell costs by
+        /// more than {5}" (Valiant Changeling). Bounds the reduction's total
+        /// (`amount` × `dynamic_count`), not the spell's final cost. Only
+        /// meaningful for `Reduce`; `None` is uncapped.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_reduction: Option<u32>,
     },
     /// CR 601.2f + CR 118.8: Imposes an additional non-mana cost on spells or
     /// spells matching `spell_filter`. Distinct from [`StaticMode::ModifyCost`],
@@ -3307,9 +3314,7 @@ impl StaticMode {
             StaticMode::CantHaveKeyword { .. } => StaticModeKind::CantHaveKeyword,
             StaticMode::CantWinTheGame => StaticModeKind::CantWinTheGame,
             StaticMode::CantLoseTheGame => StaticModeKind::CantLoseTheGame,
-            StaticMode::ChoosesCombatDeclaration { .. } => {
-                StaticModeKind::ChoosesCombatDeclaration
-            }
+            StaticMode::ChoosesCombatDeclaration { .. } => StaticModeKind::ChoosesCombatDeclaration,
             StaticMode::LegendRuleDoesntApply => StaticModeKind::LegendRuleDoesntApply,
             StaticMode::SpeedCanIncreaseBeyondFour => StaticModeKind::SpeedCanIncreaseBeyondFour,
             StaticMode::DefilerCostReduction { .. } => StaticModeKind::DefilerCostReduction,
@@ -4577,6 +4582,7 @@ impl FromStr for StaticMode {
                 spell_filter: None,
                 dynamic_count: None,
                 reach: CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             },
             s if s.starts_with("ReduceAbilityCost(") => {
                 // Parse "ReduceAbilityCost([+|-]keyword,amount[,minimum_mana])".
@@ -4707,6 +4713,7 @@ impl FromStr for StaticMode {
                 spell_filter: None,
                 dynamic_count: None,
                 reach: CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             },
             // CR 601.2f: Cost-floor static (Trinisphere class). Legacy unit-string
             // defaults to a zero floor — meaningful instances are constructed via
@@ -4717,6 +4724,7 @@ impl FromStr for StaticMode {
                 spell_filter: None,
                 dynamic_count: None,
                 reach: CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             },
             "CantPayCost" => StaticMode::CantPayCost {
                 who: ProhibitionScope::AllPlayers,
@@ -5516,6 +5524,7 @@ fn deserialize_legacy_cost_modify_string(s: &str) -> Option<StaticMode> {
         spell_filter: None,
         dynamic_count: None,
         reach: CostReductionReach::SpillsToGeneric,
+        max_reduction: None,
     })
 }
 
@@ -5560,6 +5569,7 @@ fn deserialize_legacy_modify_cost_object(
                 spell_filter: payload.spell_filter,
                 dynamic_count: payload.dynamic_count,
                 reach: payload.reach,
+                max_reduction: None,
             }
         }),
     )
@@ -6607,6 +6617,7 @@ mod tests {
                     spell_filter: None,
                     dynamic_count: None,
                     reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                    max_reduction: None,
                 }
             );
         }
@@ -6684,6 +6695,7 @@ mod tests {
                     spell_filter: None,
                     dynamic_count: None,
                     reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                    max_reduction: None,
                 }
             );
         }

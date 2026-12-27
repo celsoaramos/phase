@@ -7963,3 +7963,108 @@ fn undergrowth_exempts_red_creatures_only_when_kicked() {
 fn undergrowth_has_no_coverage_gaps() {
     assert!(gaps_with_subtypes("Undergrowth", &[], &["Instant"], &[], UNDERGROWTH).is_empty());
 }
+
+const VALIANT_CHANGELING: &str = "This spell costs {1} less to cast for each creature type among creatures you control. This effect can't reduce the amount of mana this spell costs by more than {5}.\nChangeling (This card is every creature type.)\nDouble strike";
+const SPHERE_OF_RESISTANCE: &str = "Spells cost {1} more to cast.";
+
+/// Three players. P1 controls three Spheres of Resistance, so Valiant
+/// Changeling ({3}{W}{W}) costs {6}{W}{W} before its own reduction. P0
+/// controls six Plains and `ally` (a changeling, or a two-type creature), and
+/// casts Valiant Changeling. Returns how many Plains stay untapped, or `None`
+/// if the spell could not be cast.
+fn valiant_changeling(ally_is_changeling: bool) -> Option<usize> {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    if ally_is_changeling {
+        sc.add_creature(P0, "Shapeshifter Ally", 1, 1)
+            .from_oracle_text_with_keywords(
+                &["Changeling"],
+                "Changeling (This card is every creature type.)",
+            );
+    } else {
+        sc.add_creature(P0, "Elf Warrior", 1, 1)
+            .with_subtypes(vec!["Elf", "Warrior"]);
+    }
+    for i in 0..3 {
+        sc.add_artifact_from_oracle(
+            P1,
+            &format!("Sphere of Resistance {i}"),
+            SPHERE_OF_RESISTANCE,
+        );
+    }
+    let plains: Vec<ObjectId> = (0..6)
+        .map(|_| sc.add_basic_land(P0, ManaColor::White))
+        .collect();
+    let spell = sc
+        .add_creature_to_hand_from_oracle(P0, "Valiant Changeling", 3, 3, VALIANT_CHANGELING)
+        .from_oracle_text_with_keywords(&["Changeling", "Double strike"], VALIANT_CHANGELING)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White, ManaCostShard::White],
+            generic: 3,
+        })
+        .id();
+    let mut runner = sc.build();
+    // CR 205.3m + CR 702.73a: the game's creature-type list (loaded from the
+    // card database in a real game) is what a changeling is every type of.
+    runner.state_mut().all_creature_types = [
+        "Elf",
+        "Warrior",
+        "Human",
+        "Wizard",
+        "Goblin",
+        "Soldier",
+        "Cleric",
+        "Shapeshifter",
+    ]
+    .map(String::from)
+    .to_vec();
+    engine::game::layers::flush_layers(runner.state_mut());
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .ok()?;
+    for _ in 0..20 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).ok()?;
+    }
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Battlefield);
+    Some(
+        plains
+            .iter()
+            .filter(|id| !runner.state().objects[id].tapped)
+            .count(),
+    )
+}
+
+/// CR 601.2f + CR 118.7a: a changeling ally gives every creature type, but the
+/// reduction stops at {5}: {6}{W}{W} → {1}{W}{W}, three of six Plains tapped.
+/// Control: two creature types reduce by {2}, so the {4}{W}{W} total taps all six.
+#[test]
+fn valiant_changeling_reduction_stops_at_five() {
+    assert_eq!(valiant_changeling(true), Some(3));
+    assert_eq!(valiant_changeling(false), Some(0));
+}
+
+#[test]
+fn valiant_changeling_has_no_coverage_gaps() {
+    assert!(gaps_with_subtypes(
+        "Valiant Changeling",
+        &["Changeling", "Double strike"],
+        &["Creature"],
+        &["Shapeshifter"],
+        VALIANT_CHANGELING
+    )
+    .is_empty());
+}

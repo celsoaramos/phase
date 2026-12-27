@@ -9379,6 +9379,7 @@ fn scan_resolved_continuous_static(
             mode: _,
             amount: _,
             reach: _,
+            max_reduction: _,
         } => {
             let mut acc = Axes::NONE;
             if let Some(filter) = spell_filter {

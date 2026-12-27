@@ -2127,6 +2127,12 @@ fn parse_multi_sentence_statics(text: &str) -> Option<Vec<StaticDefinition>> {
             if fold_grant_mana_concession_rider(segment, &mut defs) {
                 continue;
             }
+            // CR 601.2f + CR 118.7a: "This effect can't reduce the amount of
+            // mana this spell costs by more than {N}" caps the reduction the
+            // preceding sentence printed (Valiant Changeling).
+            if fold_cost_reduction_cap_rider(segment, &mut defs) {
+                continue;
+            }
             // A non-static sentence (or one the static pipeline can't classify)
             // means this isn't a pure sibling-static line — defer the whole
             // line to the single-sentence fallback rather than emitting a
@@ -2211,6 +2217,51 @@ fn segment_is_back_referential_continuation(segment: &str) -> bool {
     let result: OracleResult<'_, &str> =
         alt((tag("otherwise"), tag("instead"), tag("then "))).parse(lower.as_str());
     result.is_ok()
+}
+
+/// nom combinator: "this effect can't reduce the amount of mana this spell
+/// costs by more than {N}" → `N`, the most generic mana the preceding cost
+/// reduction may remove.
+fn parse_cost_reduction_cap(input: &str) -> OracleResult<'_, u32> {
+    delimited(
+        (
+            tag("this effect "),
+            alt((tag("can't"), tag("can’t"), tag("cannot"))),
+            tag(" reduce the amount of mana "),
+            alt((tag("this spell costs"), tag("that spell costs"))),
+            tag(" by more than "),
+        ),
+        nom_primitives::parse_mana_cost,
+        (opt(tag(".")), eof),
+    )
+    .parse(input)
+    .and_then(|(rest, cost)| match cost {
+        ManaCost::Cost { shards, generic } if shards.is_empty() => Ok((rest, generic)),
+        _ => Err(nom::Err::Error(OracleError::new(
+            input,
+            nom::error::ErrorKind::Verify,
+        ))),
+    })
+}
+
+/// CR 601.2f + CR 118.7a: fold a reduction-cap rider into the cost reduction
+/// immediately before it. Returns `false` (folding nothing) unless the segment
+/// is the cap rider and the previous static is an uncapped `Reduce`.
+fn fold_cost_reduction_cap_rider(segment: &str, defs: &mut [StaticDefinition]) -> bool {
+    let lower = segment.to_lowercase();
+    let Ok((_, cap)) = parse_cost_reduction_cap(lower.trim()) else {
+        return false;
+    };
+    let Some(StaticMode::ModifyCost {
+        mode: CostModifyMode::Reduce,
+        max_reduction: slot @ None,
+        ..
+    }) = defs.last_mut().map(|def| &mut def.mode)
+    else {
+        return false;
+    };
+    *slot = Some(cap);
+    true
 }
 
 /// CR 601.2f: a self-spell cost reduction printed as two clauses is two
@@ -3840,6 +3891,7 @@ fn parse_graveyard_cast_with_scaling_cost(tp: &TextPair<'_>) -> Option<Vec<Stati
             filter: count_filter,
         }),
         reach: Default::default(),
+        max_reduction: None,
     })
     .affected(TargetFilter::SelfRef)
     .active_zones(crate::types::zones::self_spell_cost_mod_active_zones())

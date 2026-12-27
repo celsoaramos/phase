@@ -19840,6 +19840,7 @@ mod tests {
             dynamic_count: Some(QuantityRef::SharedCardTypes {
                 source: CardTypeSetSource::ExiledBySource,
             }),
+            max_reduction: None,
         });
         let with_object_count = StaticDefinition::new(StaticMode::ModifyCost {
             mode: CostModifyMode::Reduce,
@@ -19849,6 +19850,7 @@ mod tests {
             dynamic_count: Some(QuantityRef::ObjectCount {
                 filter: TargetFilter::Typed(TypedFilter::card()),
             }),
+            max_reduction: None,
         });
         let no_dynamic_count = StaticDefinition::new(StaticMode::ModifyCost {
             mode: CostModifyMode::Reduce,
@@ -19856,6 +19858,7 @@ mod tests {
             spell_filter: None,
             reach: CostReductionReach::SpillsToGeneric,
             dynamic_count: None,
+            max_reduction: None,
         });
         // CR 601.2f + CR 118.7: the ability-cost sibling carries the same axis.
         let reduce_ability = StaticDefinition::new(StaticMode::ReduceAbilityCost {

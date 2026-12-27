@@ -442,6 +442,7 @@ fn cost_static_with_filter(
         spell_filter: Some(spell_filter),
         dynamic_count: None,
         reach: engine::types::statics::CostReductionReach::SpillsToGeneric,
+        max_reduction: None,
     })
     .affected(TargetFilter::Typed(
         TypedFilter::card().controller(caster_scope),

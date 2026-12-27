@@ -50211,6 +50211,9 @@ pub struct BoardWideCostModifier<'a> {
     /// CR 118.7b/c/d: whether an unmatched colored/colorless reduction unit
     /// spills into generic mana. Only meaningful when `mode` is `Reduce`.
     pub reach: crate::types::statics::CostReductionReach,
+    /// CR 601.2f + CR 118.7a: the most generic mana this modifier may remove,
+    /// or `None` when uncapped. Only meaningful when `mode` is `Reduce`.
+    pub max_reduction: Option<u32>,
 }
 
 impl StaticDefinition {
@@ -50235,6 +50238,7 @@ impl StaticDefinition {
             spell_filter,
             dynamic_count,
             reach,
+            max_reduction,
         } = &self.mode
         else {
             return None;
@@ -50253,6 +50257,7 @@ impl StaticDefinition {
             caster_scope: cost_modifier_caster_scope(self.affected.as_ref()),
             condition: self.condition.as_ref(),
             reach: *reach,
+            max_reduction: *max_reduction,
         })
     }
 

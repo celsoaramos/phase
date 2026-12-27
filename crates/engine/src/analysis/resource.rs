@@ -18041,6 +18041,7 @@ mod tests {
             spell_filter: None,
             dynamic_count,
             reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         };
         assert!(
             !cover_with_static_on_stable(modify(Some(object_count_ref()))),
@@ -18072,6 +18073,7 @@ mod tests {
             spell_filter: None,
             dynamic_count,
             reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         };
         // `cover_with_static_on_stable`'s board with the period's energy journal as the only
         // variable: the source stays put, one inert fodder token is minted, and the CURRENT
@@ -18185,6 +18187,7 @@ mod tests {
                     spell_filter: None,
                     dynamic_count,
                     reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                    max_reduction: None,
                 }));
             state
         };
@@ -18228,6 +18231,7 @@ mod tests {
                     spell_filter: None,
                     dynamic_count: Some(QuantityRef::EnergyPaidOrLostThisTurn),
                     reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                    max_reduction: None,
                 }));
             let mut state = GameState::new_two_player(7);
             state.objects.insert(oid, object);
@@ -18284,6 +18288,7 @@ mod tests {
                     spell_filter: None,
                     dynamic_count,
                     reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                    max_reduction: None,
                 }));
             state.players[0].energy_paid_or_lost_this_turn = 2;
             state
@@ -18330,6 +18335,7 @@ mod tests {
                 spell_filter: None,
                 dynamic_count: Some(QuantityRef::EnergyPaidOrLostThisTurn),
                 reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             })
             .affected(TargetFilter::SelfRef);
             def.active_zones = crate::types::zones::self_spell_cost_mod_active_zones();
@@ -18402,6 +18408,7 @@ mod tests {
                         window: TurnWindow::ThisTurn,
                     }),
                     reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                    max_reduction: None,
                 }));
             state
         };
@@ -22206,6 +22213,7 @@ mod tests {
                 spell_filter: None,
                 dynamic_count: None,
                 reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             })
             .affected(TargetFilter::SelfRef)
             .condition(StaticCondition::QuantityComparison {

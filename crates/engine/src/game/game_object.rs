@@ -2901,6 +2901,7 @@ impl GameObject {
                         // CR 118.7b: no printed perpetual modifier carries the
                         // colored-only rider, so the rules default applies.
                         reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                        max_reduction: None,
                     })
                     .affected(TargetFilter::SelfRef)
                     .active_zones(crate::types::zones::self_spell_cost_mod_active_zones());
