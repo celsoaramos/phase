@@ -12152,6 +12152,13 @@ pub(super) fn parse_oneshot_damage_replacement_with_subject(
         return Some((effect, None));
     }
 
+    // CR 614.9 + CR 614.5: the passive whole-event form — "the next time damage
+    // would be dealt to <recipient> this turn, that damage is dealt to
+    // <destination> instead" (Mirrorwood Treefolk).
+    if let Some(effect) = parse_oneshot_next_time_damage_dealt_redirect(norm_lower) {
+        return Some((effect, None));
+    }
+
     // CR 614.9 + CR 609.7a: the ACTIVE-voice next-N form — "the next N damage
     // that <a source of your choice> would deal to <victim> this turn is dealt
     // to <destination> instead" (Harm's Way). Disjoint from both passive forms
@@ -12179,10 +12186,10 @@ pub(super) fn parse_oneshot_damage_replacement_with_subject(
     {
         return Some((effect, subject));
     }
-    parse_other_oneshot_damage_replacement(norm_lower).map(|effect| (effect, None))
+    parse_other_oneshot_damage_replacement(norm_lower, ctx).map(|effect| (effect, None))
 }
 
-fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
+fn parse_other_oneshot_damage_replacement(norm_lower: &str, ctx: &ParseContext) -> Option<Effect> {
     // CR 611.2a + CR 614.9: the CONTINUOUS class — "[until end of turn,] all
     // damage that would be dealt [this turn] to <victim> is dealt to <recipient>
     // instead" (Heroic Sacrifice, Gideon's Sacrifice, Saving Grace). Its required
@@ -12190,7 +12197,9 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
     // from the "the next time" spine below, so ordering here is for readability,
     // not for disambiguation.
     if let Some(effect) = parse_continuous_source_damage_redirect(norm_lower)
-        .or_else(|| parse_continuous_chosen_source_target_redirect(norm_lower))
+        .or_else(|| {
+            parse_continuous_chosen_source_target_redirect(norm_lower, ctx.subject.as_ref())
+        })
         .or_else(|| parse_continuous_all_damage_redirect(norm_lower))
         .or_else(|| parse_continuous_optional_damage_redirect(norm_lower))
         .or_else(|| parse_continuous_fixed_damage_threshold(norm_lower))
@@ -13265,6 +13274,53 @@ fn parse_oneshot_next_n_damage_to_target_redirect(norm_lower: &str) -> Option<Ef
     })
 }
 
+/// CR 614.9 + CR 614.5: one-shot redirection of the whole next damage event to
+/// a recipient — "the next time damage would be dealt to <recipient> this turn,
+/// that damage is dealt to <destination> instead" (Mirrorwood Treefolk). The
+/// recipient is the source itself (`~`) or a declared target; the destination
+/// grammar is the one the "next N damage" productions share. Unlike those, no
+/// amount caps the redirection: it is spent by the single event it replaces.
+fn parse_oneshot_next_time_damage_dealt_redirect(norm_lower: &str) -> Option<Effect> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("the next time damage would be dealt to ")
+        .parse(norm_lower)
+        .ok()?;
+    let (rest, recipient_text) =
+        take_until::<_, _, OracleError<'_>>(" this turn, that damage is dealt to ")
+            .parse(rest)
+            .ok()?;
+    let recipient = parse_continuous_redirect_original_recipient(recipient_text, None)?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" this turn, that damage is dealt to ")
+        .parse(rest)
+        .ok()?;
+    let (rest, destination) = take_until::<_, _, OracleError<'_>>(" instead")
+        .parse(rest)
+        .ok()?;
+    let (_, (redirect_to, redirect_object_filter)) =
+        all_consuming(parse_next_n_redirect_destination)
+            .parse(destination)
+            .ok()?;
+    let _ = (
+        tag::<_, _, OracleError<'_>>(" instead"),
+        opt(char('.')),
+        eof,
+    )
+        .parse(rest)
+        .ok()?;
+    Some(Effect::CreateDamageReplacement {
+        source_filter: None,
+        combat_scope: None,
+        target_filter: None,
+        modification: None,
+        redirect_to: Some(redirect_to),
+        redirect_amount: None,
+        redirect_object_filter,
+        recipient_object_filter: Some(recipient),
+        // CR 614.5: "the next time …" is spent by its single event.
+        redirect_lifetime: RedirectionLifetime::OneOpportunity,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
+    })
+}
+
 /// CR 614.9 + CR 115.4: the redirect destination of the "the next N damage …
 /// is dealt to `<destination>` instead" productions, shared by the passive
 /// chosen-recipient form and the active chosen-source form. `~` (the source
@@ -13382,36 +13438,61 @@ fn parse_oneshot_next_n_source_damage_redirect(norm_lower: &str) -> Option<Effec
     })
 }
 
-/// CR 611.2a + CR 614.9 + CR 609.7a: the continuous redirection whose ORIGINAL
-/// recipient is a chosen TARGET and whose damage source is "a source of your
-/// choice" — "all damage that would be dealt this turn to target creature you
-/// control by a source of your choice is dealt to another target creature
-/// instead" (Kor Chant, Kor Dirge). The target recipient and the "another
-/// target" destination are the slots of Razia's next-N form
-/// ([`parse_oneshot_next_n_damage_to_target_redirect`]); the source is the
-/// chosen damage source of Harm's Way; nothing is spent (continuous, all).
-fn parse_continuous_chosen_source_target_redirect(norm_lower: &str) -> Option<Effect> {
-    let (rest, _) = tag::<_, _, OracleError<'_>>("all damage that would be dealt this turn to ")
+/// CR 611.2a + CR 614.9: the continuous redirection whose ORIGINAL recipient
+/// is a chosen TARGET:
+///
+/// ```text
+/// "all damage that would be dealt " ( "this turn to " <target> | "to " <target> " this turn" )
+///        [" by " <chosen source>] " is dealt to " <destination> " instead" ["."]  EOF
+/// ```
+///
+/// Kor Chant / Kor Dirge ("… dealt this turn to target creature you control by
+/// a source of your choice is dealt to another target creature instead"),
+/// Oracle's Attendants ("… dealt to target creature this turn by a source of
+/// your choice is dealt to ~ instead") and Sivvi's Valor ("… dealt to target
+/// creature this turn is dealt to you instead"). The target recipient and the
+/// destination are the slots of Razia's next-N form
+/// ([`parse_oneshot_next_n_damage_to_target_redirect`]); the optional source is
+/// the CR 609.7a chosen damage source of Harm's Way, and without it every
+/// source's damage moves. Nothing is spent (continuous, all).
+fn parse_continuous_chosen_source_target_redirect(
+    norm_lower: &str,
+    it_referent: Option<&TargetFilter>,
+) -> Option<Effect> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("all damage that would be dealt ")
         .parse(norm_lower)
         .ok()?;
-    let (rest, recipient_text) = take_until::<_, _, OracleError<'_>>(" by ")
+    // CR 514.2: the window precedes the recipient (Kor Chant) or follows it.
+    let (rest, leading_window) = opt(tag::<_, _, OracleError<'_>>("this turn "))
         .parse(rest)
         .ok()?;
-    if tag::<_, _, OracleError<'_>>("target ")
-        .parse(recipient_text)
-        .is_err()
-    {
-        return None;
-    }
-    let (recipient_filter, leftover) = crate::parser::oracle_target::parse_target(recipient_text);
-    if !leftover.trim().is_empty() {
-        return None;
-    }
-    let (rest, _) = tag::<_, _, OracleError<'_>>(" by ").parse(rest).ok()?;
-    let (rest, subject) = take_until::<_, _, OracleError<'_>>(" is dealt to ")
-        .parse(rest)
-        .ok()?;
-    let source_filter = parse_chosen_damage_source_subject(subject)?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>("to ").parse(rest).ok()?;
+    let (rest, recipient_text) = recognize(many_till(
+        anychar::<_, OracleError<'_>>,
+        peek(alt((tag(" by "), tag(" is dealt to "), tag(" this turn")))),
+    ))
+    .parse(rest)
+    .ok()?;
+    let recipient_filter =
+        parse_continuous_redirect_original_recipient(recipient_text, it_referent)?;
+    let (rest, _) = cond(
+        leading_window.is_none(),
+        tag::<_, _, OracleError<'_>>(" this turn"),
+    )
+    .parse(rest)
+    .ok()?;
+
+    // CR 609.7a: an optional chosen damage source.
+    let (rest, subject) = opt(preceded(
+        tag::<_, _, OracleError<'_>>(" by "),
+        take_until(" is dealt to "),
+    ))
+    .parse(rest)
+    .ok()?;
+    let source_filter = match subject {
+        Some(subject) => Some(parse_chosen_damage_source_subject(subject)?),
+        None => None,
+    };
     let (rest, _) = tag::<_, _, OracleError<'_>>(" is dealt to ")
         .parse(rest)
         .ok()?;
@@ -13422,8 +13503,6 @@ fn parse_continuous_chosen_source_target_redirect(norm_lower: &str) -> Option<Ef
         all_consuming(parse_next_n_redirect_destination)
             .parse(destination)
             .ok()?;
-    // Only a fresh chosen destination: "~" / "you" are not this card class.
-    redirect_object_filter.as_ref()?;
     let _ = (
         tag::<_, _, OracleError<'_>>(" instead"),
         opt(char('.')),
@@ -13433,7 +13512,7 @@ fn parse_continuous_chosen_source_target_redirect(norm_lower: &str) -> Option<Ef
         .ok()?;
 
     Some(Effect::CreateDamageReplacement {
-        source_filter: Some(source_filter),
+        source_filter,
         combat_scope: None,
         target_filter: None,
         modification: None,
@@ -13822,10 +13901,60 @@ fn parse_damage_source_controller_tail(input: &str) -> OracleResult<'_, DamageRe
     .parse(input)
 }
 
+/// CR 614.9 + CR 115.1: the original recipient of an effect-created
+/// redirection with its own window — an explicit chosen target ("to target
+/// creature", Sivvi's Valor) or the effect's source itself ("to ~", or "to it"
+/// where the ability's subject is the source — Karona's Zealot's turned-face-up
+/// trigger). Scopes ("to you", "to creatures you control") belong to the
+/// sibling parsers.
+fn parse_continuous_redirect_original_recipient(
+    recipient_text: &str,
+    it_referent: Option<&TargetFilter>,
+) -> Option<TargetFilter> {
+    let self_referent = it_referent.is_some_and(|f| matches!(f, TargetFilter::SelfRef));
+    if all_consuming(alt((
+        tag::<_, _, OracleError<'_>>("~"),
+        verify(tag("it"), |_: &str| self_referent),
+    )))
+    .parse(recipient_text)
+    .is_ok()
+    {
+        return Some(TargetFilter::SelfRef);
+    }
+    tag::<_, _, OracleError<'_>>("target ")
+        .parse(recipient_text)
+        .ok()?;
+    let (recipient_filter, leftover) = crate::parser::oracle_target::parse_target(recipient_text);
+    leftover.trim().is_empty().then_some(recipient_filter)
+}
+
+/// CR 609.7a + CR 509.1h: the damage source of an effect-created redirection —
+/// a declared target ("by target unblocked creature" — Mirror Strike, Shimian
+/// Night Stalker) or a source SCOPE matching every such source ("by unblocked
+/// creatures" — Kjeldoran Royal Guard), the same typed scope the printed
+/// redirection reads (Veteran Bodyguard). The window may follow the source
+/// ("by unblocked creatures this turn").
+fn parse_continuous_redirect_source(source_text: &str) -> Option<TargetFilter> {
+    let source_text = terminated(
+        take_until::<_, _, OracleError<'_>>(" this turn"),
+        all_consuming(tag(" this turn")),
+    )
+    .parse(source_text)
+    .map_or(source_text, |(_, head)| head);
+    all_consuming(parse_declared_damage_source_target)
+        .parse(source_text)
+        .ok()
+        .map(|(_, filter)| filter)
+        .or_else(|| {
+            parse_damage_source_subject_filter(source_text)
+                .filter(|filter| matches!(filter, TargetFilter::Typed(_)))
+        })
+}
+
 /// CR 611.2a + CR 614.1a + CR 614.9 + CR 514.2: Effect-created,
 /// duration-bound source redirection: all damage that would be dealt this turn
 /// to a victim by a declared target source is dealt to that source's controller
-/// instead.
+/// (or to the effect's own source, `~`) instead.
 ///
 /// The grammar is fully anchored. Its two independent duration positions cover
 /// Mirror Strike's post-victim spelling and Reverberation's pre-victim spelling.
@@ -13860,13 +13989,18 @@ fn parse_continuous_source_damage_redirect(norm_lower: &str) -> Option<Effect> {
     )
     .parse(rest)
     .ok()?;
-    let (_, source_filter) = all_consuming(parse_declared_damage_source_target)
-        .parse(source_text)
-        .ok()?;
+    let source_filter = parse_continuous_redirect_source(source_text)?;
     let (rest, _) = tag::<_, _, OracleError<'_>>(" is dealt to ")
         .parse(rest)
         .ok()?;
-    let (rest, redirect_to) = parse_damage_source_controller_tail(rest).ok()?;
+    // CR 614.9: the destination is that source's controller (Mirror Strike) or
+    // the effect's own source (Shimian Night Stalker's "is dealt to ~").
+    let (rest, redirect_to) = alt((
+        parse_damage_source_controller_tail,
+        value(DamageRedirectTarget::SourceObject, tag("~")),
+    ))
+    .parse(rest)
+    .ok()?;
     let (rest, _) = tag::<_, _, OracleError<'_>>(" instead").parse(rest).ok()?;
     let (rest, _) = opt(char::<_, OracleError<'_>>('.')).parse(rest).ok()?;
     let (_, _) = eof::<_, OracleError<'_>>.parse(rest).ok()?;
@@ -19072,9 +19206,14 @@ fn parse_damage_prevention_replacement_with_provenance(
     // by parse_damage_redirection_replacement — don't intercept them here.
     // A "prevented this way" rider that deals the prevented amount (Phyrexian
     // Vindicator) is CR 615.5's additional effect, not a redirection.
+    // A reflexive "When <the rider's own result> this way, ~ deals that much
+    // damage …" sentence (Magma Pummeler: "When one or more counters are
+    // removed from ~ this way, it deals that much damage to any target") is
+    // likewise a triggered rider of the shield (CR 603.12), not a redirection.
     if nom_primitives::scan_contains(working_lower, "prevent that damage")
         && nom_primitives::scan_contains(working_lower, "deals that much damage")
         && prevented_this_way_rider_voice(working_lower).is_none()
+        && !has_reflexive_this_way_sentence(working_lower)
     {
         return Err(PreventionDecline::NotThisShape);
     }
@@ -20261,6 +20400,23 @@ fn prevented_this_way_rider_voice(text: &str) -> Option<RiderVoice> {
         })
 }
 
+/// CR 603.12: whether some sentence of `text` opens a reflexive trigger — "When
+/// [or Whenever] <event> this way, …". The event is whatever the sentence names
+/// before its " this way, " back-reference, so the check reads the opening
+/// connector and the back-reference, not the event's wording.
+fn has_reflexive_this_way_sentence(text: &str) -> bool {
+    nom_primitives::split_sentence_units(text)
+        .into_iter()
+        .any(|unit| {
+            (
+                alt((tag::<_, _, OracleError<'_>>("when "), tag("whenever "))),
+                take_until(" this way, "),
+            )
+                .parse(unit.trim_start())
+                .is_ok()
+        })
+}
+
 /// CR 115.1: a rider that targets says "target" ("any other target",
 /// "target creature"); a population pick ("sacrifice an Equipment") does not.
 fn rider_names_a_target(rider: &str) -> bool {
@@ -20686,8 +20842,13 @@ fn parse_mana_replacement(norm_lower: &str, original_text: &str) -> Option<Repla
         && !nom_primitives::scan_contains(norm_lower, "tap a permanent for mana")
         && !nom_primitives::scan_contains(norm_lower, "tap a land for mana")
         && !nom_primitives::scan_contains(norm_lower, "tap a basic land for mana")
+        && parse_tapped_land_mana_rewrite(norm_lower).is_none()
     {
         return None;
+    }
+
+    if let Some(def) = parse_tapped_land_mana_rewrite(norm_lower) {
+        return Some(def.description(original_text.to_string()));
     }
 
     let def = ReplacementDefinition::new(ReplacementEvent::ProduceMana)
@@ -20725,6 +20886,74 @@ fn parse_mana_replacement(norm_lower: &str, original_text: &str) -> Option<Repla
         ),
         None => Some(def.mana_replacement_scope(scope)),
     }
+}
+
+/// CR 106.12 + CR 614.1a: "[if ]<tapper> tap(s) a <land phrase> for mana, it
+/// produces <mana> instead of any other type|color" — the land-tapped-for-mana
+/// rewrite whose tapper and land are both printed (Deep Water: "if you tap a
+/// land you control for mana, it produces {U} instead of any other type"; Pale
+/// Moon: "if a player taps a nonbasic land for mana, it produces colorless mana
+/// instead of any other type"). A rewrite the static and the effect parsers
+/// share: the effect wraps it in a floating replacement whose expiry is the
+/// ability's duration.
+///
+/// CR 106.1a / CR 106.1b: "instead of any other color" rewrites only colored
+/// mana; "instead of any other type" rewrites every type. "you tap" binds the
+/// lands to the ones you control (only a land's controller may activate its
+/// mana abilities, CR 602.2). Only a typed land phrase is accepted, and the
+/// clause must be consumed whole.
+pub(crate) fn parse_tapped_land_mana_rewrite(norm_lower: &str) -> Option<ReplacementDefinition> {
+    use crate::types::ability::ReplacedMana;
+    let (rest, (_, tapper, _)) = (
+        opt(tag::<_, _, OracleError<'_>>("if ")),
+        alt((
+            value(Some(ControllerRef::You), tag("you tap ")),
+            value(None, tag("a player taps ")),
+        )),
+        alt((tag("an "), tag("a "))),
+    )
+        .parse(norm_lower.trim())
+        .ok()?;
+    // The wider type-phrase grammar reads supertype negations ("nonbasic land").
+    let (filter, rest) = super::oracle_target::parse_type_phrase_folding(rest);
+    let (rest, (_, mana_type, _, replaces, _, _)) = (
+        tag::<_, _, OracleError<'_>>(" for mana, it produces "),
+        alt((parse_braced_mana_type, parse_colorless_mana)),
+        tag(" instead of any other "),
+        alt((
+            value(ReplacedMana::AnyType, tag("type")),
+            value(ReplacedMana::AnyColor, tag("color")),
+        )),
+        opt(tag(" of mana")),
+        opt(char('.')),
+    )
+        .parse(rest)
+        .ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let TargetFilter::Typed(mut typed) = filter else {
+        return None;
+    };
+    if !typed.type_filters.contains(&TypeFilter::Land) {
+        return None;
+    }
+    if let Some(controller) = tapper {
+        match &typed.controller {
+            None => typed.controller = Some(controller),
+            Some(existing) if *existing == controller => {}
+            Some(_) => return None,
+        }
+    }
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::ProduceMana)
+            .mana_modification(ManaModification::ReplaceWith {
+                mana_type,
+                replaces,
+            })
+            .mana_replacement_scope(ManaReplacementScope::TappedForMana)
+            .valid_card(TargetFilter::Typed(typed)),
+    )
 }
 
 fn parse_mana_multiplier_replacement(
@@ -34673,6 +34902,152 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         }
     }
 
+    /// CR 611.2a + CR 614.9: the continuous redirection of damage to a declared
+    /// target — with or without a chosen source, either window order, and a
+    /// `~` / `you` / fresh-target destination — and the declared-source form
+    /// whose destination is the effect's own source.
+    /// CR 614.9 + CR 614.5: the passive whole-event "next time" redirection
+    /// (Mirrorwood Treefolk) — a self recipient, a chosen destination, no
+    /// amount; a compound recipient ("~ and/or you" — Glarecaster) declines.
+    #[test]
+    fn next_time_damage_dealt_redirect_reads_the_whole_event() {
+        let ctx = ParseContext::default();
+        assert!(matches!(
+            parse_oneshot_damage_replacement(
+                "the next time damage would be dealt to ~ this turn, that damage is dealt to any target instead.",
+                &ctx,
+            ),
+            Some(Effect::CreateDamageReplacement {
+                redirect_to: Some(DamageRedirectTarget::ChosenTarget),
+                redirect_object_filter: Some(TargetFilter::Any),
+                recipient_object_filter: Some(TargetFilter::SelfRef),
+                redirect_amount: None,
+                redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                ..
+            })
+        ));
+        assert!(parse_oneshot_next_time_damage_dealt_redirect(
+            "the next time damage would be dealt to ~ and/or you this turn, that damage is dealt to any target instead."
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn continuous_target_recipient_redirects_read_every_destination() {
+        let parse = |text: &str| {
+            parse_oneshot_damage_replacement(text, &ParseContext::default())
+                .unwrap_or_else(|| panic!("must parse: {text}"))
+        };
+        // Sivvi's Valor: no source, window after the recipient, "you".
+        let Effect::CreateDamageReplacement {
+            source_filter: None,
+            redirect_to: Some(DamageRedirectTarget::Controller),
+            redirect_object_filter: None,
+            recipient_object_filter: Some(TargetFilter::Typed(_)),
+            redirect_amount: None,
+            redirect_lifetime: RedirectionLifetime::Continuous,
+            ..
+        } = parse(
+            "all damage that would be dealt to target creature this turn is dealt to you instead.",
+        )
+        else {
+            panic!("Sivvi's Valor shape");
+        };
+        // Oracle's Attendants: chosen source, "~".
+        let Effect::CreateDamageReplacement {
+            source_filter: Some(TargetFilter::ChosenDamageSource { filter: None }),
+            redirect_to: Some(DamageRedirectTarget::SourceObject),
+            recipient_object_filter: Some(TargetFilter::Typed(_)),
+            redirect_lifetime: RedirectionLifetime::Continuous,
+            ..
+        } = parse("all damage that would be dealt to target creature this turn by a source of your choice is dealt to ~ instead.")
+        else {
+            panic!("Oracle's Attendants shape");
+        };
+        // Kor Chant: window before the recipient, fresh target destination.
+        let Effect::CreateDamageReplacement {
+            source_filter: Some(TargetFilter::ChosenDamageSource { .. }),
+            redirect_to: Some(DamageRedirectTarget::ChosenTarget),
+            redirect_object_filter: Some(_),
+            recipient_object_filter: Some(_),
+            ..
+        } = parse("all damage that would be dealt this turn to target creature you control by a source of your choice is dealt to another target creature instead.")
+        else {
+            panic!("Kor Chant shape");
+        };
+        // Shimian Night Stalker: declared source, scope victim, "~".
+        let Effect::CreateDamageReplacement {
+            source_filter: Some(_),
+            target_filter: Some(_),
+            redirect_to: Some(DamageRedirectTarget::SourceObject),
+            recipient_object_filter: None,
+            redirect_lifetime: RedirectionLifetime::Continuous,
+            ..
+        } = parse("all damage that would be dealt to you this turn by target attacking creature is dealt to ~ instead.")
+        else {
+            panic!("Shimian Night Stalker shape");
+        };
+        // Kjeldoran Royal Guard: a source SCOPE, combat only, window after it.
+        let Effect::CreateDamageReplacement {
+            source_filter: Some(TargetFilter::Typed(_)),
+            combat_scope: Some(CombatDamageScope::CombatOnly),
+            redirect_to: Some(DamageRedirectTarget::SourceObject),
+            recipient_object_filter: None,
+            redirect_lifetime: RedirectionLifetime::Continuous,
+            ..
+        } = parse("all combat damage that would be dealt to you by unblocked creatures this turn is dealt to ~ instead.")
+        else {
+            panic!("Kjeldoran Royal Guard shape");
+        };
+        // "~" as the original recipient: the source itself — a context ref, so
+        // no recipient slot.
+        let Effect::CreateDamageReplacement {
+            redirect_to: Some(DamageRedirectTarget::ChosenTarget),
+            redirect_object_filter: Some(_),
+            recipient_object_filter: Some(TargetFilter::SelfRef),
+            redirect_lifetime: RedirectionLifetime::Continuous,
+            ..
+        } = parse(
+            "all damage that would be dealt to ~ this turn is dealt to target creature instead.",
+        )
+        else {
+            panic!("self recipient shape");
+        };
+        // Karona's Zealot: "it" names the source only where the ability's subject
+        // is the source (its own turned-face-up trigger); unbound, it declines.
+        let zealot =
+            "all damage that would be dealt to it this turn is dealt to target creature instead.";
+        let self_subject = ParseContext {
+            subject: Some(TargetFilter::SelfRef),
+            ..ParseContext::default()
+        };
+        assert!(matches!(
+            parse_oneshot_damage_replacement(zealot, &self_subject),
+            Some(Effect::CreateDamageReplacement {
+                recipient_object_filter: Some(TargetFilter::SelfRef),
+                redirect_to: Some(DamageRedirectTarget::ChosenTarget),
+                ..
+            })
+        ));
+        assert!(!matches!(
+            parse_oneshot_damage_replacement(zealot, &ParseContext::default()),
+            Some(Effect::CreateDamageReplacement {
+                recipient_object_filter: Some(TargetFilter::SelfRef),
+                ..
+            })
+        ));
+        // Controls: a missing window, or a scope recipient, still decline here.
+        for text in [
+            "all damage that would be dealt to target creature is dealt to you instead.",
+            "all damage that would be dealt to target creature this turn is dealt to its owner instead.",
+        ] {
+            assert!(
+                parse_continuous_chosen_source_target_redirect(text, None).is_none(),
+                "{text} must decline"
+            );
+        }
+    }
+
     #[test]
     fn damage_target_phrase_composes_player_and_permanent_connectors() {
         // Each damage event has exactly one recipient, so "you and/or one or
@@ -35513,6 +35888,98 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                 replaces: crate::types::ability::ReplacedMana::AnyType,
             })
         );
+    }
+
+    /// CR 615.5 + CR 603.12: a prevention shield whose rider ends in a reflexive
+    /// "When <its own result> this way, ~ deals that much damage …" sentence
+    /// (Magma Pummeler) stays a prevention shield with the reflexive trigger in
+    /// its rider; a bare "prevent that damage. ~ deals that much damage to …"
+    /// (redirection) is still not this shape.
+    #[test]
+    fn prevention_shield_keeps_a_reflexive_counter_rider() {
+        let text = "If damage would be dealt to ~ while it has a +1/+1 counter on it, prevent that damage and remove that many +1/+1 counters from it. When one or more counters are removed from ~ this way, it deals that much damage to any target.";
+        let def = parse_damage_prevention_replacement(&text.to_lowercase(), text)
+            .expect("Magma Pummeler's shield");
+        let execute = def.execute.as_ref().expect("the rider");
+        assert!(matches!(*execute.effect, Effect::RemoveCounter { .. }));
+        let reflexive = execute.sub_ability.as_ref().expect("the reflexive trigger");
+        assert!(
+            matches!(&*reflexive.effect, Effect::CreateDelayedTrigger { .. }),
+            "got {:?}",
+            reflexive.effect
+        );
+        assert!(has_reflexive_this_way_sentence(
+            "when one or more counters are removed from ~ this way, it deals that much damage to any target."
+        ));
+        assert!(!has_reflexive_this_way_sentence(
+            "prevent that damage. ~ deals that much damage to any target."
+        ));
+        let redirect = "If damage would be dealt to ~, prevent that damage. ~ deals that much damage to any target.";
+        assert!(parse_damage_prevention_replacement(&redirect.to_lowercase(), redirect).is_err());
+    }
+
+    /// CR 106.12b + CR 614.1a: the printed-tapper rewrite. "you tap a land you
+    /// control" binds the lands to "you"; "a player taps a nonbasic land" keeps
+    /// every controller and the supertype negation. "and amount" (Harvest Mage)
+    /// is a different modification and stays out of this shape.
+    #[test]
+    fn tapped_land_mana_rewrite_reads_tapper_and_land_phrase() {
+        use crate::types::ability::{ManaModification, ReplacedMana};
+        let deep = parse_tapped_land_mana_rewrite(
+            "if you tap a land you control for mana, it produces {u} instead of any other type.",
+        )
+        .expect("Deep Water's rewrite");
+        assert_eq!(
+            deep.mana_modification,
+            Some(ManaModification::ReplaceWith {
+                mana_type: ManaType::Blue,
+                replaces: ReplacedMana::AnyType,
+            })
+        );
+        assert_eq!(
+            deep.mana_replacement_scope,
+            ManaReplacementScope::TappedForMana
+        );
+        assert_eq!(
+            deep.valid_card,
+            Some(TargetFilter::Typed(
+                TypedFilter::land().controller(ControllerRef::You)
+            ))
+        );
+
+        let pale = parse_tapped_land_mana_rewrite(
+            "if a player taps a nonbasic land for mana, it produces colorless mana instead of any other type",
+        )
+        .expect("Pale Moon's rewrite");
+        assert_eq!(
+            pale.mana_modification,
+            Some(ManaModification::ReplaceWith {
+                mana_type: ManaType::Colorless,
+                replaces: ReplacedMana::AnyType,
+            })
+        );
+        let Some(TargetFilter::Typed(land)) = &pale.valid_card else {
+            panic!("typed land filter, got {:?}", pale.valid_card);
+        };
+        assert_eq!(land.controller, None);
+        assert!(
+            !land.properties.is_empty(),
+            "nonbasic is kept as a property"
+        );
+
+        // Controls: a non-land noun, a different modification, and trailing text.
+        assert!(parse_tapped_land_mana_rewrite(
+            "if you tap a creature for mana, it produces {u} instead of any other type."
+        )
+        .is_none());
+        assert!(parse_tapped_land_mana_rewrite(
+            "if you tap a land for mana, it produces one mana of a color of your choice instead of any other type and amount."
+        )
+        .is_none());
+        assert!(parse_tapped_land_mana_rewrite(
+            "if you tap a land for mana, it produces {u} instead of any other type and you draw a card."
+        )
+        .is_none());
     }
 
     // ── Superior Spider-Man (Mind Swap) ──
@@ -39253,8 +39720,9 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             sanwell.condition
         );
 
-        // Magma Pummeler declines before the shield route: its "When one or more
-        // counters are removed … this way" sentence keeps it a static gap.
+        // Magma Pummeler's while-guard gates its shield too; its "When one or
+        // more counters are removed … this way" sentence is the rider's
+        // reflexive trigger (CR 603.12), not a redirection.
         let pummeler = parse_oracle_text(
             "This creature enters with X +1/+1 counters on it.\nIf damage would be dealt to this creature while it has a +1/+1 counter on it, prevent that damage and remove that many +1/+1 counters from it. When one or more counters are removed from this creature this way, it deals that much damage to any target.",
             "Magma Pummeler",
@@ -39262,14 +39730,28 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             &["Creature".to_string()],
             &[],
         );
-        assert!(pummeler
+        let shield = pummeler
             .replacements
             .iter()
-            .all(|r| r.event != ReplacementEvent::DamageDone));
-        assert!(pummeler.abilities.iter().any(|a| matches!(
-            &*a.effect,
-            Effect::Unimplemented { name, .. } if name == "static_structure"
-        )));
+            .find(|r| r.event == ReplacementEvent::DamageDone)
+            .expect("Magma Pummeler: the prevention shield must parse");
+        assert!(
+            matches!(
+                &shield.condition,
+                Some(ReplacementCondition::OnlyIfQuantity {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::CountersOn { .. }
+                    },
+                    ..
+                })
+            ),
+            "got {:?}",
+            shield.condition
+        );
+        assert!(!pummeler
+            .abilities
+            .iter()
+            .any(|a| matches!(&*a.effect, Effect::Unimplemented { .. })));
     }
 
     /// `while_antecedent_clause` returns the guard text between the verb anchor's

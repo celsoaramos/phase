@@ -2472,6 +2472,32 @@ fn is_mana_spent_gate(condition: &AbilityCondition) -> bool {
     }
 }
 
+/// CR 118.12a + CR 608.2c: a sentence that opens with its payment clause —
+/// "Unless any player pays {2}, search your library …" (Rhystic Tutor),
+/// "Unless target player pays {3}, that player loses 5 life and you gain 5
+/// life" (Rhystic Syphon), "Unless an opponent pays {2}, gain control of …"
+/// (Scarwood Bandits) — reads exactly like the trailing "[effect] unless
+/// [player] pays [cost]": the instructions after the comma happen only if no
+/// one pays. The clause splitter leaves the payment clause as its own chunk
+/// with no instruction, so hand its payment to the first instruction it
+/// governs. A paid cost then suppresses that instruction together with the
+/// dependent steps that continue it (CR 608.2c), as for the trailing form.
+fn hoist_leading_unless_payment_onto_first_instruction(defs: &mut Vec<AbilityDefinition>) {
+    let leads_with_bare_payment = defs.len() > 1
+        && defs[0].unless_pay.is_some()
+        && defs[0].condition.is_none()
+        && defs[0].sub_ability.is_none()
+        && defs[1].unless_pay.is_none()
+        && matches!(
+            defs[0].effect.as_ref(),
+            Effect::Unimplemented { name, description: None } if name == "empty"
+        );
+    if leads_with_bare_payment {
+        let payment = defs.remove(0);
+        defs[0].unless_pay = payment.unless_pay;
+    }
+}
+
 /// CR 608.2c + CR 601.2h: instructions are followed in the order written, each
 /// with its own gate. A clause gated on the mana spent to cast the spell that
 /// directly follows another such clause ("<A> if {R} was spent to cast this
@@ -5934,6 +5960,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // refer to the chosen source, not `SelfRef` (the instant on the stack).
     thread_chosen_damage_source_into_oneshot_effects(&mut defs);
 
+    hoist_leading_unless_payment_onto_first_instruction(&mut defs);
     mark_independent_mana_spent_gates(&mut defs);
     mark_independent_type_gated_counter_placements(&mut defs);
 
@@ -6166,7 +6193,18 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // make a second one. That fact is cross-item, so it cannot be seen from
     // inside one chain — it arrives as `ir.injected_color_choice`, stamped before
     // lowering from `LinkedChoiceKind::LinkedColorChoice`.
-    inject_chosen_color_choice_grant(&mut result, false, ir.injected_color_choice);
+    // CR 608.2d + CR 109.4: "the color of its controller's choice" hands the
+    // choice to the target's controller.
+    let color_chooser = surviving
+        .iter()
+        .map(|clause| {
+            crate::parser::oracle_nom::filter::chosen_color_grant_chooser(
+                clause.source.fragment().unwrap_or_default(),
+            )
+        })
+        .find(|chooser| !chooser.is_you())
+        .unwrap_or(crate::types::ability::ControllerRef::You);
+    inject_chosen_color_choice_grant(&mut result, false, ir.injected_color_choice, &color_chooser);
     // CR 205.2a + CR 702.16: the card-type sibling — only when the chain's own
     // printed text makes the choice ("the card type of your choice"), never for
     // the "the chosen card type" anaphor of a choice printed elsewhere.

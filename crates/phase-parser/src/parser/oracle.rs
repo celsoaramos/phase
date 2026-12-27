@@ -8244,6 +8244,16 @@ fn oneshot_damage_replacement_requires_direct_spell_route(effect: &Effect) -> bo
             redirect_lifetime: crate::types::ability::RedirectionLifetime::Continuous,
             ..
         } => true,
+        // CR 611.2a + CR 614.9 + CR 115.1: a continuous redirection of the damage
+        // dealt to a DECLARED original-recipient target ("all damage that would be
+        // dealt to target creature this turn is dealt to you instead" — Sivvi's
+        // Valor). The shield is hosted on that target; the generic "instead"
+        // route would strip the marker and lose the whole sentence.
+        Effect::CreateDamageReplacement {
+            recipient_object_filter: Some(_),
+            redirect_lifetime: crate::types::ability::RedirectionLifetime::Continuous,
+            ..
+        } => true,
         // CR 611.2a + CR 614.1a: a continuous damage modification created for a
         // stated window (Equal Treatment). The generic route would lower it as a
         // card-hosted static, which a resolved spell cannot host.

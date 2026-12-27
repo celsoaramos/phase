@@ -930,6 +930,14 @@ fn expected_manifest() -> BTreeMap<String, OwnerSpec> {
             Classification::DeserializeOnlyOrRuntime,
         ),
         (
+            "src/game/combat.rs",
+            "CompanionNeed",
+            None,
+            "matching",
+            "HashSet",
+            Classification::DeserializeOnlyOrRuntime,
+        ),
+        (
             "src/game/zone_pipeline.rs",
             "ZoneChangeCause",
             Some("Draw"),

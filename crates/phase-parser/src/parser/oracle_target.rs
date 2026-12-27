@@ -8718,6 +8718,13 @@ fn demonstrative_controller_suffix_requires_an_antecedent_for_that_opponent() {
 /// The controller phrases this reader admits.
 fn legacy_reader_admits(phrase: &nom_target::ControllerPhrase) -> bool {
     match (&phrase.subject, phrase.tense) {
+        // CR 115.1 + CR 608.2c: "controlled by that player or by that
+        // planeswalker's controller" — the parent target's controller, read
+        // through the player-or-permanent target it names.
+        (
+            ControllerSubject::Direct(ControllerRef::ParentTargetController),
+            ControllerTense::Present,
+        ) if phrase.form == nom_target::ControllerForm::Passive => true,
         (ControllerSubject::Direct(controller), ControllerTense::Present) => {
             nom_target::admits_type_phrase_controller(controller)
         }
@@ -13069,9 +13076,16 @@ pub(crate) fn parse_zone_changed_this_turn_suffix(
 fn parse_not_put_there_this_way_suffix(input: &str) -> Option<(FilterProp, usize)> {
     let trimmed = input.trim_start();
     let offset = input.len() - trimmed.len();
-    let (rest, _) = tag::<_, _, OracleError<'_>>("that weren't put there this way")
-        .parse(trimmed)
-        .ok()?;
+    // CR 608.2c: "that weren't chosen this way" is the same complement over the
+    // objects a preceding "each player chooses …" step selected (Disciple of
+    // Caelus Nin: "All permanents other than ~ that weren't chosen this way
+    // phase out").
+    let (rest, _) = preceded(
+        tag::<_, _, OracleError<'_>>("that weren't "),
+        alt((tag("put there this way"), tag("chosen this way"))),
+    )
+    .parse(trimmed)
+    .ok()?;
 
     Some((
         FilterProp::Not {
@@ -28805,6 +28819,29 @@ mod tests {
             rest.trim().is_empty(),
             "expected empty remainder, got: {rest:?}"
         );
+    }
+
+    /// CR 608.2c: "that weren't chosen this way" is the same complement over
+    /// the set a preceding choice published (Disciple of Caelus Nin).
+    #[test]
+    fn type_phrase_permanents_not_chosen_this_way_excludes_tracked_set() {
+        let (filter, rest) =
+            parse_type_phrase_folding("permanents other than ~ that weren't chosen this way");
+        let TargetFilter::Typed(tf) = filter else {
+            panic!("expected Typed filter, got {filter:?}");
+        };
+        assert!(tf.properties.contains(&FilterProp::Another));
+        assert!(tf.properties.contains(&FilterProp::Not {
+            prop: Box::new(FilterProp::InTrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0),
+            }),
+        }));
+        assert!(
+            rest.trim().is_empty(),
+            "expected empty remainder, got: {rest:?}"
+        );
+        let (_, rest) = parse_type_phrase_folding("permanents that weren't tapped this way");
+        assert!(!rest.trim().is_empty());
     }
 
     #[test]

@@ -17,8 +17,8 @@ use super::primitives::{
 };
 use super::quantity::{parse_number_disjunction, parse_quantity_expr_number, parse_quantity_ref};
 use crate::types::ability::{
-    AggregateFunction, Comparator, FilterProp, ObjectProperty, PtStat, PtValueScope, QuantityExpr,
-    SourceExclusion,
+    AggregateFunction, Comparator, ControllerRef, FilterProp, ObjectProperty, PtStat, PtValueScope,
+    QuantityExpr, SourceExclusion,
 };
 use crate::types::card_type::CoreType;
 #[cfg(test)]
@@ -816,10 +816,45 @@ fn parse_independent_chosen_color_grant(input: &str) -> OracleResult<'_, ()> {
                 tag("the color of your choice"),
                 tag("a color of your choice"),
                 tag("color of your choice"),
+                tag("the color of its controller's choice"),
+                tag("color of its controller's choice"),
             )),
         ),
     )
     .parse(input)
+}
+
+/// CR 608.2d + CR 109.4: a fresh choice made by the controller of the object
+/// that gains the keyword ("Target creature gains protection from the color of
+/// its controller's choice" — Wishmonger, Pale Wayfarer), not by the ability's
+/// controller.
+fn parse_target_controller_chosen_color_grant(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        preceded(
+            parse_chosen_color_grant_prefix,
+            preceded(opt(tag("the ")), tag("color of its controller's choice")),
+        ),
+    )
+    .parse(input)
+}
+
+/// CR 608.2d + CR 109.4: who makes the fresh colour choice a clause's chosen-colour
+/// grant prints. `You` (the ability's controller) for "the color of your choice";
+/// `ParentTargetController` for "the color of its controller's choice", where
+/// "its" is the object the ability targets.
+pub(crate) fn chosen_color_grant_chooser(clause_text: &str) -> ControllerRef {
+    let lower = clause_text.to_ascii_lowercase();
+    if super::primitives::scan_at_word_boundaries(
+        &lower,
+        parse_target_controller_chosen_color_grant,
+    )
+    .is_some()
+    {
+        ControllerRef::ParentTargetController
+    } else {
+        ControllerRef::You
+    }
 }
 
 /// SINGLE AUTHORITY for a clause's chosen-colour grant provenance. `None` = the
@@ -1930,6 +1965,29 @@ mod tests {
                 "{adjacent:?} must NOT be recognized as the printed chosen-colour qualifier"
             );
         }
+    }
+
+    #[test]
+    fn chosen_color_grant_chooser_names_the_targets_controller() {
+        use crate::types::ability::ControllerRef;
+        assert_eq!(
+            chosen_color_grant_chooser(
+                "Target creature gains protection from the color of its controller's choice until end of turn"
+            ),
+            ControllerRef::ParentTargetController
+        );
+        assert_eq!(
+            classify_chosen_color_grant(
+                "Target creature gains protection from the color of its controller's choice until end of turn"
+            ),
+            Some(ChosenColorGrantReference::IncludesIndependentChoice)
+        );
+        assert_eq!(
+            chosen_color_grant_chooser(
+                "Target creature you control gains protection from the color of your choice until end of turn"
+            ),
+            ControllerRef::You
+        );
     }
 
     /// CR 607.2d vs CR 608.2d: `classify_chosen_color_grant`'s single-authority

@@ -4452,6 +4452,7 @@ pub(crate) fn extract_target_object_from_event(
         | GameEvent::CombatTaxDeclined { .. }
         | GameEvent::OptionalEffectDeclined { .. }
         | GameEvent::CumulativeUpkeepUnpaid { .. }
+        | GameEvent::UpkeepCostPaid { .. }
         | GameEvent::VehicleCrewed { .. }
         | GameEvent::Stationed { .. }
         | GameEvent::Saddled { .. }
@@ -4683,6 +4684,8 @@ pub fn extract_player_from_event(
         // cumulative upkeep" trigger is the player whose non-payment is the
         // trigger event.
         GameEvent::CumulativeUpkeepUnpaid { player, .. } => Some(*player),
+        // CR 702.24a + CR 702.30a: the player who paid the upkeep cost.
+        GameEvent::UpkeepCostPaid { player, .. } => Some(*player),
         _ => None,
     }
 }
@@ -5260,6 +5263,7 @@ fn is_restricted_from_source(
             source_controller,
             obj.controller,
             target_filter,
+            &state.all_creature_types,
         )
     };
     // 1. `obj`'s own self-referential restriction (Suq'Ata Firewalker), printed
@@ -5293,7 +5297,9 @@ fn is_restricted_from_source(
 /// CR 115.4 + CR 112.1: is the targeting source a spell (rather than an
 /// activated or triggered ability)? A triggered ability's resolved form is also
 /// `AbilityKind::Spell`, so the trigger context decides; without an ability in
-/// context, a source on the stack is a spell.
+/// context, a source on the stack is a spell, and so is one still being cast
+/// (CR 601.2a: an announced spell is a spell while its targets are chosen,
+/// CR 601.2c — e.g. an Aura spell choosing what to enchant).
 fn targeting_source_is_spell(
     state: &GameState,
     target_ctx: &super::filter::FilterContext,
@@ -5309,7 +5315,7 @@ fn targeting_source_is_spell(
                 && ability.trigger_definition_ref.is_none()
                 && source.zone != Zone::Battlefield
         }
-        None => source.zone == Zone::Stack,
+        None => source.zone == Zone::Stack || source.spell_announcement.is_some(),
     }
 }
 
@@ -5323,8 +5329,9 @@ pub(crate) fn targeting_restriction_matches(
     source_controller: PlayerId,
     protected_controller: PlayerId,
     target_filter: Option<&TargetFilter>,
+    all_creature_types: &[String],
 ) -> bool {
-    use crate::types::statics::TargetingSourceQuality;
+    use crate::types::statics::{TargetingSourceQuality, TargetingSourceTypeWord};
     if restriction.opponents_only && source_controller == protected_controller {
         return false;
     }
@@ -5340,6 +5347,19 @@ pub(crate) fn targeting_restriction_matches(
         TargetingSourceQuality::CanTargetOnlySubtype { subtype } => {
             target_filter.is_some_and(|filter| filter_targets_only_subtype(filter, subtype))
         }
+        // CR 205.2a + CR 205.3: the source's own type line. A subtype reads
+        // through the type authority, so a changeling (CR 702.73a) source is
+        // every creature type.
+        TargetingSourceQuality::HasType { word } => match word {
+            TargetingSourceTypeWord::CardType { card_type } => {
+                source.card_types.core_types.contains(card_type)
+            }
+            TargetingSourceTypeWord::Subtype { subtype } => super::filter::type_filter_matches(
+                &crate::types::ability::TypeFilter::Subtype(subtype.clone()),
+                source,
+                all_creature_types,
+            ),
+        },
         TargetingSourceQuality::Any => true,
     }
 }

@@ -502,6 +502,66 @@ fn recipient_controller_count_condition_binds_the_recipient() {
     }
 }
 
+/// CR 109.4 + CR 611.3a + CR 107.1: "<objects> each player controls ... as
+/// long as that player controls N or fewer|more <type>" (Sheltering Prayers)
+/// scopes the population over every player with no controller restriction and
+/// binds "that player" to each recipient's controller. "or more" is the
+/// mirror quantifier.
+#[test]
+fn each_player_population_binds_that_player_to_the_recipients_controller() {
+    for (line, comparator) in [
+        (
+            "Basic lands each player controls have shroud as long as that player controls three or fewer lands.",
+            Comparator::LE,
+        ),
+        (
+            "Basic lands each player controls have shroud as long as that player controls three or more lands.",
+            Comparator::GE,
+        ),
+    ] {
+        let defs = parse_static_line_multi(line);
+        assert_eq!(defs.len(), 1, "{line}");
+        assert_eq!(
+            defs[0].modifications,
+            vec![ContinuousModification::AddKeyword {
+                keyword: Keyword::Shroud
+            }],
+            "{line}"
+        );
+        let Some(TargetFilter::Typed(ref tf)) = defs[0].affected else {
+            panic!("{line}: expected a Typed population, got {:?}", defs[0].affected);
+        };
+        assert_eq!(tf.type_filters, vec![TypeFilter::Land], "{line}");
+        assert_eq!(tf.controller, None, "{line}: every player's lands");
+        let expected = StaticCondition::RecipientMatchesFilter {
+            filter: TargetFilter::Typed(TypedFilter {
+                properties: vec![FilterProp::ControllerMatches {
+                    player: Box::new(PlayerFilter::ControlsCount {
+                        relation: PlayerRelation::All,
+                        filter: TargetFilter::Typed(TypedFilter::new(TypeFilter::Land)),
+                        comparator,
+                        count: Box::new(QuantityExpr::Fixed { value: 3 }),
+                    }),
+                }],
+                ..Default::default()
+            }),
+        };
+        assert_eq!(defs[0].condition, Some(expected), "{line}");
+    }
+    // Control: without a distributive subject, "that player" has no antecedent
+    // in a population scoped to you, and the line is not read this way.
+    let you = parse_static_line_multi(
+        "Basic lands you control have shroud as long as you control three or fewer lands.",
+    );
+    assert!(
+        !matches!(
+            you.first().and_then(|d| d.condition.as_ref()),
+            Some(StaticCondition::RecipientMatchesFilter { .. })
+        ),
+        "a 'you control' gate stays a controller-count comparison: {you:?}"
+    );
+}
+
 /// Regression: an unqualified keyword grant keeps its own path — the color-conditional
 /// branch declines, so no spurious `HasColor` is folded in.
 #[test]
@@ -4074,6 +4134,75 @@ fn kind_only_targeting_restriction_parses_with_no_quality() {
     );
 }
 
+/// CR 115.4 + CR 205.2a + CR 205.3: a restriction on the targeting source's
+/// type line — "Aura spells" (Tetsuo Umezawa), "abilities from artifact
+/// sources [your opponents control]" (Artifact Ward, Species 8472), both kinds
+/// ("spells or abilities from artifact sources").
+#[test]
+fn typed_source_targeting_restriction_reads_the_type_word() {
+    use crate::types::card_type::CoreType;
+    use crate::types::statics::{
+        TargetingRestriction, TargetingSourceQuality, TargetingSourceTypeWord,
+    };
+    let artifact = TargetingSourceQuality::HasType {
+        word: TargetingSourceTypeWord::CardType {
+            card_type: CoreType::Artifact,
+        },
+    };
+    assert_eq!(
+        classify_cant_be_targeted("can't be the target of aura spells."),
+        Some(CantBeTargetedScope::Restricted(TargetingRestriction {
+            spells: true,
+            abilities: false,
+            quality: TargetingSourceQuality::HasType {
+                word: TargetingSourceTypeWord::Subtype {
+                    subtype: "Aura".to_string(),
+                },
+            },
+            opponents_only: false,
+        }))
+    );
+    assert_eq!(
+        classify_cant_be_targeted("can't be the target of abilities from artifact sources."),
+        Some(CantBeTargetedScope::Restricted(TargetingRestriction {
+            spells: false,
+            abilities: true,
+            quality: artifact.clone(),
+            opponents_only: false,
+        }))
+    );
+    assert_eq!(
+        classify_cant_be_targeted(
+            "can't be the target of abilities from artifact sources your opponents control."
+        ),
+        Some(CantBeTargetedScope::Restricted(TargetingRestriction {
+            spells: false,
+            abilities: true,
+            quality: artifact.clone(),
+            opponents_only: true,
+        }))
+    );
+    assert_eq!(
+        classify_cant_be_targeted(
+            "can't be the target of spells or abilities from artifact sources."
+        ),
+        Some(CantBeTargetedScope::Restricted(TargetingRestriction {
+            spells: true,
+            abilities: true,
+            quality: artifact,
+            opponents_only: false,
+        }))
+    );
+    // Control: a color word still reads as a color quality.
+    assert!(matches!(
+        classify_cant_be_targeted("can't be the target of blue spells."),
+        Some(CantBeTargetedScope::Restricted(TargetingRestriction {
+            quality: TargetingSourceQuality::AnyOf { .. },
+            ..
+        }))
+    ));
+}
+
 /// CR 602.5: Viper's Kiss — "Enchanted creature gets -1/-1, and its activated
 /// abilities can't be activated." must decompose into BOTH the -1/-1 grant AND a
 /// `CantBeActivated` static. Previously the activation prohibition was dropped,
@@ -5208,6 +5337,27 @@ fn ignore_landwalk_for_blocking_rejects_cross_qualifier() {
             def.mode
         );
     }
+}
+
+/// CR 702.14a + CR 609.4: "landwalk abilities ... those abilities" cancels
+/// every landwalk (Staff of the Ages) — the `None` qualifier. A mismatched
+/// object phrase is not this form.
+#[test]
+fn ignore_landwalk_for_blocking_parses_every_landwalk() {
+    let def = parse_static_line(
+        "Creatures with landwalk abilities can be blocked as though they didn't have those abilities.",
+    )
+    .expect("staff of the ages line must parse");
+    assert_eq!(
+        def.mode,
+        StaticMode::IgnoreLandwalkForBlocking { qualifier: None }
+    );
+    let other = parse_static_line(
+        "Creatures with landwalk abilities can be blocked as though they didn't have swampwalk.",
+    );
+    assert!(
+        other.is_none_or(|def| !matches!(def.mode, StaticMode::IgnoreLandwalkForBlocking { .. }))
+    );
 }
 
 #[test]
@@ -6724,6 +6874,57 @@ fn static_cant_attack_or_block_alone_emits_both() {
     }));
 }
 
+/// CR 508.1c + CR 509.1b: "can't attack/block unless <companions> also
+/// attack/block" — the count of OTHER companions and their filter (read from
+/// the restricted creature: "greater power" is relative to it). A different
+/// verb after the companions, or a non-creature condition, is not this form.
+#[test]
+fn static_cant_attack_unless_companions_parses() {
+    use crate::types::ability::{FilterProp, TypeFilter, TypedFilter};
+    let companions = |text: &str| match parse_static_line(text).map(|d| d.mode) {
+        Some(StaticMode::CombatAlone {
+            action,
+            requirement: CombatAloneRequirement::NeedsCompanions { min_others, filter },
+        }) => Some((action, min_others, filter)),
+        _ => None,
+    };
+    assert_eq!(
+        companions("~ can't attack unless a creature with greater power also attacks."),
+        Some((
+            CombatAloneAction::Attack,
+            1,
+            TargetFilter::Typed(
+                TypedFilter::new(TypeFilter::Creature).properties(vec![FilterProp::PowerGTSource])
+            )
+        ))
+    );
+    assert_eq!(
+        companions("~ can't block unless at least two other creatures block."),
+        Some((
+            CombatAloneAction::Block,
+            2,
+            TargetFilter::Typed(TypedFilter::creature())
+        ))
+    );
+    let (action, min, puma) =
+        companions("~ can't attack unless a black or green creature also attacks.")
+            .expect("Scarred Puma");
+    assert_eq!((action, min), (CombatAloneAction::Attack, 1));
+    assert_ne!(
+        puma,
+        TargetFilter::Typed(TypedFilter::creature()),
+        "{puma:?}"
+    );
+    assert_eq!(
+        companions("~ can't attack unless a creature with greater power also blocks."),
+        None
+    );
+    assert_eq!(
+        companions("~ can't attack unless defending player controls an Island."),
+        None
+    );
+}
+
 #[test]
 fn static_can_only_attack_alone_parses() {
     // CR 508.1c: Master of Cruelties — "can only attack alone" means the
@@ -7603,7 +7804,10 @@ fn static_this_spell_cost_less_for_each_energy_paid_or_lost_this_turn() {
 /// `megasloth_counts_counters_among_players_and_permanents`).
 #[test]
 fn static_cost_reduction_with_unreadable_for_each_count_fails_closed() {
-    let line = "This spell costs {1} less to cast for each opponent you're attacking.";
+    // "for each opponent you're attacking" became readable with Astral
+    // Confrontation (`PlayerCount { OpponentAttacked }`, pinned in
+    // mec43::astral_confrontation_*), so the unreadable sample is another phrase.
+    let line = "This spell costs {1} less to cast for each spell you've copied this game.";
     let def = parse_static_line(line);
     assert!(
         !matches!(
@@ -47533,6 +47737,72 @@ fn cant_be_targeted_non_self_subject_uses_parsed_filter() {
             TypedFilter::creature().controller(ControllerRef::You)
         ))
     );
+}
+
+/// CR 601.2c + CR 611.3a: a trailing "unless <condition>" rider gates the
+/// targeting prohibition instead of hiding it (Lurker); the bound "it" names the
+/// source. Control: without a rider the prohibition stays unconditional, and an
+/// unread rider never unlocks a blanket prohibition.
+#[test]
+fn cant_be_targeted_unless_rider_gates_the_prohibition() {
+    let def = parse_static_line(
+        "This creature can't be the target of spells unless it attacked or blocked this turn.",
+    )
+    .unwrap();
+    assert!(
+        matches!(def.mode, StaticMode::CantBeTargetedBy { ref restriction } if restriction.spells && !restriction.abilities),
+        "got {:?}",
+        def.mode
+    );
+    assert_eq!(def.affected, Some(TargetFilter::SelfRef));
+    assert_eq!(
+        def.condition,
+        Some(StaticCondition::Not {
+            condition: Box::new(StaticCondition::SourceMatchesFilter {
+                filter: TargetFilter::Typed(
+                    TypedFilter::default().properties(vec![FilterProp::AttackedOrBlockedThisTurn]),
+                ),
+            }),
+        })
+    );
+
+    let bare = parse_static_line("This creature can't be the target of spells.").unwrap();
+    assert_eq!(bare.condition, None);
+
+    let unread = parse_static_line(
+        "This creature can't be the target of spells unless it danced a jig this turn.",
+    )
+    .unwrap();
+    assert!(
+        unread.condition.is_some() || matches!(unread.mode, StaticMode::Other(_)),
+        "an unread rider must not leave an ungated prohibition, got {unread:?}"
+    );
+}
+
+/// CR 502.3 + CR 102.1: "You can't untap more than one land during your untap
+/// step" (Mungha Wurm) is the untap cap gated to its controller's turn; the
+/// "your" step form never reads "their" and vice versa.
+#[test]
+fn max_untap_you_scope_is_gated_to_your_turn() {
+    let def =
+        parse_static_line("You can't untap more than one land during your untap step.").unwrap();
+    assert!(
+        matches!(def.mode, StaticMode::MaxUntapPerType { max: 1, .. }),
+        "got {:?}",
+        def.mode
+    );
+    assert_eq!(def.condition, Some(StaticCondition::DuringYourTurn));
+
+    let players =
+        parse_static_line("Players can't untap more than one land during their untap steps.")
+            .unwrap();
+    assert_eq!(players.condition, None);
+
+    assert!(!matches!(
+        parse_static_line("You can't untap more than one land during their untap steps.")
+            .map(|d| d.mode),
+        Some(StaticMode::MaxUntapPerType { .. })
+    ));
 }
 
 /// CR 115.1 + CR 702.11b: a true self-subject still binds the source.

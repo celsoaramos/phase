@@ -2891,27 +2891,41 @@ pub(crate) fn try_parse_ignore_landwalk_for_blocking(
     tp: &TextPair<'_>,
     text: &str,
 ) -> Option<StaticDefinition> {
-    let ((q1, q2), rest) = nom_on_lower(tp.original, tp.lower, |i| {
+    // CR 702.14a: "landwalk abilities ... those abilities" names every landwalk
+    // (Staff of the Ages) — the `None` qualifier.
+    let (qualifier, rest) = nom_on_lower(tp.original, tp.lower, |i| {
         let (i, _) = tag::<_, _, OracleError<'_>>("creatures with ").parse(i)?;
-        let (i, q1) = parse_basic_landwalk_qualifier(i)?;
-        let (i, _) = tag(" can be blocked as though they didn't have ").parse(i)?;
-        let (i, q2) = parse_basic_landwalk_qualifier(i)?;
+        let (i, qualifier) = alt((
+            value(
+                None,
+                tag("landwalk abilities can be blocked as though they didn't have those abilities"),
+            ),
+            map(
+                (
+                    parse_basic_landwalk_qualifier,
+                    tag(" can be blocked as though they didn't have "),
+                    parse_basic_landwalk_qualifier,
+                ),
+                |(q1, _, q2)| Some((q1, q2)),
+            ),
+        ))
+        .parse(i)?;
         let (i, _) = opt(tag(".")).parse(i)?;
-        Ok((i, (q1, q2)))
+        Ok((i, qualifier))
     })?;
     if !rest.trim().is_empty() {
         return None;
     }
-    // CR 702.14d: qualifiers don't cancel cross-type. Printed cards always
-    // reference the same qualifier on both sides; guard against false matches.
-    if q1 != q2 {
-        return None;
-    }
+    let qualifier = match qualifier {
+        None => None,
+        // CR 702.14d: qualifiers don't cancel cross-type. Printed cards always
+        // reference the same qualifier on both sides; guard against false matches.
+        Some((q1, q2)) if q1 == q2 => Some(q1.to_string()),
+        Some(_) => return None,
+    };
     Some(
-        StaticDefinition::new(StaticMode::IgnoreLandwalkForBlocking {
-            qualifier: Some(q1.to_string()),
-        })
-        .description(text.to_string()),
+        StaticDefinition::new(StaticMode::IgnoreLandwalkForBlocking { qualifier })
+            .description(text.to_string()),
     )
 }
 

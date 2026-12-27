@@ -1938,18 +1938,26 @@ fn parse_opponents_attacked_clause(
     input: &str,
 ) -> nom::IResult<&str, CombatHistoryScope, OracleError<'_>> {
     all_consuming(preceded(
-        (
-            alt((
-                tag::<_, _, OracleError<'_>>("opponents"),
-                tag("opponent"),
-                tag("players"),
-                tag("player"),
-            )),
-            tag(" you attacked"),
-        ),
         alt((
-            value(CombatHistoryScope::ThisCombat, tag(" this combat")),
-            value(CombatHistoryScope::ThisTurn, opt(tag(" this turn"))),
+            tag::<_, _, OracleError<'_>>("opponents"),
+            tag("opponent"),
+            tag("players"),
+            tag("player"),
+        )),
+        alt((
+            preceded(
+                tag(" you attacked"),
+                alt((
+                    value(CombatHistoryScope::ThisCombat, tag(" this combat")),
+                    value(CombatHistoryScope::ThisTurn, opt(tag(" this turn"))),
+                )),
+            ),
+            // CR 508.6: "opponent you're attacking" — the players a creature
+            // you control is attacking right now (Astral Confrontation).
+            value(
+                CombatHistoryScope::Now,
+                alt((tag(" you're attacking"), tag(" you are attacking"))),
+            ),
         )),
     ))
     .parse(input)
@@ -6837,6 +6845,33 @@ mod tests {
                     scope: CombatHistoryScope::ThisTurn,
                 },
             }),
+        );
+    }
+
+    /// CR 508.6: "opponent you're attacking" (Astral Confrontation) reads the
+    /// live attack — `CombatHistoryScope::Now`, not this turn's history.
+    #[test]
+    fn for_each_opponent_you_are_attacking_is_live_player_count() {
+        for phrase in ["opponent you're attacking", "opponents you are attacking"] {
+            assert_eq!(
+                parse_for_each_clause(phrase),
+                Some(QuantityRef::PlayerCount {
+                    filter: PlayerFilter::OpponentAttacked {
+                        subject: AttackSubject::You,
+                        scope: CombatHistoryScope::Now,
+                    },
+                }),
+                "{phrase:?}"
+            );
+        }
+        assert_ne!(
+            parse_for_each_clause("opponent you're attacking with"),
+            Some(QuantityRef::PlayerCount {
+                filter: PlayerFilter::OpponentAttacked {
+                    subject: AttackSubject::You,
+                    scope: CombatHistoryScope::Now,
+                },
+            })
         );
     }
 

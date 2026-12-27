@@ -5184,3 +5184,2493 @@ fn phyrexian_vindicator_sends_prevented_damage_to_another_target() {
     assert_eq!(runner.state().objects[&vindicator].damage_marked, 0);
     assert_eq!(runner.state().players[2].life, p2_life - 2);
 }
+
+// Verbatim Oracle text (Scryfall).
+const OKK: &str = "This creature can't attack unless a creature with greater power also attacks.\nThis creature can't block unless a creature with greater power also blocks.";
+const ORCISH_CONSCRIPTS: &str = "This creature can't attack unless at least two other creatures attack.\nThis creature can't block unless at least two other creatures block.";
+const SCARRED_PUMA: &str =
+    "This creature can't attack unless a black or green creature also attacks.";
+
+#[test]
+fn companion_combat_restrictions_have_no_coverage_gaps() {
+    for (name, subtypes, oracle) in [
+        ("Okk", ["Goblin"], OKK),
+        ("Orcish Conscripts", ["Orc"], ORCISH_CONSCRIPTS),
+        ("Scarred Puma", ["Cat"], SCARRED_PUMA),
+    ] {
+        let gaps = gaps_with_subtypes(name, &[], &["Creature"], &subtypes, oracle);
+        assert!(gaps.is_empty(), "{name} gaps: {gaps:?}");
+    }
+}
+
+/// P0's attack with `restricted` (built from `oracle`) plus the named
+/// companions, each `(name, power, colors)`, at P1. Returns whether the
+/// declaration was accepted.
+fn companion_attack(
+    oracle: &str,
+    restricted_power: i32,
+    companions: &[(&str, i32, Vec<ManaColor>)],
+    declare_restricted: bool,
+) -> bool {
+    use engine::game::combat::AttackTarget;
+    let mut sc = GameScenario::new_n_player(2, 11);
+    sc.at_phase(Phase::PreCombatMain);
+    let restricted = sc
+        .add_creature_from_oracle(P0, "Restricted", restricted_power, 4, oracle)
+        .id();
+    let mut attackers = Vec::new();
+    if declare_restricted {
+        attackers.push((restricted, AttackTarget::Player(P1)));
+    }
+    for (name, power, colors) in companions {
+        let id = sc
+            .add_creature(P0, name, *power, 4)
+            .with_color(colors.clone())
+            .id();
+        attackers.push((id, AttackTarget::Player(P1)));
+    }
+    let mut runner = sc.build();
+    runner.advance_to_combat();
+    runner.declare_attackers(&attackers).is_ok()
+}
+
+/// CR 508.1c: Okk attacks only beside a creature with greater power than its
+/// own — alone, or beside an equal or smaller one, the declaration is illegal.
+/// The companions may still attack without it (the restriction is Okk's).
+#[test]
+fn okk_attacks_only_beside_a_creature_with_greater_power() {
+    assert!(!companion_attack(OKK, 4, &[], true), "alone");
+    assert!(
+        !companion_attack(OKK, 4, &[("Equal", 4, vec![])], true),
+        "equal power is not greater"
+    );
+    assert!(companion_attack(OKK, 4, &[("Giant", 5, vec![])], true));
+    assert!(
+        companion_attack(OKK, 4, &[("Bear", 2, vec![])], false),
+        "control: the companion attacks on its own"
+    );
+}
+
+/// CR 508.1c: Orcish Conscripts needs at least two OTHER attackers; it does not
+/// count itself.
+#[test]
+fn orcish_conscripts_attacks_only_beside_two_other_creatures() {
+    assert!(!companion_attack(
+        ORCISH_CONSCRIPTS,
+        2,
+        &[("One", 2, vec![])],
+        true
+    ));
+    assert!(companion_attack(
+        ORCISH_CONSCRIPTS,
+        2,
+        &[("One", 2, vec![]), ("Two", 1, vec![])],
+        true
+    ));
+}
+
+/// CR 508.1c: Scarred Puma needs a black or green companion; a red one is not
+/// enough.
+#[test]
+fn scarred_puma_attacks_only_beside_a_black_or_green_creature() {
+    assert!(!companion_attack(
+        SCARRED_PUMA,
+        2,
+        &[("Red", 2, vec![ManaColor::Red])],
+        true
+    ));
+    assert!(companion_attack(
+        SCARRED_PUMA,
+        2,
+        &[("Black", 2, vec![ManaColor::Black])],
+        true
+    ));
+    assert!(companion_attack(
+        SCARRED_PUMA,
+        2,
+        &[("Green", 1, vec![ManaColor::Green])],
+        true
+    ));
+}
+
+/// CR 509.1b: Orcish Conscripts (P1's) blocks only beside two other blockers;
+/// Okk blocks only beside a blocker with greater power.
+#[test]
+fn companion_block_restrictions_count_the_other_blockers() {
+    use engine::game::combat::AttackTarget;
+    let blocks_ok = |oracle: &str, power: i32, others: &[i32]| -> bool {
+        let mut sc = GameScenario::new_n_player(2, 13);
+        sc.at_phase(Phase::PreCombatMain);
+        let attacker = sc.add_creature(P0, "Attacker", 3, 3).id();
+        let restricted = sc
+            .add_creature_from_oracle(P1, "Restricted", power, 4, oracle)
+            .id();
+        let mut blocks = vec![(restricted, attacker)];
+        for (i, p) in others.iter().enumerate() {
+            let id = sc.add_creature(P1, &format!("Blocker {i}"), *p, 4).id();
+            blocks.push((id, attacker));
+        }
+        let mut runner = sc.build();
+        runner.advance_to_combat();
+        runner
+            .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
+            .expect("attack");
+        for _ in 0..8 {
+            if matches!(
+                runner.state().waiting_for,
+                engine::types::game_state::WaitingFor::DeclareBlockers { .. }
+            ) {
+                return runner.declare_blockers(&blocks).is_ok();
+            }
+            runner
+                .act(engine::types::actions::GameAction::PassPriority)
+                .expect("pass");
+        }
+        panic!("never reached declare blockers");
+    };
+    assert!(!blocks_ok(ORCISH_CONSCRIPTS, 2, &[1]));
+    assert!(blocks_ok(ORCISH_CONSCRIPTS, 2, &[1, 1]));
+    assert!(!blocks_ok(OKK, 4, &[3]));
+    assert!(blocks_ok(OKK, 4, &[6]));
+}
+
+/// CR 508.1d + CR 508.1c: a creature that must attack is declared by the
+/// engine's own completion only beside enough companions: Orcish Conscripts
+/// with one possible companion stays home, with two it attacks.
+#[test]
+fn orcish_conscripts_completion_respects_its_companions() {
+    use engine::game::combat::AttackTarget;
+    let completed = |companions: usize| -> bool {
+        let mut sc = GameScenario::new_n_player(2, 17);
+        sc.at_phase(Phase::PreCombatMain);
+        let conscripts = sc
+            .add_creature_from_oracle(
+                P0,
+                "Orcish Conscripts",
+                2,
+                2,
+                &format!("{ORCISH_CONSCRIPTS}\nThis creature attacks each combat if able."),
+            )
+            .id();
+        let mut others = Vec::new();
+        for i in 0..companions {
+            others.push(sc.add_creature(P0, &format!("Pal {i}"), 1, 1).id());
+        }
+        let mut runner = sc.build();
+        runner.advance_to_combat();
+        // Declaring the Conscripts alongside every companion is legal exactly
+        // when there are two of them; declaring no one is legal exactly when
+        // the requirement cannot be obeyed (CR 508.1d).
+        let mut all = vec![(conscripts, AttackTarget::Player(P1))];
+        all.extend(others.iter().map(|id| (*id, AttackTarget::Player(P1))));
+        runner.declare_attackers(&all).is_ok()
+    };
+    assert!(!completed(1));
+    assert!(completed(2));
+    let empty_ok = {
+        let mut sc = GameScenario::new_n_player(2, 19);
+        sc.at_phase(Phase::PreCombatMain);
+        sc.add_creature_from_oracle(
+            P0,
+            "Orcish Conscripts",
+            2,
+            2,
+            &format!("{ORCISH_CONSCRIPTS}\nThis creature attacks each combat if able."),
+        );
+        sc.add_creature(P0, "Pal", 1, 1);
+        let mut runner = sc.build();
+        runner.advance_to_combat();
+        runner.declare_attackers(&[]).is_ok()
+    };
+    assert!(
+        empty_ok,
+        "CR 508.1d: with one companion the requirement can't be obeyed, so no attack is legal"
+    );
+}
+
+// Verbatim Oracle text (Scryfall).
+const HIBERNATIONS_END: &str = "Cumulative upkeep {1} (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)\nWhenever you pay this enchantment's cumulative upkeep, you may search your library for a creature card with mana value equal to the number of age counters on this enchantment, put it onto the battlefield, then shuffle.";
+const SHAH_OF_NAAR_ISLE: &str = "Trample\nEcho {0} (At the beginning of your upkeep, if this came under your control since the beginning of your last upkeep, sacrifice it unless you pay its echo cost.)\nWhen this creature's echo cost is paid, each opponent may draw up to three cards.";
+
+#[test]
+fn upkeep_cost_paid_triggers_have_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Hibernation's End",
+        &["Cumulative upkeep"],
+        &["Enchantment"],
+        &[],
+        HIBERNATIONS_END,
+    );
+    assert!(gaps.is_empty(), "Hibernation's End gaps: {gaps:?}");
+    let gaps = gaps_with_subtypes(
+        "Shah of Naar Isle",
+        &["Trample", "Echo"],
+        &["Creature"],
+        &["Efreet"],
+        SHAH_OF_NAAR_ISLE,
+    );
+    assert!(gaps.is_empty(), "Shah of Naar Isle gaps: {gaps:?}");
+}
+
+/// Hibernation's End with one age counter (two after its upkeep trigger), two
+/// Forests to pay {2}, and a library holding a 2-drop and a 3-drop creature.
+/// `pay` answers the cumulative upkeep; the paid trigger's search, if offered,
+/// takes the first card it lists. Returns the runner, the enchantment, the two
+/// library creatures and the cards the search offered.
+fn hibernations_end_upkeep(pay: bool) -> (GameRunner, ObjectId, [ObjectId; 2], Vec<ObjectId>) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(2, 23);
+    sc.at_phase(Phase::Untap);
+    sc.add_basic_land(P0, ManaColor::Green);
+    sc.add_basic_land(P0, ManaColor::Green);
+    let two = sc
+        .add_creature_to_library_top(P0, "Two Drop", 2, 2)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let three = sc
+        .add_creature_to_library_top(P0, "Three Drop", 3, 3)
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    let ench = sc
+        .add_enchantment_from_oracle(P0, "Hibernation's End", HIBERNATIONS_END)
+        .id();
+    sc.with_counter(ench, CounterType::Age, 1);
+    let mut runner = sc.build();
+    runner.advance_to_upkeep();
+    let mut offered = Vec::new();
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::UnlessPayment { player, .. } => {
+                assert_eq!(*player, P0);
+                GameAction::PayUnlessCost { pay }
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::SearchChoice { cards, .. } => {
+                offered = cards.clone();
+                GameAction::SelectCards {
+                    cards: vec![cards[0]],
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    (runner, ench, [two, three], offered)
+}
+
+/// CR 702.24a + CR 603.2: paying Hibernation's End's cumulative upkeep (two age
+/// counters) triggers it, and the search offers only the creature card with
+/// mana value 2, which enters the battlefield.
+#[test]
+fn hibernations_end_paid_upkeep_fetches_a_creature_by_age_counters() {
+    let (runner, ench, [two, three], offered) = hibernations_end_upkeep(true);
+    assert_eq!(runner.state().objects[&ench].zone, Zone::Battlefield);
+    assert_eq!(offered, vec![two], "only the mana value 2 creature card");
+    assert_eq!(runner.state().objects[&two].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&three].zone, Zone::Library);
+}
+
+/// Control: declining the cumulative upkeep sacrifices Hibernation's End and
+/// its paid trigger never fires — nothing is searched for.
+#[test]
+fn hibernations_end_unpaid_upkeep_searches_nothing() {
+    let (runner, ench, [two, three], offered) = hibernations_end_upkeep(false);
+    assert_eq!(runner.state().objects[&ench].zone, Zone::Graveyard);
+    assert!(offered.is_empty());
+    assert_eq!(runner.state().objects[&two].zone, Zone::Library);
+    assert_eq!(runner.state().objects[&three].zone, Zone::Library);
+}
+
+/// Shah of Naar Isle, which came under P0's control this turn, at P0's next
+/// upkeep in a three-player game. `pay` answers the echo; each opponent who is
+/// asked draws the full three. Returns the runner, the Shah, and the hand sizes
+/// of P1 and P2 before the upkeep.
+fn shah_echo_upkeep(pay: bool) -> (GameRunner, ObjectId, [usize; 2]) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 29);
+    sc.at_phase(Phase::Untap);
+    for p in [P1, p2] {
+        sc.with_library_top(p, &["A", "B", "C", "D", "E"]);
+    }
+    let shah = sc
+        .add_creature_from_oracle(P0, "Shah of Naar Isle", 6, 6, SHAH_OF_NAAR_ISLE)
+        .id();
+    let mut runner = sc.build();
+    runner.state_mut().objects.get_mut(&shah).unwrap().echo_due = true;
+    let before = [
+        runner.state().players[1].hand.len(),
+        runner.state().players[2].hand.len(),
+    ];
+    runner.advance_to_upkeep();
+    let mut asked = 0;
+    for _ in 0..60 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::UnlessPayment { player, .. } => {
+                assert_eq!(*player, P0);
+                GameAction::PayUnlessCost { pay }
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            // CR 608.2d: each opponent announces how many it draws; take all three.
+            WaitingFor::ChooseOneOfBranch {
+                branch_descriptions,
+                ..
+            } => {
+                asked += 1;
+                GameAction::ChooseBranch {
+                    index: branch_descriptions
+                        .iter()
+                        .position(|label| label == "Draw 3 cards")
+                        .expect("an up-to-three draw offers three"),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    assert_eq!(asked, if pay { 2 } else { 0 }, "each opponent chooses");
+    (runner, shah, before)
+}
+
+/// CR 702.30a + CR 603.2: paying the Shah's echo triggers it; each opponent may
+/// draw up to three cards, and both opponents of a three-player game do.
+#[test]
+fn shah_of_naar_isle_paid_echo_lets_each_opponent_draw_three() {
+    let (runner, shah, [p1, p2]) = shah_echo_upkeep(true);
+    assert_eq!(runner.state().objects[&shah].zone, Zone::Battlefield);
+    assert_eq!(runner.state().players[1].hand.len(), p1 + 3);
+    assert_eq!(runner.state().players[2].hand.len(), p2 + 3);
+}
+
+/// Control: declining the echo sacrifices the Shah and nobody draws.
+#[test]
+fn shah_of_naar_isle_unpaid_echo_draws_nothing() {
+    let (runner, shah, [p1, p2]) = shah_echo_upkeep(false);
+    assert_eq!(runner.state().objects[&shah].zone, Zone::Graveyard);
+    assert_eq!(runner.state().players[1].hand.len(), p1);
+    assert_eq!(runner.state().players[2].hand.len(), p2);
+}
+
+// ── Lurker ─────────────────────────────────────────────────────────────────
+
+const LURKER: &str =
+    "This creature can't be the target of spells unless it attacked or blocked this turn.";
+
+/// Which combat history the Lurker carries before the probe announces.
+#[derive(Clone, Copy)]
+enum LurkerHistory {
+    None,
+    Attacked,
+    Blocked,
+}
+
+/// Seeds Lurker (P0) beside a vanilla bear (P1) and reports which of the two a
+/// probe may target once Lurker carries `history`.
+fn lurker_targetable(history: LurkerHistory, probe: Probe) -> (bool, bool) {
+    let mut ids = Vec::new();
+    let legal = targetable_after(
+        |sc| {
+            let lurker = sc.add_creature_from_oracle(P0, "Lurker", 2, 3, LURKER).id();
+            let bear = sc.add_creature(P1, "Bear", 2, 2).id();
+            ids = vec![lurker, bear];
+            ids.clone()
+        },
+        |runner| {
+            let lurker = runner
+                .state()
+                .objects
+                .values()
+                .find(|o| o.name == "Lurker")
+                .map(|o| o.id)
+                .expect("Lurker on the battlefield");
+            let state = runner.state_mut();
+            match history {
+                LurkerHistory::None => {}
+                LurkerHistory::Attacked => {
+                    state.creatures_attacked_this_turn.insert(lurker);
+                }
+                LurkerHistory::Blocked => {
+                    state.creatures_blocked_this_turn.insert(lurker);
+                }
+            }
+        },
+        probe,
+    );
+    (legal.contains(&ids[0]), legal.contains(&ids[1]))
+}
+
+/// CR 601.2c + CR 611.3a: Lurker's prohibition holds only while the creature has
+/// neither attacked nor blocked this turn; a spell can't choose it until then.
+#[test]
+fn lurker_is_untargetable_by_spells_until_it_attacks_or_blocks() {
+    let (lurker, bear) = lurker_targetable(LurkerHistory::None, Probe::Spell(ManaColor::Red));
+    assert!(!lurker, "a spell can't target a Lurker that hasn't fought");
+    assert!(bear, "control: the bear stays targetable");
+}
+
+/// CR 508.1a + CR 509.1a: once Lurker has attacked — or blocked — this turn, the
+/// "unless" rider lifts the prohibition.
+#[test]
+fn lurker_becomes_targetable_after_attacking_or_blocking() {
+    for history in [LurkerHistory::Attacked, LurkerHistory::Blocked] {
+        let (lurker, _) = lurker_targetable(history, Probe::Spell(ManaColor::Red));
+        assert!(
+            lurker,
+            "a Lurker that fought this turn can be a spell's target"
+        );
+    }
+}
+
+/// CR 115.1a + CR 115.1c: the prohibition names spells only — an activated ability may
+/// target Lurker even before it fights.
+#[test]
+fn lurker_never_hides_from_abilities() {
+    let (lurker, _) = lurker_targetable(LurkerHistory::None, Probe::Ability(ManaColor::Red));
+    assert!(lurker, "abilities aren't spells");
+}
+
+// ── Deep Water / Pale Moon ──────────────────────────────────────────────────
+
+// Verbatim Oracle text (Scryfall).
+const DEEP_WATER: &str = "{U}: Until end of turn, if you tap a land you control for mana, it produces {U} instead of any other type.";
+const PALE_MOON: &str = "Until end of turn, if a player taps a nonbasic land for mana, it produces colorless mana instead of any other type.";
+
+#[test]
+fn tapped_land_mana_rewrites_have_no_coverage_gaps() {
+    for (name, types, oracle) in [
+        ("Deep Water", "Enchantment", DEEP_WATER),
+        ("Pale Moon", "Instant", PALE_MOON),
+    ] {
+        let gaps = gaps_with_subtypes(name, &[], &[types], &[], oracle);
+        assert!(gaps.is_empty(), "{name} gaps: {gaps:?}");
+    }
+}
+
+/// Taps `land` for mana through the engine's own offered mana action.
+fn tap_for_mana(runner: &mut GameRunner, land: ObjectId) {
+    use engine::types::actions::GameAction;
+    let (_, _, grouped) = engine::ai_support::legal_actions_full(runner.state());
+    let selection = grouped
+        .get(&land)
+        .into_iter()
+        .flatten()
+        .find_map(|action| match action {
+            GameAction::TapLandForMana { selection } => Some(selection.clone()),
+            _ => None,
+        })
+        .expect("the engine offers the land's mana");
+    runner
+        .act(GameAction::TapLandForMana { selection })
+        .expect("the land is tapped");
+}
+
+fn pool_of(
+    runner: &GameRunner,
+    player: engine::types::player::PlayerId,
+    mana: engine::types::mana::ManaType,
+) -> usize {
+    runner.state().players[player.0 as usize]
+        .mana_pool
+        .count_color(mana)
+}
+
+/// Deep Water (P0) with an Island to pay {U} and a Forest to tap afterwards.
+fn deep_water_board(activate: bool) -> (GameRunner, ObjectId) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let deep_water = sc
+        .add_enchantment_from_oracle(P0, "Deep Water", DEEP_WATER)
+        .id();
+    let island = sc.add_basic_land(P0, ManaColor::Blue);
+    let forest = sc.add_basic_land(P0, ManaColor::Green);
+    let mut runner = sc.build();
+    if activate {
+        runner.activate(deep_water, 0).pay_with(&[island]).resolve();
+    }
+    (runner, forest)
+}
+
+/// CR 106.12b + CR 614.1a: after Deep Water's ability resolves, a land its
+/// controller taps for mana produces {U} instead of its own mana.
+#[test]
+fn deep_water_turns_your_forest_blue_until_end_of_turn() {
+    use engine::types::mana::ManaType;
+    let (mut runner, forest) = deep_water_board(true);
+    tap_for_mana(&mut runner, forest);
+    assert_eq!(pool_of(&runner, P0, ManaType::Blue), 1);
+    assert_eq!(pool_of(&runner, P0, ManaType::Green), 0);
+}
+
+/// Control: without the activation the Forest still makes {G}.
+#[test]
+fn deep_water_changes_nothing_until_activated() {
+    use engine::types::mana::ManaType;
+    let (mut runner, forest) = deep_water_board(false);
+    tap_for_mana(&mut runner, forest);
+    assert_eq!(pool_of(&runner, P0, ManaType::Green), 1);
+    assert_eq!(pool_of(&runner, P0, ManaType::Blue), 0);
+}
+
+/// CR 106.12b + CR 106.1b: after Pale Moon resolves, a nonbasic land tapped for
+/// mana produces colorless mana; a basic land is untouched (three players).
+#[test]
+fn pale_moon_makes_nonbasic_lands_produce_colorless() {
+    use engine::types::mana::ManaType;
+    let mut sc = GameScenario::new_n_player(3, 7);
+    sc.at_phase(Phase::PreCombatMain);
+    let moon = sc
+        .add_spell_to_hand_from_oracle(P0, "Pale Moon", true, PALE_MOON)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let grove = sc
+        .add_land_from_oracle(P0, "Verdant Grove", "{T}: Add {G}.")
+        .id();
+    let forest = sc.add_basic_land(P0, ManaColor::Green);
+    let mut runner = sc.build();
+    runner.cast(moon).resolve();
+    tap_for_mana(&mut runner, grove);
+    assert_eq!(
+        pool_of(&runner, P0, ManaType::Colorless),
+        1,
+        "the nonbasic land makes {{C}}"
+    );
+    assert_eq!(pool_of(&runner, P0, ManaType::Green), 0);
+    tap_for_mana(&mut runner, forest);
+    assert_eq!(
+        pool_of(&runner, P0, ManaType::Green),
+        1,
+        "control: the basic Forest makes {{G}}"
+    );
+}
+
+// ── Mungha Wurm ─────────────────────────────────────────────────────────────
+
+// Verbatim Oracle text (Scryfall).
+const MUNGHA_WURM: &str = "You can't untap more than one land during your untap step.";
+
+/// P0 controls Mungha Wurm (or a vanilla Wurm) and three tapped Forests; P1 has
+/// three tapped Mountains. Returns (P1's lands untapped in P1's untap step,
+/// P0's lands untapped in P0's next untap step).
+fn mungha_untaps(wurm_oracle: Option<&str>) -> (usize, usize) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    match wurm_oracle {
+        Some(oracle) => {
+            s.add_creature_from_oracle(P0, "Mungha Wurm", 6, 5, oracle);
+        }
+        None => {
+            s.add_creature(P0, "Plain Wurm", 6, 5);
+        }
+    }
+    let mine: Vec<_> = (0..3)
+        .map(|_| s.add_basic_land(P0, ManaColor::Green))
+        .collect();
+    let theirs: Vec<_> = (0..3)
+        .map(|_| s.add_basic_land(P1, ManaColor::Red))
+        .collect();
+    s.with_library_top(P0, &["Card A", "Card B", "Card C"]);
+    s.with_library_top(P1, &["Card D", "Card E", "Card F"]);
+    let mut runner = s.build();
+    for id in theirs.iter().chain(mine.iter()) {
+        runner.state_mut().objects.get_mut(id).unwrap().tapped = true;
+    }
+    let untapped = |runner: &GameRunner, ids: &[ObjectId]| {
+        ids.iter()
+            .filter(|id| !runner.state().objects[id].tapped)
+            .count()
+    };
+    let mut theirs_count = None;
+    for _ in 0..400 {
+        let st = runner.state();
+        if theirs_count.is_none() && st.active_player == P1 && st.phase == Phase::Upkeep {
+            theirs_count = Some(untapped(&runner, &theirs));
+        }
+        let st = runner.state();
+        if theirs_count.is_some() && st.active_player == P0 && st.phase == Phase::Upkeep {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::ChooseUntapSubset { group, max, .. } => {
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: group.into_iter().take(max).collect(),
+                    })
+                    .expect("the untap subset is chosen");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let Some(a) = actions.into_iter().next() else {
+                    break;
+                };
+                runner.act(a).expect("answer");
+            }
+        }
+    }
+    (theirs_count.unwrap_or(99), untapped(&runner, &mine))
+}
+
+#[test]
+fn mungha_wurm_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Mungha Wurm", &[], &["Creature"], &["Wurm"], MUNGHA_WURM);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+/// CR 502.3: in its controller's untap step Mungha Wurm lets only one land
+/// untap; the opponent's untap step is untouched.
+#[test]
+fn mungha_wurm_caps_only_its_controllers_land_untap() {
+    assert_eq!(mungha_untaps(Some(MUNGHA_WURM)), (3, 1));
+}
+
+/// Control: without the restriction every land untaps.
+#[test]
+fn without_mungha_wurm_every_land_untaps() {
+    assert_eq!(mungha_untaps(None), (3, 3));
+}
+
+// ── Magma Pummeler ──────────────────────────────────────────────────────────
+
+// Verbatim Oracle text (Scryfall).
+const MAGMA_PUMMELER: &str = "This creature enters with X +1/+1 counters on it.\nIf damage would be dealt to this creature while it has a +1/+1 counter on it, prevent that damage and remove that many +1/+1 counters from it. When one or more counters are removed from this creature this way, it deals that much damage to any target.";
+
+#[test]
+fn magma_pummeler_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Magma Pummeler",
+        &[],
+        &["Creature"],
+        &["Elemental"],
+        MAGMA_PUMMELER,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0's Magma Pummeler (0/0) with `counters` +1/+1 counters takes a burn spell
+/// of `damage` cast by P1 (three players). The reflexive trigger, when it
+/// fires, targets P2. Returns (counters left, Pummeler still on the
+/// battlefield, P2's life lost, whether the trigger asked for a target).
+fn pummeler_takes(counters: u32, damage: u32) -> (u32, bool, i32, bool) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::zones::Zone;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 42);
+    sc.at_phase(Phase::PreCombatMain);
+    let pummeler = sc
+        .add_creature_from_oracle(P0, "Magma Pummeler", 0, 0, MAGMA_PUMMELER)
+        .id();
+    let burn_text = format!("This deals {damage} damage to any target.");
+    let burn = sc
+        .add_spell_to_hand_from_oracle(P0, "Burn", true, &burn_text)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    if counters > 0 {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&pummeler)
+            .unwrap()
+            .counters
+            .insert(CounterType::Plus1Plus1, counters);
+    }
+    let p2_life = runner.state().players[2].life;
+    runner.cast(burn).target_objects(&[pummeler]).commit();
+    let mut prompted = false;
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TriggerTargetSelection { .. } => {
+                prompted = true;
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Player(p2)),
+                }
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("act");
+    }
+    let state = runner.state();
+    let left = state.objects[&pummeler]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    let alive = state.objects[&pummeler].zone == Zone::Battlefield;
+    (left, alive, p2_life - state.players[2].life, prompted)
+}
+
+/// CR 615.5 + CR 603.12: 2 damage at a Pummeler with three counters is
+/// prevented, two counters come off, and the reflexive trigger deals 2.
+#[test]
+fn magma_pummeler_turns_prevented_damage_into_removed_counters_and_damage() {
+    assert_eq!(pummeler_takes(3, 2), (1, true, 2, true));
+}
+
+/// CR 615.5 + CR 603.12: 5 damage at three counters is all prevented, but only
+/// the three counters it has come off; "that much" is what was removed, so the
+/// trigger deals 3, and the 0/0 Pummeler then dies (CR 704.5f).
+#[test]
+fn magma_pummeler_deals_only_as_much_as_it_removed() {
+    assert_eq!(pummeler_takes(3, 5), (0, false, 3, true));
+}
+
+// ---------------------------------------------------------------------------
+// Infernal Darkness — "Cumulative upkeep—Pay {B} and 1 life." (CR 702.24a +
+// CR 118.3: a mana-then-life cost paid in full, once per age counter.)
+// ---------------------------------------------------------------------------
+
+const INFERNAL_DARKNESS: &str = "Cumulative upkeep\u{2014}Pay {B} and 1 life. (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)\nIf a land is tapped for mana, it produces {B} instead of any other type.";
+
+/// Runs Infernal Darkness's upkeep with one age counter already on it (so the
+/// tick makes two) and answers the payment prompt. Returns (zone, age counters,
+/// P0 life, untapped Swamps left).
+fn infernal_darkness_upkeep(pay: bool) -> (Zone, u32, i32, usize) {
+    use engine::types::ability::{AbilityCost, QuantityExpr};
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::Untap);
+    let darkness = sc
+        .add_enchantment_from_oracle(P0, "Infernal Darkness", INFERNAL_DARKNESS)
+        .id();
+    let swamps: Vec<ObjectId> = (0..3)
+        .map(|_| sc.add_basic_land(P0, ManaColor::Black))
+        .collect();
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&darkness)
+        .expect("Infernal Darkness exists")
+        .counters
+        .insert(CounterType::Age, 1);
+    runner.auto_advance_to_main_phase();
+    runner.advance_until_stack_empty();
+    match &runner.state().waiting_for {
+        WaitingFor::UnlessPayment { cost, .. } => assert_eq!(
+            cost,
+            &AbilityCost::Composite {
+                costs: vec![
+                    AbilityCost::Mana {
+                        cost: ManaCost::Cost {
+                            shards: vec![ManaCostShard::Black, ManaCostShard::Black],
+                            generic: 0,
+                        },
+                    },
+                    AbilityCost::PayLife {
+                        amount: QuantityExpr::Fixed { value: 2 },
+                    },
+                ],
+            },
+            "two age counters ask {{B}}{{B}} and 2 life"
+        ),
+        other => panic!("expected the cumulative-upkeep payment prompt, got {other:?}"),
+    }
+    runner
+        .act(GameAction::PayUnlessCost { pay })
+        .expect("answering the upkeep cost is legal");
+    runner.advance_until_stack_empty();
+    let state = runner.state();
+    let obj = &state.objects[&darkness];
+    let untapped = swamps
+        .iter()
+        .filter(|id| !state.objects[*id].tapped)
+        .count();
+    (
+        obj.zone,
+        obj.counters.get(&CounterType::Age).copied().unwrap_or(0),
+        state.players[0].life,
+        untapped,
+    )
+}
+
+#[test]
+fn infernal_darkness_pays_mana_and_life_per_age_counter() {
+    assert_eq!(
+        infernal_darkness_upkeep(true),
+        (Zone::Battlefield, 2, 18, 1),
+        "paying spends {{B}}{{B}} and 2 life and keeps the enchantment"
+    );
+}
+
+#[test]
+fn infernal_darkness_unpaid_is_sacrificed_and_charges_nothing() {
+    assert_eq!(
+        infernal_darkness_upkeep(false),
+        (Zone::Graveyard, 0, 20, 3),
+        "declining sacrifices it and spends no mana or life"
+    );
+}
+
+#[test]
+fn infernal_darkness_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Infernal Darkness",
+        &["Cumulative upkeep"],
+        &["Enchantment"],
+        &[],
+        INFERNAL_DARKNESS,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Tetsuo Umezawa, Bartel Runeaxe, Species 8472, Artifact Ward — "can't be the
+// target of <type> spells / abilities from <type> sources" (CR 115.4 + CR
+// 205.2a + CR 205.3: the targeting source's type line).
+// ---------------------------------------------------------------------------
+
+const TETSUO_UMEZAWA: &str = "Tetsuo Umezawa can't be the target of Aura spells.\n{U}{B}{B}{R}, {T}: Destroy target tapped or blocking creature.";
+const BARTEL_RUNEAXE: &str = "Vigilance\nBartel Runeaxe can't be the target of Aura spells.";
+const SPECIES_8472: &str = "Strange new worlds \u{2014} When this creature enters, you gain life equal to the number of differently named lands you control.\nThis creature can't be blocked by artifact creatures.\nThis creature can't be the target of abilities from artifact sources your opponents control.";
+const ARTIFACT_WARD: &str = "Enchant creature\nEnchanted creature can't be blocked by artifact creatures.\nPrevent all damage that would be dealt to enchanted creature by artifact sources.\nEnchanted creature can't be the target of abilities from artifact sources.";
+
+/// What P0 targets with: an Aura spell, or the ping ability of an artifact
+/// creature or of a plain creature.
+#[derive(Clone, Copy)]
+enum TypedProbe {
+    AuraSpell,
+    ArtifactPinger,
+    CreaturePinger,
+}
+
+/// The creatures P0's probe may target on a three-player board `seed` builds.
+fn typed_probe_targets(
+    seed: impl FnOnce(&mut GameScenario) -> Vec<ObjectId>,
+    after_build: impl FnOnce(&mut GameRunner),
+    probe: TypedProbe,
+) -> Vec<ObjectId> {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let watched = seed(&mut sc);
+    let ping = "{T}: This creature deals 1 damage to any target.";
+    let probe_id = match probe {
+        TypedProbe::AuraSpell => sc
+            .add_enchantment_to_hand_from_oracle(P0, "Probe Curse", "")
+            .with_subtypes(vec!["Aura"])
+            .with_mana_cost(ManaCost::zero())
+            .from_oracle_text_with_keywords(
+                &["Enchant"],
+                "Enchant creature\nEnchanted creature gets -1/-1.",
+            )
+            .id(),
+        TypedProbe::ArtifactPinger => sc
+            .add_creature(P0, "Probe Construct", 1, 1)
+            .from_oracle_text(ping)
+            .as_artifact_creature()
+            .id(),
+        TypedProbe::CreaturePinger => sc
+            .add_creature(P0, "Probe Pinger", 1, 1)
+            .from_oracle_text(ping)
+            .id(),
+    };
+    let mut runner = sc.build();
+    after_build(&mut runner);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let action = match probe {
+        TypedProbe::AuraSpell => GameAction::CastSpell {
+            object_id: probe_id,
+            card_id: runner.state().objects[&probe_id].card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+        TypedProbe::ArtifactPinger | TypedProbe::CreaturePinger => {
+            let turn = runner.state().turn_number;
+            let obj = runner.state_mut().objects.get_mut(&probe_id).unwrap();
+            obj.summoning_sick = false;
+            obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+            GameAction::ActivateAbility {
+                source_id: probe_id,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            }
+        }
+    };
+    runner.act(action).expect("the probe announces");
+    let WaitingFor::TargetSelection { target_slots, .. } = &runner.state().waiting_for else {
+        panic!(
+            "expected a target slot, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let legal: Vec<ObjectId> = target_slots
+        .iter()
+        .flat_map(|slot| slot.legal_targets.iter())
+        .filter_map(|t| match t {
+            engine::types::ability::TargetRef::Object(o) => Some(*o),
+            _ => None,
+        })
+        .collect();
+    watched
+        .into_iter()
+        .filter(|id| legal.contains(id))
+        .collect()
+}
+
+/// A legendary creature of P1's with `oracle`, beside a plain Bear of P1's.
+fn aura_proof_board(name: &str, oracle: &str, probe: TypedProbe) -> (bool, bool) {
+    let mut ids = (ObjectId(0), ObjectId(0));
+    let legal = typed_probe_targets(
+        |sc| {
+            let hero = sc.add_creature_from_oracle(P1, name, 3, 3, oracle).id();
+            let bear = sc.add_creature(P1, "Grizzly Bears", 2, 2).id();
+            // A third creature, so an Aura spell's target is chosen, not auto-picked.
+            sc.add_creature(engine::types::player::PlayerId(2), "Hill Giant", 3, 3);
+            ids = (hero, bear);
+            vec![hero, bear]
+        },
+        |_| {},
+        probe,
+    );
+    (legal.contains(&ids.0), legal.contains(&ids.1))
+}
+
+#[test]
+fn tetsuo_umezawa_turns_aura_spells_away_only() {
+    assert_eq!(
+        aura_proof_board("Tetsuo Umezawa", TETSUO_UMEZAWA, TypedProbe::AuraSpell),
+        (false, true),
+        "an Aura spell can't target Tetsuo, but can target the Bear"
+    );
+    assert_eq!(
+        aura_proof_board("Tetsuo Umezawa", TETSUO_UMEZAWA, TypedProbe::ArtifactPinger),
+        (true, true),
+        "an ability is no Aura spell"
+    );
+}
+
+#[test]
+fn bartel_runeaxe_turns_aura_spells_away_only() {
+    assert_eq!(
+        aura_proof_board("Bartel Runeaxe", BARTEL_RUNEAXE, TypedProbe::AuraSpell),
+        (false, true)
+    );
+    assert_eq!(
+        aura_proof_board("Bartel Runeaxe", BARTEL_RUNEAXE, TypedProbe::CreaturePinger),
+        (true, true)
+    );
+}
+
+/// Species 8472 controlled by `owner`; P0 probes. Returns whether it is a legal target.
+fn species_8472_targetable(owner: engine::types::player::PlayerId, probe: TypedProbe) -> bool {
+    let mut species = ObjectId(0);
+    let legal = typed_probe_targets(
+        |sc| {
+            species = sc
+                .add_creature_from_oracle(owner, "Species 8472", 4, 4, SPECIES_8472)
+                .id();
+            // A second creature, so an Aura spell's target is chosen, not auto-picked.
+            sc.add_creature(engine::types::player::PlayerId(2), "Grizzly Bears", 2, 2);
+            vec![species]
+        },
+        |_| {},
+        probe,
+    );
+    legal.contains(&species)
+}
+
+#[test]
+fn species_8472_turns_away_opposing_artifact_abilities() {
+    assert!(
+        !species_8472_targetable(P1, TypedProbe::ArtifactPinger),
+        "an opponent's artifact ability can't target it"
+    );
+    assert!(
+        species_8472_targetable(P1, TypedProbe::CreaturePinger),
+        "a nonartifact source can"
+    );
+    assert!(
+        species_8472_targetable(P1, TypedProbe::AuraSpell),
+        "a spell is no ability"
+    );
+    assert!(
+        species_8472_targetable(P0, TypedProbe::ArtifactPinger),
+        "its controller's own artifact can target it"
+    );
+}
+
+/// A Bear of P1's wearing Artifact Ward (when `warded`). Returns whether it is a legal target.
+fn artifact_ward_targetable(warded: bool, probe: TypedProbe) -> bool {
+    let ids = std::cell::Cell::new((ObjectId(0), None::<ObjectId>));
+    let legal = typed_probe_targets(
+        |sc| {
+            let bear = sc.add_creature(P1, "Grizzly Bears", 2, 2).id();
+            let ward = warded.then(|| {
+                sc.add_enchantment_from_oracle(P1, "Artifact Ward", ARTIFACT_WARD)
+                    .with_subtypes(vec!["Aura"])
+                    .id()
+            });
+            ids.set((bear, ward));
+            vec![bear]
+        },
+        |runner| {
+            let (bear, ward) = ids.get();
+            if let Some(ward) = ward {
+                engine::game::effects::attach::attach_to(runner.state_mut(), ward, bear);
+            }
+        },
+        probe,
+    );
+    legal.contains(&ids.get().0)
+}
+
+#[test]
+fn artifact_ward_turns_away_artifact_abilities() {
+    assert!(!artifact_ward_targetable(true, TypedProbe::ArtifactPinger));
+    assert!(artifact_ward_targetable(true, TypedProbe::CreaturePinger));
+    assert!(
+        artifact_ward_targetable(false, TypedProbe::ArtifactPinger),
+        "without the Aura an artifact ability can target the Bear"
+    );
+}
+
+#[test]
+fn typed_source_targeting_cards_have_no_coverage_gaps() {
+    for (name, keywords, types, subtypes, oracle) in [
+        (
+            "Tetsuo Umezawa",
+            &[][..],
+            &["Creature"][..],
+            &["Human", "Archer"][..],
+            TETSUO_UMEZAWA,
+        ),
+        (
+            "Bartel Runeaxe",
+            &["Vigilance"][..],
+            &["Creature"][..],
+            &["Giant", "Warrior"][..],
+            BARTEL_RUNEAXE,
+        ),
+        (
+            "Species 8472",
+            &[][..],
+            &["Creature"][..],
+            &["Insect", "Beast"][..],
+            SPECIES_8472,
+        ),
+        (
+            "Artifact Ward",
+            &["Enchant"][..],
+            &["Enchantment"][..],
+            &["Aura"][..],
+            ARTIFACT_WARD,
+        ),
+    ] {
+        let gaps = gaps_with_subtypes(name, keywords, types, subtypes, oracle);
+        assert!(gaps.is_empty(), "{name}: {gaps:?}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Damage redirection whose original recipient is a declared target, or whose
+// destination is the effect's own source (CR 611.2a + CR 614.9).
+// ---------------------------------------------------------------------------
+
+const SIVVIS_VALOR: &str = "If you control a Plains, you may tap an untapped creature you control rather than pay this spell's mana cost.\nAll damage that would be dealt to target creature this turn is dealt to you instead.";
+const ORACLES_ATTENDANTS: &str = "{T}: All damage that would be dealt to target creature this turn by a source of your choice is dealt to this creature instead.";
+const SHIMIAN_NIGHT_STALKER: &str = "{B}, {T}: All damage that would be dealt to you this turn by target attacking creature is dealt to this creature instead.";
+const DAUGHTER_OF_AUTUMN: &str = "{W}: The next 1 damage that would be dealt to target white creature this turn is dealt to Daughter of Autumn instead.";
+const SHOCK: &str = "Shock deals 2 damage to any target.";
+
+fn pass_until_stack_empty(runner: &mut GameRunner) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    for _ in 0..30 {
+        if matches!(runner.state().waiting_for, WaitingFor::Priority { .. })
+            && !runner.state().stack.is_empty()
+        {
+            runner.act(GameAction::PassPriority).expect("pass");
+        } else {
+            break;
+        }
+    }
+}
+
+/// Sivvi's Valor on P0's Bears, then two Shocks at the Bears and one at a 2/3.
+/// Returns (damage on the Bears, P0's life, damage on the 2/3).
+fn sivvis_valor_then_shocks() -> (u32, i32, u32) {
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let valor = sc
+        .add_spell_to_hand_from_oracle(P0, "Sivvi's Valor", true, SIVVIS_VALOR)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let shocks: Vec<ObjectId> = (0..3)
+        .map(|_| {
+            sc.add_spell_to_hand_from_oracle(P0, "Shock", true, SHOCK)
+                .with_mana_cost(ManaCost::zero())
+                .id()
+        })
+        .collect();
+    let bears = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let other = sc.add_creature(P0, "Runeclaw Bear", 2, 3).id();
+    let mut runner = sc.build();
+    runner.cast(valor).target_objects(&[bears]).resolve();
+    pass_until_stack_empty(&mut runner);
+    for (shock, target) in shocks.into_iter().zip([bears, bears, other]) {
+        runner.cast(shock).target_objects(&[target]).resolve();
+        pass_until_stack_empty(&mut runner);
+    }
+    let s = runner.state();
+    (
+        s.objects[&bears].damage_marked,
+        s.players[0].life,
+        s.objects[&other].damage_marked,
+    )
+}
+
+/// CR 611.2a + CR 614.9: every damage event to the target this turn moves to
+/// its controller; other creatures are untouched.
+#[test]
+fn sivvis_valor_moves_all_damage_to_its_caster() {
+    assert_eq!(sivvis_valor_then_shocks(), (0, 16, 2));
+}
+
+/// Oracle's Attendants protects P0's Bears from the chosen source, then the
+/// Bears fight P1's Hill Giant. Returns (Bears' zone, damage on the Attendants,
+/// damage on the Giant).
+fn oracles_attendants_then_fight(pick_giant: bool) -> (Zone, u32, u32) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let attendants = sc
+        .add_creature_from_oracle(P0, "Oracle's Attendants", 1, 5, ORACLES_ATTENDANTS)
+        .id();
+    let fight = sc
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Prey Upon",
+            false,
+            "Target creature you control fights target creature you don't control.",
+        )
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let bears = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let giant = sc.add_creature(P1, "Hill Giant", 3, 3).id();
+    let ogre = sc.add_creature(P1, "Gray Ogre", 2, 2).id();
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&attendants)
+        .unwrap()
+        .summoning_sick = false;
+    runner
+        .activate(attendants, 0)
+        .target_object(bears)
+        .resolve();
+    let WaitingFor::DamageSourceChoice { options, .. } = &runner.state().waiting_for else {
+        panic!(
+            "the Attendants ask for a source, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert!(
+        options.contains(&giant) && options.contains(&ogre),
+        "{options:?}"
+    );
+    let source = if pick_giant { giant } else { ogre };
+    runner
+        .act(GameAction::ChooseDamageSource { source })
+        .expect("choose the source");
+    pass_until_stack_empty(&mut runner);
+    runner.cast(fight).target_objects(&[bears, giant]).resolve();
+    pass_until_stack_empty(&mut runner);
+    let s = runner.state();
+    (
+        s.objects[&bears].zone,
+        s.objects[&attendants].damage_marked,
+        s.objects[&giant].damage_marked,
+    )
+}
+
+/// CR 614.9 + CR 609.7a: the chosen source's damage to the target goes to the
+/// Attendants themselves, not back onto the protected creature.
+#[test]
+fn oracles_attendants_take_the_chosen_sources_damage() {
+    assert_eq!(
+        oracles_attendants_then_fight(true),
+        (Zone::Battlefield, 3, 2)
+    );
+}
+
+#[test]
+fn oracles_attendants_leave_other_sources_alone() {
+    assert_eq!(
+        oracles_attendants_then_fight(false),
+        (Zone::Graveyard, 0, 2)
+    );
+}
+
+/// P1 attacks P0 with a Hill Giant and a Gray Ogre; in the declare-blockers
+/// step P0 activates Shimian Night Stalker at one of them. Returns (damage on
+/// the Stalker, P0's life).
+fn shimian_night_stalker_combat(target_giant: bool) -> (u32, i32) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let stalker = sc
+        .add_creature_from_oracle(P0, "Shimian Night Stalker", 1, 4, SHIMIAN_NIGHT_STALKER)
+        .id();
+    sc.add_basic_land(P0, ManaColor::Black);
+    let giant = sc.add_creature(P1, "Hill Giant", 3, 3).id();
+    let ogre = sc.add_creature(P1, "Gray Ogre", 2, 2).id();
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&stalker)
+        .unwrap()
+        .summoning_sick = false;
+    runner.state_mut().active_player = P1;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (giant, AttackTarget::Player(P0)),
+            (ogre, AttackTarget::Player(P0)),
+        ])
+        .expect("attack declared");
+    let chosen = if target_giant { giant } else { ogre };
+    let mut activated = false;
+    for _ in 0..80 {
+        let state = runner.state();
+        if matches!(state.phase, Phase::EndCombat | Phase::PostCombatMain) {
+            break;
+        }
+        match &state.waiting_for {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner
+                    .act(GameAction::DeclareBlockers {
+                        assignments: vec![],
+                    })
+                    .expect("no blocks");
+            }
+            WaitingFor::Priority { player }
+                if *player == P0 && !activated && state.phase == Phase::DeclareBlockers =>
+            {
+                activated = true;
+                runner.activate(stalker, 0).target_object(chosen).resolve();
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt in combat: {other:?}"),
+        }
+    }
+    assert!(activated, "P0 got priority in the declare-blockers step");
+    let s = runner.state();
+    (s.objects[&stalker].damage_marked, s.players[0].life)
+}
+
+/// CR 611.2a + CR 614.9: the targeted attacker's damage to P0 is dealt to the
+/// Stalker; the other attacker still hits P0.
+#[test]
+fn shimian_night_stalker_takes_the_targeted_attackers_damage() {
+    assert_eq!(shimian_night_stalker_combat(true), (3, 18));
+    assert_eq!(shimian_night_stalker_combat(false), (2, 17));
+}
+
+/// Daughter of Autumn shields a white creature, then a Shock hits it. Returns
+/// (damage on the white creature, damage on Daughter of Autumn).
+fn daughter_of_autumn_shock(target_white: bool) -> (u32, u32) {
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let daughter = sc
+        .add_creature_from_oracle(P0, "Daughter of Autumn", 2, 4, DAUGHTER_OF_AUTUMN)
+        .id();
+    sc.add_basic_land(P0, ManaColor::White);
+    let shock = sc
+        .add_spell_to_hand_from_oracle(P0, "Shock", true, SHOCK)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let knight = sc
+        .add_creature(P0, "White Knight", 2, 3)
+        .with_color(vec![ManaColor::White])
+        .id();
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&daughter)
+        .unwrap()
+        .summoning_sick = false;
+    if target_white {
+        runner.activate(daughter, 0).target_object(knight).resolve();
+        pass_until_stack_empty(&mut runner);
+    }
+    runner.cast(shock).target_objects(&[knight]).resolve();
+    pass_until_stack_empty(&mut runner);
+    let s = runner.state();
+    (
+        s.objects[&knight].damage_marked,
+        s.objects[&daughter].damage_marked,
+    )
+}
+
+/// CR 614.9: "~" is Daughter of Autumn, not the creature the shield sits on;
+/// only the next 1 damage moves.
+#[test]
+fn daughter_of_autumn_takes_the_next_damage_herself() {
+    assert_eq!(daughter_of_autumn_shock(true), (1, 1));
+    assert_eq!(daughter_of_autumn_shock(false), (2, 0));
+}
+
+#[test]
+fn target_recipient_redirect_cards_have_no_coverage_gaps() {
+    for (name, types, subtypes, oracle) in [
+        ("Sivvi's Valor", &["Instant"][..], &[][..], SIVVIS_VALOR),
+        (
+            "Oracle's Attendants",
+            &["Creature"][..],
+            &["Human", "Soldier"][..],
+            ORACLES_ATTENDANTS,
+        ),
+        (
+            "Shimian Night Stalker",
+            &["Creature"][..],
+            &["Nightstalker"][..],
+            SHIMIAN_NIGHT_STALKER,
+        ),
+    ] {
+        let gaps = gaps_with_subtypes(name, &[], types, subtypes, oracle);
+        assert!(gaps.is_empty(), "{name} gaps: {gaps:?}");
+    }
+}
+
+const KJELDORAN_ROYAL_GUARD: &str = "{T}: All combat damage that would be dealt to you by unblocked creatures this turn is dealt to this creature instead.";
+
+/// P1 attacks P0 with a Hill Giant and a Gray Ogre; P0's Wall of Stone blocks
+/// the Ogre, and (when `activate`) P0 taps Kjeldoran Royal Guard in the
+/// declare-blockers step. Returns (damage on the Guard, P0's life, damage on
+/// the Wall).
+fn kjeldoran_royal_guard_combat(activate: bool) -> (u32, i32, u32) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let guard = sc
+        .add_creature_from_oracle(P0, "Kjeldoran Royal Guard", 2, 5, KJELDORAN_ROYAL_GUARD)
+        .id();
+    let wall = sc.add_creature(P0, "Wall of Stone", 0, 8).id();
+    let giant = sc.add_creature(P1, "Hill Giant", 3, 3).id();
+    let ogre = sc.add_creature(P1, "Gray Ogre", 2, 2).id();
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&guard)
+        .unwrap()
+        .summoning_sick = false;
+    runner.state_mut().active_player = P1;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (giant, AttackTarget::Player(P0)),
+            (ogre, AttackTarget::Player(P0)),
+        ])
+        .expect("attack declared");
+    let mut activated = false;
+    for _ in 0..80 {
+        let state = runner.state();
+        if matches!(state.phase, Phase::EndCombat | Phase::PostCombatMain) {
+            break;
+        }
+        match &state.waiting_for {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner
+                    .declare_blockers(&[(wall, ogre)])
+                    .expect("the Wall blocks the Ogre");
+            }
+            WaitingFor::Priority { player }
+                if *player == P0
+                    && activate
+                    && !activated
+                    && state.phase == Phase::DeclareBlockers =>
+            {
+                activated = true;
+                runner.activate(guard, 0).resolve();
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt in combat: {other:?}"),
+        }
+    }
+    assert_eq!(activated, activate);
+    let s = runner.state();
+    (
+        s.objects[&guard].damage_marked,
+        s.players[0].life,
+        s.objects[&wall].damage_marked,
+    )
+}
+
+/// CR 611.2a + CR 614.9 + CR 509.1h: the unblocked Giant's combat damage to P0
+/// is dealt to the Guard; the blocked Ogre's damage stays on the Wall.
+#[test]
+fn kjeldoran_royal_guard_takes_the_unblocked_creatures_damage() {
+    assert_eq!(kjeldoran_royal_guard_combat(true), (3, 20, 2));
+    assert_eq!(kjeldoran_royal_guard_combat(false), (0, 17, 2));
+}
+
+#[test]
+fn kjeldoran_royal_guard_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Kjeldoran Royal Guard",
+        &[],
+        &["Creature"],
+        &["Human", "Soldier"],
+        KJELDORAN_ROYAL_GUARD,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+const KARONAS_ZEALOT: &str = "Morph {3}{W}{W} (You may cast this card face down as a 2/2 creature for {3}. Turn it face up any time for its morph cost.)\nWhen this creature is turned face up, all damage that would be dealt to it this turn is dealt to target creature instead.";
+
+/// P0 casts Karona's Zealot face down (or, for `flip == false`, face up) and,
+/// when flipping, turns it face up and points the trigger at P1's Hill Giant;
+/// then P0 Shocks the Zealot. Returns (damage on the Zealot, damage on the
+/// Giant).
+fn karonas_zealot_shocked(flip: bool) -> (u32, u32) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let giant = sc.add_creature(P1, "Hill Giant", 3, 3).id();
+    let zealot = if flip {
+        sc.add_creature_to_hand_from_oracle(P0, "Karona's Zealot", 2, 5, KARONAS_ZEALOT)
+            .id()
+    } else {
+        sc.add_creature_from_oracle(P0, "Karona's Zealot", 2, 5, KARONAS_ZEALOT)
+            .id()
+    };
+    let shock = sc
+        .add_spell_to_hand_from_oracle(P0, "Shock", true, SHOCK)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    if flip {
+        for _ in 0..12 {
+            let unit = ManaUnit::new(ManaType::White, ObjectId(0), false, vec![]);
+            runner.state_mut().players[0].mana_pool.add(unit);
+        }
+        let card_id = runner.state().objects[&zealot].card_id;
+        runner
+            .act(GameAction::PlayFaceDown {
+                object_id: zealot,
+                card_id,
+            })
+            .expect("cast face down for {3}");
+        runner.advance_until_stack_empty();
+        assert!(runner.state().objects[&zealot].face_down);
+        runner
+            .act(GameAction::TurnFaceUp {
+                object_id: zealot,
+                x: 0,
+            })
+            .expect("turn face up for its morph cost");
+        let mut chose = false;
+        while let WaitingFor::TriggerTargetSelection { target_slots, .. } =
+            &runner.state().waiting_for
+        {
+            let want = TargetRef::Object(giant);
+            assert!(target_slots[0].legal_targets.contains(&want));
+            chose = true;
+            runner
+                .act(GameAction::ChooseTarget { target: Some(want) })
+                .expect("choose the Giant");
+        }
+        assert!(chose, "the turned-face-up trigger must ask for its target");
+        pass_until_stack_empty(&mut runner);
+    }
+    runner.cast(shock).target_objects(&[zealot]).resolve();
+    pass_until_stack_empty(&mut runner);
+    let s = runner.state();
+    (
+        s.objects[&zealot].damage_marked,
+        s.objects[&giant].damage_marked,
+    )
+}
+
+/// CR 611.2a + CR 614.9: after the flip, damage to the Zealot goes to the
+/// chosen creature for the rest of the turn; without the flip it stays.
+#[test]
+fn karonas_zealot_sends_its_damage_to_the_chosen_creature() {
+    assert_eq!(karonas_zealot_shocked(true), (0, 2));
+    assert_eq!(karonas_zealot_shocked(false), (2, 0));
+}
+
+#[test]
+fn karonas_zealot_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Karona's Zealot",
+        &["Morph"],
+        &["Creature"],
+        &["Human", "Cleric"],
+        KARONAS_ZEALOT,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+const STONEWISE_FORTIFIER: &str =
+    "{4}{W}: Prevent all damage that would be dealt to this creature by target creature this turn.";
+
+/// P1 attacks P0 with a Hill Giant; P0's Stonewise Fortifier blocks it and,
+/// when `activate`, P0 targets the Giant with the Fortifier's ability in the
+/// declare-blockers step. When `shock`, P0 then also Shocks the Fortifier.
+/// Returns (the Fortifier's zone, damage on the Giant).
+fn stonewise_fortifier_blocks(activate: bool, shock: bool) -> (Zone, u32) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let fortifier = sc
+        .add_creature_from_oracle(P0, "Stonewise Fortifier", 2, 2, STONEWISE_FORTIFIER)
+        .id();
+    for _ in 0..5 {
+        sc.add_basic_land(P0, ManaColor::White);
+    }
+    let shock_id = sc
+        .add_spell_to_hand_from_oracle(P0, "Shock", true, SHOCK)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let giant = sc.add_creature(P1, "Hill Giant", 3, 3).id();
+    let mut runner = sc.build();
+    runner.state_mut().active_player = P1;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(giant, AttackTarget::Player(P0))])
+        .expect("attack declared");
+    let (mut activated, mut shocked) = (!activate, !shock);
+    for _ in 0..80 {
+        let state = runner.state();
+        if matches!(state.phase, Phase::EndCombat | Phase::PostCombatMain) {
+            break;
+        }
+        let p0_blockers_window = matches!(
+            state.waiting_for,
+            WaitingFor::Priority { player } if player == P0
+        ) && state.phase == Phase::DeclareBlockers
+            && state.stack.is_empty();
+        match &state.waiting_for {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner
+                    .declare_blockers(&[(fortifier, giant)])
+                    .expect("the Fortifier blocks the Giant");
+            }
+            WaitingFor::Priority { .. } if p0_blockers_window && !activated => {
+                activated = true;
+                runner.activate(fortifier, 0).target_object(giant).resolve();
+            }
+            WaitingFor::Priority { .. } if p0_blockers_window && !shocked => {
+                shocked = true;
+                runner.cast(shock_id).target_objects(&[fortifier]).resolve();
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt in combat: {other:?}"),
+        }
+    }
+    let s = runner.state();
+    (s.objects[&fortifier].zone, s.objects[&giant].damage_marked)
+}
+
+/// CR 615.1a + CR 609.7a: only damage from the targeted creature is prevented.
+#[test]
+fn stonewise_fortifier_prevents_only_the_targeted_creatures_damage() {
+    assert_eq!(
+        stonewise_fortifier_blocks(true, false),
+        (Zone::Battlefield, 2)
+    );
+    assert_eq!(
+        stonewise_fortifier_blocks(false, false),
+        (Zone::Graveyard, 2)
+    );
+    assert_eq!(stonewise_fortifier_blocks(true, true).0, Zone::Graveyard);
+}
+
+#[test]
+fn stonewise_fortifier_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Stonewise Fortifier",
+        &[],
+        &["Creature"],
+        &["Human", "Wizard"],
+        STONEWISE_FORTIFIER,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+const MIRRORWOOD_TREEFOLK: &str = "{2}{R}{W}: The next time damage would be dealt to this creature this turn, that damage is dealt to any target instead.";
+
+/// P0 activates Mirrorwood Treefolk at P1's Hill Giant (when `activate`), then
+/// Shocks the Treefolk twice. Returns (the Treefolk's zone, damage on the
+/// Treefolk, damage on the Giant).
+fn mirrorwood_treefolk_shocked_twice(activate: bool) -> (Zone, u32, u32) {
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let treefolk = sc
+        .add_creature_from_oracle(P0, "Mirrorwood Treefolk", 2, 4, MIRRORWOOD_TREEFOLK)
+        .id();
+    sc.add_basic_land(P0, ManaColor::Red);
+    for _ in 0..3 {
+        sc.add_basic_land(P0, ManaColor::White);
+    }
+    let shocks: Vec<ObjectId> = (0..2)
+        .map(|_| {
+            sc.add_spell_to_hand_from_oracle(P0, "Shock", true, SHOCK)
+                .with_mana_cost(ManaCost::zero())
+                .id()
+        })
+        .collect();
+    let giant = sc.add_creature(P1, "Hill Giant", 3, 3).id();
+    let mut runner = sc.build();
+    if activate {
+        runner.activate(treefolk, 0).target_object(giant).resolve();
+        pass_until_stack_empty(&mut runner);
+    }
+    for shock in shocks {
+        runner.cast(shock).target_objects(&[treefolk]).resolve();
+        pass_until_stack_empty(&mut runner);
+    }
+    let s = runner.state();
+    (
+        s.objects[&treefolk].zone,
+        s.objects[&treefolk].damage_marked,
+        s.objects[&giant].damage_marked,
+    )
+}
+
+/// CR 614.9 + CR 614.5: only the next damage event is redirected; without the
+/// shield the 2/4 Treefolk dies to the two Shocks.
+#[test]
+fn mirrorwood_treefolk_redirects_only_the_next_damage() {
+    assert_eq!(
+        mirrorwood_treefolk_shocked_twice(true),
+        (Zone::Battlefield, 2, 2)
+    );
+    assert_eq!(mirrorwood_treefolk_shocked_twice(false).0, Zone::Graveyard);
+}
+
+#[test]
+fn mirrorwood_treefolk_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Mirrorwood Treefolk",
+        &[],
+        &["Creature"],
+        &["Treefolk"],
+        MIRRORWOOD_TREEFOLK,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+const STAFF_OF_THE_AGES: &str =
+    "Creatures with landwalk abilities can be blocked as though they didn't have those abilities.";
+
+/// P0 attacks P1 with a swampwalk-and-islandwalk creature while P1 controls a
+/// Swamp and an Island. Returns whether P1's Bears may block it.
+fn landwalker_blockable(with_staff: bool) -> bool {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    if with_staff {
+        sc.add_artifact_from_oracle(
+            engine::types::player::PlayerId(2),
+            "Staff of the Ages",
+            STAFF_OF_THE_AGES,
+        );
+    }
+    sc.add_basic_land(P1, ManaColor::Black);
+    sc.add_basic_land(P1, ManaColor::Blue);
+    let bears = sc.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    let walker = sc
+        .add_creature(P0, "Bog Wraith", 3, 3)
+        .with_keyword(Keyword::Landwalk("Swamp".to_string()))
+        .with_keyword(Keyword::Landwalk("Island".to_string()))
+        .id();
+    let mut runner = sc.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(walker, AttackTarget::Player(P1))])
+        .expect("attack declared");
+    // CR 509.1a: with no legal block the step offers no declaration, so
+    // leaving the declare-attackers step without the prompt means "unblockable".
+    for _ in 0..12 {
+        match &runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => {
+                return runner.declare_blockers(&[(bears, walker)]).is_ok();
+            }
+            WaitingFor::Priority { .. } if runner.state().phase == Phase::DeclareAttackers => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => return false,
+        }
+    }
+    panic!("combat never left the declare-attackers step");
+}
+
+/// CR 509.1b + CR 609.4 + CR 702.14a: every landwalk stops restricting blocks.
+#[test]
+fn staff_of_the_ages_lets_landwalkers_be_blocked() {
+    assert!(landwalker_blockable(true));
+    assert!(!landwalker_blockable(false));
+}
+
+#[test]
+fn staff_of_the_ages_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Staff of the Ages",
+        &[],
+        &["Artifact"],
+        &[],
+        STAFF_OF_THE_AGES,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+const ASTRAL_CONFRONTATION: &str =
+    "This spell costs {1} less to cast for each opponent you're attacking.\nExile target creature.";
+
+/// P0 controls five Plains and attacks the listed opponents (none keeps P0 in
+/// its main phase), then casts Astral Confrontation on P1's Hill Giant.
+/// Returns how many Plains stay untapped and whether the Giant was exiled.
+fn astral_confrontation_leftover(attacked: &[engine::types::player::PlayerId]) -> (usize, bool) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let plains: Vec<ObjectId> = (0..5)
+        .map(|_| sc.add_basic_land(P0, ManaColor::White))
+        .collect();
+    let attackers: Vec<ObjectId> = attacked
+        .iter()
+        .map(|_| sc.add_creature(P0, "Grizzly Bears", 2, 2).id())
+        .collect();
+    let giant = sc.add_creature(P1, "Hill Giant", 3, 3).id();
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Astral Confrontation", true, ASTRAL_CONFRONTATION)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White],
+            generic: 4,
+        })
+        .id();
+    let mut runner = sc.build();
+    if !attacked.is_empty() {
+        runner.advance_to_combat();
+        let pairs: Vec<(ObjectId, AttackTarget)> = attackers
+            .iter()
+            .zip(attacked)
+            .map(|(&id, &p)| (id, AttackTarget::Player(p)))
+            .collect();
+        runner.declare_attackers(&pairs).expect("attack declared");
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { player } if player == P0
+        ));
+    }
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![giant],
+            payment_mode: Default::default(),
+        })
+        .expect("cast Astral Confrontation");
+    for _ in 0..6 {
+        match &runner.state().waiting_for {
+            WaitingFor::ManaPayment { .. } => {
+                runner.act(GameAction::PassPriority).expect("pay");
+            }
+            WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(giant)],
+                    })
+                    .expect("target");
+            }
+            _ => break,
+        }
+    }
+    runner.resolve_top();
+    let s = runner.state();
+    (
+        plains.iter().filter(|id| !s.objects[*id].tapped).count(),
+        s.objects[&giant].zone == Zone::Exile,
+    )
+}
+
+/// CR 601.2f + CR 508.6: the reduction counts the opponents P0 is attacking
+/// right now — two opponents make it {2}{W}, one {3}{W}, none {4}{W}.
+#[test]
+fn astral_confrontation_costs_less_per_attacked_opponent() {
+    use engine::types::player::PlayerId;
+    assert_eq!(astral_confrontation_leftover(&[P1, PlayerId(2)]), (2, true));
+    assert_eq!(astral_confrontation_leftover(&[P1]), (1, true));
+    assert_eq!(astral_confrontation_leftover(&[]), (0, true));
+}
+
+#[test]
+fn astral_confrontation_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Astral Confrontation",
+        &[],
+        &["Instant"],
+        &[],
+        ASTRAL_CONFRONTATION,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+const CONCUSSIVE_BOLT: &str = "Concussive Bolt deals 4 damage to target player or planeswalker.\nMetalcraft — If you control three or more artifacts, creatures controlled by that player or by that planeswalker's controller can't block this turn.";
+
+/// Who Concussive Bolt aims at in [`concussive_bolt_blockable`].
+#[derive(Clone, Copy)]
+enum BoltAim {
+    /// The defending player P1.
+    Defender,
+    /// A planeswalker P1 controls.
+    DefendersPlaneswalker,
+    /// The third player, who is not attacked.
+    Bystander,
+}
+
+/// Three players. P0 controls `artifacts` artifacts and casts Concussive Bolt
+/// at `aim`; if `lose_artifact`, one artifact leaves afterwards. P0 then
+/// attacks P1. Returns P1's life after the Bolt and whether P1's Bears may
+/// block.
+fn concussive_bolt_blockable(aim: BoltAim, artifacts: usize, lose_artifact: bool) -> (i32, bool) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let trinkets: Vec<ObjectId> = (0..artifacts)
+        .map(|i| {
+            sc.add_artifact_from_oracle(P0, &format!("Trinket {i}"), "")
+                .id()
+        })
+        .collect();
+    let walker = sc
+        .add_planeswalker_from_oracle(P1, "Test Walker", "Gideon", 7, "")
+        .id();
+    let bears = sc.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    let brute = sc.add_creature(P0, "Hill Giant", 3, 3).id();
+    let bolt = sc
+        .add_spell_to_hand_from_oracle(P0, "Concussive Bolt", false, CONCUSSIVE_BOLT)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    let cast = runner.cast(bolt);
+    let _ = match aim {
+        BoltAim::Defender => cast.target_players(&[P1]).resolve(),
+        BoltAim::DefendersPlaneswalker => cast.target_objects(&[walker]).resolve(),
+        BoltAim::Bystander => cast.target_players(&[p2]).resolve(),
+    };
+    pass_until_stack_empty(&mut runner);
+    let life = runner.state().players[1].life;
+    if lose_artifact {
+        let mut events = Vec::new();
+        engine::game::zones::move_to_zone(
+            runner.state_mut(),
+            trinkets[0],
+            Zone::Graveyard,
+            &mut events,
+        );
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(brute, AttackTarget::Player(P1))])
+        .expect("attack declared");
+    for _ in 0..12 {
+        match &runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => {
+                return (life, runner.declare_blockers(&[(bears, brute)]).is_ok());
+            }
+            WaitingFor::Priority { .. } if runner.state().phase == Phase::DeclareAttackers => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => return (life, false),
+        }
+    }
+    panic!("combat never left the declare-attackers step");
+}
+
+/// CR 115.1 + CR 608.2c + CR 509.1a: with metalcraft, creatures controlled by
+/// the target player, or by the target planeswalker's controller, can't block
+/// this turn; metalcraft is checked as the spell resolves, so losing an
+/// artifact later does not end the effect.
+#[test]
+fn concussive_bolt_stops_the_targets_controllers_blockers_with_metalcraft() {
+    assert_eq!(
+        concussive_bolt_blockable(BoltAim::Defender, 3, false),
+        (16, false)
+    );
+    assert_eq!(
+        concussive_bolt_blockable(BoltAim::DefendersPlaneswalker, 3, false),
+        (20, false)
+    );
+    assert_eq!(
+        concussive_bolt_blockable(BoltAim::Defender, 3, true),
+        (16, false)
+    );
+    // Control: no metalcraft, or another player targeted.
+    assert_eq!(
+        concussive_bolt_blockable(BoltAim::Defender, 2, false),
+        (16, true)
+    );
+    assert_eq!(
+        concussive_bolt_blockable(BoltAim::Bystander, 3, false),
+        (20, true)
+    );
+}
+
+#[test]
+fn concussive_bolt_has_no_coverage_gaps() {
+    assert!(
+        gaps_with_subtypes("Concussive Bolt", &[], &["Sorcery"], &[], CONCUSSIVE_BOLT).is_empty()
+    );
+}
+
+const SCORCHING_LAVA: &str = "Kicker {R} (You may pay an additional {R} as you cast this spell.)\nScorching Lava deals 2 damage to any target. If this spell was kicked, that creature can't be regenerated this turn and if it would die this turn, exile it instead.";
+
+/// Three players. P0 casts Scorching Lava, kicked or not, at P1's 2/2 Bears
+/// (or at P1). Returns the Bears' zone and P1's life.
+fn scorching_lava_outcome(kicked: bool, at_player: bool) -> (Zone, i32) {
+    damage_rider_outcome(SCORCHING_LAVA, kicked, at_player, false)
+}
+
+/// Three players. P0 casts `text` (a 2-damage spell with Kicker {R}), kicked
+/// or not, at P1's 2/2 Bears (or at P1). With `regenerate`, P1 answers by
+/// giving the Bears a regeneration shield. Returns the Bears' zone and P1's
+/// life.
+fn damage_rider_outcome(
+    text: &str,
+    kicked: bool,
+    at_player: bool,
+    regenerate: bool,
+) -> (Zone, i32) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_basic_land(P0, ManaColor::Red);
+    sc.add_basic_land(P0, ManaColor::Red);
+    sc.add_basic_land(P0, ManaColor::Red);
+    let bears = sc
+        .add_creature_from_oracle(P1, "Grizzly Bears", 2, 2, "{0}: Regenerate this creature.")
+        .id();
+    let lava = sc
+        .add_spell_to_hand_from_oracle(P0, "Damage Spell", true, text)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 1,
+        })
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&lava].card_id;
+    let target = if at_player {
+        engine::types::ability::TargetRef::Player(P1)
+    } else {
+        engine::types::ability::TargetRef::Object(bears)
+    };
+    runner
+        .act(GameAction::CastSpell {
+            object_id: lava,
+            card_id,
+            targets: if at_player { vec![] } else { vec![bears] },
+            payment_mode: Default::default(),
+        })
+        .expect("cast Scorching Lava");
+    let mut asked_kicker = false;
+    for _ in 0..8 {
+        match &runner.state().waiting_for {
+            WaitingFor::OptionalCostChoice { .. } => {
+                asked_kicker = true;
+                runner
+                    .act(GameAction::DecideOptionalCost {
+                        index: if kicked { 0 } else { 1 },
+                    })
+                    .expect("kicker decision");
+            }
+            WaitingFor::ManaPayment { .. } => {
+                runner.act(GameAction::PassPriority).expect("pay");
+            }
+            WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::SelectTargets {
+                        targets: vec![target.clone()],
+                    })
+                    .expect("target");
+            }
+            _ => break,
+        }
+    }
+    assert!(asked_kicker, "the kicker must be offered");
+    if regenerate {
+        runner.act(GameAction::PassPriority).expect("P0 passes");
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: bears,
+                ability_index: 0,
+                payment_mode: Default::default(),
+            })
+            .expect("P1 regenerates the Bears");
+    }
+    pass_until_stack_empty(&mut runner);
+    let s = runner.state();
+    (s.objects[&bears].zone, s.players[1].life)
+}
+
+/// CR 702.33d + CR 608.2c + CR 614.1a: kicked, the struck creature that would
+/// die is exiled instead; unkicked it goes to the graveyard. Aimed at a
+/// player, the kicked riders have no creature to act on.
+#[test]
+fn scorching_lava_exiles_the_creature_only_when_kicked() {
+    assert_eq!(scorching_lava_outcome(true, false), (Zone::Exile, 20));
+    assert_eq!(scorching_lava_outcome(false, false), (Zone::Graveyard, 20));
+    assert_eq!(scorching_lava_outcome(true, true), (Zone::Battlefield, 18));
+    // CR 701.19c: kicked, the regeneration shield can't save it; unkicked, it
+    // regenerates.
+    assert_eq!(
+        damage_rider_outcome(SCORCHING_LAVA, true, false, true),
+        (Zone::Exile, 20)
+    );
+    assert_eq!(
+        damage_rider_outcome(SCORCHING_LAVA, false, false, true),
+        (Zone::Battlefield, 20)
+    );
+}
+
+/// CR 608.2c + CR 109.2 + CR 614.1a: the "If it's a creature, it can't be
+/// regenerated this turn, and if it would die this turn, exile it instead."
+/// riders (Disintegrate) exile the struck creature through its regeneration
+/// shield; aimed at a player they do nothing.
+#[test]
+fn disintegrate_riders_exile_the_creature_through_regeneration() {
+    let disintegrate = "Kicker {R}\nDisintegrate deals 2 damage to any target. If it's a creature, it can't be regenerated this turn, and if it would die this turn, exile it instead.";
+    assert_eq!(
+        damage_rider_outcome(disintegrate, false, false, false),
+        (Zone::Exile, 20)
+    );
+    assert_eq!(
+        damage_rider_outcome(disintegrate, false, false, true),
+        (Zone::Exile, 20)
+    );
+    assert_eq!(
+        damage_rider_outcome(disintegrate, false, true, false),
+        (Zone::Battlefield, 18)
+    );
+}
+
+#[test]
+fn scorching_lava_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Scorching Lava",
+        &["Kicker"],
+        &["Instant"],
+        &[],
+        SCORCHING_LAVA,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+const WISHMONGER: &str = "{2}: Target creature gains protection from the color of its controller's choice until end of turn. Any player may activate this ability.";
+
+/// Activates P0's protection granter at `target`, answering the colour prompt
+/// with `color`. Returns the player the prompt went to.
+fn grant_protection_choice(
+    runner: &mut GameRunner,
+    source: ObjectId,
+    target: ObjectId,
+    color: &str,
+) -> engine::types::player::PlayerId {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::CastPaymentMode;
+    use engine::types::game_state::WaitingFor;
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the ability can be activated");
+    let mut asked = None;
+    for _ in 0..20 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(target)),
+            },
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+            WaitingFor::NamedChoice { player, .. } => {
+                asked = Some(player);
+                GameAction::ChooseOption {
+                    choice: color.to_string(),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.resolve_top();
+                continue;
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("the prompt answer is legal");
+    }
+    asked.expect("a colour must be chosen")
+}
+
+fn protection_colors(runner: &GameRunner, id: ObjectId) -> Vec<ManaColor> {
+    use engine::types::keywords::ProtectionTarget;
+    runner.state().objects[&id]
+        .keywords
+        .iter()
+        .filter_map(|k| match k {
+            Keyword::Protection(ProtectionTarget::Color(c)) => Some(*c),
+            _ => None,
+        })
+        .collect()
+}
+
+/// CR 608.2d + CR 109.4 + CR 702.16: "protection from the color of its
+/// controller's choice" — the target's controller picks the colour, each
+/// activation keeps its own answer, and on the activator's own creature the
+/// activator picks.
+#[test]
+fn wishmonger_lets_the_targets_controller_choose_the_color() {
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let monger = sc
+        .add_creature_from_oracle(P0, "Wishmonger", 3, 3, WISHMONGER)
+        .id();
+    for _ in 0..6 {
+        sc.add_basic_land(P0, ManaColor::Green);
+    }
+    let bears = sc.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    let giant = sc.add_creature(P1, "Hill Giant", 3, 3).id();
+    let mut runner = sc.build();
+
+    assert_eq!(
+        grant_protection_choice(&mut runner, monger, bears, "Red"),
+        P1
+    );
+    assert_eq!(
+        grant_protection_choice(&mut runner, monger, giant, "Black"),
+        P1
+    );
+    assert_eq!(
+        grant_protection_choice(&mut runner, monger, monger, "White"),
+        P0
+    );
+    assert_eq!(protection_colors(&runner, bears), vec![ManaColor::Red]);
+    assert_eq!(protection_colors(&runner, giant), vec![ManaColor::Black]);
+    assert_eq!(protection_colors(&runner, monger), vec![ManaColor::White]);
+}
+
+#[test]
+fn wishmonger_and_pale_wayfarer_have_no_coverage_gaps() {
+    assert!(
+        gaps_with_subtypes("Wishmonger", &[], &["Creature"], &["Djinn"], WISHMONGER).is_empty()
+    );
+    assert!(gaps_with_subtypes(
+        "Pale Wayfarer",
+        &[],
+        &["Creature"],
+        &["Spirit", "Giant"],
+        "{2}{W}{W}, {Q}: Target creature gains protection from the color of its controller's choice until end of turn. ({Q} is the untap symbol.)",
+    )
+    .is_empty());
+}
+
+const SHELTERING_PRAYERS: &str = "Basic lands each player controls have shroud as long as that player controls three or fewer lands. (They can't be the targets of spells or abilities.)";
+
+fn has_shroud(runner: &GameRunner, id: ObjectId) -> bool {
+    runner.state().objects[&id]
+        .keywords
+        .contains(&Keyword::Shroud)
+}
+
+/// Three players: P0 controls Sheltering Prayers and four Plains, P1 a Forest,
+/// an Ancient Tomb and `p1_extra` more Forests, P2 one Mountain. Returns the
+/// shroud of P0's first Plains, P1's first Forest, P1's Ancient Tomb and P2's
+/// Mountain.
+fn sheltering_prayers_board(p1_extra: usize) -> (bool, bool, bool, bool) {
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_enchantment_from_oracle(P0, "Sheltering Prayers", SHELTERING_PRAYERS);
+    let p0_lands: Vec<ObjectId> = (0..4)
+        .map(|_| sc.add_basic_land(P0, ManaColor::White))
+        .collect();
+    let p1_basic = sc.add_basic_land(P1, ManaColor::Green);
+    let p1_nonbasic = sc.add_land(P1, "Ancient Tomb").id();
+    for _ in 0..p1_extra {
+        sc.add_basic_land(P1, ManaColor::Green);
+    }
+    let p2_basic = sc.add_basic_land(engine::types::player::PlayerId(2), ManaColor::Red);
+    let mut runner = sc.build();
+    engine::game::layers::flush_layers(runner.state_mut());
+    (
+        has_shroud(&runner, p0_lands[0]),
+        has_shroud(&runner, p1_basic),
+        has_shroud(&runner, p1_nonbasic),
+        has_shroud(&runner, p2_basic),
+    )
+}
+
+/// CR 611.3a + CR 702.18a + CR 109.4: each basic land has shroud while ITS
+/// controller controls three or fewer lands; a nonbasic land never does.
+#[test]
+fn sheltering_prayers_reads_each_lands_controller() {
+    // P0 has four lands (no shroud); P1 three (basics shrouded, the Tomb not);
+    // P2 one (shrouded).
+    assert_eq!(sheltering_prayers_board(1), (false, true, false, true));
+    // A fourth land for P1 ends their basics' shroud; P2's stays.
+    assert_eq!(sheltering_prayers_board(2), (false, false, false, true));
+}
+
+#[test]
+fn sheltering_prayers_has_no_coverage_gaps() {
+    assert!(gaps_with_subtypes(
+        "Sheltering Prayers",
+        &[],
+        &["Enchantment"],
+        &[],
+        SHELTERING_PRAYERS
+    )
+    .is_empty());
+}
+
+const TSABOS_ASSASSIN: &str = "{T}: Destroy target creature if it shares a color with the most common color among all permanents or a color tied for most common. A creature destroyed this way can't be regenerated.";
+
+/// Three players. P0 controls Tsabo's Assassin (colorless here); P1 a red
+/// regenerator ("{0}: Regenerate this creature.") and a red Bears; P2
+/// `greens` green Bears. P0 activates the Assassin at `pick` (0 = the red
+/// regenerator, 1 = P2's first green Bears); with `regenerate`, P1 gives the
+/// regenerator a shield in response. Returns the target's zone.
+fn tsabos_assassin(greens: usize, pick: usize, regenerate: bool) -> Zone {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let assassin = sc
+        .add_creature_from_oracle(P0, "Tsabo's Assassin", 1, 1, TSABOS_ASSASSIN)
+        .id();
+    let regenerator = sc
+        .add_creature_from_oracle(
+            P1,
+            "Red Regenerator",
+            2,
+            2,
+            "{0}: Regenerate this creature.",
+        )
+        .with_color(vec![ManaColor::Red])
+        .id();
+    sc.add_creature(P1, "Red Bears", 2, 2)
+        .with_color(vec![ManaColor::Red]);
+    let green_ids: Vec<ObjectId> = (0..greens)
+        .map(|i| {
+            sc.add_creature(p2, &format!("Green Bears {i}"), 2, 2)
+                .with_color(vec![ManaColor::Green])
+                .id()
+        })
+        .collect();
+    let mut runner = sc.build();
+    let target = if pick == 0 { regenerator } else { green_ids[0] };
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: assassin,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("activate Tsabo's Assassin");
+    for _ in 0..4 {
+        match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(target)],
+                    })
+                    .expect("target");
+            }
+            WaitingFor::ManaPayment { .. } => {
+                runner.act(GameAction::PassPriority).expect("pay");
+            }
+            _ => break,
+        }
+    }
+    assert_eq!(runner.state().stack.len(), 1, "the ability is on the stack");
+    if regenerate {
+        runner.act(GameAction::PassPriority).expect("P0 passes");
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: regenerator,
+                ability_index: 0,
+                payment_mode: Default::default(),
+            })
+            .expect("P1 regenerates");
+    }
+    pass_until_stack_empty(&mut runner);
+    runner.state().objects[&target].zone
+}
+
+/// CR 105.2 + CR 608.2c + CR 701.19c: red is the most common color (two red
+/// creatures against one green), so the red target is destroyed and its
+/// regeneration shield can't save it; the green one is spared — until a
+/// second green creature ties green for most common.
+#[test]
+fn tsabos_assassin_destroys_only_a_creature_of_the_most_common_color() {
+    assert_eq!(tsabos_assassin(1, 0, false), Zone::Graveyard);
+    assert_eq!(tsabos_assassin(1, 0, true), Zone::Graveyard);
+    assert_eq!(tsabos_assassin(1, 1, false), Zone::Battlefield);
+    assert_eq!(tsabos_assassin(2, 1, false), Zone::Graveyard);
+}
+
+#[test]
+fn tsabos_assassin_has_no_coverage_gaps() {
+    assert!(gaps_with_subtypes(
+        "Tsabo's Assassin",
+        &[],
+        &["Creature"],
+        &["Phyrexian", "Zombie", "Assassin"],
+        TSABOS_ASSASSIN
+    )
+    .is_empty());
+}
+
+const RHYSTIC_SYPHON: &str =
+    "Unless target player pays {3}, that player loses 5 life and you gain 5 life.";
+const RHYSTIC_TUTOR: &str = "Unless any player pays {2}, search your library for a card, put that card into your hand, then shuffle.";
+
+/// Three players, each with three Islands. P0 casts the free sorcery `text`
+/// (targeting P1 when it targets). Every unless prompt is answered by
+/// `pays(player)`; a library search takes its first card. Returns who was
+/// asked to pay, in order, P0's and P1's life, and whether P0's tutored card
+/// reached P0's hand.
+fn rhystic(
+    text: &str,
+    pays: impl Fn(engine::types::player::PlayerId) -> bool,
+) -> (Vec<engine::types::player::PlayerId>, i32, i32, bool) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    for player in [P0, P1, p2] {
+        for _ in 0..3 {
+            sc.add_basic_land(player, ManaColor::Blue);
+        }
+    }
+    let tutored = sc.add_card_to_library_top(P0, "Hidden Treasure");
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Rhystic Spell", false, text)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("cast");
+    let mut asked = Vec::new();
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                targets: vec![TargetRef::Player(P1)],
+            },
+            WaitingFor::UnlessPayment { player, .. } => {
+                asked.push(*player);
+                GameAction::PayUnlessCost { pay: pays(*player) }
+            }
+            WaitingFor::SearchChoice { cards, .. } => GameAction::SelectCards {
+                cards: vec![cards[0]],
+            },
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    let in_hand = runner.state().objects[&tutored].zone == Zone::Hand;
+    (asked, runner.life(P0), runner.life(P1), in_hand)
+}
+
+/// CR 118.12a + CR 115.1a: the targeted player is asked; declining drains 5,
+/// paying stops both the loss and the gain.
+#[test]
+fn rhystic_syphon_drains_only_when_the_target_declines() {
+    assert_eq!(
+        rhystic(RHYSTIC_SYPHON, |_| false),
+        (vec![P1], 25, 15, false)
+    );
+    assert_eq!(rhystic(RHYSTIC_SYPHON, |_| true), (vec![P1], 20, 20, false));
+}
+
+/// CR 118.12a: every player is polled in APNAP order; the first payment stops
+/// the search, and the search happens only when nobody pays.
+#[test]
+fn rhystic_tutor_searches_only_when_no_player_pays() {
+    let p2 = engine::types::player::PlayerId(2);
+    assert_eq!(
+        rhystic(RHYSTIC_TUTOR, |_| false),
+        (vec![P0, P1, p2], 20, 20, true)
+    );
+    assert_eq!(
+        rhystic(RHYSTIC_TUTOR, |player| player == P1),
+        (vec![P0, P1], 20, 20, false)
+    );
+}
+
+#[test]
+fn rhystic_leading_unless_cards_have_no_coverage_gaps() {
+    for (name, text) in [
+        ("Rhystic Syphon", RHYSTIC_SYPHON),
+        ("Rhystic Tutor", RHYSTIC_TUTOR),
+    ] {
+        assert!(
+            gaps_with_subtypes(name, &[], &["Sorcery"], &[], text).is_empty(),
+            "{name}"
+        );
+    }
+}

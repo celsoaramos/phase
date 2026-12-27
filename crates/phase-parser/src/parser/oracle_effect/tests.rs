@@ -34132,6 +34132,37 @@ fn conditional_cant_be_regenerated_grammar_class_synthetic() {
     assert_both_riders_carry_creature_condition(&def);
 }
 
+/// CR 702.33d + CR 608.2c: the kicker-gated form of the two riders ("If this
+/// spell was kicked, that creature can't be regenerated this turn and if it
+/// would die this turn, exile it instead." — Scorching Lava): both riders carry
+/// the kicker gate, the die-exile rider sits directly under the damage clause,
+/// and the trailing "instead" does not turn the gate into an "instead" override.
+#[test]
+fn kicked_cant_be_regenerated_and_die_exile_riders() {
+    let def = parse_effect_chain(
+        "Foo deals 2 damage to any target. If this spell was kicked, that creature can't be regenerated this turn and if it would die this turn, exile it instead.",
+        AbilityKind::Spell,
+    );
+    assert!(!chain_has_unimplemented(&def), "{def:?}");
+    let exile = def.sub_ability.as_deref().expect("die-exile rider");
+    assert!(
+        matches!(&*exile.effect, Effect::AddTargetReplacement { .. }),
+        "{exile:?}"
+    );
+    let regen = exile.sub_ability.as_deref().expect("regen rider");
+    assert!(chain_has_cant_be_regenerated_rider(regen), "{regen:?}");
+    for rider in [exile, regen] {
+        assert!(
+            matches!(
+                rider.condition,
+                Some(AbilityCondition::AdditionalCostPaid { .. })
+            ),
+            "{:?}",
+            rider.condition
+        );
+    }
+}
+
 /// Maintainer #3376: the conditional rider branch is ALL-OR-NOTHING for the
 /// two-rider grammar. When the second segment after ", and " is NOT a
 /// die-exile rider (here "..., and draw a card."), the branch must NOT keep
@@ -127765,6 +127796,50 @@ fn for_each_flip_won_counts_after_the_run() {
         };
         assert!(counted, "{name}: counted by the won flips: {next:#?}");
     }
+}
+
+/// CR 615.1a + CR 609.7a: "dealt to ~ by target creature" keeps the shield on
+/// the source object and binds the declared creature as the damage source
+/// (Stonewise Fortifier); a recipient other than the source still declines.
+#[test]
+fn prevent_dealt_to_self_by_target_source_keeps_the_self_recipient() {
+    let parsed = parse_oracle_text(
+        "{4}{W}: Prevent all damage that would be dealt to this creature by target creature this turn.",
+        "Stonewise Fortifier",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    assert!(
+        matches!(
+            &*parsed.abilities[0].effect,
+            Effect::PreventDamage {
+                target: TargetFilter::SelfRef,
+                damage_source_filter: Some(TargetFilter::And { .. }),
+                ..
+            }
+        ),
+        "{:#?}",
+        parsed.abilities[0].effect
+    );
+    let other = parse_oracle_text(
+        "{4}{W}: Prevent all damage that would be dealt to target creature by target creature this turn.",
+        "Prevention Probe",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    assert!(
+        !matches!(
+            &*other.abilities[0].effect,
+            Effect::PreventDamage {
+                target: TargetFilter::SelfRef,
+                ..
+            }
+        ),
+        "{:#?}",
+        other.abilities[0].effect
+    );
 }
 
 /// CR 701.24c + CR 400.3 + CR 608.2c: "each player who shuffled a <type> into

@@ -2185,6 +2185,16 @@ pub enum GameEvent {
         player: PlayerId,
         source_id: ObjectId,
     },
+    /// CR 702.24a + CR 702.30a: `player` paid the `keyword` upkeep cost of
+    /// `source_id` ("Then you may pay [cost] for each age counter on it" /
+    /// "sacrifice it unless you pay [cost]"), so the permanent stays: "Whenever
+    /// you pay ~'s cumulative upkeep" (Hibernation's End), "When ~'s echo cost
+    /// is paid" (Shah of Naar Isle).
+    UpkeepCostPaid {
+        player: PlayerId,
+        source_id: ObjectId,
+        keyword: crate::types::triggers::UpkeepCostKeyword,
+    },
     BecomesTarget {
         target: TargetRef,
         source_id: ObjectId,

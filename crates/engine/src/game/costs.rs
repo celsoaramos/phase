@@ -3856,24 +3856,9 @@ pub(crate) fn is_resolution_optional_payment_prompt_branch(cost: &AbilityCost) -
 /// "{N}, Pay M life."; every other leg (discard, sacrifice, energy) has no
 /// resume channel on this path.
 fn unless_composite_cost_shape(costs: &[AbilityCost]) -> bool {
-    // Fail closed: an empty composite is not a cost the adapter invents a
-    // payment for.
-    if costs.is_empty() {
-        return false;
-    }
-    let mut mana_seen = false;
-    let mut life_seen = false;
-    costs.iter().all(|cost| match cost {
-        AbilityCost::Mana { .. } if !mana_seen && !life_seen => {
-            mana_seen = true;
-            true
-        }
-        AbilityCost::PayLife { .. } => {
-            life_seen = true;
-            true
-        }
-        _ => false,
-    })
+    // CR 118.3: the shared mana-then-life shape authority, also the
+    // cumulative-upkeep support boundary for compound costs.
+    AbilityCost::is_mana_then_life_legs(costs)
 }
 
 /// Whether a leg spends or produces one of the shared resources (mana, life)

@@ -26889,6 +26889,7 @@ fn settle_discard_result(state: &mut GameState, source: ObjectId, events: &[Game
             | GameEvent::FirstDrawRevealed { .. }
             | GameEvent::OptionalEffectDeclined { .. }
             | GameEvent::CumulativeUpkeepUnpaid { .. }
+            | GameEvent::UpkeepCostPaid { .. }
             | GameEvent::GameStarted
             | GameEvent::HiddenSearchViewed { .. }
             | GameEvent::TurnStarted { .. }

@@ -1328,6 +1328,11 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
     {
         return true;
     }
+    // CR 106.12b + CR 614.1a: "If a player taps a nonbasic land for mana, it
+    // produces … instead of any other type" — the printed-tapper rewrite.
+    if super::oracle_replacement::parse_tapped_land_mana_rewrite(lower).is_some() {
+        return true;
+    }
     if scan_contains(lower, "causes you to discard this card")
         && scan_contains(lower, "instead of putting it into your graveyard")
     {

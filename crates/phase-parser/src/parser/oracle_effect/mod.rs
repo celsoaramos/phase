@@ -7079,6 +7079,7 @@ fn parse_token_creation_replacement_effect(lower: &str) -> Option<Effect> {
 fn parse_floating_replacement_effect(lower: &str) -> Option<Effect> {
     parse_token_creation_replacement_effect(lower)
         .or_else(|| parse_land_mana_rewrite_effect(lower))
+        .or_else(|| parse_tapped_land_mana_rewrite_effect(lower))
         .or_else(|| parse_source_has_no_effect(lower))
 }
 
@@ -7134,6 +7135,20 @@ fn parse_land_mana_rewrite_effect(lower: &str) -> Option<Effect> {
         .mana_modification(ManaModification::ReplaceWithChosenColor { replaces })
         .mana_replacement_scope(ManaReplacementScope::TappedForMana)
         .valid_card(TargetFilter::Typed(TypedFilter::land()))
+        .description(lower.trim().to_string());
+    Some(Effect::AddTargetReplacement {
+        replacement: Box::new(replacement),
+        target: TargetFilter::None,
+    })
+}
+
+/// CR 106.12 + CR 614.1a + CR 611.2a: "[until end of turn, ]if you tap a land
+/// you control for mana, it produces {U} instead of any other type" (Deep
+/// Water, Pale Moon) — the floating form of the shared tapped-land rewrite. The
+/// clause's "until end of turn" is the ability's duration, which the install
+/// stamps as the expiry (as for Hall of Gemstone above).
+fn parse_tapped_land_mana_rewrite_effect(lower: &str) -> Option<Effect> {
+    let replacement = crate::parser::oracle_replacement::parse_tapped_land_mana_rewrite(lower)?
         .description(lower.trim().to_string());
     Some(Effect::AddTargetReplacement {
         replacement: Box::new(replacement),
@@ -60136,10 +60151,19 @@ fn choose_on_activation_as_any_one_color(effect: &mut Effect) {
 /// head onto the carrying clause's OWN node, which removes the decorated-head
 /// case rather than patching around it.
 fn wrap_in_color_choice(def: &mut AbilityDefinition) {
+    wrap_in_color_choice_by(def, crate::types::ability::ControllerRef::You);
+}
+
+/// [`wrap_in_color_choice`] with the player who makes the choice named
+/// (CR 608.2d + CR 109.4).
+fn wrap_in_color_choice_by(
+    def: &mut AbilityDefinition,
+    chooser: crate::types::ability::ControllerRef,
+) {
     let displaced_effect = std::mem::replace(
         &mut def.effect,
         Box::new(Effect::Choose {
-            chooser: crate::types::ability::ControllerRef::You,
+            chooser,
             choice_type: ChoiceType::color(),
             // CR 607.2d + CR 613.1: `persist: true` so the choice resolver
             // carries exact source authority into `WaitingFor::NamedChoice`;
@@ -60454,10 +60478,16 @@ fn refuse_printed_color_choice(def: &mut AbilityDefinition, name: &str, fragment
 /// (including `database/synthesis.rs`), so there is no ctx channel to lift. The
 /// residual this closes is still measured at zero cards (printed supplier ∧
 /// independent grant on one object → 0 of 35,961 faces, reach-guard 110).
-fn inject_chosen_color_choice_grant(
+///
+/// CR 608.2d + CR 109.4: `chooser` is who makes the injected choice — the
+/// ability's controller for "the color of your choice", the target's controller
+/// for "the color of its controller's choice" (see
+/// `oracle_nom::filter::chosen_color_grant_chooser`).
+pub(super) fn inject_chosen_color_choice_grant(
     def: &mut AbilityDefinition,
     parent_is_color_choice: bool,
     injected: InjectedColorChoice,
+    chooser: &crate::types::ability::ControllerRef,
 ) {
     // CR 607.2d: a linked ability elsewhere on this object already made the
     // choice this chain reads back. Withholding the injection is the whole fix —
@@ -60466,12 +60496,12 @@ fn inject_chosen_color_choice_grant(
         return;
     }
     if !parent_is_color_choice && effect_grants_chosen_color_keyword(&def.effect) {
-        wrap_in_color_choice(def);
+        wrap_in_color_choice_by(def, chooser.clone());
         // The grant is now a leaf beneath the choice; recurse into it with the
         // parent flag set so it is not re-wrapped, while any prior downstream
         // chain it carries is still visited.
         if let Some(sub) = def.sub_ability.as_mut() {
-            inject_chosen_color_choice_grant(sub, true, injected);
+            inject_chosen_color_choice_grant(sub, true, injected, chooser);
         }
         return;
     }
@@ -60485,7 +60515,7 @@ fn inject_chosen_color_choice_grant(
     // not instead of — the sub_ability recursion below.
     if let Effect::ChooseOneOf { branches, .. } = &mut *def.effect {
         for branch in branches.iter_mut() {
-            inject_chosen_color_choice_grant(branch, false, injected);
+            inject_chosen_color_choice_grant(branch, false, injected, chooser);
         }
     }
 
@@ -60497,7 +60527,7 @@ fn inject_chosen_color_choice_grant(
         }
     );
     if let Some(sub) = def.sub_ability.as_mut() {
-        inject_chosen_color_choice_grant(sub, child_under_color_choice, injected);
+        inject_chosen_color_choice_grant(sub, child_under_color_choice, injected, chooser);
     }
 }
 
@@ -67179,11 +67209,11 @@ fn parse_effect_chain_ir_body(
             // target match (the "it" is the damage target, not a revealed card —
             // see card_type_condition_as_target_match), split the regen vs exile
             // clauses on ", and ", validate the regen segment, and build both
-            // riders carrying that condition. Push CantBeRegenerated FIRST and
-            // DieExile SECOND so `append_to_deepest_sub_ability` nests them
-            // DealDamage -> CantBeRegenerated -> AddTargetReplacement (CR 614.8:
-            // exile-instead is a destruction-replacement layered after the regen
-            // prohibition). Pre-empts both the unconditional damage-rider arm and
+            // riders carrying that condition. `append_to_deepest_sub_ability`
+            // nests them DealDamage -> AddTargetReplacement -> CantBeRegenerated
+            // (both are created by the same resolution, so the nesting order has
+            // no rules effect; it only keeps the replacement next to the target
+            // it reads). Pre-empts both the unconditional damage-rider arm and
             // the generic `strip_card_type_conditional` fallthrough below.
             //
             // CR 109.2: the unqualified "it's a creature" anaphor refers to the
@@ -67197,24 +67227,24 @@ fn parse_effect_chain_ir_body(
             // condition must be stamped on the DEF, not the ClauseIr.
             let conditional_regen_matched = 'conditional_regen: {
                 let regen_body = normalized_text.trim_end_matches('.').trim();
-                let (Some(card_type_cond), remainder) = strip_card_type_conditional(regen_body)
+                // CR 608.2c: "If it's a creature, it …" or "If this spell was
+                // kicked, that creature …" (see `damage_rider_gate`).
+                let Some((creature_match, remainder)) = conditions::damage_rider_gate(regen_body)
                 else {
                     break 'conditional_regen false;
                 };
-                let Some(creature_match) = card_type_condition_as_target_match(&card_type_cond)
-                else {
-                    break 'conditional_regen false;
-                };
-                // Strip the leading "it " anaphor that `strip_card_type_conditional`
+                // Strip the leading anaphor for the damage target that the gate
                 // leaves on the remainder ("it can't be regenerated ...").
                 let Ok((after_it, _)) =
-                    tag::<_, _, OracleError<'_>>("it ").parse(remainder.as_str())
+                    alt((tag::<_, _, OracleError<'_>>("it "), tag("that creature ")))
+                        .parse(remainder.as_str())
                 else {
                     break 'conditional_regen false;
                 };
-                // Split regen vs exile on ", and " (no byte math).
+                // Split regen vs exile on ", and " / " and " (no byte math).
                 let Ok((_, (regen_seg, exile_seg))) =
                     nom_primitives::split_once_on(after_it, ", and ")
+                        .or_else(|_| nom_primitives::split_once_on(after_it, " and "))
                 else {
                     break 'conditional_regen false;
                 };
@@ -67231,13 +67261,32 @@ fn parse_effect_chain_ir_body(
                 let Some(mut exile_def) = try_parse_die_exile_rider(exile_seg.trim(), kind) else {
                     break 'conditional_regen false;
                 };
-                // Both riders parsed. Build the regen rider and stamp the
-                // creature-gate condition; push it first.
+                // Both riders parsed. Push the die-exile rider FIRST so it sits
+                // directly under the damage clause: an `AddTargetReplacement`
+                // reads its "it" through the parent's chosen target, and under
+                // the regen rider (whose own target is the struck-object
+                // `TrackedSet`) it found none and never registered — the
+                // creature went to the graveyard. The regen rider then nests
+                // under it; its `TrackedSet` still names the objects the damage
+                // clause struck. Both carry the same gate (the die-exile rider
+                // swallowed the leading "if " during parse).
+                exile_def.condition = Some(creature_match.clone());
+                builder
+                    .clause(
+                        normalized_text,
+                        parsed_clause(Effect::unimplemented("die_exile_rider_placeholder", "")),
+                        chunk.boundary_after,
+                        ClauseDisposition::Absorb {
+                            rider: Box::new(exile_def),
+                            kind: AbsorbKind::DieExile,
+                        },
+                    )
+                    .push();
                 let mut regen_def = subject::build_cant_be_regenerated_rider(
                     kind,
                     &subject::cant_be_regenerated_tracked_set_application(),
                 );
-                regen_def.condition = Some(creature_match.clone());
+                regen_def.condition = Some(creature_match);
                 builder
                     .clause(
                         normalized_text,
@@ -67249,20 +67298,6 @@ fn parse_effect_chain_ir_body(
                         ClauseDisposition::Absorb {
                             rider: Box::new(regen_def),
                             kind: AbsorbKind::CantBeRegenerated,
-                        },
-                    )
-                    .push();
-                // Stamp the same creature-gate condition on the die-exile rider
-                // (it swallowed the leading "if " during parse) and push it second.
-                exile_def.condition = Some(creature_match);
-                builder
-                    .clause(
-                        normalized_text,
-                        parsed_clause(Effect::unimplemented("die_exile_rider_placeholder", "")),
-                        chunk.boundary_after,
-                        ClauseDisposition::Absorb {
-                            rider: Box::new(exile_def),
-                            kind: AbsorbKind::DieExile,
                         },
                     )
                     .push();
@@ -77079,7 +77114,7 @@ pub mod test_helpers {
         AbilityCondition::TargetMatchesFilter {
             filter: TargetFilter::Typed(TypedFilter::creature()),
             use_lki: true,
-            subject_slot: None,
+            subject_slot: Some(0),
             subject: ObjectScope::Target,
         }
     }

@@ -572,6 +572,7 @@ fn ability_tag_rank(value: AbilityTag) -> u8 {
         AbilityTag::Augment => 8,
         AbilityTag::ClassLevel => 9,
         AbilityTag::CumulativeUpkeep => 10,
+        AbilityTag::Echo => 11,
     }
 }
 

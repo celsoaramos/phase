@@ -13192,6 +13192,7 @@ fn as_enters_roller(roll: &GameEvent) -> Option<ObjectId> {
         GameEvent::Explored { .. }
         | GameEvent::OptionalEffectDeclined { .. }
         | GameEvent::CumulativeUpkeepUnpaid { .. }
+        | GameEvent::UpkeepCostPaid { .. }
         | GameEvent::GameStarted
         | GameEvent::HiddenSearchViewed { .. }
         | GameEvent::TurnStarted { .. }

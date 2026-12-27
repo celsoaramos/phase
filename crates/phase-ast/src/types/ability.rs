@@ -24230,14 +24230,46 @@ impl AbilityCost {
             AbilityCost::OneOf { costs } => {
                 !costs.is_empty() && costs.iter().all(|c| matches!(c, AbilityCost::Mana { .. }))
             }
-            // The payment path currently folds only all-Mana composites into a
-            // single combined mana cost. Mixed composites need sequenced
-            // sub-cost payment before they can be installed safely.
+            // The payment path folds all-Mana composites into a single
+            // combined mana cost, and settles a mana-then-life composite
+            // ("Pay {B} and 1 life", Infernal Darkness) as one staged payment
+            // (CR 118.3: paid in full or not at all). `expand_per_counter`
+            // scales each leg in place, so the expanded cost keeps the shape.
+            // Other mixed composites need sequenced sub-cost payment before
+            // they can be installed safely.
             AbilityCost::Composite { costs } => {
-                !costs.is_empty() && costs.iter().all(|c| matches!(c, AbilityCost::Mana { .. }))
+                (!costs.is_empty()
+                    && costs.iter().all(|c| matches!(c, AbilityCost::Mana { .. })))
+                    || Self::is_mana_then_life_legs(costs)
             }
             _ => false,
         }
+    }
+
+    /// CR 118.3 + CR 118.12: the compound cost shape the staged unless payment
+    /// settles in full or not at all: at most one mana leg, first, followed by
+    /// life legs ("Ward—{2}, Pay 2 life."; "Cumulative upkeep—Pay {B} and 1
+    /// life."). Any other leg, a second mana leg, or a life leg ahead of the
+    /// mana leg is refused. The single authority for that shape, shared by the
+    /// cumulative-upkeep support boundary and the engine's unless adapter.
+    pub fn is_mana_then_life_legs(costs: &[AbilityCost]) -> bool {
+        // Fail closed: an empty composite is not a cost anyone pays.
+        if costs.is_empty() {
+            return false;
+        }
+        let mut mana_seen = false;
+        let mut life_seen = false;
+        costs.iter().all(|cost| match cost {
+            AbilityCost::Mana { .. } if !mana_seen && !life_seen => {
+                mana_seen = true;
+                true
+            }
+            AbilityCost::PayLife { .. } => {
+                life_seen = true;
+                true
+            }
+            _ => false,
+        })
     }
 
     /// CR 118.3: Effect-as-cost forms the payment authority can resolve without
@@ -42871,6 +42903,11 @@ pub enum AbilityTag {
     /// the event "a player doesn't pay ~'s cumulative upkeep" (Thought Lash,
     /// Heart of Bogardan).
     CumulativeUpkeep,
+    /// CR 702.30a: This ability originated from an Echo keyword definition. Its
+    /// resolution context carries the tag to the "sacrifice it unless you pay"
+    /// instruction, so paying it is reported as the event "~'s echo cost is
+    /// paid" (Shah of Naar Isle).
+    Echo,
 }
 
 impl AbilityTag {
@@ -42891,6 +42928,7 @@ impl AbilityTag {
             AbilityTag::Augment => "augment",
             AbilityTag::ClassLevel => "class level",
             AbilityTag::CumulativeUpkeep => "cumulative upkeep",
+            AbilityTag::Echo => "echo",
         }
     }
 
@@ -42909,6 +42947,7 @@ impl AbilityTag {
             "augment" => Some(AbilityTag::Augment),
             "class level" => Some(AbilityTag::ClassLevel),
             "cumulative upkeep" => Some(AbilityTag::CumulativeUpkeep),
+            "echo" => Some(AbilityTag::Echo),
             _ => None,
         }
     }
@@ -56486,14 +56525,27 @@ mod tests {
             ],
         }
         .supports_cumulative_upkeep_payment());
-
-        assert!(!AbilityCost::Composite {
+        // CR 118.3 + CR 702.24a: mana then life is paid in sequence
+        // ("Pay {B} and 1 life" — Infernal Darkness).
+        assert!(AbilityCost::Composite {
             costs: vec![
                 AbilityCost::Mana {
                     cost: ManaCost::generic(1),
                 },
                 AbilityCost::PayLife {
                     amount: QuantityExpr::Fixed { value: 1 },
+                },
+            ],
+        }
+        .supports_cumulative_upkeep_payment());
+
+        assert!(!AbilityCost::Composite {
+            costs: vec![
+                AbilityCost::PayLife {
+                    amount: QuantityExpr::Fixed { value: 1 },
+                },
+                AbilityCost::Mana {
+                    cost: ManaCost::generic(1),
                 },
             ],
         }

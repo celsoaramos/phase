@@ -350,6 +350,16 @@ fn parse_static_additional_land_drop_count(input: &str) -> OracleResult<'_, u8> 
 /// apostrophe and the singular form are admitted so the combinator covers
 /// reprints and the "during each player's untap step" wording without a flat
 /// alt of full sentences.
+/// The controller-scoped sibling of [`parse_during_their_untap_step_suffix`]:
+/// " during your untap step".
+fn parse_during_your_untap_step_suffix(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        all_consuming((space1, tag("during your untap step"), opt(tag(".")), space0)),
+    )
+    .parse(input)
+}
+
 fn parse_during_their_untap_step_suffix(input: &str) -> OracleResult<'_, ()> {
     value(
         (),
@@ -429,13 +439,27 @@ fn parse_max_untap_per_type_static(tp: &TextPair<'_>, text: &str) -> Option<Stat
     // more than N <type> during their untap steps" (Dovin Baan's emblem). The
     // untap step belongs to the active player, so the opponent-only scope is
     // the cap gated to an opponent's turn.
-    let (rest, opponents_only) = match nom_tag_tp(tp, "your opponents can't untap more than ") {
-        Some(rest) => (rest, true),
-        None => (nom_tag_tp(tp, "players can't untap more than ")?, false),
-    };
+    // CR 502.3 + CR 102.1: "You can't untap more than N <type> during your untap
+    // step" (Mungha Wurm) is the same cap gated to its controller's own turn.
+    let (rest, untapper) =
+        if let Some(rest) = nom_tag_tp(tp, "your opponents can't untap more than ") {
+            (rest, UntapCapScope::Opponents)
+        } else if let Some(rest) = nom_tag_tp(tp, "you can't untap more than ") {
+            (rest, UntapCapScope::You)
+        } else {
+            (
+                nom_tag_tp(tp, "players can't untap more than ")?,
+                UntapCapScope::Players,
+            )
+        };
     let (after_count, count) = nom_primitives::parse_number(rest.lower).ok()?;
     let (filter, remainder) = parse_type_phrase_folding(after_count.trim_start());
-    parse_during_their_untap_step_suffix(remainder).ok()?;
+    match untapper {
+        UntapCapScope::You => parse_during_your_untap_step_suffix(remainder).ok()?,
+        UntapCapScope::Opponents | UntapCapScope::Players => {
+            parse_during_their_untap_step_suffix(remainder).ok()?
+        }
+    };
     // Require a real permanent-type filter (parse_type_phrase_folding returns a typed
     // filter for "creature"/"artifact"/"permanent"/"nonbasic land"); a bare
     // unrecognized subject would over-broaden the cap.
@@ -444,10 +468,23 @@ fn parse_max_untap_per_type_static(tp: &TextPair<'_>, text: &str) -> Option<Stat
     }
     let mut def = StaticDefinition::new(StaticMode::MaxUntapPerType { filter, max: count })
         .description(text.to_string());
-    if opponents_only {
-        def.condition = Some(StaticCondition::DuringOpponentsTurn);
-    }
+    def.condition = match untapper {
+        UntapCapScope::Players => None,
+        UntapCapScope::Opponents => Some(StaticCondition::DuringOpponentsTurn),
+        UntapCapScope::You => Some(StaticCondition::DuringYourTurn),
+    };
     Some(def)
+}
+
+/// Whose untap step a `MaxUntapPerType` cap restricts: every player's
+/// ("players can't untap"), only the opponents' ("your opponents can't untap"),
+/// or only its controller's ("you can't untap"). The untap step belongs to the
+/// active player (CR 502.3), so the scope is a turn gate.
+#[derive(Clone, Copy)]
+enum UntapCapScope {
+    Players,
+    Opponents,
+    You,
 }
 
 /// CR 102.2 + CR 102.3: the step owner of a Seedborn-class grant — "each other
@@ -1305,6 +1342,21 @@ pub(crate) fn parse_static_line_inner(
     }
     let lower = text.to_lowercase();
     let tp = TextPair::new(&text, &lower);
+
+    // CR 508.1c + CR 509.1b: "~ can't attack unless <companions> also attack"
+    // (Okk, Orcish Conscripts, Scarred Puma). Runs first: the rule-static grammar
+    // and the generic "can't attack" / "can't block" arms would read the
+    // companion clause as an unrecognized condition on a blanket prohibition.
+    if let Some((action, min_others, filter)) = parse_companion_combat_restriction(tp.lower) {
+        return Some(
+            StaticDefinition::new(StaticMode::CombatAlone {
+                action,
+                requirement: CombatAloneRequirement::NeedsCompanions { min_others, filter },
+            })
+            .affected(TargetFilter::SelfRef)
+            .description(text.to_string()),
+        );
+    }
 
     if let Some(def) = super::same_is_true::parse_owned_off_battlefield_type_static(&text, &lower) {
         return Some(def);
@@ -3621,14 +3673,40 @@ pub(crate) fn parse_static_line_inner(
         || nom_primitives::scan_contains(tp.lower, "be targeted")
     {
         let subject = cant_be_targeted_subject(&tp);
+        // CR 611.3a: a trailing "unless <condition>" / "as long as <condition>"
+        // rider (Lurker: "can't be the target of spells unless it attacked or
+        // blocked this turn") gates the prohibition; the prohibition itself is
+        // classified on the rider-free body, and the rider is attached through the
+        // single trailing-gate authority below.
+        let body_lower = tp
+            .split_around_outside_quotes(" unless ")
+            .map(|(body, _)| body.lower)
+            .or_else(|| {
+                super::shared::split_trailing_gate_condition_with_body(&tp)
+                    .map(|(body, _)| &tp.lower[..body.len()])
+            });
+        let classified_lower = body_lower.unwrap_or(tp.lower);
+        let gate = |def: StaticDefinition| -> StaticDefinition {
+            let mut def = def;
+            if body_lower.is_some() {
+                if let Some(condition) =
+                    super::static_helpers::parse_trailing_gate_condition(&tp, def.affected.as_ref())
+                {
+                    attach_gated_condition(&mut def, condition, tp.original);
+                }
+            }
+            def
+        };
         // CR 115.1: a source-kind / source-quality qualifier ("of spells", "of black
         // or red spells your opponents control") is not expressible by
         // `CantBeTargeted { who }`; fail closed rather than emit a blanket mode.
-        if crate::parser::oracle_keyword::is_source_qualified_cant_be_targeted(tp.lower) {
+        if crate::parser::oracle_keyword::is_source_qualified_cant_be_targeted(classified_lower) {
             return Some(cant_be_targeted_gap(subject, &text));
         }
         // CR 702.18a / CR 702.11b / CR 109.5: Descriptive targeting prohibition.
-        if let Some(scope) = crate::parser::oracle_keyword::classify_cant_be_targeted(tp.lower) {
+        if let Some(scope) =
+            crate::parser::oracle_keyword::classify_cant_be_targeted(classified_lower)
+        {
             let Some(affected) = subject else {
                 return Some(cant_be_targeted_gap(None, &text));
             };
@@ -3637,11 +3715,11 @@ pub(crate) fn parse_static_line_inner(
             if let crate::parser::oracle_keyword::CantBeTargetedScope::Restricted(restriction) =
                 scope
             {
-                return Some(
+                return Some(gate(
                     StaticDefinition::new(StaticMode::CantBeTargetedBy { restriction })
                         .affected(affected)
                         .description(text.to_string()),
-                );
+                ));
             }
             let who = match scope {
                 crate::parser::oracle_keyword::CantBeTargetedScope::OpponentsOnly => {
@@ -3655,11 +3733,11 @@ pub(crate) fn parse_static_line_inner(
                     unreachable!("color-qualified targeting restriction is handled above")
                 }
             };
-            return Some(
+            return Some(gate(
                 StaticDefinition::new(StaticMode::CantBeTargeted { who })
                     .affected(affected)
                     .description(text.to_string()),
-            );
+            ));
         }
     }
 

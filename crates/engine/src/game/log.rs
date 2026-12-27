@@ -488,6 +488,7 @@ fn importance(event: &GameEvent) -> LogImportance {
         | GameEvent::CombatTaxDeclined { .. }
         | GameEvent::OptionalEffectDeclined { .. }
         | GameEvent::CumulativeUpkeepUnpaid { .. }
+        | GameEvent::UpkeepCostPaid { .. }
         | GameEvent::VehicleCrewed { .. }
         | GameEvent::Stationed { .. }
         | GameEvent::Saddled { .. }
@@ -593,6 +594,7 @@ fn tone(event: &GameEvent) -> LogTone {
         | GameEvent::CombatTaxDeclined { .. }
         | GameEvent::OptionalEffectDeclined { .. }
         | GameEvent::CumulativeUpkeepUnpaid { .. }
+        | GameEvent::UpkeepCostPaid { .. }
         | GameEvent::CreatureExerted { .. }
         | GameEvent::CreatureEnlisted { .. }
         | GameEvent::SpeedChanged { .. }
@@ -1104,6 +1106,7 @@ fn categorize(event: &GameEvent) -> LogCategory {
         GameEvent::EffectResolved { .. }
         | GameEvent::OptionalEffectDeclined { .. }
         | GameEvent::CumulativeUpkeepUnpaid { .. }
+        | GameEvent::UpkeepCostPaid { .. }
         | GameEvent::Attached { .. }
         | GameEvent::Unattached { .. }
         // CR 116.2c: a special action that ends a continuous effect is an
@@ -1330,6 +1333,8 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
                 // CR 702.24a: cumulative upkeep is a triggered ability — it never
                 // emits a `KeywordAbilityActivated` event, so this arm is unreachable.
                 AbilityTag::CumulativeUpkeep => " pays cumulative upkeep: ",
+                // CR 702.30a: echo is a triggered ability — same as above.
+                AbilityTag::Echo => " pays echo: ",
             };
             vec![
                 player_seg(state, *player_id),
@@ -2501,6 +2506,21 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
             text(" doesn't pay "),
             card_seg(state, *source_id),
             text("'s cumulative upkeep"),
+        ],
+        GameEvent::UpkeepCostPaid {
+            player,
+            source_id,
+            keyword,
+        } => vec![
+            player_seg(state, *player),
+            text(" pays "),
+            card_seg(state, *source_id),
+            text(match keyword {
+                crate::types::triggers::UpkeepCostKeyword::CumulativeUpkeep => {
+                    "'s cumulative upkeep"
+                }
+                crate::types::triggers::UpkeepCostKeyword::Echo => "'s echo cost",
+            }),
         ],
         GameEvent::CombatTaxDeclined { player, dropped } => vec![
             player_seg(state, *player),

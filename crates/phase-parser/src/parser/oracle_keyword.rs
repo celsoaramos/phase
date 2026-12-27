@@ -1777,11 +1777,88 @@ fn parse_targeting_restriction(
             alt((
                 parse_targeting_restriction_body,
                 parse_target_only_restriction_body,
+                parse_typed_source_restriction_body,
                 parse_kind_only_restriction_body,
             )),
         )
         .parse(i)
     })
+}
+
+/// CR 115.4 + CR 205.2a + CR 205.3: the body after "can't be the target of " for a
+/// restriction on the targeting source's type line:
+///   `<type> spells [opp]` (Tetsuo Umezawa: "Aura spells")
+///   `[spells or ] abilities from <type> sources [opp]` (Species 8472, Artifact Ward)
+#[inline(never)]
+fn parse_typed_source_restriction_body(
+    input: &str,
+) -> OracleResult<'_, crate::types::statics::TargetingRestriction> {
+    use crate::types::statics::{TargetingRestriction, TargetingSourceQuality};
+    type Leg = (bool, bool, crate::types::statics::TargetingSourceTypeWord);
+    fn spell_leg(i: &str) -> OracleResult<'_, Leg> {
+        let (rest, word) = parse_targeting_source_type_word(i)?;
+        let (rest, _) = tag(" spells").parse(rest)?;
+        Ok((rest, (true, false, word)))
+    }
+    fn ability_leg(i: &str) -> OracleResult<'_, Leg> {
+        let (rest, spells) = alt((
+            value(
+                true,
+                tag::<_, _, OracleError<'_>>("spells or abilities from "),
+            ),
+            value(false, tag("abilities from ")),
+        ))
+        .parse(i)?;
+        let (rest, word) = parse_targeting_source_type_word(rest)?;
+        let (rest, _) = tag(" sources").parse(rest)?;
+        Ok((rest, (spells, true, word)))
+    }
+    let (rest, (spells, abilities, word)) = alt((spell_leg, ability_leg)).parse(input)?;
+    let (rest, opponents) = opt(parse_restriction_opponents).parse(rest)?;
+    let (rest, _) = opt(tag(".")).parse(rest)?;
+    let (rest, _) = eof.parse(rest)?;
+    Ok((
+        rest,
+        TargetingRestriction {
+            spells,
+            abilities,
+            quality: TargetingSourceQuality::HasType { word },
+            opponents_only: opponents.is_some(),
+        },
+    ))
+}
+
+/// CR 205.2a + CR 205.3: one type-line word naming a targeting source — a
+/// permanent card type ("artifact") or a subtype ("aura").
+fn parse_targeting_source_type_word(
+    input: &str,
+) -> OracleResult<'_, crate::types::statics::TargetingSourceTypeWord> {
+    use crate::types::card_type::CoreType;
+    use crate::types::statics::TargetingSourceTypeWord;
+    let card_type = |card_type| TargetingSourceTypeWord::CardType { card_type };
+    alt((
+        value(card_type(CoreType::Artifact), tag("artifact")),
+        value(card_type(CoreType::Creature), tag("creature")),
+        value(card_type(CoreType::Enchantment), tag("enchantment")),
+        value(card_type(CoreType::Land), tag("land")),
+        value(card_type(CoreType::Planeswalker), tag("planeswalker")),
+        parse_targeting_source_subtype,
+    ))
+    .parse(input)
+}
+
+/// CR 205.3: a subtype word ("aura") through the shared subtype registry.
+fn parse_targeting_source_subtype(
+    input: &str,
+) -> OracleResult<'_, crate::types::statics::TargetingSourceTypeWord> {
+    super::oracle_util::parse_subtype(input)
+        .map(|(subtype, consumed)| {
+            (
+                &input[consumed..],
+                crate::types::statics::TargetingSourceTypeWord::Subtype { subtype },
+            )
+        })
+        .ok_or_else(|| crate::parser::oracle_nom::error::oracle_err(input))
 }
 
 /// CR 601.2c + CR 115.1a + CR 115.1c: the body after "can't be the target of "

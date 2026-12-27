@@ -1858,8 +1858,9 @@ fn touch_of_the_void() {
 // CR 109.2 + CR 608.2c: the conditional two-rider form ("If it's a creature, it
 // can't be regenerated this turn, and if it would die this turn, exile it
 // instead.") emits BOTH Absorb kinds from the conditional-regen block —
-// CantBeRegenerated then DieExile, each stamped with the creature-gate
-// condition. Verified verbatim against Scryfall.
+// DieExile then CantBeRegenerated (the replacement next to the damage target it
+// reads), each stamped with the creature-gate condition. Verified verbatim
+// against Scryfall.
 #[test]
 fn carbonize() {
     let (ir, lowered) = parse_two_layer(

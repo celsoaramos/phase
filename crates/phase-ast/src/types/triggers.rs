@@ -410,6 +410,37 @@ pub enum PlaneswalkRole {
     Any,
 }
 
+/// CR 702.24a + CR 702.30a: the upkeep-cost keyword whose payment an
+/// [`TriggerMode::UpkeepCostPaid`] trigger watches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum UpkeepCostKeyword {
+    /// CR 702.24a: "Then you may pay [cost] for each age counter on it."
+    CumulativeUpkeep,
+    /// CR 702.30a: "sacrifice it unless you pay [cost]."
+    Echo,
+}
+
+impl UpkeepCostKeyword {
+    /// CR 702.24a + CR 702.30a: the keyword origin of an ability whose
+    /// pay-or-sacrifice instruction is this keyword's upkeep cost.
+    pub fn from_ability_tag(tag: AbilityTag) -> Option<Self> {
+        match tag {
+            AbilityTag::CumulativeUpkeep => Some(Self::CumulativeUpkeep),
+            AbilityTag::Echo => Some(Self::Echo),
+            AbilityTag::Boast
+            | AbilityTag::Evolve
+            | AbilityTag::Exhaust
+            | AbilityTag::Outlast
+            | AbilityTag::Cycling
+            | AbilityTag::Backup
+            | AbilityTag::PowerUp
+            | AbilityTag::Equip
+            | AbilityTag::Augment
+            | AbilityTag::ClassLevel => None,
+        }
+    }
+}
+
 /// CR 603.2 + CR 603.3a + CR 109.5: which endpoint of a control change a
 /// `ChangesController` trigger's "you" names. `Loses` — "When you lose control
 /// of ~" — is a CR 603.10d look-back trigger; `Gains` — "When you gain control
@@ -627,6 +658,14 @@ pub enum TriggerMode {
     CumulativeUpkeepUnpaid,
     /// CR 702.30: Echo trigger.
     PayEcho,
+    /// CR 702.24a + CR 702.30a + CR 603.2: "Whenever you pay ~'s cumulative
+    /// upkeep" / "When ~'s echo cost is paid" — the controller paid the
+    /// keyword's upkeep cost, so the permanent stays. Matches
+    /// `GameEvent::UpkeepCostPaid` of the same keyword for the permanent named
+    /// by `valid_card`.
+    UpkeepCostPaid {
+        keyword: UpkeepCostKeyword,
+    },
 
     // Tokens — CR 111 (Tokens)
     /// CR 111.1: Triggers when a token is created.
@@ -1012,6 +1051,7 @@ impl TriggerMode {
             | TriggerMode::PayLife
             | TriggerMode::PayCumulativeUpkeep
             | TriggerMode::CumulativeUpkeepUnpaid
+            | TriggerMode::UpkeepCostPaid { .. }
             | TriggerMode::PayEcho
             | TriggerMode::TokenCreated
             | TriggerMode::TokenCreatedOnce
