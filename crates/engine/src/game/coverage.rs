@@ -86,6 +86,14 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
         // marked damage from permanents matching an active such static's
         // `affected` filter. Not registry-keyed (mirrors the marker cluster).
         StaticMode::DamageNotRemovedDuringCleanup
+            // CR 508.1c + CR 509.1b: "can't attack/block unless <companions>
+            // also attack/block" carries a filter, so it is not registry-keyable;
+            // runtime enforcement is combat.rs (`validate_attackers`, the
+            // declaration solver's `CompanionNeed`, and `validate_blockers`).
+            | StaticMode::CombatAlone {
+                requirement: crate::types::statics::CombatAloneRequirement::NeedsCompanions { .. },
+                ..
+            }
             // Fork (MagicFinder) — CR 201.2a: the Odyssey Burst-cycle name alias
             // is read by `FilterProp::Named` (filter.rs) while the card is in an
             // active zone. Not registry-keyed.

@@ -6724,6 +6724,57 @@ fn static_cant_attack_or_block_alone_emits_both() {
     }));
 }
 
+/// CR 508.1c + CR 509.1b: "can't attack/block unless <companions> also
+/// attack/block" — the count of OTHER companions and their filter (read from
+/// the restricted creature: "greater power" is relative to it). A different
+/// verb after the companions, or a non-creature condition, is not this form.
+#[test]
+fn static_cant_attack_unless_companions_parses() {
+    use crate::types::ability::{FilterProp, TypeFilter, TypedFilter};
+    let companions = |text: &str| match parse_static_line(text).map(|d| d.mode) {
+        Some(StaticMode::CombatAlone {
+            action,
+            requirement: CombatAloneRequirement::NeedsCompanions { min_others, filter },
+        }) => Some((action, min_others, filter)),
+        _ => None,
+    };
+    assert_eq!(
+        companions("~ can't attack unless a creature with greater power also attacks."),
+        Some((
+            CombatAloneAction::Attack,
+            1,
+            TargetFilter::Typed(
+                TypedFilter::new(TypeFilter::Creature).properties(vec![FilterProp::PowerGTSource])
+            )
+        ))
+    );
+    assert_eq!(
+        companions("~ can't block unless at least two other creatures block."),
+        Some((
+            CombatAloneAction::Block,
+            2,
+            TargetFilter::Typed(TypedFilter::creature())
+        ))
+    );
+    let (action, min, puma) =
+        companions("~ can't attack unless a black or green creature also attacks.")
+            .expect("Scarred Puma");
+    assert_eq!((action, min), (CombatAloneAction::Attack, 1));
+    assert_ne!(
+        puma,
+        TargetFilter::Typed(TypedFilter::creature()),
+        "{puma:?}"
+    );
+    assert_eq!(
+        companions("~ can't attack unless a creature with greater power also blocks."),
+        None
+    );
+    assert_eq!(
+        companions("~ can't attack unless defending player controls an Island."),
+        None
+    );
+}
+
 #[test]
 fn static_can_only_attack_alone_parses() {
     // CR 508.1c: Master of Cruelties — "can only attack alone" means the

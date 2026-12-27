@@ -1306,6 +1306,21 @@ pub(crate) fn parse_static_line_inner(
     let lower = text.to_lowercase();
     let tp = TextPair::new(&text, &lower);
 
+    // CR 508.1c + CR 509.1b: "~ can't attack unless <companions> also attack"
+    // (Okk, Orcish Conscripts, Scarred Puma). Runs first: the rule-static grammar
+    // and the generic "can't attack" / "can't block" arms would read the
+    // companion clause as an unrecognized condition on a blanket prohibition.
+    if let Some((action, min_others, filter)) = parse_companion_combat_restriction(tp.lower) {
+        return Some(
+            StaticDefinition::new(StaticMode::CombatAlone {
+                action,
+                requirement: CombatAloneRequirement::NeedsCompanions { min_others, filter },
+            })
+            .affected(TargetFilter::SelfRef)
+            .description(text.to_string()),
+        );
+    }
+
     if let Some(def) = super::same_is_true::parse_owned_off_battlefield_type_static(&text, &lower) {
         return Some(def);
     }

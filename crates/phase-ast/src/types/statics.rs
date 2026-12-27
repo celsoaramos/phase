@@ -1070,13 +1070,28 @@ pub enum CombatAloneAction {
     Block,
 }
 
-/// The polarity of a `CombatAlone` static.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// The polarity of a `CombatAlone` static. Not `Hash`: `TargetFilter` is not
+/// (`StaticMode`'s manual `Hash` keys `CombatAlone` by discriminant only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CombatAloneRequirement {
     /// "can't X alone" — the creature must NOT be the sole attacker/blocker.
     NeedsCompanion,
     /// "can only X alone" — the creature must BE the sole attacker; companions are prohibited.
     MustBeSole,
+    /// CR 508.1c + CR 509.1b: "can't attack unless <companions> also attack" /
+    /// "can't block unless <companions> also block" — the creature may attack
+    /// (block) only if at least `min_others` OTHER attacking (blocking)
+    /// creatures match `filter`. The filter is read with the restricted
+    /// creature as its source ("a creature with greater power", Okk), so
+    /// "at least two other creatures" (Orcish Conscripts) is
+    /// `{ min_others: 2, filter: creature }` and "a black or green creature"
+    /// (Scarred Puma) is `{ min_others: 1, filter: black-or-green creature }`.
+    /// The bare `NeedsCompanion` is the `{ 1, any creature }` case, kept as its
+    /// own arm because it carries no filter to evaluate.
+    NeedsCompanions {
+        min_others: u32,
+        filter: crate::types::ability::TargetFilter,
+    },
 }
 
 /// CR 508.5 + CR 802.1: Which defending player a `MaxAttackersEachCombat` cap
@@ -4358,11 +4373,19 @@ impl fmt::Display for StaticMode {
                     CombatAloneAction::Attack => "Attack",
                     CombatAloneAction::Block => "Block",
                 };
-                let r = match requirement {
-                    CombatAloneRequirement::NeedsCompanion => "NeedsCompanion",
-                    CombatAloneRequirement::MustBeSole => "MustBeSole",
-                };
-                write!(f, "CombatAlone({a},{r})")
+                match requirement {
+                    CombatAloneRequirement::NeedsCompanion => {
+                        write!(f, "CombatAlone({a},NeedsCompanion)")
+                    }
+                    CombatAloneRequirement::MustBeSole => write!(f, "CombatAlone({a},MustBeSole)"),
+                    // Debug format, one-way (mirrors CantBeBlockedBy). No from_str reconstruction.
+                    CombatAloneRequirement::NeedsCompanions { min_others, filter } => {
+                        write!(
+                            f,
+                            "CombatAlone({a},NeedsCompanions({min_others},{filter:?}))"
+                        )
+                    }
+                }
             }
             StaticMode::CantCrew => write!(f, "CantCrew"),
             // Debug format, one-way (mirrors CantBeBlockedBy). No from_str reconstruction.

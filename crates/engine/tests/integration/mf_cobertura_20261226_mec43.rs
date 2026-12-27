@@ -5184,3 +5184,206 @@ fn phyrexian_vindicator_sends_prevented_damage_to_another_target() {
     assert_eq!(runner.state().objects[&vindicator].damage_marked, 0);
     assert_eq!(runner.state().players[2].life, p2_life - 2);
 }
+
+// Verbatim Oracle text (Scryfall).
+const OKK: &str = "This creature can't attack unless a creature with greater power also attacks.\nThis creature can't block unless a creature with greater power also blocks.";
+const ORCISH_CONSCRIPTS: &str = "This creature can't attack unless at least two other creatures attack.\nThis creature can't block unless at least two other creatures block.";
+const SCARRED_PUMA: &str =
+    "This creature can't attack unless a black or green creature also attacks.";
+
+#[test]
+fn companion_combat_restrictions_have_no_coverage_gaps() {
+    for (name, subtypes, oracle) in [
+        ("Okk", ["Goblin"], OKK),
+        ("Orcish Conscripts", ["Orc"], ORCISH_CONSCRIPTS),
+        ("Scarred Puma", ["Cat"], SCARRED_PUMA),
+    ] {
+        let gaps = gaps_with_subtypes(name, &[], &["Creature"], &subtypes, oracle);
+        assert!(gaps.is_empty(), "{name} gaps: {gaps:?}");
+    }
+}
+
+/// P0's attack with `restricted` (built from `oracle`) plus the named
+/// companions, each `(name, power, colors)`, at P1. Returns whether the
+/// declaration was accepted.
+fn companion_attack(
+    oracle: &str,
+    restricted_power: i32,
+    companions: &[(&str, i32, Vec<ManaColor>)],
+    declare_restricted: bool,
+) -> bool {
+    use engine::game::combat::AttackTarget;
+    let mut sc = GameScenario::new_n_player(2, 11);
+    sc.at_phase(Phase::PreCombatMain);
+    let restricted = sc
+        .add_creature_from_oracle(P0, "Restricted", restricted_power, 4, oracle)
+        .id();
+    let mut attackers = Vec::new();
+    if declare_restricted {
+        attackers.push((restricted, AttackTarget::Player(P1)));
+    }
+    for (name, power, colors) in companions {
+        let id = sc
+            .add_creature(P0, name, *power, 4)
+            .with_color(colors.clone())
+            .id();
+        attackers.push((id, AttackTarget::Player(P1)));
+    }
+    let mut runner = sc.build();
+    runner.advance_to_combat();
+    runner.declare_attackers(&attackers).is_ok()
+}
+
+/// CR 508.1c: Okk attacks only beside a creature with greater power than its
+/// own — alone, or beside an equal or smaller one, the declaration is illegal.
+/// The companions may still attack without it (the restriction is Okk's).
+#[test]
+fn okk_attacks_only_beside_a_creature_with_greater_power() {
+    assert!(!companion_attack(OKK, 4, &[], true), "alone");
+    assert!(
+        !companion_attack(OKK, 4, &[("Equal", 4, vec![])], true),
+        "equal power is not greater"
+    );
+    assert!(companion_attack(OKK, 4, &[("Giant", 5, vec![])], true));
+    assert!(
+        companion_attack(OKK, 4, &[("Bear", 2, vec![])], false),
+        "control: the companion attacks on its own"
+    );
+}
+
+/// CR 508.1c: Orcish Conscripts needs at least two OTHER attackers; it does not
+/// count itself.
+#[test]
+fn orcish_conscripts_attacks_only_beside_two_other_creatures() {
+    assert!(!companion_attack(
+        ORCISH_CONSCRIPTS,
+        2,
+        &[("One", 2, vec![])],
+        true
+    ));
+    assert!(companion_attack(
+        ORCISH_CONSCRIPTS,
+        2,
+        &[("One", 2, vec![]), ("Two", 1, vec![])],
+        true
+    ));
+}
+
+/// CR 508.1c: Scarred Puma needs a black or green companion; a red one is not
+/// enough.
+#[test]
+fn scarred_puma_attacks_only_beside_a_black_or_green_creature() {
+    assert!(!companion_attack(
+        SCARRED_PUMA,
+        2,
+        &[("Red", 2, vec![ManaColor::Red])],
+        true
+    ));
+    assert!(companion_attack(
+        SCARRED_PUMA,
+        2,
+        &[("Black", 2, vec![ManaColor::Black])],
+        true
+    ));
+    assert!(companion_attack(
+        SCARRED_PUMA,
+        2,
+        &[("Green", 1, vec![ManaColor::Green])],
+        true
+    ));
+}
+
+/// CR 509.1b: Orcish Conscripts (P1's) blocks only beside two other blockers;
+/// Okk blocks only beside a blocker with greater power.
+#[test]
+fn companion_block_restrictions_count_the_other_blockers() {
+    use engine::game::combat::AttackTarget;
+    let blocks_ok = |oracle: &str, power: i32, others: &[i32]| -> bool {
+        let mut sc = GameScenario::new_n_player(2, 13);
+        sc.at_phase(Phase::PreCombatMain);
+        let attacker = sc.add_creature(P0, "Attacker", 3, 3).id();
+        let restricted = sc
+            .add_creature_from_oracle(P1, "Restricted", power, 4, oracle)
+            .id();
+        let mut blocks = vec![(restricted, attacker)];
+        for (i, p) in others.iter().enumerate() {
+            let id = sc.add_creature(P1, &format!("Blocker {i}"), *p, 4).id();
+            blocks.push((id, attacker));
+        }
+        let mut runner = sc.build();
+        runner.advance_to_combat();
+        runner
+            .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
+            .expect("attack");
+        for _ in 0..8 {
+            if matches!(
+                runner.state().waiting_for,
+                engine::types::game_state::WaitingFor::DeclareBlockers { .. }
+            ) {
+                return runner.declare_blockers(&blocks).is_ok();
+            }
+            runner
+                .act(engine::types::actions::GameAction::PassPriority)
+                .expect("pass");
+        }
+        panic!("never reached declare blockers");
+    };
+    assert!(!blocks_ok(ORCISH_CONSCRIPTS, 2, &[1]));
+    assert!(blocks_ok(ORCISH_CONSCRIPTS, 2, &[1, 1]));
+    assert!(!blocks_ok(OKK, 4, &[3]));
+    assert!(blocks_ok(OKK, 4, &[6]));
+}
+
+/// CR 508.1d + CR 508.1c: a creature that must attack is declared by the
+/// engine's own completion only beside enough companions: Orcish Conscripts
+/// with one possible companion stays home, with two it attacks.
+#[test]
+fn orcish_conscripts_completion_respects_its_companions() {
+    use engine::game::combat::AttackTarget;
+    let completed = |companions: usize| -> bool {
+        let mut sc = GameScenario::new_n_player(2, 17);
+        sc.at_phase(Phase::PreCombatMain);
+        let conscripts = sc
+            .add_creature_from_oracle(
+                P0,
+                "Orcish Conscripts",
+                2,
+                2,
+                &format!("{ORCISH_CONSCRIPTS}\nThis creature attacks each combat if able."),
+            )
+            .id();
+        let mut others = Vec::new();
+        for i in 0..companions {
+            others.push(sc.add_creature(P0, &format!("Pal {i}"), 1, 1).id());
+        }
+        let mut runner = sc.build();
+        runner.advance_to_combat();
+        // Declaring the Conscripts alongside every companion is legal exactly
+        // when there are two of them; declaring no one is legal exactly when
+        // the requirement cannot be obeyed (CR 508.1d).
+        let mut all = vec![(conscripts, AttackTarget::Player(P1))];
+        all.extend(others.iter().map(|id| (*id, AttackTarget::Player(P1))));
+        runner.declare_attackers(&all).is_ok()
+    };
+    assert!(!completed(1));
+    assert!(completed(2));
+    let empty_ok = {
+        let mut sc = GameScenario::new_n_player(2, 19);
+        sc.at_phase(Phase::PreCombatMain);
+        sc.add_creature_from_oracle(
+            P0,
+            "Orcish Conscripts",
+            2,
+            2,
+            &format!("{ORCISH_CONSCRIPTS}\nThis creature attacks each combat if able."),
+        );
+        sc.add_creature(P0, "Pal", 1, 1);
+        let mut runner = sc.build();
+        runner.advance_to_combat();
+        runner.declare_attackers(&[]).is_ok()
+    };
+    assert!(
+        empty_ok,
+        "CR 508.1d: with one companion the requirement can't be obeyed, so no attack is legal"
+    );
+}

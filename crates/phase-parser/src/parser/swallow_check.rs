@@ -7280,6 +7280,20 @@ fn detect_condition_unless(
     if evidence.any_static_mode(|m| matches!(m, StaticMode::CantBeBlockedUnlessAllBlock)) {
         return;
     }
+    // CR 508.1c + CR 509.1b: "can't attack unless <companions> also attack" (Okk,
+    // Orcish Conscripts, Scarred Puma) folds its `unless` clause into the
+    // `NeedsCompanions` requirement — the count and filter ARE the condition.
+    if evidence.any_static_mode(|m| {
+        matches!(
+            m,
+            StaticMode::CombatAlone {
+                requirement: crate::types::statics::CombatAloneRequirement::NeedsCompanions { .. },
+                ..
+            }
+        )
+    }) {
+        return;
+    }
     // CR 118.12 + CR 614.1a: replacement-effect `unless` gates. The complete closed set
     // (grep: `rg '^    Unless\w*' types/replacements.rs`) — each is an "unless <clause>"
     // guard folded into the replacement's condition.

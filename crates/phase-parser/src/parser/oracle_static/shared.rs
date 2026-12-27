@@ -13,6 +13,7 @@ use nom::bytes::complete::is_not;
 use nom::character::complete::anychar;
 use nom::combinator::{map_opt, not, peek, success, value};
 use nom::multi::many1;
+use nom::sequence::{delimited, pair};
 
 use crate::parser::oracle_nom::error::oracle_err;
 use crate::types::card_type::PLANESWALKER_SUBTYPES;
@@ -271,6 +272,56 @@ pub(crate) fn parse_alone_combat_restriction(
         opt(tag(".")),
     )
     .parse(input)
+}
+
+/// CR 508.1c + CR 509.1b: "can't attack unless <companions> also attack" /
+/// "can't block unless <companions> also block" — the creature may attack
+/// (block) only alongside at least N OTHER attacking (blocking) creatures of a
+/// kind: "a creature with greater power" (Okk), "at least two other creatures"
+/// (Orcish Conscripts), "a black or green creature" (Scarred Puma). Returns the
+/// combat action, N, and the companion filter (read with the restricted creature
+/// as its source). The verb after the companions must name the same action.
+/// Only the self-referential subject is read ("~ can't attack unless …").
+pub(crate) fn parse_companion_combat_restriction(
+    lower: &str,
+) -> Option<(CombatAloneAction, u32, TargetFilter)> {
+    // The restriction is the creature's own: the subject is the self-reference.
+    let head: OracleResult<'_, CombatAloneAction> = delimited(
+        alt((tag("~ "), tag("this creature "))),
+        alt((
+            value(CombatAloneAction::Attack, tag("can't attack")),
+            value(CombatAloneAction::Block, tag("can't block")),
+        )),
+        tag(" unless "),
+    )
+    .parse(lower);
+    let (rest, action) = head.ok()?;
+    let count: OracleResult<'_, u32> = terminated(
+        alt((
+            preceded(tag("at least "), nom_primitives::parse_number),
+            nom_primitives::parse_number,
+        )),
+        pair(tag(" "), opt(tag("other "))),
+    )
+    .parse(rest);
+    let (rest, min_others) = count.ok()?;
+    let (filter, rest) = parse_type_phrase_folding(rest);
+    if matches!(&filter, TargetFilter::Typed(typed) if typed.type_filters.is_empty()) {
+        return None;
+    }
+    let verb = match action {
+        CombatAloneAction::Attack => " attack",
+        CombatAloneAction::Block => " block",
+    };
+    let (rest, _) = (
+        opt(tag::<_, _, OracleError<'_>>(" also")),
+        tag(verb),
+        opt(tag("s")),
+        opt(tag(".")),
+    )
+        .parse(rest)
+        .ok()?;
+    (rest.trim().is_empty() && min_others > 0).then_some((action, min_others, filter))
 }
 
 /// Try matching a nom `tag()` against the lowercase text, returning the remaining original-case
