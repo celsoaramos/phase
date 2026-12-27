@@ -12172,8 +12172,11 @@ pub(crate) fn possessed_tracked_set_member(
     // CR 701.24d-e: an explicitly designated player remains a participant in a
     // shuffle instruction when the designated set contains zero cards. This
     // cause-filtered ledger is owner-only: controller possession still requires
-    // an actual object whose live/LKI controller can be inspected below.
+    // an actual object whose live/LKI controller can be inspected below. A
+    // qualified population ("who shuffled a nontoken creature into their
+    // library this way", Collision of Realms) needs an actual matching member.
     if matches!(possession, PossessionAxis::Owner)
+        && matches!(filter, TargetFilter::Any)
         && caused_by.is_some_and(|cause| {
             state
                 .tracked_set_participants

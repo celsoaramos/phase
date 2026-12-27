@@ -127444,3 +127444,55 @@ fn for_each_flip_won_counts_after_the_run() {
         assert!(counted, "{name}: counted by the won flips: {next:#?}");
     }
 }
+
+/// CR 701.24c + CR 400.3 + CR 608.2c: "each player who shuffled a <type> into
+/// their library this way <verb>" scopes the verb to the owners of the
+/// preceding owner-library shuffle's matching subjects; "who sacrificed a
+/// <type> this way" keeps the controller axis.
+#[test]
+fn who_this_way_subject_reads_the_producing_actions_possession_axis() {
+    use crate::types::ability::{AbilityKind, PlayerFilter, PossessionAxis, ThisWayCause};
+
+    fn reveal_scope(text: &str) -> PlayerFilter {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let mut node = Some(&def);
+        while let Some(current) = node {
+            if matches!(&*current.effect, Effect::RevealUntil { .. }) {
+                return current.player_scope.clone().expect("scoped reveal");
+            }
+            node = current.sub_ability.as_deref();
+        }
+        panic!("no RevealUntil in {def:?}");
+    }
+
+    let shuffled = reveal_scope(
+        "Each player shuffles all creatures they own into their library. Each player who shuffled a nontoken creature into their library this way reveals cards from the top of their library until they reveal a creature card, then puts that card onto the battlefield and the rest on the bottom of their library in a random order.",
+    );
+    assert!(
+        matches!(
+            &shuffled,
+            PlayerFilter::TrackedSetPossessor {
+                possession: PossessionAxis::Owner,
+                caused_by: Some(ThisWayCause::OwnerLibraryShuffleSubject),
+                filter: TargetFilter::Typed(typed),
+                ..
+            } if typed.type_filters.contains(&TypeFilter::Creature)
+        ),
+        "{shuffled:?}"
+    );
+
+    let sacrificed = reveal_scope(
+        "Each player sacrifices a creature. Each player who sacrificed a creature this way reveals cards from the top of their library until they reveal a creature card, then puts that card onto the battlefield and the rest on the bottom of their library in a random order.",
+    );
+    assert!(
+        matches!(
+            &sacrificed,
+            PlayerFilter::TrackedSetPossessor {
+                possession: PossessionAxis::Controller,
+                caused_by: Some(ThisWayCause::Sacrificed),
+                ..
+            }
+        ),
+        "{sacrificed:?}"
+    );
+}

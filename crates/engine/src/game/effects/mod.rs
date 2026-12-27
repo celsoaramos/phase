@@ -27182,15 +27182,40 @@ pub(crate) fn publish_player_scope_clause_results(
             ClauseLedgerOutcome::Preserve => ledger_before_clause,
         };
     if next_sub_needs_tracked_set(outer) {
-        publish_tracked_set_for_resolution(
-            state,
-            outer,
-            TrackedSetPublicationInput::ResolvedEvents {
+        // CR 701.24c-d + CR 400.3: an owner-library shuffle clause run seat by
+        // seat ("Each player shuffles all creatures they own into their
+        // library") publishes its subject population once for the whole
+        // clause. Each seat leg resolves with the clause's tail detached, so
+        // none of them sees the owner-shuffle consumer; every seat that
+        // completed the clause is a participant even when it moved nothing.
+        let input = match tracked_set_publication_mode(outer) {
+            TrackedSetPublicationMode::Prospective { .. } => {
+                let mut participants: Vec<PlayerId> = affected_ids
+                    .iter()
+                    .filter_map(|id| state.objects.get(id).map(|object| object.owner))
+                    .chain(zero_fill_domain.iter().copied())
+                    .collect();
+                participants.sort_unstable_by_key(|player| player.0);
+                participants.dedup();
+                publish_tracked_set_for_resolution(
+                    state,
+                    outer,
+                    TrackedSetPublicationInput::FinalizedSubjects {
+                        objects: &affected_ids,
+                        participants: &participants,
+                    },
+                );
+                None
+            }
+            TrackedSetPublicationMode::Normal => Some(TrackedSetPublicationInput::ResolvedEvents {
                 ability: scoped_template,
                 events: scoped_events,
                 selection: &[],
-            },
-        );
+            }),
+        };
+        if let Some(input) = input {
+            publish_tracked_set_for_resolution(state, outer, input);
+        }
     }
     let linked_exile = linked_exile_batch_from_events(state, outer.source_id, scoped_events);
     PlayerScopeClauseBatches { linked_exile }

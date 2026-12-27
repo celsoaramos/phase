@@ -1220,3 +1220,87 @@ fn alexander_reads_every_players_revealed_card_and_picks_the_opponent_at_random(
         "different opponents across games: {victims:?}"
     );
 }
+
+// --- Collision of Realms ---------------------------------------------------
+
+const COLLISION_OF_REALMS: &str = "Each player shuffles all creatures they own into their library. Each player who shuffled a nontoken creature into their library this way reveals cards from the top of their library until they reveal a creature card, then puts that card onto the battlefield and the rest on the bottom of their library in a random order.";
+
+fn battlefield_creatures(runner: &GameRunner, p: PlayerId) -> Vec<ObjectId> {
+    runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| {
+            let obj = &runner.state().objects[id];
+            obj.controller == p
+                && obj
+                    .card_types
+                    .core_types
+                    .contains(&engine::types::card_type::CoreType::Creature)
+        })
+        .collect()
+}
+
+fn library_size(runner: &GameRunner, p: PlayerId) -> usize {
+    runner.state().players[p.0 as usize].library.len()
+}
+
+#[test]
+fn collision_of_realms_only_players_who_shuffled_a_nontoken_creature_reveal() {
+    let mut sc = GameScenario::new_n_player(4, 53);
+    sc.at_phase(Phase::PreCombatMain);
+    // P0: two nontoken creatures.
+    sc.add_creature(P0, "Own Bear", 2, 2);
+    sc.add_creature(P0, "Own Wolf", 2, 2);
+    // P1: only a token creature.
+    let token = sc.add_creature(P1, "Spirit Token", 1, 1).id();
+    // P2 owns a creature P3 controls; P3 owns none.
+    let borrowed = sc.add_creature(P2, "Borrowed Giant", 3, 3).id();
+    for p in [P0, P1, P2, P3] {
+        for i in 0..3 {
+            sc.add_card_to_library_top(p, &format!("Filler {} {i}", p.0));
+        }
+        sc.add_creature_to_library_top(p, &format!("Library Beast {}", p.0), 4, 4);
+    }
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Collision of Realms", false, COLLISION_OF_REALMS)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = sc.build();
+    runner.state_mut().objects.get_mut(&token).unwrap().is_token = true;
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&borrowed)
+        .unwrap()
+        .controller = P3;
+    let library_before = [P0, P1, P2, P3].map(|p| library_size(&runner, p));
+    cast(&mut runner, spell);
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    // P0 shuffled two nontoken creatures and put exactly one creature onto
+    // the battlefield from the reveal.
+    assert_eq!(battlefield_creatures(&runner, P0).len(), 1);
+    assert_eq!(library_size(&runner, P0), library_before[0] + 2 - 1);
+    // P1 shuffled only a token (it ceased to exist): no reveal.
+    assert!(battlefield_creatures(&runner, P1).is_empty());
+    assert!(
+        !runner.state().objects.contains_key(&token)
+            || runner.state().objects[&token].zone != Zone::Battlefield
+    );
+    assert_eq!(library_size(&runner, P1), library_before[1]);
+    // CR 400.3: the creature P3 controlled went to its owner P2's library, so P2
+    // reveals and gets a creature; P3 owned no creature and reveals nothing.
+    assert_eq!(battlefield_creatures(&runner, P2).len(), 1);
+    assert_eq!(library_size(&runner, P2), library_before[2] + 1 - 1);
+    assert!(battlefield_creatures(&runner, P3).is_empty());
+    assert_eq!(library_size(&runner, P3), library_before[3]);
+}
