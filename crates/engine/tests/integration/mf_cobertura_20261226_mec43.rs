@@ -6031,3 +6031,252 @@ fn infernal_darkness_has_no_coverage_gaps() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Tetsuo Umezawa, Bartel Runeaxe, Species 8472, Artifact Ward — "can't be the
+// target of <type> spells / abilities from <type> sources" (CR 115.4 + CR
+// 205.2a + CR 205.3: the targeting source's type line).
+// ---------------------------------------------------------------------------
+
+const TETSUO_UMEZAWA: &str = "Tetsuo Umezawa can't be the target of Aura spells.\n{U}{B}{B}{R}, {T}: Destroy target tapped or blocking creature.";
+const BARTEL_RUNEAXE: &str = "Vigilance\nBartel Runeaxe can't be the target of Aura spells.";
+const SPECIES_8472: &str = "Strange new worlds \u{2014} When this creature enters, you gain life equal to the number of differently named lands you control.\nThis creature can't be blocked by artifact creatures.\nThis creature can't be the target of abilities from artifact sources your opponents control.";
+const ARTIFACT_WARD: &str = "Enchant creature\nEnchanted creature can't be blocked by artifact creatures.\nPrevent all damage that would be dealt to enchanted creature by artifact sources.\nEnchanted creature can't be the target of abilities from artifact sources.";
+
+/// What P0 targets with: an Aura spell, or the ping ability of an artifact
+/// creature or of a plain creature.
+#[derive(Clone, Copy)]
+enum TypedProbe {
+    AuraSpell,
+    ArtifactPinger,
+    CreaturePinger,
+}
+
+/// The creatures P0's probe may target on a three-player board `seed` builds.
+fn typed_probe_targets(
+    seed: impl FnOnce(&mut GameScenario) -> Vec<ObjectId>,
+    after_build: impl FnOnce(&mut GameRunner),
+    probe: TypedProbe,
+) -> Vec<ObjectId> {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let watched = seed(&mut sc);
+    let ping = "{T}: This creature deals 1 damage to any target.";
+    let probe_id = match probe {
+        TypedProbe::AuraSpell => sc
+            .add_enchantment_to_hand_from_oracle(P0, "Probe Curse", "")
+            .with_subtypes(vec!["Aura"])
+            .with_mana_cost(ManaCost::zero())
+            .from_oracle_text_with_keywords(
+                &["Enchant"],
+                "Enchant creature\nEnchanted creature gets -1/-1.",
+            )
+            .id(),
+        TypedProbe::ArtifactPinger => sc
+            .add_creature(P0, "Probe Construct", 1, 1)
+            .from_oracle_text(ping)
+            .as_artifact_creature()
+            .id(),
+        TypedProbe::CreaturePinger => sc
+            .add_creature(P0, "Probe Pinger", 1, 1)
+            .from_oracle_text(ping)
+            .id(),
+    };
+    let mut runner = sc.build();
+    after_build(&mut runner);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let action = match probe {
+        TypedProbe::AuraSpell => GameAction::CastSpell {
+            object_id: probe_id,
+            card_id: runner.state().objects[&probe_id].card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+        TypedProbe::ArtifactPinger | TypedProbe::CreaturePinger => {
+            let turn = runner.state().turn_number;
+            let obj = runner.state_mut().objects.get_mut(&probe_id).unwrap();
+            obj.summoning_sick = false;
+            obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+            GameAction::ActivateAbility {
+                source_id: probe_id,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            }
+        }
+    };
+    runner.act(action).expect("the probe announces");
+    let WaitingFor::TargetSelection { target_slots, .. } = &runner.state().waiting_for else {
+        panic!(
+            "expected a target slot, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let legal: Vec<ObjectId> = target_slots
+        .iter()
+        .flat_map(|slot| slot.legal_targets.iter())
+        .filter_map(|t| match t {
+            engine::types::ability::TargetRef::Object(o) => Some(*o),
+            _ => None,
+        })
+        .collect();
+    watched
+        .into_iter()
+        .filter(|id| legal.contains(id))
+        .collect()
+}
+
+/// A legendary creature of P1's with `oracle`, beside a plain Bear of P1's.
+fn aura_proof_board(name: &str, oracle: &str, probe: TypedProbe) -> (bool, bool) {
+    let mut ids = (ObjectId(0), ObjectId(0));
+    let legal = typed_probe_targets(
+        |sc| {
+            let hero = sc.add_creature_from_oracle(P1, name, 3, 3, oracle).id();
+            let bear = sc.add_creature(P1, "Grizzly Bears", 2, 2).id();
+            // A third creature, so an Aura spell's target is chosen, not auto-picked.
+            sc.add_creature(engine::types::player::PlayerId(2), "Hill Giant", 3, 3);
+            ids = (hero, bear);
+            vec![hero, bear]
+        },
+        |_| {},
+        probe,
+    );
+    (legal.contains(&ids.0), legal.contains(&ids.1))
+}
+
+#[test]
+fn tetsuo_umezawa_turns_aura_spells_away_only() {
+    assert_eq!(
+        aura_proof_board("Tetsuo Umezawa", TETSUO_UMEZAWA, TypedProbe::AuraSpell),
+        (false, true),
+        "an Aura spell can't target Tetsuo, but can target the Bear"
+    );
+    assert_eq!(
+        aura_proof_board("Tetsuo Umezawa", TETSUO_UMEZAWA, TypedProbe::ArtifactPinger),
+        (true, true),
+        "an ability is no Aura spell"
+    );
+}
+
+#[test]
+fn bartel_runeaxe_turns_aura_spells_away_only() {
+    assert_eq!(
+        aura_proof_board("Bartel Runeaxe", BARTEL_RUNEAXE, TypedProbe::AuraSpell),
+        (false, true)
+    );
+    assert_eq!(
+        aura_proof_board("Bartel Runeaxe", BARTEL_RUNEAXE, TypedProbe::CreaturePinger),
+        (true, true)
+    );
+}
+
+/// Species 8472 controlled by `owner`; P0 probes. Returns whether it is a legal target.
+fn species_8472_targetable(owner: engine::types::player::PlayerId, probe: TypedProbe) -> bool {
+    let mut species = ObjectId(0);
+    let legal = typed_probe_targets(
+        |sc| {
+            species = sc
+                .add_creature_from_oracle(owner, "Species 8472", 4, 4, SPECIES_8472)
+                .id();
+            // A second creature, so an Aura spell's target is chosen, not auto-picked.
+            sc.add_creature(engine::types::player::PlayerId(2), "Grizzly Bears", 2, 2);
+            vec![species]
+        },
+        |_| {},
+        probe,
+    );
+    legal.contains(&species)
+}
+
+#[test]
+fn species_8472_turns_away_opposing_artifact_abilities() {
+    assert!(
+        !species_8472_targetable(P1, TypedProbe::ArtifactPinger),
+        "an opponent's artifact ability can't target it"
+    );
+    assert!(
+        species_8472_targetable(P1, TypedProbe::CreaturePinger),
+        "a nonartifact source can"
+    );
+    assert!(
+        species_8472_targetable(P1, TypedProbe::AuraSpell),
+        "a spell is no ability"
+    );
+    assert!(
+        species_8472_targetable(P0, TypedProbe::ArtifactPinger),
+        "its controller's own artifact can target it"
+    );
+}
+
+/// A Bear of P1's wearing Artifact Ward (when `warded`). Returns whether it is a legal target.
+fn artifact_ward_targetable(warded: bool, probe: TypedProbe) -> bool {
+    let ids = std::cell::Cell::new((ObjectId(0), None::<ObjectId>));
+    let legal = typed_probe_targets(
+        |sc| {
+            let bear = sc.add_creature(P1, "Grizzly Bears", 2, 2).id();
+            let ward = warded.then(|| {
+                sc.add_enchantment_from_oracle(P1, "Artifact Ward", ARTIFACT_WARD)
+                    .with_subtypes(vec!["Aura"])
+                    .id()
+            });
+            ids.set((bear, ward));
+            vec![bear]
+        },
+        |runner| {
+            let (bear, ward) = ids.get();
+            if let Some(ward) = ward {
+                engine::game::effects::attach::attach_to(runner.state_mut(), ward, bear);
+            }
+        },
+        probe,
+    );
+    legal.contains(&ids.get().0)
+}
+
+#[test]
+fn artifact_ward_turns_away_artifact_abilities() {
+    assert!(!artifact_ward_targetable(true, TypedProbe::ArtifactPinger));
+    assert!(artifact_ward_targetable(true, TypedProbe::CreaturePinger));
+    assert!(
+        artifact_ward_targetable(false, TypedProbe::ArtifactPinger),
+        "without the Aura an artifact ability can target the Bear"
+    );
+}
+
+#[test]
+fn typed_source_targeting_cards_have_no_coverage_gaps() {
+    for (name, keywords, types, subtypes, oracle) in [
+        (
+            "Tetsuo Umezawa",
+            &[][..],
+            &["Creature"][..],
+            &["Human", "Archer"][..],
+            TETSUO_UMEZAWA,
+        ),
+        (
+            "Bartel Runeaxe",
+            &["Vigilance"][..],
+            &["Creature"][..],
+            &["Giant", "Warrior"][..],
+            BARTEL_RUNEAXE,
+        ),
+        (
+            "Species 8472",
+            &[][..],
+            &["Creature"][..],
+            &["Insect", "Beast"][..],
+            SPECIES_8472,
+        ),
+        (
+            "Artifact Ward",
+            &["Enchant"][..],
+            &["Enchantment"][..],
+            &["Aura"][..],
+            ARTIFACT_WARD,
+        ),
+    ] {
+        let gaps = gaps_with_subtypes(name, keywords, types, subtypes, oracle);
+        assert!(gaps.is_empty(), "{name}: {gaps:?}");
+    }
+}

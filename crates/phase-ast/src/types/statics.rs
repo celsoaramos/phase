@@ -2936,11 +2936,28 @@ pub enum TargetingSourceQuality {
     /// only Walls or of abilities that can target only Walls"). A spell that
     /// could also target other objects ("target creature") is not restricted.
     CanTargetOnlySubtype { subtype: String },
+    /// CR 205.2a + CR 205.3: the source carries this card type or subtype —
+    /// "Aura spells" (Tetsuo Umezawa, Bartel Runeaxe), "abilities from artifact
+    /// sources" (Species 8472, Artifact Ward).
+    HasType { word: TargetingSourceTypeWord },
     /// CR 601.2c: no quality — every spell, or every ability, of the restricted
     /// kinds ("can't be the target of abilities your opponents control" —
     /// Shanna, Sisay's Legacy; "can't be the target of spells" — Spectral
     /// Shield). The kind axis (`spells` / `abilities`) carries the restriction.
     Any,
+}
+
+/// CR 205.2a + CR 205.3: one type-line word of a targeting source — a card type
+/// ("artifact sources") or a subtype ("Aura spells").
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum TargetingSourceTypeWord {
+    CardType {
+        card_type: super::card_type::CoreType,
+    },
+    Subtype {
+        subtype: String,
+    },
 }
 
 /// Fieldless discriminant mirror of [`StaticMode`], used for O(1) discriminant-only

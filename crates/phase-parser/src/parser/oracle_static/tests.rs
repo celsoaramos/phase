@@ -4074,6 +4074,75 @@ fn kind_only_targeting_restriction_parses_with_no_quality() {
     );
 }
 
+/// CR 115.4 + CR 205.2a + CR 205.3: a restriction on the targeting source's
+/// type line — "Aura spells" (Tetsuo Umezawa), "abilities from artifact
+/// sources [your opponents control]" (Artifact Ward, Species 8472), both kinds
+/// ("spells or abilities from artifact sources").
+#[test]
+fn typed_source_targeting_restriction_reads_the_type_word() {
+    use crate::types::card_type::CoreType;
+    use crate::types::statics::{
+        TargetingRestriction, TargetingSourceQuality, TargetingSourceTypeWord,
+    };
+    let artifact = TargetingSourceQuality::HasType {
+        word: TargetingSourceTypeWord::CardType {
+            card_type: CoreType::Artifact,
+        },
+    };
+    assert_eq!(
+        classify_cant_be_targeted("can't be the target of aura spells."),
+        Some(CantBeTargetedScope::Restricted(TargetingRestriction {
+            spells: true,
+            abilities: false,
+            quality: TargetingSourceQuality::HasType {
+                word: TargetingSourceTypeWord::Subtype {
+                    subtype: "Aura".to_string(),
+                },
+            },
+            opponents_only: false,
+        }))
+    );
+    assert_eq!(
+        classify_cant_be_targeted("can't be the target of abilities from artifact sources."),
+        Some(CantBeTargetedScope::Restricted(TargetingRestriction {
+            spells: false,
+            abilities: true,
+            quality: artifact.clone(),
+            opponents_only: false,
+        }))
+    );
+    assert_eq!(
+        classify_cant_be_targeted(
+            "can't be the target of abilities from artifact sources your opponents control."
+        ),
+        Some(CantBeTargetedScope::Restricted(TargetingRestriction {
+            spells: false,
+            abilities: true,
+            quality: artifact.clone(),
+            opponents_only: true,
+        }))
+    );
+    assert_eq!(
+        classify_cant_be_targeted(
+            "can't be the target of spells or abilities from artifact sources."
+        ),
+        Some(CantBeTargetedScope::Restricted(TargetingRestriction {
+            spells: true,
+            abilities: true,
+            quality: artifact,
+            opponents_only: false,
+        }))
+    );
+    // Control: a color word still reads as a color quality.
+    assert!(matches!(
+        classify_cant_be_targeted("can't be the target of blue spells."),
+        Some(CantBeTargetedScope::Restricted(TargetingRestriction {
+            quality: TargetingSourceQuality::AnyOf { .. },
+            ..
+        }))
+    ));
+}
+
 /// CR 602.5: Viper's Kiss — "Enchanted creature gets -1/-1, and its activated
 /// abilities can't be activated." must decompose into BOTH the -1/-1 grant AND a
 /// `CantBeActivated` static. Previously the activation prohibition was dropped,
