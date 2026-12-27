@@ -37780,3 +37780,83 @@ fn sorin_minus_six_does_not_count_the_stolen_creature_or_sorin() {
     // CR 608.2c: o Anjo (branco) e o próprio Sorin (branco) não contam.
     assert_eq!(sorin_minus_six(false), (true, true, false));
 }
+
+// ---------------------------------------------------------------------------
+// Eventide's Shadow — "You draw cards and lose life equal to the number of
+// counters removed this way": a compra e a perda de vida leem a mesma contagem.
+// ---------------------------------------------------------------------------
+
+const EVENTIDES_SHADOW: &str = "Remove any number of counters from among permanents on the battlefield. You draw cards and lose life equal to the number of counters removed this way.";
+
+/// P0 tem o Urso com dois marcadores +1/+1; P1 tem o Lobo com um. P0 conjura
+/// Eventide's Shadow e tira, a cada pedido, o que `keep` não guardar. Devolve
+/// (marcadores removidos, cards comprados, vida perdida).
+fn eventides_shadow(keep_one_on_bear: bool) -> (u32, usize, i32) {
+    use engine::types::counter::CounterType;
+    use engine::types::game_state::CounterRemoveChoice;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Eventide's Shadow", false)
+        .from_oracle_text(EVENTIDES_SHADOW)
+        .with_mana_cost(free())
+        .id();
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    s.with_counter(bear, CounterType::Plus1Plus1, 2);
+    let wolf = s.add_creature(P1, "Lobo", 2, 2).id();
+    s.with_counter(wolf, CounterType::Plus1Plus1, 1);
+    for i in 0..6 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let mut runner = s.build();
+    let hand_before = hand_size(&runner, P0) - 1;
+    let life_before = life(&runner, P0);
+    assert!(try_cast(&mut runner, spell), "conjura");
+    let mut removed = 0;
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::RemoveCountersChoice { available, .. } => {
+                let on_bear = st.objects[&bear].counters.values().sum::<u32>() > 0
+                    && available.iter().map(|(_, n)| *n).sum::<u32>()
+                        == st.objects[&bear].counters.values().sum::<u32>();
+                let selections: Vec<CounterRemoveChoice> = available
+                    .iter()
+                    .map(|(counter_type, n)| CounterRemoveChoice {
+                        counter_type: counter_type.clone(),
+                        count: if keep_one_on_bear && on_bear {
+                            n - 1
+                        } else {
+                            *n
+                        },
+                    })
+                    .filter(|choice| choice.count > 0)
+                    .collect();
+                removed += selections.iter().map(|c| c.count).sum::<u32>();
+                GameAction::ChooseCountersToRemove { selections }
+            }
+            other => panic!("pedido inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (
+        removed,
+        hand_size(&runner, P0) - hand_before,
+        life_before - life(&runner, P0),
+    )
+}
+
+#[test]
+fn eventides_shadow_draws_and_loses_life_for_each_counter_removed() {
+    // CR 608.2c: as duas instruções leem os mesmos três marcadores removidos.
+    assert_eq!(eventides_shadow(false), (3, 3, 3));
+}
+
+#[test]
+fn eventides_shadow_counts_only_the_counters_actually_removed() {
+    assert_eq!(eventides_shadow(true), (2, 2, 2));
+}

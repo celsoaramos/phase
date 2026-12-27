@@ -101489,24 +101489,12 @@ fn shared_equal_to_quantity_unparseable_qty_stays_unimplemented() {
 }
 
 /// CR 608.2c: Eventide's Shadow's verbatim second sentence shares a "this
-/// way" look-back (`PreviousEffectAmount`). Each conjunct re-stamps the
-/// previous-effect result, so the distributor must decline instead of cloning
-/// that quantity into a chained conjunct; the clause stays Unimplemented.
-/// Reach-guard: T2 proves the same Draw → LoseLife shape lowers fully when
-/// the shared quantity is not resolution-local.
+/// way" look-back (`PreviousEffectAmount`). A leading draw relays that result
+/// without re-stamping it, so Draw -> LoseLife distributes, each link reading
+/// the counters removed. A leading life loss would re-stamp it before the draw
+/// reads it, so that order still declines and stays Unimplemented.
 #[test]
-fn shared_equal_to_quantity_declines_previous_effect_look_back() {
-    let positive = parse_effect_chain(
-        "You draw cards and lose life equal to its power.",
-        AbilityKind::Spell,
-    );
-    assert_eq!(
-        shared_equal_to_chain_effects(&positive).len(),
-        2,
-        "reach-guard: parseable shared quantity lowers to a two-link chain"
-    );
-    assert_eq!(chain_unimplemented_count(&positive), 0, "reach-guard");
-
+fn shared_equal_to_quantity_previous_effect_look_back_needs_leading_draws() {
     let reads_previous = |effect: &Effect| {
         let mut hit = false;
         effect.for_each_quantity_expr(&mut |qty| {
@@ -101521,18 +101509,27 @@ fn shared_equal_to_quantity_declines_previous_effect_look_back() {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         let effects = shared_equal_to_chain_effects(&def);
         assert!(
-            !effects.windows(2).any(|pair| matches!(
+            effects.windows(2).any(|pair| matches!(
                 pair,
                 [draw @ Effect::Draw { .. }, lose @ Effect::LoseLife { .. }]
                     if reads_previous(draw) && reads_previous(lose)
             )),
-            "{text}: must not chain Draw -> LoseLife sharing a previous-effect quantity, got {effects:?}"
+            "{text}: chains Draw -> LoseLife sharing the previous-effect quantity, got {effects:?}"
         );
         assert!(
-            chain_has_unimplemented(&def),
-            "{text}: declined compound stays Unimplemented, got {def:?}"
+            !chain_has_unimplemented(&def),
+            "{text}: nothing left unread, got {def:?}"
         );
     }
+
+    let lose_first = parse_effect_chain(
+        "Remove any number of counters from among permanents on the battlefield. You lose life and draw cards equal to the number of counters removed this way.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        chain_has_unimplemented(&lose_first),
+        "a leading life loss re-stamps the look-back, so the compound declines, got {lose_first:?}"
+    );
 }
 
 /// CR 608.2c + CR 608.2h: "the number of cards a player discarded this way"
@@ -101631,6 +101628,14 @@ fn shared_equal_to_quantity_declined_compound_never_lowers_partially() {
                 let text = format!("You {first} and {second} equal to {quantity}.");
                 let def = parse_effect_chain(&text, AbilityKind::Spell);
                 let effects = shared_equal_to_chain_effects(&def);
+                // CR 608.2c: a leading draw relays the preceding instruction's
+                // result instead of replacing it, so a "this way" amount after
+                // it is shared, not declined
+                // (`shared_equal_to_quantity_previous_effect_look_back_needs_leading_draws`).
+                if first == "draw cards" && !chain_has_unimplemented(&def) {
+                    assert_eq!(effects.len(), 2, "{text}: {effects:?}");
+                    continue;
+                }
                 assert!(
                     chain_has_unimplemented(&def),
                     "{text}: declined compound must stay Unimplemented, got {effects:?}"

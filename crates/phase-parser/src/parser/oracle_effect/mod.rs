@@ -22608,8 +22608,8 @@ fn parse_equal_to_qty_verb_run(input: &str) -> OracleResult<'_, Vec<EqualToQtyVe
 /// - the previous-effect result — `PreviousEffectAmount` / `PreviousEffectCount`,
 ///   or `EventContextAmount`, whose runtime cascade falls back to
 ///   `last_effect_count` / `last_effect_amount` — which every conjunct
-///   re-stamps as it resolves (Eventide's Shadow: "… equal to the number of
-///   counters removed this way");
+///   re-stamps as it resolves, save a draw relaying `PreviousEffectAmount`
+///   (see [`previous_effect_amount_survives_conjuncts`]);
 /// - the chain tracked set — `TrackedSetSize`, `FilteredTrackedSetSize`, and
 ///   `PropertyAggregate` / `DistinctCardTypes` / `DistinctSubtypes` over a
 ///   chain-set `CardTypeSetSource::TrackedSet` — which the zone changes of a
@@ -22622,6 +22622,27 @@ fn parse_equal_to_qty_verb_run(input: &str) -> OracleResult<'_, Vec<EqualToQtyVe
 /// determines those when it is applied (CR 608.2h).
 fn quantity_reads_chain_local_result(qty: &QuantityExpr) -> bool {
     qty.any_ref(&mut quantity_ref_reads_chain_local_result)
+}
+
+/// CR 608.2c: The one chain-local shared quantity that does survive its
+/// conjuncts — the preceding instruction's result (`PreviousEffectAmount`)
+/// when every conjunct before the last is a draw. A draw whose count is that
+/// result relays it without re-stamping it (the engine's previous-amount
+/// authority leaves the slot standing), so each later conjunct still reads the
+/// instruction the text refers to: Eventide's Shadow, "You draw cards and lose
+/// life equal to the number of counters removed this way". The last conjunct
+/// may re-stamp freely, as nothing in the compound reads after it.
+fn previous_effect_amount_survives_conjuncts(qty: &QuantityExpr, verbs: &[EqualToQtyVerb]) -> bool {
+    let reads_only_previous_amount = !qty.any_ref(&mut |reference| {
+        quantity_ref_reads_chain_local_result(reference)
+            && !matches!(reference, QuantityRef::PreviousEffectAmount { .. })
+    });
+    reads_only_previous_amount
+        && verbs.split_last().is_some_and(|(_, leading)| {
+            leading
+                .iter()
+                .all(|verb| matches!(verb, EqualToQtyVerb::Draw))
+        })
 }
 
 /// Leaf classifier for [`quantity_reads_chain_local_result`]. The match is
@@ -36097,7 +36118,9 @@ fn try_parse_shared_equal_to_quantity_compound(
     // and silently drop the rest, so a decline must be an explicit
     // `Unimplemented` for the whole clause, never `None`.
     let Some(qty) = parse_equal_to_count(rest_lower, ctx).filter(|qty| {
-        !is_difference_anaphor_placeholder(qty) && !quantity_reads_chain_local_result(qty)
+        !is_difference_anaphor_placeholder(qty)
+            && (!quantity_reads_chain_local_result(qty)
+                || previous_effect_amount_survives_conjuncts(qty, &verbs))
     }) else {
         return Some(parsed_clause(Effect::unimplemented(
             "shared_equal_to_quantity_compound",

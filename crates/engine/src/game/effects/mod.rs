@@ -26569,7 +26569,18 @@ fn previous_effect_amount_from_events(
     // you control, then discard that many cards" (Last Stand) controlling no
     // Islands has to discard 0, not inherit the life-gain amount its preceding
     // chain step left behind in `last_effect_amount`.
-    if matches!(ability.effect, Effect::Draw { .. }) {
+    if let Effect::Draw { count, .. } = &ability.effect {
+        // CR 608.2c: a draw whose OWN count is the preceding instruction's
+        // result relays that number to the instructions after it, which name
+        // the same antecedent, not the cards this draw delivered ("You draw
+        // cards and lose life equal to the number of counters removed this
+        // way" — Eventide's Shadow). Leave the slot standing, so a short
+        // library cannot shrink the later amounts.
+        if quantity_expr_any_ref(count, &mut |qty| {
+            matches!(qty, QuantityRef::PreviousEffectAmount { .. })
+        }) {
+            return None;
+        }
         return state.last_effect_count;
     }
 
