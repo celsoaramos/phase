@@ -5213,3 +5213,45 @@ fn tpring_watches_the_creatures_that_fought_this_way() {
         "{effect:#?}"
     );
 }
+
+/// CR 122.1 + CR 608.2c + CR 608.2d: Exotic Pets repeats once per kind of
+/// counter among the creatures you control, putting a counter of that kind on
+/// one of the two Fish, chosen as each placement resolves.
+#[test]
+fn exotic_pets_puts_each_kind_on_a_chosen_fish() {
+    use crate::types::ability::{
+        Effect, QuantityExpr, QuantityRef, TargetChoiceTiming, TargetFilter,
+    };
+    let pets = parse(
+        "Create two 1/1 blue Fish creature tokens with \"This token can't be blocked.\" Then for each kind of counter among creatures you control, put a counter of that kind on either of those tokens.",
+        "Exotic Pets",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    assert_eq!(pets.abilities.len(), 1, "{:#?}", pets.abilities);
+    let spell = &pets.abilities[0];
+    assert!(matches!(&*spell.effect, Effect::Token { .. }), "{spell:#?}");
+    let place = spell.sub_ability.as_deref().expect("placement");
+    assert!(
+        matches!(
+            &*place.effect,
+            Effect::PutChosenCounter {
+                target: TargetFilter::LastCreated,
+                target_condition: None,
+                ..
+            }
+        ),
+        "{place:#?}"
+    );
+    assert_eq!(place.target_choice_timing, TargetChoiceTiming::Resolution);
+    assert!(
+        matches!(
+            place.repeat_for,
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::DistinctCounterKindsAmong { .. }
+            })
+        ),
+        "{place:#?}"
+    );
+}

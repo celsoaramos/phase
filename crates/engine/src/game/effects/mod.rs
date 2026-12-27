@@ -4045,7 +4045,7 @@ fn drain_active_repeat_for(state: &mut GameState, events: &mut Vec<GameEvent>) {
                     bind_iteration_member(&mut iter_ability, member);
                 }
                 if let Some(kind) = kind {
-                    rebind_iterated_counter_kind(&mut iter_ability, kind);
+                    rebind_iterated_counter_kind(state, &mut iter_ability, kind);
                 }
                 &iter_ability
             } else {
@@ -25329,9 +25329,40 @@ fn drive_repeat_for_outermost(
 }
 
 fn rebind_iterated_counter_kind(
+    state: &mut GameState,
     ability: &mut ResolvedAbility,
     kind: crate::types::counter::CounterType,
 ) {
+    // CR 122.1 + CR 608.2c: inside a for-each-kind loop, "put a counter of
+    // that kind on …" (Exotic Pets) names the iterated kind, so the placement
+    // is this iteration's concrete counter of that kind; an untargeted
+    // recipient is then chosen as it resolves (CR 608.2d).
+    if let Effect::PutChosenCounter {
+        target,
+        count,
+        target_condition: None,
+    } = &ability.effect
+    {
+        let target = match target {
+            // CR 608.2d: "either of those tokens" is ONE token the chain
+            // created, chosen as the placement resolves: a described pool of
+            // those tokens, not the whole `LastCreated` referent.
+            TargetFilter::LastCreated => {
+                let created = state.last_created_token_ids.clone();
+                let set = allocate_reveal_population(state, created);
+                TargetFilter::Typed(
+                    TypedFilter::default().properties(vec![FilterProp::InTrackedSet { id: set }]),
+                )
+            }
+            other => other.clone(),
+        };
+        ability.effect = Effect::PutCounter {
+            counter_type: kind,
+            count: count.clone(),
+            target,
+        };
+        return;
+    }
     if let Effect::ChooseOneOf { branches, .. } = &mut ability.effect {
         for branch in branches.iter_mut() {
             if branch.iteration_kind_binding
@@ -34672,6 +34703,7 @@ fn resolve_chain_body(
                     // ChooseOneOf branch to the current counter kind.
                     if kind_driven {
                         rebind_iterated_counter_kind(
+                            state,
                             &mut iter_ability,
                             iterated_counter_kinds[iteration].clone(),
                         );
@@ -34727,7 +34759,12 @@ fn resolve_chain_body(
                             },
                         )
                     })?;
-                } else if (kind_driven || member_driven) && iter_effective.optional {
+                } else if (kind_driven || member_driven)
+                    && (iter_effective.optional
+                        // CR 608.2d: a recipient chosen as the iteration's
+                        // placement resolves is prompted by the chain driver.
+                        || counters::awaits_resolution_recipient_choice(iter_effective))
+                {
                     // CR 608.2c: pass a non-zero depth so the depth==0 prelude
                     // (chain-local state clearing, resolution counter) does not
                     // re-run mid-loop — this iteration continues the current

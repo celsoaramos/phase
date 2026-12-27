@@ -3371,6 +3371,18 @@ pub(super) fn target_choice_timing_for_parsed(
             return TargetChoiceTiming::Resolution;
         }
     }
+    // CR 608.2d: "put a counter of that kind on either of those tokens"
+    // (Exotic Pets) chooses one of the tokens the chain created while the
+    // instruction resolves; the recipient is never a target.
+    if let Effect::PutChosenCounter {
+        target: TargetFilter::LastCreated,
+        ..
+    } = &parsed.effect
+    {
+        if !nom_primitives::scan_contains(&lower, "target ") {
+            return TargetChoiceTiming::Resolution;
+        }
+    }
     // CR 115.10a + CR 608.2d: an untargeted DESCRIBED damage recipient ("a
     // creature or player", "another creature you control") is not announced when
     // the ability goes on the stack — only a thing identified by the word "target"

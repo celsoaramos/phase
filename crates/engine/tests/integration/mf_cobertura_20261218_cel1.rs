@@ -34683,3 +34683,114 @@ fn goldwardens_gambit_spreads_the_equipment_over_the_tokens() {
     all.sort();
     assert_eq!(worn, all, "cada Equipamento numa ficha diferente");
 }
+
+// --- Exotic Pets: one counter of each kind, on either token ---
+
+const EXOTIC_PETS: &str = "Create two 1/1 blue Fish creature tokens with \"This token can't be blocked.\" Then for each kind of counter among creatures you control, put a counter of that kind on either of those tokens.";
+
+/// P0 controla uma criatura com um marcador +1/+1 e outra com um marcador de
+/// escudo, e conjura Exotic Pets. A cada escolha de ficha, `pick` recebe o
+/// índice da escolha e as fichas oferecidas e devolve a escolhida. Devolve os
+/// marcadores de cada ficha, na ordem dos ids, e quantas escolhas houve.
+fn exotic_pets(
+    pick: impl Fn(usize, &[ObjectId]) -> ObjectId,
+) -> (Vec<Vec<(engine::types::counter::CounterType, u32)>>, usize) {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let grown = s.add_creature(P0, "Crescida", 2, 2).id();
+    let shielded = s.add_creature(P0, "Blindada", 2, 2).id();
+    s.with_counter(grown, CounterType::Plus1Plus1, 2);
+    s.with_counter(shielded, CounterType::Shield, 1);
+    // Um marcador numa criatura do oponente não conta.
+    let rival = s.add_creature(P1, "Rival", 2, 2).id();
+    s.with_counter(rival, CounterType::Stun, 1);
+    let spell = s
+        .add_spell_to_hand(P0, "Exotic Pets", true)
+        .with_mana_cost(free())
+        .from_oracle_text(EXOTIC_PETS)
+        .id();
+    let mut runner = s.build();
+    let before: std::collections::HashSet<ObjectId> =
+        runner.state().objects.keys().copied().collect();
+    assert!(try_cast(&mut runner, spell), "conjura Exotic Pets");
+    let mut choices = 0;
+    for _ in 0..60 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::ChooseFromZoneChoice { cards, .. } => {
+                assert_eq!(cards.len(), 2, "as duas fichas são oferecidas: {cards:?}");
+                let chosen = pick(choices, cards);
+                choices += 1;
+                GameAction::SelectCards {
+                    cards: vec![chosen],
+                }
+            }
+            other => panic!("espera inesperada: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let mut tokens: Vec<ObjectId> = st
+        .objects
+        .iter()
+        .filter(|(id, o)| !before.contains(id) && o.zone == Zone::Battlefield && o.is_token)
+        .map(|(id, _)| *id)
+        .collect();
+    tokens.sort();
+    assert_eq!(tokens.len(), 2, "duas fichas de Peixe");
+    let counters = tokens
+        .iter()
+        .map(|id| {
+            let mut list: Vec<(CounterType, u32)> = st.objects[id]
+                .counters
+                .iter()
+                .map(|(kind, n)| (kind.clone(), *n))
+                .collect();
+            list.sort_by_key(|(kind, _)| kind.as_str().to_string());
+            list
+        })
+        .collect();
+    (counters, choices)
+}
+
+/// CR 122.1 + CR 608.2c + CR 608.2d: há dois tipos de marcador entre as
+/// criaturas de P0 (+1/+1 e escudo), então P0 escolhe duas vezes uma das
+/// fichas; cada escolha recebe um marcador daquele tipo. O marcador de
+/// atordoamento da criatura do oponente não entra.
+#[test]
+fn exotic_pets_spreads_one_counter_of_each_kind_over_the_fish() {
+    use engine::types::counter::CounterType;
+    let (counters, choices) = exotic_pets(|i, cards| {
+        let mut sorted = cards.to_vec();
+        sorted.sort();
+        sorted[i % 2]
+    });
+    assert_eq!(choices, 2, "uma escolha por tipo de marcador");
+    let mut all: Vec<(CounterType, u32)> = counters.iter().flatten().cloned().collect();
+    all.sort_by_key(|(kind, _)| kind.as_str().to_string());
+    assert_eq!(
+        all,
+        vec![(CounterType::Plus1Plus1, 1), (CounterType::Shield, 1)],
+        "um marcador de cada tipo, nenhum de atordoamento"
+    );
+    assert!(
+        counters.iter().all(|list| list.len() == 1),
+        "cada ficha recebeu um: {counters:?}"
+    );
+}
+
+/// As duas escolhas podem cair na mesma ficha: ela fica com os dois marcadores.
+#[test]
+fn exotic_pets_can_stack_every_kind_on_one_fish() {
+    let (counters, choices) = exotic_pets(|_, cards| *cards.iter().min().unwrap());
+    assert_eq!(choices, 2);
+    assert_eq!(
+        counters[0].len(),
+        2,
+        "a primeira ficha tem os dois: {counters:?}"
+    );
+    assert!(counters[1].is_empty(), "a segunda não tem nenhum");
+}

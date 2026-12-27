@@ -24038,6 +24038,18 @@ pub(super) fn parse_zone_counter_ast<'a>(
                 count,
                 target_condition,
             }) = super::counter::try_parse_put_chosen_counter(&after_put.to_ascii_lowercase())
+                .filter(|effect| {
+                    // CR 608.2d: a choice among "those tokens" needs a token
+                    // creation earlier in the chain to name them.
+                    ctx.token_created_in_chain
+                        || !matches!(
+                            effect,
+                            Effect::PutChosenCounter {
+                                target: TargetFilter::LastCreated,
+                                ..
+                            }
+                        )
+                })
             {
                 return Some(Ok(ZoneCounterImperativeAst::PutChosenCounter {
                     target,
