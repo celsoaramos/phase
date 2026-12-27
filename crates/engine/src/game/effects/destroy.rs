@@ -236,7 +236,7 @@ fn destroy_single_object_known_no_pause(
 fn destroy_group_start(state: &GameState, ability: &ResolvedAbility, events_len: usize) -> usize {
     match ability.instruction_join.unwrap_or_default() {
         InstructionJoin::ListSlot => crate::game::zones::open_instruction_start(state, events_len),
-        InstructionJoin::Own => events_len,
+        InstructionJoin::Own | InstructionJoin::Repeat => events_len,
     }
 }
 

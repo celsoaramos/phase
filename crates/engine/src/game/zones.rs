@@ -2883,7 +2883,8 @@ fn list_slot_start(
     events_len: usize,
 ) -> Option<OpenInstruction> {
     match node.join {
-        None | Some(InstructionJoin::Own) => None,
+        // A repeat for another subject is an instruction of its own (CR 608.2c).
+        None | Some(InstructionJoin::Own | InstructionJoin::Repeat) => None,
         Some(InstructionJoin::ListSlot) => state
             .last_closed_instruction
             .filter(|closed| {

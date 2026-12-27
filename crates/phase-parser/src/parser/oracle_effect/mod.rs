@@ -45109,6 +45109,60 @@ fn seat_order_is_unobservable(body: &AbilityDefinition) -> bool {
     })
 }
 
+/// CR 608.2c: the instructions "target opponent does the same" repeats — every
+/// clause of the sentence printed just before it ("Draw two cards, then you may
+/// exile a nonland card from your hand …" — The Wedding of River Song). Each is
+/// replicated as printed, with its optionality and guard, for the targeted
+/// player to follow. `None` when that sentence holds a clause a plain replica
+/// cannot carry (its own player scope, an opponent-may, a deferred
+/// continuation, a repeat), so the caller keeps the documented gap.
+fn targeted_opponent_replicas(
+    clauses: &[ClauseIr],
+) -> Option<
+    Vec<(
+        ParsedEffectClause,
+        Option<ClauseBoundary>,
+        bool,
+        Option<AbilityCondition>,
+    )>,
+> {
+    let (last, earlier) = clauses.split_last()?;
+    if last.boundary != Some(ClauseBoundary::Sentence) {
+        return None;
+    }
+    let start = earlier
+        .iter()
+        .rposition(|clause| clause.boundary == Some(ClauseBoundary::Sentence))
+        .map_or(0, |index| index + 1);
+    clauses[start..]
+        .iter()
+        .map(|clause| {
+            let plain = matches!(
+                clause.disposition,
+                ClauseDisposition::Emit {
+                    followup: None,
+                    intrinsic: None,
+                }
+            ) && clause.player_scope.is_none()
+                && clause.opponent_may_scope.is_none()
+                && clause.repeat_for.is_none()
+                && clause.delayed_condition.is_none()
+                && !matches!(
+                    clause.parsed.effect,
+                    Effect::Unimplemented { .. } | Effect::TargetOnly { .. }
+                );
+            plain.then(|| {
+                (
+                    clause.parsed.clone(),
+                    clause.boundary,
+                    clause.is_optional,
+                    clause.condition.clone(),
+                )
+            })
+        })
+        .collect()
+}
+
 /// CR 608.2c + CR 108.3: When an immediately preceding owner-subject clause
 /// establishes the anchor, "each other player" excludes that owner rather than
 /// the ability controller. This helper only strips the subject; the caller owns
@@ -65688,6 +65742,57 @@ fn parse_effect_chain_ir_body(
         // the deferred "each opponent … does the same" fanout slot in cleanly.
         if !builder.is_empty() {
             if let Some(subject) = sequence::try_parse_does_the_same_clause(normalized_text) {
+                if let Some(replicas) = targeted_opponent_replicas(builder.clauses()) {
+                    // CR 115.1 + CR 601.2c: "target opponent" is announced as
+                    // the spell is cast; the head names it, and every replica
+                    // runs for that one player (CR 608.2c: in printed order,
+                    // after the caster's own instructions).
+                    builder
+                        .clause(
+                            normalized_text,
+                            parsed_clause(Effect::TargetOnly {
+                                target: TargetFilter::Typed(
+                                    TypedFilter::default().controller(ControllerRef::Opponent),
+                                ),
+                            }),
+                            Some(ClauseBoundary::Then),
+                            ClauseDisposition::Emit {
+                                followup: None,
+                                intrinsic: None,
+                            },
+                        )
+                        .push();
+                    let last = replicas.len() - 1;
+                    for (index, (parsed, boundary, is_optional, condition)) in
+                        replicas.into_iter().enumerate()
+                    {
+                        builder
+                            .clause(
+                                normalized_text,
+                                parsed,
+                                if index == last {
+                                    chunk.boundary_after
+                                } else {
+                                    boundary
+                                },
+                                ClauseDisposition::Emit {
+                                    followup: None,
+                                    intrinsic: None,
+                                },
+                            )
+                            .is_optional(is_optional)
+                            .condition(condition)
+                            .player_scope(Some(PlayerFilter::TargetPlayer))
+                            .push();
+                        // CR 608.2c: each replica repeats an instruction the
+                        // caster already followed; what it affects joins that
+                        // instruction's "this way" population.
+                        if let Some(pushed) = builder.last_mut() {
+                            pushed.instruction_join = InstructionJoin::Repeat;
+                        }
+                    }
+                    continue;
+                }
                 builder
                     .clause(
                         normalized_text,

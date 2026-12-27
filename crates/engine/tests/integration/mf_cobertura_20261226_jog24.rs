@@ -1419,3 +1419,178 @@ fn guff_rewrites_history_each_controller_digs_their_own_library_and_may_cast() {
     // No land is left in exile: every "rest" went to a library bottom.
     assert!(state.exile.iter().all(|id| !name(id).starts_with("Land")));
 }
+
+// --- The Wedding of River Song ---------------------------------------------
+
+const THE_WEDDING_OF_RIVER_SONG: &str = "Draw two cards, then you may exile a nonland card from your hand with a number of time counters on it equal to its mana value. Then target opponent does the same. Cards exiled this way that don't have suspend gain suspend.\nTime travel. (For each suspended card you own and each permanent you control with a time counter on it, you may add or remove a time counter.)";
+
+struct WeddingIds {
+    runner: GameRunner,
+    mine: ObjectId,
+    theirs: ObjectId,
+}
+
+/// P0 holds a three-mana sorcery; P1 holds a two-mana sorcery with printed
+/// Suspend 4—{U}. P0 and P1 each have two cards to draw; P2 has nothing.
+fn wedding_scenario() -> WeddingIds {
+    use engine::types::mana::ManaCostShard;
+    let mut sc = GameScenario::new_n_player(3, 61);
+    sc.at_phase(Phase::PreCombatMain);
+    for p in [P0, P1, P2] {
+        for i in 0..2 {
+            sc.add_card_to_library_top(p, &format!("Draw {} {i}", p.0));
+        }
+    }
+    let mine = sc
+        .add_spell_to_hand_from_oracle(P0, "Fire Sorcery", false, "Draw a card.")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 2,
+        })
+        .id();
+    let mut theirs = sc.add_spell_to_hand_from_oracle(P1, "Kin Sorcery", false, "Draw a card.");
+    theirs.with_keyword(Keyword::Suspend {
+        count: 4,
+        cost: ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 0,
+        },
+    });
+    let theirs = theirs.with_mana_cost(ManaCost::generic(2)).id();
+    let spell = sc
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "The Wedding of River Song",
+            false,
+            THE_WEDDING_OF_RIVER_SONG,
+        )
+        .with_mana_cost(free())
+        .id();
+    let mut runner = sc.build();
+    runner.cast(spell).target_players(&[P1]).commit();
+    WeddingIds {
+        runner,
+        mine,
+        theirs,
+    }
+}
+
+/// Answers every prompt: each player in `accepting` exiles its staged card.
+/// Returns the players offered the optional exile, in order.
+fn resolve_wedding(ids: &mut WeddingIds, accepting: &[PlayerId]) -> Vec<PlayerId> {
+    let mut offered = Vec::new();
+    for _ in 0..60 {
+        match ids.runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if ids.runner.state().stack.is_empty() => return offered,
+            WaitingFor::Priority { .. } => {
+                act(&mut ids.runner, GameAction::PassPriority);
+            }
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                offered.push(player);
+                act(
+                    &mut ids.runner,
+                    GameAction::DecideOptionalEffect {
+                        accept: accepting.contains(&player),
+                    },
+                );
+            }
+            WaitingFor::EffectZoneChoice { player, cards, .. } => {
+                let staged = if player == P0 { ids.mine } else { ids.theirs };
+                assert!(cards.contains(&staged), "{player:?} may exile {cards:?}");
+                act(
+                    &mut ids.runner,
+                    GameAction::SelectCards {
+                        cards: vec![staged],
+                    },
+                );
+            }
+            // Time travel: only the caster's own suspended card is eligible;
+            // leave its counters as they are.
+            WaitingFor::TimeTravelChoice {
+                player, eligible, ..
+            } => {
+                assert_eq!(player, P0);
+                assert_eq!(eligible, vec![TargetRef::Object(ids.mine)]);
+                act(
+                    &mut ids.runner,
+                    GameAction::SelectTargets {
+                        targets: Vec::new(),
+                    },
+                );
+            }
+            other => {
+                let actions = engine::ai_support::legal_actions(ids.runner.state());
+                panic!("unexpected prompt: {other:?} / {actions:?}");
+            }
+        }
+    }
+    panic!("Wedding did not finish resolving");
+}
+
+/// CR 608.2c + CR 702.62a + CR 611.2c: the caster draws two and may exile a
+/// card with time counters equal to its mana value; then the target opponent
+/// does the same; only the exiled card without suspend gains it (the printed
+/// Suspend 4—{U} survives), and an untargeted opponent does nothing.
+#[test]
+fn wedding_of_river_song_caster_then_target_opponent_draw_and_exile_with_time_counters() {
+    use engine::game::keywords::{effective_suspend_cost, object_has_effective_keyword_kind};
+    use engine::types::counter::CounterType;
+    use engine::types::keywords::KeywordKind;
+    use engine::types::mana::ManaCostShard;
+
+    let mut ids = wedding_scenario();
+    let hand_before = |r: &GameRunner, seat: usize| r.state().players[seat].hand.len();
+    let (h0, h1, h2) = (
+        hand_before(&ids.runner, 0),
+        hand_before(&ids.runner, 1),
+        hand_before(&ids.runner, 2),
+    );
+    let offered = resolve_wedding(&mut ids, &[P0, P1]);
+    let state = ids.runner.state();
+
+    assert_eq!(
+        offered,
+        vec![P0, P1],
+        "the caster decides first, then the target"
+    );
+    // Each of the two drew two cards and exiled one; P2 is untouched.
+    assert_eq!(state.players[0].hand.len(), h0 + 2 - 1);
+    assert_eq!(state.players[1].hand.len(), h1 + 2 - 1);
+    assert_eq!(state.players[2].hand.len(), h2);
+    assert_eq!(state.players[2].library.len(), 2);
+    for (id, mv) in [(ids.mine, 3), (ids.theirs, 2)] {
+        assert_eq!(state.objects[&id].zone, Zone::Exile);
+        assert_eq!(
+            state.objects[&id].counters.get(&CounterType::Time).copied(),
+            Some(mv),
+            "time counters equal to its mana value"
+        );
+        assert!(object_has_effective_keyword_kind(
+            state,
+            id,
+            KeywordKind::Suspend
+        ));
+    }
+    // The card that already had suspend keeps its printed Suspend 4—{U}.
+    assert_eq!(
+        effective_suspend_cost(state, ids.theirs),
+        Some(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 0,
+        })
+    );
+}
+
+/// CR 608.2d: the target opponent's exile is their own choice — declining
+/// leaves the card in hand, after they still drew two.
+#[test]
+fn wedding_of_river_song_target_opponent_may_decline_the_exile() {
+    let mut ids = wedding_scenario();
+    let h1 = ids.runner.state().players[1].hand.len();
+    let offered = resolve_wedding(&mut ids, &[P0]);
+    let state = ids.runner.state();
+    assert_eq!(offered, vec![P0, P1]);
+    assert_eq!(state.objects[&ids.mine].zone, Zone::Exile);
+    assert_eq!(state.objects[&ids.theirs].zone, Zone::Hand);
+    assert_eq!(state.players[1].hand.len(), h1 + 2);
+}

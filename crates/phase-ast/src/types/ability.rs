@@ -44212,6 +44212,12 @@ pub enum InstructionJoin {
     /// preceding sibling began (same verb, same sentence): a further target of
     /// a target list, or a further kind of a counter list.
     ListSlot,
+    /// CR 608.2c: the node repeats an earlier instruction for another subject
+    /// ("Then target opponent does the same" — The Wedding of River Song). It
+    /// is an instruction of its own, but the objects it affects join the
+    /// population that instruction began, so a following "cards exiled this
+    /// way" names every subject's objects.
+    Repeat,
 }
 
 impl InstructionJoin {

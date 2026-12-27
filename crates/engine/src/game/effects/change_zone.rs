@@ -2525,11 +2525,17 @@ pub(super) fn resolve_with_arrivals(
             .any(|zone| !zone.is_public())
             .then_some(scan_zones.clone());
         // CR 608.2c: a later slot of a list instruction ("exile it and up to
-        // one creature …") adds its chosen members to the set the earlier
-        // slots published; any other prompt starts its own.
-        state.list_slot_choice_joins_chain_set = ability.instruction_join
-            == Some(crate::types::ability::InstructionJoin::ListSlot)
-            && state.chain_tracked_set_id.is_some();
+        // one creature …") or a repeat of an earlier instruction for another
+        // subject ("target opponent does the same") adds its chosen members to
+        // the set the earlier instruction published; any other prompt starts
+        // its own.
+        state.list_slot_choice_joins_chain_set = matches!(
+            ability.instruction_join,
+            Some(
+                crate::types::ability::InstructionJoin::ListSlot
+                    | crate::types::ability::InstructionJoin::Repeat
+            )
+        ) && state.chain_tracked_set_id.is_some();
         // CR 608.2d + CR 107.3: an aggregate budget on the selection ("any
         // number of cards with total mana value X or less") binds the choice
         // offered here; X is fixed now, as the choice is made.

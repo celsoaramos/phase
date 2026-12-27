@@ -4131,11 +4131,12 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         // which the referent walk in `oracle_effect::mod` also consults.
         def.sub_link = clause_ir.incoming_link(prev_boundary);
         def.sibling_condition = clause_ir.sibling_condition;
-        // CR 608.2c: a chunk the chunk loop stamped as a further target slot
-        // keeps that identity; a clause parse's own list marker (a splitter
-        // product on the clause head) is never `ListSlot`, so this only adds.
-        if clause_ir.instruction_join == InstructionJoin::ListSlot {
-            def.instruction_join = InstructionJoin::ListSlot;
+        // CR 608.2c: a chunk the chunk loop stamped as a further target slot,
+        // or a repeat of an earlier instruction for another subject, keeps
+        // that identity; a clause parse's own list marker (a splitter product
+        // on the clause head) is never either, so this only adds.
+        if clause_ir.instruction_join != InstructionJoin::Own {
+            def.instruction_join = clause_ir.instruction_join;
         }
         // CR 608.2c + CR 614.1a: carry the clause seam's deferred guard verdict onto the
         // def, so `parser::oracle::resolve_unlowered_guards` can settle it on the

@@ -11161,6 +11161,17 @@ fn defers_conditional_target_selection(sub: &ResolvedAbility) -> bool {
                     target: TargetFilter::ParentTarget,
                     ..
                 }
+            )
+            // CR 601.2c + CR 608.2d: "you may exile a card from your hand"
+            // (The Wedding of River Song) picks only its own card while it
+            // resolves; the targets of the instructions after it are still
+            // announced as the spell is cast.
+            && !matches!(
+                sub.effect,
+                Effect::ChangeZone {
+                    origin: Some(Zone::Hand),
+                    ..
+                }
             ))
 }
 

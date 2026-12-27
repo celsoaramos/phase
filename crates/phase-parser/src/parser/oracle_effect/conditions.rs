@@ -11674,7 +11674,7 @@ fn keyword_presence_kind(keyword: &Keyword) -> Option<crate::types::keywords::Ke
 /// cost ("unearth") does not parse as a concrete `Keyword`, so the kind-level
 /// keyword vocabulary (`parse_leading_keyword_match`) is the fallback; the
 /// whole phrase must be the keyword.
-fn pronoun_keyword_presence_kind(
+pub(super) fn pronoun_keyword_presence_kind(
     keyword_text: &str,
 ) -> Option<crate::types::keywords::KeywordKind> {
     let text = keyword_text.trim();
