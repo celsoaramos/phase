@@ -2675,6 +2675,7 @@ mod tests {
             enters_with_modifications: Default::default(),
             cast_transformed: false,
             additional_cost: None,
+            cast_cost_modifier: None,
             cleanup: ResolutionCastCleanup {
                 source_id: ObjectId(900),
                 offer_id: Some(ResolutionCastOfferId(1)),

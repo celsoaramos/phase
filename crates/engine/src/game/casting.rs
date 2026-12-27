@@ -22478,6 +22478,9 @@ fn install_resolution_cast_permission(
     // and is added to the prepared cast's base below, where a Fuse cast adds
     // its second half.
     let mut alt_ability_cost = None;
+    // CR 601.2f: the grant's own cost change rides the permission, where
+    // `selected_permission_cast_cost_modifier` reads it for the elected cast.
+    let mut cast_cost_modifier = None;
     let (perm_cost, mana_spend_permission, payment_mode, additional_cost) = match &request.cost {
         crate::types::ability::ResolutionCastCost::Free => {
             (ManaCost::zero(), None, CastPaymentMode::Auto, None)
@@ -22487,12 +22490,16 @@ fn install_resolution_cast_permission(
         crate::types::ability::ResolutionCastCost::FullCost {
             mana_spend_permission,
             additional_cost,
-        } => (
-            ManaCost::SelfManaCost,
-            *mana_spend_permission,
-            CastPaymentMode::Manual,
-            additional_cost.clone(),
-        ),
+            cast_cost_modifier: modifier,
+        } => {
+            cast_cost_modifier = modifier.clone();
+            (
+                ManaCost::SelfManaCost,
+                *mana_spend_permission,
+                CastPaymentMode::Manual,
+                additional_cost.clone(),
+            )
+        }
         // CR 118.9 + CR 702.62a: explicit alternative mana cost borrowed from a
         // keyword (e.g. The Face of Boe's suspend cost). The cost is stamped
         // directly — not `SelfManaCost` — so the permission carries the exact
@@ -22536,7 +22543,7 @@ fn install_resolution_cast_permission(
             // leak its own modifications onto this cast.
             enters_with_modifications: request.enters_with_modifications.clone(),
             mana_spend_permission,
-            cast_cost_modifier: None,
+            cast_cost_modifier,
             single_use_group: None,
             alt_ability_cost,
         });
@@ -40776,7 +40783,9 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::PairedWith { reference: filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter }
-        | FilterProp::AbilitySourceMatches { filter } => target_filter_reads_chosen_target(filter, read),
+        | FilterProp::AbilitySourceMatches { filter } => {
+            target_filter_reads_chosen_target(filter, read)
+        }
         // CR 701.3a: the filter-matched host axis nests its own `TargetFilter`, so
         // whether it reads a chosen target is exactly whether that filter does.
         FilterProp::AttachedTo {

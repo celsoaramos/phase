@@ -438,6 +438,12 @@ pub enum ResolutionCastCost {
         /// modifiers apply (CR 601.2f).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         additional_cost: Option<crate::types::mana::ManaCost>,
+        /// CR 601.2f: a cost increase or reduction the granting effect states
+        /// for this cast ("That copy costs {2} less to cast", God-Eternal
+        /// Kefnet), carried on the granted permission and applied to the total
+        /// cost with every other modifier.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cast_cost_modifier: Option<CastCostModifier>,
     },
     /// CR 118.9: Cast paying an alternative cost instead of the mana cost, with
     /// `Auto` payment. A mana alternative (`AbilityCost::Mana`) is borrowed from

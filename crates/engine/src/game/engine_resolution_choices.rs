@@ -4461,6 +4461,7 @@ pub(super) fn handle_resolution_choice(
                         cast_transformed,
                         additional_cost,
                         alternative_cost,
+                        cast_cost_modifier,
                         cleanup,
                     },
             },
@@ -4493,6 +4494,7 @@ pub(super) fn handle_resolution_choice(
                             None => crate::types::ability::ResolutionCastCost::FullCost {
                                 mana_spend_permission,
                                 additional_cost,
+                                cast_cost_modifier,
                             },
                         },
                     },

@@ -1374,6 +1374,9 @@ fn parse_cast_this_way_subject(input: &str) -> OracleResult<'_, PlayerRelation> 
         value(PlayerRelation::All, tag("each spell cast this way")),
         value(PlayerRelation::All, tag("a spell cast this way")),
         value(PlayerRelation::All, tag("spells you cast this way")),
+        // CR 601.2f + CR 707.12: "That copy costs {2} less to cast." (God-Eternal
+        // Kefnet) — the copy the preceding "you may cast the copy" casts.
+        value(PlayerRelation::All, tag("that copy")),
         // CR 601.2f + CR 102.2: "A spell cast by an opponent this way costs {2}
         // more to cast." (Soul Partition) — the grant reaches a player who may
         // not be an opponent, so the rider carries its caster scope.

@@ -36566,6 +36566,76 @@ fn mizzix_mastery_folds_card_copy_cast_to_cr_707_12_effect() {
     ));
 }
 
+/// CR 707.12 + CR 608.2g: a PAID cast of a card copy — "copy it. You may cast
+/// the copy." — is a copy of the referenced object, created in its zone, then
+/// a cast of THAT copy as the ability resolves (never a lingering permission
+/// over the original card). Both the period-split and the "and" forms fold.
+#[test]
+fn paid_card_copy_cast_folds_to_a_copy_of_the_object_and_its_cast() {
+    for text in [
+        "Exile target instant or sorcery card from your graveyard. Copy it. You may cast the copy.",
+        "Exile target instant or sorcery card from your graveyard and copy it. You may cast the copy.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let copy = def.sub_ability.as_deref().expect("copy instruction");
+        assert!(
+            matches!(
+                copy.effect.as_ref(),
+                Effect::CreateCardCopyByName {
+                    template: crate::types::ability::CardCopyTemplate::Object {
+                        of: TargetFilter::ParentTarget
+                    },
+                    ..
+                }
+            ),
+            "{text}: {:?}",
+            copy.effect
+        );
+        let cast = copy.sub_ability.as_deref().expect("cast of the copy");
+        assert!(
+            matches!(
+                cast.effect.as_ref(),
+                Effect::CastFromZone {
+                    target: TargetFilter::LastCreated,
+                    driver: DuringResolution,
+                    without_paying_mana_cost: false,
+                    ..
+                }
+            ),
+            "{text}: {:?}",
+            cast.effect
+        );
+        assert!(cast.optional, "{text}: \"you may cast\"");
+    }
+}
+
+/// CR 601.2f: "That copy costs {2} less to cast." rides the cast of the copy
+/// (God-Eternal Kefnet) instead of being left unparsed.
+#[test]
+fn that_copy_cost_rider_rides_the_cast_of_the_copy() {
+    let def = parse_effect_chain(
+        "Exile target instant card from your graveyard and copy it. You may cast the copy. That copy costs {2} less to cast.",
+        AbilityKind::Spell,
+    );
+    assert!(!chain_has_unimplemented(&def), "{def:?}");
+    let cast = def
+        .sub_ability
+        .as_deref()
+        .and_then(|copy| copy.sub_ability.as_deref())
+        .expect("cast of the copy");
+    let Effect::CastFromZone {
+        cast_cost_modifier: Some(modifier),
+        ..
+    } = cast.effect.as_ref()
+    else {
+        panic!("expected a cost-modified cast, got {:?}", cast.effect);
+    };
+    assert_eq!(
+        *modifier,
+        crate::types::ability::CastCostModifier::reduce(ManaCost::generic(2))
+    );
+}
+
 /// Regression: the period-split two-sentence wording (Mnemonic Deluge class) must
 /// keep folding to `CastCopyOfCard` through the pre-existing fold path — the new
 /// comma+and splitter must not disturb it.

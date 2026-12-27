@@ -1462,16 +1462,20 @@ pub enum NumberDistinctness {
 /// CR 707.12 + CR 707.2: what a created card copy takes its characteristics from.
 /// Parse-detected; static; serialized only when non-default so the existing
 /// `CreateCardCopyByName` card-data stays byte-stable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum CardCopyTemplate {
-    /// A card identified by NAME (the effect's `name`, or the name chosen on the
-    /// source) — materialized from the card registry (Garth One-Eye).
+    /// CR 707.13: a card identified by NAME (the effect's `name`, or the name
+    /// chosen on the source) — materialized from the card registry and created
+    /// outside the game (Garth One-Eye).
     #[default]
     NamedCard,
-    /// "Create a copy of this card": the ability's own source OBJECT, wherever it
-    /// is, read through its current copiable values (Q, Stacking the Deck's
-    /// granted ability on an exiled card).
-    AbilitySource,
+    /// CR 707.12 + CR 707.2: a copy of an OBJECT in the game, read through its
+    /// current copiable values and created in the zone that object is in.
+    /// `of` names the object: `SelfRef` for "create a copy of this card" (Q,
+    /// Stacking the Deck's granted ability on an exiled card), `ParentTarget`
+    /// for "copy it/that card. You may cast the copy." (Kaervek, the Punisher;
+    /// God-Eternal Kefnet's revealed card).
+    Object { of: TargetFilter },
 }
 
 impl CardCopyTemplate {
@@ -14031,6 +14035,13 @@ fn effect_target_parent_ref_slots(effect: &Effect) -> Vec<&TargetFilter> {
         Effect::UnattachAll { attachment, .. } if attachment.is_context_ref() => {
             slots.push(attachment)
         }
+        // CR 707.12 + CR 608.2c: the object a card copy is made of ("exile
+        // target card … and copy it" — Nashi, Moon's Legacy) is the parent's
+        // object, hidden in the template.
+        Effect::CreateCardCopyByName {
+            template: CardCopyTemplate::Object { of },
+            ..
+        } if of.is_context_ref() => slots.push(of),
         _ => {}
     }
     // The mass-population family, via the single authority below so this list
@@ -31412,10 +31423,12 @@ pub enum Effect {
         /// only reading of `name`) or of the ability's own source object.
         #[serde(default, skip_serializing_if = "CardCopyTemplate::is_named_card")]
         template: CardCopyTemplate,
-        /// CR 707.12: where the copy is created. Exile is the default because a
-        /// copy created to be cast has to be somewhere a card can be cast FROM,
-        /// and exile is the zone whose contents are public and untouched by the
-        /// rest of the game state.
+        /// CR 707.13: where a NAMED card's copy is staged. Exile is the default
+        /// because a copy created to be cast has to be somewhere a card can be
+        /// cast FROM, and exile is the zone whose contents are public and
+        /// untouched by the rest of the game state. A copy of an object
+        /// (`CardCopyTemplate::Object`) is instead created in the zone that
+        /// object is in (CR 707.12), so this field does not apply to it.
         #[serde(default = "default_zone_exile")]
         destination: Zone,
         /// CR 707.10: how many copies to create. Defaults to one.

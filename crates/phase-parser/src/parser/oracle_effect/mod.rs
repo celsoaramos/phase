@@ -21568,8 +21568,12 @@ fn try_parse_create_card_copy_by_name(tp: TextPair) -> Option<Effect> {
             CardCopyTemplate::NamedCard,
             tag::<_, _, OracleError<'_>>("the card with the chosen name"),
         ),
-        value(CardCopyTemplate::AbilitySource, tag("this card")),
-        value(CardCopyTemplate::AbilitySource, tag("~")),
+        value(
+            CardCopyTemplate::Object {
+                of: TargetFilter::SelfRef,
+            },
+            alt((tag("this card"), tag("~"))),
+        ),
     )))
     .parse(rest)
     .ok()?;
@@ -57136,9 +57140,80 @@ fn fold_cast_copy_of_card_defs(defs: &mut Vec<AbilityDefinition>) {
             defs[index].repeat_for = None;
             defs[index].repeat_timing = RepeatForTiming::Sequential;
             defs.remove(index + 1);
+        } else if copies_parent_target && is_paid_cast_of_card_copy(&defs[index..=index + 1]) {
+            bind_paid_cast_of_card_copy(&mut defs[index..=index + 1]);
+            index += 2;
         } else {
             index += 1;
         }
+    }
+}
+
+/// Case 3 of [`fold_cast_copy_of_card_defs`]: a PAID cast of a card copy —
+/// "Copy it. You may cast the copy." (Kaervek, the Punisher; Nashi, Moon's
+/// Legacy) / "copy that card and you may cast the copy" (God-Eternal Kefnet).
+///
+/// CR 707.12: the copy is created in the zone the card is in and cast while
+/// the ability resolves, following CR 601.2a–h — its costs are paid (the
+/// printed reminder "You still pay its costs"). It is not a copy of a spell
+/// (CR 707.10: nothing is on the stack to copy), and the default lingering
+/// permission over `ParentTarget` would authorize a cast of the ORIGINAL card.
+/// Only the plain pair is accepted: a stack-copy head with copier, copy
+/// exceptions or a multiplicity, and a cast that is free, timed, foreign or a
+/// play, keep their shapes.
+fn is_paid_cast_of_card_copy(pair: &[AbilityDefinition]) -> bool {
+    let [copy, cast] = pair else {
+        return false;
+    };
+    copy.repeat_for.is_none()
+        && matches!(
+            &*copy.effect,
+            Effect::CopySpell {
+                target: TargetFilter::ParentTarget,
+                copier: None,
+                additional_modifications,
+                starting_loyalty_from_casualty_sacrifice: false,
+                ..
+            } if additional_modifications.is_empty()
+        )
+        && matches!(
+            &*cast.effect,
+            Effect::CastFromZone {
+                target: TargetFilter::ParentTarget,
+                caster: TargetFilter::Controller,
+                without_paying_mana_cost: false,
+                mode: CardPlayMode::Cast,
+                duration: None,
+                driver: CastFromZoneDriver::LingeringPermission {
+                    budget: LingeringCastBudget::PerObject,
+                },
+                ..
+            }
+        )
+}
+
+/// CR 707.12 + CR 608.2g: rewrite the accepted pair into a copy of the
+/// referenced object (`CardCopyTemplate::Object`, created in that object's
+/// zone) and a cast of the copy just created, made as this ability resolves —
+/// the binding [`lower::bind_cast_of_created_card_copy`] gives a named
+/// card's copy, which runs before this fold and so cannot see this pair. The
+/// cast keeps every rider it carries (an alternative cost, "That copy costs {2}
+/// less to cast", its optionality).
+fn bind_paid_cast_of_card_copy(pair: &mut [AbilityDefinition]) {
+    let [copy, cast] = pair else {
+        return;
+    };
+    *copy.effect = Effect::CreateCardCopyByName {
+        name: None,
+        template: CardCopyTemplate::Object {
+            of: TargetFilter::ParentTarget,
+        },
+        destination: Zone::Exile,
+        count: QuantityExpr::Fixed { value: 1 },
+    };
+    if let Effect::CastFromZone { target, driver, .. } = &mut *cast.effect {
+        *target = TargetFilter::LastCreated;
+        *driver = CastFromZoneDriver::DuringResolution;
     }
 }
 

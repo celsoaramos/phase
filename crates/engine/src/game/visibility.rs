@@ -18807,6 +18807,7 @@ mod tests {
                 enters_with_modifications: Default::default(),
                 cast_transformed: false,
                 additional_cost: None,
+                cast_cost_modifier: None,
                 cleanup: offer_cleanup,
                 alternative_cost: None,
             },

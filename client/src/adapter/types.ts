@@ -3091,6 +3091,9 @@ export type CastOfferKind =
       // (Amped Raptor's energy, The Infamous Cruelclaw's discard, Bismuth
       // Mindrender's life). Absent when the offer pays the printed cost.
       alternative_cost?: SerializedAbilityCost;
+      // CR 601.2f: the grant's own cost change ("That copy costs {2} less to
+      // cast", God-Eternal Kefnet). Absent when the grant states none.
+      cast_cost_modifier?: CastCostModifier;
       // CR 614.1a + CR 608.2n: optional cast-this-way redirect.
       graveyard_replacement?: SpellStackToGraveyardReplacement;
       // CR 608.2c + CR 611.2a: optional cast-this-way gains-modifications

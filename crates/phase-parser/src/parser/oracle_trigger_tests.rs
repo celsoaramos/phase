@@ -49416,8 +49416,9 @@ fn q_stacking_the_deck_granted_ability_body_copies_its_own_card_and_casts_the_co
             *granted.effect,
             Effect::CreateCardCopyByName {
                 name: None,
-                template: crate::types::ability::CardCopyTemplate::AbilitySource,
-                destination: Zone::Exile,
+                template: crate::types::ability::CardCopyTemplate::Object {
+                    of: TargetFilter::SelfRef,
+                },
                 ..
             }
         ),

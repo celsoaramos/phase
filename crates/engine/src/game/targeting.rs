@@ -3551,6 +3551,12 @@ pub(crate) fn resolve_event_context_target_for_event_or_state(
                     {
                         return Some(TargetRef::Object(*object_id));
                     }
+                    // CR 701.20a + CR 603.2: "that card" on a "whenever you reveal
+                    // … this way" trigger of a first-draw reveal is the revealed
+                    // card (God-Eternal Kefnet's "copy that card").
+                    crate::types::events::GameEvent::FirstDrawRevealed { object_id, .. } => {
+                        return Some(TargetRef::Object(*object_id));
+                    }
                     // CR 701.17c + CR 603.2: "that card" on a mill trigger is the
                     // milled card, when it is not the trigger source itself (the
                     // source keeps its chosen target). CR 701.17c admits the reference

@@ -37999,7 +37999,7 @@ fn inquisitor_eisenhorn(
         state.waiting_for = WaitingFor::Priority { player: P0 };
     }
     assert!(try_cast(&mut runner, spell), "conjura a compra");
-    let (mut offers, mut revealed) = (0, 0);
+    let (mut offers, mut revealed, mut created) = (0, 0, 0);
     for _ in 0..80 {
         let action = match runner.state().waiting_for.clone() {
             WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
@@ -38020,7 +38020,18 @@ fn inquisitor_eisenhorn(
             .iter()
             .filter(|e| matches!(e, GameEvent::CardsRevealed { .. }))
             .count();
+        // Counted at creation: the legend rule (CR 704.5j) would hide a second
+        // Cherubael from a doubled trigger.
+        created += result
+            .events
+            .iter()
+            .filter(|e| matches!(e, GameEvent::TokenCreated { name, .. } if name == "Cherubael"))
+            .count();
     }
+    assert!(
+        created <= 1,
+        "um único gatilho: {created} Cherubaels criadas"
+    );
     let cherubaels = runner
         .state()
         .battlefield
@@ -38067,4 +38078,212 @@ fn inquisitor_eisenhorn_revealed_creature_creates_nothing() {
 #[test]
 fn inquisitor_eisenhorn_offers_only_the_first_draw_on_any_turn() {
     assert_eq!(inquisitor_eisenhorn(P1, 2, false, true), (1, 1, 0));
+}
+
+// ---------------------------------------------------------------------------
+// God-Eternal Kefnet — "You may reveal the first card you draw each turn as you
+// draw it. Whenever you reveal an instant or sorcery card this way, copy that
+// card and you may cast the copy. That copy costs {2} less to cast."
+// ---------------------------------------------------------------------------
+
+const GOD_ETERNAL_KEFNET: &str = "Flying\nYou may reveal the first card you draw each turn as you draw it. Whenever you reveal an instant or sorcery card this way, copy that card and you may cast the copy. That copy costs {2} less to cast.\nWhen God-Eternal Kefnet dies or is put into exile from the battlefield, you may put it into its owner's library third from the top.";
+
+/// P0 controls God-Eternal Kefnet with `blue` blue mana in the pool and casts
+/// "Draw a card." with "Estudo" ({2}{U} instant: "Draw two cards.") on top of
+/// the library. P0 answers the reveal with `reveal` and the copy's cast with
+/// `cast_copy`. Returns (cards P0 drew, Estudo still in P0's hand, cast offers
+/// seen, mana left in the pool).
+fn god_eternal_kefnet(blue: usize, reveal: bool, cast_copy: bool) -> (usize, bool, usize, u32) {
+    use engine::types::actions::CastChoice;
+    use engine::types::events::GameEvent;
+    use engine::types::game_state::CastOfferKind;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    {
+        let mut b = s.add_creature(P0, "God-Eternal Kefnet", 4, 5);
+        b.with_subtypes(vec!["Zombie", "God"]).as_legendary();
+        b.from_oracle_text_with_keywords(&["Flying"], GOD_ETERNAL_KEFNET);
+    }
+    s.with_mana_pool(
+        P0,
+        (0..blue)
+            .map(|_| ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    s.with_library_top(P0, &["F1", "F2", "F3", "F4"]);
+    let estudo = s
+        .add_spell_to_library_top(P0, "Estudo", true)
+        .from_oracle_text("Draw two cards.")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![engine::types::mana::ManaCostShard::Blue],
+            generic: 2,
+        })
+        .id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Compra", true, "Draw a card.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura a compra");
+    let (mut drawn, mut offers) = (0, 0);
+    for _ in 0..80 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::FirstDrawRevealChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: reveal }
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: cast_copy }
+            }
+            WaitingFor::CastOffer {
+                kind: CastOfferKind::GraveyardPaidCast { hit_card, .. },
+                ..
+            } => {
+                offers += 1;
+                // CR 707.12: the offer is over a copy, never the drawn card.
+                assert_ne!(*hit_card, estudo, "a cópia é conjurada, não a carta");
+                assert_eq!(runner.state().objects[hit_card].name, "Estudo");
+                GameAction::GraveyardPaidCastChoice {
+                    choice: if cast_copy {
+                        CastChoice::Cast
+                    } else {
+                        CastChoice::Decline
+                    },
+                }
+            }
+            WaitingFor::ManaPayment { .. } | WaitingFor::Priority { .. } => {
+                GameAction::PassPriority
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+        let result = runner.act(action).expect("ação aceita");
+        drawn += result
+            .events
+            .iter()
+            .filter(|e| matches!(e, GameEvent::CardDrawn { player_id, .. } if *player_id == P0))
+            .count();
+    }
+    let in_hand = runner.state().objects[&estudo].zone == Zone::Hand;
+    let pool = runner.state().players[0].mana_pool.total() as u32;
+    (drawn, in_hand, offers, pool)
+}
+
+/// CR 707.12 + CR 601.2f: the copy is cast for {2}{U} minus {2} — one blue —
+/// and resolves (two more draws); the revealed card stays in hand.
+#[test]
+fn god_eternal_kefnet_casts_the_copy_for_two_less() {
+    assert_eq!(god_eternal_kefnet(1, true, true), (3, true, 1, 0));
+}
+
+/// Declining the copy's cast: the copy is not cast and no mana is spent.
+#[test]
+fn god_eternal_kefnet_declined_copy_is_not_cast() {
+    let (drawn, in_hand, _, pool) = god_eternal_kefnet(1, true, false);
+    assert_eq!((drawn, in_hand, pool), (1, true, 1));
+}
+
+/// Not revealing the first draw: nothing is copied.
+#[test]
+fn god_eternal_kefnet_unrevealed_card_is_not_copied() {
+    assert_eq!(god_eternal_kefnet(1, false, true), (1, true, 0, 1));
+}
+
+// ---------------------------------------------------------------------------
+// Nashi, Moon's Legacy — "exile up to one target legendary or Rat card from your
+// graveyard and copy it. You may cast the copy." The same piece as Kefnet's
+// copy: a card copy cast while the trigger resolves, paying its costs.
+// ---------------------------------------------------------------------------
+
+const NASHI_MOONS_LEGACY: &str = "Menace, ward {1}\nWhenever Nashi attacks, exile up to one target legendary or Rat card from your graveyard and copy it. You may cast the copy. (You still pay its costs. A copy of a permanent spell becomes a token.)";
+
+/// CR 707.12 + CR 400.7j: the exiled card is found by "copy it", the copy is
+/// created in exile and cast for its own cost ({1}{B}); the exiled card stays
+/// in exile and the resolved copy is a token (the reminder text: "A copy of a
+/// permanent spell becomes a token").
+#[test]
+fn nashi_casts_a_copy_of_the_exiled_rat_card() {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::CastChoice;
+    use engine::types::game_state::CastOfferKind;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let nashi = {
+        let mut b = scenario.add_creature(P0, "Nashi, Moon's Legacy", 3, 4);
+        b.with_subtypes(vec!["Rat", "Shaman"]).as_legendary();
+        b.from_oracle_text_with_keywords(&["Menace", "Ward"], NASHI_MOONS_LEGACY);
+        b.id()
+    };
+    let rat = {
+        let mut b = scenario.add_creature_to_graveyard(P0, "Rat Colony", 2, 1);
+        b.with_subtypes(vec!["Rat"]).with_mana_cost(ManaCost::Cost {
+            shards: vec![engine::types::mana::ManaCostShard::Black],
+            generic: 1,
+        });
+        b.id()
+    };
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&nashi)
+        .unwrap()
+        .entered_battlefield_turn = Some(0);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(nashi, AttackTarget::Player(P1))])
+        .expect("Nashi ataca");
+    // CR 500.5: unspent mana empties as a step ends, so the pool is filled here.
+    for _ in 0..2 {
+        runner.state_mut().players[0].mana_pool.add(ManaUnit::new(
+            ManaType::Black,
+            ObjectId(0),
+            false,
+            vec![],
+        ));
+    }
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(rat)],
+        })
+        .expect("escolhe Rat Colony");
+    let mut copy = None;
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::CastOffer {
+                kind: CastOfferKind::GraveyardPaidCast { hit_card, .. },
+                ..
+            } => {
+                copy = Some(*hit_card);
+                GameAction::GraveyardPaidCastChoice {
+                    choice: CastChoice::Cast,
+                }
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let copy = copy.expect("a cópia é oferecida");
+    assert_ne!(copy, rat, "a cópia é conjurada, não a carta exilada");
+    assert_eq!(runner.state().objects[&rat].zone, Zone::Exile);
+    let tokens: Vec<_> = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let obj = &runner.state().objects[*id];
+            obj.name == "Rat Colony" && obj.is_token && obj.controller == P0
+        })
+        .collect();
+    assert_eq!(tokens.len(), 1, "a cópia resolvida é uma ficha");
+    assert_eq!(
+        runner.state().players[0].mana_pool.total(),
+        0,
+        "pagou {{1}}{{B}}"
+    );
 }

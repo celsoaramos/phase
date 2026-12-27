@@ -19290,7 +19290,9 @@ fn apply_non_priority_pass_action(
         // accepted reveal discloses the card and keys that source's "Whenever
         // you reveal … this way" triggers (CR 603.2); either answer returns
         // to the intercepted priority grant, where the next queued offer (if
-        // any) is flushed.
+        // any) is flushed. The reducer scans this action's events for
+        // triggers itself, so the pipeline below must not scan them again —
+        // a second scan put each "this way" trigger on the stack twice.
         (
             WaitingFor::FirstDrawRevealChoice {
                 player,
@@ -19321,7 +19323,7 @@ fn apply_non_priority_pass_action(
                 state,
                 &mut events,
                 &WaitingFor::Priority { player: holder },
-                !accept,
+                true,
                 false,
             )?
         }

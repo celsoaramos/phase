@@ -1769,6 +1769,11 @@ fn static_mode_is_optional_permission(mode: &StaticMode) -> bool {
             // your opponents control] any time" — opt-in look permission.
             | StaticMode::MayLookAtFaceDown
             | StaticMode::MayChooseNotToUntap
+            // CR 701.20a: "You may reveal the first card you draw each turn as
+            // you draw it" — each reveal is offered to the controller.
+            | StaticMode::RevealFirstDraw {
+                obligation: crate::types::statics::RevealObligation::May,
+            }
             | StaticMode::MayPlayAdditionalLand
             | StaticMode::AdditionalLandDrop { .. }
             | StaticMode::TopOfLibraryCastPermission { .. }

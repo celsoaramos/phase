@@ -19160,6 +19160,12 @@ pub enum CastOfferKind {
         /// an offer that pays the printed cost.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         alternative_cost: Option<crate::types::ability::AbilityCost>,
+        /// CR 601.2f: "That copy costs {2} less to cast" (God-Eternal Kefnet) —
+        /// the offering `CastFromZone`'s cost modifier, threaded into the
+        /// elected permission so the cast is priced with it. `None` for an offer
+        /// whose grant states no cost change.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cast_cost_modifier: Option<crate::types::ability::CastCostModifier>,
         /// The exact frozen policy and delayed-trigger receipt for this offer.
         /// It is transferred unchanged to the temporary cast permission.
         cleanup: crate::types::ability::ResolutionCastCleanup,
@@ -56888,6 +56894,7 @@ mod tests {
                 enters_with_modifications: Default::default(),
                 cast_transformed: false,
                 additional_cost: None,
+                cast_cost_modifier: None,
                 cleanup: crate::types::ability::ResolutionCastCleanup {
                     source_id: source,
                     offer_id: Some(offer_id),
