@@ -8482,11 +8482,45 @@ pub(super) fn strip_player_scope_subject_with_discard_antecedent(
     if let Some((scope, stripped)) = strip_dative_player_counter_subject(text) {
         return (Some(scope), stripped);
     }
+    if let Some((scope, stripped)) =
+        strip_controller_and_each_player_subject(text, discard_antecedent_in_scope)
+    {
+        return (Some(scope), stripped);
+    }
     strip_each_player_subject_with_discard_antecedent(
         text,
         target_anchor_in_scope,
         discard_antecedent_in_scope,
     )
+}
+
+/// CR 109.5 + CR 608.2c: "you and each <population> <verb>" — the controller
+/// joins the player set an "each <population>" subject names, and every member
+/// performs the instruction for themself (Model of Unity: "you and each
+/// opponent who voted for a choice you voted for may scry 2"). The population,
+/// with any relative clause, is read by the same "each …" subject authority;
+/// only an "each" population joins, so "you and target opponent …" keeps its
+/// own (distributive) route.
+fn strip_controller_and_each_player_subject(
+    text: &str,
+    discard_antecedent_in_scope: bool,
+) -> Option<(PlayerFilter, String)> {
+    let lower = text.to_lowercase();
+    let ((), rest) = nom_on_lower(text, &lower, |i| {
+        value((), terminated(tag("you and "), peek(tag("each ")))).parse(i)
+    })?;
+    let (scope, stripped) =
+        strip_each_player_subject_with_discard_antecedent(rest, false, discard_antecedent_in_scope);
+    let member = scope?;
+    if matches!(member, PlayerFilter::Controller | PlayerFilter::All) {
+        return None;
+    }
+    Some((
+        PlayerFilter::AnyOf {
+            filters: vec![PlayerFilter::Controller, member],
+        },
+        stripped,
+    ))
 }
 
 /// CR 108.3 + CR 109.5: "~'s owner draws a card" (Pendant of Prosperity) — the

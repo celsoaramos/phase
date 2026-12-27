@@ -229,3 +229,83 @@ fn grudge_keeper_drains_an_opponent_whose_extra_ballot_left_your_choice() {
     assert_eq!(life(&runner), [20, 18, 20]);
 }
 
+// ---------------------------------------------------------------------------
+// Model of Unity {3} Artifact, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const MODEL_OF_UNITY: &str = "Whenever players finish voting, you and each opponent who voted for \
+a choice you voted for may scry 2.\n{T}: Add one mana of any color.";
+
+/// Model of Unity on the battlefield under P0 (an artifact, not a creature).
+fn unity_vote(ballots: &[&str]) -> Prompts {
+    let mut sc = GameScenario::new_n_player(3, 29);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Bite of the Black Rose", false, BITE_OF_THE_BLACK_ROSE)
+        .id();
+    sc.add_artifact_from_oracle(P0, "Model of Unity", MODEL_OF_UNITY);
+    for p in [P0, P1, P2] {
+        sc.with_library_top(p, &["Lib A", "Lib B", "Lib C", "Lib D", "Lib E"]);
+    }
+    for p in [P1, P2] {
+        for card in ["Card A", "Card B", "Card C"] {
+            sc.add_card_to_hand(p, card);
+        }
+    }
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    let mut prompts = Prompts::default();
+    let mut ballots = ballots.iter();
+    for _ in 0..96 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::VoteChoice { .. } => GameAction::ChooseOption {
+                choice: ballots.next().expect("a ballot for every vote").to_string(),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                prompts.offers.push(player);
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            waiting => {
+                if let WaitingFor::ScryChoice { player, cards } = &waiting {
+                    prompts.scries.push((*player, cards.len()));
+                }
+                engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("a legal answer")
+            }
+        };
+        act(&mut runner, action);
+    }
+    assert!(ballots.next().is_none(), "every ballot was cast");
+    assert!(runner.state().stack.is_empty());
+    prompts
+}
+
+#[test]
+fn model_of_unity_lets_you_and_each_agreeing_opponent_scry_two() {
+    // CR 701.38 + CR 603.2 + CR 109.5: P0 and P1 voted sickness, P2
+    // psychosis. P0 and P1 may scry 2; P2 is not offered.
+    let prompts = unity_vote(&["sickness", "sickness", "psychosis"]);
+    assert_eq!(prompts.offers, vec![P0, P1]);
+    assert_eq!(prompts.scries, vec![(P0, 2), (P1, 2)]);
+}
+
+#[test]
+fn model_of_unity_offers_only_you_when_no_opponent_agreed() {
+    // Control: no opponent voted for P0's choice — only P0 may scry.
+    let prompts = unity_vote(&["psychosis", "sickness", "sickness"]);
+    assert_eq!(prompts.offers, vec![P0]);
+    assert_eq!(prompts.scries, vec![(P0, 2)]);
+}
