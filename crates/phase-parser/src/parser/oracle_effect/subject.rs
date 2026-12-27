@@ -434,6 +434,15 @@ pub(super) fn try_parse_subject_predicate_ast(
         return Some(ast);
     }
 
+    // CR 115.1 + CR 611.2c: "you and target permanent you control each gain
+    // protection from the chosen player until end of turn" (Guardian Archon).
+    // The targeted conjunct needs its own target slot, so the grant is split:
+    // the untargeted subject takes the primary grant and the announced object
+    // takes the same grant as a chained sub-ability.
+    if let Some(ast) = try_parse_subject_and_target_each_keyword_grant(text, ctx) {
+        return Some(ast);
+    }
+
     if let Some(clause) = try_parse_subject_continuous_clause(text, ctx) {
         return Some(subject_predicate_ast_from_clause(
             text,
@@ -2251,6 +2260,76 @@ fn try_parse_anaphor_and_population_keyword_grant(
     if secondary_clause.sub_ability.is_some() {
         return None;
     }
+    let (secondary_def, history) =
+        super::ability_definition_from_clause(AbilityKind::Spell, secondary_clause);
+    if !history.is_empty() {
+        return None;
+    }
+    *ctx = tentative;
+
+    Some(ClauseAst::SubjectPredicate {
+        subject: Box::new(SubjectPhraseAst {
+            affected: Some(primary.affected),
+            target: primary.target,
+            multi_target: None,
+            inherits_parent: primary.inherits_parent,
+            is_optional: primary.is_optional,
+            player_anaphor: primary.player_anaphor,
+        }),
+        predicate: Box::new(PredicateAst::Continuous {
+            effect: primary_clause.effect,
+            duration: primary_clause.duration,
+            sub_ability: Some(Box::new(secondary_def)),
+            onset: primary_clause.entry_onset,
+        }),
+    })
+}
+
+/// CR 115.1 + CR 611.2c + CR 613.1f: "<subject> and <target> each gain
+/// <keyword(s)> [duration]" — Guardian Archon: "You and target permanent you
+/// control each gain protection from the chosen player until end of turn." The
+/// distributive "each" gives every named subject the grant on its own; the
+/// targeted conjunct is announced (CR 115.1) and so cannot join a filter union
+/// (`conjunct_subject_filter`). The untargeted subject takes the primary grant
+/// and the announced object the same grant as a chained sub-ability, the split
+/// [`try_parse_source_and_other_restriction_clause`] makes for restrictions.
+/// Class gate: keyword grants only — a keyword granted twice to one object is
+/// still one keyword, while a P/T change would apply twice (CR 611.2a).
+fn try_parse_subject_and_target_each_keyword_grant(
+    text: &str,
+    ctx: &mut ParseContext,
+) -> Option<ClauseAst> {
+    let lower = text.to_lowercase();
+    let (predicate_lower, subject_lower) = terminated(
+        take_until::<_, _, OracleError<'_>>(" each gain"),
+        tag(" each "),
+    )
+    .parse(lower.as_str())
+    .ok()?;
+    let subject = text[..subject_lower.len()].trim();
+    let predicate = text[text.len() - predicate_lower.len()..].trim();
+    let normalized = deconjugate_verb(predicate);
+    let (grant_text, _) = super::strip_trailing_duration(&normalized);
+    let modifications = parse_continuous_modifications(grant_text);
+    if modifications.is_empty()
+        || !modifications
+            .iter()
+            .all(|m| matches!(m, ContinuousModification::AddKeyword { .. }))
+    {
+        return None;
+    }
+
+    let mut tentative = ctx.clone();
+    let subject_lower = subject.to_lowercase();
+    let (primary, secondary) =
+        parse_source_and_target_subjects(TextPair::new(subject, &subject_lower), &mut tentative)?;
+    let secondary_multi = secondary.multi_target.clone();
+    let primary_clause = build_continuous_clause(primary.clone(), predicate, &tentative, false)?;
+    let mut secondary_clause = build_continuous_clause(secondary, predicate, &tentative, false)?;
+    if primary_clause.sub_ability.is_some() || secondary_clause.sub_ability.is_some() {
+        return None;
+    }
+    secondary_clause.multi_target = secondary_multi;
     let (secondary_def, history) =
         super::ability_definition_from_clause(AbilityKind::Spell, secondary_clause);
     if !history.is_empty() {

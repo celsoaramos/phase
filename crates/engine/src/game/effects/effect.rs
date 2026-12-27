@@ -2267,6 +2267,34 @@ pub(crate) fn snapshot_transient_modifications(
                 // `game/layers.rs`'s existing unresolved handling applies.
                 None => modification.clone(),
             },
+            // CR 608.2h + CR 702.16k: the player sibling of the colour latch
+            // above. "You and target permanent you control each gain protection
+            // from the chosen player until end of turn" (Guardian Archon): the
+            // grant's recipients hold no choice of their own (a player holds none
+            // at all), so "the chosen player" is the granting source's persisted
+            // choice (CR 607.2d), read once as the effect is applied and latched
+            // as that specific player.
+            ContinuousModification::AddKeyword {
+                keyword:
+                    crate::types::keywords::Keyword::Protection(
+                        crate::types::keywords::ProtectionTarget::ChosenPlayer,
+                    ),
+            } => match state
+                .objects
+                .get(&ability.source_id)
+                .and_then(|src| src.chosen_player())
+            {
+                Some(id) => ContinuousModification::AddKeyword {
+                    keyword: crate::types::keywords::Keyword::Protection(
+                        crate::types::keywords::ProtectionTarget::FromPlayer(
+                            crate::types::ability::ControllerRef::SpecificPlayer { id },
+                        ),
+                    ),
+                },
+                // CR 609.3: the source holds no chosen player; leave the payload
+                // for the live layer read.
+                None => modification.clone(),
+            },
             // CR 608.2h + CR 702.16 + CR 205.2a: the card-type sibling of the
             // colour latch above. "Protection from the card type of your choice"
             // (Pippin, Guard of the Citadel) announces its answer `persist: false`,

@@ -4,6 +4,7 @@
 
 use engine::game::combat::AttackTarget;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::events::GameEvent;
 use engine::types::game_state::WaitingFor;
@@ -95,7 +96,7 @@ fn yusri_attacks(number: u32, outcomes: &[bool]) -> YusriRun {
     let mut flips = Vec::new();
     let mut asked = Vec::new();
     let mut pinned = false;
-    let mut record = |events: Vec<GameEvent>, flips: &mut Vec<bool>| {
+    let record = |events: Vec<GameEvent>, flips: &mut Vec<bool>| {
         for event in events {
             if let GameEvent::CoinFlipped { won, .. } = event {
                 flips.push(won);
@@ -209,5 +210,184 @@ fn yusri_four_wins_out_of_five_grant_no_free_casting() {
     assert!(
         !cast_costly_insight(&mut run),
         "four won flips are not five"
+    );
+}
+
+// --- Guardian Archon -----------------------------------------------------------
+
+const GUARDIAN_ARCHON: &str = "Flying\nAs this creature enters, secretly choose an opponent.\nReveal the player you chose: You and target permanent you control each gain protection from the chosen player until end of turn. Activate only once.";
+const BOLT: &str = "This spell deals 2 damage to any target.";
+
+fn free_cost() -> ManaCost {
+    ManaCost::Cost {
+        generic: 0,
+        shards: vec![],
+    }
+}
+
+struct ArchonBoard {
+    runner: GameRunner,
+    archon: ObjectId,
+    bear: ObjectId,
+    other_bear: ObjectId,
+    chosen: PlayerId,
+    other: PlayerId,
+    /// One "deals 2 damage to any target" instant per opponent, by seat.
+    bolts: [ObjectId; 2],
+}
+
+/// Three players: P0 casts Guardian Archon and chooses an opponent as it
+/// enters; P0 also controls two bears; P1 and P2 each hold a damage instant.
+fn archon_board() -> ArchonBoard {
+    let mut sc = GameScenario::new_n_player(3, 23);
+    sc.at_phase(Phase::PreCombatMain);
+    let archon = sc
+        .add_creature_to_hand_from_oracle(P0, "Guardian Archon", 5, 5, GUARDIAN_ARCHON)
+        .with_mana_cost(free_cost())
+        .id();
+    let bear = sc.add_creature(P0, "Bear", 2, 2).id();
+    let other_bear = sc.add_creature(P0, "Other Bear", 2, 2).id();
+    let bolts = [P1, PlayerId(2)].map(|seat| {
+        sc.add_spell_to_hand_from_oracle(seat, "Bolt", true, BOLT)
+            .with_mana_cost(free_cost())
+            .id()
+    });
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&archon].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: archon,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..30 {
+        let waiting = runner.state().waiting_for.clone();
+        if matches!(waiting, WaitingFor::Priority { .. }) {
+            if runner.state().stack.is_empty() {
+                break;
+            }
+            act(&mut runner, GameAction::PassPriority);
+            continue;
+        }
+        let action = engine::ai_support::legal_actions(runner.state())
+            .first()
+            .cloned()
+            .expect("the entry choice offers an opponent");
+        act(&mut runner, action);
+    }
+    let chosen = runner.state().objects[&archon]
+        .chosen_player()
+        .expect("the chosen opponent is kept on the Archon");
+    assert_ne!(chosen, P0, "an opponent is chosen");
+    let other = if chosen == P1 { PlayerId(2) } else { P1 };
+    ArchonBoard {
+        runner,
+        archon,
+        bear,
+        other_bear,
+        chosen,
+        other,
+        bolts,
+    }
+}
+
+impl ArchonBoard {
+    fn give_priority(&mut self, seat: PlayerId) {
+        let state = self.runner.state_mut();
+        state.priority_player = seat;
+        state.waiting_for = WaitingFor::Priority { player: seat };
+    }
+
+    fn bolt_of(&self, seat: PlayerId) -> ObjectId {
+        self.bolts[seat.0 as usize - 1]
+    }
+
+    /// Whether `seat` may choose `target` for its Bolt: the legal set of the
+    /// Bolt's target slot as the engine offers it on cast (CR 601.2c). The
+    /// cast is probed on a copy of the state and the state is restored.
+    fn can_bolt(&mut self, seat: PlayerId, target: TargetRef) -> bool {
+        let saved = self.runner.state().clone();
+        self.give_priority(seat);
+        let bolt = self.bolt_of(seat);
+        let card_id = self.runner.state().objects[&bolt].card_id;
+        act(
+            &mut self.runner,
+            GameAction::CastSpell {
+                object_id: bolt,
+                card_id,
+                targets: vec![],
+                payment_mode: Default::default(),
+            },
+        );
+        let WaitingFor::TargetSelection { target_slots, .. } =
+            self.runner.state().waiting_for.clone()
+        else {
+            panic!(
+                "Bolt asks for its target, got {:?}",
+                self.runner.state().waiting_for
+            );
+        };
+        *self.runner.state_mut() = saved;
+        target_slots[0].legal_targets.contains(&target)
+    }
+}
+
+#[test]
+fn guardian_archon_shields_you_and_the_target_from_the_chosen_player_only() {
+    let mut board = archon_board();
+    let (archon, bear, other_bear, chosen, other) = (
+        board.archon,
+        board.bear,
+        board.other_bear,
+        board.chosen,
+        board.other,
+    );
+    board.give_priority(P0);
+    board
+        .runner
+        .activate(archon, 0)
+        .target_object(bear)
+        .try_resolve()
+        .expect("the reveal ability is activated");
+    // CR 702.16b + CR 702.16k: the chosen player can't target you or the
+    // target permanent with a spell they control.
+    assert!(!board.can_bolt(chosen, TargetRef::Player(P0)));
+    assert!(!board.can_bolt(chosen, TargetRef::Object(bear)));
+    // Control: a permanent the ability did not target stays targetable.
+    assert!(board.can_bolt(chosen, TargetRef::Object(other_bear)));
+    // Control: the other opponent is not the chosen player.
+    assert!(board.can_bolt(other, TargetRef::Player(P0)));
+    // ... and its Bolt resolves against P0.
+    board.give_priority(other);
+    let bolt = board.bolt_of(other);
+    board.runner.cast(bolt).target_player(P0).resolve();
+    assert_eq!(life(&board.runner, P0), 18);
+}
+
+#[test]
+fn guardian_archon_activates_only_once() {
+    let mut board = archon_board();
+    let (archon, bear) = (board.archon, board.bear);
+    board.give_priority(P0);
+    board
+        .runner
+        .activate(archon, 0)
+        .target_object(bear)
+        .try_resolve()
+        .expect("first activation");
+    board.give_priority(P0);
+    assert!(
+        board
+            .runner
+            .act(GameAction::ActivateAbility {
+                source_id: archon,
+                ability_index: 0,
+                payment_mode: Default::default(),
+            })
+            .is_err(),
+        "CR 602.5b: \"Activate only once\" refuses a second activation"
     );
 }

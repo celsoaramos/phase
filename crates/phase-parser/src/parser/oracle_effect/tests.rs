@@ -127769,3 +127769,64 @@ fn coin_flip_tallies_and_a_turn_long_hand_free_cast_parse_from_one_chain() {
         }
     ));
 }
+
+/// CR 115.1 + CR 611.2c: "<subject> and target <object> each gain <keyword>"
+/// splits into an untargeted grant on the subject and the same grant on the
+/// announced object as a chained sub-ability. Control: a P/T change ("each
+/// get +1/+1") is outside the keyword-only class and is not split this way.
+#[test]
+fn subject_and_target_each_gain_a_keyword_split_into_two_grants() {
+    let parsed = parse_oracle_text(
+        "Flying\nAs this creature enters, secretly choose an opponent.\nReveal the player you chose: You and target permanent you control each gain protection from the chosen player until end of turn. Activate only once.",
+        "Guardian Archon",
+        &boon_strings(&["Flying"]),
+        &boon_strings(&["Creature"]),
+        &boon_strings(&["Archon"]),
+    );
+    assert!(
+        outer_gap_names(&parsed).is_empty(),
+        "{:?}",
+        outer_gap_names(&parsed)
+    );
+    let activated = parsed
+        .abilities
+        .iter()
+        .find(|def| def.kind == AbilityKind::Activated)
+        .expect("the reveal ability");
+    let grants_protection = |def: &AbilityDefinition| match &*def.effect {
+        Effect::GenericEffect {
+            static_abilities, ..
+        } => static_abilities.iter().any(|st| {
+            st.modifications.iter().any(|m| {
+                matches!(
+                    m,
+                    ContinuousModification::AddKeyword {
+                        keyword: Keyword::Protection(crate::types::ProtectionTarget::ChosenPlayer)
+                    }
+                )
+            })
+        }),
+        _ => false,
+    };
+    assert!(grants_protection(activated), "{:?}", activated.effect);
+    let secondary = activated
+        .sub_ability
+        .as_deref()
+        .expect("the targeted permanent's grant");
+    assert!(grants_protection(secondary), "{:?}", secondary.effect);
+    assert!(
+        matches!(
+            &*secondary.effect,
+            Effect::GenericEffect {
+                target: Some(TargetFilter::Typed(_)),
+                ..
+            }
+        ),
+        "the permanent is announced as a target: {:?}",
+        secondary.effect
+    );
+    assert!(activated
+        .activation_restrictions
+        .contains(&crate::types::ability::ActivationRestriction::OnlyOnce));
+}
+
