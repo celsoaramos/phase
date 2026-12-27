@@ -25353,6 +25353,147 @@ fn clause_is_pay_to_end_effect_termination(source_text: &str) -> bool {
     )
 }
 
+/// CR 705.1 + CR 608.2c: "Flip a coin for each <player set>. For each flip you
+/// win, <A>. For each flip you lose, <B>" (Mutalith Vortex Beast: "flip a coin
+/// for each opponent you have … this creature deals 3 damage to that player").
+/// Each coin belongs to one player of the set, so the flip runs once per member
+/// of that player set, and "that player" in a branch is the member whose coin
+/// it was. Within one resolution no player receives priority and no
+/// state-based action is checked (CR 608.2 + CR 704.3), so carrying out each
+/// coin's branch right after its flip is indistinguishable from flipping all
+/// coins first.
+fn parse_coin_flip_per_player_ir(
+    text: &str,
+    kind: AbilityKind,
+    ctx: &ParseContext,
+) -> Option<EffectChainIr> {
+    let lower = text.to_lowercase();
+    let ((scope, branches), _) = nom_on_lower(text, &lower, |input| {
+        let (input, _) = tag("flip a coin for each ").parse(input)?;
+        let (input, scope) = alt((
+            value(
+                PlayerFilter::Opponent,
+                alt((tag("opponent you have"), tag("opponent"))),
+            ),
+            value(PlayerFilter::All, tag("player")),
+        ))
+        .parse(input)?;
+        let (input, _) = tag(". ").parse(input)?;
+        let (input, branches) = separated_list1(
+            tag(" "),
+            (
+                preceded(
+                    tag("for each flip you "),
+                    alt((value(true, tag("win")), value(false, tag("lose")))),
+                ),
+                preceded(
+                    tag(", "),
+                    terminated(
+                        nom::bytes::complete::take_till1(|c: char| c == '.'),
+                        opt(tag(".")),
+                    ),
+                ),
+            ),
+        )
+        .parse(input)?;
+        let (input, _) = eof.parse(input)?;
+        let branches: Vec<(bool, String)> = branches
+            .into_iter()
+            .map(|(won, body)| (won, body.to_string()))
+            .collect();
+        Ok((input, (scope, branches)))
+    })?;
+    let mut win_effect = None;
+    let mut lose_effect = None;
+    for (won, body) in branches {
+        let slot = if won {
+            &mut win_effect
+        } else {
+            &mut lose_effect
+        };
+        if slot.is_some() {
+            return None;
+        }
+        let mut branch_ctx = ctx.clone();
+        let mut def = parse_effect_chain_with_context_and_provenance(
+            &body,
+            AbilityKind::Spell,
+            &mut branch_ctx,
+        )
+        .value;
+        if flip_branch_has_gap(&def) {
+            return None;
+        }
+        // CR 608.2c: "that player" is the member whose coin this is.
+        bind_flip_player_anaphor(&mut def);
+        *slot = Some(Box::new(def));
+    }
+    let mut builder = ClauseIrBuilder::new(text);
+    builder
+        .clause(
+            text,
+            parsed_clause(Effect::FlipCoins {
+                flips: crate::types::ability::CoinFlipRun::single(),
+                win_effect,
+                lose_effect,
+                // CR 109.5: "you" flips every coin; the per-player fan-out rebinds
+                // the runtime controller to each member, so the printed
+                // controller is named explicitly.
+                flipper: TargetFilter::OriginalController,
+            }),
+            None,
+            ClauseDisposition::Emit {
+                followup: None,
+                intrinsic: None,
+            },
+        )
+        .player_scope(Some(scope))
+        .push();
+    Some(EffectChainIr {
+        clauses: builder.finish(),
+        kind,
+        continuation_kind: Some(kind),
+        player_scope_rewrite: PlayerScopeRewrite::Preserve,
+        chain_rounding: None,
+        actor: ctx.actor.clone(),
+        in_trigger: ctx.in_trigger,
+        repeat_until: None,
+        injected_color_choice: InjectedColorChoice::Permitted,
+    })
+}
+
+/// A coin branch that did not parse leaves the whole sentence to the
+/// ordinary chain parser and its honest gap.
+fn flip_branch_has_gap(def: &AbilityDefinition) -> bool {
+    let mut cursor = Some(def);
+    while let Some(node) = cursor {
+        if matches!(*node.effect, Effect::Unimplemented { .. }) {
+            return true;
+        }
+        cursor = node.sub_ability.as_deref();
+    }
+    false
+}
+
+/// CR 608.2c + CR 109.5: bind a per-player coin branch's player references
+/// inside the fan-out: the "that player" recipient the event-context reader
+/// lowered to the triggering player names the player whose coin was flipped
+/// (the iterated member), and "you" stays the printed controller, which the
+/// fan-out would otherwise rebind to that member.
+fn bind_flip_player_anaphor(def: &mut AbilityDefinition) {
+    let mut cursor = Some(def);
+    while let Some(node) = cursor {
+        if let Some(target) = node.effect.target_filter_mut() {
+            match target {
+                TargetFilter::TriggeringPlayer => *target = TargetFilter::ScopedPlayer,
+                TargetFilter::Controller => *target = TargetFilter::OriginalController,
+                _ => {}
+            }
+        }
+        cursor = node.sub_ability.as_deref_mut();
+    }
+}
+
 /// CR 705.1 + CR 608.2c: "Flip a coin for each <permanents>. Destroy each <permanents>
 /// whose coin comes up tails" (Rakdos, the Showstopper): one coin per object of the
 /// population, and the object whose own coin was lost (tails) or won (heads) is destroyed.
@@ -63824,6 +63965,9 @@ fn parse_effect_chain_ir_body(
         return ir;
     }
     if let Some(ir) = parse_coin_flip_per_object_ir(text, kind, ctx) {
+        return ir;
+    }
+    if let Some(ir) = parse_coin_flip_per_player_ir(text, kind, ctx) {
         return ir;
     }
     if let Some(ir) = parse_balance_equalization_ir(text, kind, ctx) {

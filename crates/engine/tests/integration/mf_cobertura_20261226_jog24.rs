@@ -861,3 +861,100 @@ fn anrakyr_casts_an_artifact_from_hand_for_life_and_declining_casts_nothing() {
         Zone::Graveyard
     );
 }
+
+// ---------------------------------------------------------------------------
+// Mutalith Vortex Beast {4}{R} Creature — Mutant Beast 5/5, verbatim Scryfall
+// Oracle text.
+// ---------------------------------------------------------------------------
+
+const MUTALITH_VORTEX_BEAST: &str = "Trample\nWarp Vortex — When this creature enters, flip a \
+coin for each opponent you have. For each flip you win, draw a card. For each flip you lose, \
+this creature deals 3 damage to that player.";
+
+const P3: PlayerId = PlayerId(3);
+
+/// Makes the next coin flips come out as `outcomes` (true = won).
+fn pin_flips(runner: &mut GameRunner, outcomes: &[bool]) {
+    use engine::types::game_state::{GameRng, RandomDraw};
+    use rand::Rng;
+    let seed = (0..100_000)
+        .find(|&seed| {
+            let mut rng = GameRng::seed_from_u64(seed);
+            outcomes
+                .iter()
+                .all(|&won| rng.draw(RandomDraw::Outcome).random_bool(0.5) == won)
+        })
+        .expect("a seed yields the requested flips");
+    let state = runner.state_mut();
+    state.rng_seed = seed;
+    state.rng_word_pos = 0;
+    state.rng = GameRng::seed_from_u64(seed);
+}
+
+/// P0 casts Mutalith Vortex Beast in a four-player game; its enters trigger
+/// resolves with the flips pinned to `outcomes`. Returns the runner and the
+/// flip results in the order they happened.
+fn mutalith_enters(outcomes: &[bool]) -> (GameRunner, Vec<(PlayerId, bool)>) {
+    let mut sc = GameScenario::new_n_player(4, 41);
+    sc.at_phase(Phase::PreCombatMain);
+    let beast = sc
+        .add_creature_to_hand_from_oracle(P0, "Mutalith Vortex Beast", 5, 5, MUTALITH_VORTEX_BEAST)
+        .with_mana_cost(free())
+        .id();
+    for i in 0..5 {
+        sc.add_card_to_library_top(P0, &format!("Library Card {i}"));
+    }
+    let mut runner = sc.build();
+    cast(&mut runner, beast);
+    act(&mut runner, GameAction::PassPriority);
+    let mut flips = Vec::new();
+    let mut pinned = false;
+    for _ in 0..40 {
+        if !pinned
+            && runner.state().stack.len() == 1
+            && runner.state().objects[&beast].zone == Zone::Battlefield
+        {
+            pin_flips(&mut runner, outcomes);
+            pinned = true;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                for event in act(&mut runner, GameAction::PassPriority) {
+                    if let GameEvent::CoinFlipped { player_id, won } = event {
+                        flips.push((player_id, won));
+                    }
+                }
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert!(pinned, "the enters trigger went on the stack");
+    (runner, flips)
+}
+
+#[test]
+fn mutalith_vortex_beast_flips_once_per_opponent_and_damages_only_losers() {
+    let (runner, flips) = mutalith_enters(&[true, false, false]);
+    // CR 705.1: one coin per opponent, each flipped by Mutalith's controller.
+    assert_eq!(flips, vec![(P0, true), (P0, false), (P0, false)]);
+    let life = |p: PlayerId| runner.state().players[p.0 as usize].life;
+    // Opponents in turn order from P0: the won flip was P1's coin, the lost
+    // ones P2's and P3's — 3 damage to each of those players, none to P1.
+    assert_eq!(life(P1), 20);
+    assert_eq!(life(P2), 17);
+    assert_eq!(life(P3), 17);
+    assert_eq!(life(P0), 20);
+    assert_eq!(hand_size(&runner, P0), 1);
+}
+
+#[test]
+fn mutalith_vortex_beast_draws_for_every_won_flip_and_deals_no_damage() {
+    let (runner, flips) = mutalith_enters(&[true, true, true]);
+    assert_eq!(flips.len(), 3);
+    let life = |p: PlayerId| runner.state().players[p.0 as usize].life;
+    for p in [P1, P2, P3] {
+        assert_eq!(life(p), 20);
+    }
+    assert_eq!(hand_size(&runner, P0), 3);
+}
