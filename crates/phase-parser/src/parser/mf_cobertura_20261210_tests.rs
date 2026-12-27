@@ -5937,3 +5937,42 @@ fn target_shares_most_common_color_condition() {
         );
     }
 }
+
+/// CR 102.3 + CR 102.4: "each player on your team" is every player who is not
+/// your opponent (only you outside a team game), and "each player who
+/// discarded a card this way" reads the optional discard it fans out over
+/// (Azra Bladeseeker).
+#[test]
+fn each_player_on_your_team_discard_then_draw() {
+    use crate::types::ability::{PlayerFilter, PlayerRelation};
+    use crate::types::event_kinds::PlayerActionKind;
+    let card = parse(
+        "When this creature enters, each player on your team may discard a card, then each player who discarded a card this way draws a card.",
+        "Azra Bladeseeker",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let execute = card.triggers[0].execute.as_deref().expect("execute");
+    assert!(
+        matches!(&*execute.effect, Effect::Discard { .. }),
+        "{execute:?}"
+    );
+    assert!(execute.optional, "{execute:?}");
+    assert_eq!(
+        execute.player_scope,
+        Some(PlayerFilter::AllExcept {
+            exclude: Box::new(PlayerFilter::Opponent),
+            relation: PlayerRelation::All,
+        })
+    );
+    let draw = execute.sub_ability.as_deref().expect("draw");
+    assert!(matches!(&*draw.effect, Effect::Draw { .. }), "{draw:?}");
+    assert_eq!(
+        draw.player_scope,
+        Some(PlayerFilter::PerformedActionThisWay {
+            relation: PlayerRelation::All,
+            action: PlayerActionKind::Discard,
+        })
+    );
+}

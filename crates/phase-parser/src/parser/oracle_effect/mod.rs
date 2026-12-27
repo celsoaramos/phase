@@ -63889,9 +63889,12 @@ fn has_optional_scoped_discard_antecedent(prior: &[ClauseIr]) -> bool {
             )
         })
         .is_some_and(|discard| {
+            // CR 102.3 + CR 608.2c: any population of players fanned out over
+            // the optional discard — each player, each opponent, each player
+            // on your team (every player but your opponents).
             matches!(
                 discard.player_scope,
-                Some(PlayerFilter::All | PlayerFilter::Opponent)
+                Some(PlayerFilter::All | PlayerFilter::Opponent | PlayerFilter::AllExcept { .. })
             ) && (discard.is_optional || discard.parsed.optional)
                 && matches!(discard.parsed.effect, Effect::Discard {
                 count: QuantityExpr::Fixed { value: 1 },

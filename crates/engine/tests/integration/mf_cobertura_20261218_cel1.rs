@@ -36572,3 +36572,92 @@ fn barrins_unmaking_returns_a_permanent_of_a_tied_color() {
 fn barrins_unmaking_leaves_a_colorless_permanent() {
     assert_eq!(barrins_unmaking(2, 1, 3), Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------------------
+// Azra Bladeseeker — "When this creature enters, each player on your team may
+// discard a card, then each player who discarded a card this way draws a
+// card."
+// ---------------------------------------------------------------------------
+
+const AZRA_BLADESEEKER: &str = "When this creature enters, each player on your team may discard a card, then each player who discarded a card this way draws a card.";
+
+/// Mesa de 3 sem equipes: o time de P0 é só P0 (CR 102.4). Devolve (cartas na
+/// mão de cada jogador, se a carta velha de P0 está no cemitério, jogadores
+/// que receberam a escolha de descarte).
+fn azra_bladeseeker(discard: bool) -> (Vec<usize>, bool, Vec<PlayerId>) {
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    for (p, prefix) in [(P0, "A"), (P1, "B"), (PlayerId(2), "C")] {
+        let names: Vec<String> = (1..=4).map(|i| format!("{prefix}{i}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        s.with_library_top(p, &names);
+    }
+    let azra = s
+        .add_creature_to_hand_from_oracle(P0, "Azra Bladeseeker", 3, 2, AZRA_BLADESEEKER)
+        .with_mana_cost(free())
+        .id();
+    let old = s.add_card_to_hand(P0, "Velha");
+    s.add_card_to_hand(P1, "Outra");
+    s.add_card_to_hand(PlayerId(2), "Mais uma");
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, azra), "conjura Azra");
+    let mut asked = Vec::new();
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::DiscardChoice {
+                player,
+                cards,
+                up_to,
+                ..
+            } => {
+                assert!(up_to, "\"may discard\" deixa descartar zero cartas");
+                asked.push(player);
+                let cards = if discard { vec![cards[0]] } else { Vec::new() };
+                runner
+                    .act(GameAction::SelectCards { cards })
+                    .expect("responde ao descarte");
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let pick = actions
+                    .iter()
+                    .find(|a| {
+                        matches!(a, GameAction::DecideOptionalEffect { accept } if *accept == discard)
+                    })
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("há uma ação legal");
+                runner.act(pick).expect("responde");
+            }
+        }
+    }
+    let hands = (0..3).map(|p| hand_size(&runner, PlayerId(p))).collect();
+    let discarded = runner.state().objects[&old].zone == Zone::Graveyard;
+    (hands, discarded, asked)
+}
+
+/// CR 102.4 + CR 608.2c: só P0 está no próprio time; ele descarta e compra.
+#[test]
+fn azra_bladeseeker_team_discards_and_draws() {
+    let (hands, discarded, asked) = azra_bladeseeker(true);
+    assert_eq!(asked, vec![P0], "os oponentes não são do time");
+    assert!(discarded, "a carta velha foi descartada");
+    assert_eq!(
+        hands,
+        vec![1, 1, 1],
+        "P0 trocou a carta; os outros intactos"
+    );
+}
+
+/// CR 608.2c: quem não descartou não compra.
+#[test]
+fn azra_bladeseeker_declined_discard_draws_nothing() {
+    let (hands, discarded, asked) = azra_bladeseeker(false);
+    assert_eq!(asked, vec![P0], "os oponentes não são do time");
+    assert!(!discarded);
+    assert_eq!(hands, vec![1, 1, 1]);
+}

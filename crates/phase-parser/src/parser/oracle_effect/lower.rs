@@ -8652,6 +8652,16 @@ fn strip_each_player_subject_with_discard_antecedent(
                         relation: PlayerRelation::All,
                     },
                 ),
+                // CR 102.3 + CR 102.4: "each player on your team" — every player
+                // who is not your opponent, you included; in a game that isn't
+                // between teams, only you.
+                value(
+                    PlayerFilter::AllExcept {
+                        exclude: Box::new(PlayerFilter::Opponent),
+                        relation: PlayerRelation::All,
+                    },
+                    tag("each player on your team "),
+                ),
                 value(PlayerFilter::All, tag("each player ")),
                 value(PlayerFilter::Opponent, tag("for each opponent, you ")),
                 value(PlayerFilter::All, tag("for each player, you ")),
