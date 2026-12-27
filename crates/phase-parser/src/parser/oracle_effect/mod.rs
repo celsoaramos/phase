@@ -4495,9 +4495,22 @@ const DELAYED_TRIGGER_WINDOWS: [&str; 2] = [" this turn, ", " this combat, "];
 /// CR 603.7b: the "this turn" window may lead the clause instead of closing
 /// the condition ("This turn, whenever an attacking creature deals combat
 /// damage to you, …" — Harsh Justice). Same window, same end-of-turn expiry;
-/// consumes it and returns the "whenever …" remainder.
+/// consumes it and returns the "whenever …" remainder. A stated duration makes
+/// a "when" delayed trigger fire each time its event occurs during it, so
+/// "This turn, when target creature you control attacks and isn't blocked, …"
+/// (Delif's Cone, Delif's Cube) is the same multi-fire window.
 pub(super) fn strip_leading_this_turn_window(input: &str) -> OracleResult<'_, ()> {
-    value((), terminated(tag("this turn, "), peek(tag("whenever ")))).parse(input)
+    value(
+        (),
+        terminated(tag("this turn, "), peek(parse_delayed_trigger_keyword)),
+    )
+    .parse(input)
+}
+
+/// CR 603.7: the keyword of an inline delayed trigger's condition — "whenever"
+/// or, behind a stated duration, "when".
+fn parse_delayed_trigger_keyword(input: &str) -> OracleResult<'_, ()> {
+    value((), alt((tag("whenever "), tag("when ")))).parse(input)
 }
 
 /// CR 603.7b: Parse "whenever [trigger condition] this turn, [effect]" delayed triggers.
@@ -4823,11 +4836,16 @@ fn try_parse_whenever_this_turn_from<'a>(
     let is_phase_form = tag::<_, _, OracleError<'_>>("at the beginning of ")
         .parse(tp.lower)
         .is_ok();
-    if !is_phase_form
-        && tag::<_, _, OracleError<'_>>("whenever ")
+    // CR 603.7b: a bare "when" condition is a delayed trigger here only behind
+    // the leading "this turn, " window that states its duration.
+    let keyword_ok = if leading_window {
+        parse_delayed_trigger_keyword(tp.lower).is_ok()
+    } else {
+        tag::<_, _, OracleError<'_>>("whenever ")
             .parse(tp.lower)
-            .is_err()
-    {
+            .is_ok()
+    };
+    if !is_phase_form && !keyword_ok {
         return None;
     }
     // Must contain a delayed-trigger window ("this turn" / "this combat") to
@@ -4915,7 +4933,9 @@ fn try_parse_whenever_this_turn_from<'a>(
     let condition_text = if is_phase_form {
         before.lower
     } else {
-        &before.lower[9..]
+        recognize(parse_delayed_trigger_keyword)
+            .parse(before.lower)
+            .map_or(before.lower, |(rest, _)| rest)
     };
     // Effect is the remainder after the split boundary.
     let effect_text = after.original;

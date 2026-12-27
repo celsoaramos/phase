@@ -5656,3 +5656,58 @@ fn causative_have_assign_no_combat_damage_is_read() {
     );
     assert!(!format!("{cloak:?}").contains("Unimplemented"), "{cloak:?}");
 }
+
+/// CR 603.7b: "This turn, when <event>, <body>" is a multi-fire delayed trigger
+/// for the turn (the stated duration lifts the "only once" default); the bare
+/// "and" conjunct and an "If you do" sentence after the body's "you may" stay
+/// inside the delayed body (Delif's Cube, Delif's Cone).
+#[test]
+fn this_turn_when_is_a_delayed_trigger_with_its_whole_body() {
+    use crate::types::ability::DelayedTriggerCondition;
+    let delayed_body = |text: &str, name: &str| {
+        let card = parse(text, name, &[], &["Artifact"], &[]);
+        assert!(!format!("{card:?}").contains("Unimplemented"), "{card:?}");
+        let root = &card.abilities[0];
+        let delayed = root.sub_ability.as_deref().expect("delayed");
+        assert!(delayed.sub_ability.is_none(), "nothing runs at activation");
+        let Effect::CreateDelayedTrigger {
+            condition, effect, ..
+        } = &*delayed.effect
+        else {
+            panic!("{delayed:?}");
+        };
+        let DelayedTriggerCondition::WheneverEvent { trigger, .. } = condition else {
+            panic!("{condition:?}");
+        };
+        assert_eq!(trigger.valid_card, Some(TargetFilter::ParentTarget));
+        (**effect).clone()
+    };
+    let cube = delayed_body(
+        "{2}, {T}: This turn, when target creature you control attacks and isn't blocked, it assigns no combat damage this turn and you put a cube counter on this artifact.",
+        "Delif's Cube",
+    );
+    assert!(
+        matches!(*cube.effect, Effect::GenericEffect { .. }),
+        "{cube:?}"
+    );
+    assert!(
+        matches!(
+            cube.sub_ability.as_deref().map(|s| &*s.effect),
+            Some(Effect::PutCounter { .. })
+        ),
+        "{cube:?}"
+    );
+    let cone = delayed_body(
+        "{T}, Sacrifice this artifact: This turn, when target creature you control attacks and isn't blocked, you may gain life equal to its power. If you do, it assigns no combat damage this turn.",
+        "Delif's Cone",
+    );
+    assert!(cone.optional);
+    assert!(matches!(*cone.effect, Effect::GainLife { .. }), "{cone:?}");
+    assert!(
+        matches!(
+            cone.sub_ability.as_deref().map(|s| &*s.effect),
+            Some(Effect::GenericEffect { .. })
+        ),
+        "{cone:?}"
+    );
+}

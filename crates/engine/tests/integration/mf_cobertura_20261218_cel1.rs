@@ -36117,3 +36117,83 @@ fn cloak_of_confusion_trades_the_damage_for_a_random_discard() {
 fn cloak_of_confusion_declined_deals_the_damage() {
     assert_eq!(cloak_of_confusion(false), (2, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Delif's Cone / Delif's Cube — "This turn, when target creature you control
+// attacks and isn't blocked, …".
+// ---------------------------------------------------------------------------
+
+const DELIFS_CONE: &str = "{T}, Sacrifice this artifact: This turn, when target creature you control attacks and isn't blocked, you may gain life equal to its power. If you do, it assigns no combat damage this turn.";
+const DELIFS_CUBE: &str = "{2}, {T}: This turn, when target creature you control attacks and isn't blocked, it assigns no combat damage this turn and you put a cube counter on this artifact.\n{2}, Remove a cube counter from this artifact: Regenerate target creature.";
+
+/// P0 ativa o artefato (`name`, `text`) no Urso 3/3 na fase principal, ataca
+/// sem bloqueio e responde `accept` a escolhas opcionais. Devolve (vida ganha
+/// por P0, vida perdida por P1, marcadores de cubo no artefato).
+fn delif(name: &str, text: &str, accept: bool) -> (i32, i32, u32) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let artifact = s.add_artifact_from_oracle(P0, name, text).id();
+    let bear = s.add_creature(P0, "Urso", 3, 3).id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 2]);
+    activate_targeting(&mut runner, artifact, bear).expect("ativa");
+    let (p0_before, p1_before) = (life(&runner, P0), life(&runner, P1));
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bear, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..40 {
+        if runner.state().phase >= Phase::CombatDamage {
+            break;
+        }
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect { accept },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    runner.combat_damage();
+    let cubes = runner
+        .state()
+        .objects
+        .get(&artifact)
+        .and_then(|o| {
+            o.counters
+                .get(&CounterType::Generic("cube".into()))
+                .copied()
+        })
+        .unwrap_or(0);
+    (
+        life(&runner, P0) - p0_before,
+        p1_before - life(&runner, P1),
+        cubes,
+    )
+}
+
+/// CR 603.7b + CR 510.1a: o Urso ataca sem bloqueio; P0 ganha 3 de vida e o
+/// Urso não causa dano.
+#[test]
+fn delifs_cone_trades_the_damage_for_life() {
+    assert_eq!(delif("Delif's Cone", DELIFS_CONE, true), (3, 0, 0));
+}
+
+/// Controle: recusando o ganho, o Urso causa o dano normalmente.
+#[test]
+fn delifs_cone_declined_deals_the_damage() {
+    assert_eq!(delif("Delif's Cone", DELIFS_CONE, false), (0, 3, 0));
+}
+
+/// CR 603.7b + CR 510.1a: o Urso não causa dano e o Cube ganha um marcador.
+#[test]
+fn delifs_cube_stops_the_damage_and_gains_a_counter() {
+    assert_eq!(delif("Delif's Cube", DELIFS_CUBE, true), (0, 0, 1));
+}

@@ -2717,9 +2717,12 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
                 single_quote_is_ability = false;
                 self_possessive_holds_bare_and = false;
                 let remainder = chars.clone().collect::<String>();
-                if (inline_delayed_sticky
-                    || opens_inline_delayed_trigger(&current.to_ascii_lowercase()))
-                    && continues_inline_delayed_body(&remainder.trim_start().to_ascii_lowercase())
+                let current_lower = current.to_ascii_lowercase();
+                if (inline_delayed_sticky || opens_inline_delayed_trigger(&current_lower))
+                    && continues_inline_delayed_body(
+                        &current_lower,
+                        &remainder.trim_start().to_ascii_lowercase(),
+                    )
                 {
                     inline_delayed_sticky = true;
                     current.push(ch);
@@ -4188,6 +4191,11 @@ fn starts_except_body_continuation(trimmed_lower: &str) -> bool {
 /// `try_parse_whenever_this_turn` accepts.
 fn opens_inline_delayed_trigger(chunk_lower: &str) -> bool {
     let chunk = chunk_lower.trim_start();
+    // CR 603.7b: a leading "this turn, " window states the duration of the
+    // when/whenever head after it (Harsh Justice, Delif's Cone).
+    if super::strip_leading_this_turn_window(chunk).is_ok() {
+        return true;
+    }
     let (head, has_duration) = match super::lower::strip_leading_duration(chunk) {
         Some((_, rest)) => (rest.trim_start(), true),
         None => (chunk, false),
@@ -4210,10 +4218,23 @@ fn opens_inline_delayed_trigger(chunk_lower: &str) -> bool {
 /// step.") stays its own chunk and is placed by the delayed-payload
 /// continuation classifier (`resolve_delayed_payload_placements`), which nests
 /// it only when the payload introduced what it refers to.
-fn continues_inline_delayed_body(remainder_lower: &str) -> bool {
+///
+/// CR 608.2c + CR 603.7: an "If you do" / "If you don't" sentence after a body
+/// that offers "you may" continues that body — it reads the outcome of the
+/// trigger's own optional instruction (Delif's Cone: "…, you may gain life
+/// equal to its power. If you do, it assigns no combat damage this turn.").
+fn continues_inline_delayed_body(body_lower: &str, remainder_lower: &str) -> bool {
     let next_sentence = take_until::<_, _, OracleError<'_>>(".")
         .parse(remainder_lower)
         .map_or(remainder_lower, |(_, sentence)| sentence);
+    let reads_body_option = nom_primitives::scan_contains(body_lower, "you may ")
+        && alt((
+            tag::<_, _, OracleError<'_>>("if you do,"),
+            tag("if you don't,"),
+            tag("if you do not,"),
+        ))
+        .parse(remainder_lower)
+        .is_ok();
     let opens_with_subject_anaphor = alt((
         tag::<_, _, OracleError<'_>>("it "),
         tag("they "),
@@ -4224,7 +4245,7 @@ fn continues_inline_delayed_body(remainder_lower: &str) -> bool {
     ))
     .parse(remainder_lower)
     .is_ok();
-    opens_with_subject_anaphor
+    (opens_with_subject_anaphor || reads_body_option)
         && !nom_primitives::scan_contains(next_sentence, "at the beginning of ")
         && !nom_primitives::scan_contains(next_sentence, "at end of combat")
 }
@@ -4823,6 +4844,12 @@ fn is_inside_temporal_prefix(lower: &str) -> bool {
 /// conjuncts of prefix heads intact.
 fn is_inside_when_delayed_body(lower: &str) -> bool {
     let trimmed = lower.trim_start_matches(|c: char| c == ',' || c.is_whitespace());
+    // CR 603.7b: the leading "this turn, " window of an inline delayed trigger
+    // (Delif's Cube) precedes the same head.
+    let trimmed = match super::strip_leading_this_turn_window(trimmed) {
+        Ok((rest, ())) => rest,
+        Err(_) => trimmed,
+    };
     if alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when ")))
         .parse(trimmed)
         .is_err()
