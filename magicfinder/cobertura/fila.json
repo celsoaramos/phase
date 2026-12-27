@@ -748,10 +748,10 @@
   },
   {
    "carta": "Flickerform",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 77,
-   "motivo": "Retornar 'the other cards exiled this way ... attached to it' (Auras voltando anexadas ao retornado) não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "lido e jogado: \"the other cards exiled this way\" são os cards ainda exilados por ela, e as Auras voltam presas à criatura devolvida; teste de motor com a criatura voltando e controle em que ela não volta e as Auras ficam no exílio",
+   "branch": "card/mf-cobertura-20261226-cel52"
   },
   {
    "carta": "Frenzied Saddlebrute",
@@ -4728,10 +4728,10 @@
   },
   {
    "carta": "Ravenous Rotbelly",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 36,
-   "motivo": "\"When you sacrifice one or more Zombies this way, each opponent sacrifices that many\": o reflexo com corpo por jogador falha fechado de propósito (zone_change_reflexive_scoped_body: resolveria dentro da resolução que o cria, não como objeto próprio na pilha); e \"sacrifice up to three Zombies\" ainda vira sacrifício de 1",
-   "branch": "card/mf-cobertura-20261217-21"
+   "motivo": "lido e jogado: \"When you sacrifice one or more Zombies this way, each opponent sacrifices that many\" usa o número de Zumbis sacrificados; teste de motor em mesa de 3 com dois e com três Zumbis e controle sem sacrifício",
+   "branch": "card/mf-cobertura-20261226-cel52"
   },
   {
    "carta": "Nelly Borca, Impulsive Accuser",
@@ -5313,10 +5313,10 @@
   },
   {
    "carta": "Norn's Decree",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 91,
-   "motivo": "\"if one or more players being attacked are poisoned\" precisa de um filtro de jogadores atacados pelo evento sem o recorte \"oponente do controlador\" (o atacado pode ser o próprio controlador) e de interseção de filtros de jogador (atacado E envenenado); hoje só existe a união.",
-   "branch": "card/mf-cobertura-20261223-cel30"
+   "motivo": "lido e jogado: \"if one or more players being attacked are poisoned\" olha os jogadores atacados por aquele jogador; teste de motor em mesa de 3 atacando um jogador envenenado (você ou oponente) e controle sem envenenado entre os atacados",
+   "branch": "card/mf-cobertura-20261226-cel52"
   },
   {
    "carta": "Demonfire",
@@ -7619,9 +7619,9 @@
   },
   {
    "carta": "Teferi's Reproach",
-   "estado": "bloqueada",
-   "motivo": "Quatro peças faltando ao mesmo tempo: (1) a duração \"until that player's next turn\" não é lida, e efeitos contínuos com fim no próximo turno de OUTRO jogador não são encerrados pelo motor (só os do controlador); (2) em \"they gain protection from everything and their life total can't change\" a proteção se perde e \"their life total\" vira um filtro sem jogador (travaria a vida de todos); (3) \"nonland permanents they control\" passa a apontar para você depois das frases do meio, então suas próprias permanentes sairiam de fase; (4) o card é a amostra do detector de duração engolida no teste do parser, que precisaria de outra carta. Teferi's Protection (a versão 'você') já funciona.",
-   "branch": "card/mf-cobertura-20261224-cel37"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a proteção, o total de vida que não muda e a saída de fase das permanentes não terreno valem só para o oponente alvo e duram até o próximo turno dele; teste de motor em mesa de 3 com perda de vida de outro efeito que não o atinge (mas atinge o outro oponente) e o fim de tudo no turno dele",
+   "branch": "card/mf-cobertura-20261226-cel52"
   },
   {
    "carta": "Kefka, Dancing Mad",
@@ -7665,8 +7665,9 @@
   },
   {
    "carta": "Duplicant",
-   "estado": "bloqueada",
-   "motivo": "precisa de peça de motor: modificação de camada 4 \"tipos de criatura de uma carta exilada ligada\" (mantendo Shapeshifter) e seletor da ÚLTIMA carta exilada para P/R; somar o grupo exilado erraria calado com dois exílios (Panharmonicon)"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: enquanto um card exilado com ele for card de criatura, tem a força, a resistência e os tipos de criatura do último card de criatura exilado com ele, e continua Shapeshifter; teste de motor com a impressão, controle sem impressão e troca para o último card exilado",
+   "branch": "card/mf-cobertura-20261226-cel52"
   },
   {
    "carta": "Eladamri, Korvecdal",
@@ -8749,8 +8750,9 @@
   },
   {
    "carta": "Avacyn's Judgment",
-   "estado": "bloqueada",
-   "motivo": "Ler 'if this spell's madness cost was paid' é simples (falta só marcar a mágica conjurada por madness), mas o X da Avacyn precisa ser dividido entre os alvos já na conjuração e o motor anuncia a divisão do 2; o 'those permanents and/or players' do instead vira um conjunto vazio. Fica junto com From Under the Floorboards, que funcionaria."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: conjurada por loucura, o ramo \"instead\" é escolhido junto com o custo, antes dos alvos, e divide X entre os alvos anunciados; teste de motor dividindo X entre vários alvos, X inteiro em um alvo e controle conjurada do jeito normal dividindo 2",
+   "branch": "card/mf-cobertura-20261226-cel52"
   },
   {
    "carta": "Call to Serve",
@@ -9186,9 +9188,9 @@
   },
   {
    "carta": "Ripples of Potential",
-   "estado": "bloqueada",
-   "motivo": "o proliferar não registra quais permanentes receberam marcador (falta conjunto rastreado no proliferar, CR 701.34a), e \"any number of permanents that had a counter put on them this way\" é escolha feita na resolução, não alvo",
-   "branch": "card/mf-cobertura-20261225-cel50"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o proliferar registra quais permanentes receberam marcador e \"choose any number of permanents you control that had a counter put on them this way\" escolhe só entre eles; teste de motor em que só as suas permanentes que ganharam marcador saem de fase",
+   "branch": "card/mf-cobertura-20261226-cel52"
   },
   {
    "carta": "Light Up the Night",
@@ -9822,9 +9824,9 @@
   },
   {
    "carta": "Shaile, Dean of Radiance",
-   "estado": "bloqueada",
-   "motivo": "\"entered the battlefield under your control this turn\" precisa do controlador no momento da entrada (o motor só guarda o turno de entrada); ler como \"você controla\" erra depois de troca de controle",
-   "branch": "card/mf-cobertura-20261225-cel49"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"each creature that entered the battlefield under your control this turn\" olha sob o controle de quem a criatura entrou, não quem a controla agora; teste de motor com criatura que entrou sob o seu controle e foi doada (recebe o marcador), criatura do oponente que você roubou (não recebe) e criatura que entrou antes deste turno (não recebe)",
+   "branch": "card/mf-cobertura-20261226-cel52"
   },
   {
    "carta": "Artificial Evolution",
@@ -10124,9 +10126,9 @@
   },
   {
    "carta": "Journey to the Lost City",
-   "estado": "bloqueada",
-   "motivo": "\"put a +1/+1 counter on it for each creature card among those cards\": a linha do d20 conta o conjunto rastreado mais recente, que já é o da ficha de Lobo criada antes; falta ligar a contagem ao conjunto do exílio da primeira frase (CR 608.2c)",
-   "branch": "card/mf-cobertura-20261225-cel50"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: as três faixas do d20 usam o conjunto exilado no gatilho (o terreno escolhido entre eles, um marcador por card de criatura entre eles e, no 20, todos os cards de permanente exilados voltam e ela própria é sacrificada); teste de motor para cada faixa",
+   "branch": "card/mf-cobertura-20261226-cel52"
   },
   {
    "carta": "Fight or Flight",
