@@ -13822,6 +13822,29 @@ fn parse_damage_source_controller_tail(input: &str) -> OracleResult<'_, DamageRe
     .parse(input)
 }
 
+/// CR 609.7a + CR 509.1h: the damage source of an effect-created redirection —
+/// a declared target ("by target unblocked creature" — Mirror Strike, Shimian
+/// Night Stalker) or a source SCOPE matching every such source ("by unblocked
+/// creatures" — Kjeldoran Royal Guard), the same typed scope the printed
+/// redirection reads (Veteran Bodyguard). The window may follow the source
+/// ("by unblocked creatures this turn").
+fn parse_continuous_redirect_source(source_text: &str) -> Option<TargetFilter> {
+    let source_text = terminated(
+        take_until::<_, _, OracleError<'_>>(" this turn"),
+        all_consuming(tag(" this turn")),
+    )
+    .parse(source_text)
+    .map_or(source_text, |(_, head)| head);
+    all_consuming(parse_declared_damage_source_target)
+        .parse(source_text)
+        .ok()
+        .map(|(_, filter)| filter)
+        .or_else(|| {
+            parse_damage_source_subject_filter(source_text)
+                .filter(|filter| matches!(filter, TargetFilter::Typed(_)))
+        })
+}
+
 /// CR 611.2a + CR 614.1a + CR 614.9 + CR 514.2: Effect-created,
 /// duration-bound source redirection: all damage that would be dealt this turn
 /// to a victim by a declared target source is dealt to that source's controller
@@ -13860,9 +13883,7 @@ fn parse_continuous_source_damage_redirect(norm_lower: &str) -> Option<Effect> {
     )
     .parse(rest)
     .ok()?;
-    let (_, source_filter) = all_consuming(parse_declared_damage_source_target)
-        .parse(source_text)
-        .ok()?;
+    let source_filter = parse_continuous_redirect_source(source_text)?;
     let (rest, _) = tag::<_, _, OracleError<'_>>(" is dealt to ")
         .parse(rest)
         .ok()?;
@@ -34805,6 +34826,18 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         } = parse("all damage that would be dealt to you this turn by target attacking creature is dealt to ~ instead.")
         else {
             panic!("Shimian Night Stalker shape");
+        };
+        // Kjeldoran Royal Guard: a source SCOPE, combat only, window after it.
+        let Effect::CreateDamageReplacement {
+            source_filter: Some(TargetFilter::Typed(_)),
+            combat_scope: Some(CombatDamageScope::CombatOnly),
+            redirect_to: Some(DamageRedirectTarget::SourceObject),
+            recipient_object_filter: None,
+            redirect_lifetime: RedirectionLifetime::Continuous,
+            ..
+        } = parse("all combat damage that would be dealt to you by unblocked creatures this turn is dealt to ~ instead.")
+        else {
+            panic!("Kjeldoran Royal Guard shape");
         };
         // Controls: a missing window, or a scope recipient, still decline here.
         for text in [

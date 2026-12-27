@@ -6559,3 +6559,92 @@ fn target_recipient_redirect_cards_have_no_coverage_gaps() {
         assert!(gaps.is_empty(), "{name} gaps: {gaps:?}");
     }
 }
+
+const KJELDORAN_ROYAL_GUARD: &str = "{T}: All combat damage that would be dealt to you by unblocked creatures this turn is dealt to this creature instead.";
+
+/// P1 attacks P0 with a Hill Giant and a Gray Ogre; P0's Wall of Stone blocks
+/// the Ogre, and (when `activate`) P0 taps Kjeldoran Royal Guard in the
+/// declare-blockers step. Returns (damage on the Guard, P0's life, damage on
+/// the Wall).
+fn kjeldoran_royal_guard_combat(activate: bool) -> (u32, i32, u32) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let guard = sc
+        .add_creature_from_oracle(P0, "Kjeldoran Royal Guard", 2, 5, KJELDORAN_ROYAL_GUARD)
+        .id();
+    let wall = sc.add_creature(P0, "Wall of Stone", 0, 8).id();
+    let giant = sc.add_creature(P1, "Hill Giant", 3, 3).id();
+    let ogre = sc.add_creature(P1, "Gray Ogre", 2, 2).id();
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&guard)
+        .unwrap()
+        .summoning_sick = false;
+    runner.state_mut().active_player = P1;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (giant, AttackTarget::Player(P0)),
+            (ogre, AttackTarget::Player(P0)),
+        ])
+        .expect("attack declared");
+    let mut activated = false;
+    for _ in 0..80 {
+        let state = runner.state();
+        if matches!(state.phase, Phase::EndCombat | Phase::PostCombatMain) {
+            break;
+        }
+        match &state.waiting_for {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner
+                    .declare_blockers(&[(wall, ogre)])
+                    .expect("the Wall blocks the Ogre");
+            }
+            WaitingFor::Priority { player }
+                if *player == P0
+                    && activate
+                    && !activated
+                    && state.phase == Phase::DeclareBlockers =>
+            {
+                activated = true;
+                runner.activate(guard, 0).resolve();
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt in combat: {other:?}"),
+        }
+    }
+    assert_eq!(activated, activate);
+    let s = runner.state();
+    (
+        s.objects[&guard].damage_marked,
+        s.players[0].life,
+        s.objects[&wall].damage_marked,
+    )
+}
+
+/// CR 611.2a + CR 614.9 + CR 509.1h: the unblocked Giant's combat damage to P0
+/// is dealt to the Guard; the blocked Ogre's damage stays on the Wall.
+#[test]
+fn kjeldoran_royal_guard_takes_the_unblocked_creatures_damage() {
+    assert_eq!(kjeldoran_royal_guard_combat(true), (3, 20, 2));
+    assert_eq!(kjeldoran_royal_guard_combat(false), (0, 17, 2));
+}
+
+#[test]
+fn kjeldoran_royal_guard_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Kjeldoran Royal Guard",
+        &[],
+        &["Creature"],
+        &["Human", "Soldier"],
+        KJELDORAN_ROYAL_GUARD,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
