@@ -19452,8 +19452,9 @@ mod cumulative_upkeep_synthesis_tests {
             "Composite of Mana costs must install exactly one cumulative-upkeep trigger"
         );
 
-        // Mixed Composite is not currently payable end-to-end.
-        let composite_mixed_kw = Keyword::CumulativeUpkeep(AbilityCost::Composite {
+        // CR 118.3 + CR 702.24a: mana then life ("Pay {B} and 1 life" —
+        // Infernal Darkness) is paid in sequence, so it installs.
+        let composite_mana_life_kw = Keyword::CumulativeUpkeep(AbilityCost::Composite {
             costs: vec![
                 AbilityCost::Mana {
                     cost: ManaCost::generic(1),
@@ -19464,9 +19465,27 @@ mod cumulative_upkeep_synthesis_tests {
             ],
         });
         assert_eq!(
+            KeywordTriggerInstaller::triggers_for(&composite_mana_life_kw).len(),
+            1,
+            "a Mana-then-PayLife Composite must install exactly one cumulative-upkeep trigger"
+        );
+
+        // Any other mixed Composite (here life before mana) has no sequenced
+        // payment and stays unsupported.
+        let composite_mixed_kw = Keyword::CumulativeUpkeep(AbilityCost::Composite {
+            costs: vec![
+                AbilityCost::PayLife {
+                    amount: QuantityExpr::Fixed { value: 1 },
+                },
+                AbilityCost::Mana {
+                    cost: ManaCost::generic(1),
+                },
+            ],
+        });
+        assert_eq!(
             KeywordTriggerInstaller::triggers_for(&composite_mixed_kw).len(),
             0,
-            "mixed Composite costs must remain unsupported until sequenced payment exists"
+            "mixed Composite costs other than mana-then-life must remain unsupported"
         );
     }
 }
