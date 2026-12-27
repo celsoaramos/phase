@@ -10,7 +10,7 @@ use engine::types::events::GameEvent;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
-use engine::types::mana::{ManaCost, ManaCostShard};
+use engine::types::mana::{ManaColor, ManaCost, ManaCostShard};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
@@ -557,4 +557,199 @@ fn emissary_of_grudges_leaves_other_spells_alone() {
     assert_eq!(life(&board.runner, P0), 20);
     let victim = if caster == P1 { PlayerId(2) } else { P1 };
     assert_eq!(life(&board.runner, victim), 18);
+}
+
+// --- Leonin Arbiter ------------------------------------------------------------
+
+const LEONIN_ARBITER: &str = "Players can't search libraries. Any player may pay {2} for that player to ignore this effect until end of turn.";
+const SYLVAN_SCRYING: &str =
+    "Search your library for a land card, reveal it, put it into your hand, then shuffle.";
+
+struct ArbiterBoard {
+    runner: GameRunner,
+    arbiter: ObjectId,
+    /// Each opponent's Sylvan Scrying, by seat (P1, P2).
+    scryings: [ObjectId; 2],
+    /// The land card in each opponent's library, by seat (P1, P2).
+    library_lands: [ObjectId; 2],
+}
+
+/// Three players: P0 controls Leonin Arbiter. P1 and P2 each have two Plains,
+/// a free Sylvan Scrying in hand and one land card in their library.
+fn arbiter_board(arbiters: usize) -> ArbiterBoard {
+    let mut sc = GameScenario::new_n_player(3, 31);
+    sc.at_phase(Phase::PreCombatMain);
+    let mut arbiter = None;
+    for _ in 0..arbiters {
+        arbiter.get_or_insert(
+            sc.add_creature_from_oracle(P0, "Leonin Arbiter", 2, 2, LEONIN_ARBITER)
+                .id(),
+        );
+    }
+    let mut scryings = [ObjectId(0); 2];
+    let mut library_lands = [ObjectId(0); 2];
+    for (index, seat) in [P1, PlayerId(2)].into_iter().enumerate() {
+        sc.add_basic_land(seat, ManaColor::White);
+        sc.add_basic_land(seat, ManaColor::White);
+        scryings[index] = sc
+            .add_spell_to_hand_from_oracle(seat, "Sylvan Scrying", false, SYLVAN_SCRYING)
+            .with_mana_cost(free_cost())
+            .id();
+        library_lands[index] = sc.add_land_to_library_top(seat, "Library Land").id();
+    }
+    ArbiterBoard {
+        runner: sc.build(),
+        arbiter: arbiter.expect("an Arbiter"),
+        scryings,
+        library_lands,
+    }
+}
+
+impl ArbiterBoard {
+    fn give_priority(&mut self, seat: PlayerId) {
+        let state = self.runner.state_mut();
+        state.active_player = seat;
+        state.priority_player = seat;
+        state.waiting_for = WaitingFor::Priority { player: seat };
+    }
+
+    /// `seat` casts its Sylvan Scrying; a search prompt is answered by finding
+    /// the land (it only opens when the search is allowed).
+    fn cast_scrying(&mut self, seat: PlayerId) {
+        self.give_priority(seat);
+        let scrying = self.scryings[seat.0 as usize - 1];
+        let card_id = self.runner.state().objects[&scrying].card_id;
+        act(
+            &mut self.runner,
+            GameAction::CastSpell {
+                object_id: scrying,
+                card_id,
+                targets: vec![],
+                payment_mode: Default::default(),
+            },
+        );
+        for _ in 0..30 {
+            if matches!(self.runner.state().waiting_for, WaitingFor::Priority { .. }) {
+                if self.runner.state().stack.is_empty() {
+                    break;
+                }
+                act(&mut self.runner, GameAction::PassPriority);
+                continue;
+            }
+            // Prefer the answer that finds a card.
+            let actions = engine::ai_support::legal_actions(self.runner.state());
+            let action = actions
+                .iter()
+                .max_by_key(|action| match action {
+                    GameAction::SelectCards { cards } => cards.len(),
+                    _ => 0,
+                })
+                .cloned()
+                .expect("a legal answer");
+            act(&mut self.runner, action);
+        }
+    }
+
+    fn land_zone(&self, seat: PlayerId) -> Zone {
+        self.runner.state().objects[&self.library_lands[seat.0 as usize - 1]].zone
+    }
+
+    /// The pay-to-ignore offers the engine makes to `seat` at priority.
+    fn ignore_offers(&mut self, seat: PlayerId) -> Vec<GameAction> {
+        self.give_priority(seat);
+        engine::ai_support::legal_actions(self.runner.state())
+            .into_iter()
+            .filter(|action| matches!(action, GameAction::IgnoreStaticEffect { .. }))
+            .collect()
+    }
+
+    fn pay_to_ignore(&mut self, seat: PlayerId, arbiter: ObjectId) {
+        let offer = self
+            .ignore_offers(seat)
+            .into_iter()
+            .find(|action| {
+                matches!(action, GameAction::IgnoreStaticEffect { source, .. } if *source == arbiter)
+            })
+            .expect("the Arbiter's pay-to-ignore offer");
+        act(&mut self.runner, offer);
+    }
+}
+
+#[test]
+fn leonin_arbiter_stops_every_search_until_a_player_pays_two() {
+    let mut board = arbiter_board(1);
+    let arbiter = board.arbiter;
+    // CR 116.2d: any player may pay {2}, for themselves, as a special action.
+    let offers = board.ignore_offers(P1);
+    assert_eq!(offers.len(), 1, "{offers:?}");
+    assert!(matches!(
+        &offers[0],
+        GameAction::IgnoreStaticEffect { source, cost, .. }
+            if *source == arbiter && *cost == ManaCost::generic(2)
+    ));
+    board.pay_to_ignore(P1, arbiter);
+    let untapped_lands = board
+        .runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let obj = &board.runner.state().objects[*id];
+            obj.controller == P1 && !obj.tapped
+        })
+        .count();
+    assert_eq!(untapped_lands, 0, "P1 paid {{2}} with both Plains");
+    assert!(
+        board.ignore_offers(P1).is_empty(),
+        "a player already ignoring the effect is not offered a second payment"
+    );
+
+    // Control: the payment is P1's alone — P2's search does nothing
+    // (CR 701.23 + CR 609.3).
+    board.cast_scrying(PlayerId(2));
+    assert_eq!(board.land_zone(PlayerId(2)), Zone::Library);
+
+    board.cast_scrying(P1);
+    assert_eq!(board.land_zone(P1), Zone::Hand, "P1 now searches");
+}
+
+#[test]
+fn leonin_arbiter_ignore_ends_at_end_of_turn() {
+    let mut board = arbiter_board(1);
+    let arbiter = board.arbiter;
+    board.pay_to_ignore(P1, arbiter);
+    assert_eq!(
+        board
+            .runner
+            .state()
+            .static_effect_ignores
+            .as_deref()
+            .map(Vec::len),
+        Some(1)
+    );
+    // CR 514.2: "until end of turn" ends in the cleanup step. P1's turn (no
+    // creatures, so no attack prompt) runs to P2's upkeep.
+    board.give_priority(P1);
+    board.runner.advance_to_phase(Phase::Upkeep);
+    assert_eq!(board.runner.state().active_player, PlayerId(2));
+    assert!(board.runner.state().static_effect_ignores.is_none());
+    board.runner.advance_to_phase(Phase::PreCombatMain);
+    board.cast_scrying(P1);
+    assert_eq!(
+        board.land_zone(P1),
+        Zone::Library,
+        "the next turn the Arbiter stops P1 again"
+    );
+}
+
+#[test]
+fn two_leonin_arbiters_need_a_payment_each() {
+    let mut board = arbiter_board(2);
+    let first = board.arbiter;
+    let offers = board.ignore_offers(P1);
+    assert_eq!(offers.len(), 2, "one offer per Arbiter: {offers:?}");
+    board.pay_to_ignore(P1, first);
+    // Only {2} was available, so the second Arbiter's effect still applies.
+    board.cast_scrying(P1);
+    assert_eq!(board.land_zone(P1), Zone::Library);
 }

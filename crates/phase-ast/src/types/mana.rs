@@ -433,6 +433,10 @@ pub enum SpecialAction {
     Foretell,
     /// CR 116.2f: Pay the printed Suspend cost to exile the card from hand.
     Suspend,
+    /// CR 116.2d: Pay a static ability's printed cost to ignore its effect until
+    /// end of turn (Leonin Arbiter). Neither a cast nor an activation, so mana
+    /// restricted to spells or to activated abilities is rejected here.
+    IgnoreStaticEffect,
 }
 
 /// CR 106.6: Non-spell payment eligibility for mana whose spell spending is

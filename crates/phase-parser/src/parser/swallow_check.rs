@@ -1267,6 +1267,14 @@ fn detect_duration_until_eot(
     }) {
         return;
     }
+    // CR 116.2d + CR 514.2: a static's pay-to-ignore permission ("Any player may pay {2}
+    // for that player to ignore this effect until end of turn.") is only parsed with that
+    // window, and the engine ends every ignore at cleanup; the carrier IS the duration.
+    if evidence
+        .any_at::<crate::types::ability::StaticIgnorePermission>(&["ignore_permission"], |_| true)
+    {
+        return;
+    }
     diagnostics.push(OracleDiagnostic::swallowed_clause(
         OracleSemanticFeature::DurationUntilEndOfTurn.detector_label(),
         truncate(original, 140),

@@ -1545,7 +1545,7 @@ fn flat_actions_have_meaningful_priority(state: &GameState, actions: &[GameActio
                 ability_index,
             } => activate_ability_is_meaningful_priority(state, source_id, ability_index),
             FlatPriorityActionClass::CastSpell
-            | FlatPriorityActionClass::EndContinuousEffect
+            | FlatPriorityActionClass::EffectSpecialAction
             | FlatPriorityActionClass::Other => true,
         })
 }
@@ -1558,7 +1558,8 @@ enum FlatPriorityActionClass {
         source_id: ObjectId,
         ability_index: usize,
     },
-    EndContinuousEffect,
+    /// CR 116.2c / CR 116.2d: an optional payment to end or ignore an effect.
+    EffectSpecialAction,
     Other,
 }
 
@@ -1581,7 +1582,11 @@ fn classify_flat_priority_action(action: &GameAction) -> FlatPriorityActionClass
         // CR 116.2c + CR 732.4 + CR 104.4b: paying to end an effect is
         // optional, so it is meaningful to the loop firewall even though the
         // own-upkeep/draw classifier below deliberately auto-passes it.
-        GameAction::EndContinuousEffect { .. } => FlatPriorityActionClass::EndContinuousEffect,
+        // CR 116.2d: paying to ignore a static's effect is the same kind of
+        // optional, always-available payment.
+        GameAction::EndContinuousEffect { .. } | GameAction::IgnoreStaticEffect { .. } => {
+            FlatPriorityActionClass::EffectSpecialAction
+        }
         GameAction::ChooseMeldPair { .. }
         | GameAction::ChooseEntryAttackTarget { .. }
         | GameAction::PlayLand { .. }
@@ -1747,7 +1752,7 @@ fn flat_actions_have_meaningful_noncast_priority(
         .any(|action| match classify_flat_priority_action(action) {
             FlatPriorityActionClass::Pass
             | FlatPriorityActionClass::CastSpell
-            | FlatPriorityActionClass::EndContinuousEffect => false,
+            | FlatPriorityActionClass::EffectSpecialAction => false,
             FlatPriorityActionClass::ActivateAbility {
                 source_id,
                 ability_index,
@@ -7562,6 +7567,7 @@ mod tests {
                 source_object: None,
                 bypass_beneficiary: None,
                 protection_does_not_remove: None,
+                ignore_permission: None,
                 room_door: None,
                 granting_object: None,
                 bound_actor: None,
@@ -7690,6 +7696,7 @@ mod tests {
                 source_object: None,
                 bypass_beneficiary: None,
                 protection_does_not_remove: None,
+                ignore_permission: None,
                 room_door: None,
                 granting_object: None,
                 bound_actor: None,

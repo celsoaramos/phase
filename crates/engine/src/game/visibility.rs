@@ -1693,6 +1693,7 @@ pub(super) fn begin_foreign_library_look_boundary(
         | GameAction::DeclineShortcut
         | GameAction::PrecastCopyShortcut { .. }
         | GameAction::EndContinuousEffect { .. }
+        | GameAction::IgnoreStaticEffect { .. }
         | GameAction::BeginResolveAll { .. }
         | GameAction::RespondResolveAllConsent { .. }
         | GameAction::RevokeResolveAllConsent { .. } => return,
@@ -5783,6 +5784,7 @@ fn redact_mana_ability_resume_payment(
         | ManaAbilityResume::PlanarDieRoll { .. }
         | ManaAbilityResume::TurnFaceUp { .. }
         | ManaAbilityResume::EndContinuousEffect { .. }
+        | ManaAbilityResume::IgnoreStaticEffect { .. }
         | ManaAbilityResume::RoomUnlock { .. }
         | ManaAbilityResume::Foretell { .. }
         | ManaAbilityResume::ManaPayment { .. }

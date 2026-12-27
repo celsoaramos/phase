@@ -6776,6 +6776,7 @@ fn static_same_consumption(a: &StaticDefinition, b: &StaticDefinition) -> bool {
         granting_object: a_granting_object,
         bound_actor: a_bound_actor,
         origin: a_origin,
+        ignore_permission: a_ignore_permission,
     } = a;
     let StaticDefinition {
         mode: b_mode,
@@ -6797,6 +6798,7 @@ fn static_same_consumption(a: &StaticDefinition, b: &StaticDefinition) -> bool {
         granting_object: b_granting_object,
         bound_actor: b_bound_actor,
         origin: b_origin,
+        ignore_permission: b_ignore_permission,
     } = b;
     a_mode == b_mode
         && a_affected == b_affected
@@ -6816,6 +6818,7 @@ fn static_same_consumption(a: &StaticDefinition, b: &StaticDefinition) -> bool {
         && a_granting_object == b_granting_object
         && a_bound_actor == b_bound_actor
         && a_origin == b_origin
+        && a_ignore_permission == b_ignore_permission
 }
 
 /// Do two parses CONSUME the same thing? Compares everything the ENGINE READS and

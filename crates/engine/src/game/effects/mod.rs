@@ -12589,6 +12589,7 @@ fn static_binds_nothing(static_ability: &StaticDefinition, host_zones: &[Zone]) 
         granting_object,
         bound_actor,
         origin: _,
+        ignore_permission,
     } = static_ability;
     condition.is_none()
         && per_player_condition.is_none()
@@ -12604,6 +12605,7 @@ fn static_binds_nothing(static_ability: &StaticDefinition, host_zones: &[Zone]) 
         && room_door.is_none()
         && granting_object.is_none()
         && bound_actor.is_none()
+        && ignore_permission.is_none()
 }
 
 /// CR 608.2c: the one object class a static ability granted by a
@@ -14428,6 +14430,8 @@ fn static_definition_reads_filter_population(
         granting_object: _,
         bound_actor: _,
         origin: _,
+        // CR 116.2d: a mana cost — no filter.
+        ignore_permission: _,
     } = static_def;
     affected
         .as_ref()

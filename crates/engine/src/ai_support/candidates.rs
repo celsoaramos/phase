@@ -5585,6 +5585,21 @@ pub(crate) fn priority_actions_with_probe(
         ));
     }
 
+    // CR 116.2d: pay a static ability's printed cost to ignore its effect until
+    // end of turn (Leonin Arbiter). No timing gate — the rule grants the action
+    // "any time they have priority". This enumeration is the ONLY offering path.
+    for offer in crate::game::ignore_static_effect::ignore_static_effect_candidates(state, player) {
+        actions.push(candidate(
+            GameAction::IgnoreStaticEffect {
+                source: offer.source,
+                source_name: offer.source_name,
+                cost: offer.cost,
+            },
+            TacticalClass::Ability,
+            Some(player),
+        ));
+    }
+
     // CR 702.49: Offer Ninjutsu-family activations during combat
     // CR 702.61a: Ninjutsu is an activated ability — blocked by split second.
     // CR 805.5a: any living teammate may act when the team has priority.

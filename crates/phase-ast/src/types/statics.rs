@@ -1005,6 +1005,7 @@ fn special_action_registry_str(action: SpecialAction) -> &'static str {
         SpecialAction::EndContinuousEffect => "EndContinuousEffect",
         SpecialAction::Foretell => "Foretell",
         SpecialAction::Suspend => "Suspend",
+        SpecialAction::IgnoreStaticEffect => "IgnoreStaticEffect",
     }
 }
 
@@ -1022,6 +1023,8 @@ fn special_action_from_registry_str(s: &str) -> Option<SpecialAction> {
         // CR 116.2h: same non-compiler-forced registry round-trip obligation.
         "Foretell" => Some(SpecialAction::Foretell),
         "Suspend" => Some(SpecialAction::Suspend),
+        // CR 116.2d: same non-compiler-forced registry round-trip obligation.
+        "IgnoreStaticEffect" => Some(SpecialAction::IgnoreStaticEffect),
         _ => None,
     }
 }

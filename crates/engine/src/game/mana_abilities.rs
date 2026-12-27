@@ -5196,6 +5196,22 @@ fn resume_mana_ability_root_payment(
         } => super::end_continuous_effect::resume_end_continuous_effect_payment(
             state, player, group, cost, events,
         ),
+        // CR 116.2d + CR 605.3b: NOT compiler-forced — the `resume =>` catch-all
+        // below would silently route a paused pay-to-ignore payment into
+        // `resume_waiting_for`, which `unreachable!()`s for this family.
+        ManaAbilityResume::IgnoreStaticEffect {
+            player,
+            source,
+            incarnation,
+            cost,
+        } => super::ignore_static_effect::resume_ignore_static_effect_payment(
+            state,
+            player,
+            source,
+            incarnation,
+            cost,
+            events,
+        ),
         // CR 116.2m + CR 605.3b: NOT compiler-forced either — the `resume =>`
         // catch-all below would silently route a paused unlock payment into
         // `resume_waiting_for`, which `unreachable!()`s for this family.
@@ -5388,6 +5404,20 @@ pub(crate) fn finish_mana_root_after_deferred_life_payment(
         ManaAbilityResume::EndContinuousEffect { player, group, .. } => Ok(
             super::end_continuous_effect::finish_paid_end_continuous_effect(
                 state, player, group, events,
+            ),
+        ),
+        ManaAbilityResume::IgnoreStaticEffect {
+            player,
+            source,
+            incarnation,
+            ..
+        } => Ok(
+            super::ignore_static_effect::finish_paid_ignore_static_effect(
+                state,
+                player,
+                source,
+                incarnation,
+                events,
             ),
         ),
         // CR 116.2m + CR 709.5c: the deferred life component finished, so the
@@ -7323,6 +7353,7 @@ pub(crate) fn resume_waiting_for(
         // Room-unlock, and foretell special actions are resumed by
         // `resume_mana_ability_root`'s named arms, never here.
         | ManaAbilityResume::EndContinuousEffect { .. }
+        | ManaAbilityResume::IgnoreStaticEffect { .. }
         | ManaAbilityResume::RoomUnlock { .. }
         | ManaAbilityResume::Foretell { .. }
         | ManaAbilityResume::PlanarDieRoll { .. }

@@ -136,7 +136,16 @@ fn is_library_search_prohibited(
             }
             SearchProhibitionSubject::CauseController => continue,
         };
-        if prohibition_scope_matches_player(cause, scoped_player, bf_obj.id, state) {
+        // CR 116.2d: a player who paid to ignore this static's effect this turn
+        // may search.
+        if prohibition_scope_matches_player(cause, scoped_player, bf_obj.id, state)
+            && !crate::game::ignore_static_effect::player_ignores_static_effect(
+                state,
+                scoped_player,
+                bf_obj.id,
+                def,
+            )
+        {
             return true;
         }
     }

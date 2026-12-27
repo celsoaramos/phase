@@ -890,6 +890,25 @@ fn cmp_payload(a: &GameAction, b: &GameAction) -> Ordering {
                 .then_with(|| cmp_val(a1, b1))
                 .then_with(|| cmp_val(a2, b2))
         }
+        // CR 116.2d: the source permanent is the semantic identity, followed by
+        // the engine-authored display payload for a total order.
+        GameAction::IgnoreStaticEffect {
+            source: a0,
+            source_name: a1,
+            cost: a2,
+        } => {
+            let GameAction::IgnoreStaticEffect {
+                source: b0,
+                source_name: b1,
+                cost: b2,
+            } = b
+            else {
+                unreachable!("cmp_payload: same-variant invariant");
+            };
+            cmp_val(a0, b0)
+                .then_with(|| cmp_val(a1, b1))
+                .then_with(|| cmp_val(a2, b2))
+        }
         GameAction::BeginResolveAll {
             max_resolutions: a0,
             scope: a1,

@@ -16206,6 +16206,16 @@ pub enum ManaAbilityResume {
         group: EndEffectGroupId,
         cost: ManaCost,
     },
+    /// CR 116.2d + CR 605.3b + CR 616.1: A pay-to-ignore special action whose
+    /// auto-tapped mana source paused on a replacement-aware cost move. `cost`
+    /// is latched at initiation; `source` and `incarnation` name the static's
+    /// object whose effect `player` ignores once payment completes.
+    IgnoreStaticEffect {
+        player: PlayerId,
+        source: ObjectId,
+        incarnation: u64,
+        cost: ManaCost,
+    },
     /// CR 116.2m + CR 709.5e + CR 605.3b + CR 616.1: A Room-door unlock whose
     /// auto-tapped mana source paused on a replacement-aware cost move or a
     /// pre-spend echo choice. `object_id`, `door`, and `cost` are the exact
@@ -16473,6 +16483,7 @@ fn visit_mana_ability_resume_events(
         | ManaAbilityResume::PlanarDieRoll { .. }
         | ManaAbilityResume::TurnFaceUp { .. }
         | ManaAbilityResume::EndContinuousEffect { .. }
+        | ManaAbilityResume::IgnoreStaticEffect { .. }
         | ManaAbilityResume::RoomUnlock { .. }
         | ManaAbilityResume::Foretell { .. }
         | ManaAbilityResume::ManaPayment { .. }
@@ -16629,6 +16640,7 @@ impl ManaAbilityResume {
             | ManaAbilityResume::PlanarDieRoll { .. }
             | ManaAbilityResume::TurnFaceUp { .. }
             | ManaAbilityResume::EndContinuousEffect { .. }
+            | ManaAbilityResume::IgnoreStaticEffect { .. }
             | ManaAbilityResume::RoomUnlock { .. }
             | ManaAbilityResume::Foretell { .. }
             | ManaAbilityResume::UnlessPayment { .. }
@@ -16651,6 +16663,7 @@ impl ManaAbilityResume {
             | ManaAbilityResume::PlanarDieRoll { .. }
             | ManaAbilityResume::TurnFaceUp { .. }
             | ManaAbilityResume::EndContinuousEffect { .. }
+            | ManaAbilityResume::IgnoreStaticEffect { .. }
             | ManaAbilityResume::RoomUnlock { .. }
             | ManaAbilityResume::Foretell { .. }
             | ManaAbilityResume::EffectPayCost { .. }
@@ -16686,6 +16699,7 @@ impl ManaAbilityResume {
             | ManaAbilityResume::TurnFaceUp { .. }
             // CR 116.2c: paying to end a continuous effect.
             | ManaAbilityResume::EndContinuousEffect { .. }
+            | ManaAbilityResume::IgnoreStaticEffect { .. }
             // CR 116.2m: paying a Room's unlock cost.
             | ManaAbilityResume::RoomUnlock { .. }
             // CR 116.2h: paying {2} to foretell a card from hand.
@@ -16750,6 +16764,7 @@ impl ManaAbilityResume {
             | ManaAbilityResume::PlanarDieRoll { .. }
             | ManaAbilityResume::TurnFaceUp { .. }
             | ManaAbilityResume::EndContinuousEffect { .. }
+            | ManaAbilityResume::IgnoreStaticEffect { .. }
             | ManaAbilityResume::RoomUnlock { .. }
             | ManaAbilityResume::Foretell { .. } => true,
             // CR 118.12 / CR 608.2: payments made while an ability resolves.
@@ -17095,6 +17110,7 @@ impl PendingManaAbility {
             | ManaAbilityResume::PlanarDieRoll { .. }
             | ManaAbilityResume::TurnFaceUp { .. }
             | ManaAbilityResume::EndContinuousEffect { .. }
+            | ManaAbilityResume::IgnoreStaticEffect { .. }
             | ManaAbilityResume::RoomUnlock { .. }
             | ManaAbilityResume::Foretell { .. }
             | ManaAbilityResume::ManaPayment { .. }
@@ -35931,6 +35947,14 @@ declare_game_state! {
     pub created_tokens_this_turn: im::Vector<ZoneChangeRecord>,
     #[serde(default, skip_serializing_if = "im::Vector::is_empty")]
     pub counter_added_this_turn: im::Vector<CounterAddedRecord>,
+    /// CR 116.2d + CR 514.2: players who paid a static ability's printed cost
+    /// to ignore its effect until end of turn (Leonin Arbiter), each pinned to
+    /// the source's incarnation (CR 400.7: a source that left and returned is a
+    /// new object whose effect applies again). Cleared at cleanup. Boxed: it is
+    /// empty except in a turn someone paid, and `GameState` has a stack budget
+    /// (`game_state_size.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub static_effect_ignores: Option<Box<Vec<StaticEffectIgnore>>>,
     #[serde(default)]
     #[serde(serialize_with = "crate::types::deterministic_serde::hash_set")]
     pub players_who_discarded_card_this_turn: HashSet<PlayerId>,
@@ -38744,6 +38768,7 @@ fn visit_mana_ability_resume_chains<'a>(
         | ManaAbilityResume::PlanarDieRoll { .. }
         | ManaAbilityResume::TurnFaceUp { .. }
         | ManaAbilityResume::EndContinuousEffect { .. }
+        | ManaAbilityResume::IgnoreStaticEffect { .. }
         | ManaAbilityResume::RoomUnlock { .. }
         | ManaAbilityResume::Foretell { .. }
         | ManaAbilityResume::ManaPayment { .. }
@@ -40330,6 +40355,15 @@ pub struct EndEffectGroupId(pub u64);
 /// Rides on the installed effect itself, so it is intrinsically bound to the
 /// exact effect one resolution created — a second activation of the same source
 /// installs a second effect with its own group, and each is ended independently.
+/// CR 116.2d: `player` ignores, until end of turn, the effect of the static
+/// ability with an ignore permission on `source` as of `incarnation`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct StaticEffectIgnore {
+    pub player: PlayerId,
+    pub source: ObjectId,
+    pub incarnation: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EndEffectPermission {
     /// CR 116.2c: the group every effect from the creating resolution shares.
@@ -42751,6 +42785,7 @@ impl GameState {
                 | ManaAbilityResume::CompanionToHand { .. }
                 | ManaAbilityResume::PlanarDieRoll { .. }
                 | ManaAbilityResume::EndContinuousEffect { .. }
+                | ManaAbilityResume::IgnoreStaticEffect { .. }
                 | ManaAbilityResume::RoomUnlock { .. }
                 | ManaAbilityResume::Foretell { .. }
                 | ManaAbilityResume::ManaPayment { .. }
@@ -47307,6 +47342,7 @@ impl GameState {
             players_who_flipped_coins_this_turn: HashSet::new(),
             created_tokens_this_turn: im::Vector::new(),
             counter_added_this_turn: im::Vector::new(),
+            static_effect_ignores: None,
             players_who_discarded_card_this_turn: HashSet::new(),
             cards_discarded_this_turn_by_player: HashMap::new(),
             players_who_sacrificed_artifact_this_turn: HashSet::new(),
@@ -50744,6 +50780,17 @@ impl GameState {
         );
         // CR 122.6 + CR 400.7: a counter record's recipient stamp is ranked with the live
         // incarnation it is compared against, so a stale stamp stays distinct from the current one.
+        // CR 116.2d + CR 400.7: an ignore record names its source's incarnation.
+        for record in self
+            .static_effect_ignores
+            .iter()
+            .flat_map(|records| records.iter())
+        {
+            present
+                .entry(record.source)
+                .or_default()
+                .push(record.incarnation);
+        }
         for record in self.counter_added_this_turn.iter() {
             if let Some(stamp) = record.incarnation {
                 present.entry(record.object_id).or_default().push(stamp);
@@ -51120,6 +51167,13 @@ impl GameState {
                 *stamp = canonical(record.object_id, *stamp);
             }
         }
+        for record in self
+            .static_effect_ignores
+            .iter_mut()
+            .flat_map(|records| records.iter_mut())
+        {
+            record.incarnation = canonical(record.source, record.incarnation);
+        }
         for record in self.damage_dealt_this_turn.iter_mut() {
             #[cfg(test)]
             LOOP_DAMAGE_JOURNAL_VISITS.with(|visits| visits.set(visits.get() + 1));
@@ -51372,6 +51426,7 @@ impl GameState {
             triggered_abilities_added_mana_this_turn: _,
             return_result_frames: _,
             tracked_set_member_origins: _,
+            static_effect_ignores: _,
             // RANKED THROUGH A CARRIER — these hold the events, abilities and records
             // whose own pins sections 1 and 3 classify. The abilities are the ones
             // `for_each_loop_ability_carrier_mut` walks: their captured pins, snapshots
@@ -53229,6 +53284,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         resolving_modal_instruction: _,
         tracked_set_member_causes: _,
         tracked_set_member_origins: _,
+        static_effect_ignores: _,
         tracked_set_participants: _,
         commander_cast_count: _,
         commander_cast_owners: _,
@@ -54105,6 +54161,7 @@ impl PartialEq for GameState {
             && self.players_who_flipped_coins_this_turn == other.players_who_flipped_coins_this_turn
             && self.created_tokens_this_turn == other.created_tokens_this_turn
             && self.counter_added_this_turn == other.counter_added_this_turn
+            && self.static_effect_ignores == other.static_effect_ignores
             && self.players_who_discarded_card_this_turn
                 == other.players_who_discarded_card_this_turn
             && self.cards_discarded_this_turn_by_player == other.cards_discarded_this_turn_by_player

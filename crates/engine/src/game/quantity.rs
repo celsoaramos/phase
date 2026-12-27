@@ -2000,6 +2000,7 @@ pub fn static_definition_is_cast_stable_for_pre_cast(definition: &StaticDefiniti
         granting_object: None,
         bound_actor: None,
         origin: _,
+        ignore_permission: None,
     } = definition
     else {
         // This is intentionally a positive proof over every direct static

@@ -3792,6 +3792,36 @@ fn parse_graveyard_cast_with_scaling_cost(tp: &TextPair<'_>) -> Option<Vec<Stati
     Some(vec![permission, raise])
 }
 
+/// CR 116.2d + CR 118.1: split "<static>. Any player may pay <mana> for that
+/// player to ignore this effect until end of turn." into the static's own text
+/// and the ignore permission it carries.
+fn split_static_ignore_permission(
+    text: &str,
+) -> Option<(&str, crate::types::ability::StaticIgnorePermission)> {
+    let lower = text.to_lowercase();
+    let (permission_lower, static_lower) =
+        take_until::<_, _, OracleError<'_>>(". any player may pay ")
+            .parse(lower.as_str())
+            .ok()?;
+    let (cost_text, _) = tag::<_, _, OracleError<'_>>(". any player may pay ")
+        .parse(permission_lower)
+        .ok()?;
+    let cost_original = &text[text.len() - cost_text.len()..];
+    let (rest, cost) = nom_primitives::parse_mana_cost(cost_original).ok()?;
+    let rest_lower = rest.to_lowercase();
+    all_consuming((
+        tag::<_, _, OracleError<'_>>(" for that player to ignore this effect until end of turn"),
+        opt(nom::character::complete::char('.')),
+        nom::character::complete::multispace0,
+    ))
+    .parse(rest_lower.as_str())
+    .ok()?;
+    Some((
+        &text[..static_lower.len() + 1],
+        crate::types::ability::StaticIgnorePermission { cost },
+    ))
+}
+
 fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     let stripped = strip_reminder_text(text);
     let lower = stripped.to_lowercase();
@@ -4010,10 +4040,20 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
         return defs;
     }
 
-    // CR 116.2d: "ignore this effect" actions from static abilities are special
-    // actions. Until the engine models that priority-time action, the static
-    // parser must fail closed instead of exporting the lock while dropping the
-    // opt-out sentence.
+    // CR 116.2d: "<static>. Any player may pay {N} for that player to ignore
+    // this effect until end of turn." (Leonin Arbiter) — the opt-out is a
+    // special action carried on the static as its ignore permission. Every
+    // other "ignore this effect" form (a non-mana cost, or a payer other than
+    // "any player": Volrath's Curse, Lost in Thought, Damping Engine) still
+    // fails closed instead of exporting the lock while dropping the opt-out.
+    if let Some((static_text, permission)) = split_static_ignore_permission(&stripped) {
+        let mut defs = parse_static_line_multi_inner(static_text);
+        if let [def] = defs.as_mut_slice() {
+            def.ignore_permission = Some(permission);
+            return defs;
+        }
+        return Vec::new();
+    }
     if nom_primitives::scan_contains(&lower, "ignore this effect until end of turn") {
         return Vec::new();
     }

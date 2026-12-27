@@ -9309,6 +9309,8 @@ fn scan_resolved_continuous_static(
         room_door: _,
         granting_object: _,
         origin: _,
+        // CR 116.2d: a fixed mana cost; the ignore records are read at enforcement.
+        ignore_permission: _,
     } = sd;
     let attack_restriction = matches!(
         static_mode,

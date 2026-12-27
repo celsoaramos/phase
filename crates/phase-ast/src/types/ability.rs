@@ -49689,6 +49689,22 @@ pub struct StaticDefinition {
     /// so graft deduplication preserves resolution-installed definitions.
     #[serde(default, skip_serializing_if = "DefinitionOrigin::is_characteristic")]
     pub origin: DefinitionOrigin,
+    /// CR 116.2d: "Any player may pay {2} for that player to ignore this effect
+    /// until end of turn" (Leonin Arbiter). A player who pays this cost as a
+    /// special action ignores this static's effect until end of turn; the
+    /// static still applies to everyone else. `None` for every static that
+    /// grants no such permission. Serde-defaulted: historical defs grant none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ignore_permission: Option<StaticIgnorePermission>,
+}
+
+/// CR 116.2d: the printed cost a player pays, as a special action taken any
+/// time they have priority, to ignore a static ability's effect until end of
+/// turn. Any player the effect applies to may pay it for themselves.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StaticIgnorePermission {
+    /// CR 118.1: the mana paid to take the special action.
+    pub cost: ManaCost,
 }
 
 /// CR 702.16n / CR 702.16p: Which attachments a protection-granting continuous
@@ -49886,6 +49902,7 @@ impl StaticDefinition {
             granting_object: None,
             bound_actor: None,
             origin: DefinitionOrigin::Characteristic,
+            ignore_permission: None,
         }
     }
 
@@ -57273,6 +57290,7 @@ mod tests {
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -57940,6 +57958,7 @@ mod tests {
                 source_object: None,
                 bypass_beneficiary: None,
                 protection_does_not_remove: None,
+                ignore_permission: None,
                 room_door: None,
                 granting_object: None,
                 bound_actor: None,

@@ -22,13 +22,32 @@ expression: "&ir"
         "fragment": "Players can't search libraries. Any player may pay {2} for that player to ignore this effect until end of turn."
       },
       "node": {
-        "Unsupported": {
-          "unsupported": {
-            "category": "StaticStructure",
-            "fragment": "Static pattern matched but line failed static parser: Players can't search libraries. Any player may pay {2} for that player to ignore this effect until end of turn.",
-            "description": "Players can't search libraries. Any player may pay {2} for that player to ignore this effect until end of turn."
+        "Static": {
+          "definition": {
+            "mode": {
+              "CantSearchLibrary": {
+                "cause": "AllPlayers",
+                "subject": "Searcher"
+              }
+            },
+            "affected": null,
+            "modifications": [],
+            "condition": null,
+            "affected_zone": null,
+            "effect_zone": null,
+            "active_zones": [],
+            "characteristic_defining": false,
+            "description": "Players can't search libraries.",
+            "ignore_permission": {
+              "cost": {
+                "type": "Cost",
+                "shards": [],
+                "generic": 2
+              }
+            }
           },
-          "min_x_value": 0
+          "source_text": "Players can't search libraries. Any player may pay {2} for that player to ignore this effect until end of turn.",
+          "body_ir": null
         }
       }
     }

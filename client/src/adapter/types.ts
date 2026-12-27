@@ -1298,7 +1298,9 @@ export type SpecialAction =
   | "EndContinuousEffect"
   // CR 116.2h: pay {2} to exile a card with foretell from hand face down.
   | "Foretell"
-  | "Suspend";
+  | "Suspend"
+  // CR 116.2d: pay a static ability's printed cost to ignore its effect.
+  | "IgnoreStaticEffect";
 
 // Mirrors `crate::types::mana::SpellProperty` (CR 106.6): a static property of
 // the spell a restricted mana may be spent on. Plain externally-tagged payload.
@@ -4031,6 +4033,13 @@ export type GameAction =
   | {
       type: "EndContinuousEffect";
       data: { group: number; source_name: string; cost: ManaCost };
+    }
+  // CR 116.2d: special action — pay a static ability's printed cost to ignore
+  // its effect until end of turn (Leonin Arbiter). `source` is the permanent
+  // whose static grants the permission.
+  | {
+      type: "IgnoreStaticEffect";
+      data: { source: ObjectId; source_name: string; cost: ManaCost };
     }
   | { type: "DiscoverChoice"; data: { choice: CastChoice } }
   | { type: "GraveyardPaidCastChoice"; data: { choice: CastChoice } }
