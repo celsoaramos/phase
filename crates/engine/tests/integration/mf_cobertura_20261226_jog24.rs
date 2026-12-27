@@ -1256,7 +1256,7 @@ fn collision_of_realms_only_players_who_shuffled_a_nontoken_creature_reveal() {
     // P1: only a token creature.
     let token = sc.add_creature(P1, "Spirit Token", 1, 1).id();
     // P2 owns a creature P3 controls; P3 owns none.
-    let borrowed = sc.add_creature(P2, "Borrowed Giant", 3, 3).id();
+    let borrowed = sc.add_creature(P3, "Borrowed Giant", 3, 3).id();
     for p in [P0, P1, P2, P3] {
         for i in 0..3 {
             sc.add_card_to_library_top(p, &format!("Filler {} {i}", p.0));
@@ -1269,12 +1269,8 @@ fn collision_of_realms_only_players_who_shuffled_a_nontoken_creature_reveal() {
         .id();
     let mut runner = sc.build();
     runner.state_mut().objects.get_mut(&token).unwrap().is_token = true;
-    runner
-        .state_mut()
-        .objects
-        .get_mut(&borrowed)
-        .unwrap()
-        .controller = P3;
+    runner.state_mut().objects.get_mut(&borrowed).unwrap().owner = P2;
+    assert_eq!(runner.state().objects[&borrowed].controller, P3);
     let library_before = [P0, P1, P2, P3].map(|p| library_size(&runner, p));
     cast(&mut runner, spell);
     for _ in 0..40 {
@@ -1303,4 +1299,123 @@ fn collision_of_realms_only_players_who_shuffled_a_nontoken_creature_reveal() {
     assert_eq!(library_size(&runner, P2), library_before[2] + 1 - 1);
     assert!(battlefield_creatures(&runner, P3).is_empty());
     assert_eq!(library_size(&runner, P3), library_before[3]);
+}
+
+// --- Guff Rewrites History -------------------------------------------------
+
+const GUFF_REWRITES_HISTORY: &str = "For each player, choose target nonenchantment, nonland permanent that player controls. Those permanents' owners shuffle them into their libraries. Each player who controlled one of those permanents exiles cards from the top of their library until they exile a nonland card, then puts the rest on the bottom of their library in a random order. Each player may cast the nonland card they exiled without paying its mana cost.";
+
+fn make_land(runner: &mut GameRunner, id: ObjectId) {
+    let obj = runner.state_mut().objects.get_mut(&id).unwrap();
+    obj.card_types.core_types = vec![engine::types::card_type::CoreType::Land];
+    obj.base_card_types.core_types = vec![engine::types::card_type::CoreType::Land];
+}
+
+/// Guff Rewrites History (CR 608.2c + CR 608.2g + CR 400.3): each target's
+/// owner shuffles it into their own library; each player who controlled one
+/// exiles from THEIR library until a nonland card, the rest goes to the bottom,
+/// and each player may cast the nonland card they exiled for free. A player
+/// who found no nonland card is not offered a cast (control), a declined card
+/// stays in exile, and a borrowed target goes to its owner's library while
+/// its controller digs their own.
+#[test]
+fn guff_rewrites_history_each_controller_digs_their_own_library_and_may_cast() {
+    let mut sc = GameScenario::new_n_player(4, 59);
+    sc.at_phase(Phase::PreCombatMain);
+    let p0_bear = sc.add_creature(P0, "Caster Bear", 2, 2).id();
+    let p1_wolf = sc.add_creature(P1, "Wolf", 3, 3).id();
+    // P1 owns the Giant; P2 controls it.
+    let giant = sc.add_creature(P2, "Borrowed Giant", 4, 4).id();
+    // P1 also owns the Relic; P3 controls it, and P3's library holds only lands.
+    let relic = sc.add_creature(P3, "Lent Relic", 0, 1).id();
+    let mut lands = Vec::new();
+    for p in [P0, P1, P3] {
+        for i in 0..2 {
+            lands.push(sc.add_card_to_library_top(p, &format!("Land {} {i}", p.0)));
+        }
+    }
+    // P2's library, top first: Land, Seer Spirit, Land.
+    lands.push(sc.add_card_to_library_top(P2, "Land 2 bottom"));
+    let spirit = sc.add_creature_to_library_top(P2, "Seer Spirit", 1, 1).id();
+    lands.push(sc.add_card_to_library_top(P2, "Land 2 top"));
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Guff Rewrites History", true, GUFF_REWRITES_HISTORY)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = sc.build();
+    for id in lands {
+        make_land(&mut runner, id);
+    }
+    for id in [giant, relic] {
+        runner.state_mut().objects.get_mut(&id).unwrap().owner = P1;
+    }
+    assert_eq!(runner.state().objects[&giant].controller, P2);
+    assert_eq!(runner.state().objects[&relic].controller, P3);
+    let mut p3_library_before = runner.state().players[3].library.clone();
+    p3_library_before.sort();
+
+    runner
+        .cast(spell)
+        .target_objects(&[p0_bear, p1_wolf, giant, relic])
+        .commit();
+    let mut offered = Vec::new();
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                offered.push(player);
+                // P1 declines; everyone else casts.
+                act(
+                    &mut runner,
+                    GameAction::DecideOptionalEffect {
+                        accept: player != P1,
+                    },
+                );
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let state = runner.state();
+    let name = |id: &ObjectId| state.objects[id].name.clone();
+    let library_names =
+        |seat: usize| -> Vec<String> { state.players[seat].library.iter().map(name).collect() };
+
+    // Only players who exiled a nonland card are offered the cast, in turn order.
+    assert_eq!(offered, vec![P0, P1, P2]);
+    // P0 dug up and cast its own Bear; the lands exiled first are on the bottom.
+    assert_eq!(state.objects[&p0_bear].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&p0_bear].controller, P0);
+    assert_eq!(library_names(0).len(), 2);
+    assert!(library_names(0).iter().all(|n| n.starts_with("Land 0")));
+    // P1 owns the Wolf, the Giant and the Relic: all three were shuffled into
+    // P1's library, P1 exiled exactly one of them, declined, and it stays in
+    // exile.
+    let p1_creatures = [p1_wolf, giant, relic];
+    let in_exile = p1_creatures
+        .iter()
+        .filter(|id| state.objects[*id].zone == Zone::Exile)
+        .count();
+    let in_library = p1_creatures
+        .iter()
+        .filter(|id| state.players[1].library.contains(*id))
+        .count();
+    assert_eq!((in_exile, in_library), (1, 2));
+    assert_eq!(state.players[1].library.len(), 4);
+    // P2 controlled the Giant: P2 dug ITS OWN library, cast Seer Spirit, and
+    // the land exiled above it went to the bottom.
+    assert_eq!(state.objects[&spirit].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&spirit].controller, P2);
+    assert!(library_names(2).iter().all(|n| n.starts_with("Land 2")));
+    assert_eq!(library_names(2).len(), 2);
+    // P3 controlled the Relic but its own library held only lands: it exiled
+    // them all, found no nonland card, put them back on the bottom, and was
+    // not offered a cast.
+    let mut p3_library = state.players[3].library.clone();
+    p3_library.sort();
+    assert_eq!(p3_library, p3_library_before);
+    // No land is left in exile: every "rest" went to a library bottom.
+    assert!(state.exile.iter().all(|id| !name(id).starts_with("Land")));
 }

@@ -29698,6 +29698,40 @@ fn refine_put_at_library_position(
             return placement_target_set;
         }
         let lower_put = text.to_lowercase();
+        // CR 608.2c + CR 400.7j: "exiles cards … until they exile a <filter>
+        // card, then puts the rest on the bottom of their library in a random
+        // order" (Guff Rewrites History) — the rest is this loop's batch other
+        // than the card it found. The loop stops on its match, so the rest is
+        // exactly the batch members not matching the loop's filter.
+        if let Some(found) = ctx.chain_adjacent_exile_until_match.clone() {
+            if all_consuming((
+                tag::<_, _, OracleError<'_>>("put the rest on the bottom of "),
+                alt((
+                    tag("their"),
+                    tag("your"),
+                    tag("its owner's"),
+                    tag("that player's"),
+                )),
+                tag(" library in a random order"),
+                opt(tag(".")),
+            ))
+            .parse(lower_put.trim_end())
+            .is_ok()
+            {
+                let mut cleanup = lower::exiled_batch_random_bottom_cleanup();
+                if let Effect::ChangeZoneAll { target, .. } = &mut cleanup {
+                    *target = TargetFilter::TrackedSetFiltered {
+                        id: TrackedSetId(0),
+                        filter: Box::new(TargetFilter::Not {
+                            filter: Box::new(found),
+                        }),
+                        caused_by: None,
+                    };
+                }
+                clause.effect = cleanup;
+                return placement_target_set;
+            }
+        }
         // CR 608.2c: after an "exile cards … until you exile <N> <filter> cards"
         // loop, "the OTHER cards exiled this way" (Invasion of Alara) and "each
         // other card exiled this way" (Codie, Vociferous Codex) are the cards it
@@ -50212,6 +50246,63 @@ fn try_parse_one_of_batch_cast_preface(lower: &str, ctx: &ParseContext) -> Optio
     try_parse_cast_effect(lower, ctx)
 }
 
+/// CR 608.2g + CR 118.9 + CR 400.3: "[each player may] cast the <type> card
+/// they exiled [this way] without paying its mana cost" (Guff Rewrites
+/// History) — inside a per-player fan-out, the one card of that type the
+/// resolving spell exiled from that player's library. A library holds only its
+/// owner's cards (CR 400.3), so "they exiled" is the scoped player's own card
+/// among the cards this source exiled.
+fn parse_cast_the_card_they_exiled(rest: &str, mode: CardPlayMode) -> Option<Effect> {
+    if mode != CardPlayMode::Cast {
+        return None;
+    }
+    let (_, (noun, ..)) = all_consuming((
+        preceded(
+            tag::<_, _, OracleError<'_>>("the "),
+            take_until(" they exiled"),
+        ),
+        tag(" they exiled"),
+        opt(tag(" this way")),
+        tag(" without paying its mana cost"),
+        opt(tag(".")),
+    ))
+    .parse(rest.trim_end())
+    .ok()?;
+    let (filter, remainder) = crate::parser::oracle_target::parse_type_phrase_folding(noun);
+    if !remainder.trim().is_empty() {
+        return None;
+    }
+    let TargetFilter::Typed(mut typed) = filter else {
+        return None;
+    };
+    if typed.controller.is_some() || !typed.type_filters.contains(&TypeFilter::Card) {
+        return None;
+    }
+    typed
+        .properties
+        .push(FilterProp::InZone { zone: Zone::Exile });
+    typed.properties.push(FilterProp::Owned {
+        controller: ControllerRef::ScopedPlayer,
+    });
+    Some(Effect::CastFromZone {
+        target: TargetFilter::And {
+            filters: vec![TargetFilter::Typed(typed), TargetFilter::ExiledBySource],
+        },
+        caster: TargetFilter::Controller,
+        without_paying_mana_cost: true,
+        mode,
+        cast_transformed: false,
+        alt_ability_cost: None,
+        constraint: None,
+        duration: None,
+        // CR 608.2g: no duration — the card is cast as the spell resolves.
+        driver: CastFromZoneDriver::DuringResolution,
+        mana_spend_permission: None,
+        additional_cost: None,
+        cast_cost_modifier: None,
+    })
+}
+
 fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
     type E<'a> = OracleError<'a>;
 
@@ -50253,6 +50344,10 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
     ))
     .parse(lower)
     .ok()?;
+
+    if let Some(effect) = parse_cast_the_card_they_exiled(rest, mode) {
+        return Some(effect);
+    }
 
     // CR 305.2a: A bare "play lands" fragment is not an effect granting a
     // zone-scoped play permission. Static permission parsers own sourced forms
@@ -68333,6 +68428,15 @@ fn parse_effect_chain_ir_body(
                     .as_ref()
                     .map_or(&clause.parsed.effect, |payload| &*payload.effect)
                 {
+                    Effect::ExileFromTopUntil {
+                        until: UntilCondition::NextMatches { filter, .. },
+                        ..
+                    } => Some(filter.clone()),
+                    _ => None,
+                }
+            }),
+            chain_adjacent_exile_until_match: builder.clauses().last().and_then(|clause| {
+                match &clause.parsed.effect {
                     Effect::ExileFromTopUntil {
                         until: UntilCondition::NextMatches { filter, .. },
                         ..

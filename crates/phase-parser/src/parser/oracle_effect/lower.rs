@@ -9798,6 +9798,9 @@ fn strip_performed_action_this_way_clause(
     if let Some((possessor, verb_phrase)) = strip_who_sacrificed_this_way(relation, rest) {
         return Some((possessor, verb_phrase));
     }
+    if let Some((possessor, verb_phrase)) = strip_who_controlled_one_of_those(relation, rest) {
+        return Some((possessor, verb_phrase));
+    }
     let (remainder, action) =
         crate::parser::oracle_quantity::parse_who_action_this_way(rest).ok()?;
     if action == crate::types::event_kinds::PlayerActionKind::Discard
@@ -9868,6 +9871,48 @@ fn strip_who_sacrificed_this_way(
             possession,
             filter,
             caused_by: Some(cause),
+        },
+        subject::deconjugate_verb(&rest[consumed..]),
+    ))
+}
+
+/// CR 608.2c + CR 608.2h + CR 109.4: "who controlled one of those <nouns>
+/// <verb …>" / "who controlled one of them <verb …>" (Guff Rewrites History) —
+/// the players who controlled a member of the preceding instruction's tracked
+/// set, read from its last known information when the member has left the
+/// battlefield.
+fn strip_who_controlled_one_of_those(
+    relation: crate::types::ability::PlayerRelation,
+    rest: &str,
+) -> Option<(PlayerFilter, String)> {
+    let lower = rest.to_lowercase();
+    let (after_head, _) = (
+        tag::<_, _, OracleError<'_>>("who controlled one of "),
+        alt((
+            value((), tag("them")),
+            value(
+                (),
+                (
+                    tag("those "),
+                    take_till1(|c: char| c == ' '),
+                    peek(tag(" ")),
+                ),
+            ),
+        )),
+        tag(" "),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    if after_head.trim().is_empty() {
+        return None;
+    }
+    let consumed = lower.len() - after_head.len();
+    Some((
+        PlayerFilter::TrackedSetPossessor {
+            relation,
+            possession: crate::types::ability::PossessionAxis::Controller,
+            filter: TargetFilter::Any,
+            caused_by: None,
         },
         subject::deconjugate_verb(&rest[consumed..]),
     ))

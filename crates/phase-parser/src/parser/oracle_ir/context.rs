@@ -1525,6 +1525,12 @@ pub struct ParseContext {
     /// ones it found, and "the other cards exiled this way" are the rest
     /// (Invasion of Alara). `None` when the chain has no such loop.
     pub chain_prior_exile_until_match: Option<TargetFilter>,
+    /// CR 608.2c: the same stop filter, only when that loop is the clause
+    /// IMMEDIATELY before this one ("exiles cards … until they exile a nonland
+    /// card, then puts the rest on the bottom …" — Guff Rewrites History). No
+    /// instruction has moved the found card yet, so "the rest" is the loop's
+    /// batch minus its match. `None` when another clause intervenes.
+    pub chain_adjacent_exile_until_match: Option<TargetFilter>,
     /// CR 608.2c: the candidate source for cards the `NextMatches` loop found.
     /// `Some(ParentTargets)` only when every
     /// clause after the loop is the one-cast window over its batch (Invasion

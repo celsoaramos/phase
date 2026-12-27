@@ -11254,7 +11254,21 @@ pub(crate) fn starts_with_subject_prefix(lower: &str) -> bool {
             ),
             value((), tag("they ")),
             value((), tag("this ")),
-            value((), tag("those ")),
+            // CR 108.3 + CR 400.3: "those <nouns>' owners shuffle them into
+            // their libraries" (Guff Rewrites History) is read whole by the
+            // shuffle family, whose owner subject names who acts on the
+            // declared objects; it is not the "those <nouns>" object subject.
+            value(
+                (),
+                (
+                    not((
+                        tag::<_, _, OracleError<'_>>("those "),
+                        take_till1(|c: char| c == ' ' || c == '\''),
+                        tag("' owners "),
+                    )),
+                    tag("those "),
+                ),
+            ),
             value((), tag("up to ")),
             value((), tag("you ")),
             // CR 109.3: Gendered self-ref pronouns (e.g., Metalhead's

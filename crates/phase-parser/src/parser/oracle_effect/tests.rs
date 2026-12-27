@@ -127496,3 +127496,99 @@ fn who_this_way_subject_reads_the_producing_actions_possession_axis() {
         "{sacrificed:?}"
     );
 }
+
+/// CR 608.2c + CR 608.2g + CR 400.3: "each player who controlled one of those
+/// permanents exiles … until …, then puts the rest on the bottom … in a random
+/// order. Each player may cast the nonland card they exiled without paying its
+/// mana cost." — the scope reads who controlled the targets, the rest is the
+/// batch minus the found card, and the cast fans out per player over that
+/// player's own card this source exiled.
+#[test]
+fn controlled_one_of_those_dig_then_each_player_casts_the_card_they_exiled() {
+    use crate::types::ability::{AbilityKind, PlayerFilter, PossessionAxis};
+
+    let def = parse_effect_chain(
+        "Those permanents' owners shuffle them into their libraries. Each player who controlled one of those permanents exiles cards from the top of their library until they exile a nonland card, then puts the rest on the bottom of their library in a random order. Each player may cast the nonland card they exiled without paying its mana cost.",
+        AbilityKind::Spell,
+    );
+    let mut nodes = Vec::new();
+    let mut node = Some(&def);
+    while let Some(current) = node {
+        nodes.push(current);
+        node = current.sub_ability.as_deref();
+    }
+    assert!(
+        matches!(
+            &*nodes[0].effect,
+            Effect::ChangeZoneAll {
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "{:?}",
+        nodes[0].effect
+    );
+    let dig = nodes
+        .iter()
+        .find(|n| matches!(&*n.effect, Effect::ExileFromTopUntil { .. }))
+        .expect("exile-until step");
+    assert!(
+        matches!(
+            &dig.player_scope,
+            Some(PlayerFilter::TrackedSetPossessor {
+                possession: PossessionAxis::Controller,
+                filter: TargetFilter::Any,
+                caused_by: None,
+                ..
+            })
+        ),
+        "{:?}",
+        dig.player_scope
+    );
+    let rest = nodes
+        .iter()
+        .find(|n| {
+            matches!(
+                &*n.effect,
+                Effect::ChangeZoneAll {
+                    random_order: true,
+                    ..
+                }
+            )
+        })
+        .expect("random-bottom rest");
+    assert!(
+        matches!(
+            &*rest.effect,
+            Effect::ChangeZoneAll {
+                target: TargetFilter::TrackedSetFiltered { filter, .. },
+                ..
+            } if matches!(&**filter, TargetFilter::Not { .. })
+        ),
+        "{:?}",
+        rest.effect
+    );
+    let cast = nodes
+        .iter()
+        .find(|n| matches!(&*n.effect, Effect::CastFromZone { .. }))
+        .expect("cast step");
+    assert!(cast.optional);
+    assert_eq!(cast.player_scope, Some(PlayerFilter::All));
+    let Effect::CastFromZone {
+        target: TargetFilter::And { filters },
+        without_paying_mana_cost: true,
+        caster: TargetFilter::Controller,
+        driver: CastFromZoneDriver::DuringResolution,
+        ..
+    } = &*cast.effect
+    else {
+        panic!("{:?}", cast.effect);
+    };
+    assert!(filters.contains(&TargetFilter::ExiledBySource));
+    assert!(filters.iter().any(|f| matches!(
+        f,
+        TargetFilter::Typed(t) if t.properties.contains(&FilterProp::Owned {
+            controller: ControllerRef::ScopedPlayer,
+        })
+    )));
+}
