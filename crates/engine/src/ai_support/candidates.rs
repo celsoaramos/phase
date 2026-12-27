@@ -1163,18 +1163,23 @@ pub fn candidate_actions_broad_with_probe(
         ),
         WaitingFor::DeclareAttackers {
             player,
-            declaring_for,
             valid_attacker_ids,
             valid_attack_targets,
             valid_attack_targets_by_attacker,
             ..
-        } => attacker_actions(
-            state,
-            declaring_for.unwrap_or(*player),
-            valid_attacker_ids,
-            valid_attack_targets,
-            valid_attack_targets_by_attacker.as_ref(),
-        ),
+        } => {
+            // CR 101.1 + CR 508.1a: legality comes from the attacking player's
+            // creatures (the engine's attack model reads the active player);
+            // the declaration is submitted by the prompted player, who may
+            // declare for another (`declaring_for`).
+            attacker_actions(
+                state,
+                *player,
+                valid_attacker_ids,
+                valid_attack_targets,
+                valid_attack_targets_by_attacker.as_ref(),
+            )
+        }
         WaitingFor::DeclareBlockers {
             player,
             declaring_for,
@@ -1184,6 +1189,7 @@ pub fn candidate_actions_broad_with_probe(
             ..
         } => blocker_actions(
             state,
+            *player,
             declaring_for.unwrap_or(*player),
             valid_blocker_ids,
             valid_block_targets,
@@ -5895,8 +5901,12 @@ fn attacker_actions(
     actions
 }
 
+/// CR 101.1 + CR 509.1a: `submitter` answers the prompt; `player` is the
+/// defending player whose creatures block (they differ when an effect gives
+/// another player the declaration).
 fn blocker_actions(
     state: &GameState,
+    submitter: PlayerId,
     player: PlayerId,
     valid_blocker_ids: &[crate::types::identifiers::ObjectId],
     valid_block_targets: &std::collections::HashMap<
@@ -5973,7 +5983,7 @@ fn blocker_actions(
         let mut key = assignments.clone();
         key.sort_unstable();
         seen.insert(key)
-            .then(|| candidate(action, TacticalClass::Block, Some(player)))
+            .then(|| candidate(action, TacticalClass::Block, Some(submitter)))
     })
     .collect()
 }

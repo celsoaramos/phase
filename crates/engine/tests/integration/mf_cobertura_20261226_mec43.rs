@@ -4584,3 +4584,107 @@ fn tahngarth_face_has_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+/// CR 101.1 + CR 508.1a + CR 509.1a: four players, Master Warcraft cast on
+/// P1's turn. Every declaration is answered with an action the AI's legal
+/// action enumeration offers to the prompted player, and the game reaches the
+/// postcombat main phase without stalling: the caster P0 is prompted for P1's
+/// attacks and for each attacked defender's blocks.
+#[test]
+fn master_warcraft_declarations_are_answerable_from_ai_legal_actions_in_four_players() {
+    use engine::ai_support::legal_actions;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let p2 = engine::types::player::PlayerId(2);
+    let p3 = engine::types::player::PlayerId(3);
+    let mut sc = GameScenario::new_n_player(4, 54);
+    sc.at_phase(Phase::BeginCombat);
+    for _ in 0..4 {
+        sc.add_basic_land(P0, ManaColor::White);
+    }
+    let warcraft = sc
+        .add_spell_to_hand_from_oracle(P0, "Master Warcraft", true, MASTER_WARCRAFT)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::RedWhite, ManaCostShard::RedWhite],
+            generic: 2,
+        })
+        .id();
+    sc.add_creature(P1, "Brute", 4, 4);
+    sc.add_creature(P1, "Scout", 1, 1);
+    sc.add_creature(p2, "Grizzly Bear", 2, 2);
+    sc.add_creature(p3, "Wall", 0, 4);
+    let mut runner = sc.build();
+    {
+        let state = runner.state_mut();
+        state.active_player = P1;
+        state.priority_player = P1;
+        state.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+    for _ in 0..3 {
+        runner.act(GameAction::PassPriority).expect("pass to P0");
+    }
+    assert!(matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P0));
+    runner.cast(warcraft).resolve();
+
+    let mut declarations = Vec::new();
+    for _ in 0..120 {
+        if runner.state().phase == Phase::PostCombatMain {
+            break;
+        }
+        let waiting = runner.state().waiting_for.clone();
+        let action = match &waiting {
+            WaitingFor::DeclareAttackers {
+                player,
+                declaring_for,
+                ..
+            }
+            | WaitingFor::DeclareBlockers {
+                player,
+                declaring_for,
+                ..
+            } => {
+                declarations.push((waiting.variant_name(), *player, *declaring_for));
+                // The richest offered declaration: the AI's candidates.
+                legal_actions(runner.state())
+                    .into_iter()
+                    .filter(|action| {
+                        matches!(
+                            action,
+                            GameAction::DeclareAttackers { .. }
+                                | GameAction::DeclareBlockers { .. }
+                        )
+                    })
+                    .max_by_key(|action| match action {
+                        GameAction::DeclareAttackers { attacks, .. } => attacks.len(),
+                        GameAction::DeclareBlockers { assignments } => assignments.len(),
+                        _ => 0,
+                    })
+                    .unwrap_or_else(|| panic!("the AI is offered no declaration for {waiting:?}"))
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner
+            .act(action.clone())
+            .unwrap_or_else(|error| panic!("{action:?} rejected: {error:?}"));
+    }
+    assert_eq!(
+        runner.state().phase,
+        Phase::PostCombatMain,
+        "{declarations:?}"
+    );
+    assert_eq!(
+        declarations.first(),
+        Some(&("DeclareAttackers", P0, Some(P1))),
+        "{declarations:?}"
+    );
+    assert!(
+        declarations
+            .iter()
+            .skip(1)
+            .all(|(kind, player, for_whom)| *kind == "DeclareBlockers"
+                && *player == P0
+                && matches!(for_whom, Some(d) if *d == p2 || *d == p3 || *d == P0)),
+        "{declarations:?}"
+    );
+}
