@@ -345,6 +345,7 @@ fn filter_prop_deps(prop: &FilterProp) -> RetargetDeps {
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate

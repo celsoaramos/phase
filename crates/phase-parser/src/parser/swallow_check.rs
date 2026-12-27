@@ -9343,20 +9343,18 @@ mod tests {
             only_swallow(&parsed, "Condition_If")
         );
 
-        // Barrin's Unmaking (INV) — the sibling case: a TRAILING guard, which a
+        // Guard Dogs (UNL) — the sibling case: a TRAILING guard, which a
         // leading-only extractor built on `split_leading_conditional` would miss entirely.
         let parsed = parse_named(
-            "Return target permanent to its owner's hand if that permanent shares a color \
-             with the most common color among all permanents or a color tied for most common.",
-            "Barrin's Unmaking",
-            &["Instant"],
+            "{2}{W}, {T}: Choose a permanent you control. Prevent all combat damage target \
+             creature would deal this turn if it shares a color with that permanent.",
+            "Guard Dogs",
+            &["Creature"],
         );
         assert_eq!(
             only_swallow(&parsed, "Condition_If").gap(),
             Some(&ClauseGap::Condition {
-                guard: "that permanent shares a color with the most common color among all \
-                        permanents or a color tied for most common"
-                    .to_string()
+                guard: "it shares a color with that permanent".to_string()
             }),
             "full warning: {:?}",
             only_swallow(&parsed, "Condition_If")

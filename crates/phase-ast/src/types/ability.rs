@@ -9001,6 +9001,13 @@ pub enum FilterProp {
     AbilitySourceMatches {
         filter: Box<TargetFilter>,
     },
+    /// CR 105.2: the object shares a color with the most common color among
+    /// all permanents on the battlefield, or a color tied for most common
+    /// ("if that permanent shares a color with the most common color among all
+    /// permanents or a color tied for most common" — Barrin's Unmaking,
+    /// Tsabo's Assassin). A colorless object, or a battlefield with no colored
+    /// permanent, never matches.
+    SharesColorWithMostCommonColor,
     /// CR 700.2: Matches a spell/ability on the stack that is modal (its printed
     /// text offers two or more options in a bulleted list). Evaluated against the
     /// stack object's static printed modality (`obj.modal.is_some()`), a printed
@@ -9599,6 +9606,7 @@ impl FilterProp {
             | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
+            | FilterProp::SharesColorWithMostCommonColor
             | FilterProp::IsChosenColor
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
@@ -10930,6 +10938,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
@@ -11224,6 +11233,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
@@ -11552,6 +11562,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
+            | FilterProp::SharesColorWithMostCommonColor
             | FilterProp::IsChosenColor
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
@@ -12284,6 +12295,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
@@ -15096,6 +15108,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
@@ -33862,6 +33875,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
@@ -34164,6 +34178,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::PowerEqualsToughness
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate

@@ -5901,3 +5901,39 @@ fn counter_target_ability_from_a_typed_source_keeps_the_source_filter() {
     );
     assert!(ability.sub_ability.is_none(), "{ability:?}");
 }
+
+/// CR 105.2 + CR 608.2c: "if that permanent / it shares a color with the most
+/// common color among all permanents or a color tied for most common" gates the
+/// effect on the target's color (Barrin's Unmaking, Tsabo's Assassin).
+#[test]
+fn target_shares_most_common_color_condition() {
+    use crate::types::ability::{AbilityCondition, FilterProp};
+    for (text, name, types) in [
+        (
+            "Return target permanent to its owner's hand if that permanent shares a color with the most common color among all permanents or a color tied for most common.",
+            "Barrin's Unmaking",
+            &["Instant"][..],
+        ),
+        (
+            "{T}: Destroy target creature if it shares a color with the most common color among all permanents or a color tied for most common. A creature destroyed this way can't be regenerated.",
+            "Tsabo's Assassin",
+            &["Creature"][..],
+        ),
+    ] {
+        let card = parse(text, name, &[], types, &[]);
+        let ability = &card.abilities[0];
+        let Some(AbilityCondition::TargetMatchesFilter {
+            filter: TargetFilter::Typed(tf),
+            use_lki: false,
+            ..
+        }) = &ability.condition
+        else {
+            panic!("{name}: {:?}", ability.condition);
+        };
+        assert_eq!(
+            tf.properties,
+            vec![FilterProp::SharesColorWithMostCommonColor],
+            "{name}"
+        );
+    }
+}

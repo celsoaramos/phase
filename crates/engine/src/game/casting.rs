@@ -1417,6 +1417,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
@@ -17394,6 +17395,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::IsChosenCreatureType
                 | FilterProp::IsChosenPlaneswalkerType
                 | FilterProp::MostPrevalentCreatureTypeIn { .. }
+                | FilterProp::SharesColorWithMostCommonColor
                 | FilterProp::IsChosenColor
                 | FilterProp::IsChosenCardType
                 | FilterProp::MatchesLastChosenCardPredicate
@@ -40821,6 +40823,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate

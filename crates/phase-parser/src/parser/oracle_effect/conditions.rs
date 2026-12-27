@@ -5487,6 +5487,30 @@ fn parse_target_reflexive_property_condition(
     parse_referent_condition(input, ReferentSurface::Reflexive)
 }
 
+/// CR 105.2 + CR 608.2c: `<it | that creature|permanent|card>` + "shares a
+/// color with the most common color among all permanents or a color tied for
+/// most common". The tie clause is required: without it "the most common
+/// color" would not say how a tie is read.
+fn parse_target_shares_most_common_color(input: &str) -> OracleResult<'_, AbilityCondition> {
+    let (rest, _) = parse_target_anaphoric_subject(input)?;
+    let (rest, _) = (
+        tag(" shares a color with the most common color among all permanents"),
+        tag(" or a color tied for most common"),
+    )
+        .parse(rest)?;
+    Ok((
+        rest,
+        referent_condition(
+            TargetFilter::Typed(
+                TypedFilter::default().properties(vec![FilterProp::SharesColorWithMostCommonColor]),
+            ),
+            ReferentTense::Present,
+            ObjectScope::Target,
+            None,
+        ),
+    ))
+}
+
 fn parse_target_reflexive_property_condition_text(text: &str) -> Option<AbilityCondition> {
     let lower = text.trim().trim_end_matches('.').to_ascii_lowercase();
     let parsed = all_consuming(parse_target_reflexive_property_condition)
@@ -11838,6 +11862,16 @@ fn try_routed_nom_condition_in_scope(
     // parameterized object characteristic (dealt-damage, combat status, mana
     // value, P/T), so it must not preempt the type/color recognizers.
     if let Some(condition) = parse_target_reflexive_property_condition_text(lower.as_str()) {
+        return Some((condition, LeadingConditionRoute::General));
+    }
+
+    // CR 105.2 + CR 608.2c: "that permanent shares a color with the most common
+    // color among all permanents or a color tied for most common" (Barrin's
+    // Unmaking, Tsabo's Assassin) — a predicate of the target, checked on
+    // resolution.
+    if let Ok((_, condition)) =
+        all_consuming(parse_target_shares_most_common_color).parse(lower.as_str())
+    {
         return Some((condition, LeadingConditionRoute::General));
     }
 

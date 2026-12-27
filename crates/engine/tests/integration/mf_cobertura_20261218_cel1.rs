@@ -36502,3 +36502,73 @@ fn ouphe_vandals_counters_the_ability_of_a_sacrificed_artifact() {
 fn ouphe_vandals_cannot_target_a_creature_ability() {
     assert_eq!(ouphe_vandals(VandalsSource::Creature), None);
 }
+
+// ---------------------------------------------------------------------------
+// Barrin's Unmaking — "Return target permanent to its owner's hand if that
+// permanent shares a color with the most common color among all permanents or
+// a color tied for most common."
+// ---------------------------------------------------------------------------
+
+const BARRINS_UNMAKING: &str = "Return target permanent to its owner's hand if that permanent shares a color with the most common color among all permanents or a color tied for most common.";
+
+/// Mesa: P0 com `whites` criaturas brancas, P1 com `reds` criaturas vermelhas
+/// e um artefato incolor. P0 conjura Barrin's Unmaking mirando a criatura de
+/// índice `pick` da lista [brancas..., vermelhas..., artefato]. Devolve a zona
+/// final do alvo.
+fn barrins_unmaking(whites: usize, reds: usize, pick: usize) -> Zone {
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let mut ids = Vec::new();
+    for i in 0..whites {
+        ids.push(
+            s.add_creature(P0, &format!("Branco {i}"), 1, 1)
+                .with_color(vec![ManaColor::White])
+                .id(),
+        );
+    }
+    for i in 0..reds {
+        ids.push(
+            s.add_creature(P1, &format!("Vermelho {i}"), 1, 1)
+                .with_color(vec![ManaColor::Red])
+                .id(),
+        );
+    }
+    ids.push(
+        s.add_artifact_from_oracle(P1, "Incolor", "{T}: You gain 1 life.")
+            .id(),
+    );
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Barrin's Unmaking", true, BARRINS_UNMAKING)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let target = ids[pick];
+    cast_with_target(&mut runner, spell, TargetRef::Object(target));
+    resolve_stack(&mut runner);
+    runner.state().objects[&target].zone
+}
+
+/// CR 105.2 + CR 608.2c: o alvo da cor mais comum volta para a mão.
+#[test]
+fn barrins_unmaking_returns_a_permanent_of_the_most_common_color() {
+    assert_eq!(barrins_unmaking(2, 1, 0), Zone::Hand);
+}
+
+/// CR 608.2c: a cor que não é a mais comum não satisfaz a condição.
+#[test]
+fn barrins_unmaking_leaves_a_permanent_of_a_less_common_color() {
+    assert_eq!(barrins_unmaking(2, 1, 2), Zone::Battlefield);
+}
+
+/// CR 105.2: uma cor empatada como mais comum também conta.
+#[test]
+fn barrins_unmaking_returns_a_permanent_of_a_tied_color() {
+    assert_eq!(barrins_unmaking(2, 2, 3), Zone::Hand);
+}
+
+/// CR 105.2c: um permanente incolor não compartilha cor nenhuma.
+#[test]
+fn barrins_unmaking_leaves_a_colorless_permanent() {
+    assert_eq!(barrins_unmaking(2, 1, 3), Zone::Battlefield);
+}

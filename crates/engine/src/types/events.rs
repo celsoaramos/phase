@@ -1034,6 +1034,7 @@ impl EventObjectSnapshot {
             | FilterProp::OtherThanTriggerObject
             | FilterProp::TriggerBatchMember
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
+            | FilterProp::SharesColorWithMostCommonColor
             | FilterProp::IsChosenColor
             | FilterProp::MatchesLastChosenCardPredicate
             | FilterProp::DistinctFrom { .. }
