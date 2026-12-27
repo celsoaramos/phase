@@ -6632,6 +6632,7 @@ fn lose_life_applier(
             amount,
             applied,
             damage_source,
+            cause,
         } = event
         else {
             return ApplyResult::Modified(event);
@@ -6651,6 +6652,7 @@ fn lose_life_applier(
             amount: new_amount,
             applied,
             damage_source,
+            cause,
         });
     }
 
@@ -6664,6 +6666,7 @@ fn lose_life_applier(
                 amount,
                 applied,
                 damage_source,
+                cause,
             },
             Effect::LoseLife {
                 amount: replacement_amount,
@@ -6677,6 +6680,7 @@ fn lose_life_applier(
                     amount: new_amount,
                     applied: applied.clone(),
                     damage_source: *damage_source,
+                    cause: *cause,
                 });
             }
         }
@@ -10279,6 +10283,12 @@ fn evaluate_replacement_condition(
         // spell/ability effect itself, or another replacement/prevention
         // effect's modification. Cost payments and turn-based actions stamp
         // `Other` and fail closed here.
+        // CR 728.1 + CR 614.1a: the loss names its cause; a loss with no
+        // listed cause matches no cause-gated replacement.
+        ReplacementCondition::LifeLossFrom { cause } => matches!(
+            event,
+            ProposedEvent::LifeLoss { cause: Some(event_cause), .. } if event_cause == cause
+        ),
         ReplacementCondition::EffectCausedPlacement => {
             let cause = match event {
                 ProposedEvent::AddCounter { placement, .. } => match placement {
@@ -24143,6 +24153,7 @@ mod tests {
                     amount: 1,
                     applied: HashSet::new(),
                     damage_source: Default::default(),
+                    cause: None,
                 },
                 vec![
                     ReplacementEvent::LoseLife,
@@ -26217,6 +26228,7 @@ mod tests {
             amount,
             applied: HashSet::new(),
             damage_source: Default::default(),
+            cause: None,
         }
     }
 
@@ -36434,6 +36446,7 @@ mod tests {
             amount: 3,
             applied: HashSet::new(),
             damage_source: Default::default(),
+            cause: None,
         };
         let mut events = Vec::new();
         let result = replace_event(&mut state, proposed, &mut events);
@@ -36502,6 +36515,7 @@ mod tests {
                         amount: 3,
                         applied: HashSet::new(),
                         damage_source: Default::default(),
+                        cause: None,
                     },
                     &mut events,
                 );
@@ -36538,6 +36552,7 @@ mod tests {
                 amount: 3,
                 applied: HashSet::new(),
                 damage_source: Default::default(),
+                cause: None,
             },
             &mut events,
         );
@@ -36569,6 +36584,7 @@ mod tests {
                 amount: 3,
                 applied: HashSet::new(),
                 damage_source: Default::default(),
+                cause: None,
             },
             &mut events,
         );
@@ -36613,6 +36629,7 @@ mod tests {
             amount: 3,
             applied: HashSet::new(),
             damage_source: Default::default(),
+            cause: None,
         };
         let mut events = Vec::new();
         let result = replace_event(&mut state, proposed, &mut events);

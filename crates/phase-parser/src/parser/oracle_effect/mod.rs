@@ -57245,6 +57245,7 @@ fn rewrite_count_then_that_number(text: &str) -> Option<String> {
 /// the pair into "~ is attacking a <kinds> [that <player> is attacking]",
 /// which `imperative::parse_become_attacking` lowers. The anaphor must repeat
 /// the chosen kinds.
+#[inline(never)]
 fn fuse_choose_then_is_attacking(text: &str) -> Option<String> {
     let lower = text.to_ascii_lowercase();
     let (offset, choice, rest) =

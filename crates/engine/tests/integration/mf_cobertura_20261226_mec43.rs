@@ -5043,3 +5043,77 @@ fn sin_dying_moves_its_counters_and_shuffles_itself_away() {
         "Sin is shuffled into its owner's library"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Strong, the Brutish Thespian
+// ---------------------------------------------------------------------------
+
+const STRONG: &str = "Ward {2}\nEnrage — Whenever Strong is dealt damage, you get three rad counters and put three +1/+1 counters on Strong.\nYou gain life rather than lose life from radiation.";
+
+#[test]
+fn strong_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Strong, the Brutish Thespian",
+        &["Ward"],
+        &["Legendary", "Creature"],
+        &["Mutant", "Berserker"],
+        STRONG,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0 starts its precombat main with three rad counters and three nonland
+/// cards on top of its library, with or without Strong. Returns P0's life
+/// change and rad counters once the rad trigger resolves.
+fn strong_radiation(with_strong: bool) -> (i32, u32) {
+    use engine::types::actions::GameAction;
+    use engine::types::player::PlayerCounterKind;
+    let mut sc = GameScenario::new_n_player(3, 42);
+    sc.at_phase(Phase::Draw);
+    if with_strong {
+        sc.add_creature_from_oracle(P0, "Strong, the Brutish Thespian", 7, 7, STRONG);
+    }
+    sc.with_library_top(P0, &["Relic A", "Relic B", "Relic C", "Relic D"]);
+    let mut runner = sc.build();
+    runner.state_mut().players[0].add_player_counters(&PlayerCounterKind::Rad, 3);
+    let before = runner.state().players[0].life;
+    let rad =
+        |runner: &GameRunner| runner.state().players[0].player_counter(&PlayerCounterKind::Rad);
+    for _ in 0..40 {
+        let s = runner.state();
+        if s.phase == Phase::PreCombatMain && s.stack.is_empty() && rad(&runner) == 0 {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("pass");
+    }
+    assert_eq!(runner.state().phase, Phase::PreCombatMain);
+    (runner.state().players[0].life - before, rad(&runner))
+}
+
+/// CR 728.1 + CR 614.1a: the three lives radiation would take are gained.
+#[test]
+fn strong_turns_radiation_loss_into_gain() {
+    assert_eq!(strong_radiation(true), (3, 0));
+}
+
+/// Control: without Strong, radiation takes three life.
+#[test]
+fn radiation_without_strong_loses_life() {
+    assert_eq!(strong_radiation(false), (-3, 0));
+}
+
+/// Control: a loss that is not from radiation is still a loss with Strong.
+#[test]
+fn strong_does_not_touch_other_life_loss() {
+    let mut sc = GameScenario::new_n_player(3, 42);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_from_oracle(P0, "Strong, the Brutish Thespian", 7, 7, STRONG);
+    let drain = sc
+        .add_spell_to_hand_from_oracle(P0, "Probe Drain", false, "Target player loses 2 life.")
+        .id();
+    let mut runner = sc.build();
+    let before = runner.state().players[0].life;
+    runner.cast(drain).free_cast().target_player(P0).resolve();
+    settle_stack(&mut runner);
+    assert_eq!(runner.state().players[0].life - before, -2);
+}

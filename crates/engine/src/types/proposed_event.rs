@@ -995,6 +995,10 @@ pub enum ProposedEvent {
         /// CR 616.1 choice still names its source when it settles.
         #[serde(default, skip_serializing_if = "DamageResultSource::is_unreported")]
         damage_source: DamageResultSource,
+        /// CR 728.1: the loss's listed cause, read by a cause-gated replacement
+        /// (`ReplacementCondition::LifeLossFrom`). `None` for every other loss.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cause: Option<crate::types::ability::LifeLossCause>,
     },
     AddCounter {
         /// CR 122.1 + CR 107.14: Counter placement may affect an object or a

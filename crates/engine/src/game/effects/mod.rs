@@ -14695,6 +14695,7 @@ fn replacement_condition_reads_filter_population(
         | ReplacementCondition::EffectCausedDiscard
         | ReplacementCondition::UnlessCycled
         | ReplacementCondition::EffectCausedPlacement
+        | ReplacementCondition::LifeLossFrom { .. }
         | ReplacementCondition::OnlyExtraTurn
         | ReplacementCondition::TokenSubtypeMatches { .. }
         | ReplacementCondition::TokenCoreTypeMatches { .. }

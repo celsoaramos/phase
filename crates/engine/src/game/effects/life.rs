@@ -312,6 +312,7 @@ pub(crate) fn proposed_life_loss(
         amount,
         applied: HashSet::new(),
         damage_source: Default::default(),
+        cause: None,
     })
 }
 
@@ -4037,6 +4038,7 @@ mod tests {
                 amount: 3,
                 applied: HashSet::new(),
                 damage_source: Default::default(),
+                cause: None,
             };
             let mut events = Vec::new();
 

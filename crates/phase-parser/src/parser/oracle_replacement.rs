@@ -803,6 +803,11 @@ fn parse_replacement_line_inner(
         return Some(def);
     }
 
+    // --- "You gain life rather than lose life from radiation" ---
+    if let Some(def) = parse_gain_rather_than_lose_life(&text, &lower) {
+        return Some(def);
+    }
+
     // --- "Double all damage that [subject] would deal" (without "instead") ---
     // CR 614.1: Static damage modification abilities like Collective Inferno
     // are continuous replacement effects even though they do not use "instead".
@@ -2601,6 +2606,57 @@ fn parse_lose_life_replacement(text: &str, lower: &str) -> Option<ReplacementDef
         def = def.condition(only_during_your_turn());
     }
     Some(def)
+}
+
+/// CR 728.1: the listed cause of a life loss — "from radiation".
+fn parse_life_loss_cause(input: &str) -> OracleResult<'_, crate::types::ability::LifeLossCause> {
+    value(
+        crate::types::ability::LifeLossCause::Radiation,
+        tag("radiation"),
+    )
+    .parse(input)
+}
+
+/// CR 614.1a + CR 728.1: "You gain life rather than lose life from <cause>"
+/// (Strong, the Brutish Thespian) — "rather than" is replacement wording, so
+/// each loss of yours with that cause becomes a gain of the same amount.
+fn gain_rather_than_lose_life(
+    input: &str,
+) -> OracleResult<'_, crate::types::ability::LifeLossCause> {
+    let (i, _) = tag("you gain life rather than lose life from ").parse(input)?;
+    let (i, cause) = parse_life_loss_cause(i)?;
+    let (i, _) = opt(char('.')).parse(i)?;
+    Ok((i, cause))
+}
+
+/// Classifier hook for `gain_rather_than_lose_life`.
+pub(crate) fn is_gain_rather_than_lose_life_pattern(lower: &str) -> bool {
+    all_consuming(gain_rather_than_lose_life)
+        .parse(lower.trim())
+        .is_ok()
+}
+
+fn parse_gain_rather_than_lose_life(text: &str, lower: &str) -> Option<ReplacementDefinition> {
+    let (_, cause) = all_consuming(gain_rather_than_lose_life)
+        .parse(lower.trim())
+        .ok()?;
+    // CR 614.1a + CR 614.6: the loss is replaced by a gain of "that much" life
+    // — the replaced event's amount — for the same player ("you").
+    let gain = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::GainLife {
+            amount: QuantityExpr::Ref {
+                qty: QuantityRef::EventContextAmount,
+            },
+            player: TargetFilter::Controller,
+        },
+    );
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::LoseLife)
+            .execute(gain)
+            .condition(ReplacementCondition::LifeLossFrom { cause })
+            .description(text.to_string()),
+    )
 }
 
 /// CR 109.5 + CR 102.1: the replacement gate for "during your turn" — applies
@@ -25175,6 +25231,37 @@ mod tests {
                 active_player_req: Some(ControllerRef::You),
             })
         );
+    }
+
+    /// CR 614.1a + CR 728.1: "rather than lose life from radiation" replaces
+    /// only radiation's losses with a gain of the same amount; another cause
+    /// does not parse.
+    #[test]
+    fn gain_rather_than_lose_life_from_a_cause() {
+        let def = parse_replacement_line(
+            "You gain life rather than lose life from radiation.",
+            "Strong, the Brutish Thespian",
+        )
+        .expect("rather-than replacement");
+        assert_eq!(def.event, ReplacementEvent::LoseLife);
+        assert_eq!(
+            def.condition,
+            Some(ReplacementCondition::LifeLossFrom {
+                cause: crate::types::ability::LifeLossCause::Radiation
+            })
+        );
+        assert!(matches!(
+            def.execute.as_deref().map(|e| &*e.effect),
+            Some(Effect::GainLife {
+                amount: QuantityExpr::Ref {
+                    qty: QuantityRef::EventContextAmount
+                },
+                player: TargetFilter::Controller,
+            })
+        ));
+        assert!(!is_gain_rather_than_lose_life_pattern(
+            "you gain life rather than lose life from poison."
+        ));
     }
 
     #[test]

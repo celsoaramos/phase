@@ -47500,6 +47500,15 @@ pub enum TurnUpCostSource {
     ManifestManaCost,
 }
 
+/// CR 728.1: what caused a life loss, for a replacement that applies only to
+/// losses from that cause. A loss with no listed cause carries none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum LifeLossCause {
+    /// CR 728.1: the rad-counter inherent trigger's loss of 1 life for each
+    /// nonland card milled.
+    Radiation,
+}
+
 /// Condition that gates whether a replacement effect applies.
 /// Checked when determining if the replacement is a candidate for an event.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47686,6 +47695,11 @@ pub enum ReplacementCondition {
     /// (`ProposedEvent::AddCounter` via its `CounterPlacement`, or the add
     /// stage of `ProposedEvent::MoveCounter`).
     EffectCausedPlacement,
+    /// CR 728.1 + CR 614.1a: Replacement applies only to a life loss with the
+    /// given cause ("You gain life rather than lose life from radiation" —
+    /// Strong, the Brutish Thespian). RUNTIME-evaluated by
+    /// `evaluate_replacement_condition` against `ProposedEvent::LifeLoss::cause`.
+    LifeLossFrom { cause: LifeLossCause },
     /// CR 500.7 + CR 614.10: Replacement applies only when the triggering
     /// event is an *extra* turn (granted by an effect, not a natural turn).
     /// Used by Stranglehold ("If a player would begin an extra turn...").
@@ -47863,6 +47877,7 @@ impl ReplacementCondition {
             | Self::EffectCausedDiscard
             | Self::UnlessCycled
             | Self::EffectCausedPlacement
+            | Self::LifeLossFrom { .. }
             | Self::OnlyExtraTurn
             | Self::TokenSubtypeMatches { .. }
             | Self::TokenCoreTypeMatches { .. }

@@ -23493,6 +23493,7 @@ mod tests {
             amount: 1,
             applied: Default::default(),
             damage_source: Default::default(),
+            cause: None,
         }];
         assert!(
             crate::game::replacement::proposed_event_prompt_cause(

@@ -1209,6 +1209,11 @@ fn is_replacement_pattern_head_scoped(lower: &str) -> bool {
         return true;
     }
 
+    // CR 614.1a + CR 728.1: "You gain life rather than lose life from radiation."
+    if super::oracle_replacement::is_gain_rather_than_lose_life_pattern(lower) {
+        return true;
+    }
+
     if REPLACEMENT_CONTAINS_PATTERNS
         .iter()
         .any(|pattern| scan_contains(lower, pattern))
