@@ -16,8 +16,8 @@
   "Foco (26/12): primeiro as cartas do campo `foco` de cada faixa, que sozinhas completam um precon. Se a carta precisa de peça nova no motor, construir a peça; não trocar por carta mais fácil das fases 2 e 3 enquanto o foco não acabar. Só pular se depender de Planechase ou se a peça for inviável, com o motivo na fila.json."
  ],
  "totais": {
-  "A": 445,
-  "B": 511,
+  "A": 427,
+  "B": 529,
   "C": 542
  },
  "faixas": [
@@ -144,8 +144,7 @@
       "Critical Hit",
       "Netherese Puzzle-Ward",
       "Farideh, Devil's Chosen",
-      "Wand of Wonder",
-      "Revivify"
+      "Wand of Wonder"
      ]
     },
     {
@@ -177,7 +176,6 @@
       "Goblin Assassin",
       "Squee's Revenge",
       "Mutalith Vortex Beast",
-      "Chaos Dragon",
       "Danse Macabre"
      ]
     },
@@ -244,18 +242,14 @@
       "Unstable Glyphbridge",
       "Guff Rewrites History",
       "Creeping Dread",
-      "Scythe Specter",
       "Collision of Realms",
       "Eye of Doom",
       "Selective Obliteration",
       "Conundrum Sphinx",
       "Augusta, Order Returned",
-      "Furygale Flocking",
       "Kefka, Dancing Mad",
-      "The Ur-Sphinx",
       "Shredder, Shadow Master",
       "Breeches, Brazen Plunderer",
-      "Archangel of Strife",
       "Fortunate Few",
       "Sculpted Sunburst",
       "Cait, Cage Brawler",
@@ -291,7 +285,6 @@
      "descricao": "Dar/trocar controle distribuído por jogador (vizinho, escolha de cada um, aleatório), troca por tipo compartilhado e aceite opcional.",
      "cartas": [
       "Seize the Spotlight",
-      "Inniaz, the Gale Force",
       "Dack Fayden, Helping Hand",
       "Aminatou, the Fateshifter",
       "Scrambleverse",
@@ -310,7 +303,6 @@
       "Riddles in the Dark",
       "Bend or Break",
       "Hostile Negotiations",
-      "Abstract Performance",
       "Split the Spoils",
       "Whims of the Fates",
       "Brilliant Ultimatum",
@@ -322,8 +314,7 @@
      "esforco": "G",
      "descricao": "Um jogador declara ataques/bloqueios no lugar de outro (Odric, Master Warcraft, Invasion Plans).",
      "cartas": [
-      "Invasion Plans",
-      "Berserker's Frenzy"
+      "Invasion Plans"
      ]
     },
     {
@@ -347,17 +338,13 @@
       "Skyship Weatherlight",
       "Morality Shift",
       "Cosmium Catalyst",
-      "Kamiz, Obscura Oculus",
       "Illusion of Choice",
       "Grip of Chaos",
       "Hew the Entwood",
-      "Incite Rebellion",
       "Metzali, Tower of Triumph",
       "Selective Adaptation",
       "Harness Infinity",
-      "Celestial Judgment",
       "Saproling Burst",
-      "Serene Master",
       "Chira, All In",
       "Phyrexian Portal",
       "Covenant of Minds",
@@ -484,7 +471,6 @@
      "cartas": [
       "Brago's Representative",
       "Xenosquirrels",
-      "Bitter Feud",
       "Thromok the Insatiable",
       "Alhammarret, High Arbiter",
       "Defensive Formation",
@@ -523,7 +509,6 @@
       "Unified Strike",
       "Menacing Ogre",
       "Scrying Glass",
-      "Desecrator Hag",
       "Nimbus Champion",
       "Stomping Slabs"
      ]
@@ -554,7 +539,6 @@
      "esforco": "?",
      "descricao": "Cartas novas da medição do build 552 com esta lacuna; o texto não lido está no motivo da fila.json.",
      "cartas": [
-      "Overseer of Vault 76",
       "Kaboom!",
       "Extirpate",
       "Capricious Efreet",
@@ -592,7 +576,6 @@
      "esforco": "?",
      "descricao": "Cartas novas da medição do build 552 com esta lacuna; o texto não lido está no motivo da fila.json.",
      "cartas": [
-      "Havoc Eater",
       "Freelance Muscle",
       "Bronze Cudgels",
       "Flesh",
@@ -652,7 +635,6 @@
      "cartas": [
       "Bomb Squad",
       "Resolute Veggiesaur",
-      "Widespread Panic",
       "Case File Auditor"
      ]
     },
@@ -721,39 +703,22 @@
      "Guardian Archon",
      "Fortunate Few",
      "Emissary of Grudges",
-     "Scythe Specter",
-     "Bitter Feud",
-     "Incite Rebellion",
-     "Desecrator Hag",
-     "Chaos Dragon",
-     "The Ur-Sphinx",
      "The Valeyard",
      "Cait, Cage Brawler",
-     "Berserker's Frenzy",
      "Selective Adaptation",
      "Capricious Efreet",
-     "Widespread Panic",
      "Trade Secrets",
-     "Archangel of Strife",
      "Aminatou, the Fateshifter",
-     "Furygale Flocking",
      "Tivit, Seller of Secrets",
-     "Abstract Performance",
      "Change of Plans",
-     "Revivify",
      "Mob Verdict",
      "Prisoner's Dilemma",
      "Trial of a Time Lord",
      "Whims of the Fates",
      "Cruel Entertainment",
      "Order of Succession",
-     "Overseer of Vault 76",
-     "Havoc Eater",
-     "Kamiz, Obscura Oculus",
      "Vault 11: Voter's Dilemma",
      "Moorland Rescuer",
-     "Celestial Judgment",
-     "Serene Master",
      "Sower of Discord",
      "Protection Racket",
      "The Beamtown Bullies",
@@ -762,7 +727,6 @@
      "Turf War",
      "Mirror March",
      "Squee's Revenge",
-     "Inniaz, the Gale Force",
      "Elrond of the White Council",
      "Círdan the Shipwright",
      "Erestor of the Council",
@@ -1844,10 +1808,53 @@
       "Pure Intentions",
       "Lunar Rejection"
      ]
+    },
+    {
+     "peca": "vindas da faixa A (27/12)",
+     "esforco": "?",
+     "descricao": "Cartas de precon que a faixa A ainda não começou, passadas para equilibrar as faixas; o motivo de cada uma está na fila.json. Precisando da peça de jogadores que a A mantém, usar a dela em vez de criar outra.",
+     "cartas": [
+      "Scythe Specter",
+      "Archangel of Strife",
+      "Bitter Feud",
+      "Chaos Dragon",
+      "Desecrator Hag",
+      "Incite Rebellion",
+      "Abstract Performance",
+      "Berserker's Frenzy",
+      "Celestial Judgment",
+      "Furygale Flocking",
+      "Havoc Eater",
+      "Inniaz, the Gale Force",
+      "Kamiz, Obscura Oculus",
+      "Overseer of Vault 76",
+      "Revivify",
+      "Serene Master",
+      "The Ur-Sphinx",
+      "Widespread Panic"
+     ]
     }
    ],
    "ordem": {
     "fase1": [
+     "Scythe Specter",
+     "Archangel of Strife",
+     "Bitter Feud",
+     "Chaos Dragon",
+     "Desecrator Hag",
+     "Incite Rebellion",
+     "Abstract Performance",
+     "Berserker's Frenzy",
+     "Celestial Judgment",
+     "Furygale Flocking",
+     "Havoc Eater",
+     "Inniaz, the Gale Force",
+     "Kamiz, Obscura Oculus",
+     "Overseer of Vault 76",
+     "Revivify",
+     "Serene Master",
+     "The Ur-Sphinx",
+     "Widespread Panic",
      "Duplicant",
      "Ripples of Potential",
      "Flickerform",
