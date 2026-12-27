@@ -579,7 +579,9 @@ fn resolved_ability_axes(a: &ResolvedAbility, mode: ScanMode) -> Axes<'_> {
 /// boolean-stop variants read no dynamic resource.
 fn scan_repeat_continuation(r: &RepeatContinuation, mode: ScanMode) -> Axes<'_> {
     match r {
-        RepeatContinuation::ControllerChoice => Axes::NONE,
+        RepeatContinuation::ControllerChoice | RepeatContinuation::AsManyTimesAsChosen => {
+            Axes::NONE
+        }
         RepeatContinuation::UntilStopConditions {
             stop_on_put_to_hand: _,
             stop_on_duplicate_exiled_names: _,
@@ -2074,6 +2076,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             target,
             attacker: _,
             duration,
+            scope: _,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
@@ -2126,9 +2129,21 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
         }
-        Effect::ReselectAttackTarget { target } => {
+        Effect::ReselectAttackTarget { target, .. } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
+            acc
+        }
+        Effect::BecomeAttacking {
+            target,
+            attacked_by,
+            ..
+        } => {
+            let mut acc = Axes::NONE;
+            acc = acc.or(scan_target_filter(target, target_ctx, mode));
+            if let Some(player) = attacked_by {
+                acc = acc.or(scan_player_filter(player, mode));
+            }
             acc
         }
         Effect::SetClassLevel { level: _ } => Axes::NONE,
@@ -2810,10 +2825,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             target,
             forced_to,
             scope: _,
+            new_target,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
-            if let Some(x) = forced_to {
+            for x in forced_to.iter().chain(new_target) {
                 acc = acc.or(scan_target_filter(x, target_ctx, mode));
             }
             acc
@@ -3001,6 +3017,16 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(player, target_ctx, mode));
             acc
         }
+        Effect::ExchangeStat {
+            target,
+            other,
+            stat: _,
+        } => {
+            let mut acc = Axes::NONE;
+            acc = acc.or(scan_target_filter(target, target_ctx, mode));
+            acc = acc.or(scan_target_filter(other, target_ctx, mode));
+            acc
+        }
         Effect::ExchangeLifeTotals { player_a, player_b } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(player_a, target_ctx, mode));
@@ -3014,7 +3040,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(recipient, target_ctx, mode));
             acc
         }
-        Effect::RemoveFromCombat { target } => {
+        Effect::RemoveFromCombat { target, .. } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
@@ -4396,6 +4422,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
         QuantityRef::CostXPaid => Axes::NONE,
         QuantityRef::KickerCount => Axes::NONE,
         QuantityRef::AdditionalCostPaymentCount => Axes::NONE,
+        QuantityRef::AdditionalCostCountersRemoved => Axes::NONE,
         QuantityRef::AdditionalCostPaymentCountFor {
             origin: _,
             origin_ordinal: _,
@@ -5524,7 +5551,7 @@ fn scan_object_scope(x: &ObjectScope) -> Axes<'_> {
         ObjectScope::AmassedArmy => Axes::NONE,
         // CR 607.2a: source-persistent exile-pile member read — no event/sibling
         // projected axis (mirrors AmassedArmy).
-        ObjectScope::OwnedLinkedExileCard => Axes::NONE,
+        ObjectScope::LinkedExileCard { .. } => Axes::NONE,
         // CR 120.1: per-iteration batch source — a resolution-filtered object
         // with no event/sibling axis (mirrors Source/Target).
         ObjectScope::BatchSource => Axes::NONE,
@@ -5969,7 +5996,8 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
         }
         TriggerCondition::CastVariantPaidPersistent { variant: _ } => Axes::NONE,
         TriggerCondition::ActivatedAbilityIsNonMana => Axes::NONE,
-        TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum: _ } => Axes {
+        TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum: _ }
+        | TriggerCondition::PermanentsSacrificedToActivateAtLeast { minimum: _ } => Axes {
             event: true,
             sibling: SiblingReads::None,
             projected: false,
@@ -6535,6 +6563,8 @@ fn scan_duration(x: &Duration, mode: ScanMode) -> Axes<'_> {
         // CR 611.2a + CR 500.7: a resolved turn identity, no filter or
         // quantity read (follows the `AtBeginningOfGrantedTurn` precedent).
         Duration::UntilEndOfGrantedTurn { turn: _ } => Axes::NONE,
+        // CR 611.2a + CR 500.8: a resolved phase identity, likewise.
+        Duration::UntilEndOfAddedPhase { entry: _ } => Axes::NONE,
         // CR 611.2b: payload-free, exactly like `UntilHostLeavesPlay` — the
         // controller it is measured against lives on the carrier.
         Duration::WhileControllingHost => Axes::NONE,
@@ -6912,6 +6942,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -6969,6 +7000,17 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::SharesCreatureTypeWithCommander
         | FilterProp::Other { .. } => Axes::NONE,
         FilterProp::EnteredThisTurn => Axes::history_of(HistoryMember::TurnNumber),
+        // CR 110.2: reads this turn's battlefield-entry journal (appended on
+        // every entry, like `BattlefieldEntriesThisTurn`) and resolves its
+        // `ControllerRef` against the source.
+        FilterProp::EnteredUnderControlOf { controller } => {
+            Axes::history_of(HistoryMember::TurnNumber)
+                .or(Axes {
+                    projected: true,
+                    ..Axes::NONE
+                })
+                .or(scan_controller_ref(controller))
+        }
         // CR 608.2k: each matches against the object or spell its trigger event named.
         FilterProp::OtherThanTriggerObject
         | FilterProp::TriggerBatchMember
@@ -7001,6 +7043,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         }
         FilterProp::TargetsOnly { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::Targets { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
+        FilterProp::AbilitySourceMatches { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
 
         // --- Box<PlayerFilter>-bearing: recurse (OpponentLostLife/… is projected).
         FilterProp::ControllerMatches { player } => scan_player_filter(player, mode),
@@ -7175,7 +7218,9 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
             .fold(Axes::NONE, |acc, f| acc.or(scan_player_filter(f, mode))),
         // CR 115.1: a declared-target read, the same read as
         // `ControllerRef::TargetPlayer` (`scan_controller_ref`).
-        PlayerFilter::TargetPlayer | PlayerFilter::DeclaredPlayers { group: _ } => Axes::NONE,
+        PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
+        | PlayerFilter::DeclaredPlayers { group: _ } => Axes::NONE,
         PlayerFilter::HighestSpeed => Axes::NONE,
         PlayerFilter::ZoneChangedThisWay => Axes::NONE,
         PlayerFilter::PerformedActionThisWay {
@@ -7468,10 +7513,15 @@ fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<
             acc
         }
         ReplacementCondition::EffectCausedDiscard => Axes::NONE,
+        // CR 702.29c: reads only the in-flight cycling-cost discard marker for
+        // the event's own object — event-scoped, no board census.
+        ReplacementCondition::UnlessCycled => Axes::NONE,
         // CR 614.16: reads only the event's own `CounterCause` (carried on the
         // placement) — event-scoped like `EffectCausedDiscard`'s flag, no board
         // census and no projected player resource.
         ReplacementCondition::EffectCausedPlacement => Axes::NONE,
+        // CR 728.1: reads only the life-loss event's own cause.
+        ReplacementCondition::LifeLossFrom { .. } => Axes::NONE,
         ReplacementCondition::OnlyExtraTurn => Axes::NONE,
         ReplacementCondition::TokenSubtypeMatches { subtypes: _ } => Axes::NONE,
         ReplacementCondition::TokenCoreTypeMatches { core_types: _ } => Axes::NONE,
@@ -7955,12 +8005,14 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
             | Effect::GiveControl { .. }
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::Conjure { .. }
             | Effect::CreateCardCopyByName { .. }
             | Effect::ApplyPerpetual { .. }
@@ -9226,7 +9278,7 @@ fn scan_continuous_modification(m: &ContinuousModification, mode: ScanMode) -> A
         | ContinuousModification::AddToughness { .. }
         | ContinuousModification::SetPower { .. }
         | ContinuousModification::SetToughness { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::AddSubtype { .. }
@@ -9237,6 +9289,7 @@ fn scan_continuous_modification(m: &ContinuousModification, mode: ScanMode) -> A
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes
         | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddSubtypesOf { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
         | ContinuousModification::AddChosenKeyword
@@ -9647,7 +9700,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::ExtraBlockers { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
-        | StaticMode::RevealFirstDraw
+        | StaticMode::RevealFirstDraw { .. }
         | StaticMode::SurveilLookAdditional { .. }
         | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::TopOfLibraryHasPlot
@@ -9702,6 +9755,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::MayPlayAdditionalLand
         | StaticMode::CantWinTheGame
         | StaticMode::CantLoseTheGame
+        | StaticMode::ChoosesCombatDeclaration { .. }
         | StaticMode::LegendRuleDoesntApply
         | StaticMode::SpeedCanIncreaseBeyondFour
         | StaticMode::DefilerCostReduction { .. }
@@ -9763,6 +9817,7 @@ fn scan_activation_restriction(
         // The turn's step tally: a bare window closes once the first combat phase has ended; a
         // card's cast prohibitions read the turn's cast journal (Rule of Law).
         ActivationRestriction::BeforeAttackersDeclared
+        | ActivationRestriction::BeforeBlockersDeclared
         | ActivationRestriction::BeforeCombatDamage
         | ActivationRestriction::MatchesCardCastTiming => Axes {
             event: false,
@@ -9792,7 +9847,7 @@ fn attack_defended_history(defended: Option<&AttackTargetFilter>) -> HistoryRead
             | AttackTargetFilter::Owner
             | AttackTargetFilter::OwnerOrPlaneswalker
             | AttackTargetFilter::PlayerOrPermanents
-            | AttackTargetFilter::Monarch,
+            | AttackTargetFilter::DesignationHolder { .. },
         ) => HistoryReads::NONE,
     }
 }
@@ -10357,6 +10412,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::BecomeSaddled { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::SetClassLevel { .. }
         | Effect::CreateDelayedTrigger { .. }
         | Effect::CreateBoon { .. }
@@ -10458,6 +10514,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
@@ -10795,6 +10852,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::BecomeSaddled { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::SetClassLevel { .. }
         | Effect::CreateDelayedTrigger { .. }
         | Effect::CreateBoon { .. }
@@ -10876,6 +10934,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::BlightEffect { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }

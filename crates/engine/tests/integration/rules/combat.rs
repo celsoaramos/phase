@@ -1077,6 +1077,7 @@ fn build_3p_onakke_oathkeeper_scenario(
     state.turn_number = 2;
     state.waiting_for = WaitingFor::DeclareAttackers {
         player: P0,
+        declaring_for: None,
         valid_attacker_ids: vec![attacker, second_attacker],
         valid_attack_targets: vec![
             AttackTarget::Player(P1),
@@ -1205,6 +1206,7 @@ fn onakke_oathkeeper_scales_per_attacker_and_tracks_live_source_controller() {
     engine::game::layers::evaluate_layers(runner.state_mut());
     runner.state_mut().waiting_for = WaitingFor::DeclareAttackers {
         player: P0,
+        declaring_for: None,
         valid_attacker_ids: vec![attacker],
         valid_attack_targets: vec![AttackTarget::Player(P1), AttackTarget::Planeswalker(other)],
         valid_attack_targets_by_attacker: None,
@@ -1229,6 +1231,7 @@ fn onakke_oathkeeper_scales_per_attacker_and_tracks_live_source_controller() {
         .tapped = false;
     runner.state_mut().waiting_for = WaitingFor::DeclareAttackers {
         player: P0,
+        declaring_for: None,
         valid_attacker_ids: vec![attacker],
         valid_attack_targets: vec![AttackTarget::Planeswalker(other)],
         valid_attack_targets_by_attacker: None,
@@ -1255,6 +1258,7 @@ fn onakke_oathkeeper_scales_per_attacker_and_tracks_live_source_controller() {
         .tapped = false;
     runner.state_mut().waiting_for = WaitingFor::DeclareAttackers {
         player: P0,
+        declaring_for: None,
         valid_attacker_ids: vec![attacker],
         valid_attack_targets: vec![AttackTarget::Planeswalker(other)],
         valid_attack_targets_by_attacker: None,
@@ -1841,6 +1845,7 @@ fn build_3p_propaganda_scenario(propaganda_owner: PlayerId) -> (GameRunner, Obje
     state.turn_number = 2;
     state.waiting_for = WaitingFor::DeclareAttackers {
         player: P1,
+        declaring_for: None,
         valid_attacker_ids: vec![attacker],
         valid_attack_targets: vec![AttackTarget::Player(P0), AttackTarget::Player(PlayerId(2))],
         valid_attack_targets_by_attacker: None,
@@ -1998,6 +2003,7 @@ fn park_3p_declare(runner: &mut GameRunner, attackers: &[ObjectId]) {
     state.turn_number = 2;
     state.waiting_for = WaitingFor::DeclareAttackers {
         player: P0,
+        declaring_for: None,
         valid_attacker_ids: attackers.to_vec(),
         valid_attack_targets: vec![AttackTarget::Player(P1), AttackTarget::Player(P2)],
         valid_attack_targets_by_attacker: None,
@@ -2438,6 +2444,7 @@ fn valid_attack_targets_by_attacker_absent_is_none_present_empty_is_authoritativ
     // deserializes back to None (consumers fall back to the aggregate).
     let none_wf = WaitingFor::DeclareAttackers {
         player: P0,
+        declaring_for: None,
         valid_attacker_ids: vec![],
         valid_attack_targets: vec![],
         valid_attack_targets_by_attacker: None,
@@ -2462,6 +2469,7 @@ fn valid_attack_targets_by_attacker_absent_is_none_present_empty_is_authoritativ
     // Some(empty): serialized (authoritative) and distinct from None.
     let empty_wf = WaitingFor::DeclareAttackers {
         player: P0,
+        declaring_for: None,
         valid_attacker_ids: vec![],
         valid_attack_targets: vec![],
         valid_attack_targets_by_attacker: Some(HashMap::new()),
@@ -2600,6 +2608,7 @@ fn multiple_goaders_score_independently() {
         state.turn_number = 2;
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: P0,
+            declaring_for: None,
             valid_attacker_ids: vec![attacker],
             valid_attack_targets: vec![
                 AttackTarget::Player(P1),
@@ -2686,6 +2695,7 @@ fn wide_goaded_coupled_board_declares_without_blowup() {
         state.turn_number = 2;
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: P0,
+            declaring_for: None,
             valid_attacker_ids: wide.clone(),
             valid_attack_targets: vec![AttackTarget::Player(P1), AttackTarget::Player(P2)],
             valid_attack_targets_by_attacker: None,
@@ -3049,6 +3059,7 @@ fn two_headed_giant_teammate_creature_can_attack_in_combined_declaration() {
         state.turn_number = 2;
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: P0,
+            declaring_for: None,
             valid_attacker_ids: vec![own, teammate],
             valid_attack_targets: vec![AttackTarget::Player(P2), AttackTarget::Player(P3)],
             valid_attack_targets_by_attacker: None,

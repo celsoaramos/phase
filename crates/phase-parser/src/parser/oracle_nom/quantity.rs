@@ -279,7 +279,9 @@ pub(in crate::parser) fn player_property_leader_filter(
                 PlayerRelation::Opponent => PlayerScope::Opponent {
                     aggregate: AggregateFunction::Max,
                 },
-                PlayerRelation::Controller => return None,
+                PlayerRelation::Controller
+                | PlayerRelation::AttackedByTriggeringPlayer
+                | PlayerRelation::Defending => return None,
             };
             Some(PlayerFilter::PlayerAttribute {
                 relation,
@@ -828,6 +830,12 @@ fn controller_you_or_they<'a>(
             }
             (ControllerSubject::Anaphoric(PlayerAnaphor::They), ControllerTense::Present) => {
                 bind_controller_phrase(&phrase, antecedents)
+            }
+            // CR 608.2c: "that player controls" binds only to a "that player"
+            // the caller declared (a phase trigger's intervening-if — Mask of
+            // Intolerance); without one the phrase declines.
+            (ControllerSubject::Anaphoric(PlayerAnaphor::ThatPlayer), ControllerTense::Present) => {
+                antecedents.declared_that_player.clone()
             }
             (ControllerSubject::Direct(_), _) | (ControllerSubject::Anaphoric(_), _) => None,
         }
@@ -2489,7 +2497,51 @@ fn parse_counter_object_scope(input: &str) -> OracleResult<'_, ObjectScope> {
 /// Parse "the number of [type] you control" → ObjectCount.
 fn parse_the_number_of(input: &str) -> OracleResult<'_, QuantityRef> {
     let (rest, _) = alt((tag("the total number of "), tag("the number of "))).parse(input)?;
-    parse_number_of_inner(rest)
+    decline_entry_event_population(parse_number_of_inner(rest))
+}
+
+/// CR 608.2i: an "entered … under <whose> control this turn" qualifier in a
+/// count names past entry EVENTS (the `battlefield_entries_this_turn` ledger —
+/// Hobgoblin Bandit Lord's ruling: "It doesn't matter if those Goblins are
+/// still on the battlefield"), never the permanents still there. The ledger
+/// reader `parse_entered_this_turn_ref` owns that reading and refuses what it
+/// cannot evaluate; a live census whose filter carries the entry-event
+/// predicate would undercount, so it is refused too and the clause stays an
+/// honest gap. The predicate stays valid on populations ("put a counter on
+/// each creature that entered under your control this turn").
+fn decline_entry_event_population(
+    result: OracleResult<'_, QuantityRef>,
+) -> OracleResult<'_, QuantityRef> {
+    let (rest, qty) = result?;
+    if counts_live_entry_event_population(&qty) {
+        return Err(oracle_err(rest));
+    }
+    Ok((rest, qty))
+}
+
+/// CR 608.2i: whether `qty` is a live census over objects whose filter names
+/// the controller they entered under — the reading
+/// `decline_entry_event_population` refuses.
+pub(crate) fn counts_live_entry_event_population(qty: &QuantityRef) -> bool {
+    match qty {
+        QuantityRef::ObjectCount { filter } | QuantityRef::EnteredThisTurn { filter } => {
+            filter_names_entry_event_controller(filter)
+        }
+        _ => false,
+    }
+}
+
+fn filter_names_entry_event_controller(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::Typed(typed) => typed
+            .properties
+            .iter()
+            .any(|prop| matches!(prop, FilterProp::EnteredUnderControlOf { .. })),
+        TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+            filters.iter().any(filter_names_entry_event_controller)
+        }
+        _ => false,
+    }
 }
 
 /// The maximizing extremum adjective. Oracle text prints several
@@ -4437,6 +4489,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -4463,6 +4516,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -4480,6 +4534,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -5772,7 +5827,12 @@ fn parse_for_each_life_change_players(input: &str) -> OracleResult<'_, QuantityR
         // The population axis above yields only Opponent or All; a Controller
         // population has no "for each player" reading and is not constructible
         // here. Fail closed rather than fabricate a filter.
-        (PlayerRelation::Controller, _) => {
+        (
+            PlayerRelation::Controller
+            | PlayerRelation::AttackedByTriggeringPlayer
+            | PlayerRelation::Defending,
+            _,
+        ) => {
             return Err(oracle_err(input));
         }
     };
@@ -7591,7 +7651,7 @@ fn parse_target_life_ref(input: &str) -> OracleResult<'_, QuantityRef> {
 /// the "there are N ..." condition form (see `parse_there_are_conditions` in
 /// `oracle_nom/condition.rs`) share a single tag authority. The singular form
 /// appears after "for each"; the plural form appears after "the number of".
-fn parse_basic_land_types_among_lands_controlled_by_ref<'a>(
+pub(crate) fn parse_basic_land_types_among_lands_controlled_by_ref<'a>(
     input: &'a str,
     antecedents: &PlayerAntecedents,
 ) -> OracleResult<'a, QuantityRef> {
@@ -8606,6 +8666,21 @@ fn parse_population_player_anaphor(input: &str) -> OracleResult<'_, ()> {
 }
 
 fn parse_for_each_clause_ref_with_they_controller<'a>(
+    input: &'a str,
+    antecedents: &PlayerAntecedents,
+    zone_antecedents: &PlayerAntecedents,
+    blocking_subject: BlockItSubject,
+) -> OracleResult<'a, QuantityRef> {
+    // CR 608.2i: see `decline_entry_event_population`.
+    decline_entry_event_population(parse_for_each_clause_ref_arms(
+        input,
+        antecedents,
+        zone_antecedents,
+        blocking_subject,
+    ))
+}
+
+fn parse_for_each_clause_ref_arms<'a>(
     input: &'a str,
     antecedents: &PlayerAntecedents,
     zone_antecedents: &PlayerAntecedents,

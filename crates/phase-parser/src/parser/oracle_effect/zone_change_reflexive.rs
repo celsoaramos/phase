@@ -19,7 +19,7 @@ use super::super::oracle_nom::error::OracleError;
 use super::super::oracle_nom::primitives as nom_primitives;
 use super::{has_typed_target_widened, ClauseDisposition, ClauseIr, OtherwiseKind};
 use crate::types::ability::{
-    AbilityCondition, AbilityDefinition, Effect, PlayerFilter, QuantityExpr, TargetFilter,
+    AbilityCondition, AbilityDefinition, Effect, QuantityExpr, TargetFilter,
 };
 use crate::types::zones::Zone;
 
@@ -256,9 +256,6 @@ fn moves_nothing_the_head_names(effect: &Effect) -> bool {
 ///   player, so a single-occurrence head over it is unsupported.
 /// * `zone_change_reflexive_occurrence` — the head counts one occurrence ("a
 ///   card") but the producer can move several (CR 603.12a).
-/// * `zone_change_reflexive_scoped_body` — the body iterates over players
-///   ("each opponent sacrifices that many"); such a body resolves inside the
-///   creating resolution instead of as its own stack object.
 /// * `zone_change_reflexive_unbound_referent` — the body names an object the
 ///   reflexive stack object cannot carry: a bare `ParentTarget` operand (its
 ///   target, or a fight's subject) while no earlier instruction announced a
@@ -269,7 +266,6 @@ pub(super) fn unsupported_zone_change_reflexive(
     head: Option<ThisWayHead>,
     effect: &Effect,
     body_lower: &str,
-    body_player_scope: Option<&PlayerFilter>,
     clauses: &[ClauseIr],
 ) -> Option<&'static str> {
     let condition = condition?;
@@ -321,9 +317,6 @@ pub(super) fn unsupported_zone_change_reflexive(
     if head.occurrence == ThisWayOccurrence::Single && !paths.iter().all(producer_moves_at_most_one)
     {
         return Some("zone_change_reflexive_occurrence");
-    }
-    if body_player_scope.is_some() {
-        return Some("zone_change_reflexive_scoped_body");
     }
     let body_names_a_target = nom_primitives::scan_at_word_boundaries(body_lower, |input| {
         tag::<_, _, OracleError<'_>>("target ").parse(input)

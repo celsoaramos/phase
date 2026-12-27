@@ -427,6 +427,10 @@ fn fill_runtime_fields(
                     };
                     *expiry = RestrictionExpiry::UntilEndOfGrantedTurn { turn: *granted };
                 }
+                // CR 611.2a + CR 500.8: no stored restriction expiry names an
+                // added phase, so "that combat" installs no prohibition here
+                // (fail-closed) rather than one with the wrong window.
+                Some(Duration::UntilEndOfAddedPhase { .. }) => return false,
                 _ => {}
             }
         }

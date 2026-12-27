@@ -89,6 +89,15 @@ pub enum ChosenAttribute {
     /// label is stored case-canonicalised to match `ChoiceType::Labeled`'s
     /// capitalised option list.
     Label(String),
+    /// CR 607.2d: the anchor label one player chose for this object's own
+    /// choosing ability, when every player chooses ("As this creature enters,
+    /// each player chooses war or peace" — Archangel of Strife). Recorded on the
+    /// object alongside the player's durable last choice, so a linked reader
+    /// ("players who chose war") sees only the choices made for this object.
+    PlayerLabel {
+        player: PlayerId,
+        label: String,
+    },
     /// CR 607.2d + CR 608.2c + CR 400.7: A remembered card object — the "last
     /// chosen card" for cards like Koh, the Face Stealer ("Koh has all activated
     /// and triggered abilities of the last chosen card"). Unlike every other
@@ -191,6 +200,7 @@ impl ChosenAttribute {
             | Self::TributeOutcome(_)
             | Self::Keyword(_)
             | Self::Label(_)
+            | Self::PlayerLabel { .. }
             | Self::Card(_)
             | Self::Counter(_)
             | Self::Direction(_)
@@ -216,6 +226,7 @@ impl ChosenAttribute {
             | Self::TributeOutcome(_)
             | Self::Keyword(_)
             | Self::Label(_)
+            | Self::PlayerLabel { .. }
             | Self::Card(_)
             | Self::Counter(_)
             | Self::Direction(_)
@@ -266,7 +277,7 @@ impl ChosenAttribute {
             // (the per-card option list — e.g. ["Jeskai", "Temur"] — is
             // emitted at the choice site, mirroring the `Keyword` template
             // idiom). The stored single label is one of those options.
-            Self::Label(label) => ChoiceType::Labeled {
+            Self::Label(label) | Self::PlayerLabel { label, .. } => ChoiceType::Labeled {
                 options: vec![label.clone()],
             },
             // Engine-set, never player-prompted (written by `Effect::RememberCard`
@@ -438,6 +449,12 @@ pub enum ResolutionCastCost {
         /// modifiers apply (CR 601.2f).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         additional_cost: Option<crate::types::mana::ManaCost>,
+        /// CR 601.2f: a cost increase or reduction the granting effect states
+        /// for this cast ("That copy costs {2} less to cast", God-Eternal
+        /// Kefnet), carried on the granted permission and applied to the total
+        /// cost with every other modifier.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cast_cost_modifier: Option<CastCostModifier>,
     },
     /// CR 118.9: Cast paying an alternative cost instead of the mana cost, with
     /// `Auto` payment. A mana alternative (`AbilityCost::Mana`) is borrowed from
@@ -1016,12 +1033,14 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::Conjure { .. }
         | Effect::ApplyPerpetual { .. }
         | Effect::Intensify { .. }
@@ -2561,6 +2580,14 @@ pub struct SpellContext {
     /// activation's cost, separate from the all-counter result above.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loyalty_counters_removed: Option<u32>,
+    /// CR 602.2b + CR 701.21a: permanents sacrificed while paying THIS activated
+    /// ability's own cost, credited by the sacrifice-cost payment as it commits.
+    /// Seeded to `Some(0)` when a non-mana activation is announced; `None` is an
+    /// unknown tally (a legacy in-flight context or a non-activation). A mana
+    /// ability activated during the payment pays its own cost (CR 605.3b), so its
+    /// sacrifice (a Treasure) is never credited here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permanents_sacrificed_for_cost: Option<u32>,
     /// CR 106.12 + CR 106.12b: the tap state of the activated mana ability whose
     /// inline sub-chain this chain is. A "tapped for mana" replacement modifies a
     /// production made "while such an ability is resolving and producing mana", so
@@ -2935,6 +2962,15 @@ impl SpellContext {
                 count,
             )
         });
+    }
+
+    /// CR 602.2b + CR 701.21a: credit `count` permanents sacrificed to pay this
+    /// activated ability's own cost. Only a tracked activation tally (seeded at
+    /// announcement) is credited; a spell's or a legacy context stays `None`.
+    pub(crate) fn credit_permanents_sacrificed_for_cost(&mut self, count: u32) {
+        if let Some(total) = self.permanents_sacrificed_for_cost.as_mut() {
+            *total = total.saturating_add(count);
+        }
     }
 
     pub(crate) fn record_objects_paid_for_instance(
@@ -5352,12 +5388,14 @@ impl ResolvedAbility {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
             | Effect::GiveControl { .. }
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::Conjure { .. }
             | Effect::ApplyPerpetual { .. }
             | Effect::Intensify { .. }

@@ -281,15 +281,31 @@ fn controller_verb_plural(input: &str) -> OracleResult<'_, ControllerTense> {
 }
 
 fn demonstrative_controller_subject(input: &str) -> OracleResult<'_, ControllerSubject> {
-    map(
-        preceded(
-            tag("that "),
-            alt((
-                value(PlayerAnaphor::ThatPlayer, tag("player")),
-                value(PlayerAnaphor::ThatOpponent, tag("opponent")),
-            )),
-        ),
-        ControllerSubject::Anaphoric,
+    preceded(
+        tag("that "),
+        alt((
+            // CR 115.1 + CR 608.2c: "that player or by that planeswalker's
+            // controller" names one player through a "target player or
+            // planeswalker": the player if a player was chosen, else the chosen
+            // permanent's controller (Concussive Bolt). Before the bare
+            // "player" arm, which is a prefix of it.
+            value(
+                ControllerSubject::Direct(ControllerRef::ParentTargetController),
+                (
+                    tag("player or by that "),
+                    alt((tag("planeswalker"), tag("permanent"), tag("creature"))),
+                    super::condition::parse_apostrophe_s,
+                    tag(" controller"),
+                ),
+            ),
+            map(
+                alt((
+                    value(PlayerAnaphor::ThatPlayer, tag("player")),
+                    value(PlayerAnaphor::ThatOpponent, tag("opponent")),
+                )),
+                ControllerSubject::Anaphoric,
+            ),
+        )),
     )
     .parse(input)
 }
@@ -1051,11 +1067,17 @@ pub fn parse_the_player_recipient(input: &str) -> OracleResult<'_, TargetFilter>
 pub fn parse_stack_object_target(input: &str) -> OracleResult<'_, TargetFilter> {
     let (rest, mut legs) = parse_stack_object_legs(input)?;
     let (rest, controller) = opt(preceded(tag(" "), parse_controller_suffix)).parse(rest)?;
-    let (rest, properties) =
+    let (rest, source) = opt(parse_ability_source_suffix).parse(rest)?;
+    let (rest, mut properties) =
         match crate::parser::oracle_target::parse_that_clause_suffix(rest, None) {
             Some((properties, consumed)) => (&rest[consumed..], properties),
             None => (rest, Vec::new()),
         };
+    if let Some(source) = source {
+        properties.push(FilterProp::AbilitySourceMatches {
+            filter: Box::new(source),
+        });
+    }
     if controller.is_some() || !properties.is_empty() {
         // CR 115.1 + CR 115.9b + CR 113.8 / CR 405.4: a trailing controller phrase and/or
         // "that targets …" clause restricts every leg; each leg stays a top-level
@@ -1076,6 +1098,22 @@ pub fn parse_stack_object_target(input: &str) -> OracleResult<'_, TargetFilter> 
         Ok([leg]) => leg,
         Err(filters) => TargetFilter::Or { filters },
     };
+    Ok((rest, filter))
+}
+
+/// CR 113.7 + CR 109.2: the source qualifier of a stack-ability phrase —
+/// " from an artifact source" (Rust), " from an artifact or enchantment
+/// source" (Green Slime), " from an artifact, creature, enchantment, or land"
+/// (Interdict). The type list is read by the shared type-phrase grammar; the
+/// trailing "source" is optional. A list the grammar cannot read fails, so the
+/// qualifier is never silently dropped into an unrestricted target.
+fn parse_ability_source_suffix(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (after_from, _) = (tag(" from "), opt(alt((tag("an "), tag("a "))))).parse(input)?;
+    let (filter, rest) = crate::parser::oracle_target::parse_type_phrase_folding(after_from);
+    if matches!(filter, TargetFilter::Any) || rest.len() == after_from.len() {
+        return Err(oracle_err(input));
+    }
+    let (rest, _) = opt(tag(" source")).parse(rest)?;
     Ok((rest, filter))
 }
 
@@ -1885,6 +1923,33 @@ mod tests {
     /// motion; see `admits_suffix_controller`), declines every anaphor (no
     /// context to bind it), and stops at a word boundary so a past-tense
     /// look-back is not half-consumed.
+    #[test]
+    fn controlled_by_that_player_or_that_permanents_controller_is_the_parent_target_controller() {
+        for text in [
+            "controlled by that player or by that planeswalker's controller",
+            "controlled by that player or by that planeswalker\u{2019}s controller",
+        ] {
+            let (rest, phrase) = parse_controller_phrase(text).unwrap();
+            assert_eq!(rest, "", "{text}");
+            assert_eq!(
+                phrase.subject,
+                ControllerSubject::Direct(ControllerRef::ParentTargetController),
+            );
+            assert_eq!(phrase.form, ControllerForm::Passive);
+        }
+        // The bare demonstrative stays an anaphor.
+        let (rest, phrase) = parse_controller_phrase("controlled by that player can't").unwrap();
+        assert_eq!(rest, " can't");
+        assert_eq!(
+            phrase.subject,
+            ControllerSubject::Anaphoric(PlayerAnaphor::ThatPlayer)
+        );
+        // A disjunct naming no permanent is not this phrase.
+        let (rest, _) =
+            parse_controller_phrase("controlled by that player or by that opponent").unwrap();
+        assert_eq!(rest, " or by that opponent");
+    }
+
     #[test]
     fn parse_controller_suffix_is_the_direct_present_projection() {
         // Positive guard: the projection is reached and keeps the remainder.

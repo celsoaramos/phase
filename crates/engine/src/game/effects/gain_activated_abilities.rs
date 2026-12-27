@@ -84,8 +84,11 @@ pub fn resolve(
                 return Ok(());
             }
         },
-        _ => ability
-            .targets
+        // CR 603.7c + CR 608.2k: an event-subject donor ("gains all activated
+        // abilities of that card" in a cast delayed trigger — Havengul Lich)
+        // is the triggering spell; `resolved_targets` reads it, and a chosen
+        // target otherwise.
+        _ => crate::game::targeting::resolved_targets(ability, &donor_filter, state)
             .iter()
             .find_map(|t| match t {
                 TargetRef::Object(id) => Some(*id),

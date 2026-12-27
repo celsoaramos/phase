@@ -1791,6 +1791,14 @@ pub enum TriggerSourceRead<'context, 'state> {
 }
 
 impl<'context, 'state> TriggerSourceRead<'context, 'state> {
+    /// The storage id of the object read (live, or the latched incarnation's).
+    pub fn object_id(self) -> ObjectId {
+        match self {
+            Self::ExactLive(object) => object.id,
+            Self::Latched(context) => context.identity.reference.object_id,
+        }
+    }
+
     pub fn controller(self) -> PlayerId {
         match self {
             Self::ExactLive(object) => object.controller,
@@ -3070,7 +3078,40 @@ fn boxed_entry_ledger_is_empty(ledger: &im::Vector<BattlefieldEntryRecord>) -> b
     ledger.is_empty()
 }
 
+/// CR 725.1 + CR 726.1: who held each player designation at one moment — a
+/// `Copy` snapshot, so a reader can judge by the holders as they were before a
+/// change (CR 800.4a: the departure that reassigns them, CR 725.4 / CR 726.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DesignationHolders {
+    monarch: Option<PlayerId>,
+    initiative: Option<PlayerId>,
+}
+
+impl DesignationHolders {
+    /// The player who held `designation` at the snapshot, if any.
+    pub fn holder(&self, designation: super::ability::Designation) -> Option<PlayerId> {
+        match designation {
+            super::ability::Designation::Monarch => self.monarch,
+            super::ability::Designation::Initiative => self.initiative,
+        }
+    }
+}
+
 impl GameState {
+    /// CR 725.1 + CR 726.1: the current holder of every player designation.
+    pub fn designation_holders(&self) -> DesignationHolders {
+        DesignationHolders {
+            monarch: self.monarch,
+            initiative: self.initiative,
+        }
+    }
+
+    /// CR 725.1 + CR 726.1: the player who currently holds `designation`, if
+    /// any. The single authority every designation-anchored read goes through.
+    pub fn designation_holder(&self, designation: super::ability::Designation) -> Option<PlayerId> {
+        self.designation_holders().holder(designation)
+    }
+
     /// CR 608.2c + CR 603.6a: which instruction recorded the ledger row at `ledger_index`: the
     /// number of instruction boundaries at or below it. Rows with the same value were recorded
     /// between the same two boundaries (one instruction, or one performance of a repeated keyword action),
@@ -19139,6 +19180,12 @@ pub enum CastOfferKind {
         /// an offer that pays the printed cost.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         alternative_cost: Option<crate::types::ability::AbilityCost>,
+        /// CR 601.2f: "That copy costs {2} less to cast" (God-Eternal Kefnet) —
+        /// the offering `CastFromZone`'s cost modifier, threaded into the
+        /// elected permission so the cast is priced with it. `None` for an offer
+        /// whose grant states no cost change.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cast_cost_modifier: Option<crate::types::ability::CastCostModifier>,
         /// The exact frozen policy and delayed-trigger receipt for this offer.
         /// It is transferred unchanged to the temporary cast permission.
         cleanup: crate::types::ability::ResolutionCastCleanup,
@@ -26863,7 +26910,14 @@ pub enum WaitingFor {
         selection: TargetSelectionProgress,
     },
     DeclareAttackers {
+        /// The player who submits this declaration.
         player: PlayerId,
+        /// CR 101.1 + CR 508.1a: the attacking player whose declaration `player`
+        /// makes when an effect gives another player the choice
+        /// (`StaticMode::ChoosesCombatDeclaration`). `None`: `player` declares
+        /// for themselves. Legality is always that of this player's creatures.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        declaring_for: Option<PlayerId>,
         valid_attacker_ids: Vec<ObjectId>,
         #[serde(default)]
         valid_attack_targets: Vec<crate::game::combat::AttackTarget>,
@@ -26897,7 +26951,14 @@ pub enum WaitingFor {
         attacker_constraints: HashMap<ObjectId, crate::game::combat::CombatRequirement>,
     },
     DeclareBlockers {
+        /// The player who submits this declaration.
         player: PlayerId,
+        /// CR 101.1 + CR 509.1a: the defending player whose declaration `player`
+        /// makes when an effect gives another player the choice
+        /// (`StaticMode::ChoosesCombatDeclaration`). `None`: `player` declares
+        /// for themselves. Legality is always that of this player's creatures.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        declaring_for: Option<PlayerId>,
         valid_blocker_ids: Vec<ObjectId>,
         #[serde(
             default,
@@ -28518,6 +28579,19 @@ pub enum WaitingFor {
         object_id: ObjectId,
         cost: super::mana::ManaCost,
     },
+    /// CR 701.20a + CR 121.1: `player` may reveal `object_id`, the first card
+    /// they drew this turn, for `source_id`'s "You may reveal the first card you
+    /// draw each turn as you draw it" ability. Flushed from the head of
+    /// `pending_first_draw_reveal_offers` where priority would otherwise be
+    /// returned. `GameAction::DecideOptionalEffect` answers; either answer
+    /// consumes the offer, and priority then goes to `priority_player`, the
+    /// player the intercepted priority grant was for.
+    FirstDrawRevealChoice {
+        player: PlayerId,
+        object_id: ObjectId,
+        source_id: ObjectId,
+        priority_player: PlayerId,
+    },
     /// CR 608.2d + CR 101.4: An opponent may choose to perform an optional effect.
     /// Prompts opponents in APNAP order. First accept wins; remaining are not prompted.
     OpponentMayChoice {
@@ -29768,6 +29842,12 @@ pub enum WaitingFor {
         /// node-agnostic. NOT the admission set for any single position: that
         /// is `slot_pools[i]`. Prefix-identical to BASE's cascade.
         legal_new_targets: Vec<TargetRef>,
+        /// CR 115.7a: the effect's own restriction on the new target ("The new
+        /// target must be a player."), already applied to `slot_pools` and
+        /// `legal_new_targets`; kept so a restored prompt re-derives the same
+        /// narrowed pools.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        new_target: Option<TargetFilter>,
     },
     /// CR 508.1d + CR 508.1h + CR 509.1c + CR 509.1d: A combat declaration is paused
     /// because one or more declared creatures are covered by "can't attack/block unless
@@ -30704,6 +30784,7 @@ impl WaitingFor {
             WaitingFor::PairChoice { .. } => "PairChoice",
             WaitingFor::TributeChoice { .. } => "TributeChoice",
             WaitingFor::MiracleReveal { .. } => "MiracleReveal",
+            WaitingFor::FirstDrawRevealChoice { .. } => "FirstDrawRevealChoice",
             WaitingFor::OpponentMayChoice { .. } => "OpponentMayChoice",
             WaitingFor::LoopShortcut { .. } => "LoopShortcut",
             WaitingFor::RespondToShortcut { .. } => "RespondToShortcut",
@@ -30937,6 +31018,7 @@ impl WaitingFor {
             | WaitingFor::DiscardChoice { player, .. }
             | WaitingFor::HeroEventChoice { player, .. }
             | WaitingFor::MiracleReveal { player, .. }
+            | WaitingFor::FirstDrawRevealChoice { player, .. }
             | WaitingFor::CommanderZoneChoice { player, .. }
             | WaitingFor::SeparatePilesChooseOpponent { player, .. }
             | WaitingFor::SeparatePilesPartition { player, .. }
@@ -31265,6 +31347,7 @@ impl WaitingFor {
             | WaitingFor::PairChoice { .. }
             | WaitingFor::TributeChoice { .. }
             | WaitingFor::MiracleReveal { .. }
+            | WaitingFor::FirstDrawRevealChoice { .. }
             | WaitingFor::OpponentMayChoice { .. }
             | WaitingFor::LoopShortcut { .. }
             | WaitingFor::RespondToShortcut { .. }
@@ -31494,6 +31577,7 @@ impl WaitingFor {
             | WaitingFor::PairChoice { .. }
             | WaitingFor::TributeChoice { .. }
             | WaitingFor::MiracleReveal { .. }
+            | WaitingFor::FirstDrawRevealChoice { .. }
             | WaitingFor::OpponentMayChoice { .. }
             | WaitingFor::LoopShortcut { .. }
             | WaitingFor::RespondToShortcut { .. }
@@ -32533,6 +32617,18 @@ impl PartialEq for DepartedStackSpell {
 /// card's `Keyword::Miracle(ManaCost)` payload at queue time — captured here
 /// so the reveal prompt stays accurate even if the keyword is later removed
 /// mid-resolution by a replacement or layer effect.
+/// CR 701.20a + CR 121.1: a pending "You may reveal the first card you draw
+/// each turn as you draw it" choice — `player` drew `object_id` as their first
+/// card of the turn while controlling `source_id`, whose first-draw reveal
+/// static leaves the reveal to them. One offer per such source: the player may
+/// reveal the card for any number of those abilities.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FirstDrawRevealOffer {
+    pub player: PlayerId,
+    pub object_id: ObjectId,
+    pub source_id: ObjectId,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MiracleOffer {
     pub player: PlayerId,
@@ -35789,6 +35885,14 @@ declare_game_state! {
     /// "first card drawn this turn" condition).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_miracle_offers: Vec<MiracleOffer>,
+    /// CR 701.20a + CR 121.1: optional first-draw reveal choices queued by the
+    /// draw pipeline, flushed one at a time as
+    /// `WaitingFor::FirstDrawRevealChoice` where priority would otherwise be
+    /// returned (like `pending_miracle_offers`). Reset at turn start. `Some`
+    /// only while non-empty; boxed because it is rarely filled (see
+    /// `game_state_size`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_first_draw_reveal_offers: Option<Box<Vec<FirstDrawRevealOffer>>>,
     /// CR 702.xxx: Paradigm sources still owed after a targeted copy's
     /// `CopyRetarget` finalization paused on deferred copy observers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -37378,6 +37482,14 @@ declare_game_state! {
     /// leaves `ability.targets` empty. Never serialized and excluded from equality.
     #[serde(skip)]
     pub(crate) current_step_targets_hydrated_from_event_context: bool,
+    /// CR 702.29c: true only for the synchronous span of the source-card
+    /// discard that pays an activation cost of that card's own cycling ability
+    /// — the card is being "cycled". The only hand-to-graveyard move proposed in
+    /// that span is that card's own, so `ReplacementCondition::UnlessCycled`
+    /// reads it off the event. Set and restored by the discard cost arm.
+    /// Transient by construction: never serialized and excluded from equality.
+    #[serde(skip)]
+    pub(crate) cycling_cost_discard: bool,
 
     /// CR 601.2h + CR 616.1: Resume a sequential discard cost after a
     /// replacement choice. Cost moves use `pending_cost_move_resume` above.
@@ -37536,7 +37648,8 @@ declare_game_state! {
     /// honest. Empty for every non-boss-deck game.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub baxter_set_aside: Vec<ObjectId>,
-    /// CR 725: The initiative designation (like monarch — one player at a time).
+    /// CR 726.1 + CR 726.3: The initiative designation (like monarch — one
+    /// player at a time).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initiative: Option<PlayerId>,
     /// CR 510.2 + CR 615.7: Transient per-shield combat-damage prevention tally.
@@ -39350,6 +39463,7 @@ fn visit_waiting_for_chains<'a>(
         | WaitingFor::PairChoice { .. }
         | WaitingFor::TributeChoice { .. }
         | WaitingFor::MiracleReveal { .. }
+        | WaitingFor::FirstDrawRevealChoice { .. }
         | WaitingFor::OpponentMayChoice { .. }
         | WaitingFor::LoopShortcut { .. }
         | WaitingFor::RespondToShortcut { .. }
@@ -47348,6 +47462,7 @@ impl GameState {
             first_card_drawn_this_turn: HashMap::new(),
             cards_drawn_this_turn: HashMap::new(),
             pending_miracle_offers: Vec::new(),
+            pending_first_draw_reveal_offers: None,
             pending_paradigm_remaining_offers: None,
             spells_cast_this_game: HashMap::new(),
             spells_cast_this_game_by_player: HashMap::new(),
@@ -47539,6 +47654,7 @@ impl GameState {
             mana_subresolution_depth: 0,
             trigger_construction_finisher_ran_this_action: false,
             current_step_targets_hydrated_from_event_context: false,
+            cycling_cost_discard: false,
             pending_discard_for_cost: None,
             pending_cast: None,
             legacy_unrouted_pending_casts: Vec::new(),
@@ -49849,6 +49965,7 @@ impl GameState {
                 | GameEvent::CombatTaxDeclined { .. }
                 | GameEvent::OptionalEffectDeclined { .. }
                 | GameEvent::CumulativeUpkeepUnpaid { .. }
+                | GameEvent::UpkeepCostPaid { .. }
                 | GameEvent::BecomesTarget { .. }
                 | GameEvent::VehicleCrewed { .. }
                 | GameEvent::Stationed { .. }
@@ -49863,6 +49980,7 @@ impl GameState {
                 }
                 | GameEvent::TurnedFaceDown { .. }
                 | GameEvent::CardsRevealed { .. }
+                | GameEvent::FirstDrawRevealed { .. }
                 | GameEvent::ChosenNumbersRevealed { .. }
                 | GameEvent::PlayerEliminated { .. }
                 | GameEvent::CrimeCommitted { .. }
@@ -50241,6 +50359,7 @@ impl GameState {
                 | GameEvent::CombatTaxDeclined { .. }
                 | GameEvent::OptionalEffectDeclined { .. }
                 | GameEvent::CumulativeUpkeepUnpaid { .. }
+                | GameEvent::UpkeepCostPaid { .. }
                 | GameEvent::BecomesTarget { .. }
                 | GameEvent::VehicleCrewed { .. }
                 | GameEvent::Stationed { .. }
@@ -50253,6 +50372,7 @@ impl GameState {
                 | GameEvent::TurnedFaceUp { .. }
                 | GameEvent::TurnedFaceDown { .. }
                 | GameEvent::CardsRevealed { .. }
+                | GameEvent::FirstDrawRevealed { .. }
                 | GameEvent::ChosenNumbersRevealed { .. }
                 | GameEvent::CombatDamageDealtToPlayer { .. }
                 | GameEvent::PlayerEliminated { .. }
@@ -50430,6 +50550,7 @@ impl GameState {
                 | GameEvent::CombatTaxDeclined { .. }
                 | GameEvent::OptionalEffectDeclined { .. }
                 | GameEvent::CumulativeUpkeepUnpaid { .. }
+                | GameEvent::UpkeepCostPaid { .. }
                 | GameEvent::BecomesTarget { .. }
                 | GameEvent::VehicleCrewed { .. }
                 | GameEvent::Stationed { .. }
@@ -50442,6 +50563,7 @@ impl GameState {
                 | GameEvent::TurnedFaceUp { .. }
                 | GameEvent::TurnedFaceDown { .. }
                 | GameEvent::CardsRevealed { .. }
+                | GameEvent::FirstDrawRevealed { .. }
                 | GameEvent::ChosenNumbersRevealed { .. }
                 | GameEvent::CombatDamageDealtToPlayer { .. }
                 | GameEvent::PlayerEliminated { .. }
@@ -50559,6 +50681,7 @@ impl GameState {
                     | ChosenAttribute::TributeOutcome(_)
                     | ChosenAttribute::Keyword(_)
                     | ChosenAttribute::Label(_)
+                    | ChosenAttribute::PlayerLabel { .. }
                     | ChosenAttribute::Counter(_)
                     | ChosenAttribute::Direction(_)
                     | ChosenAttribute::CopiableSnapshot(_)
@@ -51727,6 +51850,7 @@ impl GameState {
             first_card_drawn_this_turn: _,
             cards_drawn_this_turn: _,
             pending_miracle_offers: _,
+            pending_first_draw_reveal_offers: _,
             pending_paradigm_remaining_offers: _,
             spells_cast_this_game: _,
             spells_cast_this_game_by_player: _,
@@ -51864,6 +51988,7 @@ impl GameState {
             mana_subresolution_depth: _,
             trigger_construction_finisher_ran_this_action: _,
             current_step_targets_hydrated_from_event_context: _,
+            cycling_cost_discard: _,
             pending_discard_for_cost: _,
             pending_cast: _,
             legacy_unrouted_pending_casts: _,
@@ -53414,6 +53539,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         first_card_drawn_this_turn: _,
         cards_drawn_this_turn: _,
         pending_miracle_offers: _,
+        pending_first_draw_reveal_offers: _,
         pending_paradigm_remaining_offers: _,
         spells_cast_this_game: _,
         spells_cast_this_game_by_player: _,
@@ -53600,6 +53726,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         mana_subresolution_depth: _,
         trigger_construction_finisher_ran_this_action: _,
         current_step_targets_hydrated_from_event_context: _,
+        cycling_cost_discard: _,
         pending_discard_for_cost: _,
         pending_cast: _,
         legacy_unrouted_pending_casts: _,
@@ -54160,6 +54287,7 @@ impl PartialEq for GameState {
             && self.first_card_drawn_this_turn == other.first_card_drawn_this_turn
             && self.cards_drawn_this_turn == other.cards_drawn_this_turn
             && self.pending_miracle_offers == other.pending_miracle_offers
+            && self.pending_first_draw_reveal_offers == other.pending_first_draw_reveal_offers
             && self.pending_paradigm_remaining_offers == other.pending_paradigm_remaining_offers
             && self.spells_cast_this_game == other.spells_cast_this_game
             && self.spells_cast_this_game_by_player == other.spells_cast_this_game_by_player
@@ -56865,6 +56993,7 @@ mod tests {
                 enters_with_modifications: Default::default(),
                 cast_transformed: false,
                 additional_cost: None,
+                cast_cost_modifier: None,
                 cleanup: crate::types::ability::ResolutionCastCleanup {
                     source_id: source,
                     offer_id: Some(offer_id),
@@ -57161,6 +57290,7 @@ mod tests {
             additional_cost: None,
             cleanup: cleanup.clone(),
             alternative_cost: None,
+            cast_cost_modifier: None,
         };
         let paid_value = serde_json::to_value(&paid).unwrap();
         assert!(
@@ -57182,6 +57312,7 @@ mod tests {
             additional_cost: None,
             cleanup: cleanup.clone(),
             alternative_cost: None,
+            cast_cost_modifier: None,
         };
         let ridden_value = serde_json::to_value(&ridden_paid).unwrap();
         assert_eq!(
@@ -72033,6 +72164,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                     stack_entry: Some(ObjectId(41)),
                     activation_cost: BoundActivationCost::Unknown,
                     loyalty_counters_removed: None,
+                    permanents_sacrificed: None,
                 }),
                 description: None,
                 source_name: String::new(),
@@ -75610,6 +75742,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
         }));
         variants.push(Box::new(WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![],
             valid_attack_targets: vec![],
             valid_attack_targets_by_attacker: None,
@@ -75617,6 +75750,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
         }));
         variants.push(Box::new(WaitingFor::DeclareBlockers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_blocker_ids: vec![],
             valid_block_targets: HashMap::new(),
             block_requirements: HashMap::new(),
@@ -77654,7 +77788,9 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                     crate::types::ability::ContinuousModification::AddSubtype {
                         subtype: "Skeleton".to_string(),
                     },
-                    crate::types::ability::ContinuousModification::RemoveAllAbilities,
+                    crate::types::ability::ContinuousModification::RemoveAllAbilities {
+                        except: None,
+                    },
                 ],
             })),
             host_restriction: None,
@@ -78832,7 +78968,9 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                     crate::types::ability::ContinuousModification::AddSubtype {
                         subtype: "Skeleton".to_string(),
                     },
-                    crate::types::ability::ContinuousModification::RemoveAllAbilities,
+                    crate::types::ability::ContinuousModification::RemoveAllAbilities {
+                        except: None,
+                    },
                 ],
             })),
             enter_with_counters: vec![],

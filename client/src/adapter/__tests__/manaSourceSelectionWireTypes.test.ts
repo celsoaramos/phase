@@ -53,6 +53,7 @@ describe("mana-source selection wire types", () => {
       { OnlyForSpecialAction: "UnlockDoor" },
       "Impossible",
       "ConvokePayment",
+      "NotForGenericMana",
     ];
     const action: GameAction = {
       type: "TapLandForMana",

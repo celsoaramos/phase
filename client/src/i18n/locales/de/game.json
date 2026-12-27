@@ -192,6 +192,7 @@
       "title": "Gewählt",
       "entry": "{{kind}}: {{value}}",
       "playerValue": "Spieler {{id}}",
+      "playerLabelValue": "Spieler {{id}}: {{label}}",
       "twoColorsValue": "{{first}}, {{second}}",
       "unknown": "Unbekannt",
       "kind": {
@@ -667,6 +668,7 @@
     "onlyForSpellProperty": "Nur zum Wirken von Zaubersprüchen mit einer bestimmten Eigenschaft ausgeben",
     "impossible": "Dieses Mana kann nicht ausgegeben werden",
     "convokePayment": "Beschwörbeitrag-Bezahlung",
+    "notForGenericMana": "Bezahlt keine generischen Kosten",
     "grantsProperty": "Verleiht dem Zauberspruch eine Eigenschaft",
     "grantCantBeCountered": "Für diesen Zauberspruch ausgeben, damit er nicht neutralisiert werden kann"
   },
@@ -1324,6 +1326,7 @@
       },
       "impossible": "Dieses Mana kann nicht ausgegeben werden.",
       "convokePayment": "Nur für diese Einberufen-Zahlung.",
+      "notForGenericMana": "Kann nicht ausgegeben werden, um generische Manakosten zu bezahlen.",
       "anySpell": "beliebige"
     },
     "defiler": {
@@ -2992,6 +2995,13 @@
     "subtitle_other": "You may reveal the top {{count}} cards. Same-named cards can be cast free; the rest go to the bottom.",
     "reveal_one": "Reveal {{count}} card",
     "reveal_other": "Reveal {{count}} cards",
+    "decline": "Don't reveal"
+  },
+  "firstDrawReveal": {
+    "eyebrow": "First draw",
+    "title": "Reveal the card you drew?",
+    "subtitle": "You may reveal the first card you drew this turn for this ability.",
+    "reveal": "Reveal it",
     "decline": "Don't reveal"
   },
   "sandboxTools": {

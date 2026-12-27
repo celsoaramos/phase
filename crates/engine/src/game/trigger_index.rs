@@ -297,6 +297,7 @@ pub(crate) fn keys_from_trigger_def(def: &TriggerDefinition) -> (Keys, bool) {
         }
         TriggerMode::Exiled => push(TriggerEventKey::Exiled),
         TriggerMode::Revealed => push(TriggerEventKey::Revealed),
+        TriggerMode::FirstDrawRevealed => push(TriggerEventKey::FirstDrawRevealed),
         // CR 701.24a: Shuffled matcher consumes
         // `GameEvent::PlayerPerformedAction { ShuffledLibrary }`, not a
         // dedicated `Shuffled` event. Route via the shared player-action key.
@@ -310,6 +311,8 @@ pub(crate) fn keys_from_trigger_def(def: &TriggerDefinition) -> (Keys, bool) {
         TriggerMode::PayLife => return (keys, true),
         // CR 702.24a: a rare per-source payment outcome; consulted on every event.
         TriggerMode::CumulativeUpkeepUnpaid => return (keys, true),
+        // CR 702.24a + CR 702.30a: as rare as the unpaid outcome.
+        TriggerMode::UpkeepCostPaid { .. } => return (keys, true),
         // CR 702.24a (cumulative upkeep) + CR 702.30 (echo): both synthesized
         // with `def.phase = Some(Upkeep)`, both matchers dispatch on
         // `PhaseChanged { phase }`.
@@ -686,7 +689,8 @@ pub(crate) fn keys_from_event(event: &GameEvent, state: &GameState) -> Keys {
         GameEvent::CombatTaxPaid { .. }
         | GameEvent::CombatTaxDeclined { .. }
         | GameEvent::OptionalEffectDeclined { .. }
-        | GameEvent::CumulativeUpkeepUnpaid { .. } => {}
+        | GameEvent::CumulativeUpkeepUnpaid { .. }
+        | GameEvent::UpkeepCostPaid { .. } => {}
         GameEvent::BecomesTarget { .. } => push(TriggerEventKey::BecomesTarget),
         GameEvent::VehicleCrewed { .. }
         | GameEvent::Stationed { .. }
@@ -708,6 +712,7 @@ pub(crate) fn keys_from_event(event: &GameEvent, state: &GameState) -> Keys {
         GameEvent::Flipped { .. } => {}
         GameEvent::DayNightChanged { .. } => push(TriggerEventKey::DayNightChanged),
         GameEvent::CardsRevealed { .. } => push(TriggerEventKey::Revealed),
+        GameEvent::FirstDrawRevealed { .. } => push(TriggerEventKey::FirstDrawRevealed),
         // CR 101.4: publishing a chosen number is not CR 701.20 "reveal a card",
         // and no printed trigger watches for it, so it keys nothing. Listed
         // explicitly (not folded into `Revealed`) so a future "whenever a player
@@ -1055,6 +1060,7 @@ fn keys_from_effect_kind(kind: EffectKind, push: &mut impl FnMut(TriggerEventKey
         // CR 508.7a: a reselected creature is not considered to have attacked
         // again, so a reselection keys no attack trigger.
         | EffectKind::ReselectAttackTarget
+        | EffectKind::BecomeAttacking
         | EffectKind::Conjure
         | EffectKind::CreateCardCopyByName
         | EffectKind::Intensify
@@ -1091,6 +1097,7 @@ fn keys_from_effect_kind(kind: EffectKind, push: &mut impl FnMut(TriggerEventKey
         // event arms (ExchangeLifeWithStat). No-op here.
         | EffectKind::CastCopyOfCard
         | EffectKind::ExchangeLifeWithStat
+        | EffectKind::ExchangeStat
         | EffectKind::ExchangeLifeTotals
         // Heist/HeistExile have no production EffectResolved-dispatching matcher.
         | EffectKind::Heist

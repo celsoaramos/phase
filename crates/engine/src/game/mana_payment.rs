@@ -4897,7 +4897,7 @@ fn generic_unit_payment_branches<'a>(
     let preferred =
         spend_generic_eligible(&mut branch, spell, None, pins).map(|unit| (branch, unit));
     payment_unit_branches(pool, pins, preferred, move |shape| {
-        spell_permits_unit(spell, shape)
+        !shape.cannot_pay_generic() && spell_permits_unit(spell, shape)
     })
 }
 
@@ -5073,6 +5073,19 @@ fn spend_restricted_x_generic_eligible(
     demand: Option<&ColorDemand>,
     pins: &[ManaPipId],
 ) -> Option<ManaUnit> {
+    // CR 107.4b: {X} is a generic symbol; mana that can't pay one sits out.
+    if pool.count_where(ManaShape::cannot_pay_generic) > 0 {
+        return pool.with_shapes_withheld(ManaShape::cannot_pay_generic, |pool| {
+            spend_restricted_x_generic_eligible(
+                pool,
+                allowed_colors,
+                spell,
+                mana_spend_permission,
+                demand,
+                pins,
+            )
+        });
+    }
     if let Some(policy) = mana_spend_permission {
         return spend_any_for_required_colors(
             pool,
@@ -5149,6 +5162,12 @@ fn spend_generic_non_demanded(
     demand: Option<&ColorDemand>,
     pins: &[ManaPipId],
 ) -> Option<ManaUnit> {
+    // CR 107.4b: mana that can't pay a generic symbol sits out.
+    if pool.count_where(ManaShape::cannot_pay_generic) > 0 {
+        return pool.with_shapes_withheld(ManaShape::cannot_pay_generic, |pool| {
+            spend_generic_non_demanded(pool, spell, demand, pins)
+        });
+    }
     let Some(demand) = demand else {
         return spend_generic_eligible(pool, spell, None, pins);
     };
@@ -5198,6 +5217,13 @@ fn spend_generic_eligible(
     demand: Option<&ColorDemand>,
     pins: &[ManaPipId],
 ) -> Option<ManaUnit> {
+    // CR 107.4b + CR 106.6: mana that can't be spent to pay generic mana costs
+    // sits out of every generic symbol, and only of those (Jegantha).
+    if pool.count_where(ManaShape::cannot_pay_generic) > 0 {
+        return pool.with_shapes_withheld(ManaShape::cannot_pay_generic, |pool| {
+            spend_generic_eligible(pool, spell, demand, pins)
+        });
+    }
     // CR 118.3a: a player-pinned real unit takes precedence over the convoke-first
     // ordering — the player explicitly directed which floated mana pays this
     // generic pip. Convoke markers are unstamped (`ManaPipId(0)`), so they can

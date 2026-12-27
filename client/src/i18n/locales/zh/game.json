@@ -1670,6 +1670,7 @@
       "cannotCastSpellFromZone": "不能用于从{{zone}}施放咒语。",
       "cannotCastSpellsOutsideType": "不能用于施放类别不属于{{spellType}}的咒语。",
       "convokePayment": "仅可用于本次召集支付。",
+      "notForGenericMana": "不能用来支付通用法术力费用。",
       "hasXInCostCriterion": "费用中包含 X",
       "impossible": "此法术力无法被使用。",
       "manaValueCriterion": "总法术力费用{{comparator}} {{value}}",
@@ -2114,6 +2115,7 @@
   "manaPool": {
     "cannotCastSpellFromZone": "不能用于从指定区域施放咒语",
     "convokePayment": "召集支付",
+    "notForGenericMana": "不能支付通用法术力费用",
     "grantCantBeCountered": "用于施放此咒语以使其不可被反击",
     "grantsProperty": "赋予该咒语一项属性",
     "impossible": "此法术力无法支付",
@@ -2511,6 +2513,7 @@
         "twoColors": "两种颜色"
       },
       "playerValue": "牌手{{id}}",
+      "playerLabelValue": "牌手{{id}}：{{label}}",
       "title": "已选择",
       "twoColorsValue": "{{first}}、{{second}}",
       "unknown": "未知"
@@ -2667,6 +2670,13 @@
     "subtitle_one": "你可以展示牌库顶的{{count}}张牌。同名的牌可以免费施放；其余的置于牌库底。",
     "subtitle_other": "你可以展示牌库顶的{{count}}张牌。同名的牌可以免费施放；其余的置于牌库底。",
     "title": "展示你牌库顶的牌？"
+  },
+  "firstDrawReveal": {
+    "eyebrow": "First draw",
+    "title": "Reveal the card you drew?",
+    "subtitle": "You may reveal the first card you drew this turn for this ability.",
+    "reveal": "Reveal it",
+    "decline": "Don't reveal"
   },
   "roomDoor": {
     "confirm": "确认",

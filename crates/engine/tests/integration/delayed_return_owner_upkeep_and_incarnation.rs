@@ -1448,10 +1448,16 @@ fn together_forever_merged_death(with_scarblades_malice: bool) {
     assert_eq!(watched, incarnation(&runner, host));
     if let Some(spell) = scarblades_malice {
         runner.cast(spell).target_object(host).resolve();
+        // CR 115.1 + CR 400.7 + CR 603.7c: the one-shot grant announces its
+        // `target` slot, so "When that creature dies this turn" names that
+        // declared slot and watches the same incarnation as Together Forever.
         assert!(runner.state().delayed_triggers.iter().any(|delayed| {
             delayed.source_id == spell
-                && delayed.ability.context.delayed_watch_incarnation.is_none()
-                && matches!(delayed.condition, DelayedTriggerCondition::WhenDies { .. })
+                && delayed.ability.context.delayed_watch_incarnation == Some(watched)
+                && matches!(
+                    delayed.condition,
+                    DelayedTriggerCondition::WheneverEvent { .. }
+                )
         }));
     }
     runner.cast(murder).target_object(host).commit();
@@ -1527,7 +1533,7 @@ fn together_forever_merged_death(with_scarblades_malice: bool) {
     assert_eq!(
         elves,
         usize::from(scarblades_malice.is_some()),
-        "the unpinned watcher fires once for the merged death"
+        "the pinned watcher fires once for the merged death"
     );
     assert!(runner.state().stack.is_empty());
     assert!(matches!(

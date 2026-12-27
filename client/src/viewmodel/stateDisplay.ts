@@ -160,6 +160,7 @@ export const DECISION_BY_VARIANT: Record<WaitingFor["type"], DecisionId> = {
   CommanderZoneChoice: "decide",
   BattleProtectorChoice: "choosePlayers",
   TributeChoice: "decide",
+  FirstDrawRevealChoice: "decide",
   CombatTaxPayment: "payCost",
   UntapChoice: "choosePermanents",
   ChooseUntapSubset: "choosePermanents",

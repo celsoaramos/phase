@@ -366,6 +366,30 @@ fn linked_exile_for_context(
         .unwrap_or_else(|| crate::game::players::linked_exile_cards_for_source(state, ctx.source))
 }
 
+/// CR 607.2a + CR 406.6: the most recently exiled card of the source's linked
+/// pile that is still in exile as the same object, optionally of one card type
+/// ("the last creature card exiled with it"). The pile is ordered by when each
+/// card was exiled with the source.
+fn most_recent_linked_exile_card(
+    state: &GameState,
+    ctx: &QuantityContext,
+    card_type: Option<crate::types::card_type::CoreType>,
+) -> Option<ObjectId> {
+    linked_exile_for_context(state, ctx)
+        .iter()
+        .rev()
+        .filter(|linked| linked.is_still_exiled(state))
+        .find(|linked| {
+            card_type.is_none_or(|core| {
+                state
+                    .objects
+                    .get(&linked.exiled_id)
+                    .is_some_and(|obj| obj.card_types.core_types.contains(&core))
+            })
+        })
+        .map(|linked| linked.exiled_id)
+}
+
 /// Ordered same-turn exile references are source facts, not an ObjectId-keyed
 /// lookup once a triggered source has been captured.
 fn cards_exiled_this_turn_for_context(state: &GameState, ctx: &QuantityContext) -> Vec<ObjectId> {
@@ -1620,6 +1644,7 @@ fn activation_restriction_is_cast_stable_for_pre_cast(
         | crate::types::ability::ActivationRestriction::DuringYourUpkeep
         | crate::types::ability::ActivationRestriction::DuringCombat
         | crate::types::ability::ActivationRestriction::BeforeAttackersDeclared
+        | crate::types::ability::ActivationRestriction::BeforeBlockersDeclared
         | crate::types::ability::ActivationRestriction::BeforeCombatDamage
         | crate::types::ability::ActivationRestriction::OnlyOnceEachTurn
         | crate::types::ability::ActivationRestriction::OnlyOnce
@@ -1831,9 +1856,9 @@ fn repeat_continuation_is_cast_stable_for_pre_cast(repeat: &RepeatContinuation) 
         RepeatContinuation::WhileCondition { condition, .. } => {
             ability_condition_is_cast_stable_for_pre_cast(condition)
         }
-        RepeatContinuation::ControllerChoice | RepeatContinuation::UntilStopConditions { .. } => {
-            true
-        }
+        RepeatContinuation::ControllerChoice
+        | RepeatContinuation::AsManyTimesAsChosen
+        | RepeatContinuation::UntilStopConditions { .. } => true,
     }
 }
 
@@ -2411,9 +2436,13 @@ pub(crate) fn quantity_expr_uses_resolution_only_object_scope(expr: &QuantityExp
     fn scope_is_resolution_only(scope: ObjectScope) -> bool {
         match scope {
             // CR 201.5a: a bound incarnation carries its own identity, so a static CDA may read it.
-            ObjectScope::Source | ObjectScope::Recipient | ObjectScope::SpecificObject { .. } => {
-                false
-            }
+            // CR 607.2a: the pile's most recent card is a fact of the source.
+            ObjectScope::Source
+            | ObjectScope::Recipient
+            | ObjectScope::SpecificObject { .. }
+            | ObjectScope::LinkedExileCard {
+                selector: crate::types::ability::LinkedExileSelector::MostRecent { .. },
+            } => false,
             ObjectScope::Target
             | ObjectScope::EventSource
             | ObjectScope::EventTarget
@@ -2424,7 +2453,9 @@ pub(crate) fn quantity_expr_uses_resolution_only_object_scope(expr: &QuantityExp
             | ObjectScope::OtherRevealedCard
             // CR 607.2a: the source-linked exiled card is read from live exile
             // links only at resolution time, never as a static CDA read.
-            | ObjectScope::OwnedLinkedExileCard
+            | ObjectScope::LinkedExileCard {
+ selector: crate::types::ability::LinkedExileSelector::OwnedByController,
+}
             | ObjectScope::Demonstrative
             | ObjectScope::AmassedArmy
             // CR 608.2h + CR 601.2c: the chain-root spell's target is read from
@@ -2521,7 +2552,12 @@ fn resolution_only_scope_referent_present(
         // ability's own permanent / recipient. Never reached via the classifier,
         // answered `true` for safety. A bound incarnation's readers own their
         // live-or-LKI ladder.
-        ObjectScope::Source | ObjectScope::Recipient | ObjectScope::SpecificObject { .. } => true,
+        ObjectScope::Source
+        | ObjectScope::Recipient
+        | ObjectScope::SpecificObject { .. }
+        | ObjectScope::LinkedExileCard {
+            selector: crate::types::ability::LinkedExileSelector::MostRecent { .. },
+        } => true,
         // CR 201.5a: present once stamped, like the bound incarnation it names.
         ObjectScope::GrantingObject => ability.context.granting_object.is_some(),
         ObjectScope::Target => targets.iter().any(|t| matches!(t, TargetRef::Object(_))),
@@ -2549,7 +2585,9 @@ fn resolution_only_scope_referent_present(
         // is authoritative, including when none of its cards has the required
         // owner. Persistent linked-exile history is only a fallback when no
         // current candidate set was supplied at all.
-        ObjectScope::OwnedLinkedExileCard => {
+        ObjectScope::LinkedExileCard {
+            selector: crate::types::ability::LinkedExileSelector::OwnedByController,
+        } => {
             let controller = ability.original_controller.unwrap_or(ability.controller);
             let linked =
                 crate::game::players::linked_exile_cards_for_source(state, ability.source_id);
@@ -2812,6 +2850,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -2908,7 +2947,7 @@ pub(crate) fn continuous_modification_dynamic_quantity(
         // A granted object-hosted replacement carries no `QuantityExpr`
         // magnitude — its `execute` (ChangeZone→Exile) has no dynamic value.
         | ContinuousModification::GrantReplacement { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::AddSubtype { .. }
@@ -2919,6 +2958,7 @@ pub(crate) fn continuous_modification_dynamic_quantity(
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes
         | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddSubtypesOf { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
         | ContinuousModification::AddChosenKeyword
@@ -3214,6 +3254,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -3580,6 +3621,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -3907,6 +3949,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -8499,6 +8542,11 @@ fn resolve_ref(
                     .map(|object| u32_to_i32_saturating(object.additional_cost_payment_count))
             })
             .unwrap_or(0),
+        // CR 601.2f + CR 601.2h: the counters removed for the spell's own
+        // additional cost exist only as that payment is made, and the cast's
+        // cost authority applies the reduction that names them there. No
+        // object carries the count afterwards, so every other read is 0.
+        QuantityRef::AdditionalCostCountersRemoved => 0,
         QuantityRef::AdditionalCostPaymentCountFor {
             origin,
             origin_ordinal,
@@ -9360,10 +9408,16 @@ fn object_for_scope<'a>(
         // not plain live-board scopes available to this ability-free helper.
         // `OtherRevealedCard` is resolved specially in `resolve_object_mana_value`
         // by exclusion over `last_revealed_ids`, not via this generic path.
+        ObjectScope::LinkedExileCard {
+            selector: crate::types::ability::LinkedExileSelector::MostRecent { card_type },
+        } => most_recent_linked_exile_card(state, &ctx, card_type)
+            .and_then(|id| state.objects.get(&id)),
         ObjectScope::CostPaidObject
         | ObjectScope::Anaphoric
         | ObjectScope::OtherRevealedCard
-        | ObjectScope::OwnedLinkedExileCard
+        | ObjectScope::LinkedExileCard {
+ selector: crate::types::ability::LinkedExileSelector::OwnedByController,
+}
         | ObjectScope::Demonstrative
         // CR 601.2c: `ChainRootTarget`'s identity is
         // `ability.context.chain_root_targets`, carried by the resolving
@@ -9444,10 +9498,15 @@ pub(crate) fn object_id_for_scope(
         // not plain live-board scopes available to this ability-free helper.
         // `OtherRevealedCard` is resolved specially in `resolve_object_mana_value`
         // by exclusion over `last_revealed_ids`, not via this generic path.
+        ObjectScope::LinkedExileCard {
+            selector: crate::types::ability::LinkedExileSelector::MostRecent { card_type },
+        } => most_recent_linked_exile_card(state, &ctx, card_type),
         ObjectScope::CostPaidObject
         | ObjectScope::Anaphoric
         | ObjectScope::OtherRevealedCard
-        | ObjectScope::OwnedLinkedExileCard
+        | ObjectScope::LinkedExileCard {
+ selector: crate::types::ability::LinkedExileSelector::OwnedByController,
+}
         | ObjectScope::Demonstrative
         // CR 601.2c: identity is `ability.context.chain_root_targets` — see the
         // matching arm in `object_for_scope`.
@@ -10892,7 +10951,16 @@ where
         // `last_revealed_ids` by-exclusion read in `resolve_object_mana_value`.
         ObjectScope::OtherRevealedCard => 0,
         // MV-only referent; no P/T semantics.
-        ObjectScope::OwnedLinkedExileCard => 0,
+        ObjectScope::LinkedExileCard {
+            selector: crate::types::ability::LinkedExileSelector::OwnedByController,
+        } => 0,
+        // CR 607.2a + CR 208.1: the most recent card of the linked pile is read
+        // where it lies in exile (its printed power and toughness).
+        ObjectScope::LinkedExileCard {
+            selector: crate::types::ability::LinkedExileSelector::MostRecent { .. },
+        } => object_for_scope(state, scope, ctx, targets)
+            .and_then(&obj_extract)
+            .unwrap_or(0),
         // CR 601.2c: `ChainRootTarget` is produced only for
         // `QuantityRef::CountersOn` today (Dismantle / Rite of the Serpent). No
         // card reads the chain-root target's P/T, so this is a fail-closed
@@ -11151,6 +11219,12 @@ fn resolve_object_mana_value(
             })
             .map(|obj| u32_to_i32_saturating(obj.effective_mana_value()))
             .unwrap_or(0),
+        // CR 607.2a + CR 202.3: the most recent card of the linked pile, read in exile.
+        ObjectScope::LinkedExileCard {
+            selector: crate::types::ability::LinkedExileSelector::MostRecent { .. },
+        } => object_for_scope(state, scope, ctx, targets)
+            .map(|obj| u32_to_i32_saturating(obj.effective_mana_value()))
+            .unwrap_or(0),
         ObjectScope::Recipient => object_for_scope(state, ObjectScope::Recipient, ctx, targets)
             .map(|obj| u32_to_i32_saturating(obj.effective_mana_value()))
             .unwrap_or(0),
@@ -11317,7 +11391,9 @@ fn resolve_object_mana_value(
         // ability's controller owns ("... than it" in "the card you own exiled
         // this way and each other card exiled this way with lesser mana value
         // than it").
-        ObjectScope::OwnedLinkedExileCard => {
+        ObjectScope::LinkedExileCard {
+            selector: crate::types::ability::LinkedExileSelector::OwnedByController,
+        } => {
             let Some(ability) = ability else {
                 return 0;
             };
@@ -12110,6 +12186,12 @@ pub(crate) fn opponent_dealt_damage_matches(
                 return false;
             }
         }
+        crate::types::ability::PlayerRelation::AttackedByTriggeringPlayer
+        | crate::types::ability::PlayerRelation::Defending => {
+            if !crate::game::players::matches_relation(state, player, controller, relation) {
+                return false;
+            }
+        }
     }
     let ctx = FilterContext::from_source_with_controller(ability_source_id, controller)
         .for_quantity_population();
@@ -12501,6 +12583,7 @@ pub(crate) fn player_count_matching_ids(
                     PlayerFilter::ParentObjectTargetController
                     | PlayerFilter::ParentObjectTargetOwner
                     | PlayerFilter::TargetPlayer
+                    | PlayerFilter::ScopedPlayer
                     | PlayerFilter::DeclaredPlayers { .. }
                     | PlayerFilter::GrantingObjectCaster
                     | PlayerFilter::ChosenPlayer { .. } => false,
@@ -28883,7 +28966,9 @@ mod tests {
             AmassedArmy,
             EventTarget,
             OtherRevealedCard,
-            OwnedLinkedExileCard,
+            LinkedExileCard {
+                selector: crate::types::ability::LinkedExileSelector::OwnedByController,
+            },
             BatchSource,
             RingBearer,
             ChainRootTarget,
@@ -28907,7 +28992,9 @@ mod tests {
                 | ObjectScope::Demonstrative
                 | ObjectScope::AmassedArmy
                 | ObjectScope::OtherRevealedCard
-                | ObjectScope::OwnedLinkedExileCard
+                | ObjectScope::LinkedExileCard {
+                    selector: crate::types::ability::LinkedExileSelector::OwnedByController,
+                }
                 | ObjectScope::BatchSource
                 | ObjectScope::RingBearer
                 | ObjectScope::ChainRootTarget

@@ -6635,6 +6635,7 @@ fn lose_life_applier(
             amount,
             applied,
             damage_source,
+            cause,
         } = event
         else {
             return ApplyResult::Modified(event);
@@ -6654,6 +6655,7 @@ fn lose_life_applier(
             amount: new_amount,
             applied,
             damage_source,
+            cause,
         });
     }
 
@@ -6667,6 +6669,7 @@ fn lose_life_applier(
                 amount,
                 applied,
                 damage_source,
+                cause,
             },
             Effect::LoseLife {
                 amount: replacement_amount,
@@ -6680,6 +6683,7 @@ fn lose_life_applier(
                     amount: new_amount,
                     applied: applied.clone(),
                     damage_source: *damage_source,
+                    cause: *cause,
                 });
             }
         }
@@ -7212,19 +7216,59 @@ fn push_appended_token_batch(
     appended.push(batch);
 }
 
+/// CR 614.1c + CR 614.12a + CR 707.2: the copy source an entry-copy
+/// replacement determines before the permanent enters, with no choice to make:
+/// - the `SpecificObject` a Mystic Reflection-style ChangeZone shield froze at
+///   install;
+/// - for a replacement that watches OTHER entrants (`valid_card` is not
+///   `SelfRef`), its own source ("Creatures you control enter as a copy of
+///   Essence of the Wild") or the permanent its source is attached to
+///   ("Nontoken creatures you control enter as a copy of enchanted
+///   creature", Infinite Reflection, CR 303.4).
+///
+/// `None` for every self-entry copy ("You may have this creature enter as a
+/// copy of …"): those still drain as post-effects so the entry can pause on
+/// `CopyTargetChoice`.
+fn fixed_entry_copy_source(
+    state: &GameState,
+    rid: ReplacementId,
+    repl_def: &ReplacementDefinition,
+) -> Option<ObjectId> {
+    let execute = repl_def.execute.as_deref()?;
+    let real_work = EventModifiers::first_non_modifier_ability(Some(execute)).unwrap_or(execute);
+    let Effect::BecomeCopy { target, .. } = real_work.effect.as_ref() else {
+        return None;
+    };
+    match (&repl_def.event, target) {
+        (ReplacementEvent::ChangeZone, TargetFilter::SpecificObject { id }) => Some(*id),
+        (ReplacementEvent::Moved, TargetFilter::SelfRef | TargetFilter::AttachedTo)
+            if !matches!(repl_def.valid_card, Some(TargetFilter::SelfRef)) =>
+        {
+            let host = replacement_source_host(rid, repl_def);
+            if matches!(target, TargetFilter::SelfRef) {
+                Some(host)
+            } else {
+                state.objects.get(&host)?.attached_to.as_ref()?.as_object()
+            }
+        }
+        _ => None,
+    }
+}
+
 // CR 608.2h + CR 707.2: A Mystic Reflection-style entry reads the chosen
 // source's current copiable values if it still exists, otherwise its
 // last-known copiable values from the public-zone exit snapshot.
 fn create_entry_copy_spec_for_replacement(
     state: &GameState,
     repl_def: &ReplacementDefinition,
+    copy_source: ObjectId,
     replacement_source: ObjectId,
     controller: PlayerId,
 ) -> Option<CopyTokenSpec> {
+    let copy_source = &copy_source;
     let execute = repl_def.execute.as_deref()?;
     let real_work = EventModifiers::first_non_modifier_ability(Some(execute)).unwrap_or(execute);
     let Effect::BecomeCopy {
-        target: TargetFilter::SpecificObject { id: copy_source },
         duration,
         additional_modifications,
         ..
@@ -10221,12 +10265,33 @@ fn evaluate_replacement_condition(
                 ..
             }
         ),
+        // CR 702.29c: "cycled" means discarded to pay an activation cost of a
+        // cycling ability. The cost payer raises the flag for the span of that
+        // discard, whose hand-to-graveyard move is the only one proposed in it;
+        // every other move applies normally.
+        ReplacementCondition::UnlessCycled => {
+            !(state.cycling_cost_discard
+                && matches!(
+                    event,
+                    ProposedEvent::ZoneChange {
+                        from: Zone::Hand,
+                        to: Zone::Graveyard,
+                        ..
+                    }
+                ))
+        }
         // CR 614.16: "if an effect would put one or more counters" — true iff
         // the event is a counter placement (an `AddCounter`, or the add stage
         // of a `MoveCounter`) whose cause is effect-driven: the resolving
         // spell/ability effect itself, or another replacement/prevention
         // effect's modification. Cost payments and turn-based actions stamp
         // `Other` and fail closed here.
+        // CR 728.1 + CR 614.1a: the loss names its cause; a loss with no
+        // listed cause matches no cause-gated replacement.
+        ReplacementCondition::LifeLossFrom { cause } => matches!(
+            event,
+            ProposedEvent::LifeLoss { cause: Some(event_cause), .. } if event_cause == cause
+        ),
         ReplacementCondition::EffectCausedPlacement => {
             let cause = match event {
                 ProposedEvent::AddCounter { placement, .. } => match placement {
@@ -14215,6 +14280,7 @@ pub(super) fn current_self_enter_replacement_modifiers(
                     | ChosenAttribute::TributeOutcome(_)
                     | ChosenAttribute::Keyword(_)
                     | ChosenAttribute::Label(_)
+                    | ChosenAttribute::PlayerLabel { .. }
                     | ChosenAttribute::Card(_)
                     | ChosenAttribute::Counter(_)
                     | ChosenAttribute::Direction(_)
@@ -15036,24 +15102,26 @@ fn apply_single_replacement(
         match repl_def_ref {
             Some(repl_def) => {
                 let replacement_controller = replacement_ability_controller(state, rid, repl_def);
-                // CR 614.12a + CR 707.2: only ChangeZone entry-copy shields
-                // (Mystic Reflection) precompute the copy payload into the
-                // event. Moved self-replacements still drain as post-effects so
-                // their entry event can pause on `CopyTargetChoice` before the
-                // final copy snapshot is chosen.
+                // CR 614.12a + CR 707.2: entry copies whose source is already
+                // fixed (`fixed_entry_copy_source`: Mystic Reflection's shield,
+                // Essence of the Wild, Infinite Reflection) precompute the copy
+                // payload into the event. Moved self-replacements still drain as
+                // post-effects so their entry event can pause on
+                // `CopyTargetChoice` before the final copy snapshot is chosen.
                 //
                 // CR 614.6: the copy payload is read from `execute`, so it is the
                 // accept branch's outcome; a declined optional replacement enters
                 // the permanent or token as it would have entered without it.
-                let entry_copy = if repl_def.event == ReplacementEvent::ChangeZone
-                    && branch == ReplacementBranch::Execute
-                {
-                    create_entry_copy_spec_for_replacement(
-                        state,
-                        repl_def,
-                        rid.source,
-                        replacement_controller,
-                    )
+                let entry_copy = if branch == ReplacementBranch::Execute {
+                    fixed_entry_copy_source(state, rid, repl_def).and_then(|copy_source| {
+                        create_entry_copy_spec_for_replacement(
+                            state,
+                            repl_def,
+                            copy_source,
+                            rid.source,
+                            replacement_controller,
+                        )
+                    })
                 } else {
                     None
                 };
@@ -18351,15 +18419,113 @@ pub(crate) fn as_enters_choice_type(def: &ReplacementDefinition) -> Option<&Choi
     if execute.sub_ability.is_some() || execute.condition.is_some() {
         return None;
     }
-    match &*execute.effect {
+    let choice_type = match &*execute.effect {
         Effect::Choose {
             chooser: _,
             choice_type,
             persist: true,
             selection,
-        } if selection.is_chosen() => Some(choice_type),
-        _ => None,
+        } if selection.is_chosen() => choice_type,
+        _ => return None,
+    };
+    // CR 614.12a + CR 101.4: "each player chooses" asks every player in turn;
+    // their answers are anchor labels recorded per player. No other player
+    // scope is an as-enters choice made before entry.
+    match &execute.player_scope {
+        None => Some(choice_type),
+        Some(PlayerFilter::All) if matches!(choice_type, ChoiceType::Labeled { .. }) => {
+            Some(choice_type)
+        }
+        Some(_) => None,
     }
+}
+
+/// CR 614.12a + CR 101.4: whether `def`'s as-enters choice is made by every
+/// player ("As this creature enters, each player chooses war or peace").
+fn as_enters_choice_is_per_player(def: &ReplacementDefinition) -> bool {
+    def.execute
+        .as_deref()
+        .is_some_and(|execute| matches!(execute.player_scope, Some(PlayerFilter::All)))
+}
+
+/// CR 101.4: the next player, in APNAP order, who has not yet made this
+/// entry's per-player as-enters choice.
+fn next_per_player_as_enters_chooser(
+    state: &GameState,
+    proposed: &ProposedEvent,
+) -> Option<PlayerId> {
+    let answered: Vec<PlayerId> = match proposed {
+        ProposedEvent::ZoneChange {
+            enter_with_choices, ..
+        }
+        | ProposedEvent::TokenEntry {
+            enter_with_choices, ..
+        }
+        | ProposedEvent::OutsideGameCardEntry {
+            enter_with_choices, ..
+        } => crate::types::proposed_event::EntryChoices::of(enter_with_choices)
+            .iter()
+            .filter_map(|attribute| match attribute {
+                ChosenAttribute::PlayerLabel { player, .. } => Some(*player),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    crate::game::players::apnap_order(state)
+        .into_iter()
+        .find(|player| !answered.contains(player))
+}
+
+/// CR 614.12a + CR 101.4: after one player answered a per-player as-enters
+/// choice, raise it for the next player still to choose. `None` when the
+/// pending entry's choice is not per-player or every player has chosen.
+pub(crate) fn raise_next_per_player_as_enters_choice(
+    state: &mut GameState,
+    events: &mut Vec<GameEvent>,
+) -> Option<WaitingFor> {
+    let pending = state.pending_replacement.as_ref()?;
+    let [rid] = pending.candidates.as_slice() else {
+        return None;
+    };
+    let rid = *rid;
+    if !replacement_definition_for_id(state, rid).is_some_and(as_enters_choice_is_per_player) {
+        return None;
+    }
+    let choice = as_enters_named_choice(state, &pending.proposed, rid)?;
+    raise_as_enters_named_choice(state, rid.source, choice, events);
+    Some(state.waiting_for.clone())
+}
+
+/// CR 614.12a + CR 607.2d: the attributes one answer of an as-enters choice
+/// records on the entrant — a per-player answer is keyed by its chooser.
+pub(crate) fn as_enters_answer_attributes(
+    state: &GameState,
+    chooser: PlayerId,
+    choice_type: &ChoiceType,
+    choice: &str,
+) -> Vec<ChosenAttribute> {
+    let attributes =
+        crate::game::effects::choose::chosen_attributes_for_choice(choice_type, choice);
+    let per_player = state
+        .pending_replacement
+        .as_ref()
+        .and_then(|pending| pending.candidates.first())
+        .and_then(|rid| replacement_definition_for_id(state, *rid))
+        .is_some_and(as_enters_choice_is_per_player);
+    if !per_player {
+        return attributes;
+    }
+    attributes
+        .into_iter()
+        .map(|attribute| match attribute {
+            ChosenAttribute::Label(label) => ChosenAttribute::PlayerLabel {
+                player: chooser,
+                label,
+            },
+            other => other,
+        })
+        .collect()
 }
 
 /// CR 614.12a: `rid` is the entrant's own as-enters choice for this battlefield
@@ -18433,7 +18599,12 @@ fn as_enters_named_choice(
         return None;
     };
     let entrant = state.entering_or_live_object(*object_id)?;
-    let player = controller_override.unwrap_or(entrant.owner);
+    let player =
+        if replacement_definition_for_id(state, rid).is_some_and(as_enters_choice_is_per_player) {
+            next_per_player_as_enters_chooser(state, proposed)?
+        } else {
+            controller_override.unwrap_or(entrant.owner)
+        };
     let options = crate::game::effects::choose::as_enters_choice_options(
         state,
         &choice_type,
@@ -24089,6 +24260,7 @@ mod tests {
                     amount: 1,
                     applied: HashSet::new(),
                     damage_source: Default::default(),
+                    cause: None,
                 },
                 vec![
                     ReplacementEvent::LoseLife,
@@ -26163,6 +26335,7 @@ mod tests {
             amount,
             applied: HashSet::new(),
             damage_source: Default::default(),
+            cause: None,
         }
     }
 
@@ -36380,6 +36553,7 @@ mod tests {
             amount: 3,
             applied: HashSet::new(),
             damage_source: Default::default(),
+            cause: None,
         };
         let mut events = Vec::new();
         let result = replace_event(&mut state, proposed, &mut events);
@@ -36448,6 +36622,7 @@ mod tests {
                         amount: 3,
                         applied: HashSet::new(),
                         damage_source: Default::default(),
+                        cause: None,
                     },
                     &mut events,
                 );
@@ -36484,6 +36659,7 @@ mod tests {
                 amount: 3,
                 applied: HashSet::new(),
                 damage_source: Default::default(),
+                cause: None,
             },
             &mut events,
         );
@@ -36515,6 +36691,7 @@ mod tests {
                 amount: 3,
                 applied: HashSet::new(),
                 damage_source: Default::default(),
+                cause: None,
             },
             &mut events,
         );
@@ -36559,6 +36736,7 @@ mod tests {
             amount: 3,
             applied: HashSet::new(),
             damage_source: Default::default(),
+            cause: None,
         };
         let mut events = Vec::new();
         let result = replace_event(&mut state, proposed, &mut events);

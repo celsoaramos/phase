@@ -645,6 +645,7 @@ mod tests {
     fn carrier_waiting_for(player: PlayerId) -> WaitingFor {
         WaitingFor::DeclareAttackers {
             player,
+            declaring_for: None,
             valid_attacker_ids: Vec::new(),
             valid_attack_targets: Vec::new(),
             valid_attack_targets_by_attacker: None,

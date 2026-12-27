@@ -192,6 +192,7 @@
       "title": "選択済み",
       "entry": "{{kind}}: {{value}}",
       "playerValue": "プレイヤー{{id}}",
+      "playerLabelValue": "プレイヤー{{id}}：{{label}}",
       "twoColorsValue": "{{first}}、{{second}}",
       "unknown": "不明",
       "kind": {
@@ -703,6 +704,7 @@
     "onlyForSpellProperty": "特定の特性を持つ呪文を唱えるためだけに使う",
     "impossible": "このマナは使えません",
     "convokePayment": "召集による支払い",
+    "notForGenericMana": "不特定マナ・コストには支払えない",
     "grantsProperty": "呪文に特性を与える",
     "grantCantBeCountered": "この呪文に使うと打ち消されなくなる"
   },
@@ -1360,6 +1362,7 @@
       },
       "impossible": "このマナは使用できません。",
       "convokePayment": "この召集の支払いにのみ使用可能。",
+      "notForGenericMana": "不特定マナ・コストの支払いには使えない。",
       "anySpell": "任意の"
     },
     "defiler": {
@@ -2993,6 +2996,13 @@
     "reveal_one": "{{count}}枚を公開",
     "reveal_other": "{{count}}枚を公開",
     "decline": "公開しない"
+  },
+  "firstDrawReveal": {
+    "eyebrow": "First draw",
+    "title": "Reveal the card you drew?",
+    "subtitle": "You may reveal the first card you drew this turn for this ability.",
+    "reveal": "Reveal it",
+    "decline": "Don't reveal"
   },
   "sandboxTools": {
     "permissionDenied": "この席ではデバッグ操作が無効です。ホストのデバッグパネルから権限を付与できます。",

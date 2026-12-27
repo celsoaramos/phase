@@ -260,6 +260,18 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
     // CR 104.3b: CantLoseTheGame — player can't lose the game (Platinum Angel).
     // Runtime enforcement is in sba.rs::player_has_cant_lose().
     registry.insert(StaticMode::CantLoseTheGame, handle_rule_mod);
+    // CR 101.1 + CR 508.1a / CR 509.1a: another player makes a combat
+    // declaration (Odric, Master Tactician; Master Warcraft). Read by
+    // `combat_declaration_chooser` when the declaration prompt is built.
+    for declaration in [
+        crate::types::statics::CombatDeclaration::Attackers,
+        crate::types::statics::CombatDeclaration::Blockers,
+    ] {
+        registry.insert(
+            StaticMode::ChoosesCombatDeclaration { declaration },
+            handle_rule_mod,
+        );
+    }
     // CR 104.2b: CantWinTheGame — a player can't win the game from effects
     // (Platinum Angel). Runtime enforcement is in effects/win_lose.rs::resolve_win
     // via player_has_cant_win(). Per CR 104.2a, the last-player-standing case
@@ -1153,6 +1165,36 @@ pub(crate) fn player_transient_static_modes(
     })
 }
 
+/// CR 101.1 + CR 508.1a / CR 509.1a: the player an effect lets make
+/// `declaration` in place of the player the rules name ("you choose which
+/// creatures block this combat" — Odric, Master Tactician), if any. When
+/// several such effects are active, the one created last decides.
+pub(crate) fn combat_declaration_chooser(
+    state: &GameState,
+    declaration: crate::types::statics::CombatDeclaration,
+) -> Option<PlayerId> {
+    let mode = StaticMode::ChoosesCombatDeclaration { declaration };
+    state
+        .players
+        .iter()
+        .filter_map(|player| {
+            active_player_transient_effects(state, player.id)
+                .filter(|tce| {
+                    tce.modifications.iter().any(|modification| {
+                        matches!(
+                            modification,
+                            ContinuousModification::AddStaticMode { mode: granted }
+                                if *granted == mode
+                        )
+                    })
+                })
+                .map(|tce| (tce.timestamp, player.id))
+                .max()
+        })
+        .max()
+        .map(|(_, chooser)| chooser)
+}
+
 pub(crate) fn transient_grants_static_mode_to_player(
     state: &GameState,
     player_id: PlayerId,
@@ -1432,15 +1474,33 @@ pub(crate) fn object_has_active_cant_phase_in(state: &GameState, object_id: Obje
         return true;
     }
 
-    // (3) Printed static (parity with the CantUntap intrinsic path).
-    check_static_ability(
-        state,
-        StaticMode::CantPhaseIn,
-        &StaticCheckContext {
-            target_id: Some(object_id),
-            ..Default::default()
-        },
-    )
+    // (3) Printed static ("Permanents can't phase in." — Disciple of Caelus
+    // Nin). CR 702.26b: a phased-out permanent is treated as though it doesn't
+    // exist "except for rules and effects that specifically mention phased-out
+    // permanents" — and "can't phase in" names exactly those. So the affected
+    // filter is evaluated without the phased-out exclusion that
+    // `check_static_ability`'s `matches_target_filter` choke point applies,
+    // which would otherwise make this static unable to match its only subjects.
+    let mode = StaticMode::CantPhaseIn;
+    if !static_kind_present(state, mode.kind()) {
+        return false;
+    }
+    let context = StaticCheckContext {
+        target_id: Some(object_id),
+        ..Default::default()
+    };
+    game_functioning_statics(state).any(|(obj, def)| {
+        def.mode == mode
+            && def.affected.as_ref().is_none_or(|affected| {
+                crate::game::filter::matches_target_filter_including_phased_out(
+                    state,
+                    object_id,
+                    affected,
+                    &FilterContext::from_source(state, obj.id),
+                )
+            })
+            && static_condition_matches_context(state, obj.id, obj.controller, def, &context)
+    })
 }
 
 /// CR 609.4b + CR 118.14: The unfiltered ("any spell/cost") "spend mana as any

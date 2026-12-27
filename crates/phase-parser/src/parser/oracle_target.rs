@@ -168,6 +168,16 @@ pub(crate) fn resolve_pronoun_target(ctx: &mut ParseContext, pronoun: &str) -> T
         is_bare_object_pronoun(pronoun),
         "resolve_pronoun_target called with non-pronoun token: {pronoun}"
     );
+    // CR 608.2c + CR 113.7: a singular pronoun with only plural mass
+    // antecedents in its chain names the source, ahead of the chain's
+    // set-valued referent (which a singular "it" cannot take).
+    if let Some(target) = ctx
+        .unanchored_singular_pronoun_ref
+        .clone()
+        .filter(|_| !super::oracle_effect::is_bare_plural_object_pronoun(pronoun))
+    {
+        return target;
+    }
     if let Some(target) = ctx.object_pronoun_ref.clone() {
         return target;
     }
@@ -2165,6 +2175,25 @@ fn parse_target_with_referent<'a>(
         }
     }
 
+    // CR 608.2c + CR 400.7j: "the other cards exiled this way" (Flickerform,
+    // after "return that card ... If you do") names the Exiled-caused members
+    // of the chain's set: the card the earlier instruction returned has left
+    // exile, so the members still there are exactly "the other" ones. Matched
+    // before the bare "the other" prefix below, which would bind the whole set.
+    if let Ok((rest_lower, _)) = (
+        tag::<_, _, OracleError<'_>>("the other "),
+        alt((tag("cards"), tag("card"))),
+        tag(" exiled this way"),
+    )
+        .parse(lower.as_str())
+    {
+        return (
+            exiled_caused_tracked_set_matching(TargetFilter::Typed(TypedFilter::card())),
+            &text[lower.len() - rest_lower.len()..],
+            syntax,
+        );
+    }
+
     // CR 603.7: Anaphoric tracked-set pronouns
     static TRACKED_SET_PHRASES: &[&str] = &[
         "the chosen cards",
@@ -2328,6 +2357,26 @@ fn parse_target_with_referent<'a>(
             if after.is_empty() || after.starts_with([',', ';']) {
                 return (TargetFilter::TriggeringSource, orig_after, syntax);
             }
+        }
+    }
+    // CR 109.2a + CR 608.2d: "the <card> in <zone> with the <greatest|least>
+    // <property>" is not an anaphor but a description singled out by rank ("the
+    // creature card in your graveyard with the greatest power" — Desecrator
+    // Hag). It names no target, so the matching card (one of the tied ones) is
+    // chosen as the instruction is carried out. Limited to a description naming
+    // a non-battlefield zone, whose pick the zone mover makes at resolution.
+    // Must precede the anaphoric "the creature" / "the [type] card" arms below.
+    if let Ok((after_the, _)) = tag::<_, _, OracleError<'_>>("the ").parse(lower.as_str()) {
+        let mut ranked_ctx = ctx.clone();
+        let (filter, rest) = parse_type_phrase_folding_with_ctx(
+            &text[lower.len() - after_the.len()..],
+            &mut ranked_ctx,
+        );
+        if filter_ranks_by_superlative(&filter)
+            && matches!(&filter, TargetFilter::Typed(typed) if typed.properties.iter().any(filter_prop_names_non_battlefield_zone))
+        {
+            *ctx = ranked_ctx;
+            return (filter, rest, syntax);
         }
     }
     // CR 506.3 + CR 115.10a: "the player or planeswalker it's attacking" is a context
@@ -5773,6 +5822,47 @@ fn parse_type_phrase_folding_unbound<'a>(
     }
     pos += zone_consumed;
 
+    // CR 109.2a: the bare superlative may follow the zone clause ("the creature
+    // card in your graveyard with the greatest power" — Desecrator Hag). The
+    // description then names its zone, so the ranked population is that zone's
+    // matching cards, materialized below over the same accumulators as the
+    // candidates.
+    if pending_bare_superlative.is_none()
+        && zone_consumed > 0
+        && properties
+            .iter()
+            .any(filter_prop_names_non_battlefield_zone)
+    {
+        if let Some((head, consumed)) = parse_bare_superlative_property_suffix(&lower[pos..]) {
+            pending_bare_superlative = Some(head);
+            pos += consumed;
+        }
+    }
+
+    // CR 201.2 + CR 608.2c: the name relation may follow the zone phrase
+    // ("all other cards from graveyards with the same name as that card" —
+    // Moratorium Stone). Only when the pre-zone pass found none, so a phrase
+    // carries at most one name relation.
+    if zone_consumed > 0
+        && !properties.iter().any(|prop| {
+            matches!(
+                prop,
+                FilterProp::SameName
+                    | FilterProp::SameNameAsParentTarget
+                    | FilterProp::SameNameAsExiledBySource
+                    | FilterProp::SharesQuality {
+                        quality: SharedQuality::Name,
+                        ..
+                    }
+            )
+        })
+    {
+        if let Ok((rest, prop)) = parse_same_name_suffix(&lower[pos..]) {
+            properties.push(prop);
+            pos = lower.len() - rest.len();
+        }
+    }
+
     // Check "of the chosen type" / "of that type" suffix (Cavern of Souls,
     // Metallic Mimic; Selfless Safewright). CR 205.3m + CR 608.2c: "of that
     // type" is the anaphor form of "of the chosen type" — same typed reference,
@@ -6376,14 +6466,11 @@ fn parse_type_phrase_folding_unbound<'a>(
     // controller (including a trailing "you control" / "they control"), and every
     // other accumulated property.
     //
-    // CR 109.2 AUTHORITY. This re-check is NOT redundant with the pre-check at the
-    // detection pass: `parse_zone_suffix` runs unconditionally after that pass and
-    // pushes into the same `properties` this block snapshots. "creature with the
-    // greatest power in your graveyard" therefore reaches here with
-    // `InZone { Graveyard }` accumulated and must NOT be emitted — a
-    // battlefield-defaulted population would rank the wrong set, and a
-    // graveyard-defaulted one would lean on off-battlefield P/T reads this change
-    // does not attempt.
+    // CR 109.2 / CR 109.2a AUTHORITY. The population is emitted only when it is
+    // well defined: a description naming no zone and no "card" ranks battlefield
+    // permanents (CR 109.2), and one naming a non-battlefield zone ranks that
+    // zone's matching cards (CR 109.2a), the same set its candidates come from. A
+    // "card" description with no zone names no population and is refused.
     //
     // Ordering is load-bearing: build the population snapshot BEFORE appending the
     // prop. Reversed, the prop nests inside its own population and
@@ -6393,11 +6480,18 @@ fn parse_type_phrase_folding_unbound<'a>(
         // trailing relative type clause closes the noun phrase AFTER the detection
         // pass, so fold it into the population here rather than refusing — refusing
         // would leave the tail unparsed and drop the type clause as well.
-        if phrase_denotes_battlefield_permanents(
-            left_card_suffix,
-            &[&base_type_filters, &relative_core_type_filters],
-            &properties,
-        ) {
+        // CR 109.2a: a description naming a non-battlefield zone ranks that
+        // zone's matching cards — the same set its candidates are drawn from.
+        let names_zone = properties
+            .iter()
+            .any(filter_prop_names_non_battlefield_zone);
+        if names_zone
+            || phrase_denotes_battlefield_permanents(
+                left_card_suffix,
+                &[&base_type_filters, &relative_core_type_filters],
+                &properties,
+            )
+        {
             // Population type set == candidate type set, so ranking and candidacy
             // agree object-for-object.
             //
@@ -7121,8 +7215,41 @@ fn finalize_or_disjunction(combined: TargetFilter, shared_props: &[FilterProp]) 
     let combined = distribute_core_type_to_or(combined);
     let combined = distribute_trailing_core_type(combined);
     let combined = distribute_neg_type_filters_to_or(combined);
+    let combined = distribute_trailing_chosen_name(combined);
     let combined = distribute_shared_properties(combined, shared_props);
     distribute_properties_to_or(combined)
+}
+
+/// CR 201.2a: "an instant or sorcery spell with the chosen name" (Double
+/// Stroke, Iterative Analysis) names one noun with two types, and the name
+/// suffix restricts the noun, so it holds for every leg — like a shared mana
+/// value suffix. The suffix is a `HasChosenName` conjunct rather than a
+/// `FilterProp`, so the property distribution never sees it: the last leg
+/// alone carries `And[<typed>, HasChosenName]`. Every earlier leg that is a
+/// bare typed leg gains the same conjunct.
+fn distribute_trailing_chosen_name(filter: TargetFilter) -> TargetFilter {
+    let TargetFilter::Or { mut filters } = filter else {
+        return filter;
+    };
+    let named_last = matches!(
+        filters.last(),
+        Some(TargetFilter::And { filters: last })
+            if matches!(last.as_slice(), [TargetFilter::Typed(_), TargetFilter::HasChosenName])
+    );
+    let (_, earlier) = filters.split_last_mut().expect("an Or has legs");
+    if named_last
+        && earlier
+            .iter()
+            .all(|leg| matches!(leg, TargetFilter::Typed(_)))
+    {
+        for leg in earlier {
+            let typed = std::mem::replace(leg, TargetFilter::Any);
+            *leg = TargetFilter::And {
+                filters: vec![typed, TargetFilter::HasChosenName],
+            };
+        }
+    }
+    TargetFilter::Or { filters }
 }
 
 /// Expand the recorded property groups that the Oracle grammar joined with
@@ -7702,6 +7829,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -7727,6 +7855,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -7744,6 +7873,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -8588,6 +8718,13 @@ fn demonstrative_controller_suffix_requires_an_antecedent_for_that_opponent() {
 /// The controller phrases this reader admits.
 fn legacy_reader_admits(phrase: &nom_target::ControllerPhrase) -> bool {
     match (&phrase.subject, phrase.tense) {
+        // CR 115.1 + CR 608.2c: "controlled by that player or by that
+        // planeswalker's controller" — the parent target's controller, read
+        // through the player-or-permanent target it names.
+        (
+            ControllerSubject::Direct(ControllerRef::ParentTargetController),
+            ControllerTense::Present,
+        ) if phrase.form == nom_target::ControllerForm::Passive => true,
         (ControllerSubject::Direct(controller), ControllerTense::Present) => {
             nom_target::admits_type_phrase_controller(controller)
         }
@@ -9441,6 +9578,29 @@ fn parse_combat_relation_suffix(text: &str, ctx: &ParseContext) -> Option<(Filte
             ));
         }
     }
+    // CR 509.1g: "<it|~|this creature> is blocking" / "it's blocking" — the
+    // creatures the subject is currently blocking (Goblin Snowman's "target
+    // creature it's blocking", Wall of Corpses' "target creature this creature
+    // is blocking"): the active voice of "blocked by <subject>", so the same
+    // pairing relation.
+    if let Ok((rest, word)) = terminated(
+        preceded(tag::<_, _, OracleError<'_>>(" "), parse_source_subject_word),
+        (
+            alt((tag("'s"), tag(" is"))),
+            tag(" blocking"),
+            peek(alt((value((), eof), value((), one_of(" ,."))))),
+        ),
+    )
+    .parse(text)
+    {
+        return Some((
+            FilterProp::CombatRelation {
+                relation: BlockPairingForm::BlockedBy.relation(),
+                subject: resolve_relation_subject(word, CombatClauseKind::Pairing, ctx)?,
+            },
+            text.len() - rest.len(),
+        ));
+    }
     let (rest, (form, word)) = preceded(tag(" "), parse_block_pairing_clause)
         .parse(text)
         .ok()?;
@@ -9809,6 +9969,9 @@ fn parse_power_suffix(
     // resolves the first object target, while this parser cannot prove that it
     // is the particular choice named by the printed clause.
     if let Ok((after, (stat, comparator))) = nom_filter::parse_relative_pt_comparison(trimmed) {
+        if let Some(prop) = prior_declared_target_relative_pt(ctx, properties, stat, comparator) {
+            return Some((prop, text.len() - after.len()));
+        }
         let has_prior_object = ctx.chain_declared_object_target.is_some();
         let has_trigger_event_context = ctx.in_trigger
             || !matches!(
@@ -9874,6 +10037,80 @@ fn parse_power_suffix(
     // combinator's remainder (`text.len() - rest.len()`).
     let (rest, prop) = nom_filter::parse_pt_comparison(trimmed).ok()?;
     Some((prop, text.len() - rest.len()))
+}
+
+/// CR 608.2c + CR 115.1: whether `prop` compares a candidate against the
+/// chain's one declared object target (see
+/// [`prior_declared_target_relative_pt`]).
+pub(crate) fn compares_with_declared_target(prop: &FilterProp) -> bool {
+    matches!(
+        prop,
+        FilterProp::PtComparison {
+            value: QuantityExpr::Ref {
+                qty: QuantityRef::Power {
+                    scope: ObjectScope::Target,
+                    target_slot: crate::types::ability::PowerTargetSlot::ReadsAnnounced,
+                },
+            },
+            ..
+        }
+    )
+}
+
+/// CR 608.2c + CR 115.1: a bare lesser-power/toughness suffix after an earlier
+/// instruction declared exactly one object target ("target attacking creature
+/// can't be blocked this turn. … Then choose another attacking creature with
+/// lesser power" — Kamiz, Obscura Oculus) compares against that target: it is
+/// the only object the chain has named, and the declared-slot registry proves
+/// there is no other slot it could mean. The comparison reads the announced
+/// slot (`ReadsAnnounced`), never minting a slot of its own. "Another" in the
+/// same noun phrase contrasts with that target, not with the ability source
+/// (the source may be the creature chosen), so it becomes `DistinctFrom` the
+/// parent target. Any other registry shape declines, keeping the earlier
+/// refusal.
+fn prior_declared_target_relative_pt(
+    ctx: &ParseContext,
+    properties: &mut [FilterProp],
+    stat: PtStat,
+    comparator: Comparator,
+) -> Option<FilterProp> {
+    ctx.chain_declared_object_target.as_ref()?;
+    let DeclaredSlotRegistry::Known(entries) = &ctx.chain_declared_slots else {
+        return None;
+    };
+    let [only] = entries.as_slice() else {
+        return None;
+    };
+    only.index?;
+    let TargetFilter::Typed(declared) = &only.filter else {
+        return None;
+    };
+    if !declared.type_filters.contains(&TypeFilter::Creature) {
+        return None;
+    }
+    let qty = match stat {
+        PtStat::Power => QuantityRef::Power {
+            scope: ObjectScope::Target,
+            target_slot: crate::types::ability::PowerTargetSlot::ReadsAnnounced,
+        },
+        // `Toughness { Target }` carries no slot marker, so it cannot say it
+        // reads the announced slot rather than deriving one; decline.
+        PtStat::Toughness | PtStat::TotalPowerToughness => return None,
+    };
+    if let Some(property) = properties
+        .iter_mut()
+        .find(|property| **property == FilterProp::Another)
+    {
+        *property = FilterProp::DistinctFrom {
+            reference: Box::new(TargetFilter::ParentTarget),
+        };
+    }
+    Some(FilterProp::PtComparison {
+        stat,
+        scope: PtValueScope::Current,
+        comparator,
+        value: QuantityExpr::Ref { qty },
+    })
 }
 
 /// CR 608.2c: "a creature an opponent controls with the greatest power among
@@ -9958,13 +10195,24 @@ pub(crate) fn superlative_property_filter_prop(
     property: ObjectProperty,
     filter: TargetFilter,
 ) -> FilterProp {
+    superlative_property_filter_prop_over(function, property, CardTypeSetSource::Objects { filter })
+        .expect("object populations support every aggregate property")
+}
+
+/// CR 202.3 + CR 208.1: the superlative comparison over any ranked population
+/// — the candidate's `property` equals the population's aggregate. `None` when
+/// the population cannot aggregate that property.
+pub(crate) fn superlative_property_filter_prop_over(
+    function: AggregateFunction,
+    property: ObjectProperty,
+    population: CardTypeSetSource,
+) -> Option<FilterProp> {
     let value = QuantityExpr::Ref {
         qty: QuantityRef::PropertyAggregate(
-            PropertyAggregate::new(function, property, CardTypeSetSource::Objects { filter })
-                .expect("object populations support every aggregate property"),
+            PropertyAggregate::new(function, property, population).ok()?,
         ),
     };
-    match property {
+    Some(match property {
         ObjectProperty::ManaValue => FilterProp::Cmc {
             comparator: Comparator::EQ,
             value,
@@ -9983,10 +10231,37 @@ pub(crate) fn superlative_property_filter_prop(
         },
         // ManaSymbolCount is a zone-aggregated chroma property (`QuantityRef::
         // Aggregate`), never a per-object superlative comparison filter.
-        ObjectProperty::ManaSymbolCount(_) => unreachable!(
-            "ManaSymbolCount is aggregated via QuantityRef::Aggregate, not a superlative filter"
-        ),
-    }
+        ObjectProperty::ManaSymbolCount(_) => return None,
+    })
+}
+
+/// CR 202.3 + CR 208.1: does this description single out its object by rank —
+/// a characteristic equal to its population's greatest or least value, as
+/// [`superlative_property_filter_prop_over`] builds it?
+fn filter_ranks_by_superlative(filter: &TargetFilter) -> bool {
+    let ranks = |value: &QuantityExpr| {
+        matches!(
+            value,
+            QuantityExpr::Ref {
+                qty: QuantityRef::PropertyAggregate(_)
+            }
+        )
+    };
+    let TargetFilter::Typed(typed) = filter else {
+        return false;
+    };
+    typed.properties.iter().any(|prop| match prop {
+        FilterProp::Cmc {
+            comparator: Comparator::EQ,
+            value,
+        }
+        | FilterProp::PtComparison {
+            comparator: Comparator::EQ,
+            value,
+            ..
+        } => ranks(value),
+        _ => false,
+    })
 }
 
 /// Postnominal superlative qualifier —
@@ -11517,6 +11792,18 @@ struct KeywordSuffix {
 fn parse_keyword_suffix(text: &str) -> Option<(KeywordSuffix, usize)> {
     let trimmed = text.trim_start();
     let leading_ws = text.len() - trimmed.len();
+    // CR 702.1: the relative-clause head names a keyword ability only in its
+    // "a/an <keyword> ability" form ("spells that have a cycling ability" —
+    // Abandoned Sarcophagus); a bare keyword list keeps the "with " head.
+    if let Ok((after_head, head)) = alt((
+        tag::<_, _, OracleError<'_>>("that have "),
+        tag::<_, _, OracleError<'_>>("that has "),
+    ))
+    .parse(trimmed)
+    {
+        let (suffix, len) = parse_keyword_ability_suffix(after_head)?;
+        return Some((suffix, leading_ws + head.len() + len));
+    }
     let (after_with, _) = tag::<_, _, OracleError<'_>>("with ").parse(trimmed).ok()?;
     if let Some(found) = parse_keyword_ability_suffix(after_with) {
         let (suffix, len) = found;
@@ -12789,9 +13076,16 @@ pub(crate) fn parse_zone_changed_this_turn_suffix(
 fn parse_not_put_there_this_way_suffix(input: &str) -> Option<(FilterProp, usize)> {
     let trimmed = input.trim_start();
     let offset = input.len() - trimmed.len();
-    let (rest, _) = tag::<_, _, OracleError<'_>>("that weren't put there this way")
-        .parse(trimmed)
-        .ok()?;
+    // CR 608.2c: "that weren't chosen this way" is the same complement over the
+    // objects a preceding "each player chooses …" step selected (Disciple of
+    // Caelus Nin: "All permanents other than ~ that weren't chosen this way
+    // phase out").
+    let (rest, _) = preceded(
+        tag::<_, _, OracleError<'_>>("that weren't "),
+        alt((tag("put there this way"), tag("chosen this way"))),
+    )
+    .parse(trimmed)
+    .ok()?;
 
     Some((
         FilterProp::Not {
@@ -13947,6 +14241,37 @@ pub(crate) fn parse_that_clause_suffix<'a>(
         ("convoked this spell", FilterProp::ConvokedSource),
         ("convoked it", FilterProp::ConvokedSource),
     ];
+
+    // CR 110.2 + CR 400.7: "that entered [the battlefield] under <your | an
+    // opponent's> control this turn" (Shaile, Dean of Radiance) — the player
+    // the object entered under, not its controller now, and the entry turn.
+    if let Ok((rest, controller)) = preceded(
+        (
+            alt((
+                tag::<_, _, OracleError<'_>>("entered the battlefield"),
+                tag("entered"),
+            )),
+            tag(" under "),
+        ),
+        terminated(
+            alt((
+                value(ControllerRef::You, tag("your")),
+                value(ControllerRef::Opponent, tag("an opponent's")),
+            )),
+            tag(" control this turn"),
+        ),
+    )
+    .parse(after_that)
+    {
+        let total = that_len + after_that.len() - rest.len();
+        return Some((
+            vec![
+                FilterProp::EnteredUnderControlOf { controller },
+                FilterProp::EnteredThisTurn,
+            ],
+            total,
+        ));
+    }
 
     for (phrase, prop) in VERB_PHRASES {
         if let Ok((_, _)) = tag::<_, _, OracleError<'_>>(*phrase).parse(after_that) {
@@ -15451,6 +15776,7 @@ fn parse_zone_position_ref<'a>(text: &'a str, lower: &str) -> Option<(TargetFilt
     // CR 506.2 + CR 404.2: "defending player's graveyard" names the one
     // defending player as the pile's owner (Bone Dancer).
     let mut owner_prop: Option<FilterProp> = None;
+    let mut targeted_graveyard_owner: Option<FilterProp> = None;
     // Check "each player's" / "each opponent's" / "target player's" / "target opponent's"
     let (controller, after_possessive) =
         if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("each player's ").parse(after_of) {
@@ -15474,13 +15800,21 @@ fn parse_zone_position_ref<'a>(text: &'a str, lower: &str) -> Option<(TargetFilt
         .parse(after_of)
         {
             (Some(ControllerRef::Opponent), rest)
-        } else if let Ok((rest, _)) = alt((
-            tag::<_, _, OracleError<'_>>("target player's "),
-            tag("target opponent's "),
+        } else if let Ok((rest, owner)) = alt((
+            value(
+                ControllerRef::TargetPlayer,
+                tag::<_, _, OracleError<'_>>("target player's "),
+            ),
+            value(ControllerRef::TargetOpponent, tag("target opponent's ")),
         ))
         .parse(after_of)
         {
-            (None, rest) // Targeted player — resolved at runtime
+            // CR 115.1 + CR 404.2: "the top card of target player's graveyard"
+            // (Guiding Spirit) names the targeted player as the pile's owner,
+            // the same `Owned` binding "target card from target player's
+            // graveyard" carries. A library keeps its runtime player binding.
+            targeted_graveyard_owner = Some(FilterProp::Owned { controller: owner });
+            (None, rest)
         } else if let Some((_, rest)) = strip_possessive(after_of) {
             // Generic possessive: "your library", "their library"
             let ctrl = if tag::<_, _, OracleError<'_>>("your ")
@@ -15503,6 +15837,9 @@ fn parse_zone_position_ref<'a>(text: &'a str, lower: &str) -> Option<(TargetFilt
             if let Ok((zone_rest, _)) = tag::<_, _, OracleError<'_>>(word).parse(after_possessive) {
                 let consumed = lower.len() - zone_rest.len();
                 let mut properties: Vec<FilterProp> = owner_prop.iter().cloned().collect();
+                if *zone == Zone::Graveyard {
+                    properties.extend(targeted_graveyard_owner.iter().cloned());
+                }
                 properties.push(FilterProp::InZone { zone: *zone });
                 // CR 404.1 + CR 404.2: "the top [type] card of <possessive>
                 // graveyard" is ONE card — the topmost among that pile's cards
@@ -28484,6 +28821,29 @@ mod tests {
         );
     }
 
+    /// CR 608.2c: "that weren't chosen this way" is the same complement over
+    /// the set a preceding choice published (Disciple of Caelus Nin).
+    #[test]
+    fn type_phrase_permanents_not_chosen_this_way_excludes_tracked_set() {
+        let (filter, rest) =
+            parse_type_phrase_folding("permanents other than ~ that weren't chosen this way");
+        let TargetFilter::Typed(tf) = filter else {
+            panic!("expected Typed filter, got {filter:?}");
+        };
+        assert!(tf.properties.contains(&FilterProp::Another));
+        assert!(tf.properties.contains(&FilterProp::Not {
+            prop: Box::new(FilterProp::InTrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0),
+            }),
+        }));
+        assert!(
+            rest.trim().is_empty(),
+            "expected empty remainder, got: {rest:?}"
+        );
+        let (_, rest) = parse_type_phrase_folding("permanents that weren't tapped this way");
+        assert!(!rest.trim().is_empty());
+    }
+
     #[test]
     fn that_attacked_this_turn() {
         let (filter, rest) = parse_target("target creature that attacked this turn");
@@ -32615,45 +32975,70 @@ mod tests {
     }
 
     /// CR 109.2a — a description containing "card" plus a zone names cards in that
-    /// zone, a population this change does not model, so the superlative must NOT
-    /// be materialized.
-    ///
-    /// Reach-guarded: the same filter must still carry the graveyard zone prop,
-    /// proving the phrase really was parsed and only the superlative was declined —
-    /// without that guard this assertion would pass on any total parse failure.
+    /// zone, so the superlative ranks exactly that zone's matching cards: the
+    /// population carries the same type, controller and zone as the candidates.
     #[test]
-    fn card_in_nonbattlefield_zone_does_not_materialize_a_superlative() {
-        let (filter, _) =
+    fn card_in_nonbattlefield_zone_ranks_that_zones_cards() {
+        let (filter, rest) =
             parse_target("target creature card in your graveyard with the greatest power");
-        let tf = typed_leg(&filter).expect("typed");
+        assert!(rest.trim().is_empty(), "remainder: {rest:?}");
+        let (prop, population) = bare_superlative_parts(&filter);
         assert!(
-            tf.properties.iter().any(|p| matches!(
-                p,
-                FilterProp::InZone {
-                    zone: Zone::Graveyard
-                }
-            )),
-            "reach-guard: the graveyard zone must still be parsed, got {:?}",
-            tf.properties
-        );
-        assert!(
-            !tf.properties.iter().any(|p| matches!(
-                p,
-                FilterProp::Cmc {
-                    value: QuantityExpr::Ref {
-                        qty: QuantityRef::PropertyAggregate(_)
-                    },
-                    ..
-                } | FilterProp::PtComparison {
-                    value: QuantityExpr::Ref {
-                        qty: QuantityRef::PropertyAggregate(_)
-                    },
+            matches!(
+                prop,
+                FilterProp::PtComparison {
+                    stat: PtStat::Power,
+                    comparator: Comparator::EQ,
                     ..
                 }
-            )),
-            "CR 109.2a: no superlative may be emitted for a card-in-zone population, got {:?}",
-            tf.properties
+            ),
+            "{prop:?}"
         );
+        let candidates = typed_leg(&filter).expect("typed");
+        let pop = typed_leg(population).expect("typed population");
+        assert_eq!(pop.type_filters, candidates.type_filters);
+        assert_eq!(pop.controller, Some(ControllerRef::You));
+        assert!(pop.properties.contains(&FilterProp::InZone {
+            zone: Zone::Graveyard
+        }));
+    }
+
+    /// CR 109.2a + CR 608.2d: "the <card> in <zone> with the <superlative>" is a
+    /// description singled out by rank, not an anaphor for an earlier object.
+    #[test]
+    fn definite_card_in_zone_superlative_is_a_ranked_description() {
+        let (filter, rest) = parse_target(
+            "the creature card in your graveyard with the greatest power to your hand",
+        );
+        assert_eq!(rest.trim(), "to your hand");
+        let (_, population) = bare_superlative_parts(&filter);
+        assert!(typed_leg(population)
+            .expect("typed population")
+            .properties
+            .contains(&FilterProp::InZone {
+                zone: Zone::Graveyard
+            }));
+    }
+
+    /// CR 109.2 / CR 109.2a: a "card" description that names no zone names no
+    /// population, so no superlative is emitted for it.
+    #[test]
+    fn card_without_a_zone_does_not_materialize_a_superlative() {
+        let (filter, _) = parse_target("target creature card with the greatest power");
+        let has_superlative = typed_leg(&filter).is_some_and(|tf| {
+            tf.properties.iter().any(|p| {
+                matches!(
+                    p,
+                    FilterProp::PtComparison {
+                        value: QuantityExpr::Ref {
+                            qty: QuantityRef::PropertyAggregate(_)
+                        },
+                        ..
+                    }
+                )
+            })
+        });
+        assert!(!has_superlative, "{filter:?}");
     }
 
     /// The head's `not(alphanumeric1)` word boundary: a longer word starting with a

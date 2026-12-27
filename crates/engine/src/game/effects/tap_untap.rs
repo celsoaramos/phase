@@ -107,6 +107,15 @@ pub(super) fn tap_untap_target_ids(
         filter if ability.targets.is_empty() && super::EVENT_SUBJECT_ANAPHORS.contains(filter) => {
             crate::game::targeting::resolve_event_referent_permanents_for(state, ability, filter)
         }
+        // CR 608.2c: "untap them" after a mass instruction with no declared
+        // target ("Remove all attacking creatures from combat and untap them"
+        // — Illusionist's Gambit) names the population that instruction
+        // published, exactly as a `ParentTarget` grant with no targets does
+        // (`effect::bind_transient_effect`).
+        TargetFilter::ParentTarget if ability.targets.is_empty() => state
+            .chain_tracked_set_id
+            .map(|id| crate::game::merge::tracked_set_found_objects(state, id, Some(ability), None))
+            .unwrap_or_default(),
         // CR 608.2c + CR 115.10a: a chosen-group reader can narrow the
         // previously announced group ("the chosen permanents you control").
         // Resolve the filter against the full bound occurrence list so its
@@ -519,6 +528,16 @@ fn mass_tap_state_selection(
     ability: &ResolvedAbility,
     target: &TargetFilter,
 ) -> Vec<ObjectId> {
+    mass_population(state, ability, target)
+}
+
+/// CR 115.1 + CR 608.2c: the permanents a non-targeting mass instruction's
+/// population filter selects, read with the ability's context.
+pub(crate) fn mass_population(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    target: &TargetFilter,
+) -> Vec<ObjectId> {
     let effective_filter = crate::game::effects::resolved_object_filter(state, ability, target);
     // CR 107.3a + CR 601.2b: ability-context filter evaluation.
     let ctx = crate::game::filter::FilterContext::from_ability(ability);
@@ -547,6 +566,13 @@ pub(crate) fn selection_before_resolution(
             scope: EffectScope::All,
             ..
         } => mass_tap_state_selection(state, ability, target),
+        // CR 506.4 + CR 608.2c: "remove all attacking creatures from combat
+        // and untap them" — once removed, the creatures no longer match
+        // "attacking", so "them" binds the population read before acting.
+        Effect::RemoveFromCombat {
+            target,
+            scope: EffectScope::All,
+        } => mass_population(state, ability, target),
         _ => Vec::new(),
     }
 }

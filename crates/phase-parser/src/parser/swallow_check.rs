@@ -1539,6 +1539,14 @@ fn effect_has_internal_optionality(effect: &Effect) -> bool {
         // Veil's "you may activate one of its loyalty abilities once this turn"
         // is the permission itself; the player still decides each activation.
         | Effect::GrantExtraLoyaltyActivations { .. } => true,
+        // CR 118.9 + CR 601.2b: "Rather than pay the mana cost of the next spell
+        // you cast this turn, you may pay <cost>" (Marshland Bloodcaster) grants
+        // an alternative cost. Choosing it is the caster's choice during that
+        // spell's casting, so the grant itself carries the "you may".
+        Effect::GrantNextSpellAbility {
+            modifier: crate::types::game_state_kinds::NextSpellModifier::AlternativeCost { .. },
+            ..
+        } => true,
         // CR 706.3a + CR 706.3b: "Roll a d20." with a printed result table carries
         // its "you may" inside a result BRANCH definition ("1—9 | Copy that card.
         // You may cast the copy." — Wizard's Spellbook), not at the RollDie
@@ -1769,6 +1777,11 @@ fn static_mode_is_optional_permission(mode: &StaticMode) -> bool {
             // your opponents control] any time" — opt-in look permission.
             | StaticMode::MayLookAtFaceDown
             | StaticMode::MayChooseNotToUntap
+            // CR 701.20a: "You may reveal the first card you draw each turn as
+            // you draw it" — each reveal is offered to the controller.
+            | StaticMode::RevealFirstDraw {
+                obligation: crate::types::statics::RevealObligation::May,
+            }
             | StaticMode::MayPlayAdditionalLand
             | StaticMode::AdditionalLandDrop { .. }
             | StaticMode::TopOfLibraryCastPermission { .. }
@@ -3244,6 +3257,7 @@ fn restriction_is_activation_limit(restriction: &ActivationRestriction) -> bool 
         | ActivationRestriction::DuringYourUpkeep
         | ActivationRestriction::DuringCombat
         | ActivationRestriction::BeforeAttackersDeclared
+        | ActivationRestriction::BeforeBlockersDeclared
         | ActivationRestriction::BeforeCombatDamage
         | ActivationRestriction::MatchesCardCastTiming => false,
         // CR 602.5: game-state gates — WHETHER it may be activated at all.
@@ -4121,6 +4135,11 @@ fn detect_dynamic_qty(
     //   CR 101.4   SeparateIntoPiles over each opponent — "for each opponent,
     //              you choose one of their piles" is the per-opponent
     //              partition the variant iterates (Make an Example).
+    //   CR 608.2d  ChooseObjectsIntoTrackedSet with a `OnePerDistinct`
+    //              cardinality — "for each different power among creatures,
+    //              choose a creature with that power" is one choice whose size
+    //              the resolver reads live as the number of distinct values
+    //              (Celestial Judgment).
     if evidence.any_effect(|e| {
         matches!(
             e,
@@ -4130,6 +4149,12 @@ fn detect_dynamic_qty(
                 | Effect::ChooseDrawnThisTurnPayOrTopdeck { .. }
                 | Effect::SeparateIntoPiles {
                     partition_subject: crate::types::ability::VoterScope::EachOpponent,
+                    ..
+                }
+                | Effect::ChooseObjectsIntoTrackedSet {
+                    cardinality: Some(
+                        crate::types::ability::ObjectSelectionCardinality::OnePerDistinct { .. }
+                    ),
                     ..
                 }
         )
@@ -6505,6 +6530,9 @@ fn detect_condition_if(
     // sentences of a scope-free top-tally vote are the `Effect::Vote`'s own
     // per-choice branches and tie breaker, not swallowed conditions.
     let stripped = strip_represented_vote_threshold_sentences(&stripped, parsed);
+    // CR 608.2d: "If two or more cards are tied for greatest power, you choose one
+    // of them" restates the resolution pick of a ranked zone description.
+    let stripped = strip_represented_superlative_tie_break_sentences(&stripped, evidence);
     // CR 608.2c: "if a player is dealt damage this way, they discard" — the ParentTarget
     // discard rider is structurally represented (Effect::Discard{target:ParentTarget}); the
     // leading "if" is the CR 608.2c back-reference, not a swallowed game-state condition.
@@ -6889,6 +6917,39 @@ fn has_condition_slot_besides_search_gate(evidence: &UnitEvidence) -> bool {
 /// or a card whose search chain did not lower — must stay visible to the `if`/`unless`/
 /// `as long as` detectors. Byte-identical for every sentence the predicate does not match
 /// (same `split('.')`/rejoin as the function this replaces).
+/// CR 608.2d: drop each controller tie-break sentence ("If two or more cards
+/// are tied for greatest power, you choose one of them") whose rank is the rank
+/// of a ranked zone description this unit's effects pick from — that pick IS the
+/// tie-break. Any other sentence is kept, on its own line as in the input.
+fn strip_represented_superlative_tie_break_sentences(
+    stripped: &str,
+    evidence: &UnitEvidence,
+) -> String {
+    use super::oracle_effect::sequence::{
+        effect_picks_ranked_zone_description, parse_superlative_tie_break_sentence,
+    };
+    let represented = |sentence: &str| {
+        parse_superlative_tie_break_sentence(&sentence.to_lowercase()).is_some_and(
+            |(function, property)| {
+                evidence.any_effect(|effect| {
+                    effect_picks_ranked_zone_description(effect, function, property)
+                })
+            },
+        )
+    };
+    stripped
+        .lines()
+        .map(|line| {
+            crate::parser::oracle_nom::primitives::split_sentence_units(line)
+                .into_iter()
+                .filter(|sentence| !represented(sentence))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn strip_represented_search_guard_sentences(cleaned: &str, evidence: &UnitEvidence) -> String {
     if !evidence.any::<AbilityCondition>(is_search_this_way_gate) {
         return cleaned.to_string();
@@ -7320,6 +7381,20 @@ fn detect_condition_unless(
     // list caught this only through the bare substring `Unless`, which matched the tail
     // of the variant name by accident.
     if evidence.any_static_mode(|m| matches!(m, StaticMode::CantBeBlockedUnlessAllBlock)) {
+        return;
+    }
+    // CR 508.1c + CR 509.1b: "can't attack unless <companions> also attack" (Okk,
+    // Orcish Conscripts, Scarred Puma) folds its `unless` clause into the
+    // `NeedsCompanions` requirement — the count and filter ARE the condition.
+    if evidence.any_static_mode(|m| {
+        matches!(
+            m,
+            StaticMode::CombatAlone {
+                requirement: crate::types::statics::CombatAloneRequirement::NeedsCompanions { .. },
+                ..
+            }
+        )
+    }) {
         return;
     }
     // CR 118.12 + CR 614.1a: replacement-effect `unless` gates. The complete closed set
@@ -7960,6 +8035,7 @@ fn detect_duration_this_turn(
             FilterProp::WasDealtDamageThisTurn { .. }
                 | FilterProp::DealtDamageThisTurn { .. }
                 | FilterProp::EnteredThisTurn
+                | FilterProp::EnteredUnderControlOf { .. }
                 | FilterProp::ZoneChangedThisTurn { .. }
                 | FilterProp::AttackedThisTurn { .. }
                 | FilterProp::BlockedThisTurn
@@ -9366,6 +9442,26 @@ mod tests {
         found[0]
     }
 
+    /// CR 608.2d: a controller tie-break that restates the rank of the move's
+    /// own ranked zone description is represented by that pick (Desecrator Hag);
+    /// one naming another rank is still reported.
+    #[test]
+    fn ranked_zone_pick_represents_its_tie_break_sentence() {
+        const HAG: &str = "When this creature enters, return to your hand the creature card in your graveyard with the greatest power. If two or more cards are tied for greatest power, you choose one of them.";
+        let parsed = parse_named(HAG, "Desecrator Hag", &["Creature"]);
+        assert!(
+            swallows_for(&parsed, "Condition_If").is_empty(),
+            "{:?}",
+            parsed.parse_warnings
+        );
+        let mismatched = HAG.replace("tied for greatest power", "tied for greatest toughness");
+        let parsed = parse_named(&mismatched, "Desecrator Hag", &["Creature"]);
+        assert!(
+            !parsed.parse_warnings.is_empty(),
+            "reach guard: the mismatched tie-break must still be reported"
+        );
+    }
+
     /// CR 201.5 + CR 614.1a: a replacement antecedent behind an ability word
     /// whose "instead" body names the card (The Golden Throne) is represented by
     /// the parsed replacement, whose description reads the name as `~`.
@@ -9408,20 +9504,18 @@ mod tests {
             only_swallow(&parsed, "Condition_If")
         );
 
-        // Barrin's Unmaking (INV) — the sibling case: a TRAILING guard, which a
+        // Guard Dogs (UNL) — the sibling case: a TRAILING guard, which a
         // leading-only extractor built on `split_leading_conditional` would miss entirely.
         let parsed = parse_named(
-            "Return target permanent to its owner's hand if that permanent shares a color \
-             with the most common color among all permanents or a color tied for most common.",
-            "Barrin's Unmaking",
-            &["Instant"],
+            "{2}{W}, {T}: Choose a permanent you control. Prevent all combat damage target \
+             creature would deal this turn if it shares a color with that permanent.",
+            "Guard Dogs",
+            &["Creature"],
         );
         assert_eq!(
             only_swallow(&parsed, "Condition_If").gap(),
             Some(&ClauseGap::Condition {
-                guard: "that permanent shares a color with the most common color among all \
-                        permanents or a color tied for most common"
-                    .to_string()
+                guard: "it shares a color with that permanent".to_string()
             }),
             "full warning: {:?}",
             only_swallow(&parsed, "Condition_If")
@@ -10865,9 +10959,11 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         // `DamageSubjectConjunction` has no firing witness while the guard
         // stands. See the deliberately-absent note on the expected set.
         //
-        // The `Duration_NextTurn` fixture is Teferi's Reproach, not the former Perch
-        // Protection fixture: Perch's ", and until your next turn, …" now opens its own
-        // clause and carries the duration (CR 611.2a), so it no longer fires this detector.
+        // The `Duration_NextTurn` fixture is Summon: Yojimbo, not the former Perch
+        // Protection or Teferi's Reproach fixtures: Perch's ", and until your next turn, …"
+        // now opens its own clause and carries the duration (CR 611.2a), and Reproach's
+        // "Until that player's next turn, …" is read as the targeted player's window, so
+        // neither fires this detector.
         // The `Duration_UntilEndOfTurn` fixture is Titania's Song, not the former Dragon Egg
         // or Savage Punch fixtures: Dragon Egg's token grant now carries its duration in
         // the AST (CR 602.1a + CR 611.2a), and Savage Punch's "before it fights" bonus is
@@ -10887,7 +10983,7 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         let fixtures: &[(&str, &str, &[&str])] = &[
             ("Protection Racket", "At the beginning of your upkeep, repeat the following process for each opponent in turn order. Reveal the top card of your library. That player may pay life equal to that card's mana value. If they do, exile that card. Otherwise, put it into your hand.", &["Enchantment"]),
             ("Dementia Sliver", "All Slivers have \"{T}: Choose a card name. Target opponent reveals a card at random from their hand. If that card has the chosen name, that player discards it. Activate only during your turn.\"", &["Creature"]),
-            ("Teferi's Reproach", "Choose target opponent. Until that player's next turn, they gain protection from everything and their life total can't change. All nonland permanents they control phase out. (While they're phased out, they're treated as though they don't exist. They phase in before that player untaps during their next untap step.)\nExile Teferi's Reproach.", &["Instant"]),
+            ("Summon: Yojimbo", "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after IV.)\nI \u{2014} Exile target artifact, enchantment, or tapped creature an opponent controls.\nII, III \u{2014} Until your next turn, creatures can't attack you unless their controller pays {2} for each of those creatures.\nIV \u{2014} Create X Treasure tokens, where X is the number of opponents who control a creature with power 4 or greater.\nVigilance", &["Enchantment", "Creature"]),
             ("Jandor's Ring", "{2}, {T}, Discard the last card you drew this turn: Draw a card.", &["Artifact"]),
             ("Titania's Song", "Each noncreature artifact loses all abilities and becomes an artifact creature with power and toughness each equal to its mana value. If this enchantment leaves the battlefield, this effect continues until end of turn.", &["Enchantment"]),
             ("The Legend of Yangchen", "(As this Saga enters and after your draw step, add a lore counter.)\nI — Starting with you, each player chooses up to one permanent with mana value 3 or greater from among permanents your opponents control. Exile those permanents.\nII — You may have target opponent draw three cards. If you do, draw three cards.\nIII — Exile this Saga, then return it to the battlefield transformed under your control.", &["Enchantment"]),
@@ -11681,6 +11777,28 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             &["Instant"],
         );
 
+        assert!(!has_swallowed_detector(&parsed, "Optional_YouMay"));
+    }
+
+    /// CR 118.9 + CR 601.2b: a granted alternative cost for the next spell
+    /// carries its own "you may" (the caster picks a cost when casting).
+    #[test]
+    fn optional_you_may_accepts_next_spell_alternative_cost_grant() {
+        let parsed = parse(
+            "Rather than pay the mana cost of the next spell you cast this turn, you may pay life equal to that spell's mana value.",
+            &["Instant"],
+        );
+        assert!(
+            parsed.abilities.iter().any(|def| matches!(
+                def.effect.as_ref(),
+                Effect::GrantNextSpellAbility {
+                    modifier: crate::types::game_state_kinds::NextSpellModifier::AlternativeCost { .. },
+                    ..
+                }
+            )),
+            "the grant is the exempted alternative cost: {:#?}",
+            parsed.abilities
+        );
         assert!(!has_swallowed_detector(&parsed, "Optional_YouMay"));
     }
 

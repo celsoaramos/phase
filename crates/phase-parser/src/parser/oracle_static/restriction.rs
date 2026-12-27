@@ -4838,6 +4838,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -4869,6 +4870,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -4901,6 +4903,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::IsAnyChosenCreatureType

@@ -1861,6 +1861,14 @@ function CardInfoPanel({
         };
       case "Label":
         return { label: t("preview.chosen.kind.label"), value: attribute.value };
+      case "PlayerLabel":
+        return {
+          label: t("preview.chosen.kind.label"),
+          value: t("preview.chosen.playerLabelValue", {
+            id: attribute.value.player,
+            label: attribute.value.label,
+          }),
+        };
       default:
         return { label: t("preview.chosen.kind.fallback"), value: t("preview.chosen.unknown") };
     }

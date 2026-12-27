@@ -2,6 +2,7 @@ use serde::Serialize;
 
 use crate::parser::oracle_nom::enters_under::ControlClausePossessor;
 use crate::parser::oracle_nom::target::PlayerAnaphor;
+use crate::types::ability::EntryAttackDestination;
 use crate::types::ability::MultiTargetSpec;
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, ActivationRestriction, AttachSelection,
@@ -619,6 +620,11 @@ pub(crate) enum ContinuationAst {
     /// controller already looks at ("Target opponent chooses X cards from their
     /// hand.") restates that look and is absorbed.
     LookAtShownHandCardsRestated,
+    /// CR 608.2d: "If two or more <cards> are tied for <greatest|least>
+    /// <property>, you choose one of them" after an instruction whose object is
+    /// singled out by that rank and picked as it resolves: the tie-break restates
+    /// the controller's own pick among the tied objects and adds no instruction.
+    TieBreakChoiceRestated,
     /// "Exile it face down" after a SearchLibrary. The preceding search
     /// definition carries a typed delivery intent rather than a battlefield
     /// face-down profile marker.
@@ -830,6 +836,10 @@ pub(crate) enum ContinuationAst {
     /// that move puts onto the battlefield may be attached to. Patched onto the
     /// preceding `ChangeZoneAll.host_restriction`.
     ChangeZoneHostRestriction { filter: TargetFilter },
+    /// CR 115.7a: "The new target must be a player." after a change-the-target
+    /// effect (Rebound, Silver Wyvern) — narrows what the new target may be.
+    /// Patched onto the preceding `ChangeTargets.new_target`.
+    RetargetNewTargetRestriction { filter: TargetFilter },
     /// CR 508.4 / CR 614.1: "It/The token enters tapped and attacking [that player]"
     /// Absorbs into preceding CopyTokenOf, Token, or ChangeZone by setting
     /// enters_attacking and tapped/enter_tapped flags.
@@ -1164,6 +1174,14 @@ pub(crate) enum ImperativeFamilyAst {
         player: TargetFilter,
         stat: PtStat,
     },
+    /// CR 701.12g: two creatures exchange a power or toughness value
+    /// (Serene Master). `target` is the declared target, `other` the creature
+    /// named by context.
+    ExchangeStat {
+        target: TargetFilter,
+        other: TargetFilter,
+        stat: PtStat,
+    },
     /// CR 701.12a: Two players exchange life totals (Soul Conduit, Axis of
     /// Mortality, Magus of the Mirror, Mirror Universe). `player_a`/`player_b`
     /// select each player (`Controller` for "you", an opponent filter for "target
@@ -1350,10 +1368,18 @@ pub(crate) enum ImperativeFamilyAst {
     FlipCoins {
         flips: crate::types::ability::CoinFlipRun,
     },
-    /// CR 506.4: Remove a creature from combat.
-    RemoveFromCombat(TargetFilter),
-    /// CR 508.7: reselect what an attacking creature is attacking.
-    ReselectAttackTarget(TargetFilter),
+    /// CR 506.4: Remove a creature from combat, or every creature matching a
+    /// population filter (`EffectScope::All`).
+    RemoveFromCombat(TargetFilter, EffectScope),
+    /// CR 508.7: reselect what an attacking creature is attacking, within the
+    /// named destination kinds.
+    ReselectAttackTarget(TargetFilter, EntryAttackDestination),
+    /// CR 508.4: a creature an effect states is attacking.
+    BecomeAttacking {
+        target: TargetFilter,
+        destination: EntryAttackDestination,
+        attacked_by: Option<PlayerFilter>,
+    },
     Shuffle(ShuffleImperativeAst),
     Put(PutImperativeAst),
     YouMay {
@@ -1417,6 +1443,7 @@ impl ImperativeFamilyAst {
             | Self::Goad
             | Self::ExchangeControl { .. }
             | Self::ExchangeLifeWithStat { .. }
+            | Self::ExchangeStat { .. }
             | Self::ExchangeLifeTotals { .. }
             | Self::RedistributeLifeTotals
             | Self::MustBeBlocked
@@ -1455,6 +1482,7 @@ impl ImperativeFamilyAst {
             | Self::FlipCoins { .. }
             | Self::RemoveFromCombat(..)
             | Self::ReselectAttackTarget(..)
+            | Self::BecomeAttacking { .. }
             | Self::Shuffle(..)
             | Self::Put(..)
             | Self::YouMay { .. }
@@ -2395,6 +2423,12 @@ pub(crate) enum PutImperativeAst {
         /// choices made during resolution, e.g. "put any number of creature
         /// cards from your hand onto the battlefield."
         choice_count: Option<Box<MultiTargetSpec>>,
+        /// CR 608.2c + CR 608.2d: the grammatical number of a pick from a
+        /// tracked set. `Singular` is "a land card from among them" — one
+        /// chosen member; `Plural` is the whole matching set ("the cards
+        /// revealed this way"). Consulted only when `target` names a tracked
+        /// set.
+        tracked_pick: AnaphorNumber,
         /// CR 122.1 + CR 614.1c: Counters granted as the moved object enters
         /// (e.g., "with two additional +1/+1 counters on it"). Each entry is
         /// `(counter_type, count)`.
@@ -2688,11 +2722,13 @@ pub(crate) enum ZoneCounterImperativeAst {
         /// CR 122.1 + CR 115.10a: `All` for a mass removal ("from all
         /// permanents", "from each creature you control"); see
         /// `Effect::RemoveCounter::scope`. Always `Single` when
-        /// `exact_selection` or `multi_target` is set.
+        /// `selection` or `multi_target` is set.
         scope: EffectScope,
-        /// CR 115.1d + CR 122.1: A fixed `each of N <permanents>` phrase is
-        /// an untargeted resolution-time selection, not N target slots.
-        exact_selection: Option<u32>,
+        /// CR 115.1d + CR 122.1 + CR 608.2d: An untargeted resolution-time
+        /// selection of the objects to remove from — a fixed "each of N
+        /// <permanents>" (`Exactly`) or "any number of <permanents>"
+        /// (`AnyNumber`, CR 107.1c), not target slots.
+        selection: Option<crate::types::ability::ObjectSelectionCardinality>,
         /// CR 601.2c: A fixed "each of N target <objects>" phrase keeps its
         /// announced target cardinality instead of becoming an untargeted
         /// resolution-time selection.
@@ -3914,12 +3950,14 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::Conjure { .. }
         | Effect::CreateCardCopyByName { .. }
         | Effect::ApplyPerpetual { .. }
@@ -4380,6 +4418,7 @@ mod duration_distribution_tests_7923 {
             target: TargetFilter::Any,
             attacker: None,
             duration,
+            scope: crate::types::ability::EffectScope::Single,
         }
     }
 

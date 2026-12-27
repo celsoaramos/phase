@@ -2717,9 +2717,12 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
                 single_quote_is_ability = false;
                 self_possessive_holds_bare_and = false;
                 let remainder = chars.clone().collect::<String>();
-                if (inline_delayed_sticky
-                    || opens_inline_delayed_trigger(&current.to_ascii_lowercase()))
-                    && continues_inline_delayed_body(&remainder.trim_start().to_ascii_lowercase())
+                let current_lower = current.to_ascii_lowercase();
+                if (inline_delayed_sticky || opens_inline_delayed_trigger(&current_lower))
+                    && continues_inline_delayed_body(
+                        &current_lower,
+                        &remainder.trim_start().to_ascii_lowercase(),
+                    )
                 {
                     inline_delayed_sticky = true;
                     current.push(ch);
@@ -4144,7 +4147,7 @@ fn starts_with_damage_amount_continuation(trimmed_lower: &str) -> bool {
     else {
         return false;
     };
-    tag::<_, _, OracleError<'_>>("damage").parse(rest).is_ok()
+    super::parse_damage_amount_noun(rest).is_ok()
 }
 
 /// CR 707.9a: True when `trimmed_lower` (post-comma text) begins with a
@@ -4188,6 +4191,11 @@ fn starts_except_body_continuation(trimmed_lower: &str) -> bool {
 /// `try_parse_whenever_this_turn` accepts.
 fn opens_inline_delayed_trigger(chunk_lower: &str) -> bool {
     let chunk = chunk_lower.trim_start();
+    // CR 603.7b: a leading "this turn, " window states the duration of the
+    // when/whenever head after it (Harsh Justice, Delif's Cone).
+    if super::strip_leading_this_turn_window(chunk).is_ok() {
+        return true;
+    }
     let (head, has_duration) = match super::lower::strip_leading_duration(chunk) {
         Some((_, rest)) => (rest.trim_start(), true),
         None => (chunk, false),
@@ -4210,10 +4218,23 @@ fn opens_inline_delayed_trigger(chunk_lower: &str) -> bool {
 /// step.") stays its own chunk and is placed by the delayed-payload
 /// continuation classifier (`resolve_delayed_payload_placements`), which nests
 /// it only when the payload introduced what it refers to.
-fn continues_inline_delayed_body(remainder_lower: &str) -> bool {
+///
+/// CR 608.2c + CR 603.7: an "If you do" / "If you don't" sentence after a body
+/// that offers "you may" continues that body — it reads the outcome of the
+/// trigger's own optional instruction (Delif's Cone: "…, you may gain life
+/// equal to its power. If you do, it assigns no combat damage this turn.").
+fn continues_inline_delayed_body(body_lower: &str, remainder_lower: &str) -> bool {
     let next_sentence = take_until::<_, _, OracleError<'_>>(".")
         .parse(remainder_lower)
         .map_or(remainder_lower, |(_, sentence)| sentence);
+    let reads_body_option = nom_primitives::scan_contains(body_lower, "you may ")
+        && alt((
+            tag::<_, _, OracleError<'_>>("if you do,"),
+            tag("if you don't,"),
+            tag("if you do not,"),
+        ))
+        .parse(remainder_lower)
+        .is_ok();
     let opens_with_subject_anaphor = alt((
         tag::<_, _, OracleError<'_>>("it "),
         tag("they "),
@@ -4224,7 +4245,7 @@ fn continues_inline_delayed_body(remainder_lower: &str) -> bool {
     ))
     .parse(remainder_lower)
     .is_ok();
-    opens_with_subject_anaphor
+    (opens_with_subject_anaphor || reads_body_option)
         && !nom_primitives::scan_contains(next_sentence, "at the beginning of ")
         && !nom_primitives::scan_contains(next_sentence, "at end of combat")
 }
@@ -4251,6 +4272,10 @@ fn starts_prefix_clause(current_lower: &str) -> bool {
         // CR 601.2c: "for any number of opponents, <verb> target …" (Windgrace's
         // Judgment) is the per-opponent fan-out prefix in its optional form.
         tag("for any number of opponents"),
+        // CR 107.1c + CR 608.2c: "As many times as you choose, <instruction>"
+        // (Dance with Calamity) — the loop prefix owns the instruction after
+        // its comma.
+        tag("as many times as you choose"),
         tag("otherwise"),
         tag("if not"),
         tag("the next time "),
@@ -4823,6 +4848,12 @@ fn is_inside_temporal_prefix(lower: &str) -> bool {
 /// conjuncts of prefix heads intact.
 fn is_inside_when_delayed_body(lower: &str) -> bool {
     let trimmed = lower.trim_start_matches(|c: char| c == ',' || c.is_whitespace());
+    // CR 603.7b: the leading "this turn, " window of an inline delayed trigger
+    // (Delif's Cube) precedes the same head.
+    let trimmed = match super::strip_leading_this_turn_window(trimmed) {
+        Ok((rest, ())) => rest,
+        Err(_) => trimmed,
+    };
     if alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when ")))
         .parse(trimmed)
         .is_err()
@@ -5306,6 +5337,11 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // noun-phrase continuation of the prior conjunct — split it off so it reaches
     // the GiveControl subject-rewrite path instead of being dropped.
     if starts_player_gains_control_clause(s) {
+        return true;
+    }
+    // CR 119.7 + CR 119.8: "… and their life total can't change" (Teferi's
+    // Reproach) — a possessive life lock is an instruction of its own.
+    if super::subject::starts_life_lock_clause(s) {
         return true;
     }
     // Split into multiple alt() groups chained with .or() for nom's tuple limit.
@@ -7093,6 +7129,34 @@ fn recognize_counter_destroy_rider(lower: &str) -> bool {
     )
     .parse(clause)
     .is_ok()
+}
+
+/// CR 113.7: whether a counter's target restricts the countered ability by
+/// its source ("activated ability from an artifact source"), so a following
+/// "that artifact" can only name that source.
+fn counter_target_names_ability_source(target: &TargetFilter) -> bool {
+    crate::types::ability::filter_contains_filter_prop(target, &|prop| {
+        matches!(prop, FilterProp::AbilitySourceMatches { .. })
+    })
+}
+
+/// CR 701.8 + CR 113.7: "destroy that <noun> [if it's on the battlefield]"
+/// conjoined to a source-restricted counter (Ouphe Vandals). Only a permanent
+/// can be destroyed, so the battlefield condition is the destroy's own guard.
+fn recognize_counter_conjunct_destroy_source(lower: &str) -> bool {
+    let clause = lower.trim().trim_end_matches('.').trim_end();
+    (
+        tag::<_, _, OracleError<'_>>("destroy that "),
+        alt((tag("artifact"), tag("permanent"), tag("source"))),
+        opt((
+            tag(" if it"),
+            alt((tag("'s"), tag("\u{2019}s"), tag(" is"))),
+            tag(" on the battlefield"),
+        )),
+        eof,
+    )
+        .parse(clause)
+        .is_ok()
 }
 
 /// Outcome of recognizing the Tishana's Tidebinder-shaped loses-all-abilities
@@ -9029,6 +9093,26 @@ pub(super) fn apply_clause_continuation(
                 )),
             }
         }
+        ContinuationAst::RetargetNewTargetRestriction { filter } => {
+            // CR 115.7a: "The new target must be a player." narrows the new
+            // target of the preceding change-the-target effect. Recognition was
+            // gated on that effect; any other antecedent keeps the sentence
+            // honest rather than dropping it.
+            match defs.last_mut().map(|def| &mut *def.effect) {
+                Some(Effect::ChangeTargets {
+                    forced_to: None,
+                    new_target,
+                    ..
+                }) => *new_target = Some(filter),
+                _ => defs.push(AbilityDefinition::new(
+                    kind,
+                    Effect::unimplemented(
+                        "retarget_new_target_restriction_without_retarget",
+                        "the new target must be",
+                    ),
+                )),
+            }
+        }
         ContinuationAst::ChooseEachDescriptionFromReveal {
             filters,
             chooser,
@@ -9103,6 +9187,7 @@ pub(super) fn apply_clause_continuation(
         }
         ContinuationAst::SearchResultClauseHandled => {}
         ContinuationAst::LookAtShownHandCardsRestated => {}
+        ContinuationAst::TieBreakChoiceRestated => {}
         ContinuationAst::ExileSearchResultFaceDown => {
             if let Some(previous) = defs.last_mut() {
                 previous.face_down_in_exile = ExileConcealment::FaceDown;
@@ -10542,6 +10627,7 @@ pub(super) fn continuation_absorbs_current(
         ContinuationAst::SearchRevealResult => true,
         ContinuationAst::SearchResultClauseHandled => true,
         ContinuationAst::LookAtShownHandCardsRestated => true,
+        ContinuationAst::TieBreakChoiceRestated => true,
         ContinuationAst::ExileSearchResultFaceDown => true,
         ContinuationAst::PutChoiceRemainderOnBottom { .. } => true,
         ContinuationAst::PutChosenLibraryCardsIntoHand => true,
@@ -10566,6 +10652,9 @@ pub(super) fn continuation_absorbs_current(
         // CR 303.4f: recognition was gated on a preceding battlefield
         // `ChangeZoneAll`; lowering patches it or fails closed.
         ContinuationAst::ChangeZoneHostRestriction { .. } => true,
+        // CR 115.7a: recognition was gated on a preceding `ChangeTargets`;
+        // lowering patches it or fails closed.
+        ContinuationAst::RetargetNewTargetRestriction { .. } => true,
         ContinuationAst::GrantExtraTurnAfterControlledTurn => true,
         ContinuationAst::NextSpellRider { .. } => true,
         ContinuationAst::RevealUntilKept { .. } => true,
@@ -12080,6 +12169,7 @@ pub(super) fn clause_is_dig_lookback_transparent(effect: &Effect) -> bool {
         | Effect::BecomeSaddled { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::SetClassLevel { .. }
         | Effect::CreateDelayedTrigger { .. }
         | Effect::CreateBoon { .. }
@@ -12186,6 +12276,7 @@ pub(super) fn clause_is_dig_lookback_transparent(effect: &Effect) -> bool {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
@@ -12628,6 +12719,83 @@ pub(super) fn parse_next_spell_anaphoric_rider(
     super::parse_next_spell_modifier(ability_text)
 }
 
+/// CR 608.2d: "if two or more <noun phrase> are tied for [the] <greatest|least>
+/// <property>, you choose one [of them]" restates the pick of an instruction
+/// whose object is a zone description singled out by that same rank (Desecrator
+/// Hag): the controller already chooses among the tied cards as that
+/// instruction resolves.
+fn restates_superlative_tie_break(previous: &Effect, lower: &str) -> bool {
+    parse_superlative_tie_break_sentence(lower).is_some_and(|(function, property)| {
+        effect_picks_ranked_zone_description(previous, function, property)
+    })
+}
+
+/// CR 608.2d: the rank a controller tie-break sentence names — "if two or more
+/// <noun phrase> are tied for [the] <greatest|least> <property>, you choose one
+/// [of them]". Shared by the follow-up absorber and the swallow detector.
+pub(crate) fn parse_superlative_tie_break_sentence(
+    lower: &str,
+) -> Option<(
+    crate::types::ability::AggregateFunction,
+    crate::types::ability::ObjectProperty,
+)> {
+    let (_, (_, _, _, _, function, _, property, ..)) = (
+        tag::<_, _, OracleError<'_>>("if two or more "),
+        take_until(" are tied for "),
+        tag(" are tied for "),
+        opt(tag("the ")),
+        nom_primitives::parse_superlative_adjective,
+        tag(" "),
+        nom_primitives::parse_property_keyword,
+        tag(", you choose one"),
+        opt(tag(" of them")),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(lower.trim())
+        .ok()?;
+    Some((function, property))
+}
+
+/// CR 109.2a + CR 608.2d: does `effect` pick its object from a zone description
+/// singled out by `function` over `property` ("the creature card in your
+/// graveyard with the greatest power")?
+pub(crate) fn effect_picks_ranked_zone_description(
+    effect: &Effect,
+    function: crate::types::ability::AggregateFunction,
+    property: crate::types::ability::ObjectProperty,
+) -> bool {
+    use crate::parser::oracle_target::filter_prop_names_non_battlefield_zone;
+    use crate::types::ability::{QuantityExpr, QuantityRef};
+    let Some(TargetFilter::Typed(typed)) = effect.target_filter() else {
+        return false;
+    };
+    typed
+        .properties
+        .iter()
+        .any(filter_prop_names_non_battlefield_zone)
+        && typed.properties.iter().any(|prop| {
+            let value = match prop {
+                FilterProp::Cmc {
+                    comparator: Comparator::EQ,
+                    value,
+                }
+                | FilterProp::PtComparison {
+                    comparator: Comparator::EQ,
+                    value,
+                    ..
+                } => value,
+                _ => return false,
+            };
+            matches!(
+                value,
+                QuantityExpr::Ref {
+                    qty: QuantityRef::PropertyAggregate(aggregate)
+                } if aggregate.function() == function && aggregate.property() == property
+            )
+        })
+}
+
 pub(super) fn parse_followup_continuation_ast(
     text: &str,
     previous_effect: &Effect,
@@ -12683,6 +12851,10 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
     } else {
         None
     };
+
+    if restates_superlative_tie_break(previous_effect, &lower) {
+        return Some(ContinuationAst::TieBreakChoiceRestated);
+    }
 
     match previous_effect {
         // CR 701.20e: "Look at those cards." after "<player> chooses N cards
@@ -12873,7 +13045,7 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                 CounterLosesAbilitiesRider::Gate(source_filter) => {
                     Some(ContinuationAst::CounterSourceStatic {
                         source_static: Box::new(StaticDefinition::continuous().modifications(
-                            vec![crate::types::ability::ContinuousModification::RemoveAllAbilities],
+                            vec![crate::types::ability::ContinuousModification::RemoveAllAbilities { except: None }],
                         )),
                         source_filter,
                         duration: None,
@@ -12891,6 +13063,15 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         // this clause as a continuation prevents the generic sequence parser
         // from emitting a stray chained `Destroy { ParentTarget }`.
         Effect::Counter { .. } if recognize_counter_destroy_rider(&lower) => {
+            Some(ContinuationAst::CounterSourceRiderDestroy)
+        }
+        // CR 113.7 + CR 701.8: the conjunct "… and destroy that artifact if it's
+        // on the battlefield" (Ouphe Vandals) after countering an ability "from
+        // an artifact source" names that ability's source.
+        Effect::Counter { target, .. }
+            if counter_target_names_ability_source(target)
+                && recognize_counter_conjunct_destroy_source(&lower) =>
+        {
             Some(ContinuationAst::CounterSourceRiderDestroy)
         }
         // CR 701.6a + CR 614.1a: "If that spell is countered this way, put it
@@ -13678,6 +13859,16 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         } if let Some(continuation) = parse_moved_object_entry_counters_continuation(&lower) => {
             Some(continuation)
         }
+        // CR 115.7a: "The new target must be a player." after a change-the-target
+        // effect (Rebound, Silver Wyvern, Reflecting Mirror) narrows what the new
+        // target may be. A miss falls through to the later arms.
+        Effect::ChangeTargets {
+            forced_to: None,
+            new_target: None,
+            ..
+        } if let Some(filter) = parse_new_target_restriction(&lower) => {
+            Some(ContinuationAst::RetargetNewTargetRestriction { filter })
+        }
         // CR 303.4f + CR 109.2: "Only <permanents> can be enchanted this way." after a
         // put-onto-the-battlefield mass move (Retether) restricts the hosts of the Auras
         // it moves. A miss falls through to the later arms.
@@ -13907,6 +14098,37 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
 /// types or subtypes, optionally with a controller); a phrase with properties, a
 /// negation, or a non-permanent type ("creature cards", "creatures with flying",
 /// "nonlegendary creatures", "players") is not recognized and stays unimplemented.
+/// CR 115.7a: "the new target must be a <player | type phrase>" — the
+/// restriction a change-the-target effect puts on the new target. Admits only a
+/// player or a bare type phrase (no controller, no property), so the restriction
+/// reads the same for whoever chooses and whatever its source.
+fn parse_new_target_restriction(lower: &str) -> Option<TargetFilter> {
+    let (_, filter) = all_consuming(delimited(
+        pair(
+            tag::<_, _, OracleError<'_>>("the new target must be "),
+            alt((tag("a "), tag("an "))),
+        ),
+        alt((
+            value(TargetFilter::Player, tag("player")),
+            super::super::oracle_nom::target::parse_type_phrase,
+        )),
+        opt(tag(".")),
+    ))
+    .parse(lower)
+    .ok()?;
+    match &filter {
+        TargetFilter::Player => Some(filter),
+        TargetFilter::Typed(typed)
+            if !typed.type_filters.is_empty()
+                && typed.controller.is_none()
+                && typed.properties.is_empty() =>
+        {
+            Some(filter)
+        }
+        _ => None,
+    }
+}
+
 fn parse_enchanted_this_way_host_restriction(lower: &str) -> Option<TargetFilter> {
     let (_, filter) = all_consuming(delimited(
         tag::<_, _, OracleError<'_>>("only "),

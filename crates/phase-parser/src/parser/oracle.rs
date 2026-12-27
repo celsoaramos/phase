@@ -50,7 +50,8 @@ use super::oracle_nom::condition::{parse_graveyard_keyword_grant_sentence, parse
 use super::oracle_nom::prevention::has_each_time_event_relative_prevention;
 use super::oracle_nom::primitives::{
     parse_number as nom_parse_number, parse_object_recipient_pronoun, parse_period_sentences,
-    scan_at_word_boundaries, scan_at_word_boundaries_with_offset, scan_contains, scan_preceded,
+    scan_at_word_boundaries, scan_at_word_boundaries_with_offset, scan_contains,
+    scan_last_at_word_boundaries_with_offset, scan_preceded,
 };
 
 use super::oracle_attraction::parse_attraction_visit_triggers;
@@ -3161,6 +3162,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -3266,6 +3268,7 @@ fn player_filter_uses_filter_prop(
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::GrantingObjectCaster
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::ParentObjectTargetOwner => false,
     }
@@ -6508,6 +6511,7 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
     apply_linked_exile(&mut result, ir, &trigger_ids, &ability_ids);
     bind_defined_x_activation_costs(&mut result);
     bind_defined_x_spell_text(&mut result);
+    bind_additional_sacrifice_this_way_counts(&mut result);
     apply_active_player_punisher(&mut result, &ir.relations, &ability_ids);
 
     // PLACEMENT PIN: after every document relation has composed the final
@@ -7221,6 +7225,88 @@ fn bind_defined_x_spell_text(result: &mut ParsedAbilities) {
             });
             node = current.sub_ability.as_deref_mut();
         }
+    }
+}
+
+/// CR 601.2h + CR 608.2c: "for each <type> sacrificed this way" in a spell
+/// whose only sacrifice is its printed optional additional cost ("As an
+/// additional cost to cast this spell, you may sacrifice any number of
+/// Spirits", Devouring Greed / Devouring Rage) counts the permanents that cost
+/// sacrificed. No instruction of the resolving spell sacrifices anything, so
+/// the "this way" look-back cannot read a tracked set produced during
+/// resolution: the referent is the cost payment recorded on the spell itself
+/// (`AdditionalCostPaymentCountFor { measure: ObjectsPaid }`, the authority
+/// Plumb the Forbidden's copy count already reads). Binding the count to the
+/// spell's own payment record keeps it correct across the stack, where a
+/// response may publish unrelated tracked sets. The rewrite requires the
+/// counted type to be exactly the cost's sacrifice filter, so every object the
+/// cost paid is one the clause names.
+fn bind_additional_sacrifice_this_way_counts(result: &mut ParsedAbilities) {
+    use crate::types::ability::{
+        AdditionalCostOrigin, AdditionalCostPaymentMeasure, AdditionalCostRepeatability,
+        ThisWayCause,
+    };
+    let Some(AdditionalCost::Optional {
+        cost: AbilityCost::Sacrifice(cost),
+        printed_additional_cost_ordinal,
+        repeatability: AdditionalCostRepeatability::Once,
+    }) = result.additional_cost.as_mut()
+    else {
+        return;
+    };
+    // A spell face exports one printed additional-cost slot.
+    let ordinal = 0;
+    let paid = QuantityRef::AdditionalCostPaymentCountFor {
+        measure: AdditionalCostPaymentMeasure::ObjectsPaid,
+        origin: AdditionalCostOrigin::Printed,
+        origin_ordinal: Some(ordinal),
+    };
+    let counts_cost = |leaf: &QuantityRef| {
+        matches!(
+            leaf,
+            QuantityRef::FilteredTrackedSetSize {
+                filter,
+                caused_by: Some(ThisWayCause::Sacrificed),
+                destination: None,
+            } if **filter == cost.target
+        )
+    };
+    let mut bound = false;
+    for ability in result
+        .abilities
+        .iter_mut()
+        .filter(|ability| ability.kind == AbilityKind::Spell)
+    {
+        // An instruction that sacrifices during resolution is its own
+        // "this way" producer; leave such a chain on the tracked-set read.
+        let mut sacrifices = false;
+        let mut node = Some(&*ability);
+        while let Some(current) = node {
+            sacrifices |= matches!(current.effect.as_ref(), Effect::Sacrifice { .. });
+            node = current.sub_ability.as_deref();
+        }
+        if sacrifices {
+            continue;
+        }
+        let mut node = Some(&mut *ability);
+        while let Some(current) = node {
+            let mut rebind = |quantity: &mut QuantityExpr| {
+                quantity.each_ref_mut(&mut |leaf| {
+                    if counts_cost(leaf) {
+                        *leaf = paid.clone();
+                        bound = true;
+                    }
+                });
+            };
+            current.effect.for_each_quantity_expr_mut(&mut rebind);
+            if let Some(repeat) = current.repeat_for.as_mut() {
+                rebind(repeat);
+            }
+            node = current.sub_ability.as_deref_mut();
+        }
+    }
+    if bound {
+        *printed_additional_cost_ordinal = Some(ordinal);
     }
 }
 
@@ -8158,6 +8244,16 @@ fn oneshot_damage_replacement_requires_direct_spell_route(effect: &Effect) -> bo
             redirect_lifetime: crate::types::ability::RedirectionLifetime::Continuous,
             ..
         } => true,
+        // CR 611.2a + CR 614.9 + CR 115.1: a continuous redirection of the damage
+        // dealt to a DECLARED original-recipient target ("all damage that would be
+        // dealt to target creature this turn is dealt to you instead" — Sivvi's
+        // Valor). The shield is hosted on that target; the generic "instead"
+        // route would strip the marker and lose the whole sentence.
+        Effect::CreateDamageReplacement {
+            recipient_object_filter: Some(_),
+            redirect_lifetime: crate::types::ability::RedirectionLifetime::Continuous,
+            ..
+        } => true,
         // CR 611.2a + CR 614.1a: a continuous damage modification created for a
         // stated window (Equal Treatment). The generic route would lower it as a
         // card-hosted static, which a resolved spell cannot host.
@@ -8850,12 +8946,31 @@ fn parse_normalized_oracle_ir(
             }
             if let Some(reduction_text) = trailing_reduction {
                 if let Some(mut def) = parse_static_line(reduction_text) {
+                    // CR 601.2f + CR 601.2h + CR 122.1: when the linked optional additional
+                    // cost removes counters, "for each counter removed this way" counts the
+                    // counters that payment removed (Hierophant Bio-Titan), a fact the cast's
+                    // cost authority reads as the payment is made.
+                    if let StaticMode::ModifyCost {
+                        dynamic_count: dynamic @ Some(QuantityRef::PreviousEffectAmount { .. }),
+                        ..
+                    } = &mut def.mode
+                    {
+                        if matches!(
+                            result.additional_cost,
+                            Some(AdditionalCost::Optional {
+                                cost: AbilityCost::RemoveCounter { .. },
+                                ..
+                            })
+                        ) {
+                            *dynamic = Some(QuantityRef::AdditionalCostCountersRemoved);
+                        }
+                    }
                     // CR 601.2f + CR 608.2c: a reduction linked to this spell's additional cost
                     // counts what that cost did "this way". `PreviousEffectAmount` is the
                     // look-back at the preceding instruction of a resolving ability; while the
                     // spell is being cast no instruction has been followed, so it cannot be the
-                    // count of counters removed to pay the cost (Hierophant Bio-Titan). Surface
-                    // the reduction instead of lowering a static that reads the wrong authority.
+                    // count of anything another kind of cost did. Surface the reduction instead
+                    // of lowering a static that reads the wrong authority.
                     if matches!(
                         &def.mode,
                         StaticMode::ModifyCost {
@@ -13418,12 +13533,14 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::Conjure { .. }
         | Effect::CreateCardCopyByName { .. }
         | Effect::ApplyPerpetual { .. }
@@ -13527,7 +13644,7 @@ fn resolve_guards_in_continuous_mod(modification: &mut ContinuousModification) {
         | ContinuousModification::RemoveKeyword { .. }
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::AddSubtype { .. }
@@ -13546,6 +13663,7 @@ fn resolve_guards_in_continuous_mod(modification: &mut ContinuousModification) {
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes
         | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddSubtypesOf { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
         | ContinuousModification::AddChosenKeyword
@@ -14633,12 +14751,14 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::Conjure { .. }
         | Effect::CreateCardCopyByName { .. }
         | Effect::ApplyPerpetual { .. }
@@ -14679,7 +14799,7 @@ fn demote_lifetimes_in_modification(modification: &mut ContinuousModification) {
         | ContinuousModification::RemoveKeyword { .. }
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::AddSubtype { .. }
@@ -14698,6 +14818,7 @@ fn demote_lifetimes_in_modification(modification: &mut ContinuousModification) {
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes
         | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddSubtypesOf { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
         | ContinuousModification::AddChosenKeyword
@@ -15425,7 +15546,7 @@ pub fn render_modification_descriptions(
         | ContinuousModification::AddKeyword { .. }
         | ContinuousModification::AddKeywordWithDerivedCost { .. }
         | ContinuousModification::RemoveKeyword { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::AddSubtype { .. }
@@ -15443,6 +15564,7 @@ pub fn render_modification_descriptions(
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes
         | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddSubtypesOf { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
         | ContinuousModification::AddChosenKeyword
@@ -16224,6 +16346,10 @@ fn parse_activation_before_window_gate(i: &str) -> OracleResult<'_, ActivationRe
             ActivationRestriction::BeforeAttackersDeclared,
             alt((tag("before attackers are declared"), tag("before combat"))),
         ),
+        value(
+            ActivationRestriction::BeforeBlockersDeclared,
+            tag("before blockers are declared"),
+        ),
         // CR 512.1 + CR 513.1: "before the end step" — any step of the turn
         // that precedes the ending phase's end and cleanup steps (Mana Cache).
         value(
@@ -16705,6 +16831,25 @@ fn activation_turn_gate(
     }
 }
 
+/// CR 602.2a: the subject of an "Only <activator> may activate this ability"
+/// permission. "your opponents" admits each opponent of the source's
+/// controller; "the player ~ is attacking" (Capricopian) admits the player the
+/// source creature is attacking — CR 506.3: a creature attacking that player's
+/// planeswalker or battle is not attacking that player.
+fn parse_restricted_activator(input: &str) -> OracleResult<'_, PlayerFilter> {
+    preceded(
+        tag("only "),
+        alt((
+            value(PlayerFilter::Opponent, tag("your opponents")),
+            value(
+                PlayerFilter::DefendingPlayer,
+                tag("the player ~ is attacking"),
+            ),
+        )),
+    )
+    .parse(input)
+}
+
 fn opponents_turn_activation_restriction() -> ActivationRestriction {
     ActivationRestriction::RequiresCondition {
         condition: Some(opponents_turn_activation_condition()),
@@ -16816,17 +16961,24 @@ pub(super) fn strip_activated_constraints(text: &str) -> (String, ActivatedConst
             }
         }
 
-        // CR 602.2a + CR 602.5: "Only your opponents may activate this ability and only
-        // <restriction>" — mirror the any-player composition: record the opponent
-        // permission and delegate the timing axis to `parse_activation_timing_restriction`.
-        if let Some((before, restriction)) =
-            tp.rsplit_around("only your opponents may activate this ability and only ")
+        // CR 602.2a + CR 602.5: "Only <activator> may activate this ability and only
+        // <restriction>" — mirror the any-player composition: record the activator
+        // permission (`parse_restricted_activator`) and delegate the timing axis to
+        // `parse_activation_timing_restriction`.
+        if let Some((offset, activator, rest)) =
+            scan_last_at_word_boundaries_with_offset(lower.as_str(), |i| {
+                terminated(
+                    parse_restricted_activator,
+                    tag(" may activate this ability and only "),
+                )
+                .parse(i)
+            })
         {
-            if let Some(parsed) = parse_activation_timing_restriction(restriction.original) {
-                constraints.activator_filter = Some(PlayerFilter::Opponent);
+            let restriction = &remaining[remaining.len() - rest.len()..];
+            if let Some(parsed) = parse_activation_timing_restriction(restriction) {
+                constraints.activator_filter = Some(activator);
                 constraints.restrictions.extend(parsed);
-                remaining = before
-                    .original
+                remaining = remaining[..offset]
                     .trim_end_matches(|c: char| c == '.' || c == ',' || c.is_whitespace())
                     .to_string();
                 if remaining.trim().is_empty() {

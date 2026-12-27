@@ -7702,6 +7702,7 @@ mod tests {
         above_state.phase = engine::types::phase::Phase::DeclareAttackers;
         above_state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: above_attackers,
             valid_attack_targets: vec![
                 AttackTarget::Player(PlayerId(1)),

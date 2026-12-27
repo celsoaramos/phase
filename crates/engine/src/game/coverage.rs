@@ -23,6 +23,8 @@ use crate::parser::oracle_ir::diagnostic::{
 };
 use crate::parser::oracle_util::{apply_bracket_mode, normalize_card_name_refs, BracketMode};
 use crate::types::ability::AttackRelationReading;
+use crate::types::ability::LabelChoiceRecord;
+use crate::types::ability::LinkedExileSelector;
 use crate::types::ability::{
     filter_contains_filter_prop, AttackDefenderMatch, CombatDamageScope, TurnWindow,
 };
@@ -85,6 +87,14 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
         // marked damage from permanents matching an active such static's
         // `affected` filter. Not registry-keyed (mirrors the marker cluster).
         StaticMode::DamageNotRemovedDuringCleanup
+            // CR 508.1c + CR 509.1b: "can't attack/block unless <companions>
+            // also attack/block" carries a filter, so it is not registry-keyable;
+            // runtime enforcement is combat.rs (`validate_attackers`, the
+            // declaration solver's `CompanionNeed`, and `validate_blockers`).
+            | StaticMode::CombatAlone {
+                requirement: crate::types::statics::CombatAloneRequirement::NeedsCompanions { .. },
+                ..
+            }
             // Fork (MagicFinder) — CR 201.2a: the Odyssey Burst-cycle name alias
             // is read by `FilterProp::Named` (filter.rs) while the card is in an
             // active zone. Not registry-keyed.
@@ -300,7 +310,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // scope (`opponents`, `all_players`, or `controller`). Runtime
             // visibility sync is in derived.rs::sync_continuous_hand_reveals().
             | StaticMode::RevealHand { .. }
-            | StaticMode::RevealFirstDraw
+            | StaticMode::RevealFirstDraw { .. }
             | StaticMode::SurveilLookAdditional { .. }
             | StaticMode::ModifyLoyaltyCost { .. }
             // CR 614.1c + CR 122.1: EntersWithAdditionalCounters carries the
@@ -995,9 +1005,14 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::Token => parts.push("token".into()),
             FilterProp::NonToken => parts.push("nontoken".into()),
             FilterProp::RepresentedByCard => parts.push("represented by a card".into()),
-            FilterProp::ControllerChoseLabel { label } => {
-                parts.push(format!("controlled by a player who last chose {label}"))
-            }
+            FilterProp::ControllerChoseLabel { label, record } => parts.push(match record {
+                LabelChoiceRecord::PlayerLast => {
+                    format!("controlled by a player who last chose {label}")
+                }
+                LabelChoiceRecord::Source => {
+                    format!("controlled by a player who chose {label} for this")
+                }
+            }),
             FilterProp::ControllerMatches { player } => {
                 parts.push(format!("controlled by {}", fmt_player_filter(player)))
             }
@@ -1395,6 +1410,9 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                 })
             }
             FilterProp::EnteredThisTurn => parts.push("entered this turn".into()),
+            FilterProp::EnteredUnderControlOf { controller } => {
+                parts.push(format!("entered while {}", fmt_controller(controller)))
+            }
             FilterProp::ControlledContinuouslySinceTurnBegan => {
                 parts.push("controlled continuously since turn began".into())
             }
@@ -1459,6 +1477,12 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             }
             FilterProp::Targets { filter } => {
                 parts.push(format!("targets {}", fmt_target(filter)));
+            }
+            FilterProp::AbilitySourceMatches { filter } => {
+                parts.push(format!("from a source that is {}", fmt_target(filter)));
+            }
+            FilterProp::SharesColorWithMostCommonColor => {
+                parts.push("shares a color with the most common color among all permanents".into());
             }
             FilterProp::Named { name } => parts.push(format!("named \"{name}\"")),
             FilterProp::IsChosenColor => parts.push("chosen color".into()),
@@ -1704,6 +1728,7 @@ fn fmt_duration(d: &Duration) -> String {
             format!("until end of next turn ({})", fmt_player_scope(player))
         }
         Duration::UntilEndOfGrantedTurn { .. } => "until end of granted turn".to_string(),
+        Duration::UntilEndOfAddedPhase { .. } => "during that added phase".to_string(),
         Duration::UntilHostLeavesPlay => "while on battlefield".to_string(),
         Duration::WhileHostOnBattlefield => "while it remains on the battlefield".to_string(),
         Duration::WhileControllingHost => "while its controller controls the source".to_string(),
@@ -1851,7 +1876,12 @@ fn fmt_name_sticker_letter_count(stickers: &NameStickerSet, letters: &LetterQuer
             ObjectScope::EventTarget => "in name stickers on event target",
             ObjectScope::CostPaidObject => "in name stickers on cost-paid object",
             ObjectScope::OtherRevealedCard => "in name stickers on other revealed card",
-            ObjectScope::OwnedLinkedExileCard => "in name stickers on owned linked-exiled card",
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::OwnedByController,
+            } => "in name stickers on owned linked-exiled card",
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::MostRecent { .. },
+            } => "in name stickers on last linked-exiled card",
             ObjectScope::AmassedArmy => "in name stickers on amassed Army",
             ObjectScope::BatchSource => "in name stickers on batch source",
             ObjectScope::RingBearer => "in name stickers on Ring-bearer",
@@ -1939,7 +1969,12 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 ObjectScope::EventTarget => "event target",
                 ObjectScope::CostPaidObject => "cost-paid object",
                 ObjectScope::OtherRevealedCard => "other revealed card",
-                ObjectScope::OwnedLinkedExileCard => "owned linked-exiled card",
+                ObjectScope::LinkedExileCard {
+                    selector: LinkedExileSelector::OwnedByController,
+                } => "owned linked-exiled card",
+                ObjectScope::LinkedExileCard {
+                    selector: LinkedExileSelector::MostRecent { .. },
+                } => "last linked-exiled card",
                 ObjectScope::AmassedArmy => "amassed Army",
                 ObjectScope::BatchSource => "batch source",
                 ObjectScope::RingBearer => "Ring-bearer",
@@ -1971,7 +2006,12 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             ObjectScope::EventTarget => "event target's power".into(),
             ObjectScope::CostPaidObject => "referenced object's power".into(),
             ObjectScope::OtherRevealedCard => "other revealed card's power".into(),
-            ObjectScope::OwnedLinkedExileCard => "owned linked-exiled card's power".into(),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::OwnedByController,
+            } => "owned linked-exiled card's power".into(),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::MostRecent { .. },
+            } => "last linked-exiled card's power".into(),
             ObjectScope::AmassedArmy => "amassed Army's power".into(),
             ObjectScope::BatchSource => "batch source's power".into(),
             ObjectScope::RingBearer => "Ring-bearer's power".into(),
@@ -1989,7 +2029,12 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             ObjectScope::EventTarget => "event target's base power".into(),
             ObjectScope::CostPaidObject => "referenced object's base power".into(),
             ObjectScope::OtherRevealedCard => "other revealed card's base power".into(),
-            ObjectScope::OwnedLinkedExileCard => "owned linked-exiled card's base power".into(),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::OwnedByController,
+            } => "owned linked-exiled card's base power".into(),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::MostRecent { .. },
+            } => "last linked-exiled card's base power".into(),
             ObjectScope::AmassedArmy => "amassed Army's base power".into(),
             ObjectScope::BatchSource => "batch source's base power".into(),
             ObjectScope::RingBearer => "Ring-bearer's base power".into(),
@@ -2007,7 +2052,12 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             ObjectScope::EventTarget => "event target's toughness".into(),
             ObjectScope::CostPaidObject => "referenced object's toughness".into(),
             ObjectScope::OtherRevealedCard => "other revealed card's toughness".into(),
-            ObjectScope::OwnedLinkedExileCard => "owned linked-exiled card's toughness".into(),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::OwnedByController,
+            } => "owned linked-exiled card's toughness".into(),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::MostRecent { .. },
+            } => "last linked-exiled card's toughness".into(),
             ObjectScope::AmassedArmy => "amassed Army's toughness".into(),
             ObjectScope::BatchSource => "batch source's toughness".into(),
             ObjectScope::RingBearer => "Ring-bearer's toughness".into(),
@@ -2025,7 +2075,12 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             ObjectScope::EventTarget => "event target's mana value".into(),
             ObjectScope::CostPaidObject => "referenced object's mana value".into(),
             ObjectScope::OtherRevealedCard => "other revealed card's mana value".into(),
-            ObjectScope::OwnedLinkedExileCard => "owned linked-exiled card's mana value".into(),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::OwnedByController,
+            } => "owned linked-exiled card's mana value".into(),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::MostRecent { .. },
+            } => "last linked-exiled card's mana value".into(),
             ObjectScope::AmassedArmy => "amassed Army's mana value".into(),
             ObjectScope::BatchSource => "batch source's mana value".into(),
             ObjectScope::RingBearer => "Ring-bearer's mana value".into(),
@@ -2045,7 +2100,12 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             ObjectScope::EventTarget => "event target's colors".into(),
             ObjectScope::CostPaidObject => "cost-paid object's colors".into(),
             ObjectScope::OtherRevealedCard => "other revealed card's colors".into(),
-            ObjectScope::OwnedLinkedExileCard => "owned linked-exiled card's colors".into(),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::OwnedByController,
+            } => "owned linked-exiled card's colors".into(),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::MostRecent { .. },
+            } => "last linked-exiled card's colors".into(),
             ObjectScope::AmassedArmy => "amassed Army's colors".into(),
             ObjectScope::BatchSource => "batch source's colors".into(),
             ObjectScope::RingBearer => "Ring-bearer's colors".into(),
@@ -2069,9 +2129,12 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             ObjectScope::EventTarget => "typeline components on event target".into(),
             ObjectScope::CostPaidObject => "typeline components on cost-paid object".into(),
             ObjectScope::OtherRevealedCard => "typeline components on other revealed card".into(),
-            ObjectScope::OwnedLinkedExileCard => {
-                "typeline components on owned linked-exiled card".into()
-            }
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::OwnedByController,
+            } => "typeline components on owned linked-exiled card".into(),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::MostRecent { .. },
+            } => "typeline components on last linked-exiled card".into(),
             ObjectScope::AmassedArmy => "typeline components on amassed Army".into(),
             ObjectScope::BatchSource => "typeline components on batch source".into(),
             ObjectScope::RingBearer => "typeline components on Ring-bearer".into(),
@@ -2089,7 +2152,12 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             ObjectScope::EventTarget => "words in event target's name".into(),
             ObjectScope::CostPaidObject => "words in cost-paid object's name".into(),
             ObjectScope::OtherRevealedCard => "words in other revealed card's name".into(),
-            ObjectScope::OwnedLinkedExileCard => "words in owned linked-exiled card's name".into(),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::OwnedByController,
+            } => "words in owned linked-exiled card's name".into(),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::MostRecent { .. },
+            } => "words in last linked-exiled card's name".into(),
             ObjectScope::AmassedArmy => "words in amassed Army's name".into(),
             ObjectScope::BatchSource => "words in batch source's name".into(),
             ObjectScope::RingBearer => "words in Ring-bearer's name".into(),
@@ -2109,7 +2177,12 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 ObjectScope::EventTarget => "event target",
                 ObjectScope::CostPaidObject => "cost-paid object",
                 ObjectScope::OtherRevealedCard => "other revealed card",
-                ObjectScope::OwnedLinkedExileCard => "owned linked-exiled card",
+                ObjectScope::LinkedExileCard {
+                    selector: LinkedExileSelector::OwnedByController,
+                } => "owned linked-exiled card",
+                ObjectScope::LinkedExileCard {
+                    selector: LinkedExileSelector::MostRecent { .. },
+                } => "last linked-exiled card",
                 ObjectScope::AmassedArmy => "amassed Army",
                 ObjectScope::BatchSource => "batch source",
                 ObjectScope::RingBearer => "Ring-bearer",
@@ -2528,6 +2601,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::CostXPaid => "X paid for this spell".into(),
         QuantityRef::KickerCount => "kicker payments for this spell".into(),
         QuantityRef::AdditionalCostPaymentCount => "additional cost payments for this spell".into(),
+        QuantityRef::AdditionalCostCountersRemoved => {
+            "counters removed for this spell's additional cost".into()
+        }
         QuantityRef::AdditionalCostPaymentCountFor {
             origin,
             origin_ordinal,
@@ -2636,6 +2712,8 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 PlayerRelation::Controller => "you",
                 PlayerRelation::Opponent => "opponent",
                 PlayerRelation::All => "player",
+                PlayerRelation::AttackedByTriggeringPlayer => "player being attacked",
+                PlayerRelation::Defending => "defending player",
             };
             format!(
                 "# of {} controlled by {population} with {func}",
@@ -2691,6 +2769,8 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 PlayerRelation::Controller => "you",
                 PlayerRelation::Opponent => "each opponent",
                 PlayerRelation::All => "each player",
+                PlayerRelation::AttackedByTriggeringPlayer => "each player being attacked",
+                PlayerRelation::Defending => "each defending player",
             };
             let mut rendered = format!("{who} who was dealt {kind_text}");
             if let Some(source) = source.as_deref() {
@@ -2742,6 +2822,8 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 PlayerRelation::Controller => "you",
                 PlayerRelation::Opponent => "each opponent",
                 PlayerRelation::All => "each player",
+                PlayerRelation::AttackedByTriggeringPlayer => "each player being attacked",
+                PlayerRelation::Defending => "each defending player",
             };
             return format!("{who} other than {}", fmt_player_filter(exclude));
         }
@@ -2763,6 +2845,8 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 PlayerRelation::Controller => "you",
                 PlayerRelation::Opponent => "each opponent",
                 PlayerRelation::All => "each player",
+                PlayerRelation::AttackedByTriggeringPlayer => "each player being attacked",
+                PlayerRelation::Defending => "each defending player",
             };
             return format!("{who} who performed {action:?} this way");
         }
@@ -2789,6 +2873,7 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
         PlayerFilter::ParentObjectTargetOwner => "the parent target's owner",
         PlayerFilter::GrantingObjectCaster => "the player who cast the granting object",
         PlayerFilter::TargetPlayer => "the target player",
+        PlayerFilter::ScopedPlayer => "that player",
         PlayerFilter::DeclaredPlayers { .. } => "each of the target players",
         // CR 109.4 + CR 109.5: "each [player class] who controls [comparator]
         // [count] matching permanents"
@@ -2802,6 +2887,8 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 PlayerRelation::Controller => "you",
                 PlayerRelation::Opponent => "each opponent",
                 PlayerRelation::All => "each player",
+                PlayerRelation::AttackedByTriggeringPlayer => "each player being attacked",
+                PlayerRelation::Defending => "each defending player",
             };
             // Render the nested population. Dropping it made "a player who
             // controls eight or more LANDS" (Owlbear Cub) and "... artifacts"
@@ -2824,6 +2911,8 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 PlayerRelation::Controller => "you",
                 PlayerRelation::Opponent => "each opponent",
                 PlayerRelation::All => "each player",
+                PlayerRelation::AttackedByTriggeringPlayer => "each player being attacked",
+                PlayerRelation::Defending => "each defending player",
             };
             return format!("{who} whose {attr:?} {comparator:?} {value:?}");
         }
@@ -2839,6 +2928,8 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 PlayerRelation::Controller => "you",
                 PlayerRelation::Opponent => "each opponent",
                 PlayerRelation::All => "each player",
+                PlayerRelation::AttackedByTriggeringPlayer => "each player being attacked",
+                PlayerRelation::Defending => "each defending player",
             };
             let verb = match possession {
                 PossessionAxis::Controller => "controlled",
@@ -3257,6 +3348,7 @@ fn fmt_characteristic_population(source: &CardTypeSetSource) -> String {
                         ThisWayCause::Bounced => "bounced",
                         ThisWayCause::PutIntoGraveyard => "put into a graveyard",
                         ThisWayCause::ControlGained => "gained control of",
+                        ThisWayCause::CounterPut => "given counters",
                         ThisWayCause::Chosen => "chosen",
                     };
                     format!("cards {verb} this way")
@@ -3548,8 +3640,12 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             target,
             attacker,
             duration,
+            scope,
         } => {
             d.push(("target".into(), fmt_target(target)));
+            if !scope.is_single() {
+                d.push(("scope".into(), format!("{scope:?}")));
+            }
             if let Some(attacker) = attacker {
                 d.push(("attacker".into(), format!("{attacker:?}")));
             }
@@ -3886,6 +3982,22 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         }
         Effect::ExchangeLifeWithStat { player, stat } => {
             d.push(("player".into(), fmt_target(player)));
+            d.push((
+                "stat".into(),
+                match stat {
+                    PtStat::Power => "power".into(),
+                    PtStat::Toughness => "toughness".into(),
+                    PtStat::TotalPowerToughness => "total power and toughness".into(),
+                },
+            ));
+        }
+        Effect::ExchangeStat {
+            target,
+            other,
+            stat,
+        } => {
+            d.push(("target".into(), fmt_target(target)));
+            d.push(("other".into(), fmt_target(other)));
             d.push((
                 "stat".into(),
                 match stat {
@@ -4713,6 +4825,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 Some(ObjectSelectionCardinality::AtRandom { count }) => {
                     d.push(("cardinality".into(), format!("{count} at random")));
                 }
+                Some(ObjectSelectionCardinality::OnePerDistinct { quality }) => {
+                    d.push(("cardinality".into(), format!("one per distinct {quality:?}")));
+                }
                 None => {}
             }
             match eligibility {
@@ -5107,7 +5222,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             d.push(("target".into(), fmt_target(target)));
             d.push(("to".into(), fmt_target(recipient)));
         }
-        Effect::RemoveFromCombat { target } => {
+        Effect::RemoveFromCombat { target, .. } => {
             d.push(("target".into(), fmt_target(target)));
         }
         Effect::CopyTokenOf {
@@ -5167,7 +5282,8 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         }
         Effect::BecomeSaddled { target }
         | Effect::BecomeBlocked { target }
-        | Effect::ReselectAttackTarget { target }
+        | Effect::ReselectAttackTarget { target, .. }
+        | Effect::BecomeAttacking { target, .. }
         | Effect::PairWith { target } => {
             d.push(("target".into(), fmt_target(target)));
         }
@@ -5666,7 +5782,7 @@ fn fmt_ability_condition(cond: &AbilityCondition) -> String {
             | ObjectScope::AmassedArmy
             | ObjectScope::EventTarget
             | ObjectScope::OtherRevealedCard
-            | ObjectScope::OwnedLinkedExileCard
+            | ObjectScope::LinkedExileCard { .. }
             | ObjectScope::BatchSource
             | ObjectScope::RingBearer
             | ObjectScope::ChainRootTarget
@@ -5825,6 +5941,9 @@ fn fmt_trigger_condition(
         TC::ActivatedAbilityIsNonMana => "activated ability is not a mana ability".into(),
         TC::LoyaltyCountersRemovedAtLeast { minimum } => {
             format!("loyalty counters removed ≥ {minimum}")
+        }
+        TC::PermanentsSacrificedToActivateAtLeast { minimum } => {
+            format!("permanents sacrificed to activate it ≥ {minimum}")
         }
         TC::DealtDamageBySourceThisTurn => "dealt damage by source this turn".into(),
         TC::DealtDamageThisTurnBySource { source } => {
@@ -6120,9 +6239,14 @@ fn fmt_attack_target_filter(filter: &crate::types::triggers::AttackTargetFilter)
         // CR 310.5 + CR 506.2: battles may be attacked, so this scope covers them
         // as well as planeswalkers — unlike `PlayerOrPlaneswalker`.
         ATF::PlayerOrPermanents => "a player or permanents they control".to_string(),
-        // CR 725.1: the monarch is a player designation, and no player is the
-        // monarch until an effect creates one.
-        ATF::Monarch => "the monarch".to_string(),
+        // CR 725.1 + CR 726.1: the monarch and the initiative are player
+        // designations, and no player holds one until an effect creates it.
+        ATF::DesignationHolder { designation } => match designation {
+            crate::types::ability::Designation::Monarch => "the monarch".to_string(),
+            crate::types::ability::Designation::Initiative => {
+                "the player who has the initiative".to_string()
+            }
+        },
         // CR 508.6: the source's own attack history, so the label names the
         // history rather than a player class the card does not print.
         ATF::PlayerAttackedBySourceThisTurn => {
@@ -6371,7 +6495,12 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
         }
         ContinuousModification::GrantTrigger { .. } => "grant trigger".into(),
         ContinuousModification::GrantReplacement { .. } => "grant replacement".into(),
-        ContinuousModification::RemoveAllAbilities => "remove all abilities".into(),
+        ContinuousModification::RemoveAllAbilities { except: None } => {
+            "remove all abilities".into()
+        }
+        ContinuousModification::RemoveAllAbilities {
+            except: Some(crate::types::ability::RetainedAbilityClass::Mana),
+        } => "remove all abilities except mana abilities".into(),
         ContinuousModification::AddType { core_type } => {
             format!("add type {}", fmt_core_type(core_type))
         }
@@ -6405,6 +6534,7 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
         ContinuousModification::AddAllBasicLandTypes => "all basic land types".into(),
         ContinuousModification::AddAllLandTypes => "all land types".into(),
         ContinuousModification::AddChosenSubtype { .. } => "add chosen subtype".into(),
+        ContinuousModification::AddSubtypesOf { .. } => "add subtypes of object".into(),
         ContinuousModification::AddChosenColor { mode } => match mode {
             crate::types::ability::ColorChangeMode::Set => "set chosen color".into(),
             crate::types::ability::ColorChangeMode::Add => "add chosen color".into(),
@@ -6441,6 +6571,9 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
                 crate::types::ability::Designation::Monarch => {
                     "change controller to monarch".into()
                 }
+                crate::types::ability::Designation::Initiative => {
+                    "change controller to the initiative holder".into()
+                }
             }
         }
         ContinuousModification::SetBasicLandType { land_type } => {
@@ -6454,6 +6587,9 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
             }
             crate::types::ability::TextSubstitutionSpec::Chosen { .. } => {
                 "substitute chosen text word".into()
+            }
+            crate::types::ability::TextSubstitutionSpec::ChosenReplaced { with, .. } => {
+                format!("substitute chosen text word with {with}")
             }
         },
         ContinuousModification::AssignNoCombatDamage => "assign no combat damage".into(),
@@ -11199,6 +11335,14 @@ fn effective_oracle_lines_for_card(oracle_text: &str, card_name: &str) -> Vec<Ef
             continue;
         }
 
+        // CR 702.106a + CR 702.106f + CR 905.4a: the agenda keyword line
+        // ("Hidden agenda" / "Double agenda") is read from the face by
+        // `conspiracy::agenda_name_count`, which starts the conspiracy face
+        // down and asks for the secret name(s) — it yields no parsed ability.
+        if crate::game::conspiracy::is_agenda_keyword_line(stripped) {
+            continue;
+        }
+
         // Fork (MagicFinder): the parser reads the restriction after the card
         // name becomes "~" ("You can't cast Jace Reawakened during your first,
         // second, or third turns of the game."), so the line is recognized in
@@ -12984,6 +13128,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::CastVariantPaidPersistent { .. }
         | TriggerCondition::ActivatedAbilityIsNonMana
         | TriggerCondition::LoyaltyCountersRemovedAtLeast { .. }
+        | TriggerCondition::PermanentsSacrificedToActivateAtLeast { .. }
         | TriggerCondition::DealtDamageBySourceThisTurn
         | TriggerCondition::DealtDamageThisTurnBySource { .. }
         | TriggerCondition::FirstTimeObjectTappedThisTurn
@@ -13222,6 +13367,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -13488,7 +13634,12 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ObjectScope::EventTarget => ("EventTargetPower", Handled),
             ObjectScope::CostPaidObject => ("CostPaidObjectPower", Handled),
             ObjectScope::OtherRevealedCard => ("OtherRevealedCardPower", Unhandled),
-            ObjectScope::OwnedLinkedExileCard => ("OwnedLinkedExileCardPower", Unhandled),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::OwnedByController,
+            } => ("OwnedLinkedExileCardPower", Unhandled),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::MostRecent { .. },
+            } => ("LastLinkedExileCardPower", Handled),
             ObjectScope::AmassedArmy => ("AmassedArmyPower", Handled),
             ObjectScope::BatchSource => ("BatchSourcePower", Handled),
             ObjectScope::RingBearer => ("RingBearerPower", Handled),
@@ -13509,7 +13660,12 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ObjectScope::EventTarget => ("EventTargetBasePower", Handled),
             ObjectScope::CostPaidObject => ("CostPaidObjectBasePower", Handled),
             ObjectScope::OtherRevealedCard => ("OtherRevealedCardBasePower", Unhandled),
-            ObjectScope::OwnedLinkedExileCard => ("OwnedLinkedExileCardBasePower", Unhandled),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::OwnedByController,
+            } => ("OwnedLinkedExileCardBasePower", Unhandled),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::MostRecent { .. },
+            } => ("LastLinkedExileCardBasePower", Handled),
             ObjectScope::AmassedArmy => ("AmassedArmyBasePower", Handled),
             ObjectScope::BatchSource => ("BatchSourceBasePower", Handled),
             ObjectScope::RingBearer => ("RingBearerBasePower", Handled),
@@ -13530,7 +13686,12 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ObjectScope::EventTarget => ("EventTargetToughness", Handled),
             ObjectScope::CostPaidObject => ("CostPaidObjectToughness", Handled),
             ObjectScope::OtherRevealedCard => ("OtherRevealedCardToughness", Unhandled),
-            ObjectScope::OwnedLinkedExileCard => ("OwnedLinkedExileCardToughness", Unhandled),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::OwnedByController,
+            } => ("OwnedLinkedExileCardToughness", Unhandled),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::MostRecent { .. },
+            } => ("LastLinkedExileCardToughness", Handled),
             ObjectScope::AmassedArmy => ("AmassedArmyToughness", Handled),
             ObjectScope::BatchSource => ("BatchSourceToughness", Handled),
             ObjectScope::RingBearer => ("RingBearerToughness", Handled),
@@ -13551,7 +13712,12 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ObjectScope::EventTarget => ("EventTargetManaValue", Handled),
             ObjectScope::CostPaidObject => ("CostPaidObjectManaValue", Handled),
             ObjectScope::OtherRevealedCard => ("OtherRevealedCardManaValue", Handled),
-            ObjectScope::OwnedLinkedExileCard => ("OwnedLinkedExileCardManaValue", Handled),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::OwnedByController,
+            } => ("OwnedLinkedExileCardManaValue", Handled),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::MostRecent { .. },
+            } => ("LastLinkedExileCardManaValue", Handled),
             ObjectScope::AmassedArmy => ("AmassedArmyManaValue", Handled),
             ObjectScope::BatchSource => ("BatchSourceManaValue", Handled),
             ObjectScope::RingBearer => ("RingBearerManaValue", Handled),
@@ -13577,7 +13743,12 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ObjectScope::EventTarget => ("EventTargetObjectColorCount", Handled),
             ObjectScope::CostPaidObject => ("CostPaidObjectColorCount", Handled),
             ObjectScope::OtherRevealedCard => ("OtherRevealedCardColorCount", Handled),
-            ObjectScope::OwnedLinkedExileCard => ("OwnedLinkedExileCardColorCount", Handled),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::OwnedByController,
+            } => ("OwnedLinkedExileCardColorCount", Handled),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::MostRecent { .. },
+            } => ("LastLinkedExileCardColorCount", Unhandled),
             ObjectScope::AmassedArmy => ("AmassedArmyObjectColorCount", Handled),
             ObjectScope::BatchSource => ("BatchSourceObjectColorCount", Handled),
             ObjectScope::RingBearer => ("RingBearerObjectColorCount", Handled),
@@ -13598,7 +13769,12 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ObjectScope::EventTarget => ("EventTargetObjectNameWordCount", Handled),
             ObjectScope::CostPaidObject => ("CostPaidObjectNameWordCount", Handled),
             ObjectScope::OtherRevealedCard => ("OtherRevealedCardNameWordCount", Handled),
-            ObjectScope::OwnedLinkedExileCard => ("OwnedLinkedExileCardNameWordCount", Handled),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::OwnedByController,
+            } => ("OwnedLinkedExileCardNameWordCount", Handled),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::MostRecent { .. },
+            } => ("LastLinkedExileCardNameWordCount", Unhandled),
             ObjectScope::AmassedArmy => ("AmassedArmyObjectNameWordCount", Handled),
             ObjectScope::BatchSource => ("BatchSourceObjectNameWordCount", Handled),
             ObjectScope::RingBearer => ("RingBearerObjectNameWordCount", Handled),
@@ -13638,9 +13814,12 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
                 ("OtherRevealedCardNameStickerLetterCount", Unhandled)
             }
             // `object_for_scope` has no referent for this scope → fail-closed 0.
-            ObjectScope::OwnedLinkedExileCard => {
-                ("OwnedLinkedExileCardNameStickerLetterCount", Unhandled)
-            }
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::OwnedByController,
+            } => ("OwnedLinkedExileCardNameStickerLetterCount", Unhandled),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::MostRecent { .. },
+            } => ("LastLinkedExileCardNameStickerLetterCount", Unhandled),
             // `object_for_scope` has no referent for this scope → fail-closed 0.
             ObjectScope::AmassedArmy => ("AmassedArmyNameStickerLetterCount", Unhandled),
             // `object_for_scope` has no referent for this scope → fail-closed 0.
@@ -13659,9 +13838,12 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ObjectScope::EventTarget => ("EventTargetObjectTypelineComponentCount", Handled),
             ObjectScope::CostPaidObject => ("CostPaidObjectTypelineComponentCount", Handled),
             ObjectScope::OtherRevealedCard => ("OtherRevealedCardTypelineComponentCount", Handled),
-            ObjectScope::OwnedLinkedExileCard => {
-                ("OwnedLinkedExileCardTypelineComponentCount", Handled)
-            }
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::OwnedByController,
+            } => ("OwnedLinkedExileCardTypelineComponentCount", Handled),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::MostRecent { .. },
+            } => ("LastLinkedExileCardTypelineComponentCount", Unhandled),
             ObjectScope::AmassedArmy => ("AmassedArmyObjectTypelineComponentCount", Handled),
             ObjectScope::BatchSource => ("BatchSourceObjectTypelineComponentCount", Handled),
             ObjectScope::RingBearer => ("RingBearerObjectTypelineComponentCount", Handled),
@@ -13688,7 +13870,12 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ObjectScope::EventTarget => ("EventTargetKeywordMagnitude", Handled),
             ObjectScope::CostPaidObject => ("CostPaidKeywordMagnitude", Handled),
             ObjectScope::OtherRevealedCard => ("OtherRevealedCardKeywordMagnitude", Handled),
-            ObjectScope::OwnedLinkedExileCard => ("OwnedLinkedExileCardKeywordMagnitude", Handled),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::OwnedByController,
+            } => ("OwnedLinkedExileCardKeywordMagnitude", Handled),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::MostRecent { .. },
+            } => ("LastLinkedExileCardKeywordMagnitude", Unhandled),
             ObjectScope::AmassedArmy => ("AmassedArmyKeywordMagnitude", Handled),
             ObjectScope::BatchSource => ("BatchSourceKeywordMagnitude", Handled),
             ObjectScope::RingBearer => ("RingBearerKeywordMagnitude", Handled),
@@ -13709,7 +13896,12 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ObjectScope::EventTarget => ("EventTargetKeywordKindCount", Handled),
             ObjectScope::CostPaidObject => ("CostPaidKeywordKindCount", Handled),
             ObjectScope::OtherRevealedCard => ("OtherRevealedCardKeywordKindCount", Handled),
-            ObjectScope::OwnedLinkedExileCard => ("OwnedLinkedExileCardKeywordKindCount", Handled),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::OwnedByController,
+            } => ("OwnedLinkedExileCardKeywordKindCount", Handled),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::MostRecent { .. },
+            } => ("LastLinkedExileCardKeywordKindCount", Unhandled),
             ObjectScope::AmassedArmy => ("AmassedArmyKeywordKindCount", Handled),
             ObjectScope::BatchSource => ("BatchSourceKeywordKindCount", Handled),
             ObjectScope::RingBearer => ("RingBearerKeywordKindCount", Handled),
@@ -13727,9 +13919,12 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ObjectScope::EventTarget => ("EventTargetManaSymbolsInManaCost", Handled),
             ObjectScope::CostPaidObject => ("CostPaidObjectManaSymbolsInManaCost", Handled),
             ObjectScope::OtherRevealedCard => ("OtherRevealedCardManaSymbolsInManaCost", Handled),
-            ObjectScope::OwnedLinkedExileCard => {
-                ("OwnedLinkedExileCardManaSymbolsInManaCost", Handled)
-            }
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::OwnedByController,
+            } => ("OwnedLinkedExileCardManaSymbolsInManaCost", Handled),
+            ObjectScope::LinkedExileCard {
+                selector: LinkedExileSelector::MostRecent { .. },
+            } => ("LastLinkedExileCardManaSymbolsInManaCost", Unhandled),
             ObjectScope::AmassedArmy => ("AmassedArmyManaSymbolsInManaCost", Handled),
             ObjectScope::BatchSource => ("BatchSourceManaSymbolsInManaCost", Handled),
             ObjectScope::RingBearer => ("RingBearerManaSymbolsInManaCost", Handled),
@@ -13889,6 +14084,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::CostXPaid => ("CostXPaid", Handled),
         QuantityRef::KickerCount => ("KickerCount", Handled),
         QuantityRef::AdditionalCostPaymentCount => ("AdditionalCostPaymentCount", Handled),
+        QuantityRef::AdditionalCostCountersRemoved => ("AdditionalCostCountersRemoved", Handled),
         QuantityRef::AdditionalCostPaymentCountFor { .. } => {
             ("AdditionalCostPaymentCountFor", Handled)
         }
@@ -13977,6 +14173,9 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
         // CR 115.1: resolved from the declared player target by
         // `speed_effects::players_for_filter`.
         PlayerFilter::TargetPlayer => ("TargetPlayer", Handled),
+        // CR 115.10 + CR 608.2c: the iterated player, bound per copy by the
+        // `player_scope` fan-out and read by `speed_effects::players_for_filter`.
+        PlayerFilter::ScopedPlayer => ("ScopedPlayer", Handled),
         PlayerFilter::DeclaredPlayers { .. } => ("DeclaredPlayers", Handled),
         PlayerFilter::ControlsCount { .. } => ("ControlsCount", Handled),
         PlayerFilter::PlayerAttribute { attr, .. } => {
@@ -15215,6 +15414,14 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             continue;
         }
 
+        // CR 702.106a + CR 702.106f + CR 905.4a: the agenda keyword line
+        // ("Hidden agenda" / "Double agenda") is read from the face by
+        // `conspiracy::agenda_name_count`, which starts the conspiracy face
+        // down and asks for the secret name(s) — it yields no parsed ability.
+        if crate::game::conspiracy::is_agenda_keyword_line(stripped) {
+            continue;
+        }
+
         // Skip very short lines (single keywords, type lines)
         if lower.len() < 5 {
             continue;
@@ -15512,7 +15719,7 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                     && effective_lower.contains("hand")
                     && effective_lower.contains("revealed")
             }
-            StaticMode::RevealFirstDraw => effective_lower.contains("reveal the first card"),
+            StaticMode::RevealFirstDraw { .. } => effective_lower.contains("reveal the first card"),
             StaticMode::SurveilLookAdditional { .. } => {
                 effective_lower.contains("each time you surveil")
             }
@@ -15716,7 +15923,10 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                     && effective_lower.contains("as though they didn't have")
                     && effective_lower.contains(&kw)
             }
-            StaticMode::IgnoreLandwalkForBlocking { qualifier: None } => false,
+            StaticMode::IgnoreLandwalkForBlocking { qualifier: None } => {
+                effective_lower.contains("creatures with landwalk abilities")
+                    && effective_lower.contains("as though they didn't have those abilities")
+            }
             StaticMode::CanActivateAbilitiesAsThoughHaste => {
                 effective_lower.contains("as though those creatures had haste")
                     || effective_lower.contains("as though that creature had haste")
@@ -15767,7 +15977,11 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                             && effective_lower.contains("as though they didn't have")
                             && effective_lower.contains(&kw)
                     }
-                    StaticMode::IgnoreLandwalkForBlocking { qualifier: None } => false,
+                    StaticMode::IgnoreLandwalkForBlocking { qualifier: None } => {
+                        effective_lower.contains("creatures with landwalk abilities")
+                            && effective_lower
+                                .contains("as though they didn't have those abilities")
+                    }
                     // CR 509.1b + CR 609.4 + CR 702.28b: mirror predicate for the
                     // shadow block permission nested under a GenericEffect.
                     StaticMode::CanBlockShadow => {
@@ -20228,7 +20442,9 @@ mod tests {
             AttackTargetFilter::Owner,
             AttackTargetFilter::OwnerOrPlaneswalker,
             AttackTargetFilter::PlayerOrPermanents,
-            AttackTargetFilter::Monarch,
+            AttackTargetFilter::DesignationHolder {
+                designation: crate::types::ability::Designation::Monarch,
+            },
             AttackTargetFilter::PlayerAttackedBySourceThisTurn,
         ]
         .iter()

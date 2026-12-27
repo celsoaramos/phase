@@ -287,6 +287,13 @@ pub(crate) fn parse_quantity_ref_with_context(
     text: &str,
     ctx: &mut ParseContext,
 ) -> Option<QuantityRef> {
+    // CR 608.2i: an entry-event count is the ledger's reading or a gap, never
+    // a live census (see `nom_quantity::counts_live_entry_event_population`).
+    parse_quantity_ref_with_context_arms(text, ctx)
+        .filter(|qty| !nom_quantity::counts_live_entry_event_population(qty))
+}
+
+fn parse_quantity_ref_with_context_arms(text: &str, ctx: &mut ParseContext) -> Option<QuantityRef> {
     let trimmed = text.trim().trim_end_matches('.');
 
     // Try nom combinator first for simple exact-match patterns.
@@ -1931,18 +1938,26 @@ fn parse_opponents_attacked_clause(
     input: &str,
 ) -> nom::IResult<&str, CombatHistoryScope, OracleError<'_>> {
     all_consuming(preceded(
-        (
-            alt((
-                tag::<_, _, OracleError<'_>>("opponents"),
-                tag("opponent"),
-                tag("players"),
-                tag("player"),
-            )),
-            tag(" you attacked"),
-        ),
         alt((
-            value(CombatHistoryScope::ThisCombat, tag(" this combat")),
-            value(CombatHistoryScope::ThisTurn, opt(tag(" this turn"))),
+            tag::<_, _, OracleError<'_>>("opponents"),
+            tag("opponent"),
+            tag("players"),
+            tag("player"),
+        )),
+        alt((
+            preceded(
+                tag(" you attacked"),
+                alt((
+                    value(CombatHistoryScope::ThisCombat, tag(" this combat")),
+                    value(CombatHistoryScope::ThisTurn, opt(tag(" this turn"))),
+                )),
+            ),
+            // CR 508.6: "opponent you're attacking" — the players a creature
+            // you control is attacking right now (Astral Confrontation).
+            value(
+                CombatHistoryScope::Now,
+                alt((tag(" you're attacking"), tag(" you are attacking"))),
+            ),
         )),
     ))
     .parse(input)
@@ -3326,6 +3341,32 @@ fn parse_filtered_revealed_this_way(lower: &str) -> Option<QuantityRef> {
         }
     }
     None
+}
+
+/// CR 608.2c: "<type> card[s] among those cards" — the members of the set the
+/// earlier instruction published that match the type ("put a +1/+1 counter on
+/// it for each creature card among those cards" after an exile of the top
+/// cards, Journey to the Lost City). The noun must narrow the set: a bare
+/// "card among those cards" is not this shape.
+fn parse_filtered_among_those_cards(lower: &str) -> Option<QuantityRef> {
+    let (_, phrase) = all_consuming(terminated(
+        take_until(" among those cards"),
+        preceded(
+            tag::<_, _, OracleError<'_>>(" among "),
+            nom_quantity::parse_bare_card_set_anaphor,
+        ),
+    ))
+    .parse(lower)
+    .ok()?;
+    let (filter, remainder) = crate::parser::oracle_target::parse_type_phrase_folding(phrase);
+    if !remainder.trim().is_empty() || !filter_is_nontrivial_for_tracked_set(&filter) {
+        return None;
+    }
+    Some(QuantityRef::FilteredTrackedSetSize {
+        filter: Box::new(filter),
+        caused_by: None,
+        destination: None,
+    })
 }
 
 fn parse_filtered_destroyed_this_way(lower: &str) -> Option<QuantityRef> {
@@ -4714,6 +4755,11 @@ fn parse_for_each_clause_with_they_controller(
     }
     // "card put into a graveyard this way" / "creature card exiled this way" / etc.
     // "this way" references objects from the preceding effect's tracked set.
+    // CR 608.2c: "<type> card[s] among those cards" — the narrowed members of
+    // the set an earlier instruction published (Journey to the Lost City).
+    if let Some(qty) = parse_filtered_among_those_cards(&lower) {
+        return Some(qty);
+    }
     if clause.contains("this way") {
         // CR 400.7 + CR 608.2c: "card exiled from [possessive] hand this way" —
         // hand-origin exiles only (Deadly Cover-Up). Resolves against the
@@ -6799,6 +6845,33 @@ mod tests {
                     scope: CombatHistoryScope::ThisTurn,
                 },
             }),
+        );
+    }
+
+    /// CR 508.6: "opponent you're attacking" (Astral Confrontation) reads the
+    /// live attack — `CombatHistoryScope::Now`, not this turn's history.
+    #[test]
+    fn for_each_opponent_you_are_attacking_is_live_player_count() {
+        for phrase in ["opponent you're attacking", "opponents you are attacking"] {
+            assert_eq!(
+                parse_for_each_clause(phrase),
+                Some(QuantityRef::PlayerCount {
+                    filter: PlayerFilter::OpponentAttacked {
+                        subject: AttackSubject::You,
+                        scope: CombatHistoryScope::Now,
+                    },
+                }),
+                "{phrase:?}"
+            );
+        }
+        assert_ne!(
+            parse_for_each_clause("opponent you're attacking with"),
+            Some(QuantityRef::PlayerCount {
+                filter: PlayerFilter::OpponentAttacked {
+                    subject: AttackSubject::You,
+                    scope: CombatHistoryScope::Now,
+                },
+            })
         );
     }
 

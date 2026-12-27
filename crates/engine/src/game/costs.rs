@@ -1236,7 +1236,7 @@ pub(crate) fn pay_ability_cost_for_activation_with_loyalty_tally(
     context: &mut crate::types::ability::SpellContext,
     events: &mut Vec<GameEvent>,
 ) -> Result<PaymentOutcome, EngineError> {
-    pay_ability_cost_for_activation_with_cost_move_replacement(
+    let outcome = pay_ability_cost_for_activation_with_cost_move_replacement(
         state,
         player,
         source_id,
@@ -1246,7 +1246,35 @@ pub(crate) fn pay_ability_cost_for_activation_with_loyalty_tally(
         Some(&mut context.loyalty_counters_removed),
         context.granted_activation_mana_spending.as_deref(),
         events,
-    )
+    )?;
+    // CR 602.2b + CR 701.21a: a "Sacrifice ~" leg this payment reached sacrificed
+    // the source for the activation's own cost. A leg still unpaid in a paused
+    // payment's remainder is credited when that remainder is paid. Non-self
+    // sacrifice costs are selected and credited by `handle_sacrifice_for_cost`.
+    let unpaid = match &outcome {
+        PaymentOutcome::Paid => 0,
+        PaymentOutcome::Paused { remaining_cost } => {
+            remaining_cost.as_ref().map_or(0, self_sacrifice_cost_legs)
+        }
+        PaymentOutcome::Failed { .. } => self_sacrifice_cost_legs(cost),
+    };
+    context.credit_permanents_sacrificed_for_cost(
+        self_sacrifice_cost_legs(cost).saturating_sub(unpaid),
+    );
+    Ok(outcome)
+}
+
+/// CR 701.21a: how many "Sacrifice ~" legs a cost holds — each sacrifices the
+/// source permanent when paid. A choice between costs (`OneOf`) names no leg
+/// until its alternative is chosen, so it contributes none here.
+fn self_sacrifice_cost_legs(cost: &AbilityCost) -> u32 {
+    match cost {
+        AbilityCost::Sacrifice(sacrifice) => {
+            u32::from(matches!(sacrifice.target, TargetFilter::SelfRef))
+        }
+        AbilityCost::Composite { costs } => costs.iter().map(self_sacrifice_cost_legs).sum(),
+        _ => 0,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2108,15 +2136,34 @@ fn pay_ability_cost_inner(
         AbilityCost::Discard {
             self_scope: crate::types::ability::DiscardSelfScope::SourceCard,
             ..
-        } => match super::effects::discard::discard_as_cost(state, source_id, player, events) {
-            super::effects::discard::DiscardOutcome::Complete => {}
-            super::effects::discard::DiscardOutcome::NeedsReplacementChoice(choice_player) => {
-                pause_cost_payment_for_replacement_choice(state, choice_player);
-                return Ok(PaymentOutcome::Paused {
-                    remaining_cost: None,
-                });
+        } => {
+            // CR 702.29c + CR 702.29f: discarding a card to pay an activation
+            // cost of its own cycling or typecycling ability is cycling it.
+            // Mark it for the span of this discard only.
+            let cycled = matches!(
+                scope,
+                PaymentScope::Activation {
+                    ability_index: Some(index),
+                    ..
+                } if super::casting::activation_ability_definition(state, source_id, *index)
+                    .is_some_and(|ability| {
+                        ability.ability_tag == Some(crate::types::ability::AbilityTag::Cycling)
+                    })
+            );
+            let prior = state.cycling_cost_discard;
+            state.cycling_cost_discard = cycled;
+            let outcome = super::effects::discard::discard_as_cost(state, source_id, player, events);
+            state.cycling_cost_discard = prior;
+            match outcome {
+                super::effects::discard::DiscardOutcome::Complete => {}
+                super::effects::discard::DiscardOutcome::NeedsReplacementChoice(choice_player) => {
+                    pause_cost_payment_for_replacement_choice(state, choice_player);
+                    return Ok(PaymentOutcome::Paused {
+                        remaining_cost: None,
+                    });
+                }
             }
-        },
+        }
         // CR 702.37e + CR 118.1 + CR 118.3: Turn-face-up discard cost.
         AbilityCost::Discard {
             count,
@@ -3809,24 +3856,9 @@ pub(crate) fn is_resolution_optional_payment_prompt_branch(cost: &AbilityCost) -
 /// "{N}, Pay M life."; every other leg (discard, sacrifice, energy) has no
 /// resume channel on this path.
 fn unless_composite_cost_shape(costs: &[AbilityCost]) -> bool {
-    // Fail closed: an empty composite is not a cost the adapter invents a
-    // payment for.
-    if costs.is_empty() {
-        return false;
-    }
-    let mut mana_seen = false;
-    let mut life_seen = false;
-    costs.iter().all(|cost| match cost {
-        AbilityCost::Mana { .. } if !mana_seen && !life_seen => {
-            mana_seen = true;
-            true
-        }
-        AbilityCost::PayLife { .. } => {
-            life_seen = true;
-            true
-        }
-        _ => false,
-    })
+    // CR 118.3: the shared mana-then-life shape authority, also the
+    // cumulative-upkeep support boundary for compound costs.
+    AbilityCost::is_mana_then_life_legs(costs)
 }
 
 /// Whether a leg spends or produces one of the shared resources (mana, life)

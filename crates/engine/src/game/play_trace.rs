@@ -1123,6 +1123,7 @@ fn answer_optionality(prompt: &WaitingFor, answer: Answer) -> AnswerOptionality 
         | WaitingFor::SpliceOffer { .. }
         | WaitingFor::DefilerPayment { .. }
         | WaitingFor::MiracleReveal { .. }
+        | WaitingFor::FirstDrawRevealChoice { .. }
         | WaitingFor::RippleRevealChoice { .. }
         | WaitingFor::CipherEncodeChoice { .. }
         | WaitingFor::PairChoice { .. }
@@ -2473,6 +2474,7 @@ mod tests {
             slot_pools: vec![],
             keep_is_distinct: Vec::new(),
             legal_new_targets: vec![],
+            new_target: None,
         }
     }
 

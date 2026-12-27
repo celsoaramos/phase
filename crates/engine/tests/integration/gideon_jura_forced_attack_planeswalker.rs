@@ -102,6 +102,7 @@ fn hand_turn_to_p1(runner: &mut GameRunner) {
     let valid = get_valid_attacker_ids(runner.state());
     runner.state_mut().waiting_for = WaitingFor::DeclareAttackers {
         player: P1,
+        declaring_for: None,
         valid_attacker_ids: valid,
         valid_attack_targets: vec![],
         valid_attack_targets_by_attacker: None,

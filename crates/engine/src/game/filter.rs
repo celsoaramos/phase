@@ -27,9 +27,10 @@ use crate::types::ability::{
     AttachmentKind, AttachmentReferent, AttackDefenderMatch, AttackerBlockStatus,
     BlockPairDirection, CardTypeSetSource, CastManaSpentMetric, ChoiceValue, ChosenAttribute,
     CombatRelation, CombatRelationSubject, ContinuousModification, ControllerRef, CountScope,
-    CrewRelation, FilterGrammarNode, FilterProp, Parity, ParitySource, PlayerFilter, PtStat,
-    PtValueScope, QuantityExpr, QuantityRef, ReplacementDefinition, ResolvedAbility, SharedQuality,
-    SharedQualityRelation, TargetFilter, TargetRef, ThisTurnCardAction, TypeFilter, TypedFilter,
+    CrewRelation, FilterGrammarNode, FilterProp, LabelChoiceRecord, Parity, ParitySource,
+    PlayerFilter, PtStat, PtValueScope, QuantityExpr, QuantityRef, ReplacementDefinition,
+    ResolvedAbility, SharedQuality, SharedQualityRelation, TargetFilter, TargetRef,
+    ThisTurnCardAction, TypeFilter, TypedFilter,
 };
 use crate::types::attack_target::AttackTarget;
 use crate::types::card::CardFace;
@@ -267,6 +268,8 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         // Structurally board-population dependent.
         FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::NameMatchesAnyPermanent { .. } => true,
+        // CR 105.2: the most common color is a tally over every permanent.
+        FilterProp::SharesColorWithMostCommonColor => true,
         // Membership depends on the names of every battlefield permanent matched
         // by the inner filter ("with a different name than each X you control"),
         // so any entry/exit of a matching permanent can flip membership for a
@@ -330,6 +333,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::HasAttachment { .. }
         | FilterProp::HasAnyAttachmentOf { .. }
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }
@@ -412,6 +416,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -934,6 +939,7 @@ fn filter_prop_characteristic_reads_at(
         // ---- CR 613.1e (layer 5): color reads. ----
         FilterProp::HasColor { .. }
         | FilterProp::NotColor { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::ColorCount { .. } => CharacteristicKinds::COLOR,
         // CR 105.1 + CR 613.1b: the color its controller chose reads both the
@@ -1004,7 +1010,10 @@ fn filter_prop_characteristic_reads_at(
         // CR 608.2c: negation does not change WHICH state the inner prop reads.
         FilterProp::Not { prop } => filter_prop_characteristic_reads_at(prop, depth, binding),
         // CR 115.9b/c: the stack entry's targets are matched by the inner filter.
-        FilterProp::TargetsOnly { filter } | FilterProp::Targets { filter } => {
+        // CR 113.7: likewise the ability's source.
+        FilterProp::TargetsOnly { filter }
+        | FilterProp::Targets { filter }
+        | FilterProp::AbilitySourceMatches { filter } => {
             target_filter_characteristic_reads_at(filter, depth)
         }
         // CR 603.4: the shared quality names exactly which characteristic is
@@ -1032,6 +1041,9 @@ fn filter_prop_characteristic_reads_at(
         // right operand does not make the relation immutable.
         | FilterProp::CastThisTurn { .. }
         | FilterProp::Owned { .. }
+        // CR 110.2: the entry controller is fixed history, but its `ControllerRef`
+        // left operand resolves against the source's live controller, as `Owned`.
+        | FilterProp::EnteredUnderControlOf { .. }
         // CR 302.6: reads the `summoning_sick` continuity flag, which layer 2
         // re-arms for every permanent whose controller changed (CR 613.1b).
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -1264,6 +1276,8 @@ fn entered_object_perturbs_filter_prop(
         // matches any permanent).
         FilterProp::MostPrevalentCreatureTypeIn { .. } => true,
         FilterProp::NameMatchesAnyPermanent { .. } => true,
+        // CR 105.2: an entering colored permanent can change the tally.
+        FilterProp::SharesColorWithMostCommonColor => true,
         // CR 701.15b: An entering printed source can goad a pre-existing
         // creature; conservatively refresh the live designation query.
         FilterProp::Goaded => true,
@@ -1328,6 +1342,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::HasAttachment { .. }
         | FilterProp::HasAnyAttachmentOf { .. }
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }
@@ -1410,6 +1425,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -2230,7 +2246,7 @@ fn names_exiled_by_source(filter: &TargetFilter) -> bool {
 /// evaluation scanned the flat link store (O(candidates x links)). That membership is now read
 /// once per scan, so the direct `ExiledBySource` probe costs one store read per scan. Nested
 /// quantity reads still look up per candidate as on main: a `Cmc` threshold goes through
-/// `resolve_filter_threshold`, and an `ObjectScope::OwnedLinkedExileCard` read through
+/// `resolve_filter_threshold`, and an `ObjectScope::LinkedExileCard { selector: OwnedByController }` read through
 /// `linked_exile_cards_for_source` (e.g. Triple Triad). The view is built only when
 /// `filter` names `ExiledBySource` anywhere; a context the view does not serve falls back to
 /// the direct probe, so the view can change the cost of a scan but never an answer.
@@ -3376,17 +3392,17 @@ fn filter_prop_contains_input(
                     )
                 })
             }
-            FilterProp::Targets { filter } | FilterProp::TargetsOnly { filter } => {
-                filter_contains_input(
-                    filter,
-                    predicate,
-                    raw_reference,
-                    scalar_filter,
-                    population_leaf,
-                    object_information_available,
-                    slot_context,
-                )
-            }
+            FilterProp::Targets { filter }
+            | FilterProp::TargetsOnly { filter }
+            | FilterProp::AbilitySourceMatches { filter } => filter_contains_input(
+                filter,
+                predicate,
+                raw_reference,
+                scalar_filter,
+                population_leaf,
+                object_information_available,
+                slot_context,
+            ),
             FilterProp::Not { prop } => filter_prop_contains_input(
                 prop,
                 predicate,
@@ -3504,6 +3520,7 @@ fn filter_prop_contains_input(
             | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
+            | FilterProp::SharesColorWithMostCommonColor
             | FilterProp::IsChosenColor
             | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
@@ -3528,6 +3545,7 @@ fn filter_prop_contains_input(
             | FilterProp::InAnyZone { .. }
             | FilterProp::WasDealtDamageThisTurn { .. }
             | FilterProp::EnteredThisTurn
+            | FilterProp::EnteredUnderControlOf { .. }
             | FilterProp::ControlledContinuouslySinceTurnBegan
             | FilterProp::ZoneChangedThisTurn { .. }
             | FilterProp::CardActionThisTurn { .. }
@@ -3683,6 +3701,7 @@ fn player_filter_contains_input(
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::GrantingObjectCaster => false,
     }
@@ -3994,6 +4013,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -4277,6 +4297,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
     match prop {
         FilterProp::CastThisTurn { caster: controller }
         | FilterProp::Owned { controller }
+        | FilterProp::EnteredUnderControlOf { controller }
         | FilterProp::AttachedTo {
             to: AttachmentReferent::Player { player: controller },
         }
@@ -4355,6 +4376,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -4401,6 +4423,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -4977,6 +5000,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -5006,6 +5030,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -5023,6 +5048,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -5543,6 +5569,11 @@ fn matches_stack_entry_filter(
                 ),
                 FilterProp::InZone { zone } => *zone == Zone::Stack,
                 FilterProp::InAnyZone { zones } => zones.contains(&Zone::Stack),
+                // CR 113.7: "an ability from an artifact source" asks the
+                // ability's source, never the stack entry itself.
+                FilterProp::AbilitySourceMatches { filter } => {
+                    stack_entry_source_matches(state, entry, filter, ctx)
+                }
                 _ => {
                     state.objects.contains_key(&stack_obj_id)
                         && matches_target_filter(state, stack_obj_id, filter, ctx)
@@ -5561,6 +5592,28 @@ fn matches_stack_entry_filter(
                 && matches_target_filter(state, stack_obj_id, filter, ctx)
         }
     }
+}
+
+/// CR 113.7 + CR 113.7a + CR 109.2: whether the source of an ability on the
+/// stack (the object whose ability was activated or triggered) matches
+/// `filter`. A spell entry has no separate source and never matches. "Source"
+/// names no zone, so the live object is read wherever it is; a source that no
+/// longer exists is read from its last known information.
+pub(crate) fn stack_entry_source_matches(
+    state: &GameState,
+    entry: &crate::types::game_state::StackEntry,
+    filter: &TargetFilter,
+    ctx: &FilterContext<'_>,
+) -> bool {
+    if matches!(entry.kind, StackEntryKind::Spell { .. }) {
+        return false;
+    }
+    if state.objects.contains_key(&entry.source_id) {
+        return matches_target_filter(state, entry.source_id, filter, ctx);
+    }
+    state.lki_cache.get(&entry.source_id).is_some_and(|lki| {
+        matches_target_filter_on_lki_snapshot(state, entry.source_id, lki, filter, ctx)
+    })
 }
 
 fn stack_entry_controller_matches(
@@ -7810,6 +7863,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -7838,6 +7892,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -7855,6 +7910,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -11234,6 +11290,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::IsChosenCreatureType
             | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
+            | FilterProp::SharesColorWithMostCommonColor
             | FilterProp::IsChosenColor
             | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
@@ -11260,6 +11317,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::WasDealtDamageThisTurn { .. }
             | FilterProp::DealtDamageThisTurn { .. }
             | FilterProp::EnteredThisTurn
+            | FilterProp::EnteredUnderControlOf { .. }
             | FilterProp::ControlledContinuouslySinceTurnBegan
             | FilterProp::ZoneChangedThisTurn { .. }
             | FilterProp::CardActionThisTurn { .. }
@@ -11277,6 +11335,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::FaceDown
             | FilterProp::Transformed
             | FilterProp::TargetsOnly { .. }
+            | FilterProp::AbilitySourceMatches { .. }
             | FilterProp::Targets { .. }
             | FilterProp::CouldBeTargetedByTriggeringSpell
             | FilterProp::HasXInManaCost
@@ -11717,10 +11776,12 @@ fn spell_record_matches_type_filter(
 fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) -> bool {
     match prop {
         FilterProp::WithKeyword { value } => record.keywords.iter().any(|k| k == value),
-        FilterProp::HasKeywordKind { value } => record.keywords.iter().any(|k| k.kind() == *value),
+        FilterProp::HasKeywordKind { value } => {
+            record.keywords.iter().any(|k| value.is_found_in(k.kind()))
+        }
         FilterProp::WithoutKeyword { value } => !record.keywords.iter().any(|k| k == value),
         FilterProp::WithoutKeywordKind { value } => {
-            !record.keywords.iter().any(|k| k.kind() == *value)
+            !record.keywords.iter().any(|k| value.is_found_in(k.kind()))
         }
         // CR 303.4: "could enchant [target]" needs live target context and
         // Aura attachment legality; stack snapshots only record keyword values.
@@ -11903,6 +11964,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -11930,6 +11992,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -11948,6 +12011,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         // CR 201.2: Source-/target-relative name predicates require
         // resolution context the spell-history scan doesn't currently plumb
@@ -13640,9 +13704,26 @@ fn matches_filter_prop(
         // CR 607.2d / CR 607.2m (by analogy): the object's CONTROLLER last chose
         // this anchor label ("creatures controlled by players who last chose
         // red waterfall", Two Streams Facility).
-        FilterProp::ControllerChoseLabel { label } => {
-            crate::game::players::player_last_chose_label(state, obj.controller, label)
-        }
+        FilterProp::ControllerChoseLabel { label, record } => match record {
+            LabelChoiceRecord::PlayerLast => {
+                crate::game::players::player_last_chose_label(state, obj.controller, label)
+            }
+            // CR 607.2d: only the choice the controller made for this source's
+            // own linked choosing ability counts.
+            LabelChoiceRecord::Source => {
+                state
+                    .entering_or_live_object(source.id)
+                    .is_some_and(|source_obj| {
+                        source_obj.chosen_attributes.iter().any(|attribute| {
+                        matches!(
+                            attribute,
+                            ChosenAttribute::PlayerLabel { player, label: chosen }
+                                if *player == obj.controller && chosen.eq_ignore_ascii_case(label)
+                        )
+                    })
+                    })
+            }
+        },
         // CR 109.4 + CR 608.2c: the matched object's CONTROLLER satisfies the inner
         // player predicate. Delegates to the single-authority player-scope matcher
         // (obj.controller as the candidate; source controller/id for opponent-relative
@@ -13851,13 +13932,20 @@ fn matches_filter_prop(
         // CR 603.10 + CR 608.2i: the kind answer comes from the object this door
         // holds, the same object WithKeyword reads; a Live door adds the live
         // object's off-zone grants.
+        // CR 702.29f: looking for cycling also finds typecycling.
         FilterProp::HasKeywordKind { value } => {
             crate::game::keywords::effective_keyword_kind_of(state, obj, held, *value)
+                || value.search_also_finds().is_some_and(|also| {
+                    crate::game::keywords::effective_keyword_kind_of(state, obj, held, also)
+                })
         }
         // CR 702: "without [keyword]" — negated keyword filter.
         FilterProp::WithoutKeyword { value } => !obj.has_keyword(value),
         FilterProp::WithoutKeywordKind { value } => {
             !crate::game::keywords::effective_keyword_kind_of(state, obj, held, *value)
+                && !value.search_also_finds().is_some_and(|also| {
+                    crate::game::keywords::effective_keyword_kind_of(state, obj, held, also)
+                })
         }
         // CR 122.1: Counter count threshold over `counters` (a specific type or
         // any type, summed). Dynamic thresholds (`QuantityRef::Variable { "X" }`)
@@ -14633,6 +14721,21 @@ fn matches_filter_prop(
         }
         // CR 400.7: Object entered the battlefield this turn.
         FilterProp::EnteredThisTurn => obj.entered_battlefield_turn == Some(state.turn_number),
+        // CR 110.2 + CR 400.7: the player under whose control the object's
+        // current incarnation entered the battlefield — the latest entry this
+        // turn's ledger holds for it. An object that did not enter this turn has
+        // no such record and fails closed.
+        FilterProp::EnteredUnderControlOf { controller } => {
+            obj.entered_battlefield_turn == Some(state.turn_number)
+                && state
+                    .battlefield_entries_this_turn
+                    .iter()
+                    .rev()
+                    .find(|entry| entry.object_id == object_id)
+                    .is_some_and(|entry| {
+                        owned_axis_admits(state, source, controller, entry.controller)
+                    })
+        }
         // CR 701.17a + CR 701.9a + CR 400.7: put into its current zone by that
         // keyword action this turn.
         FilterProp::CardActionThisTurn { action } => {
@@ -14802,6 +14905,15 @@ fn matches_filter_prop(
             filter,
             false,
         ),
+        // CR 113.7: only an ability on the stack has a source distinct from
+        // itself; that case is answered by `matches_stack_entry_filter`. An
+        // object (a card, a permanent, a spell) never matches.
+        FilterProp::AbilitySourceMatches { .. } => false,
+        // CR 105.2: shares a color with the most common color among all
+        // permanents, ties included (Barrin's Unmaking, Tsabo's Assassin).
+        FilterProp::SharesColorWithMostCommonColor => {
+            crate::game::conditions::eval_shares_color_with_most_common_color(state, object_id)
+        }
         // CR 903.3d: "If an effect refers to controlling a commander, it refers
         // to a permanent on the battlefield that is a commander." `is_commander`
         // is the deck-construction designation per CR 903.3.
@@ -15047,10 +15159,12 @@ fn zone_change_record_matches_property(
         // -------- Group 1: snapshot-derivable --------
         // CR 702: Keyword presence on the event-time object.
         FilterProp::WithKeyword { value } => record.keywords.iter().any(|k| k == value),
-        FilterProp::HasKeywordKind { value } => record.keywords.iter().any(|k| k.kind() == *value),
+        FilterProp::HasKeywordKind { value } => {
+            record.keywords.iter().any(|k| value.is_found_in(k.kind()))
+        }
         FilterProp::WithoutKeyword { value } => !record.keywords.iter().any(|k| k == value),
         FilterProp::WithoutKeywordKind { value } => {
-            !record.keywords.iter().any(|k| k.kind() == *value)
+            !record.keywords.iter().any(|k| value.is_found_in(k.kind()))
         }
         // CR 303.4: Requires live target context; zone-change snapshots cannot
         // prove attachment legality against a referenced target.
@@ -15701,6 +15815,7 @@ fn zone_change_record_matches_property(
         // (evaluated once when attackers are declared), not a resolution
         // recheck. A departed source therefore fails closed here.
         FilterProp::IsSaddled
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -15733,6 +15848,7 @@ fn zone_change_record_matches_property(
         // `None` and direct-`ParentTarget` references compare against the
         // record; any other reference stays fail-closed there.
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         // CR 302.6: continuity flag lives on the battlefield object, not on a
         // zone-change snapshot record. Fail closed.
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -15742,6 +15858,7 @@ fn zone_change_record_matches_property(
         // object id; a zone-change snapshot does not carry it. Fail closed.
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         // CR 107.3 + CR 202.1: X-in-cost is a spell-cast-time predicate; it has no
         // meaning for a zone-change record (the object has already left the stack
@@ -18406,7 +18523,7 @@ mod tests {
             ContinuousModification::AddSubtype {
                 subtype: "Skeleton".to_string(),
             },
-            ContinuousModification::RemoveAllAbilities,
+            ContinuousModification::RemoveAllAbilities { except: None },
         ];
         let event = carried_entry(
             troll,
@@ -18710,7 +18827,7 @@ mod tests {
             ContinuousModification::AddSubtype {
                 subtype: "Skeleton".to_string(),
             },
-            ContinuousModification::RemoveAllAbilities,
+            ContinuousModification::RemoveAllAbilities { except: None },
         ];
         let event = carried_entry(
             troll,
@@ -32522,6 +32639,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::Attacking { .. }
             | FilterProp::ProtectorMatches { .. }
             | FilterProp::Owned { .. }
+            | FilterProp::EnteredUnderControlOf { .. }
             | FilterProp::HasAttachment { .. }
             | FilterProp::HasAnyAttachmentOf { .. }
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
@@ -32600,6 +32718,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::IsChosenCreatureType
             | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::IsAnyChosenCreatureType
+            | FilterProp::SharesColorWithMostCommonColor
             | FilterProp::IsChosenColor
             | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
@@ -32647,6 +32766,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::FaceDown
             | FilterProp::Transformed
             | FilterProp::TargetsOnly { .. }
+            | FilterProp::AbilitySourceMatches { .. }
             | FilterProp::Targets { .. }
             | FilterProp::CouldBeTargetedByTriggeringSpell
             | FilterProp::HasXInManaCost
@@ -32762,6 +32882,9 @@ mod characteristic_read_classification_tests {
                 controller: ControllerRef::You,
             },
             FilterProp::Owned {
+                controller: ControllerRef::You,
+            },
+            FilterProp::EnteredUnderControlOf {
                 controller: ControllerRef::You,
             },
             FilterProp::HasAttachment {
@@ -33097,6 +33220,9 @@ mod declared_group_binder_tests {
                 controller: with.clone(),
             },
             FilterProp::Owned {
+                controller: with.clone(),
+            },
+            FilterProp::EnteredUnderControlOf {
                 controller: with.clone(),
             },
             FilterProp::HasAttachment {

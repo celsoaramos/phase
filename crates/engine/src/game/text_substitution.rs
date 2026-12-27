@@ -81,18 +81,25 @@ fn apply_to_permanent_text(obj: &mut GameObject, substitution: &TextSubstitution
         occurrences += substitution.rewrite_in_place(keyword);
     }
 
-    // CR 205.3i + CR 612.1: a land-type word on the type line is text too.
-    if let TextSubstitution::BasicLandType { from, .. } = substitution {
-        let (from_word, to_word) = substitution.words();
-        let mut changed = false;
-        for subtype in obj.card_types.subtypes.iter_mut() {
-            if subtype == from_word {
-                *subtype = to_word.to_owned();
-                occurrences += 1;
-                changed = true;
+    // CR 205.3i + CR 205.3m + CR 612.1: a land-type or creature-type word on
+    // the type line is text too.
+    let type_line_changed = match substitution {
+        TextSubstitution::Color { .. } => false,
+        TextSubstitution::BasicLandType { .. } | TextSubstitution::CreatureType { .. } => {
+            let (from_word, to_word) = substitution.words();
+            let mut changed = false;
+            for subtype in obj.card_types.subtypes.iter_mut() {
+                if subtype == from_word {
+                    *subtype = to_word.to_owned();
+                    occurrences += 1;
+                    changed = true;
+                }
             }
+            changed
         }
-        if changed {
+    };
+    if let TextSubstitution::BasicLandType { from, .. } = substitution {
+        if type_line_changed {
             // CR 305.6: the replaced type's intrinsic mana ability goes with its word, and the new type's ability is derived after the Type layer.
             let color = from.mana_color();
             if obj

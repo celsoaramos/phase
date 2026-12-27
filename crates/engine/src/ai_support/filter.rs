@@ -602,6 +602,21 @@ impl FilterPipeline {
     where
         I: IntoIterator<Item = CandidateAction>,
     {
+        self.apply_unless(state, candidates, probe, |_| false)
+    }
+
+    /// [`Self::apply_with_probe`] that takes a candidate `proven` legal without running any
+    /// filter on it. Every other candidate gets the same memoized verdict.
+    pub fn apply_unless<I>(
+        &self,
+        state: &GameState,
+        candidates: I,
+        probe: Option<&casting::PriorityCastProbe>,
+        proven: impl Fn(&CandidateAction) -> bool,
+    ) -> Vec<CandidateAction>
+    where
+        I: IntoIterator<Item = CandidateAction>,
+    {
         let poison = LegalityPoisonGates::compute(state);
         let mut memo: HashMap<LegalityKey, bool> = HashMap::new();
         let mut interner = FingerprintInterner::default();
@@ -609,6 +624,9 @@ impl FilterPipeline {
         candidates
             .into_iter()
             .filter(|c| {
+                if proven(c) {
+                    return true;
+                }
                 if !self.cheap_filters_accept_with_probe(state, c, probe) {
                     return false;
                 }
@@ -1139,6 +1157,7 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         // CR 302.6: per-turn control-continuity marker — a turn/history-relative
         // predicate like the siblings here (POISON for memoization).
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -1187,6 +1206,7 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         | FilterProp::HasKeywordKind { .. }
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::Targets { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::TargetsOnly { .. }
         | FilterProp::HasSingleTarget
         | FilterProp::HasXInActivationCost
@@ -1212,6 +1232,7 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType

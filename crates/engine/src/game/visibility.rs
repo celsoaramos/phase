@@ -245,6 +245,7 @@ fn redact_paid_cast_cleanup_authority(waiting_for: &mut WaitingFor) {
         | WaitingFor::PairChoice { .. }
         | WaitingFor::TributeChoice { .. }
         | WaitingFor::MiracleReveal { .. }
+        | WaitingFor::FirstDrawRevealChoice { .. }
         | WaitingFor::OpponentMayChoice { .. }
         | WaitingFor::LoopShortcut { .. }
         | WaitingFor::RespondToShortcut { .. }
@@ -18808,6 +18809,7 @@ mod tests {
                 enters_with_modifications: Default::default(),
                 cast_transformed: false,
                 additional_cost: None,
+                cast_cost_modifier: None,
                 cleanup: offer_cleanup,
                 alternative_cost: None,
             },

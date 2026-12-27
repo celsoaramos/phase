@@ -198,6 +198,7 @@ fn initiative_attack_trigger_skips_without_initiative() {
     runner.state_mut().initiative = None;
     runner.state_mut().waiting_for = WaitingFor::DeclareAttackers {
         player: P0,
+        declaring_for: None,
         valid_attacker_ids: vec![attacker],
         valid_attack_targets: vec![AttackTarget::Player(P1)],
         valid_attack_targets_by_attacker: None,
@@ -235,6 +236,7 @@ fn initiative_attack_trigger_draws_with_initiative() {
     runner.state_mut().initiative = Some(P0);
     runner.state_mut().waiting_for = WaitingFor::DeclareAttackers {
         player: P0,
+        declaring_for: None,
         valid_attacker_ids: vec![attacker],
         valid_attack_targets: vec![AttackTarget::Player(P1)],
         valid_attack_targets_by_attacker: None,
@@ -308,6 +310,7 @@ fn steal_with_attackers(count: usize) -> (usize, Option<u8>) {
     runner.state_mut().initiative = Some(P1);
     runner.state_mut().waiting_for = WaitingFor::DeclareAttackers {
         player: P0,
+        declaring_for: None,
         valid_attacker_ids: attackers.clone(),
         valid_attack_targets: vec![AttackTarget::Player(P1)],
         valid_attack_targets_by_attacker: None,

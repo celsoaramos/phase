@@ -2020,9 +2020,9 @@ fn legacy_target_constraint(c: &TargetSelectionConstraint) -> bool {
 fn legacy_repeat_continuation(r: &RepeatContinuation) -> bool {
     match r {
         RepeatContinuation::WhileCondition { condition, .. } => legacy_ability_condition(condition),
-        RepeatContinuation::ControllerChoice | RepeatContinuation::UntilStopConditions { .. } => {
-            false
-        }
+        RepeatContinuation::ControllerChoice
+        | RepeatContinuation::AsManyTimesAsChosen
+        | RepeatContinuation::UntilStopConditions { .. } => false,
     }
 }
 
@@ -2113,6 +2113,7 @@ fn legacy_trigger_condition(x: &TriggerCondition) -> bool {
         | TriggerCondition::CastVariantPaidPersistent { .. }
         | TriggerCondition::ActivatedAbilityIsNonMana
         | TriggerCondition::LoyaltyCountersRemovedAtLeast { .. }
+        | TriggerCondition::PermanentsSacrificedToActivateAtLeast { .. }
         | TriggerCondition::FirstTimeObjectTappedThisTurn
         | TriggerCondition::ObjectTappedByAttackDeclaration
         // Both first-time siblings are terminal here: neither carries a legacy
@@ -2341,6 +2342,7 @@ fn legacy_duration(x: &Duration) -> bool {
         | Duration::UntilNextTurnOf { .. }
         | Duration::UntilEndOfNextTurnOf { .. }
         | Duration::UntilEndOfGrantedTurn { .. }
+        | Duration::UntilEndOfAddedPhase { .. }
         | Duration::UntilNextStepOf { .. } => false,
     }
 }
@@ -2457,6 +2459,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::ColorsInCommandersColorIdentity
@@ -2517,7 +2520,7 @@ fn legacy_object_scope(s: &ObjectScope) -> bool {
         | ObjectScope::OtherRevealedCard
         // Source-persistent exile-pile member read (not one of the retained
         // legacy refs), mirroring the OtherRevealedCard precedent.
-        | ObjectScope::OwnedLinkedExileCard
+        | ObjectScope::LinkedExileCard { .. }
         // CR 120.1: the per-iteration batch source is resolution-local, not one
         // of the retained legacy refs (mirrors EventTarget).
         | ObjectScope::BatchSource
@@ -2567,6 +2570,7 @@ fn legacy_player_filter(x: &PlayerFilter) -> bool {
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::GrantingObjectCaster
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::Controller
         | PlayerFilter::SourceOwner
@@ -2725,7 +2729,8 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         FilterProp::CanEnchant { target } => legacy_target_filter(target),
         FilterProp::DifferentNameFrom { filter }
         | FilterProp::TargetsOnly { filter }
-        | FilterProp::Targets { filter } => legacy_target_filter(filter),
+        | FilterProp::Targets { filter }
+        | FilterProp::AbilitySourceMatches { filter } => legacy_target_filter(filter),
         FilterProp::DistinctFrom { reference }
         | FilterProp::PairedWith { reference } => legacy_target_filter(reference),
         FilterProp::SharesQuality { reference, .. } => {
@@ -2823,6 +2828,7 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -2846,6 +2852,7 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -3067,7 +3074,8 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         FilterProp::CanEnchant { target } => member_bound_target_filter(target),
         FilterProp::DifferentNameFrom { filter }
         | FilterProp::TargetsOnly { filter }
-        | FilterProp::Targets { filter } => member_bound_target_filter(filter),
+        | FilterProp::Targets { filter }
+        | FilterProp::AbilitySourceMatches { filter } => member_bound_target_filter(filter),
         FilterProp::DistinctFrom { reference }
         | FilterProp::PairedWith { reference } => member_bound_target_filter(reference),
         FilterProp::SharesQuality { reference, .. } => {
@@ -3194,6 +3202,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -3217,6 +3226,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -3310,7 +3320,7 @@ fn legacy_continuous_modification(m: &ContinuousModification) -> bool {
         | ContinuousModification::AddKeyword { .. }
         | ContinuousModification::AddKeywordWithDerivedCost { .. }
         | ContinuousModification::RemoveKeyword { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::AddSubtype { .. }
@@ -3321,6 +3331,7 @@ fn legacy_continuous_modification(m: &ContinuousModification) -> bool {
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes
         | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddSubtypesOf { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
         | ContinuousModification::AddChosenKeyword
@@ -3457,9 +3468,10 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::GoadAll { target }
         | Effect::Detain { target, .. }
         | Effect::SetRoomDoorLock { target, .. }
-        | Effect::RemoveFromCombat { target }
+        | Effect::RemoveFromCombat { target, .. }
         | Effect::BecomeBlocked { target }
-        | Effect::ReselectAttackTarget { target }
+        | Effect::ReselectAttackTarget { target, .. }
+        | Effect::BecomeAttacking { target, .. }
         | Effect::ApplyPerpetual { target, .. }
         | Effect::TurnFaceUp { target }
         | Effect::TurnFaceDown { target, .. }
@@ -3518,7 +3530,8 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::RevealTop { player: target, .. }
         | Effect::BlightEffect { player: target, .. }
         | Effect::ExileFromTopUntil { player: target, .. }
-        | Effect::ExchangeLifeWithStat { player: target, .. } => legacy_target_filter(target),
+        | Effect::ExchangeLifeWithStat { player: target, .. }
+        | Effect::ExchangeStat { target, .. } => legacy_target_filter(target),
 
         // `host` is `Box<TargetFilter>` — deref-coerced in the call.
         Effect::CombineHost { host, .. } => legacy_target_filter(host),
@@ -4318,7 +4331,7 @@ fn current_pt_scope(scope: &ObjectScope) -> CurrentPtReads {
         // CR 601.2c: no P/T read is wired for the chain-root target (fail-closed
         // `=> 0` in `game/quantity.rs::resolve_object_pt`).
         | ObjectScope::ChainRootTarget
-        | ObjectScope::OwnedLinkedExileCard => CurrentPtReads::default(),
+        | ObjectScope::LinkedExileCard { .. } => CurrentPtReads::default(),
     }
 }
 
@@ -4694,6 +4707,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         }
         | FilterProp::SharesQuality { .. }
         | FilterProp::Targets { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::TargetsOnly { .. }
         | FilterProp::Not { .. }
         | FilterProp::AnyOf { .. }
@@ -4763,6 +4777,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -4786,6 +4801,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::InAnyZone { .. }
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -4852,11 +4868,11 @@ fn read_object_scope(scope: &ObjectScope, kind: StateKind) -> RwProfile {
         // (not a per-resolution reveal-local like `OtherRevealedCard`). It must be
         // member-bound so same-event ability ordering (`profiles_conflict` via
         // `reads_member_bound`) does not fail open. Mirrors `AmassedArmy`.
-        ObjectScope::OwnedLinkedExileCard => member_bound_read(),
+        ObjectScope::LinkedExileCard { .. } => member_bound_read(),
         // CR 601.2c: an ability-carried object identity read across the
         // resolution chain (`SpellContext::chain_root_targets`). Member-bound so
         // a same-event sibling write does not make `profiles_conflict` fail
-        // open. Mirrors `AmassedArmy` / `OwnedLinkedExileCard`.
+        // open. Mirrors `AmassedArmy` / `LinkedExileCard`.
         ObjectScope::ChainRootTarget => member_bound_read(),
         ObjectScope::EventSource | ObjectScope::EventTarget => reads_event_live(),
         // §L7 precedent (CR 608.2c): a per-resolution local surfaced by THIS
@@ -5308,7 +5324,9 @@ fn rw_modal_choice(m: &ModalChoice) -> RwProfile {
 
 fn rw_repeat_continuation(r: &RepeatContinuation) -> RwProfile {
     match r {
-        RepeatContinuation::ControllerChoice => RwProfile::empty(),
+        RepeatContinuation::ControllerChoice | RepeatContinuation::AsManyTimesAsChosen => {
+            RwProfile::empty()
+        }
         RepeatContinuation::UntilStopConditions {
             stop_on_put_to_hand: _,
             stop_on_duplicate_exiled_names: _,
@@ -5364,6 +5382,7 @@ fn rw_duration(x: &Duration) -> RwProfile {
         // condition — reads the global `current_extra_turn`, neither
         // member-bound nor event-live.
         | Duration::UntilEndOfGrantedTurn { .. }
+        | Duration::UntilEndOfAddedPhase { .. }
         | Duration::Permanent => RwProfile::empty(),
         Duration::UntilNextTurnOf { player, .. }
         | Duration::UntilEndOfNextTurnOf { player, .. }
@@ -6838,6 +6857,7 @@ fn rw_effect(
             target,
             scope: _,
             forced_to,
+            ..
         } => {
             let mut p = ext_write(StateKind::StackShape);
             flag_legacy_write_target(&mut p, target);
@@ -7183,7 +7203,7 @@ fn rw_effect(
         // a turn/combat-structure write, NOT the maximal-conservative fallback
         // that falsely conflicted (Gustcloak Savior / Lost in the Woods / Time
         // Bends to My Will).
-        Effect::RemoveFromCombat { target } => {
+        Effect::RemoveFromCombat { target, .. } => {
             let mut p = ext_write(StateKind::TurnStructure);
             flag_legacy_write_target(&mut p, target);
             (p, None)
@@ -7200,7 +7220,7 @@ fn rw_effect(
         // CR 508.7: reselecting what an attacking creature attacks rewrites its
         // combat attacked relation — a turn/combat-structure write, a no-op on a
         // non-attacker (mirrors BecomeBlocked above).
-        Effect::ReselectAttackTarget { target } => {
+        Effect::ReselectAttackTarget { target, .. } | Effect::BecomeAttacking { target, .. } => {
             let mut p = ext_write(StateKind::TurnStructure);
             flag_legacy_write_target(&mut p, target);
             (p, None)
@@ -7378,6 +7398,7 @@ fn rw_effect(
         | Effect::SetRoomDoorLock { .. }
         | Effect::GrantExtraLoyaltyActivations { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         // CR 119.7 + CR 119.8: writes multiple players' life totals via an interactive
         // permutation — conservative alongside the life-total sibling.
@@ -7744,6 +7765,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::VoteCount { .. } => {
@@ -8282,6 +8304,7 @@ fn rw_trigger_condition(x: &TriggerCondition) -> RwProfile {
         | TriggerCondition::CastVariantPaidPersistent { .. }
         | TriggerCondition::ActivatedAbilityIsNonMana
         | TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum: _ }
+        | TriggerCondition::PermanentsSacrificedToActivateAtLeast { minimum: _ }
         | TriggerCondition::FirstTimeObjectTappedThisTurn
         | TriggerCondition::WasType { .. }
         | TriggerCondition::AttackedThisTurn
@@ -8737,6 +8760,7 @@ fn rw_player_filter(x: &PlayerFilter) -> RwProfile {
         // CR 115.1: a declared-target read, the same read as
         // `ControllerRef::TargetPlayer` (no sibling-mutable state).
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::ChosenPlayer { .. } => RwProfile::empty(),
         // CR 603.2: the event attackers are read from the trigger event, like
@@ -11436,6 +11460,7 @@ mod tests {
             target: TargetFilter::StackSpell,
             scope: crate::types::game_state::RetargetScope::Single,
             forced_to: None,
+            new_target: None,
         }));
         assert!(
             ct.writes_external.stack_shape,
@@ -11451,6 +11476,7 @@ mod tests {
                     target: TargetFilter::StackSpell,
                     scope: crate::types::game_state::RetargetScope::Single,
                     forced_to: None,
+                    new_target: None,
                 }),
                 &batch()
             ),
@@ -11557,6 +11583,7 @@ mod tests {
         for eff in [
             Effect::RemoveFromCombat {
                 target: TargetFilter::Any,
+                scope: EffectScope::Single,
             },
             Effect::SkipNextStep {
                 target: TargetFilter::Controller,
@@ -11584,6 +11611,7 @@ mod tests {
         let pos = cond(
             ra(Effect::RemoveFromCombat {
                 target: TargetFilter::Any,
+                scope: EffectScope::Single,
             }),
             AbilityCondition::TargetMatchesFilter {
                 filter: creature(),
@@ -11609,6 +11637,7 @@ mod tests {
         // RemoveFromCombat write alongside it DOES feed ⇒ conflict.
         let mut referent_vs_removal = ability_rw_profile(&ra(Effect::RemoveFromCombat {
             target: TargetFilter::Any,
+            scope: EffectScope::Single,
         }));
         referent_vs_removal.merge(rw_target_filter(
             &TargetFilter::AttackedPlayerOrPlaneswalker,

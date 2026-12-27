@@ -2986,14 +2986,12 @@ fn sword_of_the_meek_returns_unattached_when_the_entering_creature_leaves() {
     );
 }
 
-/// Auriok Survivors shares Sword of the Meek's collapsed-anaphor shape, so the
-/// rebind changes its AST too. Its *recipient* operand ("attach it to this
-/// creature") is a separate, unfixed misparse, so the card still asks to attach
-/// the returned Equipment to itself — a CR 301.5c no-op. This guard pins that
-/// the newly-stamped self-host is neutralized rather than producing a corrupt
-/// self-attached state.
+/// CR 608.2c + CR 701.3a: Auriok Survivors — "you may return target Equipment
+/// card from your graveyard to the battlefield. If you do, you may attach it to
+/// this creature." The attachment is the returned Equipment and the host is
+/// the Survivors themselves, never the Equipment (CR 301.5c).
 #[test]
-fn auriok_survivors_returned_equipment_enters_unattached() {
+fn auriok_survivors_attaches_the_returned_equipment_to_itself() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
 
@@ -3025,10 +3023,8 @@ fn auriok_survivors_returned_equipment_enters_unattached() {
     );
     assert_eq!(
         runner.state().objects[&equipment].attached_to,
-        None,
-        "CR 301.5c + CR 301.5e: an Equipment can't equip itself, so the \
-         unfixed recipient anaphor leaves it entering unattached rather than \
-         producing a self-attached state"
+        Some(AttachTarget::Object(survivors)),
+        "the returned Equipment is attached to Auriok Survivors"
     );
 }
 

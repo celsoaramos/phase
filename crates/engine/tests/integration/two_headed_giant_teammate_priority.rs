@@ -2865,6 +2865,7 @@ fn declare_prompts_store_under_prompt_seat() {
     runner.state_mut().phase = Phase::DeclareBlockers;
     runner.state_mut().waiting_for = WaitingFor::DeclareBlockers {
         player: P1,
+        declaring_for: None,
         valid_blocker_ids: vec![guardian],
         valid_block_targets: Default::default(),
         block_requirements: Default::default(),
@@ -2919,6 +2920,7 @@ fn declare_prompts_store_under_prompt_seat() {
     runner.state_mut().phase = Phase::DeclareAttackers;
     runner.state_mut().waiting_for = WaitingFor::DeclareAttackers {
         player: P0,
+        declaring_for: None,
         valid_attacker_ids: vec![raider],
         valid_attack_targets: vec![],
         valid_attack_targets_by_attacker: None,

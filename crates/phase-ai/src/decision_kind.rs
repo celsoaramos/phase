@@ -183,6 +183,7 @@ pub fn classify(waiting_for: &WaitingFor, action: &GameAction) -> DecisionKind {
         | WaitingFor::PairChoice { .. }
         | WaitingFor::OpponentMayChoice { .. }
         | WaitingFor::TributeChoice { .. }
+        | WaitingFor::FirstDrawRevealChoice { .. }
         | WaitingFor::UnlessPayment { .. }
         | WaitingFor::UnlessPaymentChooseCost { .. }
         | WaitingFor::WardDiscardChoice { .. }
@@ -337,6 +338,7 @@ mod tests {
             classify(
                 &WaitingFor::DeclareAttackers {
                     player: PlayerId(0),
+                    declaring_for: None,
                     valid_attacker_ids: vec![],
                     valid_attack_targets: vec![],
                     valid_attack_targets_by_attacker: None,
@@ -350,6 +352,7 @@ mod tests {
             classify(
                 &WaitingFor::DeclareBlockers {
                     player: PlayerId(0),
+                    declaring_for: None,
                     valid_blocker_ids: vec![],
                     valid_block_targets: std::collections::HashMap::new(),
                     block_requirements: std::collections::HashMap::new(),

@@ -192,6 +192,7 @@
       "title": "Escolhido",
       "entry": "{{kind}}: {{value}}",
       "playerValue": "Jogador {{id}}",
+      "playerLabelValue": "Jogador {{id}}: {{label}}",
       "twoColorsValue": "{{first}}, {{second}}",
       "unknown": "Desconhecido",
       "kind": {
@@ -667,6 +668,7 @@
     "onlyForSpellProperty": "Gaste apenas para conjurar mágicas com uma propriedade específica",
     "impossible": "Este mana não pode ser gasto",
     "convokePayment": "Pagamento de convocação",
+    "notForGenericMana": "Não paga custo genérico",
     "grantsProperty": "Concede uma propriedade à mágica",
     "grantCantBeCountered": "Gaste nesta mágica para que ela não possa ser anulada"
   },
@@ -1324,6 +1326,7 @@
       },
       "impossible": "Este mana não pode ser gasto.",
       "convokePayment": "Apenas para este pagamento de convocar.",
+      "notForGenericMana": "Não pode ser gasto para pagar custos de mana genérica.",
       "anySpell": "qualquer"
     },
     "defiler": {
@@ -2992,6 +2995,13 @@
     "subtitle_other": "You may reveal the top {{count}} cards. Same-named cards can be cast free; the rest go to the bottom.",
     "reveal_one": "Reveal {{count}} card",
     "reveal_other": "Reveal {{count}} cards",
+    "decline": "Don't reveal"
+  },
+  "firstDrawReveal": {
+    "eyebrow": "First draw",
+    "title": "Reveal the card you drew?",
+    "subtitle": "You may reveal the first card you drew this turn for this ability.",
+    "reveal": "Reveal it",
     "decline": "Don't reveal"
   },
   "sandboxTools": {

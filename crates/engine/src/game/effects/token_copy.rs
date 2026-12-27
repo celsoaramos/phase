@@ -514,6 +514,12 @@ pub(crate) enum CopySourceReferent {
     OwnSource,
     /// An object the effect's route identified at resolution.
     Object(ObjectId),
+    /// CR 303.4 + CR 301.5: the permanent the ability's source (an Aura or
+    /// Equipment) is attached to — "a copy of enchanted creature" / "of that
+    /// creature" after "enters attached to a creature". Read through the
+    /// captured source incarnation's host, with the host's last-known values
+    /// once it has left (CR 608.2h).
+    AttachmentHost,
 }
 
 fn copies_attachment_host(effect: &Effect) -> bool {
@@ -849,6 +855,15 @@ pub(crate) fn copy_source(
         CopySourceReferent::OwnSource => {
             CopySource::last_known(state, captured_own_source(ability)?)
         }
+        CopySourceReferent::AttachmentHost => {
+            match targeting::source_attachment_host_provenance(state, ability) {
+                HostProvenance::Live(host) => CopySource::live(state, host.object_id),
+                HostProvenance::Departed { host, record } => {
+                    CopySource::departed_attachment_host(state, host, record)
+                }
+                HostProvenance::Unknown => None,
+            }
+        }
     }
 }
 
@@ -978,6 +993,18 @@ fn scratch_face_object() -> GameObject {
 /// this creature" as a token (`CopyTokenOf`) or as a permanent becoming a copy
 /// (`BecomeCopy`), and the keyword handlers that build such a copy (Myriad,
 /// CR 702.116a; Encore, CR 702.141a).
+/// CR 303.4 + CR 707.2: whether a copy effect's copy source is its source's
+/// attachment host ("becomes a copy of enchanted creature").
+pub(crate) fn copies_source_attachment_host(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::BecomeCopy {
+            target: TargetFilter::AttachedTo,
+            ..
+        }
+    )
+}
+
 pub(crate) fn copies_own_source(effect: &Effect) -> bool {
     matches!(
         effect,
@@ -3571,7 +3598,7 @@ fn add_copy_subtype(
                 | GrantAllTriggeredAbilitiesOf { .. }
                 | GrantTrigger { .. }
                 | GrantReplacement { .. }
-                | RemoveAllAbilities
+                | RemoveAllAbilities { .. }
                 | RemoveType { .. }
                 | AddSubtype { .. }
                 | RemoveSubtype { .. }
@@ -3588,6 +3615,7 @@ fn add_copy_subtype(
                 | AddAllBasicLandTypes
                 | AddAllLandTypes
                 | AddChosenSubtype { .. }
+                | AddSubtypesOf { .. }
                 | AddChosenColor { .. }
                 | RemoveChosenKeyword
                 | AddChosenKeyword

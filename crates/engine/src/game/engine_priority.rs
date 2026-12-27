@@ -1551,12 +1551,49 @@ fn flush_pending_priority_intercepts(
     semantic_caster: Option<crate::types::player::PlayerId>,
 ) -> WaitingFor {
     let outgoing = super::effects::paradigm::flush_pending_remaining_offers(state, outgoing);
+    let outgoing = flush_pending_first_draw_reveal_offer(state, outgoing);
     let outgoing = flush_pending_miracle_offer(state, outgoing);
     match semantic_caster {
         Some(caster) => {
             super::precast_copy_shortcut::maybe_offer_after_cast_triggers(state, caster, outgoing)
         }
         None => outgoing,
+    }
+}
+
+/// CR 701.20a + CR 121.1: Intercept a `WaitingFor::Priority` and replace it
+/// with the head of `pending_first_draw_reveal_offers` as
+/// `WaitingFor::FirstDrawRevealChoice`, consuming the offer. Like the miracle
+/// offer, the choice made "as you draw it" is asked before the drawing action's
+/// priority window, not inside a nested choice. The offer stands while the
+/// drawn card exists: it was revealable as it was drawn, wherever it went
+/// since.
+fn flush_pending_first_draw_reveal_offer(
+    state: &mut GameState,
+    outgoing: WaitingFor,
+) -> WaitingFor {
+    let WaitingFor::Priority {
+        player: priority_player,
+    } = outgoing
+    else {
+        return outgoing;
+    };
+    loop {
+        let Some(queue) = state.pending_first_draw_reveal_offers.as_mut() else {
+            return outgoing;
+        };
+        let offer = queue.remove(0);
+        if queue.is_empty() {
+            state.pending_first_draw_reveal_offers = None;
+        }
+        if state.objects.contains_key(&offer.object_id) {
+            return WaitingFor::FirstDrawRevealChoice {
+                player: offer.player,
+                object_id: offer.object_id,
+                source_id: offer.source_id,
+                priority_player,
+            };
+        }
     }
 }
 

@@ -2465,6 +2465,49 @@ fn parse_speed_threshold_condition(input: &str) -> OracleResult<'_, StaticCondit
 /// The predicate is always "is poisoned" (or "are poisoned" for "you").
 /// Mirrors `parse_monarch_identity_subject` pattern.
 fn parse_player_poisoned_condition(input: &str) -> OracleResult<'_, StaticCondition> {
+    alt((
+        parse_attacked_players_poisoned_condition,
+        parse_single_player_poisoned_condition,
+    ))
+    .parse(input)
+}
+
+/// CR 122.1f + CR 506.2 + CR 508.6: "one or more players being attacked are
+/// poisoned" (Norn's Decree) — at least one player the attacking player of the
+/// trigger event is attacking has a poison counter. Population ×
+/// predicate: the attacked players are the `PlayerAttribute` relation, and the
+/// poison count is read per candidate.
+fn parse_attacked_players_poisoned_condition(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = (
+        tag("one or more "),
+        alt((tag("players"), tag("player"))),
+        tag(" being attacked "),
+        alt((tag("are poisoned"), tag("is poisoned"))),
+    )
+        .parse(input)?;
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::PlayerCount {
+                    filter: PlayerFilter::PlayerAttribute {
+                        relation: PlayerRelation::AttackedByTriggeringPlayer,
+                        attr: Box::new(QuantityRef::PlayerCounter {
+                            kind: crate::types::player::PlayerCounterKind::Poison,
+                            scope: CountScope::ScopedPlayer,
+                        }),
+                        comparator: Comparator::GE,
+                        value: Box::new(QuantityExpr::Fixed { value: 1 }),
+                    },
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        },
+    ))
+}
+
+fn parse_single_player_poisoned_condition(input: &str) -> OracleResult<'_, StaticCondition> {
     let (rest, player) = alt((
         value(
             PlayerScope::Controller,
@@ -6196,11 +6239,42 @@ pub(crate) fn parse_recipient_controller_count_condition(
     input: &str,
 ) -> OracleResult<'_, StaticCondition> {
     let (rest, _) = tag("its controller controls ").parse(input)?;
+    recipient_controller_count_body(rest)
+}
+
+/// CR 611.3a + CR 109.4: "that player controls <quantifier> <type>" where "that
+/// player" is the player a typed population was scoped by ("Basic lands each
+/// player controls have shroud as long as that player controls three or fewer
+/// lands" — Sheltering Prayers). Each affected object is read against its own
+/// controller, exactly as "its controller controls …".
+///
+/// Only for a typed population: an object subject with no player in it gives
+/// "that player" no other antecedent than the objects' controller.
+pub(crate) fn parse_population_controller_count_condition(
+    input: &str,
+) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = tag("that player controls ").parse(input)?;
+    recipient_controller_count_body(rest)
+}
+
+/// The quantifier and counted type after "<recipient's controller> controls ".
+fn recipient_controller_count_body(rest: &str) -> OracleResult<'_, StaticCondition> {
     let (rest, (comparator, threshold, other)) = alt((
         value((Comparator::GE, 1, true), tag("another ")),
         value((Comparator::EQ, 0, true), tag("no other ")),
         value((Comparator::EQ, 0, false), tag("no ")),
         value((Comparator::GE, 1, false), alt((tag("an "), tag("a ")))),
+        // CR 107.1: "N or fewer" / "N or more" bound the count.
+        map(
+            (
+                parse_number,
+                alt((
+                    value(Comparator::LE, tag(" or fewer ")),
+                    value(Comparator::GE, tag(" or more ")),
+                )),
+            ),
+            |(n, comparator)| (comparator, n as i32, false),
+        ),
     ))
     .parse(rest)?;
     let (rest, mut counted) = parse_counted_type_phrase(rest)?;
@@ -11476,10 +11550,12 @@ fn parse_combat_context_conditions(input: &str) -> OracleResult<'_, StaticCondit
     .parse(input)
 }
 
-/// CR 509.1b: "defending player controls a/an [type]" → DefendingPlayerControls.
+/// CR 509.1b: "defending player controls a/an [type]" → DefendingPlayerControls;
+/// "defending player controls no [type]" (Kjeldoran Guard) → its negation.
 fn parse_defending_player_controls(input: &str) -> OracleResult<'_, StaticCondition> {
     let (rest, _) = tag("defending player controls ").parse(input)?;
-    let (rest, _) = parse_article(rest)?;
+    let (rest, negated) =
+        alt((value(true, tag("no ")), value(false, parse_article))).parse(rest)?;
     // parse_type_phrase_folding returns (filter, remaining_str) — bridge to nom remainder
     let (filter, type_rest) = parse_type_phrase_folding(rest);
     if matches!(filter, TargetFilter::Any) {
@@ -11489,9 +11565,16 @@ fn parse_defending_player_controls(input: &str) -> OracleResult<'_, StaticCondit
         )));
     }
     let consumed = rest.len() - type_rest.len();
+    let controls = StaticCondition::DefendingPlayerControls { filter };
     Ok((
         &rest[consumed..],
-        StaticCondition::DefendingPlayerControls { filter },
+        if negated {
+            StaticCondition::Not {
+                condition: Box::new(controls),
+            }
+        } else {
+            controls
+        },
     ))
 }
 
@@ -13436,6 +13519,16 @@ fn parse_there_are_conditions_with_quantity(
             ),
         ));
     }
+    // CR 305.6 + CR 603.4: "there are N basic land types among lands that
+    // player controls" in a phase trigger's intervening-if counts the domain of
+    // the player whose phase fired the trigger (see
+    // `PlayerAntecedents::phase_trigger_condition`).
+    if let Ok((rest, qty)) = nom_quantity::parse_basic_land_types_among_lands_controlled_by_ref(
+        rest,
+        &crate::parser::oracle_ir::context::PlayerAntecedents::phase_trigger_condition(),
+    ) {
+        return Ok((rest, make_quantity_comparison(qty, comparator, n)));
+    }
     let (rest, qty) = parse_quantity(rest)?;
     Ok((
         rest,
@@ -13520,7 +13613,7 @@ fn parse_filtered_zone_card_count(input: &str) -> OracleResult<'_, QuantityRef> 
 
 /// Self-referential source alternatives shared by the "exiled with [source]"
 /// condition family below — "~" / "it" / a typed self noun.
-fn parse_exiled_with_source_self_ref(input: &str) -> OracleResult<'_, &str> {
+pub(crate) fn parse_exiled_with_source_self_ref(input: &str) -> OracleResult<'_, &str> {
     alt((
         tag("~"),
         tag("it"),
@@ -13634,6 +13727,19 @@ fn parse_no_cards_in_that_graveyard(input: &str) -> OracleResult<'_, StaticCondi
 /// (its "there are cards " / "there are no cards " tags require the literal
 /// noun immediately after "there are ").
 fn parse_card_exiled_with_source_condition(input: &str) -> OracleResult<'_, StaticCondition> {
+    // CR 205.2a: "a card exiled with ~ is a <type> card" — at least one linked
+    // card of that type (Duplicant: "a card exiled with this creature is a
+    // creature card").
+    if let Ok((rest, card_types)) = parse_typed_card_exiled_with_source(input) {
+        return Ok((
+            rest,
+            make_quantity_comparison(
+                QuantityRef::CardsExiledBySource { card_types },
+                Comparator::GE,
+                1,
+            ),
+        ));
+    }
     let (rest, (comparator, n)) = alt((
         value((Comparator::GE, 1u32), tag("a card is ")),
         value((Comparator::GE, 1u32), tag("one or more cards are ")),
@@ -13657,6 +13763,23 @@ fn parse_card_exiled_with_source_condition(input: &str) -> OracleResult<'_, Stat
             n,
         ),
     ))
+}
+
+/// CR 205.2a + CR 607.2a: "a card exiled with <self> is a[n] <type> card" → the
+/// type filter of the linked cards it asks about. Declines a type phrase that
+/// names no card type.
+fn parse_typed_card_exiled_with_source(input: &str) -> OracleResult<'_, Vec<TypeFilter>> {
+    let (rest, _) = tag("a card exiled with ").parse(input)?;
+    let (rest, _) = parse_exiled_with_source_self_ref(rest)?;
+    let (rest, _) = tag(" is ").parse(rest)?;
+    let (rest, _) = parse_article(rest)?;
+    let (rest, type_text) = take_until(" card").parse(rest)?;
+    let (rest, _) = tag(" card").parse(rest)?;
+    let card_types = parse_zone_card_type_text(type_text);
+    if card_types.is_empty() {
+        return Err(oracle_err(input));
+    }
+    Ok((rest, card_types))
 }
 
 /// CR 205.2a + CR 607.2a + CR 603.4: "all cards exiled with [source] share a

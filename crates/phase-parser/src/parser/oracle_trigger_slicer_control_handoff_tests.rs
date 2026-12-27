@@ -287,6 +287,7 @@ fn prized_amalgam_graveyard_origin_intervening_if() {
                         zone: Some(Zone::Graveyard),
                         controller: Some(ControllerRef::You),
                         owner: Some(ControllerRef::You),
+                        ..
                     }
                 ),
                 "cast-from-your-graveyard branch must scope BOTH caster (\"you cast it\") \

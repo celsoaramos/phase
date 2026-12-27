@@ -515,7 +515,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::ReturnAsAura {
                 enchant_filter: creature_filter(),
-                grants: vec![ContinuousModification::RemoveAllAbilities],
+                grants: vec![ContinuousModification::RemoveAllAbilities { except: None }],
             },
             vec![],
             host,

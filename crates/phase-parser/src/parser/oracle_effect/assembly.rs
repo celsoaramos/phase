@@ -159,6 +159,49 @@ fn stamp_forward_result_on_battlefield_attach_return(def: &mut AbilityDefinition
     }
 }
 
+/// CR 400.7j + CR 303.4f + CR 608.2c: "return that card to the battlefield …
+/// If you do, return <cards> to the battlefield … attached to that creature"
+/// (Flickerform's delayed payload) — "that creature" is the card the first
+/// return put onto the battlefield, so that return forwards its result to the
+/// attached return, whose `Attach { SelfRef → ParentTarget }` names it as the
+/// entry host. Walks delayed payloads too: the pair is often the body of a
+/// delayed trigger.
+fn stamp_forward_result_on_attach_host_return(def: &mut AbilityDefinition) {
+    let returns_to_battlefield = |effect: &Effect| {
+        matches!(
+            effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                ..
+            }
+        )
+    };
+    let feeds_attached_return = returns_to_battlefield(&def.effect)
+        && def.sub_ability.as_deref().is_some_and(|sub| {
+            returns_to_battlefield(&sub.effect)
+                && matches!(
+                    sub.sub_ability.as_deref().map(|attach| &*attach.effect),
+                    Some(Effect::Attach {
+                        attachment: TargetFilter::SelfRef,
+                        target: TargetFilter::ParentTarget,
+                        ..
+                    })
+                )
+        });
+    if feeds_attached_return {
+        def.forward_result = true;
+    }
+    if let Effect::CreateDelayedTrigger { effect, .. } = &mut *def.effect {
+        stamp_forward_result_on_attach_host_return(effect);
+    }
+    if let Some(sub) = def.sub_ability.as_mut() {
+        stamp_forward_result_on_attach_host_return(sub);
+    }
+    if let Some(else_ability) = def.else_ability.as_mut() {
+        stamp_forward_result_on_attach_host_return(else_ability);
+    }
+}
+
 /// CR 608.2c + CR 701.3d: "attach <attachment> to <host>. … unattach it" — the
 /// unattach anaphor names the object the Attach just attached, not the host
 /// the earlier instructions targeted. Stamp `forward_result` on an Attach whose
@@ -2435,6 +2478,32 @@ fn is_mana_spent_gate(condition: &AbilityCondition) -> bool {
     }
 }
 
+/// CR 118.12a + CR 608.2c: a sentence that opens with its payment clause —
+/// "Unless any player pays {2}, search your library …" (Rhystic Tutor),
+/// "Unless target player pays {3}, that player loses 5 life and you gain 5
+/// life" (Rhystic Syphon), "Unless an opponent pays {2}, gain control of …"
+/// (Scarwood Bandits) — reads exactly like the trailing "[effect] unless
+/// [player] pays [cost]": the instructions after the comma happen only if no
+/// one pays. The clause splitter leaves the payment clause as its own chunk
+/// with no instruction, so hand its payment to the first instruction it
+/// governs. A paid cost then suppresses that instruction together with the
+/// dependent steps that continue it (CR 608.2c), as for the trailing form.
+fn hoist_leading_unless_payment_onto_first_instruction(defs: &mut Vec<AbilityDefinition>) {
+    let leads_with_bare_payment = defs.len() > 1
+        && defs[0].unless_pay.is_some()
+        && defs[0].condition.is_none()
+        && defs[0].sub_ability.is_none()
+        && defs[1].unless_pay.is_none()
+        && matches!(
+            defs[0].effect.as_ref(),
+            Effect::Unimplemented { name, description: None } if name == "empty"
+        );
+    if leads_with_bare_payment {
+        let payment = defs.remove(0);
+        defs[0].unless_pay = payment.unless_pay;
+    }
+}
+
 /// CR 608.2c + CR 601.2h: instructions are followed in the order written, each
 /// with its own gate. A clause gated on the mana spent to cast the spell that
 /// directly follows another such clause ("<A> if {R} was spent to cast this
@@ -3047,6 +3116,7 @@ fn optional_decline_exile_origin(
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
@@ -3060,6 +3130,7 @@ fn optional_decline_exile_origin(
         | Effect::ChooseOneOf { .. }
         | Effect::SetSchemeInMotion { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::Unimplemented { .. } => None,
     }
 }
@@ -4646,6 +4717,12 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                 def.repeat_timing = clause_ir.repeat_timing;
             }
         }
+        // CR 107.1c + CR 608.2c: a loop over this clause alone ("As many times
+        // as you choose, <instruction>") rides its own definition, so the
+        // instructions after it stay outside the repetition.
+        if let Some(repeat) = clause_ir.repeat_until.clone() {
+            def.repeat_until = Some(repeat);
+        }
         if let Some(scope) = clause_ir.player_scope.clone() {
             def.player_scope = Some(scope);
         } else if let Some(scope) = per_seat_reveal_follow_up_scope(&def, defs.last()) {
@@ -5268,6 +5345,18 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                                     ..
                                 }
                             )
+                        {
+                            continue;
+                        }
+                        // CR 608.2c: in a per-member iteration over the
+                        // published population ("for each of those tokens, you
+                        // may attach an Equipment you control to it"), the
+                        // body's `ParentTarget` is the member the repeat driver
+                        // binds, not the whole set.
+                        if current
+                            .repeat_for
+                            .as_ref()
+                            .is_some_and(QuantityExpr::iterates_published_population)
                         {
                             continue;
                         }
@@ -5896,6 +5985,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // refer to the chosen source, not `SelfRef` (the instant on the stack).
     thread_chosen_damage_source_into_oneshot_effects(&mut defs);
 
+    hoist_leading_unless_payment_onto_first_instruction(&mut defs);
     mark_independent_mana_spent_gates(&mut defs);
     mark_independent_type_gated_counter_placements(&mut defs);
 
@@ -6128,7 +6218,18 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // make a second one. That fact is cross-item, so it cannot be seen from
     // inside one chain — it arrives as `ir.injected_color_choice`, stamped before
     // lowering from `LinkedChoiceKind::LinkedColorChoice`.
-    inject_chosen_color_choice_grant(&mut result, false, ir.injected_color_choice);
+    // CR 608.2d + CR 109.4: "the color of its controller's choice" hands the
+    // choice to the target's controller.
+    let color_chooser = surviving
+        .iter()
+        .map(|clause| {
+            crate::parser::oracle_nom::filter::chosen_color_grant_chooser(
+                clause.source.fragment().unwrap_or_default(),
+            )
+        })
+        .find(|chooser| !chooser.is_you())
+        .unwrap_or(crate::types::ability::ControllerRef::You);
+    inject_chosen_color_choice_grant(&mut result, false, ir.injected_color_choice, &color_chooser);
     // CR 205.2a + CR 702.16: the card-type sibling — only when the chain's own
     // printed text makes the choice ("the card type of your choice"), never for
     // the "the chosen card type" anaphor of a choice printed elsewhere.
@@ -6184,6 +6285,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // this flag. Delayed triggers likewise retain their creating source.
     rewire_result_anchored_subchain(&mut result);
     stamp_forward_result_on_attach_for_unattach_anaphor(&mut result);
+    stamp_forward_result_on_attach_host_return(&mut result);
     fold_enters_this_way_counter_rider(&mut result);
     // CR 608.2c + CR 701.9a + CR 701.21a: a discard/sacrifice-this-way gated
     // sub-ability's bare "it" pronoun parses to the generic `ParentTarget`
@@ -6233,6 +6335,10 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // CR 608.2c + CR 122.1: bind a mass `PutCounterAll` head's chained "untap
     // them" to the countered set (Lulu, Loyal Hollyphant).
     patch_population_head_tap_anaphor(&mut result);
+    // CR 608.2c + CR 608.2d: "those permanents" after a choice among a
+    // counter-recipient set names the chosen set (Ripples of Potential).
+    super::lower::patch_counter_put_choice_follower(&mut result);
+    super::lower::patch_redivided_cast_variant_override(&mut result);
     // CR 608.2c: bind a "choose a card …, then {put|remove} counters {on|from} it"
     // continuation's "it" anaphor to the chosen card (Amy Pond). The standalone
     // counter clause lowers "it" to SelfRef; under an `Effect::ChooseFromZone`

@@ -588,6 +588,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::Endure { .. }
         | Effect::EpicCopy { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExileFromTopUntil { .. }
         | Effect::ExileHaunting { .. }
         | Effect::ExileResolvingSpellInsteadOfGraveyard { .. }
@@ -651,6 +652,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         // CR 725.1: crowning a player OTHER than yourself ("target opponent
         // becomes the monarch"). Whether handing out the designation helps you
         // is card-specific — Jared Carthalion wants an opponent crowned so it
@@ -1939,6 +1941,21 @@ fn trigger_mode_polarity_for_host(
             return polarity;
         }
     }
+    // "Whenever enchanted creature attacks or blocks, its controller loses 2 life" (Sinister
+    // Possession), "this Aura deals 2 damage to that land's controller" (Psychic Venom): the
+    // host's controller pays, so the Aura is a curse on whoever wears it.
+    if matches!(
+        &*execute.effect,
+        Effect::LoseLife {
+            target: Some(TargetFilter::ParentTargetController),
+            ..
+        } | Effect::DealDamage {
+            target: TargetFilter::ParentTargetController,
+            ..
+        }
+    ) {
+        return EffectPolarity::Harmful;
+    }
     match trigger.mode {
         // "Whenever enchanted land is tapped for mana, its controller adds …"
         // — bonus mana goes to the host's controller.
@@ -2283,7 +2300,7 @@ pub(crate) fn modification_polarity(m: &ContinuousModification) -> EffectPolarit
         | ContinuousModification::AddSubtype { .. } => EffectPolarity::Beneficial,
         ContinuousModification::GrantTrigger { trigger } => granted_trigger_polarity(trigger),
         ContinuousModification::RemoveKeyword { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::RemoveSubtype { .. } => EffectPolarity::Harmful,
         // SetPower/SetToughness, SetColor, etc. are contextual — could go either way.
@@ -2632,7 +2649,7 @@ fn modification_rides_a_trick(modification: &ContinuousModification) -> bool {
             | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
             | ContinuousModification::GrantTrigger { .. }
             | ContinuousModification::GrantReplacement { .. }
-            | ContinuousModification::RemoveAllAbilities
+            | ContinuousModification::RemoveAllAbilities { .. }
             | ContinuousModification::AddType { .. }
             | ContinuousModification::RemoveType { .. }
             | ContinuousModification::AddSubtype { .. }
@@ -2651,6 +2668,7 @@ fn modification_rides_a_trick(modification: &ContinuousModification) -> bool {
             | ContinuousModification::AddAllBasicLandTypes
             | ContinuousModification::AddAllLandTypes
             | ContinuousModification::AddChosenSubtype { .. }
+            | ContinuousModification::AddSubtypesOf { .. }
             | ContinuousModification::AddChosenColor { .. }
             | ContinuousModification::RemoveChosenKeyword
             | ContinuousModification::AddChosenKeyword
@@ -2742,7 +2760,7 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::ExtraBlockers { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
-        | StaticMode::RevealFirstDraw
+        | StaticMode::RevealFirstDraw { .. }
         | StaticMode::SurveilLookAdditional { .. }
         | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::GraveyardCastPermission { .. }
@@ -2808,6 +2826,7 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::CantHaveKeyword { .. }
         | StaticMode::CantWinTheGame
         | StaticMode::CantLoseTheGame
+        | StaticMode::ChoosesCombatDeclaration { .. }
         | StaticMode::LegendRuleDoesntApply
         | StaticMode::SpeedCanIncreaseBeyondFour
         | StaticMode::DefilerCostReduction { .. }
@@ -3815,6 +3834,7 @@ This creature can't be blocked by creatures with power 2 or less."#,
             target: TargetFilter::ParentTarget,
             attacker: None,
             duration: Duration::UntilEndOfTurn,
+            scope: engine::types::ability::EffectScope::Single,
         };
         for rider in [set_tap_state(), pump_all(), forced_block] {
             assert_eq!(beside_a_pump(&rider), Whole, "{rider:?} rides a pump");
@@ -6919,6 +6939,31 @@ mod host_trigger_aura_polarity_tests {
                 "Fatal Attraction"
             ),
             EffectPolarity::Harmful
+        );
+    }
+
+    /// Flag fe690476: life loss or damage aimed at the host's controller makes the Aura a
+    /// curse; the same loss aimed at another player does not.
+    #[test]
+    fn loss_for_the_host_controller_is_harmful() {
+        for (text, name) in [
+            (
+                "Enchant creature\nWhenever enchanted creature attacks or blocks, its controller loses 2 life.",
+                "Sinister Possession",
+            ),
+            (
+                "Enchant land\nWhenever enchanted land becomes tapped, this Aura deals 2 damage to that land's controller.",
+                "Psychic Venom",
+            ),
+        ] {
+            assert_eq!(aura(text, name), EffectPolarity::Harmful, "{name}");
+        }
+        assert_eq!(
+            aura(
+                "Enchant creature\nWhenever enchanted creature attacks, each opponent loses 2 life.",
+                "Drain Test"
+            ),
+            EffectPolarity::Contextual
         );
     }
 }

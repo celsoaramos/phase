@@ -36,6 +36,7 @@ use crate::game::quantity::{
 use crate::game::speed::{effective_speed, has_max_speed};
 #[cfg(test)]
 use crate::types::ability::AttackRelationReading;
+use crate::types::ability::RetainedAbilityClass;
 use crate::types::ability::{
     filter_grammar_any, player_filter_grammar_any, quantity_expr_uses_recipient, AbilityCost,
     AbilityDefinition, AbilityKind, ActivationRestriction, AttachmentKind, AttachmentReferent,
@@ -59,7 +60,7 @@ use crate::types::game_state::{
     DayNight, GameState, LayersDirty, StaticGateKey, TransientContinuousEffect,
     TransientContinuousEffectBindings,
 };
-use crate::types::identifiers::{ExtraTurnId, ObjectId, ObjectIncarnationRef};
+use crate::types::identifiers::{ExtraPhaseId, ExtraTurnId, ObjectId, ObjectIncarnationRef};
 use crate::types::keywords::{Keyword, ProtectionTarget};
 use crate::types::layers::{
     ActiveContinuousEffect, Layer, ProtectionGrantOccurrence, ProtectionRiderGrant,
@@ -465,21 +466,49 @@ pub(crate) fn remove_subtype_set(
     set: SubtypeSet,
     all_creature_types: &[String],
 ) {
+    subtypes.retain(|subtype| !subtype_in_set(subtype, set, all_creature_types));
+}
+
+/// CR 205.3 + CR 205.3g-k: whether `subtype` belongs to the subtype set `set`.
+/// Creature-type membership reads the runtime-populated `all_creature_types`.
+fn subtype_in_set(subtype: &str, set: SubtypeSet, all_creature_types: &[String]) -> bool {
     match set {
-        SubtypeSet::Creature => subtypes.retain(|subtype| {
-            !all_creature_types
-                .iter()
-                .any(|creature_type| creature_type == subtype)
-        }),
-        SubtypeSet::Land => subtypes.retain(|subtype| !is_land_subtype(subtype)),
+        SubtypeSet::Creature => all_creature_types
+            .iter()
+            .any(|creature_type| creature_type == subtype),
+        SubtypeSet::Land => is_land_subtype(subtype),
         SubtypeSet::Artifact
         | SubtypeSet::Enchantment
         | SubtypeSet::Planeswalker
         | SubtypeSet::Spell
-        | SubtypeSet::Battle => {
-            subtypes.retain(|subtype| noncreature_subtype_set(subtype) != Some(set));
-        }
+        | SubtypeSet::Battle => noncreature_subtype_set(subtype) == Some(set),
     }
+}
+
+/// CR 205.3 + CR 613.1d: the subtypes of `set` that an `AddSubtypesOf`
+/// modification reads from the object its scope names, read before the layer's
+/// per-object mutable pass. Empty for every other modification, and when the
+/// scope names no object (no card has been exiled with the source).
+fn effect_referenced_subtypes(state: &GameState, effect: &ActiveContinuousEffect) -> Vec<String> {
+    let ContinuousModification::AddSubtypesOf { set, scope } = effect.modification else {
+        return Vec::new();
+    };
+    let ctx = QuantityContext {
+        granting_object: effect.granter,
+        ..QuantityContext::new(effect.source_id)
+    };
+    crate::game::quantity::object_id_for_scope(state, scope, ctx, &[])
+        .and_then(|id| state.objects.get(&id))
+        .map(|object| {
+            object
+                .card_types
+                .subtypes
+                .iter()
+                .filter(|subtype| subtype_in_set(subtype, set, &state.all_creature_types))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Remove transient effects that have expired based on their duration.
@@ -801,6 +830,9 @@ fn permission_duration_expires_at(
         // CR 611.2a: the granted-turn window is never a seam expiry; the
         // bound turn's end and both skip sites retire it (`turns.rs`).
         Duration::UntilEndOfGrantedTurn { .. } => false,
+        // CR 611.2a + CR 500.8: neither is the added-phase window; the turn
+        // boundary retires it (`turns.rs`).
+        Duration::UntilEndOfAddedPhase { .. } => false,
         Duration::UntilNextStepOf { step, player } => {
             PermissionSeam::for_step(*step) == Some(seam)
                 && permission_scope_selects(player, keyed, active_player)
@@ -897,6 +929,8 @@ pub(crate) fn casting_permission_duration_is_enforceable(
         // CR 611.2a: the granted-turn window is unrepresentable on a casting
         // permission — refused, fail-closed.
         Duration::UntilEndOfGrantedTurn { .. } => false,
+        // CR 611.2a + CR 500.8: so is the added-phase window.
+        Duration::UntilEndOfAddedPhase { .. } => false,
     }
 }
 
@@ -1087,13 +1121,20 @@ pub fn prune_until_next_turn_effects(state: &mut GameState, active_player: Playe
     }
 
     let before = state.transient_continuous_effects.len();
+    // CR 611.2a: "until your next turn" ends as its controller's next turn
+    // begins; "until that player's next turn" carries the targeted player's
+    // resolution-time snapshot (`lower_target_scoped_duration`).
     state.transient_continuous_effects.retain(|e| {
-        !(matches!(
-            e.duration,
+        let ends_for = match e.duration {
             Duration::UntilNextTurnOf {
-                player: PlayerScope::Controller
-            }
-        ) && e.controller == active_player)
+                player: PlayerScope::Controller,
+            } => Some(e.controller),
+            Duration::UntilNextTurnOf {
+                player: PlayerScope::SpecificPlayer { id },
+            } => Some(id),
+            _ => None,
+        };
+        ends_for != Some(active_player)
     });
     if state.transient_continuous_effects.len() != before {
         state.layers_dirty.mark_full();
@@ -1325,6 +1366,7 @@ pub(crate) fn prune_lapsed_host_bound_casting_permissions(state: &mut GameState)
                 | Duration::UntilNextTurnOf { .. }
                 | Duration::UntilEndOfNextTurnOf { .. }
                 | Duration::UntilEndOfGrantedTurn { .. }
+                | Duration::UntilEndOfAddedPhase { .. }
                 | Duration::UntilNextStepOf { .. }
                 | Duration::ForAsLongAs { .. }
                 | Duration::UntilSourceExilesAnotherCard
@@ -1779,6 +1821,9 @@ pub(crate) fn evaluate_condition_with_recipient(
 fn designation_is_held(state: &GameState, designation: Designation) -> bool {
     match designation {
         Designation::Monarch => !eval_no_monarch(state),
+        // CR 726.1: no vacancy rule — a condition on the initiative is simply
+        // false for everyone while nobody has it.
+        Designation::Initiative => true,
     }
 }
 
@@ -3373,7 +3418,7 @@ fn evaluate_condition_inner(
             | crate::types::ability::ObjectScope::Anaphoric
             // Never produced for a duration tap condition; fails safely.
             | crate::types::ability::ObjectScope::OtherRevealedCard
-            | crate::types::ability::ObjectScope::OwnedLinkedExileCard
+            | crate::types::ability::ObjectScope::LinkedExileCard { .. }
             | crate::types::ability::ObjectScope::Demonstrative
             | crate::types::ability::ObjectScope::AmassedArmy
             | crate::types::ability::ObjectScope::ChainRootTarget
@@ -5066,6 +5111,7 @@ fn filter_node_reads_zone(node: FilterGrammarNode<'_>, zone: Zone) -> bool {
             | PlayerFilter::ChosenPlayer { .. }
             | PlayerFilter::ParentObjectTargetOwner
             | PlayerFilter::TargetPlayer
+            | PlayerFilter::ScopedPlayer
             | PlayerFilter::DeclaredPlayers { .. }
             | PlayerFilter::GrantingObjectCaster => false,
         },
@@ -5342,6 +5388,7 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::BattlefieldEntriesThisTurn { .. }
@@ -5780,6 +5827,7 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -5847,6 +5895,7 @@ fn player_filter_reads_life(pf: &PlayerFilter) -> bool {
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::GrantingObjectCaster => false,
     }
@@ -5874,7 +5923,8 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::DistinctFrom { reference: f }
         | FilterProp::PairedWith { reference: f }
         | FilterProp::TargetsOnly { filter: f }
-        | FilterProp::Targets { filter: f } => target_filter_reads_life_total(f),
+        | FilterProp::Targets { filter: f }
+        | FilterProp::AbilitySourceMatches { filter: f } => target_filter_reads_life_total(f),
         // CR 701.3a: the filter-matched host axis nests its own `TargetFilter`,
         // so a life-reading host predicate is routed the same way.
         FilterProp::AttachedTo {
@@ -5959,6 +6009,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -5979,6 +6030,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::InAnyZone { .. }
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -7296,6 +7348,9 @@ fn modification_characteristic_writes_at(
             land_type_line_writes(CharacteristicKinds::SUBTYPES, true)
         }
         ContinuousModification::AddAllCreatureTypes => CharacteristicKinds::SUBTYPES,
+        ContinuousModification::AddSubtypesOf { set, .. } => {
+            land_type_line_writes(CharacteristicKinds::SUBTYPES, *set == SubtypeSet::Land)
+        }
         ContinuousModification::AddSupertype { .. }
         | ContinuousModification::RemoveSupertype { .. } => CharacteristicKinds::SUPERTYPES,
         // CR 305.7: setting a basic land type replaces the land's subtypes AND
@@ -7381,7 +7436,7 @@ fn modification_characteristic_writes_at(
         // CR 613.1f + CR 604.3: removing all abilities also strips
         // characteristic-defining abilities, so it can second-order rewrite any
         // kind the stripped CDA was defining.
-        ContinuousModification::RemoveAllAbilities => CharacteristicKinds::ALL,
+        ContinuousModification::RemoveAllAbilities { .. } => CharacteristicKinds::ALL,
 
         // ---- CR 613.1a + CR 707.9b (layer 1): copy effects. ----
         // A copy effect replaces the copiable values wholesale — name, mana
@@ -10670,12 +10725,29 @@ pub(crate) fn granted_turn_window_holds(state: &GameState, turn: Option<ExtraTur
     turn.is_some_and(|bound| state.current_extra_turn == Some(bound))
 }
 
-/// CR 611.2a + CR 500.7: whether a transient effect's granted-turn duration
-/// still holds. Every other duration holds here — this predicate answers only
-/// the granted-turn window.
+/// CR 611.2a + CR 500.8: whether added phase `entry` is in progress — the
+/// single authority for every `UntilEndOfAddedPhase` reading. The window holds
+/// while that phase's unit is one of the added units the current step is
+/// inside (`turns::take_scheduled_successor` records a unit as it is taken and
+/// drops it when the unit's final step ends), so the phase in progress when
+/// the effect was created is not "that combat". `None` never holds
+/// (fail-closed).
+pub(crate) fn added_phase_window_holds(state: &GameState, entry: Option<ExtraPhaseId>) -> bool {
+    entry.is_some_and(|bound| {
+        state
+            .extra_phase_resume
+            .iter()
+            .any(|unit| unit.entry == bound)
+    })
+}
+
+/// CR 611.2a + CR 500.7 + CR 500.8: whether a transient effect's granted-turn
+/// or added-phase duration still holds. Every other duration holds here — this
+/// predicate answers only those two windows.
 pub(crate) fn granted_turn_duration_window_holds(state: &GameState, duration: &Duration) -> bool {
     match duration {
         Duration::UntilEndOfGrantedTurn { turn } => granted_turn_window_holds(state, *turn),
+        Duration::UntilEndOfAddedPhase { entry } => added_phase_window_holds(state, *entry),
         _ => true,
     }
 }
@@ -10720,6 +10792,7 @@ fn host_bound_duration_holds(
         | Duration::UntilNextTurnOf { .. }
         | Duration::UntilEndOfNextTurnOf { .. }
         | Duration::UntilEndOfGrantedTurn { .. }
+        | Duration::UntilEndOfAddedPhase { .. }
         | Duration::UntilNextStepOf { .. }
         // CR 611.2b: `transient_duration_holds` owns this reading.
         | Duration::ForAsLongAs { .. }
@@ -12654,6 +12727,7 @@ fn depends_on(a: &ActiveContinuousEffect, b: &ActiveContinuousEffect, _state: &G
             | ContinuousModification::AddAllBasicLandTypes
             | ContinuousModification::AddAllLandTypes
             | ContinuousModification::AddChosenSubtype { .. }
+            | ContinuousModification::AddSubtypesOf { .. }
             | ContinuousModification::SetBasicLandType { .. }
             | ContinuousModification::SetChosenBasicLandType
     );
@@ -12677,7 +12751,7 @@ fn depends_on(a: &ActiveContinuousEffect, b: &ActiveContinuousEffect, _state: &G
             | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
             | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
             | ContinuousModification::GrantTrigger { .. }
-            | ContinuousModification::RemoveAllAbilities
+            | ContinuousModification::RemoveAllAbilities { .. }
             | ContinuousModification::AddStaticMode { .. }
             | ContinuousModification::GrantStaticAbility { .. }
             | ContinuousModification::RetainPrintedTriggerFromSource { .. }
@@ -12924,7 +12998,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::ExtraBlockers { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
-        | StaticMode::RevealFirstDraw
+        | StaticMode::RevealFirstDraw { .. }
         | StaticMode::SurveilLookAdditional { .. }
         | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::GraveyardCastPermission { .. }
@@ -12990,6 +13064,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::CantHaveKeyword { .. }
         | StaticMode::CantWinTheGame
         | StaticMode::CantLoseTheGame
+        | StaticMode::ChoosesCombatDeclaration { .. }
         | StaticMode::LegendRuleDoesntApply
         | StaticMode::SpeedCanIncreaseBeyondFour
         | StaticMode::DefilerCostReduction { .. }
@@ -14228,6 +14303,8 @@ fn apply_continuous_effect_filtered(
 
     // Pre-read chosen subtype from source (avoids borrow conflict in the loop).
     let chosen_subtype = effect_chosen_subtype(state, effect);
+    // Pre-read the subtypes an `AddSubtypesOf` copies (same borrow reason).
+    let referenced_subtypes = effect_referenced_subtypes(state, effect);
 
     // Pre-read chosen color from source (avoids borrow conflict in the loop).
     // Used by `AddChosenColor` (CR 105.3) AND by `AddKeyword` when the keyword
@@ -14540,18 +14617,16 @@ fn apply_continuous_effect_filtered(
     let modification = stamped_modification
         .as_ref()
         .unwrap_or(&effect.modification);
-    // CR 613.1b + CR 725.5: pre-read the monarch for designation-anchored
+    // CR 613.1b + CR 725.5: pre-read the holder for designation-anchored
     // control — a `Copy` scalar read before the per-recipient loop (same
     // pattern as `all_creature_types` above), so the apply arm below never
     // borrows `state` under the `obj` mutable borrow. Conditional like the
     // other pre-reads: only designation-anchored effects pay for it.
-    let designation_monarch = if matches!(
-        effect.modification,
-        ContinuousModification::ChangeControllerToDesignation { .. }
-    ) {
-        state.monarch
-    } else {
-        None
+    let designation_holder = match effect.modification {
+        ContinuousModification::ChangeControllerToDesignation { designation } => {
+            state.designation_holder(designation)
+        }
+        _ => None,
     };
 
     for &id in affected_ids {
@@ -14834,11 +14909,40 @@ fn apply_continuous_effect_filtered(
                     }
                 }
             }
-            ContinuousModification::RemoveAllAbilities => {
-                Arc::make_mut(&mut obj.abilities).clear();
-                // CR 613.1f: every ability added after this removal is granted.
-                obj.granted_abilities_from = Some(0);
-                obj.trigger_definitions.clear();
+            ContinuousModification::RemoveAllAbilities { except } => {
+                match except {
+                    None => {
+                        Arc::make_mut(&mut obj.abilities).clear();
+                        // CR 613.1f: every ability added after this removal is granted.
+                        obj.granted_abilities_from = Some(0);
+                        obj.trigger_definitions.clear();
+                    }
+                    // CR 613.1f + CR 605.1a + CR 605.1b: "loses all abilities
+                    // except mana abilities" (Blood Sun) keeps the activated and
+                    // triggered mana abilities, in their order. The kept slots
+                    // that were characteristic stay the characteristic prefix;
+                    // a kept granted one stays granted.
+                    Some(RetainedAbilityClass::Mana) => {
+                        let granted_from = obj.granted_abilities_from;
+                        let mut kept_characteristic = 0;
+                        let mut index = 0;
+                        Arc::make_mut(&mut obj.abilities).retain(|ability| {
+                            let keep = ability.kind == AbilityKind::Activated
+                                && crate::types::ability::is_mana_ability(ability);
+                            if keep && granted_from.is_none_or(|from| index < from) {
+                                kept_characteristic += 1;
+                            }
+                            index += 1;
+                            keep
+                        });
+                        obj.granted_abilities_from = Some(kept_characteristic);
+                        obj.trigger_definitions.retain(|entry| {
+                            crate::game::mana_abilities::is_triggered_mana_ability_definition(
+                                entry.definition(),
+                            )
+                        });
+                    }
+                }
                 // CR 613.1f + CR 611.2c: Layer 6 removes the object's ABILITIES.
                 // A rule effect that a resolved spell or ability stored here as a
                 // replacement or static definition (`is_resolution_installed`) is
@@ -14912,6 +15016,21 @@ fn apply_continuous_effect_filtered(
                     effect.characteristic_defining,
                 );
                 debug_assert_eq!(applied, TypeColorModification::Applied);
+            }
+            // CR 205.3 + CR 613.1d: add the referenced object's subtypes of the
+            // set. CR 205.3d: creature types go only to an object that can have
+            // them (a characteristic-defining ability defines them regardless).
+            ContinuousModification::AddSubtypesOf { set, .. } => {
+                if *set != SubtypeSet::Creature
+                    || effect.characteristic_defining
+                    || can_have_creature_subtypes(&obj.card_types)
+                {
+                    for subtype in &referenced_subtypes {
+                        if !obj.card_types.subtypes.iter().any(|s| s == subtype) {
+                            obj.card_types.subtypes.push(subtype.clone());
+                        }
+                    }
+                }
             }
             ContinuousModification::SetDynamicPower { .. } => {
                 if let Some(val) = dynamic_pt {
@@ -15167,15 +15286,11 @@ fn apply_continuous_effect_filtered(
             // The holder is the LIVE designation pre-read above — deliberately
             // NOT `effect.controller` (the holder changes without the source
             // changing, so a queued snapshot would go stale). CR 725.5: a
-            // vacant designation is a no-op, never a default. Exhaustive over
-            // `Designation`: a future leaf breaks the build here by design.
-            ContinuousModification::ChangeControllerToDesignation { designation } => {
-                match designation {
-                    Designation::Monarch => {
-                        if let Some(monarch) = designation_monarch {
-                            obj.controller = monarch;
-                        }
-                    }
+            // vacant designation is a no-op, never a default. The holder comes
+            // from `GameState::designation_holder`, exhaustive over `Designation`.
+            ContinuousModification::ChangeControllerToDesignation { .. } => {
+                if let Some(holder) = designation_holder {
+                    obj.controller = holder;
                 }
             }
             // CR 305.7: Setting a land's subtype removes all old land subtypes
@@ -15443,8 +15558,11 @@ pub(crate) fn apply_type_or_color_modification(
                 }
             }
         }
+        // The referenced object's subtypes are read from game state, which this
+        // per-object applier does not see; the layer pass applies it.
         ContinuousModification::SetBasicLandType { .. }
-        | ContinuousModification::SetChosenBasicLandType => {
+        | ContinuousModification::SetChosenBasicLandType
+        | ContinuousModification::AddSubtypesOf { .. } => {
             return TypeColorModification::Unsupported;
         }
         ContinuousModification::CopyValues { .. }
@@ -15463,7 +15581,7 @@ pub(crate) fn apply_type_or_color_modification(
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
         | ContinuousModification::GrantTrigger { .. }
         | ContinuousModification::GrantReplacement { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::SetDynamicPower { .. }
         | ContinuousModification::SetDynamicToughness { .. }
         | ContinuousModification::SetPowerDynamic { .. }
@@ -18316,7 +18434,9 @@ mod tests {
             obj.static_definitions.push(
                 StaticDefinition::continuous()
                     .affected(TargetFilter::SpecificObject { id: host })
-                    .modifications(vec![ContinuousModification::RemoveAllAbilities]),
+                    .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                        except: None,
+                    }]),
             );
             obj.base_static_definitions = obj.static_definitions.as_slice().to_vec().into();
         }
@@ -18430,7 +18550,7 @@ mod tests {
         install_test_static_modification(
             &mut state,
             recipient,
-            ContinuousModification::RemoveAllAbilities,
+            ContinuousModification::RemoveAllAbilities { except: None },
             true,
         );
         // CR 613.1f + CR 611.2c: A later ability removal leaves installed rule effects.
@@ -18592,7 +18712,11 @@ mod tests {
                 definition: Box::new(draw_ability(2)),
             },
         );
-        install_until_end_of_turn(&mut state, host, ContinuousModification::RemoveAllAbilities);
+        install_until_end_of_turn(
+            &mut state,
+            host,
+            ContinuousModification::RemoveAllAbilities { except: None },
+        );
         install_until_end_of_turn(
             &mut state,
             host,
@@ -22461,7 +22585,9 @@ mod tests {
             card.with_static_definition(
                 StaticDefinition::continuous()
                     .affected(TargetFilter::SpecificObject { id: target })
-                    .modifications(vec![ContinuousModification::RemoveAllAbilities]),
+                    .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                        except: None,
+                    }]),
             );
         }
         let mut state = scenario.build().state().clone();
@@ -22496,7 +22622,9 @@ mod tests {
         {
             let def = StaticDefinition::continuous()
                 .affected(TargetFilter::SpecificObject { id: bear })
-                .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+                .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                    except: None,
+                }]);
             state
                 .objects
                 .get_mut(&suppressor)
@@ -22546,7 +22674,9 @@ mod tests {
         {
             let def = StaticDefinition::continuous()
                 .affected(TargetFilter::SpecificObject { id: anthem_source })
-                .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+                .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                    except: None,
+                }]);
             state
                 .objects
                 .get_mut(&suppressor)
@@ -22950,7 +23080,9 @@ mod tests {
             card.with_static_definition(
                 StaticDefinition::continuous()
                     .affected(TargetFilter::SpecificObject { id: target })
-                    .modifications(vec![ContinuousModification::RemoveAllAbilities]),
+                    .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                        except: None,
+                    }]),
             );
             card.id()
         };
@@ -29039,7 +29171,9 @@ mod tests {
             obj.static_definitions.push(
                 StaticDefinition::continuous()
                     .affected(TargetFilter::Typed(TypedFilter::land()))
-                    .modifications(vec![ContinuousModification::RemoveAllAbilities]),
+                    .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                        except: None,
+                    }]),
             );
         }
 
@@ -35475,7 +35609,7 @@ mod tests {
                 StaticDefinition::continuous()
                     .affected(enchanted_creature)
                     .modifications(vec![
-                        ContinuousModification::RemoveAllAbilities,
+                        ContinuousModification::RemoveAllAbilities { except: None },
                         ContinuousModification::SetCardTypes {
                             core_types: vec![CoreType::Creature],
                         },
@@ -37945,7 +38079,7 @@ mod tests {
             ContinuousModification::GrantReplacement {
                 replacement: Box::new(ReplacementDefinition::new(ReplacementEvent::DamageDone)),
             },
-            ContinuousModification::RemoveAllAbilities,
+            ContinuousModification::RemoveAllAbilities { except: None },
             ContinuousModification::AddStaticMode {
                 mode: StaticMode::Continuous,
             },

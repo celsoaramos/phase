@@ -2840,12 +2840,14 @@ fn list_slot_verb(kind: EffectKind) -> EffectKind {
         | EffectKind::Seek
         | EffectKind::SetLifeTotal
         | EffectKind::ExchangeLifeWithStat
+        | EffectKind::ExchangeStat
         | EffectKind::ExchangeLifeTotals
         | EffectKind::SetDayNight
         | EffectKind::GiveControl
         | EffectKind::RemoveFromCombat
         | EffectKind::BecomeBlocked
         | EffectKind::ReselectAttackTarget
+        | EffectKind::BecomeAttacking
         | EffectKind::Conjure
         | EffectKind::CreateCardCopyByName
         | EffectKind::Intensify

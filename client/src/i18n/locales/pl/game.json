@@ -192,6 +192,7 @@
       "title": "Wybrane",
       "entry": "{{kind}}: {{value}}",
       "playerValue": "Gracz {{id}}",
+      "playerLabelValue": "Gracz {{id}}: {{label}}",
       "twoColorsValue": "{{first}}, {{second}}",
       "unknown": "Nieznane",
       "kind": {
@@ -667,6 +668,7 @@
     "onlyForSpellProperty": "Wydaj tylko na rzucanie czarów o określonej właściwości",
     "impossible": "Ta mana nie może zostać wydana",
     "convokePayment": "Płatność Convoke",
+    "notForGenericMana": "Nie opłaca kosztów ogólnych",
     "grantsProperty": "Nadaje czarowi właściwość",
     "grantCantBeCountered": "Wydaj na ten czar, aby nie można było go skontrować"
   },
@@ -1324,6 +1326,7 @@
       },
       "impossible": "Ta mana nie może zostać wydana.",
       "convokePayment": "Tylko do tej płatności konwokacji.",
+      "notForGenericMana": "Nie można wydać na opłacenie kosztów many ogólnej.",
       "anySpell": "dowolny"
     },
     "defiler": {
@@ -2992,6 +2995,13 @@
     "subtitle_other": "You may reveal the top {{count}} cards. Same-named cards can be cast free; the rest go to the bottom.",
     "reveal_one": "Reveal {{count}} card",
     "reveal_other": "Reveal {{count}} cards",
+    "decline": "Don't reveal"
+  },
+  "firstDrawReveal": {
+    "eyebrow": "First draw",
+    "title": "Reveal the card you drew?",
+    "subtitle": "You may reveal the first card you drew this turn for this ability.",
+    "reveal": "Reveal it",
     "decline": "Don't reveal"
   },
   "sandboxTools": {

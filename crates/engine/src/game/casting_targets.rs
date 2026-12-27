@@ -826,25 +826,28 @@ pub(crate) fn emit_ability_activated(
     announced_zone: crate::types::zones::Zone,
     events: &mut Vec<GameEvent>,
 ) -> usize {
-    let loyalty_counters_removed = if kind == crate::types::events::ActivatedAbilityKind::Loyalty {
-        stack_entry
-            .and_then(|placed| {
-                state.stack.iter().find_map(|entry| {
-                    (entry.id == placed).then_some(match &entry.kind {
-                        StackEntryKind::ActivatedAbility { ability, .. } => {
-                            ability.context.loyalty_counters_removed
-                        }
-                        StackEntryKind::Spell { .. }
-                        | StackEntryKind::TriggeredAbility { .. }
-                        | StackEntryKind::KeywordAction { .. }
-                        | StackEntryKind::CombatDamage { .. } => None,
-                    })
-                })
+    // CR 602.2a: the activated ability this activation placed on the stack.
+    let placed_context = stack_entry.and_then(|placed| {
+        state.stack.iter().find_map(|entry| {
+            (entry.id == placed).then_some(match &entry.kind {
+                StackEntryKind::ActivatedAbility { ability, .. } => Some(&ability.context),
+                StackEntryKind::Spell { .. }
+                | StackEntryKind::TriggeredAbility { .. }
+                | StackEntryKind::KeywordAction { .. }
+                | StackEntryKind::CombatDamage { .. } => None,
             })
-            .flatten()
+        })
+    });
+    let placed_context = placed_context.flatten();
+    let loyalty_counters_removed = if kind == crate::types::events::ActivatedAbilityKind::Loyalty {
+        placed_context.and_then(|context| context.loyalty_counters_removed)
     } else {
         None
     };
+    // CR 602.2b + CR 701.21a: the permanents the completed payment sacrificed. A
+    // mana ability uses no stack (CR 605.3b), so it carries no tally.
+    let permanents_sacrificed =
+        placed_context.and_then(|context| context.permanents_sacrificed_for_cost);
     let departed = announced_zone == Zone::Battlefield
         && state
             .objects
@@ -862,6 +865,7 @@ pub(crate) fn emit_ability_activated(
         stack_entry,
         activation_cost,
         loyalty_counters_removed,
+        permanents_sacrificed,
     });
     events.len() - 1
 }

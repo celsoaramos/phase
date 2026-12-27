@@ -488,6 +488,7 @@ fn hostile_cleanup_offer_object_and_departed_stack() {
             cast_transformed: false,
             additional_cost: None,
             alternative_cost: None,
+            cast_cost_modifier: None,
             cleanup: cleanup(source),
         },
     };

@@ -632,6 +632,17 @@ fn strip_routed_leading_conditional(
             .then(|| parse_effect_discard_instant_or_sorcery_condition(cond_text))
             .flatten();
 
+        if let Some((condition, body)) = strip_graveyard_top_card_type_gate(cond_text, &body) {
+            let body = hoist_condition_target_player(cond_text, &body).unwrap_or(body);
+            return (
+                Some(LeadingCondition::Ordinary(
+                    condition,
+                    LeadingConditionRoute::General,
+                )),
+                body,
+            );
+        }
+
         let general = |condition| (condition, LeadingConditionRoute::General);
         if let Some(routed) = player_damage_scry
             .or(effect_discard_drain)
@@ -646,6 +657,87 @@ fn strip_routed_leading_conditional(
         }
     }
     (None, text.to_string())
+}
+
+/// CR 404.2 + CR 608.2c: "if the top card of <owner> graveyard is a <type>
+/// card, <instruction> that card …" (Guiding Spirit). The subject names one
+/// card — the topmost of that ordered pile — so the gate asks whether that card
+/// has the type, and the body's "that card" is that same card: the body is
+/// rewritten to name it by the subject phrase, which the object parser binds
+/// to the pile's topmost card (`FilterProp::TopOfGraveyard`). `None` unless
+/// both the subject and the type phrase are consumed whole and the body names
+/// "that card".
+#[inline(never)]
+fn strip_graveyard_top_card_type_gate(
+    cond_text: &str,
+    body: &str,
+) -> Option<(AbilityCondition, String)> {
+    let cond_lower = cond_text.to_lowercase();
+    if cond_lower.len() != cond_text.len() {
+        return None;
+    }
+    let (after_subject, subject_lower) = recognize(preceded(
+        tag::<_, _, OracleError<'_>>("the top card of "),
+        take_until(" is "),
+    ))
+    .parse(cond_lower.as_str())
+    .ok()?;
+    let (type_text, _) = preceded(
+        tag::<_, _, OracleError<'_>>(" is "),
+        alt((tag("a "), tag("an "))),
+    )
+    .parse(after_subject)
+    .ok()?;
+    let (subject, subject_rest) = parse_target(subject_lower);
+    let TargetFilter::Typed(mut subject_filter) = subject else {
+        return None;
+    };
+    if !subject_rest.trim().is_empty()
+        || !subject_filter
+            .properties
+            .iter()
+            .any(|prop| matches!(prop, FilterProp::TopOfGraveyard { .. }))
+    {
+        return None;
+    }
+    let (TargetFilter::Typed(type_filter), type_rest) = parse_type_phrase_folding(type_text) else {
+        return None;
+    };
+    if !type_rest.trim().is_empty() || type_filter.type_filters.is_empty() {
+        return None;
+    }
+    let body_lower = body.to_lowercase();
+    // Byte offsets are taken on the lowercase copy; refuse a body whose
+    // lowercasing changes its length rather than slicing the original wrong.
+    if body_lower.len() != body.len() {
+        return None;
+    }
+    let anaphor = nom_primitives::scan_at_word_boundaries(body_lower.as_str(), |i| {
+        let (rest, _) = tag::<_, _, OracleError<'_>>("that card").parse(i)?;
+        Ok((rest, i))
+    })?;
+    let offset = body_lower.len() - anaphor.len();
+    let rewritten = format!(
+        "{}{}{}",
+        &body[..offset],
+        &cond_text[..subject_lower.len()],
+        &body[offset + "that card".len()..]
+    );
+    // The topmost card of the pile, narrowed to the gate's type: present
+    // exactly when the top card has that type.
+    subject_filter
+        .type_filters
+        .extend(type_filter.type_filters.iter().cloned());
+    let condition = AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: TargetFilter::Typed(subject_filter),
+            },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    };
+    Some((condition, rewritten))
 }
 
 /// CR 115.1 + CR 601.2c + CR 608.2c: a leading condition that names "target
@@ -1049,6 +1141,21 @@ pub(super) fn strip_source_still_in_zone_gate(text: &str) -> Option<(AbilityCond
     .parse(condition_lower.trim())
     .ok()?;
     Some((source_zone_ability_condition(&condition)?, body))
+}
+
+/// CR 120.3 + CR 608.2c: an opening "If <this object> deals damage to you this
+/// way, …" names the ability's source, so the body's "it" is the source
+/// (Mishra's War Machine: "If it deals damage to you this way, tap it").
+pub(super) fn strip_source_dealt_you_damage_gate(text: &str) -> Option<(AbilityCondition, String)> {
+    let (condition_fragment, body) = split_leading_conditional(text)?;
+    let condition_lower = condition_fragment.to_lowercase();
+    let (rest, _) = tag::<_, _, OracleError<'_>>("if ")
+        .parse(condition_lower.trim())
+        .ok()?;
+    Some((
+        parse_source_dealt_you_damage_this_way_condition(rest)?,
+        body,
+    ))
 }
 
 pub(super) fn strip_additional_cost_conditional(text: &str) -> (Option<AbilityCondition>, String) {
@@ -1970,10 +2077,17 @@ pub(super) fn strip_unless_entered_suffix(
             );
         }
     }
-    if let Some((effect_part, condition_part)) = lower.rsplit_once(" unless ") {
-        let condition_text = condition_part.trim_end_matches('.');
-        if let Some(cond) = try_nom_condition_as_unless(condition_text, ctx) {
-            let effect_text = text[..effect_part.len()].trim().to_string();
+    // CR 113.10 + CR 604.1: an "unless" inside a quoted granted ability belongs
+    // to that ability ("gains \"At the beginning of your upkeep, … unless you
+    // sacrifice it.\"" — Town-Razer Tyrant), never to the granting clause.
+    if let Some((effect_part, condition_part)) = tp.rsplit_around_outside_quotes(" unless ") {
+        let condition_text = condition_part.lower.trim_end_matches('.');
+        if let Some(cond) = try_nom_condition_as_unless(condition_text, ctx)
+            .or_else(|| self_anaphor_unless_condition(effect_part.lower, condition_text, ctx))
+            .or_else(|| target_anaphor_unless_condition(condition_text))
+            .or_else(|| additional_cost_unless_condition(condition_text))
+        {
+            let effect_text = effect_part.original.trim().to_string();
             return (UnlessSuffixStrip::Parsed(cond), effect_text);
         }
         return (
@@ -2009,6 +2123,55 @@ pub(super) fn strip_unless_shares_name_with_other_exiled_this_way(
             }),
         },
     ))
+}
+
+/// CR 608.2c: "<verb> ~ unless it <predicate>" — the pronoun's antecedent is
+/// the clause's own last object, the source itself (Instill Furor's granted
+/// "sacrifice this creature unless it attacked this turn"), so the predicate
+/// reads with the explicit self subject. Any other antecedent ("destroy target
+/// creature unless it …") is not the source and stays unrecognized.
+fn self_anaphor_unless_condition(
+    effect_part: &str,
+    condition_text: &str,
+    ctx: &mut ParseContext,
+) -> Option<AbilityCondition> {
+    let (predicate, _) = tag::<_, _, OracleError<'_>>("it ")
+        .parse(condition_text.trim())
+        .ok()?;
+    let (_, rest) = nom_primitives::scan_last_at_word_boundaries(effect_part.trim_end(), |i| {
+        tag::<_, _, OracleError<'_>>("~").parse(i)
+    })?;
+    if !rest.is_empty() {
+        return None;
+    }
+    try_nom_condition_as_unless(&format!("~ {predicate}"), ctx)
+}
+
+/// CR 608.2c + CR 508.1a: "unless that creature attacked this turn"
+/// (Insubordination) is the negation of the trailing "if that creature didn't
+/// attack this turn" gate (Aggression): the same target-anaphoric
+/// combat-history condition, read against the ability's referent object.
+/// Runs after the self-anaphor reading, so "it" whose antecedent is the source
+/// stays the source.
+/// CR 608.2c + CR 601.2b: "unless her additional cost was paid" (Katara,
+/// Seeking Revenge: "draw a card, then discard a card unless her additional
+/// cost was paid") — the instruction happens only when the source's optional
+/// additional cost was not paid.
+fn additional_cost_unless_condition(condition_text: &str) -> Option<AbilityCondition> {
+    let lower = condition_text.trim().trim_end_matches('.').to_lowercase();
+    let (_, paid) = all_consuming(parse_additional_cost_paid_gate_condition)
+        .parse(lower.as_str())
+        .ok()?;
+    Some(AbilityCondition::Not {
+        condition: Box::new(paid),
+    })
+}
+
+fn target_anaphor_unless_condition(condition_text: &str) -> Option<AbilityCondition> {
+    let attacked = parse_target_attacked_this_turn_condition_text(condition_text)?;
+    Some(AbilityCondition::Not {
+        condition: Box::new(attacked),
+    })
 }
 
 fn try_nom_condition_as_unless(
@@ -2330,6 +2493,18 @@ pub(crate) fn core_type_to_type_filter(core: CoreType) -> TypeFilter {
 pub(super) fn card_type_condition_as_target_match(
     cond: &AbilityCondition,
 ) -> Option<AbilityCondition> {
+    card_type_condition_as_target_slot_match(cond, None)
+}
+
+/// [`card_type_condition_as_target_match`] reading the declared target at
+/// `subject_slot` of the root chain instead of the evaluating node's own first
+/// object target. A rider nested deeper in the chain (under another rider whose
+/// own target is not the damage target) still names the spell's chosen target
+/// (CR 608.2c).
+fn card_type_condition_as_target_slot_match(
+    cond: &AbilityCondition,
+    subject_slot: Option<usize>,
+) -> Option<AbilityCondition> {
     let AbilityCondition::RevealedHasCardType {
         card_types,
         additional_filter: None,
@@ -2348,8 +2523,36 @@ pub(super) fn card_type_condition_as_target_match(
         TargetFilter::Typed(TypedFilter::new(core_type_to_type_filter(*core))),
         ReferentTense::Past,
         ObjectScope::Target,
-        None,
+        subject_slot,
     ))
+}
+
+/// CR 608.2c: the gate opening a damage spell's regeneration / die-exile
+/// riders, with the text after it. Two gates head this rider sentence:
+///
+/// * "If it's a creature, it …" (Disintegrate) — the card-type gate, read as a
+///   match on the damage target, the root chain's slot 0 (see
+///   [`card_type_condition_as_target_slot_match`]).
+/// * "If this spell was kicked, that creature …" (Scorching Lava) — CR 702.33d
+///   kicker gate. "That creature" is the damage target; when a player was
+///   chosen, the riders find no creature to act on (the struck-object set is
+///   empty and no player dies), so the kicker payment alone gates them.
+pub(super) fn damage_rider_gate(text: &str) -> Option<(AbilityCondition, String)> {
+    // CR 608.2c + CR 115.1: both riders read the spell's one damage target, the
+    // root chain's declared slot 0, wherever they sit in the chain.
+    if let (Some(card_type), remainder) = strip_card_type_conditional(text) {
+        return card_type_condition_as_target_slot_match(&card_type, Some(0))
+            .map(|gate| (gate, remainder));
+    }
+    // Only the head is the gate: the trailing "exile it instead" belongs to the
+    // die-exile rider, not to the kicker.
+    let (head, remainder) = split_leading_conditional(text)?;
+    let head_lower = head.to_ascii_lowercase();
+    let (gate_text, _) = tag::<_, _, OracleError<'_>>("if ")
+        .parse(head_lower.as_str())
+        .ok()?;
+    let kicked = parse_additional_cost_paid_gate_condition_text(gate_text)?;
+    Some((kicked, remainder))
 }
 
 /// CR 614.1c + CR 614.12: an anaphoric "if it's a <type>" gate on an "enters with …
@@ -5479,7 +5682,7 @@ fn parse_referent_noun_condition_text(
         | ObjectScope::AmassedArmy
         | ObjectScope::EventTarget
         | ObjectScope::OtherRevealedCard
-        | ObjectScope::OwnedLinkedExileCard
+        | ObjectScope::LinkedExileCard { .. }
         | ObjectScope::BatchSource
         | ObjectScope::RingBearer
         | ObjectScope::ChainRootTarget
@@ -5508,6 +5711,30 @@ fn parse_target_reflexive_property_condition(
     input: &str,
 ) -> super::super::oracle_nom::error::OracleResult<'_, AbilityCondition> {
     parse_referent_condition(input, ReferentSurface::Reflexive)
+}
+
+/// CR 105.2 + CR 608.2c: `<it | that creature|permanent|card>` + "shares a
+/// color with the most common color among all permanents or a color tied for
+/// most common". The tie clause is required: without it "the most common
+/// color" would not say how a tie is read.
+fn parse_target_shares_most_common_color(input: &str) -> OracleResult<'_, AbilityCondition> {
+    let (rest, _) = parse_target_anaphoric_subject(input)?;
+    let (rest, _) = (
+        tag(" shares a color with the most common color among all permanents"),
+        tag(" or a color tied for most common"),
+    )
+        .parse(rest)?;
+    Ok((
+        rest,
+        referent_condition(
+            TargetFilter::Typed(
+                TypedFilter::default().properties(vec![FilterProp::SharesColorWithMostCommonColor]),
+            ),
+            ReferentTense::Present,
+            ObjectScope::Target,
+            None,
+        ),
+    ))
 }
 
 fn parse_target_reflexive_property_condition_text(text: &str) -> Option<AbilityCondition> {
@@ -7737,7 +7964,8 @@ pub(super) fn strip_routed_suffix_conditional(
             parse_condition_text_in(condition_core, ctx)
                 .or_else(|| parse_control_count_as_ability_condition(condition_core))
                 .map(|condition| (condition, LeadingConditionRoute::General))
-        });
+        })
+        .or_else(|| parse_control_condition_excluding_antecedent(condition_core, ctx));
     ctx.trigger_condition_scope = previous_trigger_condition_scope;
     if let Some((condition, route)) = condition_result {
         // CR 608.2c + CR 109.2: in an " or if " chain on a targeting effect, a
@@ -8181,7 +8409,16 @@ fn parse_additional_cost_paid_gate_condition(input: &str) -> OracleResult<'_, Ab
                     ),
                 ),
                 value((), tag("this spell's additional cost was paid")),
-                value((), tag("its additional cost was paid")),
+                // CR 601.2b: the possessive pronoun names the object whose
+                // spell paid the cost — "its", or a character card's "her" /
+                // "his" (Katara, Seeking Revenge).
+                value(
+                    (),
+                    (
+                        alt((tag("its"), tag("her"), tag("his"))),
+                        tag(" additional cost was paid"),
+                    ),
+                ),
             )),
             |()| AbilityCondition::additional_cost_paid_any(),
         ),
@@ -8509,6 +8746,47 @@ pub(super) fn parse_condition_text_in(text: &str, ctx: &ParseContext) -> Option<
     }
     parse_condition_text(text)
         .filter(|condition| !(ctx.in_trigger && reads_cast_time_snapshot(condition)))
+}
+
+/// CR 608.2c + CR 115.1: "you control a <permanent> other than that creature
+/// [or ~]" (Sorin, Ravenous Neonate: "if you control a white permanent other
+/// than that creature or Sorin") — the counted population excludes the clause's
+/// object antecedent (and the source, when listed). The rider is read by the
+/// shared distinctness grammar and applied to the count's filter; any other
+/// condition shape declines.
+fn parse_control_condition_excluding_antecedent(
+    text: &str,
+    ctx: &mut ParseContext,
+) -> Option<(AbilityCondition, LeadingConditionRoute)> {
+    let lower = text.to_lowercase();
+    let (offset, _, _) = nom_primitives::scan_at_word_boundaries_with_offset(
+        &lower,
+        |input| -> OracleResult<'_, ()> { value((), tag("other than that ")).parse(input) },
+    )?;
+    // allow-noncombinator: drops the separator before a word boundary the scanner located, not parsing dispatch.
+    let head = lower[..offset].strip_suffix(' ')?;
+    let (mut condition, route) =
+        try_routed_nom_condition_as_ability_condition(head, ctx).or_else(|| {
+            parse_condition_text(head)
+                .or_else(|| parse_control_count_as_ability_condition(head))
+                .map(|condition| (condition, LeadingConditionRoute::General))
+        })?;
+    let AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount { filter },
+        },
+        ..
+    } = &mut condition
+    else {
+        return None;
+    };
+    let (excluded, rest) =
+        super::apply_other_than_that_object_suffix(filter.clone(), &lower[head.len()..], ctx);
+    all_consuming((opt(char::<_, OracleError<'_>>('.')), multispace0))
+        .parse(rest)
+        .ok()?;
+    *filter = excluded;
+    Some((condition, route))
 }
 
 pub(super) fn reads_cast_time_snapshot(condition: &AbilityCondition) -> bool {
@@ -9549,15 +9827,29 @@ fn build_instead_def(
     // to the Fold: "instead gain control of that creature if its toughness is
     // X or less") lowers to a `NoOp` selector over the guarded body, and the
     // swap clears the root's base guard, so only the body's own guard gates the
-    // madness branch. A divided amount (Avacyn's Judgment: the targets are
-    // announced for the base split, not for X) would run wrong, so that clause
-    // stays an honest gap; a guarded freerunning override is not owned either.
+    // madness branch. CR 601.2b + CR 601.2d: a divided damage override that
+    // re-divides among "those" targets (Avacyn's Judgment) is the instruction
+    // the madness cast announces (`patch_redivided_cast_variant_override`);
+    // any other divided madness override would run against the base split, so
+    // it stays an honest gap, as does a guarded freerunning override.
     let guarded = result
         .sub_ability
         .as_ref()
         .is_some_and(|sub| sub.condition.is_some());
+    // "among those permanents and/or players" reads the announced targets,
+    // whichever anaphor placeholder the body parse gave it.
+    let redivides_those_targets = matches!(
+        &*result.effect,
+        Effect::DealDamage {
+            target: TargetFilter::ParentTarget
+                | TargetFilter::TrackedSet {
+                    id: crate::types::identifiers::TrackedSetId(0)
+                },
+            ..
+        }
+    ) && result.sub_ability.is_none();
     let unowned = match condition_inner_variant(&result) {
-        Some(CastVariantPaid::Madness) => result.distribute.is_some(),
+        Some(CastVariantPaid::Madness) => result.distribute.is_some() && !redivides_those_targets,
         Some(CastVariantPaid::Freerunning) => result.distribute.is_some() || guarded,
         _ => false,
     };
@@ -11859,6 +12151,16 @@ fn try_routed_nom_condition_in_scope(
         return Some((condition, LeadingConditionRoute::General));
     }
 
+    // CR 105.2 + CR 608.2c: "that permanent shares a color with the most common
+    // color among all permanents or a color tied for most common" (Barrin's
+    // Unmaking, Tsabo's Assassin) — a predicate of the target, checked on
+    // resolution.
+    if let Ok((_, condition)) =
+        all_consuming(parse_target_shares_most_common_color).parse(lower.as_str())
+    {
+        return Some((condition, LeadingConditionRoute::General));
+    }
+
     // CR 115.1 + CR 208.1 + CR 608.2c: target-anaphoric P/T threshold —
     // possessive "that creature's power is 2 or less" / "that permanent's
     // toughness is exactly N" (Depressurize, Gore Vassal, Reptilian disjunct A)
@@ -13731,6 +14033,27 @@ fn parse_previous_effect_typed_damage_recipient_condition(lower: &str) -> Option
         }
         DamagedThisWayRecipient::Player => None,
     }
+}
+
+/// CR 120.3 + CR 608.2c + CR 615.1: "if <it / ~> deals damage to you this way"
+/// (Mishra's War Machine, Minion of Leshrac: "~ deals N damage to you unless
+/// you … . If it deals damage to you this way, tap it") — the active-voice
+/// twin of "you are dealt damage this way". The preceding instruction is the
+/// source's damage to you, so the rider fires exactly when that instruction
+/// dealt damage: not when the unless cost was paid (no damage event), and not
+/// when prevention reduced it to zero.
+fn parse_source_dealt_you_damage_this_way_condition(lower: &str) -> Option<AbilityCondition> {
+    all_consuming((
+        nom_target::parse_self_reference,
+        tag::<_, _, OracleError<'_>>(" deals damage to you this way"),
+    ))
+    .parse(lower)
+    .ok()?;
+    Some(AbilityCondition::PreviousEffectAmount {
+        comparator: Comparator::GT,
+        rhs: QuantityExpr::Fixed { value: 0 },
+        channel: DamageChannel::Total,
+    })
 }
 
 /// CR 701.8a + CR 608.2c: Vohar's drain checks the card discarded by the

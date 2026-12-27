@@ -1417,6 +1417,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -1446,6 +1447,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -1463,6 +1465,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -13152,6 +13155,17 @@ fn prepare_spell_cast_announced_inner(
         }
     }
 
+    // CR 601.2b + CR 601.2c + CR 601.2d: the alternative cost is chosen before
+    // the targets and the division are announced, so a spell whose instruction
+    // an "if this spell's <variant> cost was paid, ... instead" branch replaces
+    // announces that branch's targets when cast for that cost.
+    if let Some(def) = ability_def.as_mut() {
+        select_announced_cast_variant_branch(
+            def,
+            super::casting_costs::cast_variant_paid_marker(casting_variant),
+        );
+    }
+
     // CR 702.113a: When casting with Awaken, append the awaken rider to the tail
     // of the spell's ability tree so the printed effect resolves first, then "put
     // N +1/+1 counters on target land you control; that land becomes a 0/0
@@ -17382,6 +17396,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::IsChosenCreatureType
                 | FilterProp::IsChosenPlaneswalkerType
                 | FilterProp::MostPrevalentCreatureTypeIn { .. }
+                | FilterProp::SharesColorWithMostCommonColor
                 | FilterProp::IsChosenColor
                 | FilterProp::IsColorItsControllerChose
                 | FilterProp::IsChosenCardType
@@ -17408,6 +17423,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::WasDealtDamageThisTurn { .. }
                 | FilterProp::DealtDamageThisTurn { .. }
                 | FilterProp::EnteredThisTurn
+                | FilterProp::EnteredUnderControlOf { .. }
                 | FilterProp::ControlledContinuouslySinceTurnBegan
                 | FilterProp::ZoneChangedThisTurn { .. }
                 | FilterProp::CardActionThisTurn { .. }
@@ -17425,6 +17441,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::FaceDown
                 | FilterProp::Transformed
                 | FilterProp::TargetsOnly { .. }
+                | FilterProp::AbilitySourceMatches { .. }
                 | FilterProp::Targets { .. }
                 | FilterProp::CouldBeTargetedByTriggeringSpell
                 | FilterProp::HasXInManaCost
@@ -22461,6 +22478,9 @@ fn install_resolution_cast_permission(
     // and is added to the prepared cast's base below, where a Fuse cast adds
     // its second half.
     let mut alt_ability_cost = None;
+    // CR 601.2f: the grant's own cost change rides the permission, where
+    // `selected_permission_cast_cost_modifier` reads it for the elected cast.
+    let mut cast_cost_modifier = None;
     let (perm_cost, mana_spend_permission, payment_mode, additional_cost) = match &request.cost {
         crate::types::ability::ResolutionCastCost::Free => {
             (ManaCost::zero(), None, CastPaymentMode::Auto, None)
@@ -22470,12 +22490,16 @@ fn install_resolution_cast_permission(
         crate::types::ability::ResolutionCastCost::FullCost {
             mana_spend_permission,
             additional_cost,
-        } => (
-            ManaCost::SelfManaCost,
-            *mana_spend_permission,
-            CastPaymentMode::Manual,
-            additional_cost.clone(),
-        ),
+            cast_cost_modifier: modifier,
+        } => {
+            cast_cost_modifier = modifier.clone();
+            (
+                ManaCost::SelfManaCost,
+                *mana_spend_permission,
+                CastPaymentMode::Manual,
+                additional_cost.clone(),
+            )
+        }
         // CR 118.9 + CR 702.62a: explicit alternative mana cost borrowed from a
         // keyword (e.g. The Face of Boe's suspend cost). The cost is stamped
         // directly — not `SelfManaCost` — so the permission carries the exact
@@ -22519,7 +22543,7 @@ fn install_resolution_cast_permission(
             // leak its own modifications onto this cast.
             enters_with_modifications: request.enters_with_modifications.clone(),
             mana_spend_permission,
-            cast_cost_modifier: None,
+            cast_cost_modifier,
             single_use_group: None,
             alt_ability_cost,
         });
@@ -25551,6 +25575,62 @@ pub(crate) fn requires_additional_cost_declaration_before_targets(
     false
 }
 
+/// CR 601.2b + CR 601.2c + CR 601.2d + CR 608.2c: a spell cast for an
+/// alternative cost whose instruction is replaced by a branch gated on paying
+/// that cost ("If this spell's madness cost was paid, it deals X damage divided
+/// as you choose among those permanents and/or players instead" — Avacyn's
+/// Judgment) follows that branch, and the branch announces its own targets and
+/// division. The cost is announced before targets (CR 601.2b), so the branch
+/// replaces the instruction as the spell is cast: a copy copies the announced
+/// choices with it (CR 707.10). Cast any other way, the branch cannot happen
+/// and announces nothing, so it is dropped and the instruction keeps its own
+/// targets. Only a branch that announces its own targets is routed here; a
+/// branch that reads the instruction's targets ("that creature") keeps the
+/// resolution-time swap.
+fn select_announced_cast_variant_branch(
+    def: &mut AbilityDefinition,
+    paid: Option<crate::types::ability::CastVariantPaid>,
+) {
+    if def.kind != AbilityKind::Spell
+        || def.modal.is_some()
+        || !def.mode_abilities.is_empty()
+        || def.else_ability.is_some()
+    {
+        return;
+    }
+    let Some(branch) = def.sub_ability.as_deref() else {
+        return;
+    };
+    let Some(AbilityCondition::ConditionInstead { inner }) = &branch.condition else {
+        return;
+    };
+    let AbilityCondition::CastVariantPaid {
+        variant,
+        subject: crate::types::ability::ObjectScope::Source,
+    } = inner.as_ref()
+    else {
+        return;
+    };
+    let announces_own_targets = branch
+        .effect
+        .target_filter()
+        .is_some_and(|filter| !filter.is_context_ref());
+    if !announces_own_targets {
+        return;
+    }
+    if paid != Some(*variant) {
+        let after = def.sub_ability.take().and_then(|branch| branch.sub_ability);
+        def.sub_ability = after;
+        return;
+    }
+    let mut announced = branch.clone();
+    announced.condition = None;
+    announced.kind = def.kind;
+    announced.description = def.description.take();
+    announced.sub_link = def.sub_link.clone();
+    *def = announced;
+}
+
 /// CR 702.174a / CR 601.2b: Gift is always announced before targets when present.
 pub(crate) fn ability_chain_has_gift_delivery(ability: &ResolvedAbility) -> bool {
     let mut node = Some(ability);
@@ -26053,7 +26133,7 @@ fn transient_preserves_cast_offer_targets(
             | GrantAllTriggeredAbilitiesOf { .. }
             | GrantTrigger { .. }
             | GrantReplacement { .. }
-            | RemoveAllAbilities
+            | RemoveAllAbilities { .. }
             | AddType { .. }
             | RemoveType { .. }
             | AddSubtype { .. }
@@ -26072,6 +26152,7 @@ fn transient_preserves_cast_offer_targets(
             | AddAllBasicLandTypes
             | AddAllLandTypes
             | AddChosenSubtype { .. }
+            | AddSubtypesOf { .. }
             | AddChosenColor { .. }
             | RemoveChosenKeyword
             | AddChosenKeyword
@@ -33372,7 +33453,8 @@ fn alternative_keyword_kind(tag: AbilityTag) -> Option<KeywordKind> {
         | AbilityTag::PowerUp
         | AbilityTag::Augment
         | AbilityTag::ClassLevel
-        | AbilityTag::CumulativeUpkeep => None,
+        | AbilityTag::CumulativeUpkeep
+        | AbilityTag::Echo => None,
     }
 }
 
@@ -35481,6 +35563,7 @@ pub fn object_permits_non_controller_activation(
                     state,
                     player,
                     reference,
+                    Some(obj.id),
                     ability.activator_filter.as_ref(),
                 )
         })
@@ -35509,6 +35592,7 @@ pub(crate) fn player_may_begin_activating(
     state: &GameState,
     player: PlayerId,
     source_controller: PlayerId,
+    source: Option<ObjectId>,
     activator_filter: Option<&PlayerFilter>,
 ) -> bool {
     match activator_filter {
@@ -35517,6 +35601,20 @@ pub(crate) fn player_may_begin_activating(
         Some(PlayerFilter::Opponent) => {
             super::players::is_opponent(state, source_controller, player)
         }
+        // CR 602.2a + CR 506.3: "Only the player ~ is attacking may activate this
+        // ability" (Capricopian) admits the player the source creature is
+        // attacking directly. A creature attacking that player's planeswalker or
+        // battle is not attacking that player, so then nobody may activate it.
+        Some(PlayerFilter::DefendingPlayer) => source.is_some_and(|source| {
+            super::combat::is_attacker_in_play(state, source)
+                && state.combat.as_ref().is_some_and(|combat| {
+                    combat.attackers.iter().any(|info| {
+                        info.object_id == source
+                            && info.attack_target
+                                == crate::types::attack_target::AttackTarget::Player(player)
+                    })
+                })
+        }),
         // Activator permission is only modeled for controller / all / opponent today.
         Some(_) => player == source_controller,
     }
@@ -35577,6 +35675,7 @@ fn activation_structural_eligibility(
                 state,
                 player,
                 obj.controller_or_owner(),
+                Some(source_id),
                 ability_def.activator_filter.as_ref(),
             )
         };
@@ -39187,6 +39286,12 @@ pub(crate) fn record_activation_announcement(
     {
         ability.context.loyalty_counters_removed = Some(0);
     }
+    // CR 602.2b + CR 701.21a: a newly announced activation has a known count of
+    // permanents its own cost sacrificed, starting at zero; each sacrifice-cost
+    // payment credits it as it commits.
+    if ability.context.permanents_sacrificed_for_cost.is_none() {
+        ability.context.permanents_sacrificed_for_cost = Some(0);
+    }
     bind_activation_provenance(state, source_id, ability_index, ability);
     // CR 400.7 + CR 602.2a: capture the source incarnation at this announcement
     // — the authoritative pre-payment moment (CR 602.2a creates the ability
@@ -40367,6 +40472,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -40399,7 +40505,7 @@ fn object_scope_reads_chosen_target(scope: &ObjectScope, read: TargetRead) -> bo
         | ObjectScope::AmassedArmy
         | ObjectScope::EventTarget
         | ObjectScope::OtherRevealedCard
-        | ObjectScope::OwnedLinkedExileCard
+        | ObjectScope::LinkedExileCard { .. }
         | ObjectScope::BatchSource
         | ObjectScope::RingBearer
         | ObjectScope::GrantingObject
@@ -40457,6 +40563,7 @@ fn player_filter_reads_chosen_target(filter: &PlayerFilter, read: TargetRead) ->
         PlayerFilter::ParentObjectTargetController
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. } => true,
         PlayerFilter::AllExcept { exclude, .. } => player_filter_reads_chosen_target(exclude, read),
         PlayerFilter::AnyOf { filters } => filters
@@ -40676,7 +40783,10 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::DistinctFrom { reference: filter }
         | FilterProp::PairedWith { reference: filter }
         | FilterProp::TargetsOnly { filter }
-        | FilterProp::Targets { filter } => target_filter_reads_chosen_target(filter, read),
+        | FilterProp::Targets { filter }
+        | FilterProp::AbilitySourceMatches { filter } => {
+            target_filter_reads_chosen_target(filter, read)
+        }
         // CR 701.3a: the filter-matched host axis nests its own `TargetFilter`, so
         // whether it reads a chosen target is exactly whether that filter does.
         FilterProp::AttachedTo {
@@ -40744,6 +40854,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -40768,6 +40879,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::InAnyZone { .. }
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -42466,7 +42578,13 @@ fn reduce_ability_cost_non_target_gates_admit(
     // reference point so "you" resolves to the static controller. `None` leaves the
     // source/global scope untouched.
     if let Some(activator) = activator {
-        if !player_may_begin_activating(state, view.activator, static_controller, Some(activator)) {
+        if !player_may_begin_activating(
+            state,
+            view.activator,
+            static_controller,
+            None,
+            Some(activator),
+        ) {
             return false;
         }
     }
@@ -44100,6 +44218,7 @@ fn cant_cast_filter_matches_for(
             | ChosenAttribute::TributeOutcome(_)
             | ChosenAttribute::Keyword(_)
             | ChosenAttribute::Label(_)
+            | ChosenAttribute::PlayerLabel { .. }
             | ChosenAttribute::Card(_)
             | ChosenAttribute::Counter(_)
             | ChosenAttribute::Direction(_)

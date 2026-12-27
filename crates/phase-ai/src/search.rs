@@ -2115,6 +2115,11 @@ pub fn fallback_action(
         WaitingFor::CommanderZoneChoice { .. } => {
             issued(|action| matches!(action, GameAction::DecideOptionalEffect { accept: true }))
         }
+        // CR 701.20a: revealing the first draw only adds the source's
+        // "Whenever you reveal … this way" triggers.
+        WaitingFor::FirstDrawRevealChoice { .. } => {
+            issued(|action| matches!(action, GameAction::DecideOptionalEffect { accept: true }))
+        }
         WaitingFor::OptionalEffectChoice { .. }
         | WaitingFor::OpponentMayChoice { .. }
         | WaitingFor::TributeChoice { .. }
@@ -5612,6 +5617,36 @@ pub(crate) fn deterministic_choice(
 
     // Combat decisions: delegate to specialized combat AI
 
+    // CR 101.1 + CR 508.1a / CR 509.1a: making an opponent's combat
+    // declaration for them (Odric, Master Tactician; Master Warcraft), the AI
+    // commits only what that player's requirements force: the engine's
+    // completion of an empty proposal is the least-committed legal one.
+    match &state.waiting_for {
+        WaitingFor::DeclareAttackers {
+            declaring_for: Some(_),
+            ..
+        } => {
+            return Some(engine::game::combat::complete_attacker_proposal(
+                state,
+                &[],
+                &[],
+                engine::game::combat::CombatTaxPosture::Refuse,
+            ));
+        }
+        WaitingFor::DeclareBlockers {
+            declaring_for: Some(defender),
+            ..
+        } => {
+            return Some(engine::game::combat::complete_blocker_proposal(
+                state,
+                *defender,
+                &[],
+                engine::game::combat::CombatTaxPosture::Refuse,
+            ));
+        }
+        _ => {}
+    }
+
     // CR 508.1j + CR 509.1f: the declarations below may be completed under
     // `CombatTaxPosture::Accept`, so a rollout reaches the tax prompt that
     // follows. Answer it the same way the root does, or quiesce would stall on
@@ -7206,6 +7241,7 @@ mod tests {
         state.turn_number = 2;
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: P0,
+            declaring_for: None,
             valid_attacker_ids: vec![attacker],
             valid_attack_targets: vec![engine::game::combat::AttackTarget::Player(P1)],
             valid_attack_targets_by_attacker: None,
@@ -10209,6 +10245,7 @@ mod tests {
         let attacker = add_creature(&mut state, PlayerId(0), 4, 4);
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![attacker],
             valid_attack_targets: vec![
                 engine::game::combat::AttackTarget::Player(PlayerId(1)),
@@ -10676,6 +10713,7 @@ mod tests {
         let attacker = add_creature(&mut state, PlayerId(0), 4, 4);
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![attacker],
             valid_attack_targets: vec![
                 engine::game::combat::AttackTarget::Player(PlayerId(1)),
@@ -15202,6 +15240,7 @@ mod tests {
 
         state.waiting_for = WaitingFor::DeclareBlockers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_blocker_ids: vec![blocker],
             valid_block_targets: {
                 let mut m = HashMap::new();
@@ -15242,6 +15281,7 @@ mod tests {
 
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![creature],
             valid_attack_targets: vec![],
             valid_attack_targets_by_attacker: None,
@@ -15274,6 +15314,7 @@ mod tests {
         targets_by_attacker.insert(attacker, vec![player_two]);
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![attacker],
             valid_attack_targets: vec![player_one, player_two],
             valid_attack_targets_by_attacker: Some(targets_by_attacker),
@@ -15310,6 +15351,7 @@ mod tests {
 
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![creature],
             valid_attack_targets: vec![target],
             valid_attack_targets_by_attacker: None,

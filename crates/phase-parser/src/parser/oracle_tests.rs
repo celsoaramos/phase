@@ -3519,7 +3519,7 @@ fn curious_colossus_base_pt_comma_list_has_no_unimplemented_trigger_tail() {
                 .collect();
             assert!(
                 mods.iter()
-                    .any(|m| matches!(m, ContinuousModification::RemoveAllAbilities)),
+                    .any(|m| matches!(m, ContinuousModification::RemoveAllAbilities { .. })),
                 "must contain RemoveAllAbilities: {mods:?}"
             );
             assert!(
@@ -3635,7 +3635,7 @@ fn azure_beastbinder_attack_trigger_has_no_unimplemented() {
                 static_abilities
                     .iter()
                     .flat_map(|s| s.modifications.iter())
-                    .any(|m| matches!(m, ContinuousModification::RemoveAllAbilities)),
+                    .any(|m| matches!(m, ContinuousModification::RemoveAllAbilities { .. })),
                 "head clause removes all abilities: {static_abilities:?}"
             );
         }
@@ -7766,12 +7766,12 @@ fn redemptor_dreadnought_flavor_word_line_is_its_additional_cost() {
     );
 }
 
-/// K3. CR 601.2f + CR 608.2c: Hierophant Bio-Titan's flavor-word line is its
+/// K3. CR 601.2f + CR 601.2h: Hierophant Bio-Titan's flavor-word line is its
 /// optional counter-removal cost, and its "for each counter removed this way"
-/// reduction is surfaced as unsupported instead of lowered to a static that
-/// reads a resolution look-back.
+/// reduction counts the counters that payment removed, never a resolution
+/// look-back.
 #[test]
-fn hierophant_bio_titan_flavor_word_cost_is_typed_and_its_reduction_is_honest() {
+fn hierophant_bio_titan_flavor_word_cost_is_typed_and_its_reduction_counts_the_payment() {
     let r = parse(
         HIEROPHANT_BIO_TITAN,
         "Hierophant Bio-Titan",
@@ -7810,14 +7810,22 @@ fn hierophant_bio_titan_flavor_word_cost_is_typed_and_its_reduction_is_honest() 
         r.statics
     );
     assert!(
-        r.abilities.iter().any(|a| matches!(
-            &*a.effect,
-            Effect::Unimplemented { name, description }
-                if name == "static_structure"
-                    && description.as_deref()
-                        == Some("This spell costs {2} less to cast for each counter removed this way.")
-        )),
-        "the reduction is an honest gap, got abilities: {:?}",
+        r.statics.iter().any(|s| matches!(
+            s.mode,
+            StaticMode::ModifyCost {
+                mode: crate::types::statics::CostModifyMode::Reduce,
+                dynamic_count: Some(QuantityRef::AdditionalCostCountersRemoved),
+                ..
+            }
+        ) && s.condition == Some(StaticCondition::AdditionalCostPaid)),
+        "the reduction counts the counters the paid cost removed, got statics: {:?}",
+        r.statics
+    );
+    assert!(
+        !r.abilities
+            .iter()
+            .any(|a| matches!(*a.effect, Effect::Unimplemented { .. })),
+        "no line is left unparsed, got abilities: {:?}",
         r.abilities
     );
     assert!(
@@ -10733,9 +10741,9 @@ fn lose_all_abilities_routes_to_static_parser() {
     );
     assert!(r.abilities.is_empty());
     assert_eq!(r.statics.len(), 1);
-    assert!(r.statics[0]
-        .modifications
-        .contains(&crate::types::ability::ContinuousModification::RemoveAllAbilities));
+    assert!(r.statics[0].modifications.contains(
+        &crate::types::ability::ContinuousModification::RemoveAllAbilities { except: None }
+    ));
 }
 
 #[test]
@@ -28046,14 +28054,16 @@ fn attack_anaphor_rebind_gate_covers_only_player_yielding_attack_scopes() {
         AttackTargetFilter::Owner,
         AttackTargetFilter::OwnerOrPlaneswalker,
         AttackTargetFilter::PlayerOrPermanents,
-        AttackTargetFilter::Monarch,
+        AttackTargetFilter::DesignationHolder {
+            designation: crate::types::ability::Designation::Monarch,
+        },
         AttackTargetFilter::PlayerAttackedBySourceThisTurn,
     ];
     for scope in attack_target_scopes {
         let expected_rebind = match scope {
             AttackTargetFilter::Player
             | AttackTargetFilter::PlayerOrPlaneswalker
-            | AttackTargetFilter::Monarch => true,
+            | AttackTargetFilter::DesignationHolder { .. } => true,
             AttackTargetFilter::Planeswalker { .. }
             | AttackTargetFilter::Battle
             | AttackTargetFilter::Owner
@@ -28080,7 +28090,9 @@ fn attack_anaphor_rebind_gate_covers_only_player_yielding_attack_scopes() {
     // `data/card-data.json`). Asserting it through `base(..)`, which forces
     // `valid_target: Some(Player)`, tested a combination no card produces and
     // left the production arm dead.
-    let mut monarch_production_shape = base(Some(AttackTargetFilter::Monarch));
+    let mut monarch_production_shape = base(Some(AttackTargetFilter::DesignationHolder {
+        designation: crate::types::ability::Designation::Monarch,
+    }));
     monarch_production_shape.valid_target = None;
     assert!(
         attack_intervening_if_anaphor_is_attacked_player(&monarch_production_shape),
@@ -28089,7 +28101,9 @@ fn attack_anaphor_rebind_gate_covers_only_player_yielding_attack_scopes() {
     );
     // …and it still rebinds in the redundant belt-and-braces shape.
     assert!(attack_intervening_if_anaphor_is_attacked_player(&base(
-        Some(AttackTargetFilter::Monarch)
+        Some(AttackTargetFilter::DesignationHolder {
+            designation: crate::types::ability::Designation::Monarch
+        })
     )));
 
     // Discrimination guard: `valid_target` is NOT dispensable in general. The
@@ -36222,7 +36236,9 @@ fn parsed_effect_collectors_include_trigger_execution_trees() {
 /// of those cards remain exiled" gate became a bound sweep
 /// (`strip_remaining_exiled_set_gate`; `tests/integration/glimpse_the_impossible.rs`),
 /// and Grinning Totem when the singular "if you haven't played it" gate did
-/// (same function). Bank Job's gate guards a Treasure, so it is not redundant.
+/// (same function), as did Elkin Lair's "if the player hasn't played the
+/// card" and Three Wishes' "any of those cards you didn't play". Bank Job's
+/// gate guards a Treasure, so it is not redundant.
 #[test]
 fn unbound_delayed_graveyard_sweep_stays_honestly_unimplemented() {
     let cases = [
@@ -37432,15 +37448,12 @@ fn attacked_player_predicate_requires_a_clause_boundary() {
     );
 }
 
-/// V17 — Loot Dispute is untouched, not silently absorbed. `parse_attack_target`
-/// has no `" the player"` arm, so the definite-article base noun never produces
-/// an attacked-player scope and the fail-closed guard's precondition is never
-/// met; `PlayerFilter` also has no initiative-designation variant.
-///
-/// TRIPWIRE: adding `" the player"` to `parse_attack_target` later must
-/// consciously decide whether Loot Dispute flips to honestly RED.
+/// V17 — CR 726.1 + CR 508.3e: Loot Dispute's "Whenever you attack the player
+/// who has the initiative" lands its attacked-player object on
+/// `attack_target_filter` as the initiative holder, through the same
+/// designation axis as "the monarch"; no attacked-object target is minted.
 #[test]
-fn loot_dispute_initiative_predicate_is_unchanged() {
+fn loot_dispute_attacks_the_initiative_holder() {
     let parsed = parse(
         "Whenever you attack the player who has the initiative, create a Treasure token.",
         "Loot Dispute",
@@ -37448,12 +37461,14 @@ fn loot_dispute_initiative_predicate_is_unchanged() {
         &["Artifact"],
         &[],
     );
-    assert!(
-        !parsed.triggers.is_empty(),
-        "Loot Dispute must retain an honest trigger gap rather than disappear: {parsed:#?}"
-    );
+    assert_eq!(parsed.triggers.len(), 1, "{parsed:#?}");
     for trigger in &parsed.triggers {
-        assert_eq!(trigger.attack_target_filter, None);
+        assert_eq!(
+            trigger.attack_target_filter,
+            Some(AttackTargetFilter::DesignationHolder {
+                designation: crate::types::ability::Designation::Initiative,
+            })
+        );
         assert_eq!(trigger.valid_target, None);
     }
 }

@@ -417,7 +417,7 @@ fn continuous_modification_quantity(
         | CM::GrantAllTriggeredAbilitiesOf { .. }
         | CM::GrantTrigger { .. }
         | CM::GrantReplacement { .. }
-        | CM::RemoveAllAbilities
+        | CM::RemoveAllAbilities { .. }
         | CM::AddType { .. }
         | CM::RemoveType { .. }
         | CM::AddSubtype { .. }
@@ -428,6 +428,7 @@ fn continuous_modification_quantity(
         | CM::AddAllBasicLandTypes
         | CM::AddAllLandTypes
         | CM::AddChosenSubtype { .. }
+        | CM::AddSubtypesOf { .. }
         | CM::AddChosenColor { .. }
         | CM::RemoveChosenKeyword
         | CM::AddChosenKeyword

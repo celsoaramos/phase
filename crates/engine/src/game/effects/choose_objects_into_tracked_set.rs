@@ -126,6 +126,14 @@ pub fn resolve(
         Some(ObjectSelectionCardinality::AtRandom { .. }) => {
             unreachable!("a random pick never prompts")
         }
+        // CR 608.2c + CR 608.2d: one object for each distinct value of the
+        // quality among the eligible objects, counted as the instruction
+        // resolves; the chosen objects pairwise differ in it (the constraint
+        // below).
+        Some(ObjectSelectionCardinality::OnePerDistinct { quality }) => {
+            let count = distinct_quality_value_count(state, &eligible, quality);
+            (count, Some(count))
+        }
         None => {
             let available = u32::try_from(eligible.len()).unwrap_or(u32::MAX);
             let max = max.map(|maximum| maximum.min(available));
@@ -143,6 +151,22 @@ pub fn resolve(
     // pause so the stashed `PayCost { payer: TriggeringPlayer }` continuation
     // resolves the payer correctly. PART 1 has already restored
     // `current_trigger_event`, so this clone captures the real event.
+    // CR 608.2d: "one per distinct value" is satisfied only by objects that
+    // pairwise differ in the quality, so the prompt carries that relation.
+    let constraint = match cardinality {
+        Some(ObjectSelectionCardinality::OnePerDistinct { quality }) => constraint.or(Some(
+            crate::types::ability::ChooseFromZoneConstraint::SharesQualities {
+                qualities: vec![quality],
+                relation: crate::types::ability::SharedQualityRelation::DoesNotShare,
+            },
+        )),
+        Some(
+            ObjectSelectionCardinality::Exactly { .. }
+            | ObjectSelectionCardinality::AnyNumber
+            | ObjectSelectionCardinality::AtRandom { .. },
+        )
+        | None => constraint,
+    };
     state.waiting_for = WaitingFor::ChooseObjectsSelection {
         player: chooser,
         eligible,
@@ -154,6 +178,29 @@ pub fn resolve(
     };
 
     Ok(())
+}
+
+/// CR 608.2d: how many distinct values of `quality` the eligible objects hold —
+/// the size of a "one per distinct value" choice.
+fn distinct_quality_value_count(
+    state: &GameState,
+    eligible: &[TargetRef],
+    quality: crate::types::ability::SharedQuality,
+) -> u32 {
+    let mut values = std::collections::HashSet::new();
+    for target in eligible {
+        let TargetRef::Object(id) = target else {
+            continue;
+        };
+        if let Some(object) = state.objects.get(id) {
+            values.extend(crate::game::filter::object_shared_quality_values_public(
+                object,
+                &quality,
+                &state.all_creature_types,
+            ));
+        }
+    }
+    u32::try_from(values.len()).unwrap_or(u32::MAX)
 }
 
 /// CR 122.1 + CR 101.2: A counter-removal selection may include only objects

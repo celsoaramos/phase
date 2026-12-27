@@ -739,6 +739,24 @@ pub enum KeywordKind {
     Unknown,
 }
 
+impl KeywordKind {
+    /// CR 702.29f: "Any effect that looks for a card with cycling will find a
+    /// card with typecycling." The kind that an effect looking for `self` also
+    /// finds, beyond `self` itself.
+    pub fn search_also_finds(self) -> Option<KeywordKind> {
+        match self {
+            KeywordKind::Cycling => Some(KeywordKind::Typecycling),
+            _ => None,
+        }
+    }
+
+    /// Whether an object with a keyword of kind `held` satisfies an effect that
+    /// looks for `self` (CR 702.29f).
+    pub fn is_found_in(self, held: KeywordKind) -> bool {
+        held == self || self.search_also_finds() == Some(held)
+    }
+}
+
 /// Keywords that accept a dynamic numeric parameter via "where X is [quantity]".
 /// Used by `ContinuousModification::AddDynamicKeyword` to construct the runtime keyword.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -4170,7 +4188,12 @@ pub fn parse_protection_target(s: &str) -> ProtectionTarget {
         "the chosen color"
         | "chosen color"
         | "the color of your choice"
-        | "color of your choice" => ProtectionTarget::ChosenColor,
+        | "color of your choice"
+        // CR 608.2d: "the color of its controller's choice" (Wishmonger, Pale
+        // Wayfarer) is the same fresh choice made by the target's controller;
+        // the parser names that chooser on the injected `Choose`.
+        | "the color of its controller's choice"
+        | "color of its controller's choice" => ProtectionTarget::ChosenColor,
         // CR 702.16 + CR 205.2: "the chosen card type" resolves at
         // runtime from the source permanent's chosen `CardType` attribute.
         // "the card type of your choice" is the as-resolved phrasing (Pippin,

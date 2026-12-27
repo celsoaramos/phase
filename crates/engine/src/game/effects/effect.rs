@@ -68,11 +68,14 @@ pub fn resolve(
         // mints whole-line item spans, with no sub-line or sentence addressing to scope
         // the distribution to. Task #144 tracks the remaining work: that distribution
         // plus the CR 611.2a default flip to Duration::Permanent.
-        let dur = ability
-            .duration
-            .clone()
-            .or(duration.clone())
-            .unwrap_or(Duration::UntilEndOfTurn);
+        let dur = super::lower_target_scoped_duration(
+            ability,
+            ability
+                .duration
+                .clone()
+                .or(duration.clone())
+                .unwrap_or(Duration::UntilEndOfTurn),
+        );
 
         // CR 611.2a: The `UntilEndOfTurn` above is only a fallback for a
         // stated-duration-less grant. A grant that states NO duration and grants
@@ -612,6 +615,19 @@ fn bind_transient_effect(
             };
             bound_duration = Duration::UntilEndOfGrantedTurn {
                 turn: Some(*granted),
+            };
+            &bound_duration
+        }
+        // CR 608.2c + CR 500.8: "that combat" names the phase the preceding
+        // instruction of this resolution added (`last_added_phase_ids`). None
+        // added (CR 500.10a), or several, leaves no singular antecedent, and
+        // nothing is installed.
+        Duration::UntilEndOfAddedPhase { entry: None } => {
+            let [added] = state.last_added_phase_ids.as_slice() else {
+                return;
+            };
+            bound_duration = Duration::UntilEndOfAddedPhase {
+                entry: Some(*added),
             };
             &bound_duration
         }
@@ -1339,8 +1355,16 @@ fn bind_transient_effect(
         // per-player iteration. `resolve_effect_player_ref` resolves it and, unlike
         // `effects::resolve_player_for_context_ref`, never falls back to the
         // controller, so an unbound scope names no one and installs nothing.
+        // A player the chain declared ("Choose target opponent. … their life total
+        // can't change", Teferi's Reproach) and the parent target's player ("they
+        // gain protection from everything") are such references too (CR 115.1).
         // CR 800.4a: a player who left the game is not bound.
-        Some(player_ref @ (TargetFilter::SpecificPlayer { .. } | TargetFilter::ScopedPlayer)) => {
+        Some(
+            player_ref @ (TargetFilter::SpecificPlayer { .. }
+            | TargetFilter::ScopedPlayer
+            | TargetFilter::DeclaredPlayer { .. }
+            | TargetFilter::ParentTargetController),
+        ) => {
             let bound =
                 crate::game::targeting::resolve_effect_player_ref(state, ability, player_ref)
                     .filter(|id| crate::game::players::is_alive(state, *id));
@@ -2021,7 +2045,8 @@ fn latch_chosen_text_words(
         matches!(
             m,
             ContinuousModification::SubstituteTextWord {
-                substitution: TextSubstitutionSpec::Chosen { .. },
+                substitution: TextSubstitutionSpec::Chosen { .. }
+                    | TextSubstitutionSpec::ChosenReplaced { .. },
             }
         )
     });
@@ -2044,6 +2069,25 @@ fn latch_chosen_text_words(
                 ContinuousModification::SubstituteTextWord {
                     substitution: latched.map_or(
                         TextSubstitutionSpec::Chosen { domains },
+                        TextSubstitutionSpec::Fixed,
+                    ),
+                }
+            }
+            // CR 612.2: the named creature type is replaced by the printed one;
+            // naming the printed type itself changes nothing and stays inert.
+            ContinuousModification::SubstituteTextWord {
+                substitution: TextSubstitutionSpec::ChosenReplaced { domain, with },
+            } => {
+                let latched = match (&answer, domain) {
+                    (
+                        Some(ChoiceValue::CreatureType(named)),
+                        crate::types::ability::TextWordDomain::CreatureType,
+                    ) => TextSubstitution::creature_type(named, &with),
+                    _ => None,
+                };
+                ContinuousModification::SubstituteTextWord {
+                    substitution: latched.map_or(
+                        TextSubstitutionSpec::ChosenReplaced { domain, with },
                         TextSubstitutionSpec::Fixed,
                     ),
                 }
@@ -2620,7 +2664,7 @@ fn defended_scope_uses_source_controller_anchor(
         // CR 508.6: source-OBJECT relative like `Owner` — the history belongs to
         // the permanent carrying the restriction, not to its controller.
         | AttackTargetFilter::PlayerAttackedBySourceThisTurn
-        | AttackTargetFilter::Monarch => false,
+        | AttackTargetFilter::DesignationHolder { .. } => false,
     }
 }
 
@@ -3011,7 +3055,12 @@ mod tests {
                         AttackTargetFilter::PlayerOrPlaneswalker,
                     ),
                     (StaticMode::CantAttack, AttackTargetFilter::Owner),
-                    (StaticMode::CantAttack, AttackTargetFilter::Monarch),
+                    (
+                        StaticMode::CantAttack,
+                        AttackTargetFilter::DesignationHolder {
+                            designation: crate::types::ability::Designation::Monarch,
+                        },
+                    ),
                 ]
                 .into_iter()
                 .map(
@@ -3064,7 +3113,12 @@ mod tests {
                     Some(PlayerId(0))
                 ),
                 (Some(AttackTargetFilter::Owner), None),
-                (Some(AttackTargetFilter::Monarch), None),
+                (
+                    Some(AttackTargetFilter::DesignationHolder {
+                        designation: crate::types::ability::Designation::Monarch
+                    }),
+                    None
+                ),
             ]
         );
 
@@ -3881,7 +3935,7 @@ mod tests {
                 TypedFilter::creature().controller(ControllerRef::TargetPlayer),
             ))
             .modifications(vec![
-                ContinuousModification::RemoveAllAbilities,
+                ContinuousModification::RemoveAllAbilities { except: None },
                 ContinuousModification::SetPower { value: 0 },
                 ContinuousModification::SetToughness { value: 2 },
             ]);
@@ -3912,7 +3966,7 @@ mod tests {
         );
         assert!(tce
             .modifications
-            .contains(&ContinuousModification::RemoveAllAbilities));
+            .contains(&ContinuousModification::RemoveAllAbilities { except: None }));
         assert!(tce
             .modifications
             .contains(&ContinuousModification::SetPower { value: 0 }));

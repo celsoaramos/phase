@@ -2926,6 +2926,7 @@ fn restore_engine_derived_retarget_prompts(
         stack_entry_index,
         stack_entry_id,
         scope,
+        new_target,
         ..
     } = state.waiting_for.clone()
     {
@@ -2939,9 +2940,13 @@ fn restore_engine_derived_retarget_prompts(
                 "retarget prompt stack entry identity no longer matches".into(),
             ));
         }
-        if let Some(prompt) =
-            effects::change_targets::retarget_prompt(state, stack_entry_index, &scope, player)
-        {
+        if let Some(prompt) = effects::change_targets::retarget_prompt(
+            state,
+            stack_entry_index,
+            &scope,
+            player,
+            new_target.as_ref(),
+        ) {
             state.waiting_for = prompt;
         } else {
             let mut events = Vec::new();
@@ -12734,6 +12739,7 @@ fn run_auto_pass_loop_with_event_limit(
             // honor it.
             WaitingFor::DeclareBlockers {
                 player,
+                declaring_for,
                 valid_blocker_ids,
                 ..
             } if !state.phase_stop_hit(*player)
@@ -12741,7 +12747,8 @@ fn run_auto_pass_loop_with_event_limit(
                     || !super::combat::has_attackers_in_play(state)) =>
             {
                 let mut events = Vec::new();
-                match engine_combat::handle_empty_blockers(state, *player, &mut events) {
+                let defender = declaring_for.unwrap_or(*player);
+                match engine_combat::handle_empty_blockers(state, defender, &mut events) {
                     Ok(wf) => {
                         advanced = true;
                         sync_waiting_for(state, &wf);
@@ -18336,11 +18343,18 @@ fn apply_non_priority_pass_action(
                 .map_err(EngineError::InvalidAction)?
         }
         (
-            WaitingFor::DeclareAttackers { player, .. },
+            WaitingFor::DeclareAttackers {
+                player,
+                declaring_for,
+                ..
+            },
             GameAction::DeclareAttackers { attacks, bands },
         ) => {
             triggers_processed_inline = true;
-            engine_combat::handle_declare_attackers(state, *player, &attacks, &bands, &mut events)?
+            // CR 508.1a: the declaration is the active player's, even when
+            // another player makes its choices.
+            let attacker = declaring_for.unwrap_or(*player);
+            engine_combat::handle_declare_attackers(state, attacker, &attacks, &bands, &mut events)?
         }
         (
             WaitingFor::DeclareAttackers { player, .. },
@@ -18361,11 +18375,18 @@ fn apply_non_priority_pass_action(
             ));
         }
         (
-            WaitingFor::DeclareBlockers { player, .. },
+            WaitingFor::DeclareBlockers {
+                player,
+                declaring_for,
+                ..
+            },
             GameAction::DeclareBlockers { assignments },
         ) => {
             triggers_processed_inline = true;
-            engine_combat::handle_declare_blockers(state, *player, &assignments, &mut events)?
+            // CR 509.1a: the declaration is the defending player's, even when
+            // another player makes its choices.
+            let defender = declaring_for.unwrap_or(*player);
+            engine_combat::handle_declare_blockers(state, defender, &assignments, &mut events)?
         }
         (
             WaitingFor::DeclareBlockers { player, .. },
@@ -19283,6 +19304,48 @@ fn apply_non_priority_pass_action(
                 false,
             )?
         }
+        // CR 701.20a + CR 121.1: "You may reveal the first card you draw each
+        // turn as you draw it" — the controller's answer for one source. An
+        // accepted reveal discloses the card and keys that source's "Whenever
+        // you reveal … this way" triggers (CR 603.2); either answer returns
+        // to the intercepted priority grant, where the next queued offer (if
+        // any) is flushed. The reducer scans this action's events for
+        // triggers itself, so the pipeline below must not scan them again —
+        // a second scan put each "this way" trigger on the stack twice.
+        (
+            WaitingFor::FirstDrawRevealChoice {
+                player,
+                object_id,
+                source_id,
+                priority_player,
+            },
+            GameAction::DecideOptionalEffect { accept },
+        ) => {
+            let (p, card, source, holder) = (*player, *object_id, *source_id, *priority_player);
+            if accept {
+                if let Some(name) = state.objects.get(&card).map(|obj| obj.name.clone()) {
+                    events.push(crate::types::events::GameEvent::CardsRevealed {
+                        player: p,
+                        occurrences: state.disclosed_occurrences(&[card]),
+                        card_ids: vec![card],
+                        card_names: vec![name],
+                    });
+                    events.push(crate::types::events::GameEvent::FirstDrawRevealed {
+                        player: p,
+                        object_id: card,
+                        source_id: source,
+                    });
+                }
+            }
+            state.waiting_for = WaitingFor::Priority { player: holder };
+            super::engine_priority::run_post_action_pipeline(
+                state,
+                &mut events,
+                &WaitingFor::Priority { player: holder },
+                true,
+                false,
+            )?
+        }
         // CR 702.94a + CR 608.2g: Miracle cast offer — the miracle triggered
         // ability has resolved. The player may now cast for the miracle cost.
         // This cast happens during trigger resolution, so timing restrictions
@@ -19760,8 +19823,17 @@ fn apply_non_priority_pass_action(
                     pending: pending.clone(),
                 }],
             );
-            if !effects::proliferate::apply_proliferate(state, p, &targets, completion, &mut events)
-            {
+            let applied = effects::proliferate::apply_proliferate(
+                state,
+                p,
+                &targets,
+                completion,
+                &mut events,
+            );
+            // CR 701.34a + CR 608.2c: the counters this answer put down — all of
+            // them, or those before a replacement choice paused the rest.
+            effects::proliferate::publish_counter_recipients(state, &events);
+            if !applied {
                 return Ok(ActionResult::applied(events, state.waiting_for.clone()));
             }
             if !effects::proliferate::continue_proliferate_actions(state, pending, &mut events) {
@@ -20369,6 +20441,7 @@ fn apply_non_priority_pass_action(
                 slot_pools,
                 keep_is_distinct: _,
                 legal_new_targets,
+                new_target: _,
             },
             GameAction::RetargetSpell { new_targets },
         ) => apply_retarget(
@@ -20402,6 +20475,7 @@ fn apply_non_priority_pass_action(
                 slot_pools,
                 keep_is_distinct: _,
                 legal_new_targets,
+                new_target: _,
             },
             GameAction::ChooseTarget { target: Some(t) },
         ) => apply_retarget(

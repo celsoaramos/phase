@@ -22,7 +22,7 @@ use crate::types::ability::{
     AbilityDefinition, AbilityKind, ChooseOneOfKind, ChosenSubtypeKind, ColorChangeMode,
     ContinuousEffectOnset, ContinuousModification, ControllerRef, CopyRecipient, DamageKindFilter,
     Duration, EachDamageRecipient, Effect, EffectScope, FilterProp, MultiTargetSpec, ObjectScope,
-    PlayerFilter, PlayerRelation, PlayerScope, PtValue, QuantityExpr, StaticCondition,
+    PlayerFilter, PlayerRelation, PlayerScope, PtValue, QuantityExpr, QuantityRef, StaticCondition,
     StaticDefinition, TargetFilter, ThisWayCause, TypeFilter, TypedFilter,
 };
 use crate::types::game_state_kinds::DayNight;
@@ -413,7 +413,7 @@ pub(super) fn try_parse_subject_predicate_ast(
 
     // Runs before the continuous arm, which would otherwise take "your life total"
     // as a subject and harvest a later conjunct's keywords onto it.
-    if let Some(clause) = try_parse_life_lock_clause(text) {
+    if let Some(clause) = try_parse_life_lock_clause(text, ctx) {
         return Some(subject_predicate_ast_from_clause(
             text,
             clause,
@@ -1537,6 +1537,47 @@ enum BasePtSetValue {
     },
 }
 
+/// CR 208.4a + CR 613.4b: the bare value of a single-axis set — "~'s base power
+/// becomes 1 plus the greatest power among other creatures you control" (Arni
+/// Brokenbrow). With one characteristic there is no "N/M" pair, so the value is
+/// a number or a quantity expression, read by the same grammar as a "where X
+/// is" definition. Both axes take the pair forms above instead.
+fn parse_single_axis_base_value<'a>(
+    remainder: &'a str,
+    axes: &BasePtSetAxes,
+) -> Option<(BasePtSetValue, &'a str)> {
+    if axes.set_power == axes.set_toughness {
+        return None;
+    }
+    let expression = remainder.trim().trim_end_matches('.').trim();
+    let lower = expression.to_lowercase();
+    let value = match all_consuming(nom_primitives::parse_number).parse(lower.as_str()) {
+        Ok((_, n)) => {
+            let n = i32::try_from(n).ok()?;
+            BasePtSetValue::Fixed {
+                power: n,
+                toughness: n,
+            }
+        }
+        Err(_) => {
+            let quantity = super::lower::parse_where_x_quantity_expression(&lower)?;
+            // CR 107.3c: a bare value defines nothing for X, so an expression the
+            // where-X grammar leaves as `Variable` (a comparator bound, "equal to
+            // …" it could not read) would set the characteristic to an unbound X.
+            if matches!(
+                quantity,
+                QuantityExpr::Ref {
+                    qty: QuantityRef::Variable { .. }
+                }
+            ) {
+                return None;
+            }
+            BasePtSetValue::Dynamic(quantity)
+        }
+    };
+    Some((value, ""))
+}
+
 /// CR 208.4a + CR 613.4b: Parse the value following the "become[s] " copula of a base-P/T-set
 /// clause. Tries the fixed "N/M" form first (so "6/6" is not mis-routed through
 /// the quantity grammar), then a paired "<X>'s power and toughness" referent
@@ -1551,6 +1592,19 @@ fn parse_base_pt_set_value(remainder: &str) -> Option<(BasePtSetValue, &str)> {
         super::animation::parse_fixed_become_pt_prefix(remainder)
     {
         return Some((BasePtSetValue::Fixed { power, toughness }, after_pt));
+    }
+    // CR 107.3a + CR 107.3c: "X/X" — both axes read the same X. It is the X
+    // paid for the cost unless a "where X is" clause defines it, which the
+    // where-X binding substitutes into these modifications afterwards (Unruly
+    // Krasis: "… become X/X until end of turn, where X is this creature's
+    // power"). Mirrors the animation path's X/X reading.
+    if let Some(after_pt) = super::animation::parse_cost_x_become_pt_prefix(remainder) {
+        return Some((
+            BasePtSetValue::Dynamic(QuantityExpr::Ref {
+                qty: QuantityRef::CostXPaid,
+            }),
+            after_pt,
+        ));
     }
     // CR 208.4a + CR 613.4b: "[each] equal to <quantity>" dynamic value. "each equal to" and
     // "equal to" are the two surface forms (each/each-not are not independent
@@ -1889,11 +1943,13 @@ fn try_parse_subject_base_pt_set_clause_ast(
     let (value, after_pt) = if is_change {
         parse_change_base_pt_value(remainder)?
     } else {
-        parse_base_pt_set_value(remainder).or_else(|| {
-            parse_split_base_pt_dynamic_values(remainder).map(|(power, toughness, after)| {
-                (BasePtSetValue::SplitDynamic { power, toughness }, after)
+        parse_base_pt_set_value(remainder)
+            .or_else(|| {
+                parse_split_base_pt_dynamic_values(remainder).map(|(power, toughness, after)| {
+                    (BasePtSetValue::SplitDynamic { power, toughness }, after)
+                })
             })
-        })?
+            .or_else(|| parse_single_axis_base_value(remainder, &axes))?
     };
 
     // Parse the optional trailing grant conjunct ("and they gain trample").
@@ -3031,6 +3087,49 @@ fn try_parse_subject_restriction_clause(
                 });
             }
         }
+        // CR 509.1c + CR 115.1: the broadcast `ForceBlock` form — "Creatures
+        // your opponents control block this turn if able" (Brutal Hordechief):
+        // a population requirement, never a target, mirroring the broadcast
+        // `ForceAttack` form above and the "Each creature ... blocks" route.
+        if let Some(ImperativeFamilyAst::ForceBlock {
+            attacker: None,
+            duration,
+        }) = imperative::parse_force_block_ast(&predicate.to_lowercase(), ctx)
+        {
+            let broadcast =
+                parse_subject_application_for(subject, ctx, AnaphorConsumer::AffectedObject)
+                    .filter(|application| {
+                        application.target.is_none()
+                            && !application.inherits_parent
+                            && super::is_broadcast_population_filter(
+                                &static_affected_for_application(application),
+                            )
+                    });
+            if let Some(application) = broadcast {
+                return Some(ParsedEffectClause {
+                    history: Vec::new(),
+                    damage_source_subject: None,
+                    head_text: None,
+                    optional_targeting: false,
+                    unlowered_guard: None,
+                    linked_exile_return: None,
+                    effect: Effect::ForceBlock {
+                        target: static_affected_for_application(&application),
+                        attacker: None,
+                        duration,
+                        scope: EffectScope::All,
+                    },
+                    distribute: None,
+                    multi_target: application.multi_target,
+                    duration: None,
+                    sub_ability: None,
+                    condition: None,
+                    optional: application.is_optional,
+                    unless_pay: None,
+                    entry_onset: ContinuousEffectOnset::WhenFollowed,
+                });
+            }
+        }
         // CR 108.3 + CR 508.1d + CR 608.2c: owner-relative `ForceAttack`
         // with an inherited (non-broadcast) subject — "Each of them attacks
         // its owner" / "Each of those creatures attacks its owner", whose
@@ -3241,8 +3340,14 @@ fn try_parse_subject_restriction_clause(
     }
 
     // CR 510.1a: "[subject] assigns no combat damage [this turn/this combat]"
-    // Transient rule modification that prevents combat damage assignment.
-    if let Some((before, after)) = tp.split_around(" assigns no combat damage") {
+    // Transient rule modification that prevents combat damage assignment. The
+    // base form "assign" is the same predicate after a causative "have"
+    // (Cloak of Confusion: "you may have it assign no combat damage this
+    // turn" — `try_parse_have_redirection` strips the "have").
+    if let Some((before, after)) = tp
+        .split_around(" assigns no combat damage")
+        .or_else(|| tp.split_around(" assign no combat damage"))
+    {
         let subject = before.original.trim();
         let application =
             parse_subject_application_for(subject, ctx, AnaphorConsumer::AffectedObject)?;
@@ -7124,6 +7229,25 @@ fn parse_keyword_choice(
         return Some((operation, keywords, duration));
     }
 
+    // Shape 1c: "gain X, Y, or Z" / "gain X or Y" with no "your choice of"
+    // (Flowstone Sculpture, Nature's Blessing: "gains flying, first strike, or
+    // trample"). CR 608.2d: an "or" list of keywords the object gains is a
+    // choice made as the effect resolves, the same menu as "gain your choice
+    // of". The list's final separator must be "or" (an "and" list grants every
+    // keyword) and every item must be a keyword.
+    if let Ok((choice_text, _)) = tag::<_, _, OracleError<'_>>("gain ").parse(lower.as_str()) {
+        let (keyword_text, duration) = super::strip_trailing_duration(choice_text);
+        if let Some(items) = super::split_bare_disjunctive_choice_list_items(keyword_text.trim()) {
+            if let Some(keywords) = items
+                .iter()
+                .map(|item| parse_granted_keyword_fragment(item.trim()))
+                .collect::<Option<Vec<Keyword>>>()
+            {
+                return Some((KeywordChoiceOperation::Add, keywords, duration));
+            }
+        }
+    }
+
     // Shape 1b: "lose X or Y" with no "your choice of" (Urborg: "Target creature
     // loses first strike or swampwalk until end of turn"). CR 608.2d: an "or"
     // between two keywords the object loses is a choice made as the effect is
@@ -7678,14 +7802,25 @@ fn build_continuous_clause(
     // whose `Some(Permanent)` sentinel treatment is documented in `ast.rs` —
     // and the flag preserves the emblem/perpetual-fallback shapes
     // byte-identically until their follow-up lands.
+    //
+    // CR 611.2a + CR 613.1f: an ability removal stated in the same clause as the
+    // trigger grant ("loses all abilities except mana abilities and gains 'At
+    // the beginning of your upkeep, ...'" — Town-Razer Tyrant) is part of the
+    // same duration-less continuous effect, so it lasts until end of game too.
+    // The grant must still be present: a bare removal keeps the parsed duration.
     let duration = if duration.is_none()
         && ctx.stated_clause_duration.is_none()
         && !names_deferred
-        && !modifications.is_empty()
         && modifications
             .iter()
-            .all(|m| matches!(m, ContinuousModification::GrantTrigger { .. }))
-    {
+            .any(|m| matches!(m, ContinuousModification::GrantTrigger { .. }))
+        && modifications.iter().all(|m| {
+            matches!(
+                m,
+                ContinuousModification::GrantTrigger { .. }
+                    | ContinuousModification::RemoveAllAbilities { .. }
+            )
+        }) {
         Some(Duration::Permanent)
     } else {
         duration
@@ -9084,17 +9219,64 @@ fn try_parse_become_choice(
 /// CR 119.7 + CR 119.8: "[possessor] life total(s) can't change" — bidirectional
 /// life-lock for the named player (Teferi's Protection: "your life total can't
 /// change"). The subject is a possessive noun phrase rather than a player subject.
-fn try_parse_life_lock_clause(text: &str) -> Option<ParsedEffectClause> {
+fn try_parse_life_lock_clause(text: &str, ctx: &ParseContext) -> Option<ParsedEffectClause> {
     let lower = text.to_lowercase();
-    let (_, (possessor, _, _)) = (
+    let (_, (possessor, _)) = (
         take_until::<_, _, OracleError<'_>>(" life total"),
-        alt((tag(" life totals"), tag(" life total"))),
-        alt((tag(" can't change"), tag(" cannot change"))),
+        parse_life_lock_predicate,
     )
         .parse(lower.as_str())
         .ok()?;
-    let scope_filter = life_lock_scope_from_possessor(possessor.trim());
+    // CR 608.2c: the possessor is one noun phrase; a conjunction inside it means
+    // the text joins another instruction before the life lock ("they gain
+    // protection from everything and their life total can't change"), which
+    // the sequence splitter cuts at the conjunct (`starts_life_lock_clause`).
+    if nom_primitives::scan_contains(possessor, "and") {
+        return None;
+    }
+    let scope_filter = life_lock_scope_from_possessor(possessor.trim(), ctx);
     Some(build_life_lock_clause(scope_filter))
+}
+
+/// CR 119.7 + CR 119.8: " life total(s) can't change" — the predicate of a
+/// life-lock clause, after its possessor.
+fn parse_life_lock_predicate(
+    input: &str,
+) -> crate::parser::oracle_nom::error::OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            alt((tag(" life totals"), tag(" life total"))),
+            alt((tag(" can't change"), tag(" cannot change"))),
+        ),
+    )
+    .parse(input)
+}
+
+/// CR 119.7 + CR 119.8: whether lowercase `text` opens a whole life-lock clause
+/// with a single possessive player noun phrase ("their life total can't change",
+/// "your life total can't change"), so a bare "and" before it joins two
+/// instructions (Teferi's Reproach).
+pub(super) fn starts_life_lock_clause(text: &str) -> bool {
+    (
+        alt((
+            tag::<_, _, OracleError<'_>>("your"),
+            tag("their"),
+            terminated(
+                alt((
+                    tag("that player"),
+                    tag("each player"),
+                    tag("each opponent"),
+                    tag("target player"),
+                    tag("target opponent"),
+                )),
+                alt((tag("\u{2019}s"), tag("'s"))),
+            ),
+        )),
+        parse_life_lock_predicate,
+    )
+        .parse(text)
+        .is_ok()
 }
 
 /// CR 119.7 + CR 119.8: Map the possessive subject of a "life total can't change"
@@ -9105,7 +9287,33 @@ fn try_parse_life_lock_clause(text: &str) -> Option<ParsedEffectClause> {
 ///
 /// Opponent forms are checked first so "your opponents'" is not misclassified as
 /// "your" (self-scope).
-fn life_lock_scope_from_possessor(possessor_lower: &str) -> TargetFilter {
+/// The bare third-person possessive "their" or "that player's", the whole possessor.
+fn possessor_is_their(possessor_lower: &str) -> bool {
+    alt((
+        tag::<_, _, OracleError<'_>>("their"),
+        recognize((tag("that player"), alt((tag("\u{2019}s"), tag("'s"))))),
+    ))
+    .and(eof)
+    .parse(possessor_lower)
+    .is_ok()
+}
+
+fn life_lock_scope_from_possessor(possessor_lower: &str, ctx: &ParseContext) -> TargetFilter {
+    // CR 608.2c + CR 115.1: "their" / "that player's" after an instruction that
+    // announced a player ("Choose target opponent. … their life total can't
+    // change", Teferi's Reproach) names that player.
+    if let Some(ControllerRef::DeclaredPlayer { group }) = ctx.declared_player_scope {
+        if possessor_is_their(possessor_lower) {
+            return TargetFilter::DeclaredPlayer { group };
+        }
+    }
+    // CR 608.2c: with the nearest earlier clause announcing a player ("Choose
+    // target opponent. Until that player's next turn, they gain protection from
+    // everything and their life total can't change.", Teferi's Reproach), "their"
+    // is that player, read as the bare "they" beside it is.
+    if ctx.prior_player_declaration && possessor_is_their(possessor_lower) {
+        return TargetFilter::ParentTargetController;
+    }
     if nom_primitives::scan_contains(possessor_lower, "opponent's")
         || nom_primitives::scan_contains(possessor_lower, "opponents'")
     {
@@ -13761,6 +13969,7 @@ mod tests {
             target,
             attacker,
             duration,
+            scope,
         } = &*def.effect
         else {
             panic!("expected ForceBlock, got {:?}", def.effect);
@@ -13772,6 +13981,48 @@ mod tests {
         assert!(filter.type_filters.contains(&TypeFilter::Creature));
         assert_eq!(*attacker, None);
         assert_eq!(*duration, Duration::UntilEndOfTurn);
+        // CR 115.1: a population, so no creature target slot is built.
+        assert_eq!(*scope, EffectScope::All);
+        assert_eq!(def.effect.target_filter(), None);
+    }
+
+    /// CR 509.1c + CR 115.1: the plural broadcast subject ("Creatures your
+    /// opponents control block this turn if able", Brutal Hordechief) is the
+    /// same non-targeted mass requirement, and a targeted subject stays a
+    /// single-target requirement.
+    #[test]
+    fn plural_opponent_creatures_block_if_able_is_non_targeted_mass_force_block() {
+        let def = crate::parser::oracle_effect::parse_effect_chain(
+            "Creatures your opponents control block this turn if able.",
+            AbilityKind::Spell,
+        );
+        let Effect::ForceBlock {
+            target: TargetFilter::Typed(filter),
+            attacker: None,
+            duration: Duration::UntilEndOfTurn,
+            scope: EffectScope::All,
+        } = &*def.effect
+        else {
+            panic!("expected a mass ForceBlock, got {:?}", def.effect);
+        };
+        assert_eq!(filter.controller, Some(ControllerRef::Opponent));
+        assert!(def.target_prompt.is_none());
+
+        let targeted = crate::parser::oracle_effect::parse_effect_chain(
+            "Target creature blocks this turn if able.",
+            AbilityKind::Spell,
+        );
+        assert!(
+            matches!(
+                &*targeted.effect,
+                Effect::ForceBlock {
+                    scope: EffectScope::Single,
+                    ..
+                }
+            ),
+            "targeted subject stays single, got {:?}",
+            targeted.effect
+        );
     }
 
     /// CR 702.3b: the subjectless conjunct recognizer accepts every grammatical
@@ -14157,7 +14408,7 @@ mod tests {
         assert!(
             sub_modifications.iter().any(|modification| matches!(
                 modification,
-                ContinuousModification::RemoveAllAbilities
+                ContinuousModification::RemoveAllAbilities { except: None }
             )),
             "expected RemoveAllAbilities in {sub_modifications:?}",
         );
@@ -17672,8 +17923,9 @@ mod entry_onset_tests {
         use crate::parser::oracle::parse_oracle_text;
         use crate::types::zones::Zone;
         let strings = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let remove_all =
-            |m: &ContinuousModification| matches!(m, ContinuousModification::RemoveAllAbilities);
+        let remove_all = |m: &ContinuousModification| {
+            matches!(m, ContinuousModification::RemoveAllAbilities { .. })
+        };
 
         let xu = parse_oracle_text(
             "{T}: Return target creature card from your graveyard to the battlefield. It's a Skeleton in addition to its other types and has no abilities. Activate only as a sorcery.",

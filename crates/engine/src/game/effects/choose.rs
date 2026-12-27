@@ -3,8 +3,9 @@ use rand::Rng;
 
 use crate::game::players;
 use crate::types::ability::{
-    ChoiceType, ChoiceValue, ChosenAttribute, ChosenSubtypeKind, Effect, EffectError, EffectKind,
-    PlayerChoiceDistinctness, ResolvedAbility, SeatDirection, TargetSelectionMode,
+    ChoiceType, ChoiceValue, ChosenAttribute, ChosenSubtypeKind, ControllerRef, Effect,
+    EffectError, EffectKind, PlayerChoiceDistinctness, ResolvedAbility, SeatDirection, TargetRef,
+    TargetSelectionMode,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
@@ -118,7 +119,8 @@ pub fn resolve(
         Some(ability.controller),
         Some(ability),
         &chooser_ref,
-    ) else {
+    )
+    .or_else(|| declared_target_controller_chooser(state, ability, &chooser_ref)) else {
         // CR 609.3: no eligible chooser (e.g. the targeted player left the
         // game) — the choice does nothing, mirroring the empty-options path
         // below and `OpponentGuess`'s missing-guesser no-op. No label is
@@ -259,6 +261,27 @@ pub(crate) fn die_result_options(events: &[GameEvent]) -> Vec<String> {
 /// random + impossible/empty so the effect did nothing per CR 609.3). Returns
 /// `false` for a non-random `Effect::Choose`, leaving it to the interactive
 /// `resolve` path. Emits the `EffectResolved` event itself when it resolves.
+/// CR 608.2d + CR 109.4: "the color of its controller's choice" (Wishmonger,
+/// Pale Wayfarer) — the choice heads the chain, ahead of the grant that declares
+/// the target, so this node carries no target of its own. "Its controller" is
+/// then the controller of the chain's declared target (slot 0 of the root
+/// chain), with last-known information if it has left (CR 608.2h).
+fn declared_target_controller_chooser(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    chooser: &ControllerRef,
+) -> Option<PlayerId> {
+    if !matches!(chooser, ControllerRef::ParentTargetController) || !ability.targets.is_empty() {
+        return None;
+    }
+    match crate::game::targeting::resolve_live_parent_slot_from_root(state, ability, 0)? {
+        TargetRef::Object(id) => {
+            crate::game::ability_utils::last_known_permanent_controller(state, id)
+        }
+        TargetRef::Player(player) => Some(player),
+    }
+}
+
 pub(crate) fn resolve_random_in_chain(
     state: &mut GameState,
     ability: &mut ResolvedAbility,

@@ -120,7 +120,9 @@ fn populated_copy_enters_attacking(effect: &Effect) -> Result<bool, EffectError>
             } => Ok(true),
             PermanentEntryMode::TappedAndAttacking {
                 destination:
-                    EntryAttackDestination::PlayerOrPlaneswalker | EntryAttackDestination::Exact { .. },
+                    EntryAttackDestination::PlayerOrPlaneswalker
+                    | EntryAttackDestination::PlayerOnly
+                    | EntryAttackDestination::Exact { .. },
             } => Err(EffectError::InvalidParam(
                 "populate carries no restricted attack destination".into(),
             )),

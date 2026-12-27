@@ -7908,6 +7908,7 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -7937,6 +7938,7 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -7954,6 +7956,7 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -29075,7 +29078,9 @@ mod tests {
             .affected(TargetFilter::Typed(
                 TypedFilter::creature().controller(ControllerRef::TargetPlayer),
             ))
-            .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+            .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                except: None,
+            }]);
         let mut ability = ResolvedAbility::new(
             Effect::GenericEffect {
                 static_abilities: vec![static_def],
@@ -29127,7 +29132,9 @@ mod tests {
             .affected(TargetFilter::Typed(
                 TypedFilter::creature().controller(ControllerRef::TargetPlayer),
             ))
-            .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+            .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                except: None,
+            }]);
         let ability = ResolvedAbility::new(
             Effect::GenericEffect {
                 static_abilities: vec![static_def],

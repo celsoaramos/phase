@@ -1287,9 +1287,14 @@ fn r13_p2_f_d_keeps_the_payload_return_bare() {
 ///
 /// No printed card exhibits this shape. The nearest printed card is Sudden Disappearance, whose creating chain has an exile producer (row R6a):
 /// "Exile all nonland permanents target player controls. Return the exiled cards to the battlefield under their owner's control at the beginning of the next end step."
+///
+/// CR 603.7c + CR 608.2c: the delayed trigger watches the parent's object ("When that creature
+/// leaves the battlefield this turn"), so its body is parsed against that event and keeps its own
+/// referents: "the exiled cards" stays the bare sentinel, as in R15–R17, rather than being rewritten
+/// to the watched creature.
 #[test]
 fn r14_p2_f_e_keeps_the_payload_return_bare() {
-    assert_fence_row("R14", R14_FACE, &["Enchantment"], "T0: ChangeZoneAll{None,Exile,Typed} | T1: SetTapState, CDT{WhenLeavesPlayFiltered}[ChangeZone{None,Battlefield,ParentTarget}]", 0);
+    assert_fence_row("R14", R14_FACE, &["Enchantment"], "T0: ChangeZoneAll{None,Exile,Typed} | T1: SetTapState, CDT{WhenLeavesPlayFiltered}[ChangeZone{None,Battlefield,TrackedSet(0)}]", 0);
 }
 
 /// R15 — fence (face `p2:f f`): a delayed-trigger payload keeps START's bare sentinel. CR 603.7c: the runtime binds every `TrackedSet(0)` sentinel in a delayed-trigger payload when the trigger is created, so the line walk never enters the payload edge and the sweep clears its mark.

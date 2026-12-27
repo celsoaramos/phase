@@ -192,6 +192,7 @@
       "title": "Elegido",
       "entry": "{{kind}}: {{value}}",
       "playerValue": "Jugador {{id}}",
+      "playerLabelValue": "Jugador {{id}}: {{label}}",
       "twoColorsValue": "{{first}}, {{second}}",
       "unknown": "Desconocido",
       "kind": {
@@ -667,6 +668,7 @@
     "onlyForSpellProperty": "Gastar solo para lanzar hechizos con una propiedad específica",
     "impossible": "Este maná no se puede gastar",
     "convokePayment": "Pago de convocar",
+    "notForGenericMana": "No paga costes genéricos",
     "grantsProperty": "Otorga una propiedad al hechizo",
     "grantCantBeCountered": "Gástalo en este hechizo para que no se pueda contrarrestar"
   },
@@ -1324,6 +1326,7 @@
       },
       "impossible": "Este maná no se puede gastar.",
       "convokePayment": "Solo para este pago de convocar.",
+      "notForGenericMana": "No puede gastarse para pagar costes de maná genérico.",
       "anySpell": "cualquiera"
     },
     "defiler": {
@@ -2992,6 +2995,13 @@
     "subtitle_other": "You may reveal the top {{count}} cards. Same-named cards can be cast free; the rest go to the bottom.",
     "reveal_one": "Reveal {{count}} card",
     "reveal_other": "Reveal {{count}} cards",
+    "decline": "Don't reveal"
+  },
+  "firstDrawReveal": {
+    "eyebrow": "First draw",
+    "title": "Reveal the card you drew?",
+    "subtitle": "You may reveal the first card you drew this turn for this ability.",
+    "reveal": "Reveal it",
     "decline": "Don't reveal"
   },
   "sandboxTools": {

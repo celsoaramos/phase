@@ -375,6 +375,18 @@ pub fn resolve(
                     });
                     (recipient, latched)
                 }
+                // CR 614.9: "~" is the creating ability's own source. A shield
+                // hosted on a declared ORIGINAL recipient (below) would read its
+                // host — the protected creature — as "~", so latch the source
+                // object as a concrete destination instead (Daughter of Autumn,
+                // Oracle's Attendants); `redirect_recipient_is_legal` rechecks it
+                // on every damage event.
+                DamageRedirectTarget::SourceObject if recipient_target.is_some() => (
+                    DamageRedirectTarget::ChosenTarget,
+                    Some(TargetFilter::SpecificObject {
+                        id: ability.source_id,
+                    }),
+                ),
                 // These destinations retain their existing damage-time identities.
                 DamageRedirectTarget::DamageSourceController
                 | DamageRedirectTarget::SourceObject

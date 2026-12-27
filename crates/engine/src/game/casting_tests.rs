@@ -57755,6 +57755,7 @@ fn declining_a_paid_offer_withdraws_only_the_triggers_it_recorded() {
             enters_with_modifications: Default::default(),
             cast_transformed: false,
             additional_cost: None,
+            cast_cost_modifier: None,
             cleanup: crate::types::ability::ResolutionCastCleanup {
                 source_id: source,
                 offer_id: Some(second_offer_id),
@@ -57847,6 +57848,7 @@ fn cancelling_an_accepted_paid_offer_withdraws_its_tail_receipt() {
             enters_with_modifications: Default::default(),
             cast_transformed: false,
             additional_cost: None,
+            cast_cost_modifier: None,
             cleanup: crate::types::ability::ResolutionCastCleanup {
                 source_id: source,
                 offer_id: Some(offer_id),
@@ -58945,6 +58947,7 @@ fn resolution_full_cost_face_choice_preserves_elected_face_and_additional_cost()
     request.cost = crate::types::ability::ResolutionCastCost::FullCost {
         mana_spend_permission: None,
         additional_cost: Some(ManaCost::generic(2)),
+        cast_cost_modifier: None,
     };
 
     let initiation =
@@ -58999,6 +59002,7 @@ fn resolution_full_cost_auto_selects_only_legal_back_face() {
     request.cost = crate::types::ability::ResolutionCastCost::FullCost {
         mana_spend_permission: None,
         additional_cost: None,
+        cast_cost_modifier: None,
     };
 
     let initiation =
@@ -59041,6 +59045,7 @@ fn resolution_full_cost_graveyard_cast_uses_printed_cost_not_flashback() {
     request.cost = crate::types::ability::ResolutionCastCost::FullCost {
         mana_spend_permission: None,
         additional_cost: None,
+        cast_cost_modifier: None,
     };
 
     let initiation =
@@ -59609,6 +59614,7 @@ fn resolution_cast_cancel_after_paid_face_preparation_routes_through_cleanup() {
     request.cost = crate::types::ability::ResolutionCastCost::FullCost {
         mana_spend_permission: None,
         additional_cost: None,
+        cast_cost_modifier: None,
     };
     let initiation =
         initiate_cast_during_resolution(&mut state, PlayerId(0), spell, request, &mut Vec::new())
@@ -59651,6 +59657,7 @@ fn resolution_cast_cancel_from_collect_evidence_routes_through_cleanup() {
     request.cost = crate::types::ability::ResolutionCastCost::FullCost {
         mana_spend_permission: None,
         additional_cost: None,
+        cast_cost_modifier: None,
     };
     let initiation =
         initiate_cast_during_resolution(&mut state, PlayerId(0), spell, request, &mut Vec::new())

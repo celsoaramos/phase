@@ -192,6 +192,7 @@
       "title": "Choisi",
       "entry": "{{kind}} : {{value}}",
       "playerValue": "Joueur {{id}}",
+      "playerLabelValue": "Joueur {{id}} : {{label}}",
       "twoColorsValue": "{{first}}, {{second}}",
       "unknown": "Inconnu",
       "kind": {
@@ -667,6 +668,7 @@
     "onlyForSpellProperty": "À dépenser uniquement pour lancer des sorts ayant une propriété spécifique",
     "impossible": "Ce mana ne peut pas être dépensé",
     "convokePayment": "Paiement de la convocation",
+    "notForGenericMana": "Ne paie pas les coûts génériques",
     "grantsProperty": "Accorde une propriété au sort",
     "grantCantBeCountered": "À dépenser pour ce sort afin qu'il ne puisse pas être contrecarré"
   },
@@ -1324,6 +1326,7 @@
       },
       "impossible": "Ce mana ne peut pas être dépensé.",
       "convokePayment": "Uniquement pour ce paiement de convocation.",
+      "notForGenericMana": "Ne peut pas être dépensé pour payer des coûts de mana générique.",
       "anySpell": "n'importe quel"
     },
     "defiler": {
@@ -2992,6 +2995,13 @@
     "subtitle_other": "You may reveal the top {{count}} cards. Same-named cards can be cast free; the rest go to the bottom.",
     "reveal_one": "Reveal {{count}} card",
     "reveal_other": "Reveal {{count}} cards",
+    "decline": "Don't reveal"
+  },
+  "firstDrawReveal": {
+    "eyebrow": "First draw",
+    "title": "Reveal the card you drew?",
+    "subtitle": "You may reveal the first card you drew this turn for this ability.",
+    "reveal": "Reveal it",
     "decline": "Don't reveal"
   },
   "sandboxTools": {

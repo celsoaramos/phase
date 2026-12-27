@@ -260,6 +260,7 @@ mod tests {
         AiDecisionContext {
             waiting_for: WaitingFor::DeclareAttackers {
                 player: AI,
+                declaring_for: None,
                 valid_attacker_ids: vec![],
                 valid_attack_targets: vec![],
                 valid_attack_targets_by_attacker: None,
@@ -503,6 +504,7 @@ mod tests {
         let attacker_decision = AiDecisionContext {
             waiting_for: WaitingFor::DeclareAttackers {
                 player: AI,
+                declaring_for: None,
                 valid_attacker_ids: vec![oid],
                 valid_attack_targets: vec![],
                 valid_attack_targets_by_attacker: None,

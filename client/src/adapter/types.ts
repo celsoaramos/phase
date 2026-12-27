@@ -938,6 +938,7 @@ export type AttackTarget =
 export type EntryAttackDestination =
   | { type: "AnyDefender" }
   | { type: "PlayerOrPlaneswalker" }
+  | { type: "PlayerOnly" }
   | { type: "Exact"; data: { target: AttackTarget } };
 
 export type PermanentEntryMode =
@@ -1374,7 +1375,9 @@ export type ManaRestriction =
   // A source-dependent restriction could not resolve its required choice.
   | "Impossible"
   // Internal convoke-tap marker — never surfaced to the player.
-  | "ConvokePayment";
+  | "ConvokePayment"
+  // "This mana can't be spent to pay generic mana costs." (CR 107.4b)
+  | "NotForGenericMana";
 
 // Mirrors `crate::types::mana::ManaSpellGrant` (CR 106.6) — properties this
 // mana grants to the spell it is spent on. Externally-tagged serde.
@@ -1663,7 +1666,8 @@ export type ChosenAttribute =
   | { type: "TwoColors"; value: [ManaColor, ManaColor] }
   | { type: "TributeOutcome"; value: "Paid" | "Declined" }
   | { type: "Keyword"; value: Keyword }
-  | { type: "Label"; value: string };
+  | { type: "Label"; value: string }
+  | { type: "PlayerLabel"; value: { player: PlayerId; label: string } };
 
 export type CounterMoveChoice = {
   destination_id: ObjectId;
@@ -3097,6 +3101,9 @@ export type CastOfferKind =
       // (Amped Raptor's energy, The Infamous Cruelclaw's discard, Bismuth
       // Mindrender's life). Absent when the offer pays the printed cost.
       alternative_cost?: SerializedAbilityCost;
+      // CR 601.2f: the grant's own cost change ("That copy costs {2} less to
+      // cast", God-Eternal Kefnet). Absent when the grant states none.
+      cast_cost_modifier?: CastCostModifier;
       // CR 614.1a + CR 608.2n: optional cast-this-way redirect.
       graveyard_replacement?: SpellStackToGraveyardReplacement;
       // CR 608.2c + CR 611.2a: optional cast-this-way gains-modifications
@@ -3397,6 +3404,8 @@ export type WaitingFor =
   | { type: "ChoosePermanentTypeSlot"; data: { player: PlayerId; object_id: ObjectId; card_id: CardId; source: ObjectId; payment_mode?: CastPaymentMode; available_slots: CoreType[]; permission?: AnnouncedGraveyardPermission | null } }
   | { type: "MultiTargetSelection"; data: { player: PlayerId; legal_targets: ObjectId[]; min_targets: number; max_targets: number; pending_ability: unknown } }
   | { type: "MiracleReveal"; data: { player: PlayerId; object_id: ObjectId; cost: ManaCost } }
+  // CR 701.20a + CR 121.1: optional first-draw reveal for one source.
+  | { type: "FirstDrawRevealChoice"; data: { player: PlayerId; object_id: ObjectId; source_id: ObjectId; priority_player: PlayerId } }
   // CR 118.3 + CR 601.2b + CR 605.3b: unified cost-payment selection. Replaces
   // DiscardForCost, SacrificeForCost, ReturnToHandForCost, ExileForCost,
   // RemoveCounterForCost, TapCreaturesForSpellCost, BeholdForCost, and the four
@@ -3501,7 +3510,7 @@ export type WaitingFor =
       performed_by?: PlayerId | null;
     } }
   | { type: "DrawnThisTurnTopdeckChoice"; data: { player: PlayerId; cards: ObjectId[]; count: number; min_count: number; life_payment: number; source_id: ObjectId } }
-  | { type: "RetargetChoice"; data: { player: PlayerId; stack_entry_index: number; scope: RetargetScope; current_targets: TargetRef[]; slots: RetargetSlotAddress[]; slot_pools: TargetRef[][]; legal_new_targets: TargetRef[]; keep_is_distinct?: boolean[] } }
+  | { type: "RetargetChoice"; data: { player: PlayerId; stack_entry_index: number; scope: RetargetScope; current_targets: TargetRef[]; slots: RetargetSlotAddress[]; slot_pools: TargetRef[][]; legal_new_targets: TargetRef[]; keep_is_distinct?: boolean[]; new_target?: TargetFilter } }
   | { type: "ProliferateChoice"; data: { player: PlayerId; eligible: TargetRef[] } }
   | { type: "TimeTravelChoice"; data: { player: PlayerId; eligible: TargetRef[]; phase: "Remove" | "Add" } }
   | { type: "AssistChoosePlayer"; data: { player: PlayerId; candidates: PlayerId[]; max_generic: number; convoke_mode?: ConvokeMode } }

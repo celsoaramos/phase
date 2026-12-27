@@ -12,8 +12,8 @@ use super::oracle_nom::condition as nom_condition;
 use super::oracle_nom::primitives as nom_primitives;
 use super::oracle_target::parse_type_phrase_folding;
 use crate::types::ability::{
-    Comparator, FilterProp, ParsedCondition, PlayerScope, QuantityExpr, QuantityRef,
-    StaticCondition, TargetFilter, TypeFilter, TypedFilter,
+    Comparator, FilterProp, ParsedCondition, PlayerFilter, PlayerRelation, PlayerScope,
+    QuantityExpr, QuantityRef, StaticCondition, TargetFilter, TypeFilter, TypedFilter,
 };
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterMatch;
@@ -247,6 +247,29 @@ fn parse_restriction_only_condition(text: &str) -> Option<ParsedCondition> {
 /// failed candidate parse, so the source clause stays visible as `Effect::Unimplemented`
 /// rather than becoming a restriction that silently evaluates to "always true" or, worse,
 /// to a weaker approximation of the printed text.
+/// CR 506.2 + CR 802.2a: at least one defending player controls `count`
+/// (per `comparator`) permanents matching `filter`.
+fn some_defending_player_controls(
+    filter: TargetFilter,
+    comparator: Comparator,
+    count: i32,
+) -> ParsedCondition {
+    ParsedCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::PlayerCount {
+                filter: PlayerFilter::ControlsCount {
+                    relation: PlayerRelation::Defending,
+                    filter,
+                    comparator,
+                    count: Box::new(QuantityExpr::Fixed { value: count }),
+                },
+            },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    }
+}
+
 fn static_condition_to_restriction_condition(
     condition: StaticCondition,
 ) -> Option<ParsedCondition> {
@@ -285,10 +308,24 @@ fn static_condition_to_restriction_condition(
             .map(static_condition_to_restriction_condition)
             .collect::<Option<Vec<_>>>()
             .map(|conditions| ParsedCondition::Or { conditions }),
-        StaticCondition::Not { condition } => static_condition_to_restriction_condition(*condition)
-            .map(|condition| ParsedCondition::Not {
-                condition: Box::new(condition),
+        // CR 506.2 + CR 802.2a: "only if defending player controls a/no
+        // <type>" (Arcum's Sleigh, Kjeldoran Guard) — the activator names one
+        // defending player, so the restriction holds when some defending
+        // player controls a matching permanent (or none). Negating the
+        // positive count would demand it of EVERY defending player instead.
+        StaticCondition::DefendingPlayerControls { filter } => Some(
+            some_defending_player_controls(filter, Comparator::GE, 1),
+        ),
+        StaticCondition::Not { condition } => match *condition {
+            StaticCondition::DefendingPlayerControls { filter } => Some(
+                some_defending_player_controls(filter, Comparator::EQ, 0),
+            ),
+            condition => static_condition_to_restriction_condition(condition).map(|condition| {
+                ParsedCondition::Not {
+                    condition: Box::new(condition),
+                }
             }),
+        },
         // CR 601.3 + CR 602.5: a presence check ("a creature is attacking you",
         // "you control a [type]") is equivalent to "the count of matching
         // objects is at least one". `ParsedCondition` has no `IsPresent`
@@ -500,7 +537,6 @@ fn static_condition_to_restriction_condition(
         | StaticCondition::DayNightIs { .. }
         | StaticCondition::CastVariantPaid { .. }
         | StaticCondition::ClassLevelGE { .. }
-        | StaticCondition::DefendingPlayerControls { .. }
         | StaticCondition::SourceAttackingAlone
         | StaticCondition::SourceIsBlocking
         | StaticCondition::IsMonarch { .. }

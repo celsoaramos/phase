@@ -1712,7 +1712,7 @@ pub(super) fn parse_becomes_type_loses_all(
     });
     result.append(&mut subtype_mods);
     // CR 613.1f + CR 613.8a: "loses all abilities" ordered before the grant.
-    result.push(ContinuousModification::RemoveAllAbilities);
+    result.push(ContinuousModification::RemoveAllAbilities { except: None });
     result.extend(ability_mods);
     Some(result)
 }

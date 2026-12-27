@@ -13,6 +13,7 @@ use nom::bytes::complete::is_not;
 use nom::character::complete::anychar;
 use nom::combinator::{map_opt, not, peek, success, value};
 use nom::multi::many1;
+use nom::sequence::{delimited, pair};
 
 use crate::parser::oracle_nom::error::oracle_err;
 use crate::types::card_type::PLANESWALKER_SUBTYPES;
@@ -271,6 +272,56 @@ pub(crate) fn parse_alone_combat_restriction(
         opt(tag(".")),
     )
     .parse(input)
+}
+
+/// CR 508.1c + CR 509.1b: "can't attack unless <companions> also attack" /
+/// "can't block unless <companions> also block" — the creature may attack
+/// (block) only alongside at least N OTHER attacking (blocking) creatures of a
+/// kind: "a creature with greater power" (Okk), "at least two other creatures"
+/// (Orcish Conscripts), "a black or green creature" (Scarred Puma). Returns the
+/// combat action, N, and the companion filter (read with the restricted creature
+/// as its source). The verb after the companions must name the same action.
+/// Only the self-referential subject is read ("~ can't attack unless …").
+pub(crate) fn parse_companion_combat_restriction(
+    lower: &str,
+) -> Option<(CombatAloneAction, u32, TargetFilter)> {
+    // The restriction is the creature's own: the subject is the self-reference.
+    let head: OracleResult<'_, CombatAloneAction> = delimited(
+        alt((tag("~ "), tag("this creature "))),
+        alt((
+            value(CombatAloneAction::Attack, tag("can't attack")),
+            value(CombatAloneAction::Block, tag("can't block")),
+        )),
+        tag(" unless "),
+    )
+    .parse(lower);
+    let (rest, action) = head.ok()?;
+    let count: OracleResult<'_, u32> = terminated(
+        alt((
+            preceded(tag("at least "), nom_primitives::parse_number),
+            nom_primitives::parse_number,
+        )),
+        pair(tag(" "), opt(tag("other "))),
+    )
+    .parse(rest);
+    let (rest, min_others) = count.ok()?;
+    let (filter, rest) = parse_type_phrase_folding(rest);
+    if matches!(&filter, TargetFilter::Typed(typed) if typed.type_filters.is_empty()) {
+        return None;
+    }
+    let verb = match action {
+        CombatAloneAction::Attack => " attack",
+        CombatAloneAction::Block => " block",
+    };
+    let (rest, _) = (
+        opt(tag::<_, _, OracleError<'_>>(" also")),
+        tag(verb),
+        opt(tag("s")),
+        opt(tag(".")),
+    )
+        .parse(rest)
+        .ok()?;
+    (rest.trim().is_empty() && min_others > 0).then_some((action, min_others, filter))
 }
 
 /// Try matching a nom `tag()` against the lowercase text, returning the remaining original-case
@@ -1086,7 +1137,7 @@ fn continuous_modification_dynamic_quantity_mut(
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
         | ContinuousModification::GrantTrigger { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::AddSubtype { .. }
@@ -1097,6 +1148,7 @@ fn continuous_modification_dynamic_quantity_mut(
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes
         | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddSubtypesOf { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
         | ContinuousModification::AddChosenKeyword
@@ -1472,6 +1524,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -1500,6 +1553,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -1517,6 +1571,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -5327,6 +5382,17 @@ pub(crate) fn parse_affected_scoped_static_condition(
         affected
             .and_then(|population| parse_affected_population_shares_quality(text, population))
             .or_else(|| parse_recipient_pronoun_state(text))
+            .or_else(|| {
+                // CR 611.3a + CR 109.4: "as long as that player controls …" —
+                // the player the population was scoped by (Sheltering Prayers).
+                let lower = text.to_lowercase();
+                let parsed =
+                    all_consuming(nom_condition::parse_population_controller_count_condition)
+                        .parse(lower.as_str())
+                        .ok()
+                        .map(|(_, condition)| condition);
+                parsed
+            })
             .or_else(|| parse_static_condition(text))
     } else {
         parse_static_condition(text)
@@ -6449,26 +6515,39 @@ pub(crate) fn parse_hand_cards_have_derived_cost_keyword(text: &str) -> Option<S
 }
 
 /// CR 607.2d / CR 607.2m (by analogy): parse "<type> controlled by players who
-/// last chose <label>" into the base type filter carrying
-/// `FilterProp::ControllerChoseLabel`. Splits on the "controlled by player[s]
-/// who last chose " head, parses the leading type phrase (must fully consume),
-/// and canonicalizes the trailing anchor label. Returns `None` for any other
-/// shape so it never shadows the generic subject parser.
+/// [last] chose <label>" into the base type filter carrying
+/// `FilterProp::ControllerChoseLabel`. "who last chose" reads the player's
+/// durable last choice (Two Streams Facility); "who chose" reads the choice made
+/// for this object's own linked choosing ability (Archangel of Strife). Parses
+/// the leading type phrase (must fully consume) and canonicalizes the trailing
+/// anchor label. Returns `None` for any other shape so it never shadows the
+/// generic subject parser.
 fn parse_controlled_by_anchor_subject_filter(subject: &TextPair<'_>) -> Option<TargetFilter> {
-    let (type_tp, label_tp) = subject
-        .split_around(" controlled by players who last chose ")
-        .or_else(|| subject.split_around(" controlled by player who last chose "))?;
+    use crate::types::ability::LabelChoiceRecord;
+    let (type_tp, chooser_tp) = subject.split_around(" controlled by ")?;
+    let (record, label_text) = nom_on_lower(chooser_tp.original, chooser_tp.lower, |i| {
+        let (i, _) = alt((
+            tag::<_, _, OracleError<'_>>("players who "),
+            tag("player who "),
+        ))
+        .parse(i)?;
+        alt((
+            value(LabelChoiceRecord::PlayerLast, tag("last chose ")),
+            value(LabelChoiceRecord::Source, tag("chose ")),
+        ))
+        .parse(i)
+    })?;
     let (type_filter, rest) = parse_type_phrase_folding(type_tp.original.trim());
     if !rest.trim().is_empty() || matches!(type_filter, TargetFilter::Any) {
         return None;
     }
-    let label = canonicalize_anchor_label(label_tp.original.trim());
+    let label = canonicalize_anchor_label(label_text.trim());
     if label.is_empty() {
         return None;
     }
     Some(merge_filter_prop(
         type_filter,
-        FilterProp::ControllerChoseLabel { label },
+        FilterProp::ControllerChoseLabel { label, record },
     ))
 }
 
@@ -6591,6 +6670,25 @@ pub(crate) fn parse_continuous_subject_filter(subject: &str) -> Option<TargetFil
     // string and matches zero real creatures.
     if let Some(rest_tp) = nom_tag_tp(&tp, "each ").or_else(|| nom_tag_tp(&tp, "all ")) {
         return parse_continuous_subject_filter(rest_tp.original.trim());
+    }
+
+    // CR 109.4 + CR 611.3a: "<objects> each player controls" distributes the
+    // population over every player — each object is in it under its own
+    // controller, so the filter carries no controller restriction. The
+    // per-player reading only matters to a "that player" condition, which the
+    // condition reader binds to each recipient's controller (Sheltering
+    // Prayers: "Basic lands each player controls have shroud as long as that
+    // player controls three or fewer lands").
+    if let Ok((_, base_lower)) = all_consuming(terminated(
+        take_until::<_, _, OracleError<'_>>(" each player controls"),
+        tag::<_, _, OracleError<'_>>(" each player controls"),
+    ))
+    .parse(tp.lower)
+    {
+        if !base_lower.trim().is_empty() {
+            let base = lower_subslice_to_original(&tp, base_lower)?.trim();
+            return parse_continuous_subject_filter(base);
+        }
     }
 
     // CR 605.1 / CR 113.1: strip a trailing "with a mana ability" / "with no

@@ -1,5 +1,7 @@
 use crate::database::synthesis::install_changeling_cda_for_keywords;
-use crate::game::effects::token_copy::{copies_own_source, copy_source, CopySourceReferent};
+use crate::game::effects::token_copy::{
+    copies_own_source, copies_source_attachment_host, copy_source, CopySourceReferent,
+};
 use crate::game::filter::{matches_target_filter, FilterContext};
 use crate::game::game_object::DisplayIdentity;
 use crate::game::game_object::ObjectIncarnationRefExt;
@@ -54,7 +56,18 @@ pub fn resolve(
     // The Flood of Mars) copies the ability's own source, with its last-known
     // copiable values once it has left; any other copy source is the declared
     // object target.
-    let source = if copies_own_source(&ability.effect) {
+    let source = if copies_source_attachment_host(&ability.effect) {
+        // CR 303.4 + CR 609.3: with no host to read, the copy does nothing.
+        let Some(source) = copy_source(state, ability, CopySourceReferent::AttachmentHost) else {
+            events.push(GameEvent::EffectResolved {
+                kind: EffectKind::from(&ability.effect),
+                source_id: ability.source_id,
+                subject: None,
+            });
+            return Ok(());
+        };
+        source
+    } else if copies_own_source(&ability.effect) {
         copy_source(state, ability, CopySourceReferent::OwnSource)
             .ok_or(EffectError::ObjectNotFound(ability.source_id))?
     } else {
@@ -512,7 +525,7 @@ impl<'a> CopyExceptionOperation<'a> {
             | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
             | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
             | ContinuousModification::GrantReplacement { .. }
-            | ContinuousModification::RemoveAllAbilities
+            | ContinuousModification::RemoveAllAbilities { .. }
             | ContinuousModification::RemoveType { .. }
             | ContinuousModification::RemoveSubtype { .. }
             | ContinuousModification::SetDynamicPower { .. }
@@ -527,6 +540,7 @@ impl<'a> CopyExceptionOperation<'a> {
             | ContinuousModification::AddAllBasicLandTypes
             | ContinuousModification::AddAllLandTypes
             | ContinuousModification::AddChosenSubtype { .. }
+            | ContinuousModification::AddSubtypesOf { .. }
             | ContinuousModification::AddChosenColor { .. }
             | ContinuousModification::RemoveChosenKeyword
             | ContinuousModification::AddChosenKeyword

@@ -568,6 +568,7 @@ pub fn mark_public_state_from_events(state: &mut GameState, events: &[GameEvent]
             | GameEvent::CombatTaxDeclined { .. }
             | GameEvent::OptionalEffectDeclined { .. }
             | GameEvent::CumulativeUpkeepUnpaid { .. }
+            | GameEvent::UpkeepCostPaid { .. }
             | GameEvent::BecomesTarget { .. }
             | GameEvent::VehicleCrewed { .. }
             | GameEvent::Stationed { .. }
@@ -575,6 +576,7 @@ pub fn mark_public_state_from_events(state: &mut GameState, events: &[GameEvent]
             | GameEvent::ReplacementApplied { .. }
             | GameEvent::DayNightChanged { .. }
             | GameEvent::CardsRevealed { .. }
+            | GameEvent::FirstDrawRevealed { .. }
             | GameEvent::ChosenNumbersRevealed { .. }
             | GameEvent::CombatDamageDealtToPlayer { .. }
             | GameEvent::PlayerEliminated { .. }
@@ -697,6 +699,7 @@ mod tests {
         assert_eq!(
             step_bound_phase(&WaitingFor::DeclareAttackers {
                 player: PlayerId(0),
+                declaring_for: None,
                 valid_attacker_ids: Vec::new(),
                 valid_attack_targets: Vec::new(),
                 valid_attack_targets_by_attacker: None,
@@ -708,6 +711,7 @@ mod tests {
         assert_eq!(
             step_bound_phase(&WaitingFor::DeclareBlockers {
                 player: PlayerId(1),
+                declaring_for: None,
                 valid_blocker_ids: Vec::new(),
                 valid_block_targets: Default::default(),
                 block_requirements: Default::default(),

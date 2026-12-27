@@ -355,6 +355,16 @@ pub enum ObjectSelectionCardinality {
     AtRandom {
         count: u32,
     },
+    /// CR 608.2c + CR 608.2d: "for each different <quality> among <objects>,
+    /// choose a <object> with that <quality>" (Celestial Judgment) — one
+    /// chosen object per distinct value of `quality` among the eligible
+    /// objects, so the count is the number of distinct values when the
+    /// instruction resolves and the chosen objects pairwise differ in it.
+    /// Meant for qualities an object has one value of (power, toughness,
+    /// mana value).
+    OnePerDistinct {
+        quality: SharedQuality,
+    },
 }
 
 impl ObjectSelectionCardinality {
@@ -381,6 +391,9 @@ impl ObjectSelectionCardinality {
                 usize::try_from(*count).is_ok_and(|count| chosen == count)
             }
             Self::AnyNumber => true,
+            // The count depends on the objects' qualities, which the
+            // resolver publishes as the prompt's exact range.
+            Self::OnePerDistinct { .. } => true,
         }
     }
 
@@ -397,6 +410,9 @@ impl ObjectSelectionCardinality {
             Self::AnyNumber => eligible >= 1,
             // The game picks: no player has a selection to make.
             Self::AtRandom { .. } => false,
+            // Two objects either share the quality (two answers: either one)
+            // or not (one answer: both); answer conservatively.
+            Self::OnePerDistinct { .. } => eligible >= 2,
         }
     }
 
@@ -408,7 +424,7 @@ impl ObjectSelectionCardinality {
             Self::Exactly { count } => {
                 eligible > 0 && usize::try_from(*count).is_ok_and(|count| count == eligible)
             }
-            Self::AnyNumber | Self::AtRandom { .. } => false,
+            Self::AnyNumber | Self::AtRandom { .. } | Self::OnePerDistinct { .. } => false,
         }
     }
 }
@@ -1446,16 +1462,20 @@ pub enum NumberDistinctness {
 /// CR 707.12 + CR 707.2: what a created card copy takes its characteristics from.
 /// Parse-detected; static; serialized only when non-default so the existing
 /// `CreateCardCopyByName` card-data stays byte-stable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum CardCopyTemplate {
-    /// A card identified by NAME (the effect's `name`, or the name chosen on the
-    /// source) — materialized from the card registry (Garth One-Eye).
+    /// CR 707.13: a card identified by NAME (the effect's `name`, or the name
+    /// chosen on the source) — materialized from the card registry and created
+    /// outside the game (Garth One-Eye).
     #[default]
     NamedCard,
-    /// "Create a copy of this card": the ability's own source OBJECT, wherever it
-    /// is, read through its current copiable values (Q, Stacking the Deck's
-    /// granted ability on an exiled card).
-    AbilitySource,
+    /// CR 707.12 + CR 707.2: a copy of an OBJECT in the game, read through its
+    /// current copiable values and created in the zone that object is in.
+    /// `of` names the object: `SelfRef` for "create a copy of this card" (Q,
+    /// Stacking the Deck's granted ability on an exiled card), `ParentTarget`
+    /// for "copy it/that card. You may cast the copy." (Kaervek, the Punisher;
+    /// God-Eternal Kefnet's revealed card).
+    Object { of: TargetFilter },
 }
 
 impl CardCopyTemplate {
@@ -2424,10 +2444,12 @@ impl std::str::FromStr for BasicLandType {
 pub enum TextWordDomain {
     ColorWord,
     BasicLandType,
+    /// CR 205.3m + CR 612.2: a creature type word used as a creature type.
+    CreatureType,
 }
 
 /// CR 612.2: one concrete from-to word replacement; both words are of one class.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum TextSubstitution {
     Color {
@@ -2438,6 +2460,12 @@ pub enum TextSubstitution {
         from: BasicLandType,
         to: BasicLandType,
     },
+    /// CR 205.3m: creature types are an open list, so both words are carried
+    /// in their canonical spelling.
+    CreatureType {
+        from: String,
+        to: String,
+    },
 }
 
 /// `Fixed` is what the text layer applies, while `Chosen` is the parse-time form latched to `Fixed` when the effect installs (CR 608.2d + CR 611.2c) and inert if it reaches the layer.
@@ -2445,7 +2473,16 @@ pub enum TextSubstitution {
 #[serde(tag = "type", content = "data")]
 pub enum TextSubstitutionSpec {
     Fixed(TextSubstitution),
-    Chosen { domains: Vec<TextWordDomain> },
+    Chosen {
+        domains: Vec<TextWordDomain>,
+    },
+    /// CR 612.2 + CR 608.2d: the controller names only the replaced word of
+    /// `domain` as the effect resolves; the printed word replaces it ("one
+    /// creature type with Vampire", New Blood).
+    ChosenReplaced {
+        domain: TextWordDomain,
+        with: String,
+    },
 }
 
 impl TextSubstitution {
@@ -2471,11 +2508,20 @@ impl TextSubstitution {
         (from != to).then_some(Self::BasicLandType { from, to })
     }
 
+    /// Builds a creature-type substitution; `from == to` is rejected.
+    pub fn creature_type(from: &str, to: &str) -> Option<Self> {
+        (from != to).then(|| Self::CreatureType {
+            from: from.to_owned(),
+            to: to.to_owned(),
+        })
+    }
+
     /// The word class this substitution acts on.
     pub fn domain(&self) -> TextWordDomain {
         match self {
             Self::Color { .. } => TextWordDomain::ColorWord,
             Self::BasicLandType { .. } => TextWordDomain::BasicLandType,
+            Self::CreatureType { .. } => TextWordDomain::CreatureType,
         }
     }
 
@@ -2499,16 +2545,21 @@ impl TextSubstitution {
                         }
                     }
                 }
+                // CR 205.3m: the creature-type list is open, so no pair list
+                // is enumerated here; the replaced type is a creature-type
+                // choice instead (`TextSubstitutionSpec::ChosenReplaced`).
+                TextWordDomain::CreatureType => {}
             }
         }
         out
     }
 
     /// The (from, to) words as the serialized carriers and the type line spell them.
-    pub fn words(&self) -> (&'static str, &'static str) {
+    pub fn words(&self) -> (&str, &str) {
         match self {
             Self::Color { from, to } => (Self::color_word(*from), Self::color_word(*to)),
             Self::BasicLandType { from, to } => (from.as_subtype_str(), to.as_subtype_str()),
+            Self::CreatureType { from, to } => (from, to),
         }
     }
 
@@ -2531,6 +2582,8 @@ impl TextSubstitution {
                 from.parse::<BasicLandType>().ok()?,
                 to.parse::<BasicLandType>().ok()?,
             ),
+            // Never offered as a labeled pair (see `options`).
+            TextWordDomain::CreatureType => None,
         })
     }
 }
@@ -4895,6 +4948,9 @@ pub enum ManaSpendRestriction {
     /// "Spend this mana only on costs that include {X}."
     /// Only permits spending on spells or abilities with {X} in their cost.
     XCostOnly,
+    /// CR 106.6 + CR 107.4b: "This mana can't be spent to pay generic mana
+    /// costs" (Jegantha, the Wellspring).
+    NotForGenericMana,
     /// "Spend this mana only to cast spells with flashback."
     SpellWithKeywordKind(KeywordKind),
     /// "Spend this mana only to cast spells with flashback from a graveyard."
@@ -5024,6 +5080,8 @@ impl ManaSpendRestriction {
         match self {
             // LIVE — production coverage exists via `SpellMeta.has_x_in_cost`.
             ManaSpendRestriction::XCostOnly => true,
+            // LIVE — the payment allocator keeps the mana off generic symbols.
+            ManaSpendRestriction::NotForGenericMana => true,
             // CR 708.4: gate is `meta.is_face_down`, which `build_spell_meta` now
             // sets `true` at a `PaymentContext::Spell` site for a morph/megamorph/
             // disguise face-down cast (`AlternativeCastKeyword::FaceDown` →
@@ -5107,6 +5165,19 @@ pub enum Duration {
     UntilEndOfGrantedTurn {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn: Option<ExtraTurnId>,
+    },
+    /// CR 611.2a + CR 500.8: "that combat" naming the combat phase the
+    /// preceding instruction of the same resolution added (Illusionist's
+    /// Gambit: "After this phase, there is an additional combat phase. Each of
+    /// those creatures attacks that combat if able."). The window lasts as
+    /// stated — while that added phase is in progress — and names it by its
+    /// scheduled entry, so the combat in progress when the effect is created
+    /// is not "that combat". `None` is the unbound parser anaphor (never
+    /// installed; fail-closed); `Some` is bound at resolve from
+    /// `last_added_phase_ids`.
+    UntilEndOfAddedPhase {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entry: Option<ExtraPhaseId>,
     },
     /// CR 611.2a: Effect expires when the source object leaves the
     /// battlefield — the general "lasts as long as stated" rule.
@@ -5223,6 +5294,7 @@ impl Duration {
             | Self::UntilNextTurnOf { .. }
             | Self::UntilEndOfNextTurnOf { .. }
             | Self::UntilEndOfGrantedTurn { .. }
+            | Self::UntilEndOfAddedPhase { .. }
             | Self::UntilNextStepOf { .. }
             | Self::ForAsLongAs { .. }
             | Self::UntilSourceExilesAnotherCard
@@ -5247,6 +5319,7 @@ impl Duration {
             Self::UntilEndOfTurn
             | Self::UntilEndOfCombat
             | Self::UntilEndOfGrantedTurn { .. }
+            | Self::UntilEndOfAddedPhase { .. }
             | Self::UntilHostLeavesPlay
             | Self::WhileHostOnBattlefield
             | Self::WhileControllingHost
@@ -5280,6 +5353,7 @@ impl Duration {
             | Self::UntilSourceExilesAnotherCard
             | Self::UntilOpponentBecomesMonarch
             | Self::UntilEndOfGrantedTurn { .. }
+            | Self::UntilEndOfAddedPhase { .. }
             | Self::UntilEvent { .. }
             | Self::Permanent => None,
         }
@@ -5312,6 +5386,7 @@ impl Duration {
             | Self::UntilNextTurnOf { .. }
             | Self::UntilEndOfNextTurnOf { .. }
             | Self::UntilEndOfGrantedTurn { .. }
+            | Self::UntilEndOfAddedPhase { .. }
             | Self::UntilNextStepOf { .. }
             | Self::ForAsLongAs { .. }
             | Self::UntilSourceExilesAnotherCard
@@ -5339,6 +5414,7 @@ impl Duration {
             | Self::UntilNextTurnOf { .. }
             | Self::UntilEndOfNextTurnOf { .. }
             | Self::UntilEndOfGrantedTurn { .. }
+            | Self::UntilEndOfAddedPhase { .. }
             | Self::UntilNextStepOf { .. }
             | Self::UntilSourceExilesAnotherCard
             | Self::UntilOpponentBecomesMonarch
@@ -8321,7 +8397,7 @@ impl AttachmentKind {
 
 /// Qualities that can be shared across multi-target selections.
 /// Used by `FilterProp::SharesQuality` for group constraint validation at resolution time.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SharedQuality {
     /// CR 201.2: object names compared by shared name.
     Name,
@@ -8571,6 +8647,25 @@ impl GraveyardAboveReach {
     }
 }
 
+/// CR 607.2d: the record a per-player label reader consults.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum LabelChoiceRecord {
+    /// The player's durable last choice of the label ("each player who last
+    /// chose green anchor", Two Streams Facility).
+    #[default]
+    PlayerLast,
+    /// The choice that player made for the reading object's own linked
+    /// choosing ability (CR 607.2d): with two Archangels of Strife, each reads
+    /// only the choices made as it entered.
+    Source,
+}
+
+impl LabelChoiceRecord {
+    pub fn is_player_last(record: &Self) -> bool {
+        matches!(record, Self::PlayerLast)
+    }
+}
+
 /// Individual filter properties that can be combined in a Typed filter.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -8593,6 +8688,12 @@ pub enum FilterProp {
     /// player-axis `TargetFilter::PlayerWhoChoseLabel`.
     ControllerChoseLabel {
         label: String,
+        /// CR 607.2d: which record of the controller's choice is read — the
+        /// player's durable last choice ("who last chose", the default), or the
+        /// choice that player made for this source's own linked choosing ability
+        /// ("players who chose war", Archangel of Strife).
+        #[serde(default, skip_serializing_if = "LabelChoiceRecord::is_player_last")]
+        record: LabelChoiceRecord,
     },
     /// CR 109.4 + CR 608.2c + CR 611.2c: Matches objects whose CONTROLLER
     /// satisfies an inner `PlayerFilter` predicate — the object-axis
@@ -9004,6 +9105,23 @@ pub enum FilterProp {
     /// "of the chosen kind" library filters and guess-resolution conditions.
     MatchesLastChosenCardPredicate,
     HasSingleTarget,
+    /// CR 113.7 + CR 109.2: an ability on the stack whose SOURCE (the object
+    /// that generated it) matches `filter` — "activated ability from an
+    /// artifact source" (Rust, Brown Ouphe), "from an artifact, creature,
+    /// enchantment, or land" (Interdict). Meaningful only on a stack-ability
+    /// entry; an object or a spell never matches. "Source" names no zone
+    /// (CR 109.2), and a source that left its zone is read from its last known
+    /// information (CR 113.7a).
+    AbilitySourceMatches {
+        filter: Box<TargetFilter>,
+    },
+    /// CR 105.2: the object shares a color with the most common color among
+    /// all permanents on the battlefield, or a color tied for most common
+    /// ("if that permanent shares a color with the most common color among all
+    /// permanents or a color tied for most common" — Barrin's Unmaking,
+    /// Tsabo's Assassin). A colorless object, or a battlefield with no colored
+    /// permanent, never matches.
+    SharesColorWithMostCommonColor,
     /// CR 700.2: Matches a spell/ability on the stack that is modal (its printed
     /// text offers two or more options in a bulleted list). Evaluated against the
     /// stack object's static printed modality (`obj.modal.is_some()`), a printed
@@ -9205,6 +9323,15 @@ pub enum FilterProp {
     /// CR 400.7: Object entered the battlefield during this turn.
     /// Checks `entered_battlefield_turn == Some(current_turn)`.
     EnteredThisTurn,
+    /// CR 110.2 + CR 400.7: the player under whose control the object entered
+    /// the battlefield ("each creature that entered the battlefield under your
+    /// control this turn", Shaile, Dean of Radiance) — not its controller now.
+    /// Read from this turn's battlefield-entry ledger, so it answers only for an
+    /// object whose current incarnation entered this turn and fails closed for
+    /// any other; it composes with `EnteredThisTurn`.
+    EnteredUnderControlOf {
+        controller: ControllerRef,
+    },
     /// CR 302.6 + CR 508.1a: the object has been under its controller's control
     /// continuously since that player's most recent turn began (haste-INDEPENDENT
     /// — cares only about the continuity limb, unlike attack-eligibility's
@@ -9522,6 +9649,7 @@ impl FilterProp {
             | FilterProp::PairedWith { .. }
             | FilterProp::SharesQuality { .. }
             | FilterProp::Targets { .. }
+            | FilterProp::AbilitySourceMatches { .. }
             | FilterProp::TargetsOnly { .. }
             | FilterProp::CanEnchant { .. } => false,
             // Player-axis sub-structure: a controller quality
@@ -9592,6 +9720,7 @@ impl FilterProp {
             | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
+            | FilterProp::SharesColorWithMostCommonColor
             | FilterProp::IsChosenColor
             | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
@@ -9615,6 +9744,7 @@ impl FilterProp {
             | FilterProp::InAnyZone { .. }
             | FilterProp::WasDealtDamageThisTurn { .. }
             | FilterProp::EnteredThisTurn
+            | FilterProp::EnteredUnderControlOf { .. }
             | FilterProp::ControlledContinuouslySinceTurnBegan
             | FilterProp::ZoneChangedThisTurn { .. }
             | FilterProp::CardActionThisTurn { .. }
@@ -10152,6 +10282,11 @@ pub enum ThisWayCause {
     PutIntoGraveyard,
     /// CR 613.1b + CR 608.2c: the member's control changed to the recipient this way — only an actual controller change counts; a target the recipient already controlled is not "gained" (Coveted Falcon: "Draw a card for each one they gained control of this way.").
     ControlGained,
+    /// CR 122.1 + CR 701.34a: the member had a counter put on it this way —
+    /// only a member that actually received a counter counts (Ripples of
+    /// Potential: "permanents you control that had a counter put on them this
+    /// way"). Names no zone transition.
+    CounterPut,
     /// CR 608.2d + CR 608.2c: the member was chosen by an interactive
     /// resolution choice. Stamped at the choice's answer-time publication so a
     /// cause-bound read sees the pick and nothing a producing-head postlude
@@ -10181,7 +10316,10 @@ impl ThisWayCause {
             // `is_zone_transition`), so it determines no departed zone; a
             // control change, like a tap, is not a zone transition either —
             // and neither is being chosen, which picks the member where it is.
-            ThisWayCause::Tapped | ThisWayCause::ControlGained | ThisWayCause::Chosen => None,
+            ThisWayCause::Tapped
+            | ThisWayCause::ControlGained
+            | ThisWayCause::CounterPut
+            | ThisWayCause::Chosen => None,
             ThisWayCause::Exiled
             | ThisWayCause::Returned
             | ThisWayCause::Bounced
@@ -10198,7 +10336,10 @@ impl ThisWayCause {
     /// choosing, like tapping, picks the member where it is.
     pub fn is_zone_transition(self) -> bool {
         match self {
-            ThisWayCause::Tapped | ThisWayCause::ControlGained | ThisWayCause::Chosen => false,
+            ThisWayCause::Tapped
+            | ThisWayCause::ControlGained
+            | ThisWayCause::CounterPut
+            | ThisWayCause::Chosen => false,
             ThisWayCause::OwnerLibraryShuffleSubject
             | ThisWayCause::Discarded
             | ThisWayCause::Returned
@@ -10912,6 +11053,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -10941,6 +11083,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -10957,6 +11100,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -11119,7 +11263,9 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         } => recurse(filter),
         FilterProp::SharesQuality { reference, .. } => reference.as_deref().is_some_and(recurse),
         // CR 115.9b/9c: the stack entry's target-side filters.
-        FilterProp::Targets { filter } | FilterProp::TargetsOnly { filter } => recurse(filter),
+        FilterProp::Targets { filter }
+        | FilterProp::TargetsOnly { filter }
+        | FilterProp::AbilitySourceMatches { filter } => recurse(filter),
         // CR 608.2c: prop-level combinators.
         FilterProp::Not { prop } => filter_prop_contains(prop, leaf),
         FilterProp::AnyOf { props } => props.iter().any(|p| filter_prop_contains(p, leaf)),
@@ -11203,6 +11349,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -11227,6 +11374,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::InAnyZone { .. }
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -11306,6 +11454,7 @@ pub fn player_filter_contains(filter: &PlayerFilter, leaf: &dyn Fn(&TargetFilter
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::GrantingObjectCaster => false,
     }
@@ -11446,9 +11595,9 @@ pub fn filter_prop_grammar_any(
             FilterProp::SharesQuality { reference, .. } => reference
                 .as_deref()
                 .is_some_and(|inner| filter_grammar_any(inner, visit)),
-            FilterProp::Targets { filter } | FilterProp::TargetsOnly { filter } => {
-                filter_grammar_any(filter, visit)
-            }
+            FilterProp::Targets { filter }
+            | FilterProp::TargetsOnly { filter }
+            | FilterProp::AbilitySourceMatches { filter } => filter_grammar_any(filter, visit),
             // The filter-matched host is part of the filter grammar: its inner
             // filter can itself name a target, event subject or typed quality.
             FilterProp::AttachedTo {
@@ -11531,6 +11680,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
+            | FilterProp::SharesColorWithMostCommonColor
             | FilterProp::IsChosenColor
             | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
@@ -11555,6 +11705,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::InAnyZone { .. }
             | FilterProp::WasDealtDamageThisTurn { .. }
             | FilterProp::EnteredThisTurn
+            | FilterProp::EnteredUnderControlOf { .. }
             | FilterProp::ControlledContinuouslySinceTurnBegan
             | FilterProp::ZoneChangedThisTurn { .. }
             | FilterProp::CardActionThisTurn { .. }
@@ -11639,6 +11790,7 @@ pub fn player_filter_grammar_any(
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::GrantingObjectCaster => false,
     }
@@ -11816,6 +11968,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -12136,17 +12289,17 @@ pub fn rewrite_filter_prop<C>(
                 )
             })
         }
-        FilterProp::Targets { filter } | FilterProp::TargetsOnly { filter } => {
-            rewrite_filter_props(
-                filter,
-                rewrite_node,
-                rewrite,
-                post_property,
-                complete,
-                object_information_available,
-                slot_context,
-            )
-        }
+        FilterProp::Targets { filter }
+        | FilterProp::TargetsOnly { filter }
+        | FilterProp::AbilitySourceMatches { filter } => rewrite_filter_props(
+            filter,
+            rewrite_node,
+            rewrite,
+            post_property,
+            complete,
+            object_information_available,
+            slot_context,
+        ),
         FilterProp::Not { prop } => rewrite_filter_prop(
             prop,
             rewrite_node,
@@ -12264,6 +12417,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -12288,6 +12442,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::InAnyZone { .. }
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -12444,6 +12599,7 @@ pub fn rewrite_player_filter_props<C>(
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::GrantingObjectCaster => {}
     }
@@ -12748,6 +12904,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -13698,11 +13855,13 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::BlightEffect { .. }
         | Effect::Seek { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::Conjure { .. }
         | Effect::ApplyPerpetual { .. }
         | Effect::Intensify { .. }
@@ -13904,6 +14063,13 @@ fn effect_target_parent_ref_slots(effect: &Effect) -> Vec<&TargetFilter> {
         Effect::UnattachAll { attachment, .. } if attachment.is_context_ref() => {
             slots.push(attachment)
         }
+        // CR 707.12 + CR 608.2c: the object a card copy is made of ("exile
+        // target card … and copy it" — Nashi, Moon's Legacy) is the parent's
+        // object, hidden in the template.
+        Effect::CreateCardCopyByName {
+            template: CardCopyTemplate::Object { of },
+            ..
+        } if of.is_context_ref() => slots.push(of),
         _ => {}
     }
     // The mass-population family, via the single authority below so this list
@@ -14324,11 +14490,16 @@ pub enum PlayerScope {
 /// (`ContinuousModification::ChangeControllerToDesignation`), which is why
 /// the enum carries a tagged serde shape even though no condition serializes
 /// it directly. New leaves arrive here — never as sibling
-/// `ContinuousModification` variants.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// `ContinuousModification` variants. The attack-target axis ("attacks the
+/// monarch", "attack the player who has the initiative") names its defender
+/// by this enum too (`AttackTargetFilter::DesignationHolder`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum Designation {
     Monarch,
+    /// CR 726.1: the initiative. CR 726.4 always reassigns it when its holder
+    /// leaves; it has no CR 725.5-style vacancy rule.
+    Initiative,
 }
 
 /// CR 109.5: SINGLE serde default for every [`PlayerScope`] subject axis — a
@@ -14431,6 +14602,27 @@ impl ColorTallyUnit {
     }
 }
 
+/// CR 607.2a: Which card of a source's linked-exile pile an
+/// [`ObjectScope::LinkedExileCard`] reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum LinkedExileSelector {
+    /// CR 607.2a + CR 108.3: the card the resolving ability's controller owns —
+    /// "the card you own exiled this way". Resolved over
+    /// `linked_exile_cards_for_source(state, ability.source_id)` selecting
+    /// `owner == ability.controller`, and only at resolution.
+    #[default]
+    OwnedByController,
+    /// CR 607.2a + CR 406.6: the most recently exiled card of the pile that is
+    /// still in exile, optionally of one card type — "the last creature card
+    /// exiled with it" (Duplicant). Readable by a static ability: the pile is a
+    /// fact of the source, not of a resolving ability.
+    MostRecent {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card_type: Option<CoreType>,
+    },
+}
+
 /// Scope selector for object-axis quantities (Round Π-5). Picks WHICH object
 /// to read from when a `QuantityRef` (and future per-object conditions) is
 /// per-object. Mirrors `PlayerScope` for the player axis.
@@ -14523,15 +14715,17 @@ pub enum ObjectScope {
     /// hand. Fail-closed to a null read (→ 0) when no "other" entry exists (empty
     /// library or an illegal target on resolution, CR 608.2b).
     OtherRevealedCard,
-    /// CR 607.2a + CR 108.3 + CR 202.3: The single source-linked exiled card
-    /// that the resolving ability's CONTROLLER OWNS — "the card you own exiled
-    /// this way". Resolved over `linked_exile_cards_for_source(state,
-    /// ability.source_id)` selecting `owner == ability.controller`. Distinct from
-    /// `OtherRevealedCard` (a per-resolution reveal-local, chosen by exclusion):
-    /// this is a source-persistent exile-pile member selected by ownership.
-    /// Mana-value-only referent today. NOTE: a THIRD set-member ObjectScope should
-    /// trigger a `SetMember { set, selector }` parameterization round.
-    OwnedLinkedExileCard,
+    /// CR 607.2a: One member of the source's linked-exile pile ("cards exiled
+    /// with ~"), picked by `selector`. Distinct from `OtherRevealedCard` (a
+    /// per-resolution reveal-local, chosen by exclusion): this is a
+    /// source-persistent exile-pile member. Payloads written before the
+    /// selector axis (`{"type":"OwnedLinkedExileCard"}`) load as
+    /// [`LinkedExileSelector::OwnedByController`].
+    #[serde(alias = "OwnedLinkedExileCard")]
+    LinkedExileCard {
+        #[serde(default)]
+        selector: LinkedExileSelector,
+    },
     /// CR 120.1: The per-iteration damage SOURCE of an
     /// [`Effect::EachSourceDealsDamage`] batch — "each <filter> you control
     /// deals damage equal to its power to …". Each matching object is the
@@ -14931,7 +15125,9 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         FilterProp::CanEnchant { target } => {
             target_filter_has_unsupported_selected_ref(target, true)
         }
-        FilterProp::Targets { filter } | FilterProp::TargetsOnly { filter } => {
+        FilterProp::Targets { filter }
+        | FilterProp::TargetsOnly { filter }
+        | FilterProp::AbilitySourceMatches { filter } => {
             target_filter_has_unsupported_selected_ref(filter, true)
         }
         FilterProp::DifferentNameFrom { filter } => {
@@ -14977,6 +15173,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         FilterProp::CastThisTurn { caster: controller }
         | FilterProp::ProtectorMatches { controller }
         | FilterProp::Owned { controller }
+        | FilterProp::EnteredUnderControlOf { controller }
         | FilterProp::MostPrevalentCreatureTypeIn {
             scope: controller, ..
         } => controller_ref_is_selected_dependent(controller, false),
@@ -15046,6 +15243,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -15114,6 +15312,7 @@ fn player_filter_has_unsupported_selected_ref(player: &PlayerFilter) -> bool {
         PlayerFilter::ParentObjectTargetController
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::ChosenPlayer { .. } => true,
         PlayerFilter::OpponentDealtDamage { source, .. } => source
@@ -15231,10 +15430,16 @@ fn object_scope_is_selected_dependent(scope: &ObjectScope) -> bool {
         | ObjectScope::Demonstrative
         | ObjectScope::AmassedArmy
         | ObjectScope::OtherRevealedCard
-        | ObjectScope::OwnedLinkedExileCard
+        | ObjectScope::LinkedExileCard {
+            selector: LinkedExileSelector::OwnedByController,
+        }
         | ObjectScope::ChainRootTarget
         | ObjectScope::GrantingObject => true,
+        // CR 607.2a: the pile's most recent card is a fact of the source.
         ObjectScope::Source
+        | ObjectScope::LinkedExileCard {
+            selector: LinkedExileSelector::MostRecent { .. },
+        }
         | ObjectScope::EventSource
         | ObjectScope::EventTarget
         | ObjectScope::BatchSource
@@ -15435,6 +15640,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::DungeonsCompleted
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -17371,6 +17577,13 @@ pub enum QuantityRef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         origin_ordinal: Option<u32>,
     },
+    /// CR 601.2f + CR 122.1: Number of counters removed to pay the source
+    /// spell's optional additional cost — "This spell costs {2} less to cast
+    /// for each counter removed this way" (Hierophant Bio-Titan). The count is
+    /// a fact of the cost payment (CR 601.2h), so the cast's cost authority
+    /// applies the reduction as that payment is made; nothing else can observe
+    /// it, and any other read is 0.
+    AdditionalCostCountersRemoved,
     /// CR 702.51c: Number of creatures that convoked the source spell or the
     /// spell that became the source permanent. Reads `GameObject::convoked_creatures`;
     /// ETB replacement contexts resolve against the entering object.
@@ -17688,6 +17901,7 @@ impl QuantityRef {
             | QuantityRef::CostXPaid
             | QuantityRef::KickerCount
             | QuantityRef::AdditionalCostPaymentCount
+            | QuantityRef::AdditionalCostCountersRemoved
             | QuantityRef::AdditionalCostPaymentCountFor { .. }
             | QuantityRef::ConvokedCreatureCount
             | QuantityRef::TimesCostPaidThisResolution
@@ -17869,6 +18083,7 @@ impl QuantityRef {
             | QuantityRef::CostXPaid
             | QuantityRef::KickerCount
             | QuantityRef::AdditionalCostPaymentCount
+            | QuantityRef::AdditionalCostCountersRemoved
             | QuantityRef::AdditionalCostPaymentCountFor { .. }
             | QuantityRef::ConvokedCreatureCount
             | QuantityRef::TimesCostPaidThisResolution
@@ -17998,6 +18213,7 @@ impl QuantityRef {
             | QuantityRef::CostXPaid
             | QuantityRef::KickerCount
             | QuantityRef::AdditionalCostPaymentCount
+            | QuantityRef::AdditionalCostCountersRemoved
             | QuantityRef::AdditionalCostPaymentCountFor { .. }
             | QuantityRef::ConvokedCreatureCount
             | QuantityRef::TimesCostPaidThisResolution
@@ -18249,6 +18465,24 @@ pub enum PlayerRelation {
     Opponent,
     /// All players in the game.
     All,
+    /// CR 506.2 + CR 508.6 + CR 603.4: the players the attacking player of the
+    /// trigger event is attacking — "one or more players being attacked"
+    /// (Norn's Decree's "whenever a player attacks"). The live relation: a
+    /// creature that player controls is attacking the candidate as the
+    /// condition is checked, so it holds at the trigger and again on
+    /// resolution only while the attack lasts. Any player, the controller
+    /// included, can be attacked; a planeswalker or battle attack attacks no
+    /// player.
+    AttackedByTriggeringPlayer,
+    /// CR 506.2 + CR 802.2: the defending players of the combat in progress —
+    /// the active player's opponents during the combat phase (all of them
+    /// under the attack-multiple-players option), none outside it. CR 802.2a:
+    /// "defending player" names one of them, chosen by the controller when
+    /// several could be, so a condition reads the population through an
+    /// aggregate ("only if defending player controls a snow land" — Arcum's
+    /// Sleigh: the most snow lands any defending player controls is one or
+    /// more).
+    Defending,
 }
 
 fn player_relation_all() -> PlayerRelation {
@@ -18677,6 +18911,14 @@ pub enum PlayerFilter {
     /// sibling. Ability-aware only: resolved by `players_for_filter`; the
     /// generic `matches_player_scope` answers `false`.
     TargetPlayer,
+    /// CR 115.10 + CR 608.2c: the player whose copy of a `player_scope`
+    /// fan-out is resolving — "For each player, ~ deals damage to that player
+    /// and each creature that player controls" (Incite Rebellion). The player
+    /// axis of `ControllerRef::ScopedPlayer`; outside iteration it names the
+    /// ability's controller, as `CountScope::ScopedPlayer` does. Ability-aware
+    /// only: resolved by `players_for_filter`; the generic
+    /// `matches_player_scope` answers `false`.
+    ScopedPlayer,
     /// CR 115.1 + CR 608.2b + CR 608.2c + CR 800.4a: every player announced by
     /// the chain node tagged `declares_chosen_group == Some(group)`, excluding
     /// slots stamped illegal and players who have left the game.
@@ -18961,6 +19203,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::ChosenNumber | QuantityRef::DescendedThisTurn
         | QuantityRef::DungeonsCompleted | QuantityRef::CostXPaid | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount | QuantityRef::AdditionalCostPaymentCountFor { .. }
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::ConvokedCreatureCount | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ColorsInCommandersColorIdentity | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::VoteCount { .. } => ObjectScopeRead::Unscoped,
@@ -19285,12 +19528,14 @@ impl Effect {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
             | Effect::GiveControl { .. }
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::Conjure { .. }
             | Effect::CreateCardCopyByName { .. }
             | Effect::ApplyPerpetual { .. }
@@ -19601,12 +19846,14 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::Conjure { .. }
         | Effect::ApplyPerpetual { .. }
         | Effect::Intensify { .. }
@@ -23990,14 +24237,46 @@ impl AbilityCost {
             AbilityCost::OneOf { costs } => {
                 !costs.is_empty() && costs.iter().all(|c| matches!(c, AbilityCost::Mana { .. }))
             }
-            // The payment path currently folds only all-Mana composites into a
-            // single combined mana cost. Mixed composites need sequenced
-            // sub-cost payment before they can be installed safely.
+            // The payment path folds all-Mana composites into a single
+            // combined mana cost, and settles a mana-then-life composite
+            // ("Pay {B} and 1 life", Infernal Darkness) as one staged payment
+            // (CR 118.3: paid in full or not at all). `expand_per_counter`
+            // scales each leg in place, so the expanded cost keeps the shape.
+            // Other mixed composites need sequenced sub-cost payment before
+            // they can be installed safely.
             AbilityCost::Composite { costs } => {
-                !costs.is_empty() && costs.iter().all(|c| matches!(c, AbilityCost::Mana { .. }))
+                (!costs.is_empty()
+                    && costs.iter().all(|c| matches!(c, AbilityCost::Mana { .. })))
+                    || Self::is_mana_then_life_legs(costs)
             }
             _ => false,
         }
+    }
+
+    /// CR 118.3 + CR 118.12: the compound cost shape the staged unless payment
+    /// settles in full or not at all: at most one mana leg, first, followed by
+    /// life legs ("Ward—{2}, Pay 2 life."; "Cumulative upkeep—Pay {B} and 1
+    /// life."). Any other leg, a second mana leg, or a life leg ahead of the
+    /// mana leg is refused. The single authority for that shape, shared by the
+    /// cumulative-upkeep support boundary and the engine's unless adapter.
+    pub fn is_mana_then_life_legs(costs: &[AbilityCost]) -> bool {
+        // Fail closed: an empty composite is not a cost anyone pays.
+        if costs.is_empty() {
+            return false;
+        }
+        let mut mana_seen = false;
+        let mut life_seen = false;
+        costs.iter().all(|cost| match cost {
+            AbilityCost::Mana { .. } if !mana_seen && !life_seen => {
+                mana_seen = true;
+                true
+            }
+            AbilityCost::PayLife { .. } => {
+                life_seen = true;
+                true
+            }
+            _ => false,
+        })
     }
 
     /// CR 118.3: Effect-as-cost forms the payment authority can resolve without
@@ -26543,6 +26822,10 @@ pub enum EntryAttackDestination {
     AnyDefender,
     /// A defending player or planeswalker they control (battle excluded).
     PlayerOrPlaneswalker,
+    /// CR 508.7 + CR 506.3: a defending player only — "reselect which player
+    /// ~ is attacking" (Capricopian) never moves the creature onto a
+    /// planeswalker or battle.
+    PlayerOnly,
     /// The instruction fixes a single destination.
     Exact {
         target: crate::types::attack_target::AttackTarget,
@@ -29190,6 +29473,17 @@ pub enum Effect {
         /// duration retain the established `this turn` lifetime.
         #[serde(default = "default_duration_until_end_of_turn")]
         duration: Duration,
+        /// CR 509.1c + CR 115.1: the single-vs-mass axis, as on
+        /// [`Effect::ForceAttack`]. `Single` makes `target` a selectable target
+        /// ("Target creature blocks this turn if able"); `All` makes it a
+        /// non-targeting population enumerated at resolution ("Creatures your
+        /// opponents control block this turn if able" — Brutal Hordechief,
+        /// Predatory Rampage), so no creature target slot is built.
+        #[serde(
+            default = "default_effect_scope_single",
+            skip_serializing_if = "EffectScope::is_single"
+        )]
+        scope: EffectScope,
     },
     /// CR 508.1d + CR 506.3: The creatures matching `target` must attack the
     /// required defender this turn/combat if able.
@@ -30623,12 +30917,18 @@ pub enum Effect {
     /// `scope` controls whether a single target or all targets are changed.
     /// `forced_to` is `Some` only when the new target is specified in Oracle text
     /// (e.g. "change the target of that spell to [target]").
+    /// `new_target` is `Some` when the Oracle text narrows what the new target
+    /// may be beyond the spell's own legality ("The new target must be a
+    /// player." — Rebound, Silver Wyvern, Reflecting Mirror); the chooser may
+    /// pick only a legal target that also matches it (CR 115.7a).
     ChangeTargets {
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
         scope: RetargetScope,
         #[serde(default)]
         forced_to: Option<TargetFilter>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        new_target: Option<TargetFilter>,
     },
     /// CR 701.40a: Manifest — put the top card of a player's library onto the
     /// battlefield face down as a 2/2 creature with no text, no name, no
@@ -31049,6 +31349,20 @@ pub enum Effect {
         player: TargetFilter,
         stat: PtStat,
     },
+    /// CR 701.12g: exchange a power or toughness value between two
+    /// creatures — "exchange its power and the power of target creature it's
+    /// blocking" (Serene Master). Each value becomes the other's previous
+    /// value: both are read before either changes, and each creature gets a
+    /// layer-7b continuous effect setting that stat (CR 613.4b) for the
+    /// ability's duration (indefinite without one). All-or-nothing per
+    /// CR 701.12a: if either creature is gone or has no such value, neither
+    /// changes. `target` is the declared target; `other` is the creature named
+    /// by context (`SelfRef` for "its").
+    ExchangeStat {
+        target: TargetFilter,
+        other: TargetFilter,
+        stat: PtStat,
+    },
     /// CR 701.12a: Two players exchange life totals. player_a/player_b each select a
     /// player (Controller for "you", Opponent filter for "target opponent", Player
     /// for "target player"). Both swap simultaneously, all-or-nothing.
@@ -31075,8 +31389,16 @@ pub enum Effect {
     /// CR 506.4: Remove a creature from combat — it stops being an attacking,
     /// blocking, blocked, and/or unblocked creature.
     RemoveFromCombat {
+        /// CR 115.1: for `Single`, the selectable target or referent; for
+        /// `All`, the (non-targeting) population filter ("remove all
+        /// attacking creatures from combat" — Illusionist's Gambit).
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
+        #[serde(
+            default = "default_effect_scope_single",
+            skip_serializing_if = "EffectScope::is_single"
+        )]
+        scope: EffectScope,
     },
     /// CR 509.1h: An effect can make an attacking creature become blocked; it
     /// remains blocked even if all creatures blocking it are removed from combat.
@@ -31093,6 +31415,32 @@ pub enum Effect {
     ReselectAttackTarget {
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
+        /// CR 508.7: which kinds of destination the reselection may pick —
+        /// "player or permanent" (Misleading Signpost) is `AnyDefender`,
+        /// "which player" (Capricopian) is `PlayerOnly`.
+        #[serde(
+            default,
+            skip_serializing_if = "EntryAttackDestination::is_any_defender"
+        )]
+        destination: EntryAttackDestination,
+    },
+    /// CR 508.4: an effect states that a creature is attacking ("~ is attacking
+    /// that player or planeswalker" — Tahngarth, First Mate). The creature
+    /// becomes an attacking creature without being declared, so CR 508.3a
+    /// "whenever ~ attacks" abilities don't trigger. The ability's controller
+    /// chooses its destination among those of the `destination` kinds that are
+    /// legal for the creature's controller (CR 506.3 + CR 508.4), narrowed to
+    /// what `attacked_by` is attacking (CR 508.6) when present.
+    BecomeAttacking {
+        #[serde(default = "default_target_filter_any")]
+        target: TargetFilter,
+        #[serde(
+            default,
+            skip_serializing_if = "EntryAttackDestination::is_any_defender"
+        )]
+        destination: EntryAttackDestination,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attacked_by: Option<PlayerFilter>,
     },
     /// Digital-only keyword action (no CR entry): Conjure creates a card from outside
     /// the game and places it into a specified zone. Unlike tokens, conjured cards are
@@ -31156,10 +31504,12 @@ pub enum Effect {
         /// only reading of `name`) or of the ability's own source object.
         #[serde(default, skip_serializing_if = "CardCopyTemplate::is_named_card")]
         template: CardCopyTemplate,
-        /// CR 707.12: where the copy is created. Exile is the default because a
-        /// copy created to be cast has to be somewhere a card can be cast FROM,
-        /// and exile is the zone whose contents are public and untouched by the
-        /// rest of the game state.
+        /// CR 707.13: where a NAMED card's copy is staged. Exile is the default
+        /// because a copy created to be cast has to be somewhere a card can be
+        /// cast FROM, and exile is the zone whose contents are public and
+        /// untouched by the rest of the game state. A copy of an object
+        /// (`CardCopyTemplate::Object`) is instead created in the zone that
+        /// object is in (CR 707.12), so this field does not apply to it.
         #[serde(default = "default_zone_exile")]
         destination: Zone,
         /// CR 707.10: how many copies to create. Defaults to one.
@@ -31694,6 +32044,12 @@ pub fn phase_out_or_in_filter_is_mass(filter: &TargetFilter) -> bool {
                 // supplies the declaration, so the object filter itself must not
                 // add a second, spurious creature target slot.
                 || filter_references_target_player(filter)
+                // CR 608.2c + CR 702.26b: "Choose target opponent. … All nonland
+                // permanents they control phase out." (Teferi's Reproach) anchors
+                // the population on the player an earlier instruction declared;
+                // that declaration is the only target, so the objects are
+                // expanded at resolution like the target-player form above.
+                || matches!(tf.controller, Some(ControllerRef::DeclaredPlayer { .. }))
         }
         _ => false,
     }
@@ -32737,7 +33093,7 @@ fn immediate_modification_target_slot_filter(
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
         | ContinuousModification::GrantTrigger { .. }
         | ContinuousModification::GrantReplacement { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::AddSubtype { .. }
@@ -32752,6 +33108,7 @@ fn immediate_modification_target_slot_filter(
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes
         | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddSubtypesOf { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
         | ContinuousModification::AddChosenKeyword
@@ -33506,6 +33863,7 @@ fn quantity_ref_recipient_read_with(
             | PlayerFilter::ChosenPlayer { .. }
             | PlayerFilter::ParentObjectTargetOwner
             | PlayerFilter::TargetPlayer
+            | PlayerFilter::ScopedPlayer
             | PlayerFilter::DeclaredPlayers { .. }
             | PlayerFilter::GrantingObjectCaster
             | PlayerFilter::OpponentDealtDamage { .. }
@@ -33572,6 +33930,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -33594,7 +33953,7 @@ fn object_scope_recipient_read(scope: &ObjectScope) -> RecipientRead {
         | ObjectScope::Demonstrative
         | ObjectScope::AmassedArmy
         | ObjectScope::OtherRevealedCard
-        | ObjectScope::OwnedLinkedExileCard
+        | ObjectScope::LinkedExileCard { .. }
         | ObjectScope::BatchSource
         | ObjectScope::RingBearer
         | ObjectScope::ChainRootTarget
@@ -33759,6 +34118,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::DistinctFrom { .. }
         | FilterProp::PairedWith { .. }
         | FilterProp::Targets { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::TargetsOnly { .. }
         // CR 701.3a: the filter-matched host axis resolves its host set from the
         // resolving ability's parent targets, the creation snapshot, or the
@@ -33833,6 +34193,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -33857,6 +34218,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::InAnyZone { .. }
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -34135,6 +34497,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::PowerEqualsToughness
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::SharesColorWithMostCommonColor
         | FilterProp::IsChosenColor
         | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
@@ -34162,6 +34525,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -34178,6 +34542,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::FaceDown
         | FilterProp::Transformed
         | FilterProp::TargetsOnly { .. }
+        | FilterProp::AbilitySourceMatches { .. }
         | FilterProp::Targets { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
         | FilterProp::HasXInManaCost
@@ -35854,6 +36219,22 @@ impl TargetFilter {
         }
     }
 
+    /// CR 303.4b + CR 301.5f: the leg of an attached-set population ("enchanted
+    /// creature and all Auras attached to it") that names the source's host:
+    /// the one disjunct that carries the "enchanted/equipped by the source"
+    /// relation. `None` for any other shape, including a disjunction where no
+    /// leg, or more than one, names the host.
+    pub fn attached_set_host_leg(&self) -> Option<&TargetFilter> {
+        let TargetFilter::Or { filters } = self else {
+            return None;
+        };
+        let mut host_legs = filters
+            .iter()
+            .filter(|leg| leg.contains_source_attachment_host());
+        let leg = host_legs.next()?;
+        host_legs.next().is_none().then_some(leg)
+    }
+
     /// CR 303.4b + CR 301.5f: this filter with its "enchanted/equipped by the
     /// source" relation removed, leaving the constraints the attachment host must
     /// still meet ("enchanted *creature*", "equipped creature *you control*").
@@ -36755,9 +37136,31 @@ impl AbilityDefinition {
                 .iter()
                 .any(|branch| branch.delayed_body_reads_creating_set(false))
             || self.sub_ability.as_deref().is_some_and(|next| {
-                !effect.publishes_direct_tracked_set()
-                    && next.delayed_body_reads_creating_set(false)
+                (!effect.publishes_direct_tracked_set()
+                    && next.delayed_body_reads_creating_set(false))
+                    || next.reads_exiled_set_not_published_by(effect)
             })
+    }
+
+    /// CR 603.7c + CR 608.2c + CR 400.7j: "If you do, return the other cards
+    /// exiled this way …" (Flickerform) after "return that card to the
+    /// battlefield" in the same delayed body. The earlier instruction publishes
+    /// only what it returned, never a card it exiled, so "exiled this way" names
+    /// the exile of the creating resolution, which the delayed ability must bind
+    /// as it is created.
+    fn reads_exiled_set_not_published_by(&self, preceding: &Effect) -> bool {
+        let names_exiled_set = match self.effect.as_ref() {
+            Effect::ChangeZone { target, .. } | Effect::ChangeZoneAll { target, .. } => matches!(
+                target,
+                TargetFilter::TrackedSetFiltered {
+                    id: TrackedSetId(0),
+                    caused_by: Some(ThisWayCause::Exiled),
+                    ..
+                }
+            ),
+            _ => false,
+        };
+        names_exiled_set && !preceding.publishes_exiled_cause_at_resolution()
     }
 }
 
@@ -37195,12 +37598,14 @@ impl Effect {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
             | Effect::GiveControl { .. }
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::Conjure { .. }
             | Effect::CreateCardCopyByName { .. }
             | Effect::ApplyPerpetual { .. }
@@ -37454,12 +37859,14 @@ impl Effect {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
             | Effect::GiveControl { .. }
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::Conjure { .. }
             | Effect::CreateCardCopyByName { .. }
             | Effect::ApplyPerpetual { .. }
@@ -37503,6 +37910,7 @@ impl Effect {
             | Effect::Scry { target, .. }
             | Effect::Surveil { target, .. }
             | Effect::Pump { target, .. }
+            | Effect::ExchangeStat { target, .. }
             | Effect::RememberCard { target, .. }
             | Effect::PairWith { target }
             | Effect::Destroy { target, .. }
@@ -37551,7 +37959,11 @@ impl Effect {
             | Effect::Connive { target, .. }
             | Effect::PhaseOut { target, .. }
             | Effect::PhaseIn { target, .. }
-            | Effect::ForceBlock { target, .. }
+            | Effect::ForceBlock {
+                target,
+                scope: EffectScope::Single,
+                ..
+            }
             | Effect::BecomeSaddled { target, .. }
             | Effect::CastFromZone { target, .. }
             | Effect::Exploit { target, .. }
@@ -37580,9 +37992,13 @@ impl Effect {
             | Effect::Double { target, .. }
             | Effect::SetLifeTotal { target, .. }
             | Effect::GiveControl { target, .. }
-            | Effect::RemoveFromCombat { target, .. }
+            | Effect::RemoveFromCombat {
+                target,
+                scope: EffectScope::Single,
+            }
             | Effect::BecomeBlocked { target, .. }
             | Effect::ReselectAttackTarget { target, .. }
+            | Effect::BecomeAttacking { target, .. }
             | Effect::PutSticker { target, .. }
             | Effect::ApplySticker { target, .. }
             | Effect::ProliferateTarget { target, .. }
@@ -37795,6 +38211,11 @@ impl Effect {
                 scope: EffectScope::All,
                 ..
             } => None,
+            // CR 506.4 + CR 115.1: likewise a mass removal from combat.
+            Effect::RemoveFromCombat {
+                scope: EffectScope::All,
+                ..
+            } => None,
 
             // CR 701.27a + CR 115.1 / CR 115.10a: `Transform` exposes its target
             // only for the single-permanent scope (legacy "transform target
@@ -37874,6 +38295,12 @@ impl Effect {
                 ..
             } => Some(target),
             Effect::ForceAttack {
+                scope: EffectScope::All,
+                ..
+            } => None,
+            // CR 509.1c + CR 115.1: the mass `ForceBlock` population is never
+            // targeted (Brutal Hordechief, Predatory Rampage).
+            Effect::ForceBlock {
                 scope: EffectScope::All,
                 ..
             } => None,
@@ -38231,6 +38658,7 @@ impl Effect {
             | Effect::Scry { target, .. }
             | Effect::Surveil { target, .. }
             | Effect::Pump { target, .. }
+            | Effect::ExchangeStat { target, .. }
             | Effect::RememberCard { target, .. }
             | Effect::PairWith { target }
             | Effect::Destroy { target, .. }
@@ -38269,7 +38697,11 @@ impl Effect {
             | Effect::Connive { target, .. }
             | Effect::PhaseOut { target, .. }
             | Effect::PhaseIn { target, .. }
-            | Effect::ForceBlock { target, .. }
+            | Effect::ForceBlock {
+                target,
+                scope: EffectScope::Single,
+                ..
+            }
             | Effect::BecomeSaddled { target, .. }
             | Effect::CastFromZone { target, .. }
             | Effect::Exploit { target, .. }
@@ -38291,9 +38723,13 @@ impl Effect {
             | Effect::Double { target, .. }
             | Effect::SetLifeTotal { target, .. }
             | Effect::GiveControl { target, .. }
-            | Effect::RemoveFromCombat { target, .. }
+            | Effect::RemoveFromCombat {
+                target,
+                scope: EffectScope::Single,
+            }
             | Effect::BecomeBlocked { target, .. }
             | Effect::ReselectAttackTarget { target, .. }
+            | Effect::BecomeAttacking { target, .. }
             | Effect::PutSticker { target, .. }
             | Effect::ApplySticker { target, .. }
             | Effect::ProliferateTarget { target, .. }
@@ -38410,6 +38846,11 @@ impl Effect {
                 scope: EffectScope::All,
                 ..
             } => None,
+            // CR 506.4 + CR 115.1: likewise a mass removal from combat.
+            Effect::RemoveFromCombat {
+                scope: EffectScope::All,
+                ..
+            } => None,
 
             Effect::Transform {
                 scope: EffectScope::Single,
@@ -38461,6 +38902,12 @@ impl Effect {
                 ..
             } => Some(target),
             Effect::ForceAttack {
+                scope: EffectScope::All,
+                ..
+            } => None,
+            // CR 509.1c + CR 115.1: the mass `ForceBlock` population is never
+            // targeted (Brutal Hordechief, Predatory Rampage).
+            Effect::ForceBlock {
                 scope: EffectScope::All,
                 ..
             } => None,
@@ -39232,6 +39679,7 @@ impl Effect {
             | Effect::Attach { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::BecomeCopy { .. }
             | Effect::BecomeMonarch { .. }
             | Effect::BecomePrepared { .. }
@@ -39276,6 +39724,7 @@ impl Effect {
             | Effect::ExchangeControl { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::Exploit { .. }
             | Effect::ExtraTurn { .. }
             | Effect::Fight { .. }
@@ -39468,6 +39917,7 @@ impl Effect {
             | Effect::Attach { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::BecomeCopy { .. }
             | Effect::BecomeMonarch { .. }
             | Effect::BecomePrepared { .. }
@@ -39532,6 +39982,7 @@ impl Effect {
             | Effect::ExchangeControl { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExileFaceDownPile { .. }
             | Effect::ExileFromTopUntil { .. }
             | Effect::ExileHaunting { .. }
@@ -40391,12 +40842,14 @@ macro_rules! define_effect_quantity_walk {
             | Effect::CollectEvidence { .. }
             | Effect::BlightEffect { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
             | Effect::GiveControl { .. }
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::ApplyPerpetual { .. }
             | Effect::DraftFromSpellbook { .. }
             | Effect::ChooseOneOf { .. }
@@ -40765,12 +41218,14 @@ macro_rules! define_nested_definition_walk {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
             | Effect::GiveControl { .. }
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::Conjure { .. }
             | Effect::CreateCardCopyByName { .. }
             | Effect::ApplyPerpetual { .. }
@@ -40978,6 +41433,7 @@ impl Effect {
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::ChangeTargets { .. }
             | Effect::AddRestriction { .. }
             | Effect::AddTargetReplacement { .. }
@@ -41017,6 +41473,7 @@ impl Effect {
             | Effect::Endure { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::ExileFromTopUntil { .. }
             | Effect::ExileResolvingSpellInsteadOfGraveyard { .. }
@@ -41258,6 +41715,7 @@ impl Effect {
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::ChangeTargets { .. }
             | Effect::AddRestriction { .. }
             | Effect::AddTargetReplacement { .. }
@@ -41297,6 +41755,7 @@ impl Effect {
             | Effect::Endure { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::ExileFromTopUntil { .. }
             | Effect::ExileResolvingSpellInsteadOfGraveyard { .. }
@@ -41613,12 +42072,14 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::Seek { .. } => "Seek",
         Effect::SetLifeTotal { .. } => "SetLifeTotal",
         Effect::ExchangeLifeWithStat { .. } => "ExchangeLifeWithStat",
+        Effect::ExchangeStat { .. } => "ExchangeStat",
         Effect::ExchangeLifeTotals { .. } => "ExchangeLifeTotals",
         Effect::SetDayNight { .. } => "SetDayNight",
         Effect::GiveControl { .. } => "GiveControl",
         Effect::RemoveFromCombat { .. } => "RemoveFromCombat",
         Effect::BecomeBlocked { .. } => "BecomeBlocked",
         Effect::ReselectAttackTarget { .. } => "ReselectAttackTarget",
+        Effect::BecomeAttacking { .. } => "BecomeAttacking",
         Effect::Conjure { .. } => "Conjure",
         Effect::CreateCardCopyByName { .. } => "CreateCardCopyByName",
         Effect::Intensify { .. } => "Intensify",
@@ -41878,12 +42339,14 @@ pub enum EffectKind {
     Seek,
     SetLifeTotal,
     ExchangeLifeWithStat,
+    ExchangeStat,
     ExchangeLifeTotals,
     SetDayNight,
     GiveControl,
     RemoveFromCombat,
     BecomeBlocked,
     ReselectAttackTarget,
+    BecomeAttacking,
     Conjure,
     CreateCardCopyByName,
     Intensify,
@@ -42181,12 +42644,14 @@ impl From<&Effect> for EffectKind {
             Effect::Seek { .. } => EffectKind::Seek,
             Effect::SetLifeTotal { .. } => EffectKind::SetLifeTotal,
             Effect::ExchangeLifeWithStat { .. } => EffectKind::ExchangeLifeWithStat,
+            Effect::ExchangeStat { .. } => EffectKind::ExchangeStat,
             Effect::ExchangeLifeTotals { .. } => EffectKind::ExchangeLifeTotals,
             Effect::SetDayNight { .. } => EffectKind::SetDayNight,
             Effect::GiveControl { .. } => EffectKind::GiveControl,
             Effect::RemoveFromCombat { .. } => EffectKind::RemoveFromCombat,
             Effect::BecomeBlocked { .. } => EffectKind::BecomeBlocked,
             Effect::ReselectAttackTarget { .. } => EffectKind::ReselectAttackTarget,
+            Effect::BecomeAttacking { .. } => EffectKind::BecomeAttacking,
             Effect::Conjure { .. } => EffectKind::Conjure,
             Effect::CreateCardCopyByName { .. } => EffectKind::CreateCardCopyByName,
             Effect::Intensify { .. } => EffectKind::Intensify,
@@ -42445,6 +42910,11 @@ pub enum AbilityTag {
     /// the event "a player doesn't pay ~'s cumulative upkeep" (Thought Lash,
     /// Heart of Bogardan).
     CumulativeUpkeep,
+    /// CR 702.30a: This ability originated from an Echo keyword definition. Its
+    /// resolution context carries the tag to the "sacrifice it unless you pay"
+    /// instruction, so paying it is reported as the event "~'s echo cost is
+    /// paid" (Shah of Naar Isle).
+    Echo,
 }
 
 impl AbilityTag {
@@ -42465,6 +42935,7 @@ impl AbilityTag {
             AbilityTag::Augment => "augment",
             AbilityTag::ClassLevel => "class level",
             AbilityTag::CumulativeUpkeep => "cumulative upkeep",
+            AbilityTag::Echo => "echo",
         }
     }
 
@@ -42483,6 +42954,7 @@ impl AbilityTag {
             "augment" => Some(AbilityTag::Augment),
             "class level" => Some(AbilityTag::ClassLevel),
             "cumulative upkeep" => Some(AbilityTag::CumulativeUpkeep),
+            "echo" => Some(AbilityTag::Echo),
             _ => None,
         }
     }
@@ -42500,6 +42972,10 @@ pub enum ActivationRestriction {
     DuringYourUpkeep,
     DuringCombat,
     BeforeAttackersDeclared,
+    /// CR 509.1: "Activate only before blockers are declared" (Acidic Dagger) —
+    /// open until the turn's declare blockers step begins, like the casting
+    /// restriction of the same name.
+    BeforeBlockersDeclared,
     BeforeCombatDamage,
     OnlyOnceEachTurn,
     OnlyOnce,
@@ -44280,6 +44756,14 @@ pub enum RepeatContinuation {
     /// each iteration fully resolves, the controller is prompted
     /// (`WaitingFor::RepeatDecision`) to repeat or stop.
     ControllerChoice,
+    /// CR 107.1c + CR 608.2c: "As many times as you choose, <instruction>" —
+    /// the repetition covers THIS instruction alone, and the controller decides
+    /// before every run, the first included (zero runs is a legal choice), whether
+    /// to run it. The instructions after it resolve once, after the controller
+    /// stops (Dance with Calamity: "As many times as you choose, you may exile the
+    /// top card of your library. If the total mana value of the cards exiled this
+    /// way is 13 or less, …").
+    AsManyTimesAsChosen,
     /// CR 608.2c + CR 107.1c: "repeat this process until [stop conditions],
     /// whichever comes first" — after each iteration fully resolves, the engine
     /// checks the configured stop predicates and auto-repeats when none fired.
@@ -46566,6 +47050,11 @@ pub enum TriggerCondition {
         controller: Option<ControllerRef>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         owner: Option<ControllerRef>,
+        /// CR 601.2i + CR 603.4: "if it was the second spell you cast this turn"
+        /// (Codespell Cleric) — the entering object's own cast is the Nth spell
+        /// its caster cast this turn. `None` asks nothing about the order.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        nth_spell_this_turn: Option<u32>,
     },
     /// CR 305.1 + CR 603.4: Intervening/event condition for zone-change
     /// triggers whose subject must have been played as a land. Negation
@@ -46624,6 +47113,12 @@ pub enum TriggerCondition {
     /// CR 606.4 + CR 603.4: "if you removed N or more loyalty counters to activate it".
     /// Reads the actual loyalty-only removal from that activation's event snapshot.
     LoyaltyCountersRemovedAtLeast { minimum: u32 },
+    /// CR 602.2b + CR 701.21a + CR 603.4: "if one or more permanents were
+    /// sacrificed to activate it". Reads how many permanents the activation's own
+    /// cost sacrificed, from that activation's event snapshot. A permanent
+    /// sacrificed to pay a mana ability's cost while paying for the activation is
+    /// that mana ability's payment, not this one's (CR 605.3b), so it never counts.
+    PermanentsSacrificedToActivateAtLeast { minimum: u32 },
 
     /// CR 700.4 + CR 120.1: "a creature dealt damage by ~ this turn dies" — death trigger
     /// gated on the dying creature having been dealt damage by the trigger source this turn.
@@ -47159,6 +47654,9 @@ pub enum TriggerConditionAnchor<'a> {
     OwnTriggerDefinition,
     /// CR 603.4: the exact loyalty activation event and its completed payment result.
     LoyaltyActivationEvent,
+    /// CR 602.2b + CR 603.4: the exact activation event and the count of
+    /// permanents its completed payment sacrificed.
+    SacrificeActivationEvent,
     /// CR 506.6 + CR 508.1b + CR 603.4: a same-attack-target co-attacker leaf
     /// requires active combat AND a resolvable `AttackTarget` for the excluded
     /// attacking creature; without both, the leaf is unanswerable (never false),
@@ -47230,6 +47728,7 @@ impl TriggerCondition {
             | TriggerCondition::CastVariantPaidPersistent { .. }
             | TriggerCondition::ActivatedAbilityIsNonMana
             | TriggerCondition::LoyaltyCountersRemovedAtLeast { .. }
+            | TriggerCondition::PermanentsSacrificedToActivateAtLeast { .. }
             | TriggerCondition::DealtDamageBySourceThisTurn
             | TriggerCondition::DealtDamageThisTurnBySource { .. }
             | TriggerCondition::FirstTimeObjectTappedThisTurn
@@ -47353,6 +47852,9 @@ impl TriggerCondition {
             TriggerCondition::LoyaltyCountersRemovedAtLeast { .. } => {
                 Some(TriggerConditionAnchor::LoyaltyActivationEvent)
             }
+            TriggerCondition::PermanentsSacrificedToActivateAtLeast { .. } => {
+                Some(TriggerConditionAnchor::SacrificeActivationEvent)
+            }
             TriggerCondition::MinCoAttackers {
                 scope: CoAttackerScope::SameAttackTarget,
                 ..
@@ -47471,6 +47973,15 @@ pub enum TurnUpCostSource {
     Disguise,
     /// CR 701.40b: a manifested creature card's own mana cost.
     ManifestManaCost,
+}
+
+/// CR 728.1: what caused a life loss, for a replacement that applies only to
+/// losses from that cause. A loss with no listed cause carries none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum LifeLossCause {
+    /// CR 728.1: the rad-counter inherent trigger's loss of 1 life for each
+    /// nonland card milled.
+    Radiation,
 }
 
 /// Condition that gates whether a replacement effect applies.
@@ -47644,6 +48155,12 @@ pub enum ReplacementCondition {
     /// turn-based action (cleanup hand-size discard). Used by Library of Leng
     /// ("If an effect causes you to discard a card...").
     EffectCausedDiscard,
+    /// CR 702.29c + CR 614.1a: Replacement applies unless the moving card is
+    /// being cycled — discarded to pay an activation cost of its own cycling
+    /// (or typecycling, CR 702.29f) ability. Abandoned Sarcophagus: "If a card
+    /// that has a cycling ability would be put into your graveyard from
+    /// anywhere and it wasn't cycled, exile it instead."
+    UnlessCycled,
     /// CR 614.16: Replacement applies only when a counter placement was caused
     /// by the effect of a resolving spell or ability, or as modified by another
     /// replacement or prevention effect — not by paying a cost or by a
@@ -47653,6 +48170,11 @@ pub enum ReplacementCondition {
     /// (`ProposedEvent::AddCounter` via its `CounterPlacement`, or the add
     /// stage of `ProposedEvent::MoveCounter`).
     EffectCausedPlacement,
+    /// CR 728.1 + CR 614.1a: Replacement applies only to a life loss with the
+    /// given cause ("You gain life rather than lose life from radiation" —
+    /// Strong, the Brutish Thespian). RUNTIME-evaluated by
+    /// `evaluate_replacement_condition` against `ProposedEvent::LifeLoss::cause`.
+    LifeLossFrom { cause: LifeLossCause },
     /// CR 500.7 + CR 614.10: Replacement applies only when the triggering
     /// event is an *extra* turn (granted by an effect, not a natural turn).
     /// Used by Stranglehold ("If a player would begin an extra turn...").
@@ -47828,7 +48350,9 @@ impl ReplacementCondition {
             | Self::DealtDamageThisTurnBySource { .. }
             | Self::EventSourceControlledBy { .. }
             | Self::EffectCausedDiscard
+            | Self::UnlessCycled
             | Self::EffectCausedPlacement
+            | Self::LifeLossFrom { .. }
             | Self::OnlyExtraTurn
             | Self::TokenSubtypeMatches { .. }
             | Self::TokenCoreTypeMatches { .. }
@@ -51348,6 +51872,7 @@ pub fn expiry_from_duration(duration: Option<&Duration>) -> ReplacementDurationE
         Some(Duration::UntilNextTurnOf { .. })
         | Some(Duration::UntilEndOfNextTurnOf { .. })
         | Some(Duration::UntilEndOfGrantedTurn { .. })
+        | Some(Duration::UntilEndOfAddedPhase { .. })
         | Some(Duration::UntilNextStepOf { .. }) => ReplacementDurationExpiry::Unsupported,
         // CR 611.2b: the CONTROL reading, and only it. The gate this class
         // promises is `ReplacementCondition::ControllerControlsSource`, which
@@ -51632,6 +52157,14 @@ impl CostDerivation {
     }
 }
 
+/// CR 613.1f + CR 605.1: a class of an object's abilities that an
+/// ability-removing effect leaves in place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RetainedAbilityClass {
+    /// CR 605.1a + CR 605.1b: mana abilities — activated and triggered alike.
+    Mana,
+}
+
 /// What modification a continuous effect applies to an object.
 /// Each variant knows its own layer implicitly.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -51782,7 +52315,14 @@ pub enum ContinuousModification {
     GrantReplacement {
         replacement: Box<ReplacementDefinition>,
     },
-    RemoveAllAbilities,
+    /// CR 613.1f: "loses all abilities" / "has no abilities". `except` names the
+    /// class of the object's abilities the removal keeps ("loses all abilities
+    /// except mana abilities" — Blood Sun, Town-Razer Tyrant); `None` removes
+    /// every ability.
+    RemoveAllAbilities {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        except: Option<RetainedAbilityClass>,
+    },
     AddType {
         core_type: CoreType,
     },
@@ -51872,6 +52412,16 @@ pub enum ContinuousModification {
     /// Resolved at layer evaluation time from the source's `chosen_attributes`.
     AddChosenSubtype {
         kind: ChosenSubtypeKind,
+    },
+    /// CR 205.3 + CR 613.1d: Adds the subtypes of one subtype set that another
+    /// object has — "has the creature types of the last creature card exiled
+    /// with it" (Duplicant). The object is named by `scope` and read when the
+    /// layer is applied; an absent object adds nothing. Composes with
+    /// `RemoveAllSubtypes` for "has the creature types of" (replacement) and
+    /// with `AddSubtype` for a retained subtype ("It's still a Shapeshifter").
+    AddSubtypesOf {
+        set: SubtypeSet,
+        scope: ObjectScope,
     },
     /// CR 105.3 + CR 613.1e: Apply the source's chosen color to the affected
     /// object. Reads from `chosen_attributes` at layer evaluation time.
@@ -55999,14 +56549,27 @@ mod tests {
             ],
         }
         .supports_cumulative_upkeep_payment());
-
-        assert!(!AbilityCost::Composite {
+        // CR 118.3 + CR 702.24a: mana then life is paid in sequence
+        // ("Pay {B} and 1 life" — Infernal Darkness).
+        assert!(AbilityCost::Composite {
             costs: vec![
                 AbilityCost::Mana {
                     cost: ManaCost::generic(1),
                 },
                 AbilityCost::PayLife {
                     amount: QuantityExpr::Fixed { value: 1 },
+                },
+            ],
+        }
+        .supports_cumulative_upkeep_payment());
+
+        assert!(!AbilityCost::Composite {
+            costs: vec![
+                AbilityCost::PayLife {
+                    amount: QuantityExpr::Fixed { value: 1 },
+                },
+                AbilityCost::Mana {
+                    cost: ManaCost::generic(1),
                 },
             ],
         }
@@ -57662,7 +58225,7 @@ mod tests {
                     },
                 )),
             },
-            ContinuousModification::RemoveAllAbilities,
+            ContinuousModification::RemoveAllAbilities { except: None },
             ContinuousModification::AddType {
                 core_type: CoreType::Artifact,
             },
@@ -57804,6 +58367,7 @@ mod tests {
             target: TargetFilter::Typed(TypedFilter::creature()),
             attacker: Some(ForceBlockAttackerRef::EventSource),
             duration: Duration::UntilEndOfCombat,
+            scope: EffectScope::Single,
         };
         let json = serde_json::to_string(&named).expect("serialize named force block");
         assert_eq!(
@@ -57818,6 +58382,7 @@ mod tests {
                 target: TargetFilter::Any,
                 attacker: None,
                 duration: Duration::UntilEndOfTurn,
+                scope: EffectScope::Single,
             }
         );
     }

@@ -411,6 +411,7 @@ fn scoped_players(scope: &PlayerFilter) -> Option<&'static [PlayerId]> {
         | PlayerFilter::GrantingObjectCaster
         | PlayerFilter::AnyOf { .. }
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::TrackedSetPossessor { .. } => None,
     }
@@ -1214,12 +1215,14 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::BlightEffect { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::ApplyPerpetual { .. }
         | Effect::Intensify { .. }
         | Effect::DraftFromSpellbook { .. }
@@ -1352,9 +1355,11 @@ fn trigger_axis(trig: &TriggerDefinition) -> Option<AxisKey> {
         | TriggerMode::DiscardedAll
         | TriggerMode::Exiled
         | TriggerMode::Revealed
+        | TriggerMode::FirstDrawRevealed
         | TriggerMode::Shuffled
         | TriggerMode::PayCumulativeUpkeep
         | TriggerMode::CumulativeUpkeepUnpaid
+        | TriggerMode::UpkeepCostPaid { .. }
         | TriggerMode::PayEcho
         | TriggerMode::TurnFaceUp
         | TriggerMode::Transformed

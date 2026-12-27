@@ -2406,6 +2406,9 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     // applies after the turn ends). Drop them so we never surface a prompt for
     // a card drawn last turn.
     state.pending_miracle_offers.clear();
+    // CR 121.1: a first-draw reveal offer names the first card drawn in its
+    // own turn only.
+    state.pending_first_draw_reveal_offers = None;
     state.spells_cast_this_turn_by_player.clear();
     state.lands_played_this_turn_by_player.clear();
     state.players_who_searched_library_this_turn.clear();
@@ -2512,6 +2515,15 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     // turn boundary. (Note: `turn_direction` is durable and is deliberately NOT
     // reset here — CR 103.1.)
     state.extra_phase_resume.clear();
+    // CR 611.2a + CR 500.8: a "that combat" effect names a phase added to the
+    // turn that just ended; it can no longer be in progress, so retire it.
+    let before = state.transient_continuous_effects.len();
+    state
+        .transient_continuous_effects
+        .retain(|tce| !matches!(tce.duration, Duration::UntilEndOfAddedPhase { .. }));
+    if state.transient_continuous_effects.len() != before {
+        state.layers_dirty.mark_full();
+    }
     // CR 500.8 + CR 603.7b: a "that combat" trigger names a phase added to the
     // turn that just ended. Whether that phase began or was discarded
     // (CR 724.1d, CR 724.2d), it can no longer begin, so the trigger can never
@@ -4781,7 +4793,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::ExtraBlockers { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
-        | StaticMode::RevealFirstDraw
+        | StaticMode::RevealFirstDraw { .. }
         | StaticMode::SurveilLookAdditional { .. }
         | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::GraveyardCastPermission { .. }
@@ -4848,6 +4860,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::CantHaveKeyword { .. }
         | StaticMode::CantWinTheGame
         | StaticMode::CantLoseTheGame
+        | StaticMode::ChoosesCombatDeclaration { .. }
         | StaticMode::LegendRuleDoesntApply
         | StaticMode::SpeedCanIncreaseBeyondFour
         | StaticMode::DefilerCostReduction { .. }

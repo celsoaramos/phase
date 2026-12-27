@@ -254,6 +254,33 @@ pub fn resolve(
             .collect();
     }
 
+    // CR 603.7c + CR 608.2c: "those cards" of a delayed return names the set
+    // its creating instruction moved — "that player returns those cards to
+    // their hand" (Suppress), "return those creatures to their owner's hand"
+    // (Random Encounter). The delayed payload announces no targets, so the
+    // members come from the bound tracked set. Only members still on the
+    // battlefield or in exile are "those" objects: a set member in a graveyard
+    // is either a card the creating instruction left there (Random Encounter's
+    // milled noncreature cards) or one that has since died, a new object
+    // (CR 400.7), and neither is returned.
+    if targets.is_empty()
+        && matches!(
+            target_filter,
+            TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. }
+        )
+    {
+        targets =
+            crate::game::targeting::resolved_object_ids_for_filter(state, ability, target_filter)
+                .into_iter()
+                .filter(|id| {
+                    state
+                        .objects
+                        .get(id)
+                        .is_some_and(|obj| matches!(obj.zone, Zone::Battlefield | Zone::Exile))
+                })
+                .collect();
+    }
+
     // CR 115.6 + CR 601.2c + CR 608.2b: "Return up to one target ... " (Wrenn
     // and Six +1, and every "up to N target" bounce). Such a bounce *requires
     // targets* but allows zero to be chosen at stack time; per CR 115.6 it is
@@ -504,12 +531,19 @@ pub fn resolve(
             // ability tapped the land and moved nothing (field report, 2026-09-16).
             Some(destination)
         } else if current_zone == Some(Zone::Exile)
-            && matches!(target_filter, TargetFilter::ParentTarget)
+            && matches!(
+                target_filter,
+                TargetFilter::ParentTarget | TargetFilter::TrackedSet { .. }
+            )
         {
             // CR 400.7j: an earlier instruction of this same effect moved the
             // parent's object to exile, a public zone, and "that card" finds it
             // there — "instead exile it, then return that card to its owner's
-            // hand" (Meticulous Excavation).
+            // hand" (Meticulous Excavation). CR 603.7c: likewise "those cards"
+            // of a delayed trigger names the set the creating instruction moved
+            // to exile — "exiles all cards from their hand face down. At the
+            // beginning of the end step of that player's next turn, that player
+            // returns those cards to their hand" (Suppress).
             Some(destination)
         } else if current_zone == Some(Zone::Stack) && destination == Zone::Hand {
             stack_spell_casting_variant(state, obj_id).map(|casting_variant| {

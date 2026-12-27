@@ -707,6 +707,7 @@ fn drive_carried(
             | WaitingFor::PairChoice { .. }
             | WaitingFor::TributeChoice { .. }
             | WaitingFor::MiracleReveal { .. }
+            | WaitingFor::FirstDrawRevealChoice { .. }
             | WaitingFor::OpponentMayChoice { .. }
             | WaitingFor::LoopShortcut { .. }
             | WaitingFor::RespondToShortcut { .. }
@@ -2021,6 +2022,7 @@ fn chosen_number(runner: &GameRunner, id: ObjectId) -> Option<u32> {
             | ChosenAttribute::TributeOutcome(_)
             | ChosenAttribute::Keyword(_)
             | ChosenAttribute::Label(_)
+            | ChosenAttribute::PlayerLabel { .. }
             | ChosenAttribute::Card(_)
             | ChosenAttribute::Counter(_)
             | ChosenAttribute::Direction(_)

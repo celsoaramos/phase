@@ -362,6 +362,7 @@ fn human_response_model(waiting_for: &WaitingFor, semantic_owner: PlayerId) -> H
         | WaitingFor::PairChoice { .. }
         | WaitingFor::TributeChoice { .. }
         | WaitingFor::MiracleReveal { .. }
+        | WaitingFor::FirstDrawRevealChoice { .. }
         | WaitingFor::OpponentMayChoice { .. }
         | WaitingFor::UnlessPayment { .. }
         | WaitingFor::UnlessBlightChoice { .. }
@@ -624,6 +625,7 @@ fn classify_waiting_for(waiting_for: &WaitingFor) -> WaitingClassification {
         | WaitingFor::PairChoice { .. }
         | WaitingFor::TributeChoice { .. }
         | WaitingFor::MiracleReveal { .. }
+        | WaitingFor::FirstDrawRevealChoice { .. }
         | WaitingFor::OpponentMayChoice { .. }
         | WaitingFor::PrecastCopyShortcutOffer { .. }
         | WaitingFor::RespondToPrecastCopyShortcut { .. }
@@ -5709,6 +5711,7 @@ fn selection_projection(
         | WaitingFor::PairChoice { .. }
         | WaitingFor::TributeChoice { .. }
         | WaitingFor::MiracleReveal { .. }
+        | WaitingFor::FirstDrawRevealChoice { .. }
         | WaitingFor::OpponentMayChoice { .. }
         | WaitingFor::LoopShortcut { .. }
         | WaitingFor::RespondToShortcut { .. }
@@ -6256,6 +6259,7 @@ fn interaction_mana_restriction(restriction: &ManaRestriction) -> InteractionMan
         }
         ManaRestriction::Impossible => InteractionManaRestriction::Impossible,
         ManaRestriction::ConvokePayment => InteractionManaRestriction::ConvokePayment,
+        ManaRestriction::NotForGenericMana => InteractionManaRestriction::NotForGenericMana,
     }
 }
 
@@ -10610,7 +10614,8 @@ fn bound_outbound_mana_restriction(
         // CR 106.6: the payload is a fieldless enum, not a variable-length string.
         | InteractionManaRestriction::OnlyForSpellProperty { .. }
         | InteractionManaRestriction::Impossible
-        | InteractionManaRestriction::ConvokePayment => {}
+        | InteractionManaRestriction::ConvokePayment
+        | InteractionManaRestriction::NotForGenericMana => {}
         InteractionManaRestriction::OnlyForSpellType { spell_type }
         | InteractionManaRestriction::OnlyForCreatureType {
             creature_type: spell_type,
@@ -13259,6 +13264,7 @@ mod tests {
             }],
             slot_pools: vec![vec![object_b.clone()]],
             legal_new_targets: vec![object_a, object_b.clone(), object_c],
+            new_target: None,
         };
         let projection = target_sequence_projection(&waiting)
             .expect("projection must succeed")
@@ -13288,6 +13294,7 @@ mod tests {
             slots: vec![],
             slot_pools: vec![],
             legal_new_targets: vec![object_a, object_b],
+            new_target: None,
         };
         let projection = target_sequence_projection(&waiting)
             .expect("projection must succeed")

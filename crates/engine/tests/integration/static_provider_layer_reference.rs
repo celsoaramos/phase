@@ -539,7 +539,9 @@ fn retained_multilayer_trigger_grant_survives_earlier_ability_removal() {
         remover,
         StaticDefinition::continuous()
             .affected(TargetFilter::SpecificObject { id: host })
-            .modifications(vec![ContinuousModification::RemoveAllAbilities]),
+            .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                except: None,
+            }]),
     );
     attach_synthetic_static(
         &mut runner,
@@ -793,7 +795,9 @@ fn nested_meta_grants_read_original_static_granter_suppression() {
             remover,
             StaticDefinition::continuous()
                 .affected(TargetFilter::SpecificObject { id: granter })
-                .modifications(vec![ContinuousModification::RemoveAllAbilities]),
+                .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                    except: None,
+                }]),
         );
         mark_layers_full(runner.state_mut());
         flush_layers(runner.state_mut());

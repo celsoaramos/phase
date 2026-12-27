@@ -1392,6 +1392,18 @@ pub fn enter_attacking_at_destination(
             // CR 508.4: no single destination named; `enter_attacking` derives one.
             enter_attacking(state, object_id, source_id, controller);
         }
+        EntryAttackDestination::PlayerOnly => {
+            // CR 508.4 + CR 506.3: attacking a player — the defending player the
+            // derivation settles on, never their planeswalker or battle.
+            let (defending_player, _) =
+                defending_player_for_enters_attacking(state, source_id, controller);
+            let target = AttackTarget::Player(defending_player);
+            if let Some(defending_player) =
+                entry_attack_target_defender(state, entrant.controller, target)
+            {
+                enter_attacking_at_target(state, object_id, defending_player, target);
+            }
+        }
         EntryAttackDestination::Exact { target } => {
             // CR 508.4a + CR 506.3b + CR 506.3c: a named destination that is not a
             // legal one for the token's controller leaves the token on the
@@ -1623,7 +1635,14 @@ pub fn choose_entry_attack_target_or_enter(
 ///
 /// CR 506.4: only a listed attacker that is still an attacking creature has an
 /// attacked relation to reselect, so any other object has no destinations.
-pub fn valid_reselect_attack_targets(state: &GameState, attacker: ObjectId) -> Vec<AttackTarget> {
+///
+/// `domain` narrows the destination kinds the instruction names ("which player"
+/// is `PlayerOnly`, "which player or permanent" is `AnyDefender`).
+pub fn valid_reselect_attack_targets(
+    state: &GameState,
+    attacker: ObjectId,
+    domain: &crate::types::ability::EntryAttackDestination,
+) -> Vec<AttackTarget> {
     let is_listed = state.combat.as_ref().is_some_and(|combat| {
         combat
             .attackers
@@ -1636,11 +1655,7 @@ pub fn valid_reselect_attack_targets(state: &GameState, attacker: ObjectId) -> V
     let Some(controller) = state.objects.get(&attacker).map(|object| object.controller) else {
         return Vec::new();
     };
-    valid_entry_attack_targets(
-        state,
-        controller,
-        &crate::types::ability::EntryAttackDestination::AnyDefender,
-    )
+    valid_entry_attack_targets(state, controller, domain)
 }
 
 /// The result of [`reselect_attack_target`].
@@ -1756,8 +1771,21 @@ pub fn choose_reselected_attack_target_or_apply(
     state: &mut GameState,
     attacker: ObjectId,
     chooser: PlayerId,
+    domain: &crate::types::ability::EntryAttackDestination,
 ) -> Option<PlayerId> {
-    let valid_targets = valid_reselect_attack_targets(state, attacker);
+    let valid_targets = valid_reselect_attack_targets(state, attacker, domain);
+    offer_reselected_attack_target_or_apply(state, attacker, chooser, valid_targets)
+}
+
+/// CR 508.7 + CR 608.2d: offer `valid_targets` (the legal reselections of
+/// `attacker`) to `chooser`: none leaves the creature as it is, a single one is
+/// applied directly, several park `WaitingFor::EntryAttackTargetChoice`.
+pub(crate) fn offer_reselected_attack_target_or_apply(
+    state: &mut GameState,
+    attacker: ObjectId,
+    chooser: PlayerId,
+    valid_targets: Vec<AttackTarget>,
+) -> Option<PlayerId> {
     match valid_targets.as_slice() {
         [] => None,
         [target] => {
@@ -2376,6 +2404,23 @@ fn validate_attackers_with_cap(
                     })
             }) {
                 return Err(format!("{id:?} can't attack alone (CR 506.5)"));
+            }
+        }
+    }
+
+    // CR 508.1c: CombatAlone(Attack, NeedsCompanions) — "can't attack unless
+    // <companions> also attack": enough matching OTHER attackers must be declared.
+    for &id in attacker_ids {
+        let Some(obj) = state.objects.get(&id) else {
+            continue;
+        };
+        for (min_others, filter) in companion_requirements(state, obj, CombatAloneAction::Attack) {
+            if companions_declared_with(state, id, &filter, attacker_ids.iter().copied())
+                < min_others
+            {
+                return Err(format!(
+                    "{id:?} can't attack unless {min_others} matching other creature(s) also attack (CR 508.1c)"
+                ));
             }
         }
     }
@@ -4575,6 +4620,27 @@ fn validate_blockers_core(
         }
     }
 
+    // CR 509.1b: CombatAlone(Block, NeedsCompanions) — "can't block unless
+    // <companions> also block": enough matching OTHER blockers must be declared.
+    for &blocker_id in attackers_per_blocker.keys() {
+        let Some(obj) = state.objects.get(&blocker_id) else {
+            continue;
+        };
+        for (min_others, filter) in companion_requirements(state, obj, CombatAloneAction::Block) {
+            if companions_declared_with(
+                state,
+                blocker_id,
+                &filter,
+                attackers_per_blocker.keys().copied(),
+            ) < min_others
+            {
+                return Err(format!(
+                    "{blocker_id:?} can't block unless {min_others} matching other creature(s) also block (CR 509.1b)"
+                ));
+            }
+        }
+    }
+
     // CR 509.1a + CR 101.1: Enforce per-blocker limit on how many attackers it can block
     // (extra_block_limit / block_capacity own the ExtraBlockers arithmetic).
     {
@@ -6253,6 +6319,71 @@ struct AttackDeclarationConstraints {
     needs_companion: HashSet<ObjectId>,
     /// CR 506.5: creatures that can only attack alone (`MustBeSole`).
     must_be_sole: HashSet<ObjectId>,
+    /// CR 508.1c: creatures that can't attack unless enough matching OTHER
+    /// creatures also attack (`NeedsCompanions`), ascending by creature.
+    needs_companions: Vec<CompanionNeed>,
+}
+
+/// CR 508.1c: one "can't attack unless <companions> also attack" restriction,
+/// resolved against the declaration-time candidates: `creature` may attack only
+/// if at least `min_others` of the candidates in `matching` attack with it.
+/// `matching` never contains `creature` itself. The companion filter is read
+/// with the restricted creature as its source ("a creature with greater power").
+#[derive(Debug, Clone)]
+struct CompanionNeed {
+    creature: ObjectId,
+    min_others: u32,
+    matching: HashSet<ObjectId>,
+}
+
+impl CompanionNeed {
+    /// Whether `attacks` obeys this restriction: the creature does not attack,
+    /// or at least `min_others` matching creatures attack too.
+    #[cfg(test)]
+    fn obeyed_by(&self, attacks: &[(ObjectId, AttackTarget)]) -> bool {
+        !attacks.iter().any(|(c, _)| *c == self.creature)
+            || attacks
+                .iter()
+                .filter(|(c, _)| self.matching.contains(c))
+                .count() as u32
+                >= self.min_others
+    }
+}
+
+/// CR 508.1c + CR 509.1b: the number of OTHER declared creatures in `declared`
+/// matching a `NeedsCompanions` filter read from `creature`'s point of view.
+fn companions_declared_with(
+    state: &GameState,
+    creature: ObjectId,
+    filter: &TargetFilter,
+    declared: impl Iterator<Item = ObjectId>,
+) -> u32 {
+    let controller = state
+        .objects
+        .get(&creature)
+        .map_or(state.active_player, |obj| obj.controller);
+    let ctx = FilterContext::from_source_with_controller(creature, controller);
+    declared
+        .filter(|other| *other != creature && matches_target_filter(state, *other, filter, &ctx))
+        .count() as u32
+}
+
+/// CR 508.1c + CR 509.1b: the `NeedsCompanions` requirement of `obj` for
+/// `action`, if a functioning static imposes one.
+fn companion_requirements(
+    state: &GameState,
+    obj: &crate::game::game_object::GameObject,
+    action: CombatAloneAction,
+) -> Vec<(u32, TargetFilter)> {
+    super::functioning_abilities::active_static_definitions(state, obj)
+        .filter_map(|sd| match &sd.mode {
+            StaticMode::CombatAlone {
+                action: a,
+                requirement: CombatAloneRequirement::NeedsCompanions { min_others, filter },
+            } if *a == action => Some((*min_others, filter.clone())),
+            _ => None,
+        })
+        .collect()
 }
 
 /// CR 506.3 + CR 508.1b/c: Resolve permanent destination restrictions once
@@ -6813,6 +6944,7 @@ impl AttackDeclarationConstraints {
         let mut requirements = Vec::new();
         let mut needs_companion = HashSet::new();
         let mut must_be_sole = HashSet::new();
+        let mut companion_specs: Vec<(ObjectId, u32, TargetFilter)> = Vec::new();
         for &cid in &candidates {
             let Some(obj) = state.objects.get(&cid) else {
                 continue;
@@ -6928,7 +7060,7 @@ impl AttackDeclarationConstraints {
                 if let StaticMode::CombatAlone {
                     action: CombatAloneAction::Attack,
                     requirement,
-                } = sd.mode
+                } = &sd.mode
                 {
                     match requirement {
                         CombatAloneRequirement::NeedsCompanion => {
@@ -6936,6 +7068,10 @@ impl AttackDeclarationConstraints {
                         }
                         CombatAloneRequirement::MustBeSole => {
                             must_be_sole.insert(cid);
+                        }
+                        // CR 508.1c: resolved against the candidates below.
+                        CombatAloneRequirement::NeedsCompanions { min_others, filter } => {
+                            companion_specs.push((cid, *min_others, filter.clone()));
                         }
                     }
                 }
@@ -6946,6 +7082,23 @@ impl AttackDeclarationConstraints {
             push_player_attack_requirements(state, &candidates, &all_targets, &mut requirements);
         }
 
+        // CR 508.1c: a companion can only be a creature that could attack too.
+        let needs_companions = companion_specs
+            .into_iter()
+            .map(|(creature, min_others, filter)| CompanionNeed {
+                creature,
+                min_others,
+                matching: candidates
+                    .iter()
+                    .copied()
+                    .filter(|other| {
+                        companions_declared_with(state, creature, &filter, std::iter::once(*other))
+                            > 0
+                    })
+                    .collect(),
+            })
+            .collect();
+
         AttackDeclarationConstraints {
             candidates,
             legal_targets,
@@ -6955,6 +7108,7 @@ impl AttackDeclarationConstraints {
             per_permanent_defender_caps: per_permanent_defender_caps(state),
             needs_companion,
             must_be_sole,
+            needs_companions,
         }
     }
 
@@ -7120,6 +7274,8 @@ impl AttackDeclarationConstraints {
             || !self.per_permanent_defender_caps.is_empty()
             || !self.needs_companion.is_empty()
             || !self.must_be_sole.is_empty()
+            // CR 508.1c: "can't attack unless <companions> also attack".
+            || !self.needs_companions.is_empty()
             // CR 508.1d: a conditional requirement couples its whole cohort.
             || !conditional_cohorts(self).is_empty()
             // CR 508.1d: a player-level requirement couples the whole declaration.
@@ -7677,7 +7833,38 @@ enum AttackTargetUniverse {
 /// (`None` when no valid ≥2-attacker terminal is reachable from that state).
 /// The last key member is the [`at_least_one_bits`] set the prefix already
 /// obeys (CR 508.1d player-level requirements).
-type DpSuffixMemo = HashMap<(usize, u32, Vec<u32>, Vec<u32>, u64), Option<AttackAssignment>>;
+type DpSuffixMemo =
+    HashMap<(usize, u32, Vec<u32>, Vec<u32>, u64, Vec<u32>), Option<AttackAssignment>>;
+
+/// CR 508.1c: the scenario-3 DP's `NeedsCompanions` resource, two slots per
+/// [`CompanionNeed`]: whether its creature attacks, and how many of its matching
+/// companions attack (clamped at `min_others`, so equal states share a memo
+/// entry). `cid` attacking advances every need it is the creature or a companion of.
+fn advance_companions(
+    constraints: &AttackDeclarationConstraints,
+    companions: &[u32],
+    cid: ObjectId,
+) -> Vec<u32> {
+    let mut next = companions.to_vec();
+    for (i, need) in constraints.needs_companions.iter().enumerate() {
+        if need.creature == cid {
+            next[2 * i] = 1;
+        }
+        if need.matching.contains(&cid) {
+            next[2 * i + 1] = (next[2 * i + 1] + 1).min(need.min_others);
+        }
+    }
+    next
+}
+
+/// CR 508.1c: every attacking `NeedsCompanions` creature has its companions.
+fn companions_obeyed(constraints: &AttackDeclarationConstraints, companions: &[u32]) -> bool {
+    constraints
+        .needs_companions
+        .iter()
+        .enumerate()
+        .all(|(i, need)| companions[2 * i] == 0 || companions[2 * i + 1] >= need.min_others)
+}
 
 fn best_free_declaration(
     constraints: &AttackDeclarationConstraints,
@@ -7834,6 +8021,14 @@ fn best_declaration_in_variant(
         if constraints.needs_companion.contains(cid) {
             continue;
         }
+        // CR 508.1c: a lone attacker has no companions.
+        if constraints
+            .needs_companions
+            .iter()
+            .any(|need| need.creature == *cid)
+        {
+            continue;
+        }
         if constraints.global_cap == Some(0) {
             continue;
         }
@@ -7898,6 +8093,7 @@ fn best_declaration_in_variant(
                 vec![0; capped.len()],
                 vec![0; capped_permanents.len()],
                 0,
+                vec![0; 2 * constraints.needs_companions.len()],
                 forced_pair,
                 &mut memo,
             ) {
@@ -7961,12 +8157,14 @@ fn dp_best_suffix(
     defender_counts: Vec<u32>,
     permanent_counts: Vec<u32>,
     satisfied: u64,
+    companions: Vec<u32>,
     forced_pair: Option<(ObjectId, AttackTarget)>,
     memo: &mut DpSuffixMemo,
 ) -> Option<AttackAssignment> {
     if idx == dp_targets.len() {
-        // Valid terminal iff the whole declaration has ≥2 attackers.
-        return (used >= 2).then(Vec::new);
+        // Valid terminal iff the whole declaration has ≥2 attackers and every
+        // attacking `NeedsCompanions` creature has its companions (CR 508.1c).
+        return (used >= 2 && companions_obeyed(constraints, &companions)).then(Vec::new);
     }
     let key = (
         idx,
@@ -7974,6 +8172,7 @@ fn dp_best_suffix(
         defender_counts.clone(),
         permanent_counts.clone(),
         satisfied,
+        companions.clone(),
     );
     if let Some(cached) = memo.get(&key) {
         return cached.clone();
@@ -7997,6 +8196,7 @@ fn dp_best_suffix(
             defender_counts.clone(),
             permanent_counts.clone(),
             satisfied,
+            companions.clone(),
             forced_pair,
             memo,
         ) {
@@ -8052,6 +8252,7 @@ fn dp_best_suffix(
             new_counts,
             new_permanent_counts,
             new_satisfied,
+            advance_companions(constraints, &companions, *cid),
             forced_pair,
             memo,
         ) {
@@ -9418,8 +9619,14 @@ pub fn build_declare_attackers_waiting_for(
         .into_iter()
         .collect();
     valid_attack_targets.sort_unstable();
+    let (player, declaring_for) = combat_declaration_seat(
+        state,
+        crate::types::statics::CombatDeclaration::Attackers,
+        state.active_player,
+    );
     crate::types::game_state::WaitingFor::DeclareAttackers {
-        player: state.active_player,
+        player,
+        declaring_for,
         valid_attacker_ids,
         valid_attack_targets,
         valid_attack_targets_by_attacker: Some(valid_attack_targets_by_attacker),
@@ -9441,14 +9648,34 @@ pub fn build_declare_blockers_waiting_for(
     let must_be_blocked_targets =
         must_be_blocked_targets_for_player(state, player, &valid_block_targets);
     let block_capacities = block_capacities(state, &valid_block_targets);
-    crate::types::game_state::WaitingFor::DeclareBlockers {
+    let (chooser, declaring_for) = combat_declaration_seat(
+        state,
+        crate::types::statics::CombatDeclaration::Blockers,
         player,
+    );
+    crate::types::game_state::WaitingFor::DeclareBlockers {
+        player: chooser,
+        declaring_for,
         valid_blocker_ids,
         valid_block_targets,
         block_requirements,
         blocker_constraints,
         must_be_blocked_targets,
         block_capacities,
+    }
+}
+
+/// CR 101.1 + CR 508.1a / CR 509.1a: who submits `declaration` for
+/// `declarer` — `(chooser, Some(declarer))` when an effect gives another
+/// player the choice, `(declarer, None)` otherwise.
+pub fn combat_declaration_seat(
+    state: &GameState,
+    declaration: crate::types::statics::CombatDeclaration,
+    declarer: PlayerId,
+) -> (PlayerId, Option<PlayerId>) {
+    match crate::game::static_abilities::combat_declaration_chooser(state, declaration) {
+        Some(chooser) if chooser != declarer => (chooser, Some(declarer)),
+        _ => (declarer, None),
     }
 }
 
@@ -9473,9 +9700,15 @@ pub fn refresh_combat_declaration_waiting_for(state: &mut GameState) {
             let rebuilt = build_declare_attackers_waiting_for(state);
             state.waiting_for = rebuilt;
         }
-        crate::types::game_state::WaitingFor::DeclareBlockers { player, .. } => {
-            // Copy `player` out before the immutable-borrowing queries below.
-            let player = *player;
+        crate::types::game_state::WaitingFor::DeclareBlockers {
+            player,
+            declaring_for,
+            ..
+        } => {
+            // Copy the defending player out before the immutable-borrowing
+            // queries below (CR 509.1a: the declaration is theirs even when
+            // another player makes its choices).
+            let player = declaring_for.unwrap_or(*player);
             // CR 509.1a-c: rebuild the entire payload from the single
             // builder so this in-place writer (the one `E0063` cannot flag)
             // cannot silently leave a field unpopulated.
@@ -9527,6 +9760,11 @@ pub fn is_landwalk_unblockable(
     // this runs once per attacker × blocker pair, and the full statics sweep
     // per pair was ~6% of an AI decision on a ~465-permanent board
     // (MagicFinder 2026-11-04, Goblin King's mountainwalk against Mountains).
+    //
+    // A `None` qualifier ("creatures with landwalk abilities can be blocked as
+    // though they didn't have those abilities" — Staff of the Ages) cancels
+    // every landwalk (CR 702.14a).
+    let mut cancels_all = false;
     let cancelled: HashSet<&str> = if super::functioning_abilities::static_kind_present(
         state,
         StaticModeKind::IgnoreLandwalkForBlocking,
@@ -9534,12 +9772,19 @@ pub fn is_landwalk_unblockable(
         super::functioning_abilities::game_active_statics(state)
             .filter_map(|(_src, sd)| match &sd.mode {
                 StaticMode::IgnoreLandwalkForBlocking { qualifier: Some(q) } => Some(q.as_str()),
+                StaticMode::IgnoreLandwalkForBlocking { qualifier: None } => {
+                    cancels_all = true;
+                    None
+                }
                 _ => None,
             })
             .collect()
     } else {
         HashSet::new()
     };
+    if cancels_all {
+        return false;
+    }
 
     #[cfg(debug_assertions)]
     for q in &cancelled {
@@ -11032,6 +11277,11 @@ pub fn valid_entry_attack_targets(
         crate::types::ability::EntryAttackDestination::PlayerOrPlaneswalker => targets
             .into_iter()
             .filter(|candidate| !matches!(candidate, AttackTarget::Battle(_)))
+            .collect(),
+        // CR 506.3: a player, never a permanent.
+        crate::types::ability::EntryAttackDestination::PlayerOnly => targets
+            .into_iter()
+            .filter(|candidate| matches!(candidate, AttackTarget::Player(_)))
             .collect(),
         crate::types::ability::EntryAttackDestination::Exact { target } => targets
             .into_iter()
@@ -12876,6 +13126,7 @@ mod tests {
         let valid_attack_targets = get_valid_attack_targets(&state);
         state.waiting_for = crate::types::game_state::WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids,
             valid_attack_targets,
             valid_attack_targets_by_attacker: None,
@@ -16318,6 +16569,7 @@ mod tests {
             per_permanent_defender_caps: Vec::new(),
             needs_companion: needs_companion.into_iter().map(ObjectId).collect(),
             must_be_sole: must_be_sole.into_iter().map(ObjectId).collect(),
+            needs_companions: Vec::new(),
         }
     }
 
@@ -16578,6 +16830,12 @@ mod tests {
                 return false;
             }
             if c.needs_companion.contains(cid) && n < 2 {
+                return false;
+            }
+            if c.needs_companions
+                .iter()
+                .any(|need| need.creature == *cid && !need.obeyed_by(attacks))
+            {
                 return false;
             }
             if !c.legal_targets.get(cid).is_some_and(|ts| ts.contains(t)) {
@@ -18584,6 +18842,7 @@ mod tests {
         // (turns.rs:1369-1370): the creature is sick, so the snapshot is empty.
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: get_valid_attacker_ids(&state),
             valid_attack_targets: get_valid_attack_targets(&state),
             valid_attack_targets_by_attacker: None,
@@ -18662,6 +18921,7 @@ mod tests {
 
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: get_valid_attacker_ids(&state),
             valid_attack_targets: get_valid_attack_targets(&state),
             valid_attack_targets_by_attacker: None,

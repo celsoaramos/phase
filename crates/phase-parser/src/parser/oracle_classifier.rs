@@ -359,6 +359,11 @@ pub(crate) fn should_defer_spell_to_effect(lower: &str) -> bool {
         || scan_contains(lower, "until end of turn")
         || scan_contains(lower, "until your next turn")
         || scan_contains(lower, "this turn")
+        // CR 611.2a: "that combat" — the combat a preceding instruction added
+        // (Illusionist's Gambit: "They can't attack you or planeswalkers you
+        // control that combat") — is likewise a duration of the resolution's
+        // continuous effect.
+        || scan_contains(lower, "that combat")
         // CR 611.2b: "for as long as …" is a duration given to a continuous
         // effect the spell's resolution creates (Immortal Obligation, Soul
         // Partition); an instant's or sorcery's own static abilities never carry
@@ -1204,6 +1209,11 @@ fn is_replacement_pattern_head_scoped(lower: &str) -> bool {
         return true;
     }
 
+    // CR 614.1a + CR 728.1: "You gain life rather than lose life from radiation."
+    if super::oracle_replacement::is_gain_rather_than_lose_life_pattern(lower) {
+        return true;
+    }
+
     if REPLACEMENT_CONTAINS_PATTERNS
         .iter()
         .any(|pattern| scan_contains(lower, pattern))
@@ -1256,7 +1266,8 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
     // CR 614.1c + CR 614.12: "As ~ enters, mill N cards …" (Urborg Lhurgoyf)
     // routes to `parse_replacement_line` (`parse_as_enters_mill`); "As ~
     // enters, exile <cards> …" (Sutured Ghoul, Living Lore) routes there too
-    // (`parse_as_enters_exile_action`).
+    // (`parse_as_enters_exile_action`). CR 702.33d: the mill may be gated on
+    // "if it was kicked, " (Monstrous War-Leech).
     if (
         tag::<_, _, OracleError<'_>>("as "),
         alt((
@@ -1264,7 +1275,7 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
             tag("this creature enters, "),
             tag("this permanent enters, "),
         )),
-        alt((tag("mill "), tag("exile "))),
+        alt((tag("mill "), tag("exile "), tag("if it was kicked, mill "))),
     )
         .parse(lower)
         .is_ok()
@@ -1315,6 +1326,11 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
         && scan_contains(lower, "for mana")
         && scan_contains(lower, "instead")
     {
+        return true;
+    }
+    // CR 106.12b + CR 614.1a: "If a player taps a nonbasic land for mana, it
+    // produces … instead of any other type" — the printed-tapper rewrite.
+    if super::oracle_replacement::parse_tapped_land_mana_rewrite(lower).is_some() {
         return true;
     }
     if scan_contains(lower, "causes you to discard this card")
@@ -1550,8 +1566,14 @@ fn is_as_enters_choose_pattern(lower: &str) -> bool {
     // CR 608.2d + CR 614.1c: "an opponent chooses <named attribute>" — the same
     // entry choice made by an opponent (Callous Oppressor). The builder reads the
     // object phrase through the same `parse_named_choice_object` table.
+    // CR 608.2d + CR 614.12a: "each player chooses <named attribute>" — every
+    // player makes the entry choice (Archangel of Strife).
     let has_opponent_choose = nom_primitives::scan_at_word_boundaries(lower, |i| {
-        let (rest, _) = tag::<_, _, OracleError<'_>>("an opponent chooses ").parse(i)?;
+        let (rest, _) = alt((
+            tag::<_, _, OracleError<'_>>("an opponent chooses "),
+            tag("each player chooses "),
+        ))
+        .parse(i)?;
         if parse_named_choice_object(rest.trim_end().trim_end_matches('.').trim()).is_some()
             || parse_named_choice_object(first_sentence(rest).trim()).is_some()
         {

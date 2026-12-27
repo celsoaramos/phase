@@ -1700,8 +1700,8 @@ fn epic_experiment_binds_its_exiled_set_across_two_sequential_siblings() {
 /// reset keyed on `sub_link` instead of the mode ordinal, this chain fragments
 /// into two tracked sets (`[[1, 1, 2, 2, 3, 4], []]`) and the single-set
 /// precondition in `published_set` fails. The guard value is the FRAGMENTATION,
-/// not the delayed bounce — the bounce is a separately measured runtime no-op
-/// (see the KNOWN GAP note at the end of this test), so no claim rides on it.
+/// not the delayed bounce — the end of this test checks the bounce's own
+/// outcome separately.
 ///
 /// CR 603.7 (delayed triggered ability) + CR 608.2c. Non-modal, so the
 /// mode-boundary machinery is inert here by construction.
@@ -1762,23 +1762,25 @@ fn random_encounter_delayed_bounce_binds_across_two_sequential_siblings() {
 
     advance_until_delayed_triggers_resolve(&mut runner);
 
-    // KNOWN GAP, MEASURED at this tree and NOT caused by this PR: the end-step
-    // return is a no-op. The delayed ability is created carrying an UNBOUND
-    // `Bounce { target: TrackedSet { id: 0 } }` with an empty `targets` list
-    // (dumped), and draining it to the end step produces ZERO `ZoneChanged`
-    // events. Every node of this non-modal card carries
-    // `modal_instruction_ordinal: None` (also dumped), so all four mode-boundary
-    // crossings are inert here by construction and this reading is byte-identical
-    // to the pre-PR engine.
-    //
-    // Pinned rather than omitted, in this file's established canary style: when
-    // the delayed `TrackedSet(0)` binding is fixed, these two assertions go RED
-    // and must be flipped to `Zone::Hand`, not deleted.
+    // CR 603.7c: the delayed "return those creatures" binds the set this
+    // resolution published (the creatures it put onto the battlefield) and
+    // returns them at the end step. Formerly a pinned gap (an unbound
+    // `Bounce { target: TrackedSet { id: 0 } }` that moved nothing); the
+    // creation-time bind and the bounce's tracked-set read now return them.
     for &id in &creatures {
         assert_eq!(
             runner.state().objects[&id].zone,
-            engine::types::zones::Zone::Battlefield,
-            "unchanged from before this PR — see the KNOWN GAP note above"
+            engine::types::zones::Zone::Hand,
+            "CR 603.7c: the reanimated creatures return to their owner's hand"
+        );
+    }
+    // The two milled non-creature cards were never "those creatures": they
+    // stay in the graveyard.
+    for &id in &lib[2..] {
+        assert_eq!(
+            runner.state().objects[&id].zone,
+            engine::types::zones::Zone::Graveyard,
+            "a milled non-creature card is not returned"
         );
     }
 }

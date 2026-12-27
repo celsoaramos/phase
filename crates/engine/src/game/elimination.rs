@@ -971,13 +971,13 @@ pub(crate) fn eliminate_players(
         })
         .flatten();
 
-    // CR 800.4a + CR 725.4 (Matt R7-F3): the designation holder AT DEPARTURE,
+    // CR 800.4a + CR 725.4 + CR 726.4 (Matt R7-F3): the designation holders AT DEPARTURE,
     // captured before any `do_eliminate` runs succession. The control-effect
     // prune below judges a designation-anchored transient by the recipient it
     // was actually giving control to — reading the live designation after
     // succession would see the successor and wrongly keep an effect that was
     // giving the leaver control.
-    let pre_elimination_monarch = state.monarch;
+    let pre_elimination_holders = state.designation_holders();
     // CR 603.10a + CR 603.3a: the observers of the departure as they were
     // immediately before it. The leaving players' objects leave the game in the
     // same event that ends their control effects (CR 800.4a); a look-back
@@ -1020,7 +1020,7 @@ pub(crate) fn eliminate_players(
             end_control_effects_for_leaving_players(
                 state,
                 &leaving_set,
-                pre_elimination_monarch,
+                pre_elimination_holders,
                 events,
             );
 
@@ -3227,10 +3227,10 @@ fn mark_left_game_departures_simultaneous(
 fn end_control_effects_for_leaving_players(
     state: &mut GameState,
     leaving_set: &HashSet<PlayerId>,
-    pre_elimination_monarch: Option<PlayerId>,
+    pre_elimination_holders: crate::types::game_state::DesignationHolders,
     events: &mut Vec<GameEvent>,
 ) {
-    use crate::types::ability::{ContinuousModification, Designation};
+    use crate::types::ability::ContinuousModification;
     use crate::types::identifiers::ObjectId;
 
     // CR 800.4a: any effect giving a LEAVING player control of an object ends,
@@ -3252,12 +3252,11 @@ fn end_control_effects_for_leaving_players(
         // throne, which gives nobody control — keeps the transient for its
         // stated duration; a leaving holder ends it. Whole-TCE prune, matching
         // the plain-steal half: one effect, one lifetime. Exhaustive over
-        // `Designation`: a future leaf breaks the build here by design.
+        // `Designation` (in `DesignationHolders::holder`): a future leaf breaks the
+        // build there by design.
         let designation_gives_leaver_control = e.modifications.iter().any(|m| match m {
             ContinuousModification::ChangeControllerToDesignation { designation } => {
-                let holder = match designation {
-                    Designation::Monarch => pre_elimination_monarch,
-                };
+                let holder = pre_elimination_holders.holder(*designation);
                 holder.is_some_and(|h| leaving_set.contains(&h))
             }
             _ => false,
@@ -4789,6 +4788,7 @@ pub(super) fn retire_finished_game_resolution(state: &mut GameState) {
     // CR 104.1: no later priority window can present queued miracle reveals,
     // remaining paradigm offers, or Gotcha offers, even without a live carrier.
     state.pending_miracle_offers.clear();
+    state.pending_first_draw_reveal_offers = None;
     state.pending_paradigm_remaining_offers = None;
     state.un_actions.pending_offers.clear();
     state.un_actions.gotcha_offers.clear();

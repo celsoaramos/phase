@@ -1030,6 +1030,7 @@ fn declaration_offerable_with_payment_root(
     let terms_state = declaration_payment_terms_state(state, pending);
     let state = terms_state.as_ref().unwrap_or(state);
     let exile_this_way_cost = is_exile_any_number_cost(&cost);
+    let counters_this_way_cost = is_chosen_count_remove_counter_cost(&cost);
     let split = split_declared_mana_addition_and_residual(Some(state), Some(pending), cost)?;
     if let Some(residual) = split.residual.as_ref() {
         if !residual.is_payable_for_spell(state, player, pending.object_id) {
@@ -1085,6 +1086,19 @@ fn declaration_offerable_with_payment_root(
     // prompt is incorrectly skipped and the cast fails at mana payment.
     if exile_this_way_cost {
         total = total.reduced_by_generic(exile_any_number_cost_reduction_capacity(
+            state,
+            player,
+            pending.object_id,
+        ));
+        if !cost_has_x(&total) {
+            super::casting::apply_cost_floor(state, player, pending.object_id, &mut total);
+        }
+    }
+    // CR 601.2f: likewise, the count of counters an optional "remove any number
+    // of counters" cost removes is announced with the cost (Hierophant
+    // Bio-Titan), so the greatest reduction it can earn makes the cast payable.
+    if counters_this_way_cost {
+        total = total.reduced_by_generic(counters_removed_cost_reduction_capacity(
             state,
             player,
             pending.object_id,
@@ -8443,6 +8457,12 @@ pub(crate) fn handle_sacrifice_for_cost(
         chosen,
         "sacrifice cost selection must be live before cost move",
     );
+    // CR 602.2b + CR 701.21a: every chosen permanent is sacrificed to pay this
+    // activation's own cost (a spell's context keeps no tally).
+    pending
+        .ability
+        .context
+        .credit_permanents_sacrificed_for_cost(u32::try_from(chosen.len()).unwrap_or(u32::MAX));
 
     // CR 702.48c / CR 702.119a: Offering and Emerge use different reduction
     // rules, but both must read the sacrificed permanent before it leaves.
@@ -9261,15 +9281,27 @@ fn pay_selected_counter_cost(
     paid_object: Option<ObjectId>,
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
-    let ledger = pending
-        .activation_ability_index
-        .is_some()
-        .then_some(&mut pending.ability.context.cost_removed_counter_amount);
-    let loyalty_ledger = pending
-        .activation_ability_index
-        .is_some()
-        .then_some(&mut pending.ability.context.loyalty_counters_removed);
-    match super::costs::pay_counter_cost_removals(state, removals, ledger, loyalty_ledger, events) {
+    let is_activation = pending.activation_ability_index.is_some();
+    // CR 601.2f + CR 601.2h: a spell keeps no count of its own, but a reduction
+    // "for each counter removed this way" reads this payment's tally.
+    let mut spell_removed: Option<u32> = None;
+    let ledger = if is_activation {
+        Some(&mut pending.ability.context.cost_removed_counter_amount)
+    } else {
+        Some(&mut spell_removed)
+    };
+    let loyalty_ledger =
+        is_activation.then_some(&mut pending.ability.context.loyalty_counters_removed);
+    let progress =
+        super::costs::pay_counter_cost_removals(state, removals, ledger, loyalty_ledger, events);
+    if !is_activation {
+        apply_counters_removed_this_way_cost_reduction(
+            state,
+            &mut pending,
+            spell_removed.unwrap_or(0),
+        );
+    }
+    match progress {
         super::costs::CounterCostRemovalProgress::Complete => {}
         super::costs::CounterCostRemovalProgress::AwaitingReplacementChoice(removal) => {
             pending.mark_activation_cost_committed();
@@ -9400,12 +9432,29 @@ pub(crate) fn resume_counter_cost_removal_payment(
             settled,
         );
     }
-    let ledger = (is_activation && credit_aggregate)
-        .then_some(&mut pending.ability.context.cost_removed_counter_amount);
+    // CR 601.2f + CR 601.2h: a spell's "counter removed this way" reduction
+    // counts the settled removal and every later one of this payment.
+    let mut spell_removed: Option<u32> = None;
+    if !is_activation && credit_aggregate {
+        super::costs::credit_cost_removed_counters(&mut spell_removed, settled);
+    }
+    let ledger = if is_activation {
+        credit_aggregate.then_some(&mut pending.ability.context.cost_removed_counter_amount)
+    } else {
+        Some(&mut spell_removed)
+    };
     let loyalty_ledger =
         is_activation.then_some(&mut pending.ability.context.loyalty_counters_removed);
-    match super::costs::pay_counter_cost_removals(state, remaining, ledger, loyalty_ledger, events)
-    {
+    let progress =
+        super::costs::pay_counter_cost_removals(state, remaining, ledger, loyalty_ledger, events);
+    if !is_activation {
+        apply_counters_removed_this_way_cost_reduction(
+            state,
+            &mut pending,
+            spell_removed.unwrap_or(0),
+        );
+    }
+    match progress {
         super::costs::CounterCostRemovalProgress::Complete => {}
         super::costs::CounterCostRemovalProgress::AwaitingReplacementChoice(removal) => {
             state.pending_cost_move_resume =
@@ -15883,6 +15932,12 @@ fn pay_additional_cost_with_source(
                         "Cannot sacrifice this permanent as a cost".into(),
                     ));
                 }
+                // CR 602.2b + CR 701.21a: the source is sacrificed to pay this
+                // activation's own cost (a spell's context keeps no tally).
+                pending
+                    .ability
+                    .context
+                    .credit_permanents_sacrificed_for_cost(1);
                 // CR 118.3 + CR 616.1: The cost itself has no selection prompt,
                 // but its battlefield-to-graveyard move can still require a
                 // replacement ordering choice. Preserve the automatic tail on
@@ -17826,6 +17881,55 @@ fn apply_sacrificed_this_way_cost_reduction(
     }
 }
 
+/// CR 601.2f + CR 601.2h + CR 122.1: Reduce a spell's total cost by its own
+/// "This spell costs {N} less to cast for each counter removed this way"
+/// reduction once the optional additional cost that removed `removed`
+/// counters is paid (Hierophant Bio-Titan). The count is a fact of this
+/// payment alone, so the cost authority applies it here, as the sacrifice
+/// form above does, and never again.
+fn apply_counters_removed_this_way_cost_reduction(
+    state: &GameState,
+    pending: &mut PendingCast,
+    removed: u32,
+) {
+    if removed == 0 || !pending.ability.context.additional_cost_paid {
+        return;
+    }
+    let spell_id = pending.object_id;
+    let Some(spell_obj) = state.objects.get(&spell_id) else {
+        return;
+    };
+    let ManaCost::Cost {
+        generic: ref mut spell_generic,
+        ..
+    } = pending.cost
+    else {
+        return;
+    };
+    for def in spell_obj.static_definitions.iter_all() {
+        let StaticMode::ModifyCost {
+            mode: CostModifyMode::Reduce,
+            amount: ManaCost::Cost { generic: per, .. },
+            dynamic_count: Some(QuantityRef::AdditionalCostCountersRemoved),
+            ..
+        } = &def.mode
+        else {
+            continue;
+        };
+        if !matches!(def.affected, Some(TargetFilter::SelfRef)) {
+            continue;
+        }
+        let Some(condition) = def.condition.as_ref() else {
+            continue;
+        };
+        if !sacrificed_this_way_condition_matches(state, condition, spell_obj.controller, spell_id)
+        {
+            continue;
+        }
+        *spell_generic = spell_generic.saturating_sub(per.saturating_mul(removed));
+    }
+}
+
 fn sacrificed_this_way_count(
     state: &GameState,
     spell_id: ObjectId,
@@ -17888,6 +17992,81 @@ fn condition_matches_with_additional_cost_paid(
         }),
         _ => super::layers::evaluate_condition(state, condition, controller, spell_id),
     }
+}
+
+/// Whether `cost` removes a count of counters chosen as it is paid ("remove any
+/// number of counters" or "remove X counters", CR 107.3a + CR 601.2b).
+fn is_chosen_count_remove_counter_cost(cost: &AbilityCost) -> bool {
+    matches!(
+        cost,
+        AbilityCost::RemoveCounter {
+            count,
+            target: Some(_),
+            ..
+        } if is_chosen_remove_counter_cost_count(*count)
+    )
+}
+
+/// CR 601.2f + CR 122.1: The greatest generic cost reduction a spell's own
+/// "costs {N} less to cast for each counter removed this way" can earn: every
+/// counter its optional "remove any number of counters" cost could remove.
+fn counters_removed_cost_reduction_capacity(
+    state: &GameState,
+    player: PlayerId,
+    spell_id: ObjectId,
+) -> u32 {
+    let Some(spell) = state.objects.get(&spell_id) else {
+        return 0;
+    };
+    let Some(AdditionalCost::Optional {
+        cost:
+            AbilityCost::RemoveCounter {
+                count,
+                counter_type,
+                target: Some(target),
+                selection,
+            },
+        ..
+    }) = spell.additional_cost.as_ref()
+    else {
+        return 0;
+    };
+    let removable = super::casting::find_eligible_remove_counter_for_cost_targets(
+        state,
+        player,
+        spell_id,
+        None,
+        target,
+        counter_type,
+        *count,
+    )
+    .into_iter()
+    .filter_map(|id| state.objects.get(&id))
+    .map(|obj| {
+        super::casting::removable_counter_count_for_cost_selection(obj, counter_type, *selection)
+    })
+    .fold(0, u32::saturating_add);
+    spell
+        .static_definitions
+        .iter_all()
+        .filter_map(|definition| {
+            let StaticMode::ModifyCost {
+                mode: CostModifyMode::Reduce,
+                amount: ManaCost::Cost { generic, .. },
+                dynamic_count: Some(QuantityRef::AdditionalCostCountersRemoved),
+                ..
+            } = &definition.mode
+            else {
+                return None;
+            };
+            if !matches!(definition.affected, Some(TargetFilter::SelfRef)) {
+                return None;
+            }
+            let condition = definition.condition.as_ref()?;
+            sacrificed_this_way_condition_matches(state, condition, spell.controller, spell_id)
+                .then(|| generic.saturating_mul(removable))
+        })
+        .fold(0, u32::saturating_add)
 }
 
 /// CR 601.2f: Determine the greatest generic cost reduction available from
@@ -18659,6 +18838,26 @@ fn finalize_cast_pre_payment_checks(
         cast_this_way_etb_counter,
         cast_this_way_enters_mods,
     })
+}
+
+/// CR 601.2b: the cost-paid marker a cast variant puts on the spell, for the
+/// alternative costs whose "if this spell's <variant> cost was paid" the spell
+/// reads (CR 702.143a foretell, CR 702.176a impending, CR 702.187b mayhem,
+/// CR 702.35a madness, CR 702.173a freerunning). The single authority for the
+/// finalize-time stamp and for the announcement that routes a cast to the
+/// instruction that cost selects (`casting::select_announced_cast_variant_branch`).
+pub(super) fn cast_variant_paid_marker(
+    casting_variant: CastingVariant,
+) -> Option<crate::types::ability::CastVariantPaid> {
+    use crate::types::ability::CastVariantPaid;
+    match casting_variant {
+        CastingVariant::Foretell => Some(CastVariantPaid::Foretell),
+        CastingVariant::Impending => Some(CastVariantPaid::Impending),
+        CastingVariant::Mayhem => Some(CastVariantPaid::Mayhem),
+        CastingVariant::Madness => Some(CastVariantPaid::Madness),
+        CastingVariant::Freerunning => Some(CastVariantPaid::Freerunning),
+        _ => None,
+    }
 }
 
 /// CR 107.4f + CR 601.2f: Variant of `finalize_cast` that threads explicit per-shard
@@ -19629,47 +19828,14 @@ fn finalize_cast_with_phyrexian_choices_inner(
         super::layers::flush_layers(state);
     }
 
-    if casting_variant == CastingVariant::Foretell {
-        if let Some(obj) = state.objects.get_mut(&object_id) {
-            obj.cast_variant_paid = Some((
-                crate::types::ability::CastVariantPaid::Foretell,
-                state.turn_number,
-            ));
-        }
-    }
-    // CR 702.176a: Tag the stack object so stack resolution can read the impending
-    // cost-paid marker and place time counters when the permanent enters.
-    if casting_variant == CastingVariant::Impending {
-        if let Some(obj) = state.objects.get_mut(&object_id) {
-            obj.cast_variant_paid = Some((
-                crate::types::ability::CastVariantPaid::Impending,
-                state.turn_number,
-            ));
-        }
-    }
-    // CR 702.187b + CR 608.2c: tag the on-stack spell with the mayhem alt-cost
-    // marker so a resolving sorcery's own "if this spell's mayhem cost was paid,
-    // … instead" modal reads it via `ability.source_id`. Sorceries never enter
-    // the battlefield, so the `stack.rs` ETB re-stamp path does not apply — this
-    // finalize-time stamp is authoritative.
-    if casting_variant == CastingVariant::Mayhem {
-        if let Some(obj) = state.objects.get_mut(&object_id) {
-            obj.cast_variant_paid = Some((
-                crate::types::ability::CastVariantPaid::Mayhem,
-                state.turn_number,
-            ));
-        }
-    }
-    // CR 702.35a + CR 702.173a + CR 608.2c: same for madness and
-    // freerunning — a resolving instant or sorcery reads "if this spell's
-    // <variant> cost was paid" off the spell (From Under the Floorboards,
-    // Monastery Raid). A madness permanent is re-stamped in `stack.rs`.
-    let stamped_variant = match casting_variant {
-        CastingVariant::Madness => Some(crate::types::ability::CastVariantPaid::Madness),
-        CastingVariant::Freerunning => Some(crate::types::ability::CastVariantPaid::Freerunning),
-        _ => None,
-    };
-    if let Some(variant) = stamped_variant {
+    // CR 702.143a + CR 702.176a + CR 702.187b + CR 702.35a + CR 702.173a +
+    // CR 608.2c: tag the stack object with the alternative cost it was cast
+    // for, so a resolving spell's "if this spell's <variant> cost was paid"
+    // reads it via `ability.source_id` (foretell, impending time counters,
+    // mayhem, madness, freerunning). Sorceries never enter the battlefield, so
+    // this finalize-time stamp is authoritative for them; a madness permanent
+    // is re-stamped in `stack.rs`.
+    if let Some(variant) = cast_variant_paid_marker(casting_variant) {
         if let Some(obj) = state.objects.get_mut(&object_id) {
             obj.cast_variant_paid = Some((variant, state.turn_number));
         }

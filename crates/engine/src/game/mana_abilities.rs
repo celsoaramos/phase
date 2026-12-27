@@ -1556,6 +1556,7 @@ fn begin_mana_ability_activation(
         state,
         player,
         source.controller_or_owner(),
+        Some(source.id),
         ability_def.activator_filter.as_ref(),
     ) {
         return Err(EngineError::NotYourPriority);
@@ -2622,6 +2623,7 @@ pub(crate) fn mana_ability_ready_without_simulation_gated(
         state,
         player,
         obj.controller_or_owner(),
+        Some(obj.id),
         ability_def.activator_filter.as_ref(),
     ) {
         return false;
@@ -13675,6 +13677,7 @@ mod tests {
             stack_entry: None,
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
         };
         assert!(!is_triggered_mana_ability(&ability, Some(&ev)));
     }

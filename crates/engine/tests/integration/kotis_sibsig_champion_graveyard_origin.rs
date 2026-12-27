@@ -76,6 +76,7 @@ fn parses_one_or_more_of_them_graveyard_origin() {
             zone: Some(Zone::Graveyard),
             controller: None,
             owner: None,
+            ..
         }
     ));
     let execute = trigger.execute.as_deref().expect("Kotis body");

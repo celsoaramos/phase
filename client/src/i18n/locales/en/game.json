@@ -192,6 +192,7 @@
       "title": "Chosen",
       "entry": "{{kind}}: {{value}}",
       "playerValue": "Player {{id}}",
+      "playerLabelValue": "Player {{id}}: {{label}}",
       "twoColorsValue": "{{first}}, {{second}}",
       "unknown": "Unknown",
       "kind": {
@@ -703,6 +704,7 @@
     "onlyForSpellProperty": "Spend only to cast spells with a specific property",
     "impossible": "This mana can't be spent",
     "convokePayment": "Convoke payment",
+    "notForGenericMana": "Can't pay generic costs",
     "grantsProperty": "Grants a property to the spell",
     "grantCantBeCountered": "Spend on this spell to make it uncounterable"
   },
@@ -1360,6 +1362,7 @@
       },
       "impossible": "This mana can't be spent.",
       "convokePayment": "Only for this convoke payment.",
+      "notForGenericMana": "Can't be spent to pay generic mana costs.",
       "anySpell": "any"
     },
     "defiler": {
@@ -2992,6 +2995,13 @@
     "subtitle_other": "You may reveal the top {{count}} cards. Same-named cards can be cast free; the rest go to the bottom.",
     "reveal_one": "Reveal {{count}} card",
     "reveal_other": "Reveal {{count}} cards",
+    "decline": "Don't reveal"
+  },
+  "firstDrawReveal": {
+    "eyebrow": "First draw",
+    "title": "Reveal the card you drew?",
+    "subtitle": "You may reveal the first card you drew this turn for this ability.",
+    "reveal": "Reveal it",
     "decline": "Don't reveal"
   },
   "sandboxTools": {

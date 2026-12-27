@@ -717,6 +717,12 @@ pub enum ManaRestriction {
     /// Parameterized over the action class so one variant covers every
     /// restrictable special action (door unlock today; extensible).
     OnlyForSpecialAction(SpecialAction),
+    /// CR 106.6 + CR 107.4b: "This mana can't be spent to pay generic mana
+    /// costs" (Jegantha, the Wellspring). Unlike the other restrictions this
+    /// one doesn't depend on what is being paid for: the mana pays only
+    /// colored, colorless and other non-generic symbols of any cost, never a
+    /// generic symbol (numerical, {X}, or the generic half of a hybrid symbol).
+    NotForGenericMana,
     /// A source-dependent template could not resolve a required choice. This
     /// remains attached to the produced mana rather than being dropped so the
     /// resulting unit is unspendable instead of accidentally unrestricted.
@@ -993,6 +999,8 @@ impl ManaRestriction {
             ManaRestriction::OnlyForSpecialAction(_) => false,
             ManaRestriction::Impossible => false,
             ManaRestriction::ConvokePayment => true,
+            // CR 107.4b: restricts which symbols the mana pays, not the spell.
+            ManaRestriction::NotForGenericMana => true,
         }
     }
 
@@ -1042,6 +1050,8 @@ impl ManaRestriction {
             },
             // Activation-only mana always allows ability activation.
             ManaRestriction::OnlyForActivation => true,
+            // CR 107.4b: restricts which symbols the mana pays, not the payment.
+            ManaRestriction::NotForGenericMana => true,
             // CR 106.6: Tag-scoped mana — payable only for an activation whose
             // ability carries the matching keyword tag (Quinjet → power-up).
             ManaRestriction::OnlyForTaggedActivation(required_tag) => {
@@ -1095,7 +1105,9 @@ impl ManaRestriction {
     pub fn allows_special_action(&self, action: SpecialAction) -> bool {
         match self {
             ManaRestriction::OnlyForSpecialAction(allowed) => *allowed == action,
-            ManaRestriction::CannotCastSpellFromZone(_) => true,
+            ManaRestriction::CannotCastSpellFromZone(_) | ManaRestriction::NotForGenericMana => {
+                true
+            }
             ManaRestriction::OnlyForTypeSpellsOrAbilities { ability, .. } => match ability {
                 AbilityActivationScope::AnyNonSpellPayment => true,
                 AbilityActivationScope::OfSpellType | AbilityActivationScope::Any => false,
@@ -1486,6 +1498,13 @@ pub struct ManaShape {
 }
 
 impl ManaShape {
+    /// CR 107.4b + CR 106.6: Whether this mana is barred from paying generic
+    /// symbols ("This mana can't be spent to pay generic mana costs").
+    pub fn cannot_pay_generic(&self) -> bool {
+        self.restrictions
+            .contains(&ManaRestriction::NotForGenericMana)
+    }
+
     pub fn with_pip(self, pip_id: ManaPipId) -> ManaUnit {
         let ManaShape {
             color,

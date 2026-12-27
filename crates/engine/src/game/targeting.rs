@@ -2700,6 +2700,21 @@ fn target_ref_matches_resolved_filter(
     target_ref_matches_resolved_filter_with_context(state, &target_filter, target, &ctx)
 }
 
+/// CR 115.7a: whether `target` satisfies an effect's restriction on a new
+/// target ("The new target must be a creature."), read for `controller` and
+/// `source_id` through the same zone- and player-aware legality door explicit
+/// targets use.
+pub(crate) fn target_ref_matches_restriction(
+    state: &GameState,
+    restriction: &TargetFilter,
+    target: &TargetRef,
+    source_id: ObjectId,
+    controller: PlayerId,
+) -> bool {
+    let ctx = super::filter::FilterContext::from_source_with_controller(source_id, controller);
+    target_ref_matches_resolved_filter_with_context(state, restriction, target, &ctx)
+}
+
 fn target_ref_matches_resolved_filter_with_context(
     state: &GameState,
     target_filter: &TargetFilter,
@@ -2960,7 +2975,10 @@ pub(crate) fn resolution_bound_attachment_hosts(
 fn names_resolution_bound_host(ability: &ResolvedAbility, recipient: &TargetFilter) -> bool {
     ability.target_choice_timing == TargetChoiceTiming::Resolution
         && ability.targets.is_empty()
-        && recipient.contains_source_attachment_host()
+        && (recipient.contains_source_attachment_host()
+            // CR 303.4b + CR 400.7j: an attached-set population ("enchanted
+            // creature and all Auras attached to it") binds its host leg.
+            || recipient.attached_set_host_leg().is_some())
 }
 
 fn live_host_meets_recipient(
@@ -2977,7 +2995,10 @@ fn live_host_meets_recipient(
         && super::filter::matches_target_filter(
             state,
             host,
-            &recipient.without_source_attachment_host(),
+            &recipient
+                .attached_set_host_leg()
+                .unwrap_or(recipient)
+                .without_source_attachment_host(),
             &ctx,
         )
 }
@@ -3027,9 +3048,12 @@ pub(crate) fn bind_resolution_attachment_hosts(
     state: &GameState,
     ability: &ResolvedAbility,
 ) -> ResolutionHostBinding {
+    // CR 303.4b + CR 400.7j: an attached-set mass move keeps its population
+    // in the hidden mass target; its host leg is the host it binds.
     let Some(recipient) = ability
         .effect
         .target_filter()
+        .or_else(|| crate::types::ability::mass_population_target(&ability.effect))
         .filter(|recipient| names_resolution_bound_host(ability, recipient))
     else {
         return ResolutionHostBinding::NotApplicable;
@@ -3525,6 +3549,12 @@ pub(crate) fn resolve_event_context_target_for_event_or_state(
                     crate::types::events::GameEvent::ZoneChanged { object_id, .. }
                         if *object_id != source_id =>
                     {
+                        return Some(TargetRef::Object(*object_id));
+                    }
+                    // CR 701.20a + CR 603.2: "that card" on a "whenever you reveal
+                    // … this way" trigger of a first-draw reveal is the revealed
+                    // card (God-Eternal Kefnet's "copy that card").
+                    crate::types::events::GameEvent::FirstDrawRevealed { object_id, .. } => {
                         return Some(TargetRef::Object(*object_id));
                     }
                     // CR 701.17c + CR 603.2: "that card" on a mill trigger is the
@@ -4168,6 +4198,9 @@ pub(crate) fn extract_source_from_event(
         GameEvent::ZoneChanged { object_id, .. } => Some(*object_id),
         GameEvent::PermanentTapped { object_id, .. } => Some(*object_id),
         GameEvent::PermanentUntapped { object_id } => Some(*object_id),
+        // CR 701.20a + CR 603.2: "that card" in a "Whenever you reveal … this
+        // way" trigger is the revealed first draw.
+        GameEvent::FirstDrawRevealed { object_id, .. } => Some(*object_id),
         // CR 106.3 + CR 605.1a: For TapsForMana triggers, "that land" / "that permanent"
         // resolves to the mana source — the land/permanent being tapped for mana.
         GameEvent::ManaAdded { source_id, .. } => Some(*source_id),
@@ -4419,6 +4452,7 @@ pub(crate) fn extract_target_object_from_event(
         | GameEvent::CombatTaxDeclined { .. }
         | GameEvent::OptionalEffectDeclined { .. }
         | GameEvent::CumulativeUpkeepUnpaid { .. }
+        | GameEvent::UpkeepCostPaid { .. }
         | GameEvent::VehicleCrewed { .. }
         | GameEvent::Stationed { .. }
         | GameEvent::Saddled { .. }
@@ -4430,6 +4464,7 @@ pub(crate) fn extract_target_object_from_event(
         | GameEvent::TurnedFaceUp { .. }
         | GameEvent::TurnedFaceDown { .. }
         | GameEvent::CardsRevealed { .. }
+        | GameEvent::FirstDrawRevealed { .. }
         | GameEvent::ChosenNumbersRevealed { .. }
         | GameEvent::CombatDamageDealtToPlayer { .. }
         | GameEvent::PlayerEliminated { .. }
@@ -4536,6 +4571,8 @@ pub fn extract_player_from_event(
         GameEvent::ManaAbilityProduced { player_id, .. } => Some(*player_id),
         GameEvent::CardsDrawn { player_id, .. } => Some(*player_id),
         GameEvent::CardDrawn { player_id, .. } => Some(*player_id),
+        // CR 701.20a: the player who revealed their first draw.
+        GameEvent::FirstDrawRevealed { player, .. } => Some(*player),
         GameEvent::Discarded { player_id, .. } => Some(*player_id),
         // CR 701.17a: "that player" is the player whose library the card left.
         // CR 400.3 + CR 401.1: a library holds its owner's cards, so for a
@@ -4647,6 +4684,8 @@ pub fn extract_player_from_event(
         // cumulative upkeep" trigger is the player whose non-payment is the
         // trigger event.
         GameEvent::CumulativeUpkeepUnpaid { player, .. } => Some(*player),
+        // CR 702.24a + CR 702.30a: the player who paid the upkeep cost.
+        GameEvent::UpkeepCostPaid { player, .. } => Some(*player),
         _ => None,
     }
 }
@@ -4945,6 +4984,16 @@ fn stack_ability_matches_filter(
                     filter,
                     true,
                 ),
+                // CR 113.7 + CR 601.2c: "activated ability from an artifact
+                // source" is legal only while the ability's source matches.
+                FilterProp::AbilitySourceMatches { filter } => {
+                    super::filter::stack_entry_source_matches(
+                        state,
+                        entry,
+                        filter,
+                        &super::filter::FilterContext::from_source(state, source_id),
+                    )
+                }
                 _ => true,
             })
         }
@@ -5214,6 +5263,7 @@ fn is_restricted_from_source(
             source_controller,
             obj.controller,
             target_filter,
+            &state.all_creature_types,
         )
     };
     // 1. `obj`'s own self-referential restriction (Suq'Ata Firewalker), printed
@@ -5247,7 +5297,9 @@ fn is_restricted_from_source(
 /// CR 115.4 + CR 112.1: is the targeting source a spell (rather than an
 /// activated or triggered ability)? A triggered ability's resolved form is also
 /// `AbilityKind::Spell`, so the trigger context decides; without an ability in
-/// context, a source on the stack is a spell.
+/// context, a source on the stack is a spell, and so is one still being cast
+/// (CR 601.2a: an announced spell is a spell while its targets are chosen,
+/// CR 601.2c — e.g. an Aura spell choosing what to enchant).
 fn targeting_source_is_spell(
     state: &GameState,
     target_ctx: &super::filter::FilterContext,
@@ -5263,7 +5315,7 @@ fn targeting_source_is_spell(
                 && ability.trigger_definition_ref.is_none()
                 && source.zone != Zone::Battlefield
         }
-        None => source.zone == Zone::Stack,
+        None => source.zone == Zone::Stack || source.spell_announcement.is_some(),
     }
 }
 
@@ -5277,8 +5329,9 @@ pub(crate) fn targeting_restriction_matches(
     source_controller: PlayerId,
     protected_controller: PlayerId,
     target_filter: Option<&TargetFilter>,
+    all_creature_types: &[String],
 ) -> bool {
-    use crate::types::statics::TargetingSourceQuality;
+    use crate::types::statics::{TargetingSourceQuality, TargetingSourceTypeWord};
     if restriction.opponents_only && source_controller == protected_controller {
         return false;
     }
@@ -5294,6 +5347,19 @@ pub(crate) fn targeting_restriction_matches(
         TargetingSourceQuality::CanTargetOnlySubtype { subtype } => {
             target_filter.is_some_and(|filter| filter_targets_only_subtype(filter, subtype))
         }
+        // CR 205.2a + CR 205.3: the source's own type line. A subtype reads
+        // through the type authority, so a changeling (CR 702.73a) source is
+        // every creature type.
+        TargetingSourceQuality::HasType { word } => match word {
+            TargetingSourceTypeWord::CardType { card_type } => {
+                source.card_types.core_types.contains(card_type)
+            }
+            TargetingSourceTypeWord::Subtype { subtype } => super::filter::type_filter_matches(
+                &crate::types::ability::TypeFilter::Subtype(subtype.clone()),
+                source,
+                all_creature_types,
+            ),
+        },
         TargetingSourceQuality::Any => true,
     }
 }
@@ -11151,6 +11217,7 @@ mod tests {
             stack_entry,
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
         };
 
         state.current_trigger_event = Some(activation(Some(ObjectId(100))));
@@ -11315,6 +11382,7 @@ mod tests {
             stack_entry: None,
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
         };
         assert_eq!(extract_player_from_event(&event, &state), Some(PlayerId(1)));
     }

@@ -455,6 +455,7 @@ pub enum InteractionManaRestriction {
     },
     Impossible,
     ConvokePayment,
+    NotForGenericMana,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

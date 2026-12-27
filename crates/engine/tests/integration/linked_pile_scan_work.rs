@@ -4,7 +4,7 @@
 //! one pile per source); a candidate outside exile never reads it (CR 400.7: a card not in exile
 //! cannot be an exiled-with card); and every answer is the one the direct per-candidate probe
 //! gives. Nested quantity reads still look up per candidate as on main: a `Cmc` threshold through
-//! `resolve_filter_threshold`, an `ObjectScope::OwnedLinkedExileCard` read through
+//! `resolve_filter_threshold`, an `ObjectScope::LinkedExileCard { selector: OwnedByController }` read through
 //! `linked_exile_cards_for_source`.
 //!
 //! The instrument is `filter::link_store_work().scans`, counted at `links_for_reader`, the one

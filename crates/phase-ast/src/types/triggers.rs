@@ -147,6 +147,8 @@ pub enum TriggerEventKey {
     Exiled,
     /// CR 701.20: A card was revealed.
     Revealed,
+    /// CR 701.20a + CR 121.1: a first-draw reveal static revealed a drawn card.
+    FirstDrawRevealed,
     /// CR 602.1 (activated abilities) + CR 603.1 (triggered abilities):
     /// keyword-activated, ability-copy, and ninjutsu activation events.
     AbilityOrCopyActivated,
@@ -241,6 +243,7 @@ impl TriggerEventKey {
             | Self::TurnStarted
             | Self::Exiled
             | Self::Revealed
+            | Self::FirstDrawRevealed
             | Self::AbilityOrCopyActivated
             | Self::Renowned
             | Self::BecomesMonstrous
@@ -300,14 +303,18 @@ pub enum AttackTargetFilter {
     /// `PlayerOrPlaneswalker`, which excludes battles. Control of the defended
     /// planeswalker/battle is compared per CR 109.4.
     PlayerOrPermanents,
-    /// CR 508.1a + CR 725.1: "attacks the monarch" — a Player-type attack whose
-    /// defending player must currently hold the monarch designation
-    /// (`state.monarch`). The monarch is a single dynamic player identity, so
-    /// unlike the other scope variants this cannot be evaluated by the pure type
-    /// matcher — it is resolved in the stateful `attack_target_matches` against
-    /// `state.monarch` (The Spear of Bashenga). If there is no monarch
-    /// (CR 725.1 — no monarch until an effect creates one), it never matches.
-    Monarch,
+    /// CR 508.1a + CR 725.1 + CR 726.1: "attacks the monarch" / "attack the
+    /// player who has the initiative" — a Player-type attack whose defending
+    /// player must currently hold `designation`. The holder is a single dynamic
+    /// player identity, so unlike the other scope variants this cannot be
+    /// evaluated by the pure type matcher — it is resolved in the stateful
+    /// `attack_target_matches` against the live holder (The Spear of Bashenga,
+    /// Loot Dispute). While nobody holds it (CR 725.1 / CR 726.1 — no monarch or
+    /// initiative until an effect creates one), it never matches. The legacy
+    /// unit tag `"Monarch"` decodes to the monarch holder.
+    DesignationHolder {
+        designation: crate::types::ability::Designation,
+    },
     /// CR 508.1c + CR 508.6: "a player it has already attacked this turn" — the
     /// self-referential attack restriction that lets a creature untap into an
     /// additional combat phase without re-attacking the same opponent
@@ -366,6 +373,11 @@ impl<'de> serde::de::Visitor<'de> for AttackTargetFilterVisitor {
             // `Planeswalker` filter was only ever every planeswalker the
             // protected player controls.
             "Planeswalker" => Ok(AttackTargetFilter::Planeswalker { subtype: None }),
+            // CR 725.1: before the designation axis existed, the unit `Monarch`
+            // filter was the only designation-holder defender.
+            "Monarch" => Ok(AttackTargetFilter::DesignationHolder {
+                designation: crate::types::ability::Designation::Monarch,
+            }),
             other => {
                 AttackTargetFilter::deserialize(IntoDeserializer::<E>::into_deserializer(other))
             }
@@ -396,6 +408,37 @@ pub enum PlaneswalkRole {
     From,
     To,
     Any,
+}
+
+/// CR 702.24a + CR 702.30a: the upkeep-cost keyword whose payment an
+/// [`TriggerMode::UpkeepCostPaid`] trigger watches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum UpkeepCostKeyword {
+    /// CR 702.24a: "Then you may pay [cost] for each age counter on it."
+    CumulativeUpkeep,
+    /// CR 702.30a: "sacrifice it unless you pay [cost]."
+    Echo,
+}
+
+impl UpkeepCostKeyword {
+    /// CR 702.24a + CR 702.30a: the keyword origin of an ability whose
+    /// pay-or-sacrifice instruction is this keyword's upkeep cost.
+    pub fn from_ability_tag(tag: AbilityTag) -> Option<Self> {
+        match tag {
+            AbilityTag::CumulativeUpkeep => Some(Self::CumulativeUpkeep),
+            AbilityTag::Echo => Some(Self::Echo),
+            AbilityTag::Boast
+            | AbilityTag::Evolve
+            | AbilityTag::Exhaust
+            | AbilityTag::Outlast
+            | AbilityTag::Cycling
+            | AbilityTag::Backup
+            | AbilityTag::PowerUp
+            | AbilityTag::Equip
+            | AbilityTag::Augment
+            | AbilityTag::ClassLevel => None,
+        }
+    }
 }
 
 /// CR 603.2 + CR 603.3a + CR 109.5: which endpoint of a control change a
@@ -589,6 +632,11 @@ pub enum TriggerMode {
     MilledAll,
     Exiled,
     Revealed,
+    /// CR 701.20a + CR 121.1 + CR 603.2: "Whenever you reveal a <type> card
+    /// this way" — the trigger source's own first-draw reveal static
+    /// (`StaticMode::RevealFirstDraw`) revealed the first card its controller
+    /// drew this turn, and that card matches `valid_card`.
+    FirstDrawRevealed,
     /// CR 701.24: Triggers when a library is shuffled.
     Shuffled,
 
@@ -610,6 +658,14 @@ pub enum TriggerMode {
     CumulativeUpkeepUnpaid,
     /// CR 702.30: Echo trigger.
     PayEcho,
+    /// CR 702.24a + CR 702.30a + CR 603.2: "Whenever you pay ~'s cumulative
+    /// upkeep" / "When ~'s echo cost is paid" — the controller paid the
+    /// keyword's upkeep cost, so the permanent stays. Matches
+    /// `GameEvent::UpkeepCostPaid` of the same keyword for the permanent named
+    /// by `valid_card`.
+    UpkeepCostPaid {
+        keyword: UpkeepCostKeyword,
+    },
 
     // Tokens — CR 111 (Tokens)
     /// CR 111.1: Triggers when a token is created.
@@ -986,6 +1042,7 @@ impl TriggerMode {
             | TriggerMode::MilledAll
             | TriggerMode::Exiled
             | TriggerMode::Revealed
+            | TriggerMode::FirstDrawRevealed
             | TriggerMode::Shuffled
             | TriggerMode::LifeGained
             | TriggerMode::LifeLost
@@ -994,6 +1051,7 @@ impl TriggerMode {
             | TriggerMode::PayLife
             | TriggerMode::PayCumulativeUpkeep
             | TriggerMode::CumulativeUpkeepUnpaid
+            | TriggerMode::UpkeepCostPaid { .. }
             | TriggerMode::PayEcho
             | TriggerMode::TokenCreated
             | TriggerMode::TokenCreatedOnce
@@ -1300,6 +1358,7 @@ impl FromStr for TriggerMode {
             },
             "Proliferate" => TriggerMode::Proliferate,
             "Revealed" => TriggerMode::Revealed,
+            "FirstDrawRevealed" => TriggerMode::FirstDrawRevealed,
             "RingTemptsYou" => TriggerMode::RingTemptsYou,
             "RolledDie" => TriggerMode::RolledDie,
             "RolledDieOnce" => TriggerMode::RolledDieOnce,

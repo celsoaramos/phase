@@ -20,85 +20,85 @@ expression: "&lowered"
       "sub_ability": {
         "kind": "Spell",
         "effect": {
-          "type": "GenericEffect",
-          "static_abilities": [
-            {
-              "mode": "CantBeRegenerated",
-              "affected": {
-                "type": "ParentTarget"
+          "type": "AddTargetReplacement",
+          "replacement": {
+            "event": "Moved",
+            "execute": {
+              "kind": "Spell",
+              "effect": {
+                "type": "ChangeZone",
+                "origin": "Battlefield",
+                "destination": "Exile",
+                "target": {
+                  "type": "SelfRef"
+                },
+                "owner_library": false,
+                "enter_transformed": false,
+                "enter_tapped": false,
+                "enters_attacking": false
               },
-              "modifications": [
-                {
-                  "type": "AddStaticMode",
-                  "mode": "CantBeRegenerated"
-                }
-              ],
+              "cost": null,
+              "sub_ability": null,
+              "duration": null,
+              "description": null,
+              "target_prompt": null,
               "condition": null,
-              "affected_zone": null,
-              "effect_zone": null,
-              "active_zones": [],
-              "characteristic_defining": false,
-              "description": null
+              "optional_targeting": false,
+              "optional": false,
+              "forward_result": false
+            },
+            "mode": {
+              "type": "Mandatory"
+            },
+            "valid_card": {
+              "type": "SelfRef"
+            },
+            "description": null,
+            "condition": null,
+            "destination_zone": "Graveyard",
+            "consume_on_apply": true,
+            "expiry": {
+              "type": "EndOfTurn"
             }
-          ],
-          "duration": "UntilEndOfTurn",
+          },
           "target": {
-            "type": "TrackedSet",
-            "id": 0
+            "type": "Any"
           }
         },
         "cost": null,
         "sub_ability": {
           "kind": "Spell",
           "effect": {
-            "type": "AddTargetReplacement",
-            "replacement": {
-              "event": "Moved",
-              "execute": {
-                "kind": "Spell",
-                "effect": {
-                  "type": "ChangeZone",
-                  "origin": "Battlefield",
-                  "destination": "Exile",
-                  "target": {
-                    "type": "SelfRef"
-                  },
-                  "owner_library": false,
-                  "enter_transformed": false,
-                  "enter_tapped": false,
-                  "enters_attacking": false
+            "type": "GenericEffect",
+            "static_abilities": [
+              {
+                "mode": "CantBeRegenerated",
+                "affected": {
+                  "type": "ParentTarget"
                 },
-                "cost": null,
-                "sub_ability": null,
-                "duration": null,
-                "description": null,
-                "target_prompt": null,
+                "modifications": [
+                  {
+                    "type": "AddStaticMode",
+                    "mode": "CantBeRegenerated"
+                  }
+                ],
                 "condition": null,
-                "optional_targeting": false,
-                "optional": false,
-                "forward_result": false
-              },
-              "mode": {
-                "type": "Mandatory"
-              },
-              "valid_card": {
-                "type": "SelfRef"
-              },
-              "description": null,
-              "condition": null,
-              "destination_zone": "Graveyard",
-              "consume_on_apply": true,
-              "expiry": {
-                "type": "EndOfTurn"
+                "affected_zone": null,
+                "effect_zone": null,
+                "active_zones": [],
+                "characteristic_defining": false,
+                "description": null
               }
-            },
+            ],
+            "duration": "UntilEndOfTurn",
             "target": {
-              "type": "Any"
+              "type": "TrackedSet",
+              "id": 0
             }
           },
           "cost": null,
           "sub_ability": null,
-          "duration": null,
+          "duration": "UntilEndOfTurn",
           "description": null,
           "target_prompt": null,
           "condition": {
@@ -111,13 +111,14 @@ expression: "&lowered"
               "controller": null,
               "properties": []
             },
-            "use_lki": true
+            "use_lki": true,
+            "subject_slot": 0
           },
           "optional_targeting": false,
           "optional": false,
           "forward_result": false
         },
-        "duration": "UntilEndOfTurn",
+        "duration": null,
         "description": null,
         "target_prompt": null,
         "condition": {
@@ -130,7 +131,8 @@ expression: "&lowered"
             "controller": null,
             "properties": []
           },
-          "use_lki": true
+          "use_lki": true,
+          "subject_slot": 0
         },
         "optional_targeting": false,
         "optional": false,

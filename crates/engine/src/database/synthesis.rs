@@ -5803,7 +5803,7 @@ fn build_double_team_trigger() -> TriggerDefinition {
 }
 
 fn build_echo_trigger(cost: EchoCost) -> TriggerDefinition {
-    let sac = AbilityDefinition::new(
+    let mut sac = AbilityDefinition::new(
         AbilityKind::Spell,
         Effect::Sacrifice {
             target: TargetFilter::SelfRef,
@@ -5811,6 +5811,10 @@ fn build_echo_trigger(cost: EchoCost) -> TriggerDefinition {
             min_count: 0,
         },
     );
+    // CR 702.30a: the keyword origin rides the resolution context to the
+    // pay-or-sacrifice instruction, so paying it is reported as "~'s echo cost
+    // is paid".
+    sac.ability_tag = Some(AbilityTag::Echo);
     let mut trigger = TriggerDefinition::new(TriggerMode::PayEcho)
         .phase(Phase::Upkeep)
         .valid_target(TargetFilter::Controller)
@@ -6180,6 +6184,7 @@ fn build_provoke_trigger() -> TriggerDefinition {
             target: TargetFilter::ParentTarget,
             attacker: Some(crate::types::ability::ForceBlockAttackerRef::Source),
             duration: Duration::UntilEndOfCombat,
+            scope: crate::types::ability::EffectScope::Single,
         },
     )
     .description(
@@ -16419,6 +16424,7 @@ mod provoke_synthesis_tests {
                     target: TargetFilter::ParentTarget,
                     attacker: Some(crate::types::ability::ForceBlockAttackerRef::Source),
                     duration: Duration::UntilEndOfCombat,
+                    scope: crate::types::ability::EffectScope::Single,
                 }
             ),
             "sub-ability must force-block the parent (untapped) target via ParentTarget, got {:?}",
@@ -18683,6 +18689,7 @@ mod myriad_runtime_tests {
         state.priority_player = PlayerId(0);
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![],
             valid_attack_targets: vec![],
             valid_attack_targets_by_attacker: None,
@@ -19445,8 +19452,9 @@ mod cumulative_upkeep_synthesis_tests {
             "Composite of Mana costs must install exactly one cumulative-upkeep trigger"
         );
 
-        // Mixed Composite is not currently payable end-to-end.
-        let composite_mixed_kw = Keyword::CumulativeUpkeep(AbilityCost::Composite {
+        // CR 118.3 + CR 702.24a: mana then life ("Pay {B} and 1 life" —
+        // Infernal Darkness) is paid in sequence, so it installs.
+        let composite_mana_life_kw = Keyword::CumulativeUpkeep(AbilityCost::Composite {
             costs: vec![
                 AbilityCost::Mana {
                     cost: ManaCost::generic(1),
@@ -19457,9 +19465,27 @@ mod cumulative_upkeep_synthesis_tests {
             ],
         });
         assert_eq!(
+            KeywordTriggerInstaller::triggers_for(&composite_mana_life_kw).len(),
+            1,
+            "a Mana-then-PayLife Composite must install exactly one cumulative-upkeep trigger"
+        );
+
+        // Any other mixed Composite (here life before mana) has no sequenced
+        // payment and stays unsupported.
+        let composite_mixed_kw = Keyword::CumulativeUpkeep(AbilityCost::Composite {
+            costs: vec![
+                AbilityCost::PayLife {
+                    amount: QuantityExpr::Fixed { value: 1 },
+                },
+                AbilityCost::Mana {
+                    cost: ManaCost::generic(1),
+                },
+            ],
+        });
+        assert_eq!(
             KeywordTriggerInstaller::triggers_for(&composite_mixed_kw).len(),
             0,
-            "mixed Composite costs must remain unsupported until sequenced payment exists"
+            "mixed Composite costs other than mana-then-life must remain unsupported"
         );
     }
 }
