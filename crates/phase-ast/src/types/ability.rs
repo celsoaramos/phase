@@ -46659,6 +46659,12 @@ pub enum TriggerCondition {
     /// CR 606.4 + CR 603.4: "if you removed N or more loyalty counters to activate it".
     /// Reads the actual loyalty-only removal from that activation's event snapshot.
     LoyaltyCountersRemovedAtLeast { minimum: u32 },
+    /// CR 602.2b + CR 701.21a + CR 603.4: "if one or more permanents were
+    /// sacrificed to activate it". Reads how many permanents the activation's own
+    /// cost sacrificed, from that activation's event snapshot. A permanent
+    /// sacrificed to pay a mana ability's cost while paying for the activation is
+    /// that mana ability's payment, not this one's (CR 605.3b), so it never counts.
+    PermanentsSacrificedToActivateAtLeast { minimum: u32 },
 
     /// CR 700.4 + CR 120.1: "a creature dealt damage by ~ this turn dies" — death trigger
     /// gated on the dying creature having been dealt damage by the trigger source this turn.
@@ -47194,6 +47200,9 @@ pub enum TriggerConditionAnchor<'a> {
     OwnTriggerDefinition,
     /// CR 603.4: the exact loyalty activation event and its completed payment result.
     LoyaltyActivationEvent,
+    /// CR 602.2b + CR 603.4: the exact activation event and the count of
+    /// permanents its completed payment sacrificed.
+    SacrificeActivationEvent,
     /// CR 506.6 + CR 508.1b + CR 603.4: a same-attack-target co-attacker leaf
     /// requires active combat AND a resolvable `AttackTarget` for the excluded
     /// attacking creature; without both, the leaf is unanswerable (never false),
@@ -47265,6 +47274,7 @@ impl TriggerCondition {
             | TriggerCondition::CastVariantPaidPersistent { .. }
             | TriggerCondition::ActivatedAbilityIsNonMana
             | TriggerCondition::LoyaltyCountersRemovedAtLeast { .. }
+            | TriggerCondition::PermanentsSacrificedToActivateAtLeast { .. }
             | TriggerCondition::DealtDamageBySourceThisTurn
             | TriggerCondition::DealtDamageThisTurnBySource { .. }
             | TriggerCondition::FirstTimeObjectTappedThisTurn
@@ -47387,6 +47397,9 @@ impl TriggerCondition {
             }
             TriggerCondition::LoyaltyCountersRemovedAtLeast { .. } => {
                 Some(TriggerConditionAnchor::LoyaltyActivationEvent)
+            }
+            TriggerCondition::PermanentsSacrificedToActivateAtLeast { .. } => {
+                Some(TriggerConditionAnchor::SacrificeActivationEvent)
             }
             TriggerCondition::MinCoAttackers {
                 scope: CoAttackerScope::SameAttackTarget,

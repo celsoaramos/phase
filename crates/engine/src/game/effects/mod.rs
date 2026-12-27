@@ -14588,6 +14588,7 @@ fn trigger_condition_reads_filter_population(
         | TriggerCondition::CastVariantPaidPersistent { .. }
         | TriggerCondition::ActivatedAbilityIsNonMana
         | TriggerCondition::LoyaltyCountersRemovedAtLeast { .. }
+        | TriggerCondition::PermanentsSacrificedToActivateAtLeast { .. }
         | TriggerCondition::DealtDamageBySourceThisTurn
         | TriggerCondition::FirstTimeObjectTappedThisTurn
         | TriggerCondition::ObjectTappedByAttackDeclaration

@@ -34263,3 +34263,154 @@ fn town_razer_tyrant_strips_the_land_and_taxes_its_controller() {
     assert_eq!(town_razer(false), ((1, 1), Zone::Battlefield, 2));
     assert_eq!(town_razer(true), ((1, 1), Zone::Graveyard, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Ashnod the Uncaring — "Whenever you activate an ability of an artifact or
+// creature that isn't a mana ability, if one or more permanents were
+// sacrificed to activate it, you may copy that ability. You may choose new
+// targets for the copy. (Sacrificing an artifact for mana to activate an
+// ability doesn't count.)" (CR 602.2b + CR 701.21a + CR 603.4 + CR 605.3b)
+// ---------------------------------------------------------------------------
+
+const ASHNOD_THE_UNCARING: &str = "Deathtouch\nWhenever you activate an ability of an artifact or creature that isn't a mana ability, if one or more permanents were sacrificed to activate it, you may copy that ability. You may choose new targets for the copy. (Sacrificing an artifact for mana to activate an ability doesn't count.)";
+const MIND_STONE: &str = "{T}: Add {C}.\n{1}, {T}, Sacrifice this artifact: Draw a card.";
+const JAYEMDAE_TOME: &str = "{4}, {T}: Draw a card.";
+const SPAWNING_PIT: &str = "Sacrifice a creature: Put a charge counter on this artifact.\n{1}, Remove two charge counters from this artifact: Create a 2/2 colorless Spawn artifact creature token.";
+const TREASURE_TOKEN: &str = "{T}, Sacrifice this token: Add one mana of any color.";
+
+/// Mesa de 2 com Ashnod em campo (palavra-chave Deathtouch dos dados reais).
+fn ashnod_board() -> GameScenario {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    {
+        let mut b = s.add_creature(P0, "Ashnod the Uncaring", 1, 4);
+        b.with_subtypes(vec!["Human", "Artificer"])
+            .from_oracle_text_with_keywords(&["Deathtouch"], ASHNOD_THE_UNCARING);
+    }
+    for i in 0..6 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    s
+}
+
+/// P0 ativa `ability_index` de `source`, paga a mana com o que estiver em campo,
+/// sacrifica `victim` quando o custo pede escolha, aceita copiar e deixa a
+/// pilha esvaziar. Devolve quantas vezes Ashnod perguntou se copia.
+fn ashnod_activate(
+    runner: &mut GameRunner,
+    source: ObjectId,
+    ability_index: usize,
+    victim: Option<ObjectId>,
+) -> usize {
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa");
+    let mut offers = 0;
+    for _ in 0..40 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => return offers,
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                GameAction::PassPriority
+            }
+            WaitingFor::PayCost { .. } => GameAction::SelectCards {
+                cards: vec![victim.expect("o custo pede um sacrifício escolhido")],
+            },
+            WaitingFor::OptionalEffectChoice { .. } => {
+                offers += 1;
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            other => panic!("pedido inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    panic!("a pilha não esvaziou");
+}
+
+/// CR 701.21a + CR 603.4: Mind Stone sacrifica a si mesma para comprar; Ashnod
+/// copia a habilidade e P0 compra duas cartas.
+#[test]
+fn ashnod_copies_an_ability_whose_cost_sacrificed_its_source() {
+    let mut s = ashnod_board();
+    let stone = s
+        .add_artifact_from_oracle(P0, "Mind Stone", MIND_STONE)
+        .id();
+    s.add_basic_land(P0, engine::types::mana::ManaColor::White);
+    let mut runner = s.build();
+    let hand = hand_size(&runner, P0);
+    assert_eq!(ashnod_activate(&mut runner, stone, 1, None), 1);
+    assert_eq!(runner.state().objects[&stone].zone, Zone::Graveyard);
+    assert_eq!(hand_size(&runner, P0), hand + 2, "a original e a cópia");
+}
+
+/// CR 602.2b + CR 701.21a: Spawning Pit sacrifica outra criatura escolhida; a
+/// cópia põe um segundo marcador de carga.
+#[test]
+fn ashnod_copies_an_ability_whose_cost_sacrificed_a_chosen_creature() {
+    let mut s = ashnod_board();
+    let pit = s
+        .add_artifact_from_oracle(P0, "Spawning Pit", SPAWNING_PIT)
+        .id();
+    let victim = s.add_creature(P0, "Vítima", 1, 1).id();
+    let mut runner = s.build();
+    assert_eq!(ashnod_activate(&mut runner, pit, 0, Some(victim)), 1);
+    assert_eq!(runner.state().objects[&victim].zone, Zone::Graveyard);
+    let charge = engine::types::counter::CounterType::Generic("charge".to_string());
+    assert_eq!(
+        runner.state().objects[&pit].counters.get(&charge).copied(),
+        Some(2),
+        "a original e a cópia"
+    );
+}
+
+/// CR 603.4: sem sacrifício no custo, a condição é falsa e Ashnod nem dispara.
+#[test]
+fn ashnod_ignores_an_ability_that_sacrificed_nothing() {
+    let mut s = ashnod_board();
+    let tome = s
+        .add_artifact_from_oracle(P0, "Jayemdae Tome", JAYEMDAE_TOME)
+        .with_subtypes(vec!["Book"])
+        .id();
+    for _ in 0..4 {
+        s.add_basic_land(P0, engine::types::mana::ManaColor::White);
+    }
+    let mut runner = s.build();
+    let hand = hand_size(&runner, P0);
+    assert_eq!(ashnod_activate(&mut runner, tome, 0, None), 0);
+    assert_eq!(hand_size(&runner, P0), hand + 1);
+}
+
+/// CR 605.3b: o Tesouro sacrificado para gerar a mana é custo da habilidade de
+/// mana dele, não da habilidade ativada; Ashnod não dispara.
+#[test]
+fn ashnod_ignores_a_treasure_sacrificed_for_mana() {
+    let mut s = ashnod_board();
+    let tome = s
+        .add_artifact_from_oracle(P0, "Jayemdae Tome", JAYEMDAE_TOME)
+        .with_subtypes(vec!["Book"])
+        .id();
+    let treasure = s
+        .add_artifact_from_oracle(P0, "Treasure", TREASURE_TOKEN)
+        .with_subtypes(vec!["Treasure"])
+        .id();
+    for _ in 0..3 {
+        s.add_basic_land(P0, engine::types::mana::ManaColor::White);
+    }
+    let mut runner = s.build();
+    let hand = hand_size(&runner, P0);
+    assert_eq!(ashnod_activate(&mut runner, tome, 0, None), 0);
+    assert_ne!(
+        runner
+            .state()
+            .objects
+            .get(&treasure)
+            .map(|object| object.zone),
+        Some(Zone::Battlefield),
+        "o Tesouro pagou parte da mana"
+    );
+    assert_eq!(hand_size(&runner, P0), hand + 1);
+}

@@ -2113,6 +2113,7 @@ fn legacy_trigger_condition(x: &TriggerCondition) -> bool {
         | TriggerCondition::CastVariantPaidPersistent { .. }
         | TriggerCondition::ActivatedAbilityIsNonMana
         | TriggerCondition::LoyaltyCountersRemovedAtLeast { .. }
+        | TriggerCondition::PermanentsSacrificedToActivateAtLeast { .. }
         | TriggerCondition::FirstTimeObjectTappedThisTurn
         | TriggerCondition::ObjectTappedByAttackDeclaration
         // Both first-time siblings are terminal here: neither carries a legacy
@@ -8283,6 +8284,7 @@ fn rw_trigger_condition(x: &TriggerCondition) -> RwProfile {
         | TriggerCondition::CastVariantPaidPersistent { .. }
         | TriggerCondition::ActivatedAbilityIsNonMana
         | TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum: _ }
+        | TriggerCondition::PermanentsSacrificedToActivateAtLeast { minimum: _ }
         | TriggerCondition::FirstTimeObjectTappedThisTurn
         | TriggerCondition::WasType { .. }
         | TriggerCondition::AttackedThisTurn

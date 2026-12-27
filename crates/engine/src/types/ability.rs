@@ -2561,6 +2561,14 @@ pub struct SpellContext {
     /// activation's cost, separate from the all-counter result above.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loyalty_counters_removed: Option<u32>,
+    /// CR 602.2b + CR 701.21a: permanents sacrificed while paying THIS activated
+    /// ability's own cost, credited by the sacrifice-cost payment as it commits.
+    /// Seeded to `Some(0)` when a non-mana activation is announced; `None` is an
+    /// unknown tally (a legacy in-flight context or a non-activation). A mana
+    /// ability activated during the payment pays its own cost (CR 605.3b), so its
+    /// sacrifice (a Treasure) is never credited here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permanents_sacrificed_for_cost: Option<u32>,
     /// CR 106.12 + CR 106.12b: the tap state of the activated mana ability whose
     /// inline sub-chain this chain is. A "tapped for mana" replacement modifies a
     /// production made "while such an ability is resolving and producing mana", so
@@ -2935,6 +2943,15 @@ impl SpellContext {
                 count,
             )
         });
+    }
+
+    /// CR 602.2b + CR 701.21a: credit `count` permanents sacrificed to pay this
+    /// activated ability's own cost. Only a tracked activation tally (seeded at
+    /// announcement) is credited; a spell's or a legacy context stays `None`.
+    pub(crate) fn credit_permanents_sacrificed_for_cost(&mut self, count: u32) {
+        if let Some(total) = self.permanents_sacrificed_for_cost.as_mut() {
+            *total = total.saturating_add(count);
+        }
     }
 
     pub(crate) fn record_objects_paid_for_instance(

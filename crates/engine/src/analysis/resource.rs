@@ -27847,6 +27847,7 @@ mod tests {
                         stack_entry: Some(activation),
                         activation_cost: BoundActivationCost::Unknown,
                         loyalty_counters_removed: None,
+                        permanents_sacrificed: None,
                     }),
                     description: None,
                     source_name: String::new(),

@@ -1516,6 +1516,13 @@ pub enum GameEvent {
         /// or inapplicable; a tracked zero is `Some(0)`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         loyalty_counters_removed: Option<u32>,
+        /// CR 602.2b + CR 701.21a + CR 603.4: permanents sacrificed to pay this
+        /// activation's own cost. Sacrifices made for a mana ability activated
+        /// while paying are that mana ability's cost (CR 605.3b) and are not
+        /// counted. `None` is unknown or inapplicable (a mana ability, or an event
+        /// predating the field); a tracked zero is `Some(0)`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        permanents_sacrificed: Option<u32>,
     },
     /// CR 603.6a: Enters-the-battlefield and zone-change triggers fire on this
     /// event. `from` is `None` when an object is created directly in a zone
@@ -3125,6 +3132,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             };
             let json = serde_json::to_value(&event).unwrap();
             let back: GameEvent = serde_json::from_value(json).unwrap();
@@ -3146,6 +3154,7 @@ mod tests {
             stack_entry: Some(ObjectId(42)),
             activation_cost: BoundActivationCost::Unknown,
             loyalty_counters_removed,
+            permanents_sacrificed: None,
         };
         for count in [Some(0), Some(3)] {
             let original = event(count);
@@ -3181,6 +3190,7 @@ mod tests {
             stack_entry,
             activation_cost: BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
         };
         let named = event(Some(ObjectId(42)));
         let json = serde_json::to_value(&named).unwrap();
@@ -3209,6 +3219,7 @@ mod tests {
             stack_entry: None,
             activation_cost,
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
         };
         let x_cost = AbilityCost::Composite {
             costs: vec![
@@ -3266,6 +3277,7 @@ mod tests {
                 filter: None,
             })),
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
         };
         let json = serde_json::to_value(&original).unwrap();
         assert_eq!(json["data"]["activation_cost"]["Cost"]["count"], 2);

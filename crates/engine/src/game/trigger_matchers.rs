@@ -9940,6 +9940,7 @@ mod tests {
                     stack_entry: None,
                     activation_cost: BoundActivationCost::Cost(Box::new(AbilityCost::Tap)),
                     loyalty_counters_removed: None,
+                    permanents_sacrificed: None,
                 },
                 trigger,
                 &test_trigger_source_context(&state, source),
@@ -9989,6 +9990,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             },
             &trigger,
             &test_trigger_source_context(&state, source),
@@ -10005,6 +10007,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             },
             &trigger,
             &test_trigger_source_context(&state, source),
@@ -10048,6 +10051,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             },
             &trigger,
             &test_trigger_source_context(&state, source),
@@ -10064,6 +10068,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             },
             &trigger,
             &test_trigger_source_context(&state, source),
@@ -10109,6 +10114,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             };
             assert!(!match_ability_activated(
                 &collected, &trigger, &context, &state
@@ -10211,6 +10217,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             },
             &trigger,
             &test_trigger_source_context(&state, regulator),
@@ -10245,6 +10252,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             },
             &trigger,
             &test_trigger_source_context(&state, source),
@@ -10260,6 +10268,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             },
             &trigger,
             &test_trigger_source_context(&state, source),
@@ -10294,6 +10303,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             },
             &trigger,
             &test_trigger_source_context(&state, regulator),
@@ -10330,6 +10340,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             },
             &trigger,
             &test_trigger_source_context(&state, regulator),
@@ -10367,6 +10378,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             },
             &trigger,
             &test_trigger_source_context(&state, regulator),
@@ -10419,6 +10431,7 @@ mod tests {
                     stack_entry: None,
                     activation_cost: crate::types::events::BoundActivationCost::Unknown,
                     loyalty_counters_removed: None,
+                    permanents_sacrificed: None,
                 };
                 assert_eq!(
                     match_loyalty_ability_activated(&event, &trigger, &context, state),
@@ -10508,6 +10521,7 @@ mod tests {
                 stack_entry: None,
                 activation_cost: crate::types::events::BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
+                permanents_sacrificed: None,
             };
             let matches = |state: &GameState, player, source| {
                 match_loyalty_ability_activated(

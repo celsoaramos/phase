@@ -5877,6 +5877,9 @@ fn fmt_trigger_condition(
         TC::LoyaltyCountersRemovedAtLeast { minimum } => {
             format!("loyalty counters removed ≥ {minimum}")
         }
+        TC::PermanentsSacrificedToActivateAtLeast { minimum } => {
+            format!("permanents sacrificed to activate it ≥ {minimum}")
+        }
         TC::DealtDamageBySourceThisTurn => "dealt damage by source this turn".into(),
         TC::DealtDamageThisTurnBySource { source } => {
             format!("dealt damage this turn by {}", fmt_target(source))
@@ -13049,6 +13052,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::CastVariantPaidPersistent { .. }
         | TriggerCondition::ActivatedAbilityIsNonMana
         | TriggerCondition::LoyaltyCountersRemovedAtLeast { .. }
+        | TriggerCondition::PermanentsSacrificedToActivateAtLeast { .. }
         | TriggerCondition::DealtDamageBySourceThisTurn
         | TriggerCondition::DealtDamageThisTurnBySource { .. }
         | TriggerCondition::FirstTimeObjectTappedThisTurn

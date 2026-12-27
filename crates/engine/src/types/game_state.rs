@@ -71967,6 +71967,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                     stack_entry: Some(ObjectId(41)),
                     activation_cost: BoundActivationCost::Unknown,
                     loyalty_counters_removed: None,
+                    permanents_sacrificed: None,
                 }),
                 description: None,
                 source_name: String::new(),

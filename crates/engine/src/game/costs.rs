@@ -1236,7 +1236,7 @@ pub(crate) fn pay_ability_cost_for_activation_with_loyalty_tally(
     context: &mut crate::types::ability::SpellContext,
     events: &mut Vec<GameEvent>,
 ) -> Result<PaymentOutcome, EngineError> {
-    pay_ability_cost_for_activation_with_cost_move_replacement(
+    let outcome = pay_ability_cost_for_activation_with_cost_move_replacement(
         state,
         player,
         source_id,
@@ -1246,7 +1246,35 @@ pub(crate) fn pay_ability_cost_for_activation_with_loyalty_tally(
         Some(&mut context.loyalty_counters_removed),
         context.granted_activation_mana_spending.as_deref(),
         events,
-    )
+    )?;
+    // CR 602.2b + CR 701.21a: a "Sacrifice ~" leg this payment reached sacrificed
+    // the source for the activation's own cost. A leg still unpaid in a paused
+    // payment's remainder is credited when that remainder is paid. Non-self
+    // sacrifice costs are selected and credited by `handle_sacrifice_for_cost`.
+    let unpaid = match &outcome {
+        PaymentOutcome::Paid => 0,
+        PaymentOutcome::Paused { remaining_cost } => {
+            remaining_cost.as_ref().map_or(0, self_sacrifice_cost_legs)
+        }
+        PaymentOutcome::Failed { .. } => self_sacrifice_cost_legs(cost),
+    };
+    context.credit_permanents_sacrificed_for_cost(
+        self_sacrifice_cost_legs(cost).saturating_sub(unpaid),
+    );
+    Ok(outcome)
+}
+
+/// CR 701.21a: how many "Sacrifice ~" legs a cost holds — each sacrifices the
+/// source permanent when paid. A choice between costs (`OneOf`) names no leg
+/// until its alternative is chosen, so it contributes none here.
+fn self_sacrifice_cost_legs(cost: &AbilityCost) -> u32 {
+    match cost {
+        AbilityCost::Sacrifice(sacrifice) => {
+            u32::from(matches!(sacrifice.target, TargetFilter::SelfRef))
+        }
+        AbilityCost::Composite { costs } => costs.iter().map(self_sacrifice_cost_legs).sum(),
+        _ => 0,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

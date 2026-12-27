@@ -24829,6 +24829,17 @@ fn trigger_condition_anchors_resolvable(
                 })
             );
         }
+        // CR 602.2b + CR 603.4: unanswerable without the activation event and
+        // its tracked sacrifice count (never false under `Not`).
+        Some(TriggerConditionAnchor::SacrificeActivationEvent) => {
+            return matches!(
+                trigger_event,
+                Some(GameEvent::AbilityActivated {
+                    permanents_sacrificed: Some(_),
+                    ..
+                })
+            );
+        }
         // CR 506.6 + CR 508.1b + CR 603.4: a same-attack-target co-attacker leaf
         // needs active combat and a resolvable `AttackTarget` for the excluded
         // attacker, or the leaf is unanswerable (never false under `Not`).
@@ -25327,6 +25338,16 @@ fn evaluate_trigger_condition_with_source(
                 loyalty_counters_removed: Some(removed),
                 ..
             }) if removed >= minimum
+        ),
+        // CR 602.2b + CR 701.21a + CR 603.4: the count of permanents the
+        // activation's own cost sacrificed, as attached to this exact
+        // activation event, at both the trigger and resolution checks.
+        TriggerCondition::PermanentsSacrificedToActivateAtLeast { minimum } => matches!(
+            trigger_event,
+            Some(GameEvent::AbilityActivated {
+                permanents_sacrificed: Some(sacrificed),
+                ..
+            }) if sacrificed >= minimum
         ),
         // CR 700.4 + CR 120.1: True when the dying creature was dealt damage by the
         // trigger source this turn.
@@ -30368,6 +30389,7 @@ pub mod tests {
             stack_entry: None,
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
         };
         let seed = |effect: Effect| {
             let mut ability = ResolvedAbility::new(effect, vec![], source, PlayerId(0));
@@ -32839,6 +32861,7 @@ pub mod tests {
             stack_entry: None,
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
         };
         assert!(check_trigger_condition(
             &state,
@@ -32856,6 +32879,7 @@ pub mod tests {
             stack_entry: None,
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
+            permanents_sacrificed: None,
         };
         assert!(!check_trigger_condition(
             &state,
@@ -69551,6 +69575,7 @@ pub mod tests {
             stack_entry: Some(ObjectId(92)),
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed,
+            permanents_sacrificed: None,
         };
         let positive = event(ActivatedAbilityKind::Loyalty, Some(3));
         assert!(

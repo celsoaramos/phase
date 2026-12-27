@@ -39255,6 +39255,12 @@ pub(crate) fn record_activation_announcement(
     {
         ability.context.loyalty_counters_removed = Some(0);
     }
+    // CR 602.2b + CR 701.21a: a newly announced activation has a known count of
+    // permanents its own cost sacrificed, starting at zero; each sacrifice-cost
+    // payment credits it as it commits.
+    if ability.context.permanents_sacrificed_for_cost.is_none() {
+        ability.context.permanents_sacrificed_for_cost = Some(0);
+    }
     bind_activation_provenance(state, source_id, ability_index, ability);
     // CR 400.7 + CR 602.2a: capture the source incarnation at this announcement
     // — the authoritative pre-payment moment (CR 602.2a creates the ability

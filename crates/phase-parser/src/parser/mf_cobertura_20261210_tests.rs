@@ -5124,3 +5124,39 @@ fn loses_all_abilities_except_mana_abilities_keeps_the_exception() {
         "{body:#?}"
     );
 }
+
+/// CR 602.2b + CR 701.21a + CR 603.4: "if one or more permanents were
+/// sacrificed to activate it" is an intervening-if read from the activation
+/// event (Ashnod the Uncaring), beside the non-mana qualifier.
+#[test]
+fn ashnod_reads_permanents_sacrificed_to_activate_it() {
+    use crate::types::ability::TriggerCondition;
+    let ashnod = parse(
+        "Deathtouch\nWhenever you activate an ability of an artifact or creature that isn't a mana ability, if one or more permanents were sacrificed to activate it, you may copy that ability. You may choose new targets for the copy. (Sacrificing an artifact for mana to activate an ability doesn't count.)",
+        "Ashnod the Uncaring",
+        &[crate::types::keywords::Keyword::Deathtouch],
+        &["Legendary", "Creature"],
+        &["Human", "Artificer"],
+    );
+    assert_eq!(ashnod.triggers.len(), 1, "{:#?}", ashnod.triggers);
+    let trigger = &ashnod.triggers[0];
+    assert_eq!(
+        trigger.condition,
+        Some(TriggerCondition::And {
+            conditions: vec![
+                TriggerCondition::ActivatedAbilityIsNonMana,
+                TriggerCondition::PermanentsSacrificedToActivateAtLeast { minimum: 1 },
+            ],
+        }),
+        "{trigger:#?}"
+    );
+    let body = trigger.execute.as_deref().expect("copy body");
+    assert!(
+        matches!(
+            &*body.effect,
+            crate::types::ability::Effect::CopySpell { .. }
+        ),
+        "{body:#?}"
+    );
+    assert!(body.optional, "{body:#?}");
+}

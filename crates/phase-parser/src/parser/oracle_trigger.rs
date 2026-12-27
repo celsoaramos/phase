@@ -10966,15 +10966,33 @@ fn extract_if_condition_with_card_name(
     // CR 606.4 + CR 603.4: bind the payment-specific threshold to the
     // activation event. Reuse the shared grammar for both threshold forms;
     // the clause itself is consumed completely before it is hoisted.
+    //
+    // CR 602.2b + CR 701.21a + CR 603.4: "if one or more permanents were
+    // sacrificed to activate it" reads the same activation event's count of
+    // permanents its own cost sacrificed (Ashnod the Uncaring).
     let leading_if_start = lower.len() - lower.trim_start().len();
-    let loyalty_threshold = map(
-        delimited(
-            tag("if you removed "),
-            verify(parse_ge_threshold, |minimum| *minimum > 0),
-            (tag("loyalty counters to activate it"), peek(tag(", "))),
+    let loyalty_threshold = alt((
+        map(
+            delimited(
+                tag("if you removed "),
+                verify(parse_ge_threshold, |minimum| *minimum > 0),
+                (tag("loyalty counters to activate it"), peek(tag(", "))),
+            ),
+            |minimum| TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum },
         ),
-        |minimum| TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum },
-    )
+        map(
+            delimited(
+                tag("if "),
+                verify(parse_ge_threshold, |minimum| *minimum > 0),
+                (
+                    alt((tag("permanents were "), tag("permanent was "))),
+                    tag("sacrificed to activate it"),
+                    peek(tag(", ")),
+                ),
+            ),
+            |minimum| TriggerCondition::PermanentsSacrificedToActivateAtLeast { minimum },
+        ),
+    ))
     .parse(&lower[leading_if_start..]);
     if let Ok((rest, condition)) = loyalty_threshold {
         let consumed = lower.len() - leading_if_start - rest.len();
