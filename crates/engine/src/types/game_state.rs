@@ -57191,6 +57191,7 @@ mod tests {
             additional_cost: None,
             cleanup: cleanup.clone(),
             alternative_cost: None,
+            cast_cost_modifier: None,
         };
         let paid_value = serde_json::to_value(&paid).unwrap();
         assert!(
@@ -57212,6 +57213,7 @@ mod tests {
             additional_cost: None,
             cleanup: cleanup.clone(),
             alternative_cost: None,
+            cast_cost_modifier: None,
         };
         let ridden_value = serde_json::to_value(&ridden_paid).unwrap();
         assert_eq!(

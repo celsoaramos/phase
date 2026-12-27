@@ -1165,6 +1165,14 @@ pub(crate) enum ImperativeFamilyAst {
         player: TargetFilter,
         stat: PtStat,
     },
+    /// CR 701.12g: two creatures exchange a power or toughness value
+    /// (Serene Master). `target` is the declared target, `other` the creature
+    /// named by context.
+    ExchangeStat {
+        target: TargetFilter,
+        other: TargetFilter,
+        stat: PtStat,
+    },
     /// CR 701.12a: Two players exchange life totals (Soul Conduit, Axis of
     /// Mortality, Magus of the Mirror, Mirror Universe). `player_a`/`player_b`
     /// select each player (`Controller` for "you", an opponent filter for "target
@@ -1426,6 +1434,7 @@ impl ImperativeFamilyAst {
             | Self::Goad
             | Self::ExchangeControl { .. }
             | Self::ExchangeLifeWithStat { .. }
+            | Self::ExchangeStat { .. }
             | Self::ExchangeLifeTotals { .. }
             | Self::RedistributeLifeTotals
             | Self::MustBeBlocked
@@ -3932,6 +3941,7 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }

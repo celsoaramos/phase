@@ -1215,6 +1215,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::BlightEffect { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }

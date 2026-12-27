@@ -1615,6 +1615,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
             | Effect::GiveControl { .. }
@@ -20968,6 +20969,15 @@ pub(super) fn parse_imperative_family_ast(
             if let Some((player, stat)) = try_parse_exchange_life_with_stat(lower) {
                 return Some(ImperativeFamilyAst::ExchangeLifeWithStat { player, stat });
             }
+            // CR 701.12g: "exchange its power and the power of target creature …"
+            // (Serene Master) — a stat exchanged between two creatures.
+            if let Some((target, other, stat)) = try_parse_exchange_stat(lower, ctx) {
+                return Some(ImperativeFamilyAst::ExchangeStat {
+                    target,
+                    other,
+                    stat,
+                });
+            }
             let (rest, _) = tag::<_, _, OracleError<'_>>("exchange control of ")
                 .parse(lower)
                 .ok()?;
@@ -21202,6 +21212,44 @@ fn try_parse_exchange_life_with_stat(lower: &str) -> Option<(TargetFilter, PtSta
         return None;
     }
     Some((player, stat))
+}
+
+/// CR 701.12g: Parse "exchange <its|~'s|this creature's> <power|toughness> and
+/// the <same stat> of <target phrase>" (Serene Master: "exchange its power and
+/// the power of target creature it's blocking") into the declared target, the
+/// source it is exchanged with, and the stat. The possessive names the
+/// ability's source; the other side must be a declared target. The whole
+/// clause must be consumed, so a different stat on each side, or any trailing
+/// text, is refused.
+fn try_parse_exchange_stat(
+    lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<(TargetFilter, TargetFilter, PtStat)> {
+    let stat_word = |input| {
+        alt((
+            value(PtStat::Power, tag::<_, _, OracleError<'_>>("power")),
+            value(PtStat::Toughness, tag("toughness")),
+        ))
+        .parse(input)
+    };
+    let (rest, (_, _, stat, _)) = (
+        tag::<_, _, OracleError<'_>>("exchange "),
+        alt((tag("its "), tag("~'s "), tag("this creature's "))),
+        stat_word,
+        tag(" and the "),
+    )
+        .parse(lower)
+        .ok()?;
+    let (rest, (other_stat, _)) = (stat_word, tag(" of ")).parse(rest).ok()?;
+    if other_stat != stat {
+        return None;
+    }
+    let span = rest.trim_end_matches(['.', ';']).trim_end();
+    let (target, remainder) = parse_target_with_ctx(span, ctx);
+    if !remainder.trim().is_empty() || target.is_context_ref() {
+        return None;
+    }
+    Some((target, TargetFilter::SelfRef, stat))
 }
 
 /// CR 119: Parse the player whose life total is exchanged. "your" binds to the
@@ -23819,6 +23867,15 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
         ImperativeFamilyAst::ExchangeLifeWithStat { player, stat } => {
             Effect::ExchangeLifeWithStat { player, stat }
         }
+        ImperativeFamilyAst::ExchangeStat {
+            target,
+            other,
+            stat,
+        } => Effect::ExchangeStat {
+            target,
+            other,
+            stat,
+        },
         // CR 701.12a: Two players exchange life totals. The two player filters
         // come from the parser; resolution reads ability.targets in declaration
         // order for any non-context-ref slots.

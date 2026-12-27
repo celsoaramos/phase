@@ -38287,3 +38287,150 @@ fn nashi_casts_a_copy_of_the_exiled_rat_card() {
         "pagou {{1}}{{B}}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Serene Master — "exchange its power and the power of target creature it's
+// blocking until end of combat" (CR 701.12g); Goblin Snowman — "target creature
+// it's blocking" names only the creature its source blocks (CR 509.1g).
+// ---------------------------------------------------------------------------
+
+const SERENE_MASTER: &str = "Whenever this creature blocks, exchange its power and the power of target creature it's blocking until end of combat.";
+const GOBLIN_SNOWMAN: &str = "Whenever this creature blocks, prevent all combat damage that would be dealt to and dealt by it this turn.\n{T}: This creature deals 1 damage to target creature it's blocking.";
+
+/// P0 attacks with a 5/5 and a 3/3; P1 blocks the 5/5 with `blocker`.
+fn block_the_big_attacker(
+    blocker_name: &str,
+    subtypes: Vec<&str>,
+    power: i32,
+    toughness: i32,
+    oracle: &str,
+) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let big = scenario.add_creature(P0, "Ogro", 5, 5).id();
+    let small = scenario.add_creature(P0, "Lobo", 3, 3).id();
+    let blocker = {
+        let mut b = scenario.add_creature(P1, blocker_name, power, toughness);
+        b.with_subtypes(subtypes);
+        b.from_oracle_text(oracle);
+        b.id()
+    };
+    let mut runner = scenario.build();
+    for id in [big, small] {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&id)
+            .unwrap()
+            .entered_battlefield_turn = Some(0);
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (big, engine::game::combat::AttackTarget::Player(P1)),
+            (small, engine::game::combat::AttackTarget::Player(P1)),
+        ])
+        .expect("P0 ataca com os dois");
+    for _ in 0..8 {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareBlockers { .. }
+        ) {
+            break;
+        }
+        runner
+            .act(GameAction::PassPriority)
+            .expect("passa até os bloqueios");
+    }
+    runner
+        .declare_blockers(&[(blocker, big)])
+        .expect("P1 bloqueia o 5/5");
+    (runner, big, small, blocker)
+}
+
+#[test]
+fn serene_master_exchanges_power_with_the_blocked_creature_until_end_of_combat() {
+    let (mut runner, big, small, master) =
+        block_the_big_attacker("Serene Master", vec!["Human", "Monk"], 0, 2, SERENE_MASTER);
+    // The block trigger names only the creature Serene Master blocks.
+    for _ in 0..10 {
+        match &runner.state().waiting_for {
+            WaitingFor::TriggerTargetSelection { target_slots, .. } => {
+                assert_eq!(
+                    target_slots[0].legal_targets,
+                    vec![TargetRef::Object(big)],
+                    "só a criatura bloqueada é alvo"
+                );
+                runner
+                    .act(GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(big)],
+                    })
+                    .expect("alvo aceito");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => break,
+        }
+    }
+    assert!(runner.state().stack.is_empty(), "o gatilho resolveu");
+    assert_eq!(power_of(&runner, master), 5, "Serene Master fica com 5");
+    assert_eq!(power_of(&runner, big), 0, "o atacante bloqueado fica com 0");
+    assert_eq!(power_of(&runner, small), 3, "o outro atacante não muda");
+
+    let outcome = runner.combat_damage();
+    assert!(
+        !runner.state().battlefield.contains(&big),
+        "Serene Master causa 5 ao 5/5"
+    );
+    assert!(runner.state().battlefield.contains(&master));
+    assert_eq!(runner.state().objects[&master].damage_marked, 0);
+    assert_eq!(
+        outcome.life_delta(P1),
+        -3,
+        "só o 3/3 sem bloqueio causa dano"
+    );
+
+    // CR 500.5a: "until end of combat" effects expire at the end of the combat phase.
+    while runner.state().phase != Phase::PostCombatMain {
+        runner.act(GameAction::PassPriority).expect("avança");
+    }
+    assert_eq!(power_of(&runner, master), 0, "a troca acabou com o combate");
+}
+
+#[test]
+fn goblin_snowman_targets_only_the_creature_it_is_blocking() {
+    let (mut runner, big, small, snowman) =
+        block_the_big_attacker("Goblin Snowman", vec!["Goblin"], 1, 1, GOBLIN_SNOWMAN);
+    while !matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P1) {
+        runner.act(GameAction::PassPriority).expect("passa até P1");
+    }
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: snowman,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o {T}");
+    // A single legal target — the 5/5 it blocks — is chosen without a prompt;
+    // were the 3/3 legal too, the activation would stop to ask.
+    if let WaitingFor::TargetSelection { target_slots, .. } = &runner.state().waiting_for {
+        panic!(
+            "só o 5/5 bloqueado é alvo: {:?}",
+            target_slots[0].legal_targets
+        );
+    }
+    while !runner.state().stack.is_empty() {
+        runner.act(GameAction::PassPriority).expect("resolve");
+    }
+    assert_eq!(
+        runner.state().objects[&big].damage_marked,
+        1,
+        "1 de dano no 5/5"
+    );
+    assert_eq!(runner.state().objects[&small].damage_marked, 0);
+    assert!(
+        runner.state().objects[&snowman].tapped,
+        "o custo {{T}} foi pago"
+    );
+}

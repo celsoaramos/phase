@@ -588,6 +588,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::Endure { .. }
         | Effect::EpicCopy { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExileFromTopUntil { .. }
         | Effect::ExileHaunting { .. }
         | Effect::ExileResolvingSpellInsteadOfGraveyard { .. }

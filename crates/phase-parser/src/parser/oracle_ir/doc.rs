@@ -1542,6 +1542,7 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
         Effect::Seek { .. } => {}
         Effect::SetLifeTotal { .. } => {}
         Effect::ExchangeLifeWithStat { .. } => {}
+        Effect::ExchangeStat { .. } => {}
         Effect::ExchangeLifeTotals { .. } => {}
         Effect::SetDayNight { .. } => {}
         Effect::GiveControl { .. } => {}

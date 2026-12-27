@@ -3976,6 +3976,22 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 },
             ));
         }
+        Effect::ExchangeStat {
+            target,
+            other,
+            stat,
+        } => {
+            d.push(("target".into(), fmt_target(target)));
+            d.push(("other".into(), fmt_target(other)));
+            d.push((
+                "stat".into(),
+                match stat {
+                    PtStat::Power => "power".into(),
+                    PtStat::Toughness => "toughness".into(),
+                    PtStat::TotalPowerToughness => "total power and toughness".into(),
+                },
+            ));
+        }
         Effect::ExchangeLifeTotals { player_a, player_b } => {
             d.push(("player_a".into(), fmt_target(player_a)));
             d.push(("player_b".into(), fmt_target(player_b)));

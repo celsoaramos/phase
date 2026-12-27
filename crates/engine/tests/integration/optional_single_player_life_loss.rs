@@ -170,6 +170,7 @@ fn prompt(waiting: &WaitingFor) -> Prompt<'_> {
         | PairChoice { .. }
         | TributeChoice { .. }
         | MiracleReveal { .. }
+        | FirstDrawRevealChoice { .. }
         | OpponentMayChoice { .. }
         | LoopShortcut { .. }
         | RespondToShortcut { .. }

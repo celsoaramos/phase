@@ -9530,6 +9530,29 @@ fn parse_combat_relation_suffix(text: &str, ctx: &ParseContext) -> Option<(Filte
             ));
         }
     }
+    // CR 509.1g: "<it|~|this creature> is blocking" / "it's blocking" — the
+    // creatures the subject is currently blocking (Goblin Snowman's "target
+    // creature it's blocking", Wall of Corpses' "target creature this creature
+    // is blocking"): the active voice of "blocked by <subject>", so the same
+    // pairing relation.
+    if let Ok((rest, word)) = terminated(
+        preceded(tag::<_, _, OracleError<'_>>(" "), parse_source_subject_word),
+        (
+            alt((tag("'s"), tag(" is"))),
+            tag(" blocking"),
+            peek(alt((value((), eof), value((), one_of(" ,."))))),
+        ),
+    )
+    .parse(text)
+    {
+        return Some((
+            FilterProp::CombatRelation {
+                relation: BlockPairingForm::BlockedBy.relation(),
+                subject: resolve_relation_subject(word, CombatClauseKind::Pairing, ctx)?,
+            },
+            text.len() - rest.len(),
+        ));
+    }
     let (rest, (form, word)) = preceded(tag(" "), parse_block_pairing_clause)
         .parse(text)
         .ok()?;
