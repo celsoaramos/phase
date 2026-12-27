@@ -15838,7 +15838,10 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                     && effective_lower.contains("as though they didn't have")
                     && effective_lower.contains(&kw)
             }
-            StaticMode::IgnoreLandwalkForBlocking { qualifier: None } => false,
+            StaticMode::IgnoreLandwalkForBlocking { qualifier: None } => {
+                effective_lower.contains("creatures with landwalk abilities")
+                    && effective_lower.contains("as though they didn't have those abilities")
+            }
             StaticMode::CanActivateAbilitiesAsThoughHaste => {
                 effective_lower.contains("as though those creatures had haste")
                     || effective_lower.contains("as though that creature had haste")
@@ -15889,7 +15892,11 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                             && effective_lower.contains("as though they didn't have")
                             && effective_lower.contains(&kw)
                     }
-                    StaticMode::IgnoreLandwalkForBlocking { qualifier: None } => false,
+                    StaticMode::IgnoreLandwalkForBlocking { qualifier: None } => {
+                        effective_lower.contains("creatures with landwalk abilities")
+                            && effective_lower
+                                .contains("as though they didn't have those abilities")
+                    }
                     // CR 509.1b + CR 609.4 + CR 702.28b: mirror predicate for the
                     // shadow block permission nested under a GenericEffect.
                     StaticMode::CanBlockShadow => {

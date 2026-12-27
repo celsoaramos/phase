@@ -6892,6 +6892,72 @@ fn mirrorwood_treefolk_has_no_coverage_gaps() {
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
+const STAFF_OF_THE_AGES: &str =
+    "Creatures with landwalk abilities can be blocked as though they didn't have those abilities.";
+
+/// P0 attacks P1 with a swampwalk-and-islandwalk creature while P1 controls a
+/// Swamp and an Island. Returns whether P1's Bears may block it.
+fn landwalker_blockable(with_staff: bool) -> bool {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    if with_staff {
+        sc.add_artifact_from_oracle(
+            engine::types::player::PlayerId(2),
+            "Staff of the Ages",
+            STAFF_OF_THE_AGES,
+        );
+    }
+    sc.add_basic_land(P1, ManaColor::Black);
+    sc.add_basic_land(P1, ManaColor::Blue);
+    let bears = sc.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    let walker = sc
+        .add_creature(P0, "Bog Wraith", 3, 3)
+        .with_keyword(Keyword::Landwalk("Swamp".to_string()))
+        .with_keyword(Keyword::Landwalk("Island".to_string()))
+        .id();
+    let mut runner = sc.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(walker, AttackTarget::Player(P1))])
+        .expect("attack declared");
+    // CR 509.1a: with no legal block the step offers no declaration, so
+    // leaving the declare-attackers step without the prompt means "unblockable".
+    for _ in 0..12 {
+        match &runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => {
+                return runner.declare_blockers(&[(bears, walker)]).is_ok();
+            }
+            WaitingFor::Priority { .. } if runner.state().phase == Phase::DeclareAttackers => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => return false,
+        }
+    }
+    panic!("combat never left the declare-attackers step");
+}
+
+/// CR 509.1b + CR 609.4 + CR 702.14a: every landwalk stops restricting blocks.
+#[test]
+fn staff_of_the_ages_lets_landwalkers_be_blocked() {
+    assert!(landwalker_blockable(true));
+    assert!(!landwalker_blockable(false));
+}
+
+#[test]
+fn staff_of_the_ages_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Staff of the Ages",
+        &[],
+        &["Artifact"],
+        &[],
+        STAFF_OF_THE_AGES,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
 const ASTRAL_CONFRONTATION: &str =
     "This spell costs {1} less to cast for each opponent you're attacking.\nExile target creature.";
 

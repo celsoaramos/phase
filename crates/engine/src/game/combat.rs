@@ -9760,6 +9760,11 @@ pub fn is_landwalk_unblockable(
     // this runs once per attacker × blocker pair, and the full statics sweep
     // per pair was ~6% of an AI decision on a ~465-permanent board
     // (MagicFinder 2026-11-04, Goblin King's mountainwalk against Mountains).
+    //
+    // A `None` qualifier ("creatures with landwalk abilities can be blocked as
+    // though they didn't have those abilities" — Staff of the Ages) cancels
+    // every landwalk (CR 702.14a).
+    let mut cancels_all = false;
     let cancelled: HashSet<&str> = if super::functioning_abilities::static_kind_present(
         state,
         StaticModeKind::IgnoreLandwalkForBlocking,
@@ -9767,12 +9772,19 @@ pub fn is_landwalk_unblockable(
         super::functioning_abilities::game_active_statics(state)
             .filter_map(|(_src, sd)| match &sd.mode {
                 StaticMode::IgnoreLandwalkForBlocking { qualifier: Some(q) } => Some(q.as_str()),
+                StaticMode::IgnoreLandwalkForBlocking { qualifier: None } => {
+                    cancels_all = true;
+                    None
+                }
                 _ => None,
             })
             .collect()
     } else {
         HashSet::new()
     };
+    if cancels_all {
+        return false;
+    }
 
     #[cfg(debug_assertions)]
     for q in &cancelled {

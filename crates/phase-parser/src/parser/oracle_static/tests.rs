@@ -5279,6 +5279,27 @@ fn ignore_landwalk_for_blocking_rejects_cross_qualifier() {
     }
 }
 
+/// CR 702.14a + CR 609.4: "landwalk abilities ... those abilities" cancels
+/// every landwalk (Staff of the Ages) — the `None` qualifier. A mismatched
+/// object phrase is not this form.
+#[test]
+fn ignore_landwalk_for_blocking_parses_every_landwalk() {
+    let def = parse_static_line(
+        "Creatures with landwalk abilities can be blocked as though they didn't have those abilities.",
+    )
+    .expect("staff of the ages line must parse");
+    assert_eq!(
+        def.mode,
+        StaticMode::IgnoreLandwalkForBlocking { qualifier: None }
+    );
+    let other = parse_static_line(
+        "Creatures with landwalk abilities can be blocked as though they didn't have swampwalk.",
+    );
+    assert!(
+        other.is_none_or(|def| !matches!(def.mode, StaticMode::IgnoreLandwalkForBlocking { .. }))
+    );
+}
+
 #[test]
 fn static_bonesplitter() {
     let def = parse_static_line("Equipped creature gets +2/+0.").unwrap();
