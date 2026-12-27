@@ -615,6 +615,30 @@ pub(crate) fn graveyard_pick_eligible_is_empty(
 /// its mana cost" (Electrodominance, Baral's Expertise) has no "target" word —
 /// the spell is chosen at resolution from the granting player's hand via
 /// `EffectZoneChoice`, not stack-time targeting.
+/// CR 608.2g + CR 400.1: the zones of an untargeted, resolution-timed,
+/// during-resolution cast whose filter names more than one of the caster's
+/// zones ("from your hand or graveyard"). `None` for every single-zone or
+/// targeted cast, which keeps its existing route.
+fn multi_zone_resolution_pick_zones(
+    ability: &ResolvedAbility,
+    target_filter: &TargetFilter,
+) -> Option<Vec<Zone>> {
+    let Effect::CastFromZone { driver, .. } = &ability.effect else {
+        return None;
+    };
+    if !driver.is_during_resolution()
+        || ability.target_choice_timing != crate::types::ability::TargetChoiceTiming::Resolution
+    {
+        return None;
+    }
+    let zones = target_filter.extract_zones();
+    (zones.len() > 1
+        && zones
+            .iter()
+            .all(|zone| matches!(zone, Zone::Hand | Zone::Graveyard)))
+    .then_some(zones)
+}
+
 fn open_private_zone_cast_selection(
     state: &mut GameState,
     ability: &ResolvedAbility,
@@ -622,9 +646,34 @@ fn open_private_zone_cast_selection(
     source_zone: Zone,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
+    open_private_zones_cast_selection(state, ability, target_filter, &[source_zone], events)
+}
+
+/// CR 608.2g: offer the castable cards of `source_zones` (one zone, or the
+/// caster's hand and graveyard together) as one resolution-time pick.
+fn open_private_zones_cast_selection(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    target_filter: &TargetFilter,
+    source_zones: &[Zone],
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let source_zone = source_zones[0];
     let (stash, stored_filter) =
         private_zone_pick_stash(state, ability, target_filter, source_zone);
-    let eligible = compute_hand_pick_eligible(state, &stash, &stored_filter, source_zone);
+    let mut eligible = Vec::new();
+    for zone in source_zones {
+        for id in compute_hand_pick_eligible(state, &stash, &stored_filter, *zone) {
+            if !eligible.contains(&id) {
+                eligible.push(id);
+            }
+        }
+    }
+    // CR 402.3: a pick that spans several zones carries its scan scope so a
+    // private zone among them stays hidden from the other players.
+    let privacy_zones = (source_zones.len() > 1
+        && source_zones.iter().any(|zone| !zone.is_public()))
+    .then(|| source_zones.to_vec());
 
     if eligible.is_empty() {
         if source_zone == Zone::Library {
@@ -684,7 +733,7 @@ fn open_private_zone_cast_selection(
         is_cost_payment: false,
         enters_modified_if: None,
         duration: None,
-        privacy_zones: None,
+        privacy_zones,
     };
     Ok(())
 }
@@ -1326,6 +1375,18 @@ fn resolve_as_caster(
     }
 
     if target_ids.is_empty() {
+        // CR 608.2g + CR 400.1: an untargeted during-resolution cast "from your
+        // hand or graveyard" (Anrakyr the Traveller) picks one card from the
+        // union of those zones while this ability resolves.
+        if let Some(zones) = multi_zone_resolution_pick_zones(ability, target_filter) {
+            return open_private_zones_cast_selection(
+                state,
+                ability,
+                target_filter,
+                &zones,
+                events,
+            );
+        }
         if let Some(source_zone) = target_filter.extract_in_zone() {
             // CR 608.2g: an untargeted free graveyard cast is picked while this
             // ability resolves, the way a free cast "from your hand" is.

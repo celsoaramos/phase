@@ -50763,6 +50763,12 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
     });
     if cast_filter_has_typed_leaf(&filter) {
         apply_cast_target_suffixes(&mut filter, rest);
+        // CR 400.1 + CR 601.2a: "from your hand or graveyard" (either order)
+        // names both of the caster's zones; a single-zone reading would drop
+        // the graveyard (Anrakyr the Traveller).
+        if let Some(zones) = put_hand_graveyard_origin_zones(rest) {
+            set_cast_origin_zones(&mut filter, &zones);
+        }
         // CR 400.3 + CR 115.1: "cast … from that player's graveyard" casts from
         // the graveyard of the player "that player" names, and a graveyard
         // holds only its owner's cards. `scan_zone_phrase` reads the possessive
@@ -50879,7 +50885,36 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
 /// drift.
 fn cast_target_is_hand_origin(target: &TargetFilter) -> bool {
     matches!(target, TargetFilter::Typed(tf)
-        if tf.properties.iter().any(|prop| matches!(prop, FilterProp::InZone { zone: Zone::Hand })))
+    if tf.properties.iter().any(|prop| match prop {
+        FilterProp::InZone { zone } => *zone == Zone::Hand,
+        // CR 400.1: "from your hand or graveyard" includes the hand.
+        FilterProp::InAnyZone { zones } => zones.contains(&Zone::Hand),
+        _ => false,
+    }))
+}
+
+/// CR 400.1 + CR 601.2a: Rewrite every typed leaf of a cast filter to the
+/// caster's own multi-zone origin ("from your hand or graveyard"): the single
+/// `InZone` the zone scan read is replaced by `InAnyZone`, and the leaf is
+/// scoped to the caster so a graveyard pool admits only their cards.
+fn set_cast_origin_zones(filter: &mut TargetFilter, zones: &[Zone]) {
+    match filter {
+        TargetFilter::Typed(typed) => {
+            typed
+                .properties
+                .retain(|prop| !matches!(prop, FilterProp::InZone { .. }));
+            typed.properties.push(FilterProp::InAnyZone {
+                zones: zones.to_vec(),
+            });
+            typed.controller = Some(ControllerRef::You);
+        }
+        TargetFilter::And { filters } | TargetFilter::Or { filters } => {
+            for inner in filters {
+                set_cast_origin_zones(inner, zones);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// CR 608.2g vs CR 611.2: Decide the casting *mechanism* (DRIVER ONLY) of a
@@ -51355,6 +51390,20 @@ pub(crate) fn try_parse_alt_cost_rider(text: &str) -> Option<crate::types::abili
         || nom_primitives::scan_contains(trimmed_lower, "cast it ")
         || nom_primitives::scan_contains(trimmed_lower, "play it ")
         || nom_primitives::scan_contains(trimmed_lower, "cast the copy ")
+    {
+        return None;
+    }
+    // CR 118.9 + CR 601.2b: a sentence that is itself the cast grant ("you may
+    // cast an artifact spell from your hand or graveyard by paying life equal
+    // to its mana value rather than paying its mana cost" — Anrakyr the
+    // Traveller) carries its alternative cost inline; there is no earlier cast
+    // for it to modify, so it is never a standalone rider.
+    if (
+        opt(tag::<_, _, Vbe>("you may ")),
+        alt((tag::<_, _, Vbe>("cast "), tag("play "))),
+    )
+        .parse(trimmed_lower)
+        .is_ok()
     {
         return None;
     }

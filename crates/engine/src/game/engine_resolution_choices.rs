@@ -8836,8 +8836,9 @@ pub(super) fn handle_resolution_choice(
                 duration,
                 performed_by,
                 // The prompt-owned scope is retired by replacing
-                // `waiting_for`; the answer path does not read it.
-                privacy_zones: _,
+                // `waiting_for`; the answer path reads it only to recheck a
+                // multi-zone cast pick's candidates (below).
+                privacy_zones,
             },
             GameAction::SelectCards { cards: chosen },
         ) => {
@@ -8960,8 +8961,16 @@ pub(super) fn handle_resolution_choice(
                 let is_library_relocation = matches!(effect_kind, EffectKind::PutAtLibraryPosition)
                     && current_zone.is_some_and(Zone::is_library_relocation_origin)
                     && !resolving_mass_library_order;
+                // CR 400.7 + CR 608.2g: a cast pick spanning the caster's hand
+                // and graveyard names both zones in its scope; a candidate still
+                // in either of them is current.
+                let in_multi_zone_cast_scope = matches!(effect_kind, EffectKind::CastFromZone)
+                    && privacy_zones.as_ref().is_some_and(|zones| {
+                        current_zone.is_some_and(|current| zones.contains(&current))
+                    });
                 if !matches!(effect_kind, EffectKind::ChangeZone)
                     && current_zone != Some(zone)
+                    && !in_multi_zone_cast_scope
                     && !typed_mass_library_order_is_current
                     && !legacy_mass_library_order_is_current
                     && !is_library_relocation

@@ -693,3 +693,171 @@ fn selective_obliteration_keeps_every_permanent_of_its_controllers_color() {
         assert_eq!(zone(gone), Zone::Exile, "{gone:?} is exiled");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Anrakyr the Traveller {4}{B} Legendary Artifact Creature — Necron 4/4,
+// verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const ANRAKYR: &str = "Lord of the Pyrrhian Legions — Whenever Anrakyr the Traveller attacks, \
+you may cast an artifact spell from your hand or graveyard by paying life equal to its mana \
+value rather than paying its mana cost.";
+
+struct AnrakyrBoard {
+    hand_relic: ObjectId,
+    graveyard_relic: ObjectId,
+    hand_creature: ObjectId,
+    rival_relic: ObjectId,
+}
+
+fn generic(n: u32) -> ManaCost {
+    ManaCost::Cost {
+        generic: n,
+        shards: vec![],
+    }
+}
+
+/// Anrakyr attacks P1 in a three-player game. P0 holds a 3-mana artifact and a
+/// creature card, has a 2-mana artifact in the graveyard; P2 has an artifact
+/// in their graveyard. Returns the runner at the cast choice.
+fn anrakyr_attacks() -> (GameRunner, AnrakyrBoard) {
+    use engine::game::combat::AttackTarget;
+    let mut sc = GameScenario::new_n_player(3, 31);
+    sc.at_phase(Phase::PreCombatMain);
+    let anrakyr = sc
+        .add_creature_from_oracle(P0, "Anrakyr the Traveller", 4, 4, ANRAKYR)
+        .id();
+    let hand_relic = sc
+        .add_artifact_to_hand_from_oracle(P0, "Hand Relic", "")
+        .with_mana_cost(generic(3))
+        .id();
+    let hand_creature = sc
+        .add_creature_to_hand(P0, "Hand Bear", 2, 2)
+        .with_mana_cost(generic(2))
+        .id();
+    let graveyard_relic = sc
+        .add_artifact_to_graveyard(P0, "Buried Relic")
+        .with_mana_cost(generic(2))
+        .id();
+    let rival_relic = sc
+        .add_artifact_to_graveyard(P2, "Rival Relic")
+        .with_mana_cost(generic(1))
+        .id();
+    let mut runner = sc.build();
+    {
+        let obj = runner.state_mut().objects.get_mut(&anrakyr).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(0);
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(anrakyr, AttackTarget::Player(P1))])
+        .expect("DeclareAttackers should succeed");
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::EffectZoneChoice { .. } => break,
+            WaitingFor::OptionalEffectChoice { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::DecideOptionalEffect { accept: true },
+                );
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt before the cast choice: {other:?}"),
+        }
+    }
+    (
+        runner,
+        AnrakyrBoard {
+            hand_relic,
+            graveyard_relic,
+            hand_creature,
+            rival_relic,
+        },
+    )
+}
+
+fn offered_cards(runner: &GameRunner) -> Vec<ObjectId> {
+    match &runner.state().waiting_for {
+        WaitingFor::EffectZoneChoice { cards, .. } => cards.clone(),
+        other => panic!("expected the cast choice, got {other:?}"),
+    }
+}
+
+fn resolve_stack(runner: &mut GameRunner) {
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => {
+                act(runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt while resolving: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn anrakyr_casts_an_artifact_from_the_graveyard_for_life_equal_to_its_mana_value() {
+    let (mut runner, board) = anrakyr_attacks();
+    let mut offered = offered_cards(&runner);
+    offered.sort();
+    let mut expected = vec![board.hand_relic, board.graveyard_relic];
+    expected.sort();
+    // CR 400.1: only P0's own artifacts, from their hand and their graveyard.
+    assert_eq!(offered, expected);
+    assert!(!offered.contains(&board.hand_creature));
+    assert!(!offered.contains(&board.rival_relic));
+
+    act(
+        &mut runner,
+        GameAction::SelectCards {
+            cards: vec![board.graveyard_relic],
+        },
+    );
+    // CR 118.9 + CR 119.4: 2 life paid instead of {2}.
+    assert_eq!(runner.state().players[0].life, 18);
+    assert_eq!(
+        runner.state().objects[&board.graveyard_relic].zone,
+        Zone::Stack
+    );
+    resolve_stack(&mut runner);
+    assert_eq!(
+        runner.state().objects[&board.graveyard_relic].zone,
+        Zone::Battlefield
+    );
+    assert_eq!(runner.state().objects[&board.hand_relic].zone, Zone::Hand);
+}
+
+#[test]
+fn anrakyr_casts_an_artifact_from_hand_for_life_and_declining_casts_nothing() {
+    let (mut runner, board) = anrakyr_attacks();
+    act(
+        &mut runner,
+        GameAction::SelectCards {
+            cards: vec![board.hand_relic],
+        },
+    );
+    assert_eq!(runner.state().players[0].life, 17);
+    resolve_stack(&mut runner);
+    assert_eq!(
+        runner.state().objects[&board.hand_relic].zone,
+        Zone::Battlefield
+    );
+    assert_eq!(
+        runner.state().objects[&board.graveyard_relic].zone,
+        Zone::Graveyard
+    );
+
+    // Control: choosing nothing casts nothing and costs no life.
+    let (mut runner, board) = anrakyr_attacks();
+    act(&mut runner, GameAction::SelectCards { cards: vec![] });
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().players[0].life, 20);
+    assert_eq!(runner.state().objects[&board.hand_relic].zone, Zone::Hand);
+    assert_eq!(
+        runner.state().objects[&board.graveyard_relic].zone,
+        Zone::Graveyard
+    );
+}
