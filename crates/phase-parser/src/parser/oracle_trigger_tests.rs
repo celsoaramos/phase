@@ -48546,7 +48546,7 @@ fn assert_reselects_target_attacking_creature(trigger: &TriggerDefinition, name:
     let body = trigger.execute.as_ref().expect("reselection body");
     assert!(body.optional, "{name}: \"you may\" is optional: {body:?}");
     assert!(!has_unimplemented(body), "{name}: {body:?}");
-    let Effect::ReselectAttackTarget { target } = &*body.effect else {
+    let Effect::ReselectAttackTarget { target, .. } = &*body.effect else {
         panic!(
             "{name}: expected ReselectAttackTarget, got {:?}",
             body.effect
@@ -48578,8 +48578,8 @@ fn reaches_reselect_attack_target(def: &AbilityDefinition) -> bool {
 /// CR 508.7: the anchored reselection production claims an announced target
 /// subject and the member of a per-creature loop ("for each attacking
 /// creature, … that creature" — Windshaper Planetar; "For each of them, …" —
-/// Tuvok). The player-only self form (Capricopian) stays unimplemented, while
-/// Misleading Signpost's full Oracle text parses to the reselection.
+/// Tuvok), the player-only self form (Capricopian, activated by the attacked
+/// player), and Misleading Signpost's full Oracle text.
 #[test]
 fn reselect_production_keeps_out_of_claim_subjects_unimplemented() {
     // Each parsed ability or trigger body, paired with the printed description
@@ -48663,7 +48663,8 @@ fn reselect_production_keeps_out_of_claim_subjects_unimplemented() {
         windshaper.iter().any(|(_, def)| matches!(
             &*def.effect,
             Effect::ReselectAttackTarget {
-                target: TargetFilter::ParentTarget
+                target: TargetFilter::ParentTarget,
+                ..
             }
         )),
         "{windshaper:?}"
@@ -48673,40 +48674,35 @@ fn reselect_production_keeps_out_of_claim_subjects_unimplemented() {
         "{windshaper:?}"
     );
 
-    for (text, name, keywords, subtypes) in [
-        (
-            "This creature enters with X +1/+1 counters on it.\n{2}: Put a +1/+1 counter on this creature, then you may reselect which player this creature is attacking. Only the player this creature is attacking may activate this ability and only during the declare attackers step. (It can't attack its controller.)",
-            "Capricopian",
-            &[][..],
-            &["Goat", "Hydra"][..],
-        ),
-    ] {
-        let parsed = defs(text, name, keywords, &["Creature"], subtypes);
-        // The one ability or trigger whose printed text carries the clause.
-        let carriers: Vec<&AbilityDefinition> = parsed
-            .iter()
-            .filter(|(description, _)| {
-                description
-                    .as_deref()
-                    .is_some_and(|d| d.contains("reselect which player"))
-            })
-            .map(|(_, def)| def)
-            .collect();
-        assert_eq!(carriers.len(), 1, "{name}: {parsed:?}");
-        let carrier = carriers[0];
-        assert!(has_unimplemented(carrier), "{name}: {carrier:?}");
-        // The gap is the reselection clause itself, not another clause of the
-        // same ability (Tuvok's "choose up to two target attacking creatures").
-        let gaps = unimplemented_gaps(carrier);
-        assert!(
-            gaps.iter().any(|gap| gap.starts_with("reselect which player")),
-            "{name}: the reselection clause stays unimplemented: {gaps:?}"
-        );
-        assert!(
-            parsed.iter().all(|(_, def)| !reaches_reselect_attack_target(def)),
-            "{name}: {parsed:?}"
-        );
-    }
+    // CR 508.7 + CR 602.2a: Capricopian's self form reselects among players
+    // only, and only the player it is attacking may activate it.
+    let capricopian = defs(
+        "This creature enters with X +1/+1 counters on it.\n{2}: Put a +1/+1 counter on this creature, then you may reselect which player this creature is attacking. Only the player this creature is attacking may activate this ability and only during the declare attackers step. (It can't attack its controller.)",
+        "Capricopian",
+        &[],
+        &["Creature"],
+        &["Goat", "Hydra"],
+    );
+    let carrier = capricopian
+        .iter()
+        .map(|(_, def)| def)
+        .find(|def| reaches_reselect_attack_target(def))
+        .unwrap_or_else(|| panic!("{capricopian:?}"));
+    assert!(!has_unimplemented(carrier), "{carrier:?}");
+    assert!(unimplemented_gaps(carrier).is_empty(), "{carrier:?}");
+    assert_eq!(
+        carrier.activator_filter,
+        Some(crate::types::ability::PlayerFilter::DefendingPlayer)
+    );
+    let reselect = carrier.sub_ability.as_deref().expect("then-clause");
+    assert_eq!(
+        *reselect.effect,
+        Effect::ReselectAttackTarget {
+            target: TargetFilter::SelfRef,
+            destination: crate::types::ability::EntryAttackDestination::PlayerOnly,
+        }
+    );
+    assert!(reselect.optional, "you may reselect");
 }
 
 /// CR 603.2 + CR 603.4: the event window composes with a genuine intervening

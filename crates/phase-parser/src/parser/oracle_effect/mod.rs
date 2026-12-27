@@ -2272,6 +2272,7 @@ fn strip_for_each_chosen_target_prefix(
         // reselected on its own, with its own "you may".
         Effect::ReselectAttackTarget {
             target: TargetFilter::ParentTarget,
+            ..
         } => parsed.sub_ability.is_none(),
         _ => false,
     };

@@ -4191,3 +4191,204 @@ fn abandoned_sarcophagus_face_has_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+// ── Capricopian ─────────────────────────────────────────────────────────────
+
+const CAPRICOPIAN: &str = "This creature enters with X +1/+1 counters on it.\n{2}: Put a +1/+1 counter on this creature, then you may reselect which player this creature is attacking. Only the player this creature is attacking may activate this ability and only during the declare attackers step. (It can't attack its controller.)";
+
+/// Three players. P0's Capricopian attacks `target`; every player has two
+/// Forests. Stops at `holder`'s priority in the declare attackers step.
+fn capricopian_attacking(
+    target: fn(&mut GameScenario) -> engine::game::combat::AttackTarget,
+    holder: engine::types::player::PlayerId,
+) -> (GameRunner, ObjectId) {
+    use engine::types::game_state::WaitingFor;
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let goat = scenario
+        .add_creature_from_oracle(P0, "Capricopian", 2, 2, CAPRICOPIAN)
+        .id();
+    for player in [P0, P1, engine::types::player::PlayerId(2)] {
+        scenario.add_basic_land(player, ManaColor::Green);
+        scenario.add_basic_land(player, ManaColor::Green);
+    }
+    let attack = target(&mut scenario);
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(goat, attack)])
+        .expect("the attack is legal");
+    for _ in 0..6 {
+        match runner.state().waiting_for {
+            WaitingFor::Priority { player } if player == holder => break,
+            WaitingFor::Priority { .. } => {
+                runner
+                    .act(engine::types::actions::GameAction::PassPriority)
+                    .expect("pass");
+            }
+            ref other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert_eq!(runner.state().phase, Phase::DeclareAttackers);
+    assert_eq!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player: holder }
+    );
+    (runner, goat)
+}
+
+fn activate_capricopian(
+    runner: &mut GameRunner,
+    goat: ObjectId,
+) -> Result<engine::types::game_state::ActionResult, engine::game::engine::EngineError> {
+    runner.act(engine::types::actions::GameAction::ActivateAbility {
+        source_id: goat,
+        ability_index: 0,
+        payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+    })
+}
+
+fn goat_attack_target(runner: &GameRunner, goat: ObjectId) -> engine::game::combat::AttackTarget {
+    runner
+        .state()
+        .combat
+        .as_ref()
+        .expect("combat")
+        .attackers
+        .iter()
+        .find(|info| info.object_id == goat)
+        .expect("Capricopian is attacking")
+        .attack_target
+}
+
+fn attack_p1(_: &mut GameScenario) -> engine::game::combat::AttackTarget {
+    engine::game::combat::AttackTarget::Player(P1)
+}
+
+/// CR 602.2a + CR 508.7 + CR 508.7c: the attacked player P1 activates it, the
+/// goat gets the counter, and P1 sends it at P2. Only players are offered.
+#[test]
+fn capricopian_attacked_player_reselects_it_onto_another_player() {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{AttackTargetChoicePurpose, WaitingFor};
+    let p2 = engine::types::player::PlayerId(2);
+    let (mut runner, goat) = capricopian_attacking(
+        |scenario| {
+            // A planeswalker P1 controls is not a "player" destination.
+            scenario
+                .add_planeswalker_from_oracle(
+                    P1,
+                    "Jace Beleren",
+                    "Jace",
+                    3,
+                    "[+2]: Each player draws a card.",
+                )
+                .as_planeswalker_with_loyalty("Jace", 3);
+            AttackTarget::Player(P1)
+        },
+        P1,
+    );
+    activate_capricopian(&mut runner, goat).expect("the attacked player may activate it");
+    for _ in 0..8 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                assert_eq!(player, P1, "the activator decides");
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("accept");
+            }
+            WaitingFor::EntryAttackTargetChoice {
+                player,
+                valid_targets,
+                purpose,
+                ..
+            } => {
+                assert_eq!(player, P1);
+                assert_eq!(purpose, AttackTargetChoicePurpose::Reselect);
+                let mut offered = valid_targets.clone();
+                offered.sort_by_key(|t| format!("{t:?}"));
+                assert_eq!(
+                    offered,
+                    vec![AttackTarget::Player(P1), AttackTarget::Player(p2)],
+                    "players only, never the planeswalker"
+                );
+                runner
+                    .act(GameAction::ChooseEntryAttackTarget {
+                        target: AttackTarget::Player(p2),
+                    })
+                    .expect("choose P2");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert_eq!(goat_attack_target(&runner, goat), AttackTarget::Player(p2));
+    assert_eq!(
+        runner
+            .state()
+            .objects
+            .get(&goat)
+            .unwrap()
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied(),
+        Some(1)
+    );
+}
+
+/// CR 602.2a: neither the goat's controller nor a player it is not attacking
+/// may activate it.
+#[test]
+fn capricopian_only_the_attacked_player_may_activate_it() {
+    let (mut runner, goat) = capricopian_attacking(attack_p1, P0);
+    assert!(
+        activate_capricopian(&mut runner, goat).is_err(),
+        "controller"
+    );
+    let (mut runner, goat) = capricopian_attacking(attack_p1, engine::types::player::PlayerId(2));
+    assert!(
+        activate_capricopian(&mut runner, goat).is_err(),
+        "P2 is not attacked"
+    );
+}
+
+/// Ruling: attacking a planeswalker, nobody may activate it — not even that
+/// planeswalker's controller.
+#[test]
+fn capricopian_attacking_a_planeswalker_cannot_be_activated() {
+    let (mut runner, goat) = capricopian_attacking(
+        |scenario| {
+            let jace = scenario
+                .add_planeswalker_from_oracle(
+                    P1,
+                    "Jace Beleren",
+                    "Jace",
+                    3,
+                    "[+2]: Each player draws a card.",
+                )
+                .as_planeswalker_with_loyalty("Jace", 3)
+                .id();
+            engine::game::combat::AttackTarget::Planeswalker(jace)
+        },
+        P1,
+    );
+    assert!(activate_capricopian(&mut runner, goat).is_err());
+}
+
+#[test]
+fn capricopian_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Capricopian",
+            &[],
+            &["Creature"],
+            &["Goat", "Hydra"],
+            CAPRICOPIAN
+        ),
+        Vec::<String>::new()
+    );
+}

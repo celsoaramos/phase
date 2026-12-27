@@ -1555,6 +1555,7 @@ fn begin_mana_ability_activation(
         state,
         player,
         source.controller_or_owner(),
+        Some(source.id),
         ability_def.activator_filter.as_ref(),
     ) {
         return Err(EngineError::NotYourPriority);
@@ -2621,6 +2622,7 @@ pub(crate) fn mana_ability_ready_without_simulation_gated(
         state,
         player,
         obj.controller_or_owner(),
+        Some(obj.id),
         ability_def.activator_filter.as_ref(),
     ) {
         return false;

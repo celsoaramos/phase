@@ -26529,6 +26529,10 @@ pub enum EntryAttackDestination {
     AnyDefender,
     /// A defending player or planeswalker they control (battle excluded).
     PlayerOrPlaneswalker,
+    /// CR 508.7 + CR 506.3: a defending player only — "reselect which player
+    /// ~ is attacking" (Capricopian) never moves the creature onto a
+    /// planeswalker or battle.
+    PlayerOnly,
     /// The instruction fixes a single destination.
     Exact {
         target: crate::types::attack_target::AttackTarget,
@@ -31098,6 +31102,14 @@ pub enum Effect {
     ReselectAttackTarget {
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
+        /// CR 508.7: which kinds of destination the reselection may pick —
+        /// "player or permanent" (Misleading Signpost) is `AnyDefender`,
+        /// "which player" (Capricopian) is `PlayerOnly`.
+        #[serde(
+            default,
+            skip_serializing_if = "EntryAttackDestination::is_any_defender"
+        )]
+        destination: EntryAttackDestination,
     },
     /// Digital-only keyword action (no CR entry): Conjure creates a card from outside
     /// the game and places it into a specified zone. Unlike tokens, conjured cards are

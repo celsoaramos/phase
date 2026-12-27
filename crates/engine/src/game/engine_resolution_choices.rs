@@ -3853,16 +3853,28 @@ pub(super) fn handle_resolution_choice(
                         // the choice is made again among the destinations that are
                         // still legal: none leaves the creature as it is, one is
                         // forced, several are offered again.
+                        // The offered list already carries the instruction's
+                        // destination kinds (CR 508.7 "which player"), so the
+                        // re-offer is its still-legal part.
                         crate::game::combat::ReselectOutcome::Refused => {
-                            debug_assert!(
-                                !crate::game::combat::valid_reselect_attack_targets(
-                                    state, object_id
+                            let still_legal: Vec<_> =
+                                crate::game::combat::valid_reselect_attack_targets(
+                                    state,
+                                    object_id,
+                                    &crate::types::ability::EntryAttackDestination::AnyDefender,
                                 )
-                                .contains(&target),
+                                .into_iter()
+                                .filter(|candidate| valid_targets.contains(candidate))
+                                .collect();
+                            debug_assert!(
+                                !still_legal.contains(&target),
                                 "the writer refuses only a destination that is no longer listed"
                             );
-                            crate::game::combat::choose_reselected_attack_target_or_apply(
-                                state, object_id, player,
+                            crate::game::combat::offer_reselected_attack_target_or_apply(
+                                state,
+                                object_id,
+                                player,
+                                still_legal,
                             )
                             .is_some()
                         }

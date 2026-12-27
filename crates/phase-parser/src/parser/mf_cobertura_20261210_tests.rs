@@ -955,7 +955,8 @@ fn per_member_reselection_reads_the_loop_member() {
         matches!(
             &*execute.effect,
             Effect::ReselectAttackTarget {
-                target: TargetFilter::ParentTarget
+                target: TargetFilter::ParentTarget,
+                ..
             }
         ),
         "{execute:#?}"
@@ -998,7 +999,8 @@ fn per_target_reselection_loops_over_the_chosen_creatures() {
         matches!(
             &*reselect.effect,
             Effect::ReselectAttackTarget {
-                target: TargetFilter::ParentTarget
+                target: TargetFilter::ParentTarget,
+                ..
             }
         ),
         "{reselect:#?}"

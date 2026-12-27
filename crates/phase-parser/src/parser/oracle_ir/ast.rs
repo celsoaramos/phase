@@ -2,6 +2,7 @@ use serde::Serialize;
 
 use crate::parser::oracle_nom::enters_under::ControlClausePossessor;
 use crate::parser::oracle_nom::target::PlayerAnaphor;
+use crate::types::ability::EntryAttackDestination;
 use crate::types::ability::MultiTargetSpec;
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, ActivationRestriction, AttachSelection,
@@ -1349,8 +1350,9 @@ pub(crate) enum ImperativeFamilyAst {
     /// CR 506.4: Remove a creature from combat, or every creature matching a
     /// population filter (`EffectScope::All`).
     RemoveFromCombat(TargetFilter, EffectScope),
-    /// CR 508.7: reselect what an attacking creature is attacking.
-    ReselectAttackTarget(TargetFilter),
+    /// CR 508.7: reselect what an attacking creature is attacking, within the
+    /// named destination kinds.
+    ReselectAttackTarget(TargetFilter, EntryAttackDestination),
     Shuffle(ShuffleImperativeAst),
     Put(PutImperativeAst),
     YouMay {

@@ -57,6 +57,7 @@ use crate::parser::oracle_static::{
     parse_quoted_ability_modifications,
 };
 use crate::types::ability::AttackRelationReading;
+use crate::types::ability::EntryAttackDestination;
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, AbilityKind, AttachCardinality,
     AttachSelection, AttachmentReferent, BounceSelection, CardDisclosure, CardSelectionMode,
@@ -18347,24 +18348,33 @@ fn assimilate_card_chain(target: TargetFilter, origin: Option<Zone>) -> AbilityD
 }
 
 /// CR 508.7 + CR 115.1: recognize "reselect which player or permanent
-/// <target phrase> is attacking" and return the phrase's target filter.
+/// <subject> is attacking" / "reselect which player <subject> is attacking"
+/// and return the subject's filter with the destination kinds it may pick.
 ///
-/// Anchored on `tag("reselect which ")` + `tag("player or permanent ")`, with
-/// the subject running up to the terminal " is attacking" and an optional
-/// period before end of input. The target phrase itself is delegated to
+/// Anchored on `tag("reselect which ")` + the destination phrase ("player or
+/// permanent " → any defender; "player " → CR 506.3 players only), with the
+/// subject running up to the terminal " is attacking" and an optional period
+/// before end of input. The target phrase itself is delegated to
 /// `parse_target_with_ctx`, the shared target-phrase authority.
 ///
 /// Fails closed (returns `None`, so the caller falls through to the imperative
 /// `Effect::Unimplemented` fallback and coverage stays red) when the subject is
-/// not an announced target, when the target phrase leaves an unconsumed
-/// remainder, or when it does not resolve to a typed filter. This keeps the
-/// per-attacker "for each attacking creature, you may reselect … that
-/// creature" (Windshaper Planetar, Tuvok) and the player-only "reselect which
-/// player ~ is attacking" (Capricopian) shapes reporting as unsupported.
-fn parse_reselect_attack_target(lower: &str, ctx: &mut ParseContext) -> Option<TargetFilter> {
-    let (rest, _) = (
+/// neither an anaphor this production binds nor an announced target, when the
+/// target phrase leaves an unconsumed remainder, or when it does not resolve to
+/// a typed filter.
+fn parse_reselect_attack_target(
+    lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<(TargetFilter, EntryAttackDestination)> {
+    let (rest, (_, destination)) = (
         tag::<_, _, OracleError<'_>>("reselect which "),
-        tag("player or permanent "),
+        alt((
+            value(
+                EntryAttackDestination::AnyDefender,
+                tag("player or permanent "),
+            ),
+            value(EntryAttackDestination::PlayerOnly, tag("player ")),
+        )),
     )
         .parse(lower.trim())
         .ok()?;
@@ -18379,20 +18389,25 @@ fn parse_reselect_attack_target(lower: &str, ctx: &mut ParseContext) -> Option<T
     // CR 608.2c: "that creature" names the member of the enclosing "for each
     // attacking creature" / "for each of them" loop (Windshaper Planetar,
     // Tuvok), which the loop driver binds as the parent target each iteration.
-    // "~" (Capricopian) stays red: its reselection is activated by the attacked
-    // player, which the engine does not model.
-    if all_consuming(tag::<_, _, OracleError<'_>>("that creature"))
-        .parse(subject)
-        .is_ok()
+    // CR 201.5: "~" names the ability's own source (Capricopian).
+    if let Ok((_, anaphor)) = all_consuming(alt((
+        value(
+            TargetFilter::ParentTarget,
+            tag::<_, _, OracleError<'_>>("that creature"),
+        ),
+        value(TargetFilter::SelfRef, tag("~")),
+    )))
+    .parse(subject)
     {
-        return Some(TargetFilter::ParentTarget);
+        return Some((anaphor, destination));
     }
     // Otherwise only an announced target is claimed.
     peek(tag::<_, _, OracleError<'_>>("target "))
         .parse(subject)
         .ok()?;
     let (target, remainder) = parse_target_with_ctx(subject, ctx);
-    (remainder.trim().is_empty() && !matches!(target, TargetFilter::Any)).then_some(target)
+    (remainder.trim().is_empty() && !matches!(target, TargetFilter::Any))
+        .then_some((target, destination))
 }
 
 /// CR 701.71a: recognize the `empower Jace N` keyword action.
@@ -19199,8 +19214,11 @@ pub(super) fn parse_imperative_family_ast(
     // CR 508.7: "reselect which player or permanent <target> is attacking".
     // Anchored nom production beside `assimilate` for the same family (B)
     // reason: no new string-literal `match first_word` arm.
-    if let Some(target) = parse_reselect_attack_target(lower, ctx) {
-        return Some(ImperativeFamilyAst::ReselectAttackTarget(target));
+    if let Some((target, destination)) = parse_reselect_attack_target(lower, ctx) {
+        return Some(ImperativeFamilyAst::ReselectAttackTarget(
+            target,
+            destination,
+        ));
     }
 
     // CR 701.71a: `empower Jace N` is a standalone keyword action. Anchored nom
@@ -23563,8 +23581,11 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
             Effect::RemoveFromCombat { target, scope }
         }
         // CR 508.7: reselect what an attacking creature is attacking.
-        ImperativeFamilyAst::ReselectAttackTarget(target) => {
-            Effect::ReselectAttackTarget { target }
+        ImperativeFamilyAst::ReselectAttackTarget(target, destination) => {
+            Effect::ReselectAttackTarget {
+                target,
+                destination,
+            }
         }
         // Shuffle and Support are handled in `lower_imperative_family_ast` directly.
         ImperativeFamilyAst::Shuffle(_) | ImperativeFamilyAst::Support { .. } => unreachable!(),

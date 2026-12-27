@@ -938,6 +938,7 @@ export type AttackTarget =
 export type EntryAttackDestination =
   | { type: "AnyDefender" }
   | { type: "PlayerOrPlaneswalker" }
+  | { type: "PlayerOnly" }
   | { type: "Exact"; data: { target: AttackTarget } };
 
 export type PermanentEntryMode =

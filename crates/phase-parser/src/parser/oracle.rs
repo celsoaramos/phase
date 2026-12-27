@@ -50,7 +50,8 @@ use super::oracle_nom::condition::{parse_graveyard_keyword_grant_sentence, parse
 use super::oracle_nom::prevention::has_each_time_event_relative_prevention;
 use super::oracle_nom::primitives::{
     parse_number as nom_parse_number, parse_object_recipient_pronoun, parse_period_sentences,
-    scan_at_word_boundaries, scan_at_word_boundaries_with_offset, scan_contains, scan_preceded,
+    scan_at_word_boundaries, scan_at_word_boundaries_with_offset, scan_contains,
+    scan_last_at_word_boundaries_with_offset, scan_preceded,
 };
 
 use super::oracle_attraction::parse_attraction_visit_triggers;
@@ -16720,6 +16721,25 @@ fn activation_turn_gate(
     }
 }
 
+/// CR 602.2a: the subject of an "Only <activator> may activate this ability"
+/// permission. "your opponents" admits each opponent of the source's
+/// controller; "the player ~ is attacking" (Capricopian) admits the player the
+/// source creature is attacking — CR 506.3: a creature attacking that player's
+/// planeswalker or battle is not attacking that player.
+fn parse_restricted_activator(input: &str) -> OracleResult<'_, PlayerFilter> {
+    preceded(
+        tag("only "),
+        alt((
+            value(PlayerFilter::Opponent, tag("your opponents")),
+            value(
+                PlayerFilter::DefendingPlayer,
+                tag("the player ~ is attacking"),
+            ),
+        )),
+    )
+    .parse(input)
+}
+
 fn opponents_turn_activation_restriction() -> ActivationRestriction {
     ActivationRestriction::RequiresCondition {
         condition: Some(opponents_turn_activation_condition()),
@@ -16831,17 +16851,24 @@ pub(super) fn strip_activated_constraints(text: &str) -> (String, ActivatedConst
             }
         }
 
-        // CR 602.2a + CR 602.5: "Only your opponents may activate this ability and only
-        // <restriction>" — mirror the any-player composition: record the opponent
-        // permission and delegate the timing axis to `parse_activation_timing_restriction`.
-        if let Some((before, restriction)) =
-            tp.rsplit_around("only your opponents may activate this ability and only ")
+        // CR 602.2a + CR 602.5: "Only <activator> may activate this ability and only
+        // <restriction>" — mirror the any-player composition: record the activator
+        // permission (`parse_restricted_activator`) and delegate the timing axis to
+        // `parse_activation_timing_restriction`.
+        if let Some((offset, activator, rest)) =
+            scan_last_at_word_boundaries_with_offset(lower.as_str(), |i| {
+                terminated(
+                    parse_restricted_activator,
+                    tag(" may activate this ability and only "),
+                )
+                .parse(i)
+            })
         {
-            if let Some(parsed) = parse_activation_timing_restriction(restriction.original) {
-                constraints.activator_filter = Some(PlayerFilter::Opponent);
+            let restriction = &remaining[remaining.len() - rest.len()..];
+            if let Some(parsed) = parse_activation_timing_restriction(restriction) {
+                constraints.activator_filter = Some(activator);
                 constraints.restrictions.extend(parsed);
-                remaining = before
-                    .original
+                remaining = remaining[..offset]
                     .trim_end_matches(|c: char| c == '.' || c == ',' || c.is_whitespace())
                     .to_string();
                 if remaining.trim().is_empty() {
