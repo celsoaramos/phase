@@ -13735,6 +13735,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::Conjure { .. }
         | Effect::ApplyPerpetual { .. }
         | Effect::Intensify { .. }
@@ -19293,6 +19294,7 @@ impl Effect {
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::Conjure { .. }
             | Effect::CreateCardCopyByName { .. }
             | Effect::ApplyPerpetual { .. }
@@ -19609,6 +19611,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::Conjure { .. }
         | Effect::ApplyPerpetual { .. }
         | Effect::Intensify { .. }
@@ -31111,6 +31114,24 @@ pub enum Effect {
         )]
         destination: EntryAttackDestination,
     },
+    /// CR 508.4: an effect states that a creature is attacking ("~ is attacking
+    /// that player or planeswalker" — Tahngarth, First Mate). The creature
+    /// becomes an attacking creature without being declared, so CR 508.3a
+    /// "whenever ~ attacks" abilities don't trigger. The ability's controller
+    /// chooses its destination among those of the `destination` kinds that are
+    /// legal for the creature's controller (CR 506.3 + CR 508.4), narrowed to
+    /// what `attacked_by` is attacking (CR 508.6) when present.
+    BecomeAttacking {
+        #[serde(default = "default_target_filter_any")]
+        target: TargetFilter,
+        #[serde(
+            default,
+            skip_serializing_if = "EntryAttackDestination::is_any_defender"
+        )]
+        destination: EntryAttackDestination,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attacked_by: Option<PlayerFilter>,
+    },
     /// Digital-only keyword action (no CR entry): Conjure creates a card from outside
     /// the game and places it into a specified zone. Unlike tokens, conjured cards are
     /// "real" cards with full characteristics (mana value, types, abilities, etc.).
@@ -37164,6 +37185,7 @@ impl Effect {
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::Conjure { .. }
             | Effect::CreateCardCopyByName { .. }
             | Effect::ApplyPerpetual { .. }
@@ -37423,6 +37445,7 @@ impl Effect {
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::Conjure { .. }
             | Effect::CreateCardCopyByName { .. }
             | Effect::ApplyPerpetual { .. }
@@ -37553,6 +37576,7 @@ impl Effect {
             }
             | Effect::BecomeBlocked { target, .. }
             | Effect::ReselectAttackTarget { target, .. }
+            | Effect::BecomeAttacking { target, .. }
             | Effect::PutSticker { target, .. }
             | Effect::ApplySticker { target, .. }
             | Effect::ProliferateTarget { target, .. }
@@ -38282,6 +38306,7 @@ impl Effect {
             }
             | Effect::BecomeBlocked { target, .. }
             | Effect::ReselectAttackTarget { target, .. }
+            | Effect::BecomeAttacking { target, .. }
             | Effect::PutSticker { target, .. }
             | Effect::ApplySticker { target, .. }
             | Effect::ProliferateTarget { target, .. }
@@ -39231,6 +39256,7 @@ impl Effect {
             | Effect::Attach { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::BecomeCopy { .. }
             | Effect::BecomeMonarch { .. }
             | Effect::BecomePrepared { .. }
@@ -39467,6 +39493,7 @@ impl Effect {
             | Effect::Attach { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::BecomeCopy { .. }
             | Effect::BecomeMonarch { .. }
             | Effect::BecomePrepared { .. }
@@ -40396,6 +40423,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::ApplyPerpetual { .. }
             | Effect::DraftFromSpellbook { .. }
             | Effect::ChooseOneOf { .. }
@@ -40770,6 +40798,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::Conjure { .. }
             | Effect::CreateCardCopyByName { .. }
             | Effect::ApplyPerpetual { .. }
@@ -40977,6 +41006,7 @@ impl Effect {
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::ChangeTargets { .. }
             | Effect::AddRestriction { .. }
             | Effect::AddTargetReplacement { .. }
@@ -41257,6 +41287,7 @@ impl Effect {
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::ChangeTargets { .. }
             | Effect::AddRestriction { .. }
             | Effect::AddTargetReplacement { .. }
@@ -41618,6 +41649,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::RemoveFromCombat { .. } => "RemoveFromCombat",
         Effect::BecomeBlocked { .. } => "BecomeBlocked",
         Effect::ReselectAttackTarget { .. } => "ReselectAttackTarget",
+        Effect::BecomeAttacking { .. } => "BecomeAttacking",
         Effect::Conjure { .. } => "Conjure",
         Effect::CreateCardCopyByName { .. } => "CreateCardCopyByName",
         Effect::Intensify { .. } => "Intensify",
@@ -41883,6 +41915,7 @@ pub enum EffectKind {
     RemoveFromCombat,
     BecomeBlocked,
     ReselectAttackTarget,
+    BecomeAttacking,
     Conjure,
     CreateCardCopyByName,
     Intensify,
@@ -42186,6 +42219,7 @@ impl From<&Effect> for EffectKind {
             Effect::RemoveFromCombat { .. } => EffectKind::RemoveFromCombat,
             Effect::BecomeBlocked { .. } => EffectKind::BecomeBlocked,
             Effect::ReselectAttackTarget { .. } => EffectKind::ReselectAttackTarget,
+            Effect::BecomeAttacking { .. } => EffectKind::BecomeAttacking,
             Effect::Conjure { .. } => EffectKind::Conjure,
             Effect::CreateCardCopyByName { .. } => EffectKind::CreateCardCopyByName,
             Effect::Intensify { .. } => EffectKind::Intensify,

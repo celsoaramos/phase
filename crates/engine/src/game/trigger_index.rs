@@ -1055,6 +1055,7 @@ fn keys_from_effect_kind(kind: EffectKind, push: &mut impl FnMut(TriggerEventKey
         // CR 508.7a: a reselected creature is not considered to have attacked
         // again, so a reselection keys no attack trigger.
         | EffectKind::ReselectAttackTarget
+        | EffectKind::BecomeAttacking
         | EffectKind::Conjure
         | EffectKind::CreateCardCopyByName
         | EffectKind::Intensify

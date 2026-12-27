@@ -4392,3 +4392,195 @@ fn capricopian_face_has_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+// ── Tahngarth, First Mate ───────────────────────────────────────────────────
+
+const TAHNGARTH: &str = "Tahngarth can't be blocked by more than one creature.\nWhenever an opponent attacks with one or more creatures, if Tahngarth is tapped, you may have that opponent gain control of Tahngarth until end of combat. If you do, choose a player or planeswalker that opponent is attacking. Tahngarth is attacking that player or planeswalker.";
+
+/// Three players. P1 owns a Tahngarth (`tapped` or not); P0 attacks P1 with
+/// one Bear and P2 with another. Returns the runner just after the attack.
+fn tahngarth_board(tapped: bool) -> (GameRunner, ObjectId) {
+    use engine::game::combat::AttackTarget;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let tahngarth = scenario
+        .add_creature_from_oracle(P1, "Tahngarth, First Mate", 5, 5, TAHNGARTH)
+        .id();
+    let bear_a = scenario.add_creature(P0, "Bear A", 2, 2).id();
+    let bear_b = scenario.add_creature(P0, "Bear B", 2, 2).id();
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&tahngarth)
+        .unwrap()
+        .tapped = tapped;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (bear_a, AttackTarget::Player(P1)),
+            (bear_b, AttackTarget::Player(p2)),
+        ])
+        .expect("the attack is legal");
+    (runner, tahngarth)
+}
+
+/// Answer prompts until the stack is empty: accept every "you may", pick
+/// `choice` when asked for an attack destination (recording the offer).
+fn drive_tahngarth(
+    runner: &mut GameRunner,
+    accept: bool,
+    choice: engine::game::combat::AttackTarget,
+) -> Option<Vec<engine::game::combat::AttackTarget>> {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut offered = None;
+    for _ in 0..24 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                assert_eq!(player, P1, "Tahngarth's controller decides");
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept })
+                    .expect("decide");
+            }
+            WaitingFor::EntryAttackTargetChoice {
+                player,
+                valid_targets,
+                ..
+            } => {
+                assert_eq!(player, P1, "Tahngarth's owner chooses");
+                let mut sorted = valid_targets.clone();
+                sorted.sort_by_key(|t| format!("{t:?}"));
+                offered = Some(sorted);
+                runner
+                    .act(GameAction::ChooseEntryAttackTarget { target: choice })
+                    .expect("choose");
+            }
+            WaitingFor::OrderTriggers { triggers, .. } => {
+                let order = (0..triggers.len()).collect();
+                runner
+                    .act(GameAction::OrderTriggers { order })
+                    .expect("order");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    offered
+}
+
+fn tahngarth_attack(
+    runner: &GameRunner,
+    id: ObjectId,
+) -> Option<engine::game::combat::AttackTarget> {
+    runner
+        .state()
+        .combat
+        .as_ref()
+        .and_then(|combat| combat.attackers.iter().find(|info| info.object_id == id))
+        .map(|info| info.attack_target)
+}
+
+/// CR 508.4 + CR 508.6: P1 hands Tahngarth to the attacking P0 and sends it at
+/// one of the players P0 is attacking; it never "attacked", and control comes
+/// back after combat.
+#[test]
+fn tahngarth_joins_the_opponents_attack_against_a_player_they_attack() {
+    use engine::game::combat::AttackTarget;
+    let p2 = engine::types::player::PlayerId(2);
+    let (mut runner, tahngarth) = tahngarth_board(true);
+    let offered = drive_tahngarth(&mut runner, true, AttackTarget::Player(p2));
+    assert_eq!(
+        offered,
+        Some(vec![AttackTarget::Player(P1), AttackTarget::Player(p2)]),
+        "the players P0 is attacking"
+    );
+    assert_eq!(
+        runner.state().objects.get(&tahngarth).unwrap().controller,
+        P0
+    );
+    assert_eq!(
+        tahngarth_attack(&runner, tahngarth),
+        Some(AttackTarget::Player(p2))
+    );
+    // CR 506.4: through combat; at end of combat control returns to P1.
+    for _ in 0..60 {
+        if matches!(runner.state().phase, Phase::PostCombatMain) {
+            break;
+        }
+        match runner.state().waiting_for.clone() {
+            engine::types::game_state::WaitingFor::DeclareBlockers { .. } => {
+                runner
+                    .act(engine::types::actions::GameAction::DeclareBlockers {
+                        assignments: Vec::new(),
+                    })
+                    .expect("no blocks");
+            }
+            _ => {
+                runner
+                    .act(engine::types::actions::GameAction::PassPriority)
+                    .expect("pass");
+            }
+        }
+    }
+    let life = |player: engine::types::player::PlayerId| {
+        runner
+            .state()
+            .players
+            .iter()
+            .find(|p| p.id == player)
+            .unwrap()
+            .life
+    };
+    assert_eq!(life(p2), 20 - 2 - 5, "a Bear and Tahngarth hit P2");
+    assert_eq!(life(P1), 20 - 2);
+    assert_eq!(
+        runner.state().objects.get(&tahngarth).unwrap().controller,
+        P1
+    );
+}
+
+/// Declining keeps Tahngarth home; an untapped Tahngarth never triggers.
+#[test]
+fn tahngarth_stays_out_when_declined_or_untapped() {
+    use engine::game::combat::AttackTarget;
+    let (mut runner, tahngarth) = tahngarth_board(true);
+    assert_eq!(
+        drive_tahngarth(&mut runner, false, AttackTarget::Player(P1)),
+        None
+    );
+    assert_eq!(
+        runner.state().objects.get(&tahngarth).unwrap().controller,
+        P1
+    );
+    assert_eq!(tahngarth_attack(&runner, tahngarth), None);
+
+    let (mut runner, tahngarth) = tahngarth_board(false);
+    assert_eq!(
+        drive_tahngarth(&mut runner, true, AttackTarget::Player(P1)),
+        None
+    );
+    assert_eq!(
+        runner.state().objects.get(&tahngarth).unwrap().controller,
+        P1
+    );
+    assert_eq!(tahngarth_attack(&runner, tahngarth), None);
+}
+
+#[test]
+fn tahngarth_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Tahngarth, First Mate",
+            &[],
+            &["Creature"],
+            &["Minotaur", "Warrior"],
+            TAHNGARTH
+        ),
+        Vec::<String>::new()
+    );
+}

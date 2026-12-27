@@ -10,7 +10,7 @@ use nom::combinator::{
 };
 use nom::error::ParseError;
 use nom::multi::{many0, many1, many_till, separated_list0, separated_list1};
-use nom::sequence::{pair, preceded, terminated};
+use nom::sequence::{delimited, pair, preceded, terminated};
 use nom::Parser;
 
 use super::counter::{
@@ -1602,6 +1602,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::ChooseOneOf { .. }
             | Effect::SetSchemeInMotion { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::Unimplemented { .. } => {}
         }
     }
@@ -18410,6 +18411,55 @@ fn parse_reselect_attack_target(
         .then_some((target, destination))
 }
 
+/// CR 506.3: the destination kinds a "player or planeswalker"-style phrase
+/// names, longest alternative first.
+fn parse_attack_destination_kind(input: &str) -> OracleResult<'_, EntryAttackDestination> {
+    alt((
+        value(
+            EntryAttackDestination::AnyDefender,
+            tag("player, planeswalker, or battle"),
+        ),
+        value(
+            EntryAttackDestination::PlayerOrPlaneswalker,
+            tag("player or planeswalker"),
+        ),
+        value(EntryAttackDestination::PlayerOnly, tag("player")),
+    ))
+    .parse(input)
+}
+
+/// CR 508.4 + CR 508.6: recognize "~ is attacking a <kinds> [that <player> is
+/// attacking]" — the statement that the source creature is attacking a
+/// destination chosen among the named kinds, narrowed to what the anaphoric
+/// player ("that opponent" — the triggering player) is attacking. The
+/// "choose …. ~ is attacking that …" pair is fused into this form by
+/// `fuse_choose_then_is_attacking`.
+///
+/// The relative clause "that that opponent is attacking" is printed with one
+/// "that": the relative pronoun doubles as the anaphor's determiner.
+pub(super) fn parse_become_attacking(
+    lower: &str,
+) -> Option<(TargetFilter, EntryAttackDestination, Option<PlayerFilter>)> {
+    let (_, (target, _, destination, attacked_by, _, _)) = (
+        value(TargetFilter::SelfRef, tag::<_, _, OracleError<'_>>("~")),
+        tag(" is attacking a "),
+        parse_attack_destination_kind,
+        opt(delimited(
+            tag(" that "),
+            value(
+                PlayerFilter::TriggeringPlayer,
+                alt((tag("opponent"), tag("player"))),
+            ),
+            tag(" is attacking"),
+        )),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(lower.trim())
+        .ok()?;
+    Some((target, destination, attacked_by))
+}
+
 /// CR 701.71a: recognize the `empower Jace N` keyword action.
 ///
 /// Anchored on `tag("empower jace ")` — the trailing space is the word
@@ -19219,6 +19269,16 @@ pub(super) fn parse_imperative_family_ast(
             target,
             destination,
         ));
+    }
+
+    // CR 508.4: "~ is attacking <destination>". `parse_clause_ast` routes the
+    // statement here instead of reading it as a continuous predicate.
+    if let Some((target, destination, attacked_by)) = parse_become_attacking(lower) {
+        return Some(ImperativeFamilyAst::BecomeAttacking {
+            target,
+            destination,
+            attacked_by,
+        });
     }
 
     // CR 701.71a: `empower Jace N` is a standalone keyword action. Anchored nom
@@ -23587,6 +23647,16 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
                 destination,
             }
         }
+        // CR 508.4: a creature an effect states is attacking.
+        ImperativeFamilyAst::BecomeAttacking {
+            target,
+            destination,
+            attacked_by,
+        } => Effect::BecomeAttacking {
+            target,
+            destination,
+            attacked_by,
+        },
         // Shuffle and Support are handled in `lower_imperative_family_ast` directly.
         ImperativeFamilyAst::Shuffle(_) | ImperativeFamilyAst::Support { .. } => unreachable!(),
     }

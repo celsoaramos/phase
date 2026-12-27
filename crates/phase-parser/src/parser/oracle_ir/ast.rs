@@ -1353,6 +1353,12 @@ pub(crate) enum ImperativeFamilyAst {
     /// CR 508.7: reselect what an attacking creature is attacking, within the
     /// named destination kinds.
     ReselectAttackTarget(TargetFilter, EntryAttackDestination),
+    /// CR 508.4: a creature an effect states is attacking.
+    BecomeAttacking {
+        target: TargetFilter,
+        destination: EntryAttackDestination,
+        attacked_by: Option<PlayerFilter>,
+    },
     Shuffle(ShuffleImperativeAst),
     Put(PutImperativeAst),
     YouMay {
@@ -1454,6 +1460,7 @@ impl ImperativeFamilyAst {
             | Self::FlipCoins { .. }
             | Self::RemoveFromCombat(..)
             | Self::ReselectAttackTarget(..)
+            | Self::BecomeAttacking { .. }
             | Self::Shuffle(..)
             | Self::Put(..)
             | Self::YouMay { .. }
@@ -3919,6 +3926,7 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::Conjure { .. }
         | Effect::CreateCardCopyByName { .. }
         | Effect::ApplyPerpetual { .. }

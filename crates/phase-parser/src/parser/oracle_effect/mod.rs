@@ -29031,6 +29031,15 @@ fn parse_clause_ast(text: &str, ctx: &mut ParseContext) -> ClauseAst {
         }
     }
 
+    // CR 508.4: "~ is attacking <destination>" states a one-shot change of the
+    // creature's combat status, not a continuous characteristic: the
+    // imperative family lowers it to `Effect::BecomeAttacking`.
+    if imperative::parse_become_attacking(&text.to_lowercase()).is_some() {
+        return ClauseAst::Imperative {
+            text: text.to_string(),
+        };
+    }
+
     if let Some(ast) = try_parse_subject_predicate_ast(text, ctx) {
         return ast;
     }
@@ -57230,6 +57239,39 @@ fn rewrite_count_then_that_number(text: &str) -> Option<String> {
     Some(format!("{before}the number of {counted}{after}."))
 }
 
+/// CR 508.4 + CR 608.2c: "choose a <kinds> [that <player> is attacking]. ~ is
+/// attacking that <kinds>" (Tahngarth, First Mate) is one instruction: the
+/// choice is the destination of the attack the next sentence states, so fuse
+/// the pair into "~ is attacking a <kinds> [that <player> is attacking]",
+/// which `imperative::parse_become_attacking` lowers. The anaphor must repeat
+/// the chosen kinds.
+fn fuse_choose_then_is_attacking(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let (offset, choice, rest) =
+        nom_primitives::scan_at_word_boundaries_with_offset(&lower, |input| {
+            let (input, _) = tag::<_, _, OracleError<'_>>("choose a ").parse(input)?;
+            let (input, kinds) = recognize(alt((
+                tag("player, planeswalker, or battle"),
+                tag("player or planeswalker"),
+                tag("player"),
+            )))
+            .parse(input)?;
+            let (input, relative) = recognize(opt((
+                tag(" that "),
+                alt((tag("opponent"), tag("player"))),
+                tag(" is attacking"),
+            )))
+            .parse(input)?;
+            let (input, _) = (tag(". ~ is attacking that "), tag(kinds)).parse(input)?;
+            Ok((input, format!("~ is attacking a {kinds}{relative}")))
+        })?;
+    Some(format!(
+        "{}{choice}{}",
+        &text[..offset],
+        &text[text.len() - rest.len()..]
+    ))
+}
+
 /// CR 608.2c + CR 707.12: "Choose a <type> card exiled this way and copy it
 /// [N times]" (Chandra, Pyromaster) is two instructions: the choice, then the
 /// copy of the chosen card, whose "N times" belongs to the copy. Split the
@@ -57960,6 +58002,7 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::BecomeSaddled { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::SetClassLevel { .. }
         | Effect::AddRestriction { .. }
         | Effect::ReduceNextSpellCost { .. }
@@ -63740,6 +63783,8 @@ fn parse_effect_chain_ir_body(
     let text = chosen_then_copied.as_deref().unwrap_or(text);
     let counted_number = rewrite_count_then_that_number(text);
     let text = counted_number.as_deref().unwrap_or(text);
+    let chosen_attack = fuse_choose_then_is_attacking(text);
+    let text = chosen_attack.as_deref().unwrap_or(text);
     let passive_sacrifice = rewrite_each_creature_sacrificed_by_its_controller(text);
     let text = passive_sacrifice.as_deref().unwrap_or(text);
     let lower = text.to_ascii_lowercase();
