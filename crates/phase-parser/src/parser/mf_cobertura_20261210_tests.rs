@@ -5319,3 +5319,40 @@ fn optional_sacrifice_cost_count_reads_the_payment_record() {
         node = current.sub_ability.as_deref();
     }
 }
+
+/// CR 603.4 + CR 305.6: "that player" in a phase trigger's domain
+/// intervening-if binds to the scoped (active) player, like "that player has".
+#[test]
+fn mask_of_intolerance_domain_condition_reads_that_player() {
+    use crate::types::ability::{
+        Comparator, ControllerRef, QuantityExpr, QuantityRef, TriggerCondition,
+    };
+    let parsed = parse(
+        "At the beginning of each player's upkeep, if there are four or more basic land types among lands that player controls, this artifact deals 3 damage to that player.",
+        "Mask of Intolerance",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    let trigger = &parsed.triggers[0];
+    assert_eq!(
+        trigger.condition,
+        Some(TriggerCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::BasicLandTypeCount {
+                    controller: ControllerRef::ScopedPlayer,
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 4 },
+        })
+    );
+    let execute = trigger.execute.as_ref().expect("trigger body");
+    assert!(matches!(
+        execute.effect.as_ref(),
+        Effect::DealDamage {
+            target: TargetFilter::ScopedPlayer,
+            ..
+        }
+    ));
+}

@@ -13479,6 +13479,16 @@ fn parse_there_are_conditions_with_quantity(
             ),
         ));
     }
+    // CR 305.6 + CR 603.4: "there are N basic land types among lands that
+    // player controls" in a phase trigger's intervening-if counts the domain of
+    // the player whose phase fired the trigger (see
+    // `PlayerAntecedents::phase_trigger_condition`).
+    if let Ok((rest, qty)) = nom_quantity::parse_basic_land_types_among_lands_controlled_by_ref(
+        rest,
+        &crate::parser::oracle_ir::context::PlayerAntecedents::phase_trigger_condition(),
+    ) {
+        return Ok((rest, make_quantity_comparison(qty, comparator, n)));
+    }
     let (rest, qty) = parse_quantity(rest)?;
     Ok((
         rest,

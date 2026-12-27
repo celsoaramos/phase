@@ -831,6 +831,12 @@ fn controller_you_or_they<'a>(
             (ControllerSubject::Anaphoric(PlayerAnaphor::They), ControllerTense::Present) => {
                 bind_controller_phrase(&phrase, antecedents)
             }
+            // CR 608.2c: "that player controls" binds only to a "that player"
+            // the caller declared (a phase trigger's intervening-if — Mask of
+            // Intolerance); without one the phrase declines.
+            (ControllerSubject::Anaphoric(PlayerAnaphor::ThatPlayer), ControllerTense::Present) => {
+                antecedents.declared_that_player.clone()
+            }
             (ControllerSubject::Direct(_), _) | (ControllerSubject::Anaphoric(_), _) => None,
         }
     })
@@ -7637,7 +7643,7 @@ fn parse_target_life_ref(input: &str) -> OracleResult<'_, QuantityRef> {
 /// the "there are N ..." condition form (see `parse_there_are_conditions` in
 /// `oracle_nom/condition.rs`) share a single tag authority. The singular form
 /// appears after "for each"; the plural form appears after "the number of".
-fn parse_basic_land_types_among_lands_controlled_by_ref<'a>(
+pub(crate) fn parse_basic_land_types_among_lands_controlled_by_ref<'a>(
     input: &'a str,
     antecedents: &PlayerAntecedents,
 ) -> OracleResult<'a, QuantityRef> {

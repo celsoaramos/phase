@@ -183,6 +183,19 @@ impl PlayerAntecedents {
         }
     }
 
+    /// CR 603.2b + CR 603.4 + CR 102.1: inside a phase trigger's intervening-if
+    /// ("At the beginning of each player's upkeep, if there are four or more
+    /// basic land types among lands that player controls" — Mask of
+    /// Intolerance), "that player" is the player whose phase fired the trigger:
+    /// the `ScopedPlayer` bound to the active player at trigger time, the same
+    /// binding `parse_that_player_has_conditions` gives "that player has".
+    pub(crate) fn phase_trigger_condition() -> Self {
+        PlayerAntecedents {
+            declared_that_player: Some(ControllerRef::ScopedPlayer),
+            ..Default::default()
+        }
+    }
+
     /// CR 608.2k: only the characteristic rung of `ctx`'s antecedents. The
     /// count slot's where-X binder (`oracle_util::parse_count_slot`) reads
     /// "its power" against the trigger's "it" antecedent, but it has never

@@ -34927,3 +34927,83 @@ fn devouring_rage_pumps_three_more_per_spirit_sacrificed() {
     let obj = &runner.state().objects[&bear];
     assert_eq!((obj.power, obj.toughness), (Some(5), Some(2)));
 }
+
+// --- Mask of Intolerance: domain of the player whose upkeep it is ---
+
+const MASK_OF_INTOLERANCE: &str = "At the beginning of each player's upkeep, if there are four or more basic land types among lands that player controls, this artifact deals 3 damage to that player.";
+
+/// CR 603.4 + CR 305.6 + CR 102.1: três jogadores; P0 controla a Máscara e
+/// os cinco tipos básicos, P1 quatro, P2 três. Do turno de P0 até o upkeep
+/// seguinte de P0, cada upkeep lê o domínio do jogador ativo: P1 e P0 levam 3,
+/// P2 não leva nada.
+#[test]
+fn mask_of_intolerance_reads_the_active_players_domain() {
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_artifact_from_oracle(P0, "Mask of Intolerance", MASK_OF_INTOLERANCE);
+    for color in [
+        ManaColor::White,
+        ManaColor::Blue,
+        ManaColor::Black,
+        ManaColor::Red,
+        ManaColor::Green,
+    ] {
+        s.add_basic_land(P0, color);
+    }
+    for color in [
+        ManaColor::White,
+        ManaColor::Blue,
+        ManaColor::Black,
+        ManaColor::Red,
+    ] {
+        s.add_basic_land(P1, color);
+    }
+    for color in [ManaColor::White, ManaColor::Blue, ManaColor::Black] {
+        s.add_basic_land(PlayerId(2), color);
+    }
+    for player in [P0, P1, PlayerId(2)] {
+        for _ in 0..3 {
+            s.add_card_to_library_top(player, "Carta comprada");
+        }
+    }
+    let mut runner = s.build();
+    let start = runner.state().turn_number;
+    for _ in 0..400 {
+        let st = runner.state();
+        if st.turn_number == start + 3 && st.phase == Phase::Draw {
+            break;
+        }
+        match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => {
+                runner.declare_attackers(&[]).expect("sem ataque");
+            }
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueio");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(st)
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| panic!("sem ação em {:?}", st.waiting_for));
+                runner.act(action).expect("ação aceita");
+            }
+        }
+    }
+    assert_eq!(
+        runner.state().turn_number,
+        start + 3,
+        "volta ao turno de P0"
+    );
+    assert_eq!(
+        (
+            life(&runner, P0),
+            life(&runner, P1),
+            life(&runner, PlayerId(2))
+        ),
+        (17, 17, 20)
+    );
+}
