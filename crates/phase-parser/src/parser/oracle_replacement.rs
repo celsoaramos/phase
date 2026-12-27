@@ -13352,21 +13352,40 @@ fn parse_oneshot_next_n_source_damage_redirect(norm_lower: &str) -> Option<Effec
     })
 }
 
-/// CR 611.2a + CR 614.9 + CR 609.7a: the continuous redirection whose ORIGINAL
-/// recipient is a chosen TARGET and whose damage source is "a source of your
-/// choice" — "all damage that would be dealt this turn to target creature you
-/// control by a source of your choice is dealt to another target creature
-/// instead" (Kor Chant, Kor Dirge). The target recipient and the "another
-/// target" destination are the slots of Razia's next-N form
-/// ([`parse_oneshot_next_n_damage_to_target_redirect`]); the source is the
-/// chosen damage source of Harm's Way; nothing is spent (continuous, all).
+/// CR 611.2a + CR 614.9: the continuous redirection whose ORIGINAL recipient
+/// is a chosen TARGET:
+///
+/// ```text
+/// "all damage that would be dealt " ( "this turn to " <target> | "to " <target> " this turn" )
+///        [" by " <chosen source>] " is dealt to " <destination> " instead" ["."]  EOF
+/// ```
+///
+/// Kor Chant / Kor Dirge ("… dealt this turn to target creature you control by
+/// a source of your choice is dealt to another target creature instead"),
+/// Oracle's Attendants ("… dealt to target creature this turn by a source of
+/// your choice is dealt to ~ instead") and Sivvi's Valor ("… dealt to target
+/// creature this turn is dealt to you instead"). The target recipient and the
+/// destination are the slots of Razia's next-N form
+/// ([`parse_oneshot_next_n_damage_to_target_redirect`]); the optional source is
+/// the CR 609.7a chosen damage source of Harm's Way, and without it every
+/// source's damage moves. Nothing is spent (continuous, all).
 fn parse_continuous_chosen_source_target_redirect(norm_lower: &str) -> Option<Effect> {
-    let (rest, _) = tag::<_, _, OracleError<'_>>("all damage that would be dealt this turn to ")
+    let (rest, _) = tag::<_, _, OracleError<'_>>("all damage that would be dealt ")
         .parse(norm_lower)
         .ok()?;
-    let (rest, recipient_text) = take_until::<_, _, OracleError<'_>>(" by ")
+    // CR 514.2: the window precedes the recipient (Kor Chant) or follows it.
+    let (rest, leading_window) = opt(tag::<_, _, OracleError<'_>>("this turn "))
         .parse(rest)
         .ok()?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>("to ").parse(rest).ok()?;
+    let (rest, recipient_text) = recognize(many_till(
+        anychar::<_, OracleError<'_>>,
+        peek(alt((tag(" by "), tag(" is dealt to "), tag(" this turn")))),
+    ))
+    .parse(rest)
+    .ok()?;
+    // CR 115.1: the original recipient must be an explicit chosen target; scopes
+    // ("to you", "to creatures you control") belong to the sibling parsers.
     if tag::<_, _, OracleError<'_>>("target ")
         .parse(recipient_text)
         .is_err()
@@ -13377,11 +13396,24 @@ fn parse_continuous_chosen_source_target_redirect(norm_lower: &str) -> Option<Ef
     if !leftover.trim().is_empty() {
         return None;
     }
-    let (rest, _) = tag::<_, _, OracleError<'_>>(" by ").parse(rest).ok()?;
-    let (rest, subject) = take_until::<_, _, OracleError<'_>>(" is dealt to ")
-        .parse(rest)
-        .ok()?;
-    let source_filter = parse_chosen_damage_source_subject(subject)?;
+    let (rest, _) = cond(
+        leading_window.is_none(),
+        tag::<_, _, OracleError<'_>>(" this turn"),
+    )
+    .parse(rest)
+    .ok()?;
+
+    // CR 609.7a: an optional chosen damage source.
+    let (rest, subject) = opt(preceded(
+        tag::<_, _, OracleError<'_>>(" by "),
+        take_until(" is dealt to "),
+    ))
+    .parse(rest)
+    .ok()?;
+    let source_filter = match subject {
+        Some(subject) => Some(parse_chosen_damage_source_subject(subject)?),
+        None => None,
+    };
     let (rest, _) = tag::<_, _, OracleError<'_>>(" is dealt to ")
         .parse(rest)
         .ok()?;
@@ -13392,8 +13424,6 @@ fn parse_continuous_chosen_source_target_redirect(norm_lower: &str) -> Option<Ef
         all_consuming(parse_next_n_redirect_destination)
             .parse(destination)
             .ok()?;
-    // Only a fresh chosen destination: "~" / "you" are not this card class.
-    redirect_object_filter.as_ref()?;
     let _ = (
         tag::<_, _, OracleError<'_>>(" instead"),
         opt(char('.')),
@@ -13403,7 +13433,7 @@ fn parse_continuous_chosen_source_target_redirect(norm_lower: &str) -> Option<Ef
         .ok()?;
 
     Some(Effect::CreateDamageReplacement {
-        source_filter: Some(source_filter),
+        source_filter,
         combat_scope: None,
         target_filter: None,
         modification: None,
@@ -13795,7 +13825,7 @@ fn parse_damage_source_controller_tail(input: &str) -> OracleResult<'_, DamageRe
 /// CR 611.2a + CR 614.1a + CR 614.9 + CR 514.2: Effect-created,
 /// duration-bound source redirection: all damage that would be dealt this turn
 /// to a victim by a declared target source is dealt to that source's controller
-/// instead.
+/// (or to the effect's own source, `~`) instead.
 ///
 /// The grammar is fully anchored. Its two independent duration positions cover
 /// Mirror Strike's post-victim spelling and Reverberation's pre-victim spelling.
@@ -13836,7 +13866,14 @@ fn parse_continuous_source_damage_redirect(norm_lower: &str) -> Option<Effect> {
     let (rest, _) = tag::<_, _, OracleError<'_>>(" is dealt to ")
         .parse(rest)
         .ok()?;
-    let (rest, redirect_to) = parse_damage_source_controller_tail(rest).ok()?;
+    // CR 614.9: the destination is that source's controller (Mirror Strike) or
+    // the effect's own source (Shimian Night Stalker's "is dealt to ~").
+    let (rest, redirect_to) = alt((
+        parse_damage_source_controller_tail,
+        value(DamageRedirectTarget::SourceObject, tag("~")),
+    ))
+    .parse(rest)
+    .ok()?;
     let (rest, _) = tag::<_, _, OracleError<'_>>(" instead").parse(rest).ok()?;
     let (rest, _) = opt(char::<_, OracleError<'_>>('.')).parse(rest).ok()?;
     let (_, _) = eof::<_, OracleError<'_>>.parse(rest).ok()?;
@@ -34707,6 +34744,77 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                     def.shield_kind, def.redirect_target
                 ),
             }
+        }
+    }
+
+    /// CR 611.2a + CR 614.9: the continuous redirection of damage to a declared
+    /// target — with or without a chosen source, either window order, and a
+    /// `~` / `you` / fresh-target destination — and the declared-source form
+    /// whose destination is the effect's own source.
+    #[test]
+    fn continuous_target_recipient_redirects_read_every_destination() {
+        let parse = |text: &str| {
+            parse_oneshot_damage_replacement(text, &ParseContext::default())
+                .unwrap_or_else(|| panic!("must parse: {text}"))
+        };
+        // Sivvi's Valor: no source, window after the recipient, "you".
+        let Effect::CreateDamageReplacement {
+            source_filter: None,
+            redirect_to: Some(DamageRedirectTarget::Controller),
+            redirect_object_filter: None,
+            recipient_object_filter: Some(TargetFilter::Typed(_)),
+            redirect_amount: None,
+            redirect_lifetime: RedirectionLifetime::Continuous,
+            ..
+        } = parse(
+            "all damage that would be dealt to target creature this turn is dealt to you instead.",
+        )
+        else {
+            panic!("Sivvi's Valor shape");
+        };
+        // Oracle's Attendants: chosen source, "~".
+        let Effect::CreateDamageReplacement {
+            source_filter: Some(TargetFilter::ChosenDamageSource { filter: None }),
+            redirect_to: Some(DamageRedirectTarget::SourceObject),
+            recipient_object_filter: Some(TargetFilter::Typed(_)),
+            redirect_lifetime: RedirectionLifetime::Continuous,
+            ..
+        } = parse("all damage that would be dealt to target creature this turn by a source of your choice is dealt to ~ instead.")
+        else {
+            panic!("Oracle's Attendants shape");
+        };
+        // Kor Chant: window before the recipient, fresh target destination.
+        let Effect::CreateDamageReplacement {
+            source_filter: Some(TargetFilter::ChosenDamageSource { .. }),
+            redirect_to: Some(DamageRedirectTarget::ChosenTarget),
+            redirect_object_filter: Some(_),
+            recipient_object_filter: Some(_),
+            ..
+        } = parse("all damage that would be dealt this turn to target creature you control by a source of your choice is dealt to another target creature instead.")
+        else {
+            panic!("Kor Chant shape");
+        };
+        // Shimian Night Stalker: declared source, scope victim, "~".
+        let Effect::CreateDamageReplacement {
+            source_filter: Some(_),
+            target_filter: Some(_),
+            redirect_to: Some(DamageRedirectTarget::SourceObject),
+            recipient_object_filter: None,
+            redirect_lifetime: RedirectionLifetime::Continuous,
+            ..
+        } = parse("all damage that would be dealt to you this turn by target attacking creature is dealt to ~ instead.")
+        else {
+            panic!("Shimian Night Stalker shape");
+        };
+        // Controls: a missing window, or a scope recipient, still decline here.
+        for text in [
+            "all damage that would be dealt to target creature is dealt to you instead.",
+            "all damage that would be dealt to target creature this turn is dealt to its owner instead.",
+        ] {
+            assert!(
+                parse_continuous_chosen_source_target_redirect(text).is_none(),
+                "{text} must decline"
+            );
         }
     }
 

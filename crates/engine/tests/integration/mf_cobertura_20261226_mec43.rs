@@ -6280,3 +6280,282 @@ fn typed_source_targeting_cards_have_no_coverage_gaps() {
         assert!(gaps.is_empty(), "{name}: {gaps:?}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Damage redirection whose original recipient is a declared target, or whose
+// destination is the effect's own source (CR 611.2a + CR 614.9).
+// ---------------------------------------------------------------------------
+
+const SIVVIS_VALOR: &str = "If you control a Plains, you may tap an untapped creature you control rather than pay this spell's mana cost.\nAll damage that would be dealt to target creature this turn is dealt to you instead.";
+const ORACLES_ATTENDANTS: &str = "{T}: All damage that would be dealt to target creature this turn by a source of your choice is dealt to this creature instead.";
+const SHIMIAN_NIGHT_STALKER: &str = "{B}, {T}: All damage that would be dealt to you this turn by target attacking creature is dealt to this creature instead.";
+const DAUGHTER_OF_AUTUMN: &str = "{W}: The next 1 damage that would be dealt to target white creature this turn is dealt to Daughter of Autumn instead.";
+const SHOCK: &str = "Shock deals 2 damage to any target.";
+
+fn pass_until_stack_empty(runner: &mut GameRunner) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    for _ in 0..30 {
+        if matches!(runner.state().waiting_for, WaitingFor::Priority { .. })
+            && !runner.state().stack.is_empty()
+        {
+            runner.act(GameAction::PassPriority).expect("pass");
+        } else {
+            break;
+        }
+    }
+}
+
+/// Sivvi's Valor on P0's Bears, then two Shocks at the Bears and one at a 2/3.
+/// Returns (damage on the Bears, P0's life, damage on the 2/3).
+fn sivvis_valor_then_shocks() -> (u32, i32, u32) {
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let valor = sc
+        .add_spell_to_hand_from_oracle(P0, "Sivvi's Valor", true, SIVVIS_VALOR)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let shocks: Vec<ObjectId> = (0..3)
+        .map(|_| {
+            sc.add_spell_to_hand_from_oracle(P0, "Shock", true, SHOCK)
+                .with_mana_cost(ManaCost::zero())
+                .id()
+        })
+        .collect();
+    let bears = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let other = sc.add_creature(P0, "Runeclaw Bear", 2, 3).id();
+    let mut runner = sc.build();
+    runner.cast(valor).target_objects(&[bears]).resolve();
+    pass_until_stack_empty(&mut runner);
+    for (shock, target) in shocks.into_iter().zip([bears, bears, other]) {
+        runner.cast(shock).target_objects(&[target]).resolve();
+        pass_until_stack_empty(&mut runner);
+    }
+    let s = runner.state();
+    (
+        s.objects[&bears].damage_marked,
+        s.players[0].life,
+        s.objects[&other].damage_marked,
+    )
+}
+
+/// CR 611.2a + CR 614.9: every damage event to the target this turn moves to
+/// its controller; other creatures are untouched.
+#[test]
+fn sivvis_valor_moves_all_damage_to_its_caster() {
+    assert_eq!(sivvis_valor_then_shocks(), (0, 16, 2));
+}
+
+/// Oracle's Attendants protects P0's Bears from the chosen source, then the
+/// Bears fight P1's Hill Giant. Returns (Bears' zone, damage on the Attendants,
+/// damage on the Giant).
+fn oracles_attendants_then_fight(pick_giant: bool) -> (Zone, u32, u32) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let attendants = sc
+        .add_creature_from_oracle(P0, "Oracle's Attendants", 1, 5, ORACLES_ATTENDANTS)
+        .id();
+    let fight = sc
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Prey Upon",
+            false,
+            "Target creature you control fights target creature you don't control.",
+        )
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let bears = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let giant = sc.add_creature(P1, "Hill Giant", 3, 3).id();
+    let ogre = sc.add_creature(P1, "Gray Ogre", 2, 2).id();
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&attendants)
+        .unwrap()
+        .summoning_sick = false;
+    runner
+        .activate(attendants, 0)
+        .target_object(bears)
+        .resolve();
+    let WaitingFor::DamageSourceChoice { options, .. } = &runner.state().waiting_for else {
+        panic!(
+            "the Attendants ask for a source, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert!(
+        options.contains(&giant) && options.contains(&ogre),
+        "{options:?}"
+    );
+    let source = if pick_giant { giant } else { ogre };
+    runner
+        .act(GameAction::ChooseDamageSource { source })
+        .expect("choose the source");
+    pass_until_stack_empty(&mut runner);
+    runner.cast(fight).target_objects(&[bears, giant]).resolve();
+    pass_until_stack_empty(&mut runner);
+    let s = runner.state();
+    (
+        s.objects[&bears].zone,
+        s.objects[&attendants].damage_marked,
+        s.objects[&giant].damage_marked,
+    )
+}
+
+/// CR 614.9 + CR 609.7a: the chosen source's damage to the target goes to the
+/// Attendants themselves, not back onto the protected creature.
+#[test]
+fn oracles_attendants_take_the_chosen_sources_damage() {
+    assert_eq!(
+        oracles_attendants_then_fight(true),
+        (Zone::Battlefield, 3, 2)
+    );
+}
+
+#[test]
+fn oracles_attendants_leave_other_sources_alone() {
+    assert_eq!(
+        oracles_attendants_then_fight(false),
+        (Zone::Graveyard, 0, 2)
+    );
+}
+
+/// P1 attacks P0 with a Hill Giant and a Gray Ogre; in the declare-blockers
+/// step P0 activates Shimian Night Stalker at one of them. Returns (damage on
+/// the Stalker, P0's life).
+fn shimian_night_stalker_combat(target_giant: bool) -> (u32, i32) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let stalker = sc
+        .add_creature_from_oracle(P0, "Shimian Night Stalker", 1, 4, SHIMIAN_NIGHT_STALKER)
+        .id();
+    sc.add_basic_land(P0, ManaColor::Black);
+    let giant = sc.add_creature(P1, "Hill Giant", 3, 3).id();
+    let ogre = sc.add_creature(P1, "Gray Ogre", 2, 2).id();
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&stalker)
+        .unwrap()
+        .summoning_sick = false;
+    runner.state_mut().active_player = P1;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (giant, AttackTarget::Player(P0)),
+            (ogre, AttackTarget::Player(P0)),
+        ])
+        .expect("attack declared");
+    let chosen = if target_giant { giant } else { ogre };
+    let mut activated = false;
+    for _ in 0..80 {
+        let state = runner.state();
+        if matches!(state.phase, Phase::EndCombat | Phase::PostCombatMain) {
+            break;
+        }
+        match &state.waiting_for {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner
+                    .act(GameAction::DeclareBlockers {
+                        assignments: vec![],
+                    })
+                    .expect("no blocks");
+            }
+            WaitingFor::Priority { player }
+                if *player == P0 && !activated && state.phase == Phase::DeclareBlockers =>
+            {
+                activated = true;
+                runner.activate(stalker, 0).target_object(chosen).resolve();
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt in combat: {other:?}"),
+        }
+    }
+    assert!(activated, "P0 got priority in the declare-blockers step");
+    let s = runner.state();
+    (s.objects[&stalker].damage_marked, s.players[0].life)
+}
+
+/// CR 611.2a + CR 614.9: the targeted attacker's damage to P0 is dealt to the
+/// Stalker; the other attacker still hits P0.
+#[test]
+fn shimian_night_stalker_takes_the_targeted_attackers_damage() {
+    assert_eq!(shimian_night_stalker_combat(true), (3, 18));
+    assert_eq!(shimian_night_stalker_combat(false), (2, 17));
+}
+
+/// Daughter of Autumn shields a white creature, then a Shock hits it. Returns
+/// (damage on the white creature, damage on Daughter of Autumn).
+fn daughter_of_autumn_shock(target_white: bool) -> (u32, u32) {
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let daughter = sc
+        .add_creature_from_oracle(P0, "Daughter of Autumn", 2, 4, DAUGHTER_OF_AUTUMN)
+        .id();
+    sc.add_basic_land(P0, ManaColor::White);
+    let shock = sc
+        .add_spell_to_hand_from_oracle(P0, "Shock", true, SHOCK)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let knight = sc
+        .add_creature(P0, "White Knight", 2, 3)
+        .with_color(vec![ManaColor::White])
+        .id();
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&daughter)
+        .unwrap()
+        .summoning_sick = false;
+    if target_white {
+        runner.activate(daughter, 0).target_object(knight).resolve();
+        pass_until_stack_empty(&mut runner);
+    }
+    runner.cast(shock).target_objects(&[knight]).resolve();
+    pass_until_stack_empty(&mut runner);
+    let s = runner.state();
+    (
+        s.objects[&knight].damage_marked,
+        s.objects[&daughter].damage_marked,
+    )
+}
+
+/// CR 614.9: "~" is Daughter of Autumn, not the creature the shield sits on;
+/// only the next 1 damage moves.
+#[test]
+fn daughter_of_autumn_takes_the_next_damage_herself() {
+    assert_eq!(daughter_of_autumn_shock(true), (1, 1));
+    assert_eq!(daughter_of_autumn_shock(false), (2, 0));
+}
+
+#[test]
+fn target_recipient_redirect_cards_have_no_coverage_gaps() {
+    for (name, types, subtypes, oracle) in [
+        ("Sivvi's Valor", &["Instant"][..], &[][..], SIVVIS_VALOR),
+        (
+            "Oracle's Attendants",
+            &["Creature"][..],
+            &["Human", "Soldier"][..],
+            ORACLES_ATTENDANTS,
+        ),
+        (
+            "Shimian Night Stalker",
+            &["Creature"][..],
+            &["Nightstalker"][..],
+            SHIMIAN_NIGHT_STALKER,
+        ),
+    ] {
+        let gaps = gaps_with_subtypes(name, &[], types, subtypes, oracle);
+        assert!(gaps.is_empty(), "{name} gaps: {gaps:?}");
+    }
+}
