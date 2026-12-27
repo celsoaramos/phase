@@ -9086,6 +9086,26 @@ pub(super) fn apply_clause_continuation(
                 )),
             }
         }
+        ContinuationAst::RetargetNewTargetRestriction { filter } => {
+            // CR 115.7a: "The new target must be a player." narrows the new
+            // target of the preceding change-the-target effect. Recognition was
+            // gated on that effect; any other antecedent keeps the sentence
+            // honest rather than dropping it.
+            match defs.last_mut().map(|def| &mut *def.effect) {
+                Some(Effect::ChangeTargets {
+                    forced_to: None,
+                    new_target,
+                    ..
+                }) => *new_target = Some(filter),
+                _ => defs.push(AbilityDefinition::new(
+                    kind,
+                    Effect::unimplemented(
+                        "retarget_new_target_restriction_without_retarget",
+                        "the new target must be",
+                    ),
+                )),
+            }
+        }
         ContinuationAst::ChooseEachDescriptionFromReveal {
             filters,
             chooser,
@@ -10621,6 +10641,9 @@ pub(super) fn continuation_absorbs_current(
         // CR 303.4f: recognition was gated on a preceding battlefield
         // `ChangeZoneAll`; lowering patches it or fails closed.
         ContinuationAst::ChangeZoneHostRestriction { .. } => true,
+        // CR 115.7a: recognition was gated on a preceding `ChangeTargets`;
+        // lowering patches it or fails closed.
+        ContinuationAst::RetargetNewTargetRestriction { .. } => true,
         ContinuationAst::GrantExtraTurnAfterControlledTurn => true,
         ContinuationAst::NextSpellRider { .. } => true,
         ContinuationAst::RevealUntilKept { .. } => true,
@@ -13725,6 +13748,16 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         } if let Some(continuation) = parse_moved_object_entry_counters_continuation(&lower) => {
             Some(continuation)
         }
+        // CR 115.7a: "The new target must be a player." after a change-the-target
+        // effect (Rebound, Silver Wyvern, Reflecting Mirror) narrows what the new
+        // target may be. A miss falls through to the later arms.
+        Effect::ChangeTargets {
+            forced_to: None,
+            new_target: None,
+            ..
+        } if let Some(filter) = parse_new_target_restriction(&lower) => {
+            Some(ContinuationAst::RetargetNewTargetRestriction { filter })
+        }
         // CR 303.4f + CR 109.2: "Only <permanents> can be enchanted this way." after a
         // put-onto-the-battlefield mass move (Retether) restricts the hosts of the Auras
         // it moves. A miss falls through to the later arms.
@@ -13954,6 +13987,37 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
 /// types or subtypes, optionally with a controller); a phrase with properties, a
 /// negation, or a non-permanent type ("creature cards", "creatures with flying",
 /// "nonlegendary creatures", "players") is not recognized and stays unimplemented.
+/// CR 115.7a: "the new target must be a <player | type phrase>" — the
+/// restriction a change-the-target effect puts on the new target. Admits only a
+/// player or a bare type phrase (no controller, no property), so the restriction
+/// reads the same for whoever chooses and whatever its source.
+fn parse_new_target_restriction(lower: &str) -> Option<TargetFilter> {
+    let (_, filter) = all_consuming(delimited(
+        pair(
+            tag::<_, _, OracleError<'_>>("the new target must be "),
+            alt((tag("a "), tag("an "))),
+        ),
+        alt((
+            value(TargetFilter::Player, tag("player")),
+            super::super::oracle_nom::target::parse_type_phrase,
+        )),
+        opt(tag(".")),
+    ))
+    .parse(lower)
+    .ok()?;
+    match &filter {
+        TargetFilter::Player => Some(filter),
+        TargetFilter::Typed(typed)
+            if !typed.type_filters.is_empty()
+                && typed.controller.is_none()
+                && typed.properties.is_empty() =>
+        {
+            Some(filter)
+        }
+        _ => None,
+    }
+}
+
 fn parse_enchanted_this_way_host_restriction(lower: &str) -> Option<TargetFilter> {
     let (_, filter) = all_consuming(delimited(
         tag::<_, _, OracleError<'_>>("only "),

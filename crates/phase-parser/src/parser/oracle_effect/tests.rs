@@ -40938,6 +40938,7 @@ fn change_targets_spell_or_ability_with_single_target() {
         target,
         scope,
         forced_to,
+        ..
     } = e
     else {
         panic!("Expected ChangeTargets, got {e:?}");
@@ -41016,6 +41017,7 @@ fn choose_new_targets_spell_or_ability_deflecting_swat() {
         target,
         scope,
         forced_to,
+        ..
     } = e
     else {
         panic!("Expected ChangeTargets, got {e:?}");
@@ -41044,6 +41046,7 @@ fn choose_new_targets_instant_or_sorcery_spell() {
         target,
         scope,
         forced_to,
+        ..
     } = e
     else {
         panic!("Expected ChangeTargets, got {e:?}");

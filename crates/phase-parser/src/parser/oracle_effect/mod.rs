@@ -75196,6 +75196,7 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
             target,
             scope: RetargetScope::Single,
             forced_to: Some(forced_to),
+            new_target: None,
         });
     }
 
@@ -75270,6 +75271,7 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
         target,
         scope,
         forced_to,
+        new_target: None,
     })
 }
 

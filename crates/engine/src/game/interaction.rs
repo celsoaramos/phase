@@ -13245,6 +13245,7 @@ mod tests {
             }],
             slot_pools: vec![vec![object_b.clone()]],
             legal_new_targets: vec![object_a, object_b.clone(), object_c],
+            new_target: None,
         };
         let projection = target_sequence_projection(&waiting)
             .expect("projection must succeed")
@@ -13274,6 +13275,7 @@ mod tests {
             slots: vec![],
             slot_pools: vec![],
             legal_new_targets: vec![object_a, object_b],
+            new_target: None,
         };
         let projection = target_sequence_projection(&waiting)
             .expect("projection must succeed")

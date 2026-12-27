@@ -3485,6 +3485,7 @@ fn restored_retarget_changes_only_the_addressed_coin_or_later_occurrence() {
                             target: TargetFilter::StackSpell,
                             scope: RetargetScope::All,
                             forced_to: None,
+                            new_target: None,
                         },
                     ))
                     .with_mana_cost(ManaCost::zero())

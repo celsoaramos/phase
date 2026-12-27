@@ -6846,6 +6846,7 @@ fn rw_effect(
             target,
             scope: _,
             forced_to,
+            ..
         } => {
             let mut p = ext_write(StateKind::StackShape);
             flag_legacy_write_target(&mut p, target);
@@ -11445,6 +11446,7 @@ mod tests {
             target: TargetFilter::StackSpell,
             scope: crate::types::game_state::RetargetScope::Single,
             forced_to: None,
+            new_target: None,
         }));
         assert!(
             ct.writes_external.stack_shape,
@@ -11460,6 +11462,7 @@ mod tests {
                     target: TargetFilter::StackSpell,
                     scope: crate::types::game_state::RetargetScope::Single,
                     forced_to: None,
+                    new_target: None,
                 }),
                 &batch()
             ),

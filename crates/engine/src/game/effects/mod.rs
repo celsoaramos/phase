@@ -13730,8 +13730,15 @@ fn effect_fields_read_filter_population(
             has_filter(target_a) || has_filter(target_b)
         }
         Effect::ChangeTargets {
-            target, forced_to, ..
-        } => has_filter(target) || forced_to.as_ref().is_some_and(has_filter),
+            target,
+            forced_to,
+            new_target,
+            ..
+        } => {
+            has_filter(target)
+                || forced_to.as_ref().is_some_and(has_filter)
+                || new_target.as_ref().is_some_and(has_filter)
+        }
         Effect::Manifest {
             target,
             object_source,

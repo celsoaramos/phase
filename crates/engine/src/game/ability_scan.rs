@@ -2810,10 +2810,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             target,
             forced_to,
             scope: _,
+            new_target,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
-            if let Some(x) = forced_to {
+            for x in forced_to.iter().chain(new_target) {
                 acc = acc.or(scan_target_filter(x, target_ctx, mode));
             }
             acc

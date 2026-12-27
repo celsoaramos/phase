@@ -826,6 +826,10 @@ pub(crate) enum ContinuationAst {
     /// that move puts onto the battlefield may be attached to. Patched onto the
     /// preceding `ChangeZoneAll.host_restriction`.
     ChangeZoneHostRestriction { filter: TargetFilter },
+    /// CR 115.7a: "The new target must be a player." after a change-the-target
+    /// effect (Rebound, Silver Wyvern) — narrows what the new target may be.
+    /// Patched onto the preceding `ChangeTargets.new_target`.
+    RetargetNewTargetRestriction { filter: TargetFilter },
     /// CR 508.4 / CR 614.1: "It/The token enters tapped and attacking [that player]"
     /// Absorbs into preceding CopyTokenOf, Token, or ChangeZone by setting
     /// enters_attacking and tapped/enter_tapped flags.

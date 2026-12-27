@@ -24,6 +24,7 @@ pub fn resolve(
         target,
         scope,
         forced_to,
+        new_target,
     } = &ability.effect
     else {
         return Err(EffectError::MissingParam(
@@ -67,7 +68,13 @@ pub fn resolve(
             .as_ref()
             .and_then(|filter| targeting::resolve_effect_player_ref(state, ability, filter))
             .unwrap_or(ability.controller);
-        if let Some(prompt) = retarget_prompt(state, stack_entry_index, scope, chooser) {
+        if let Some(prompt) = retarget_prompt(
+            state,
+            stack_entry_index,
+            scope,
+            chooser,
+            new_target.as_ref(),
+        ) {
             state.waiting_for = prompt;
         } else {
             events.push(GameEvent::EffectResolved {
@@ -250,6 +257,7 @@ pub(crate) fn retarget_prompt(
     stack_entry_index: usize,
     scope: &RetargetScope,
     chooser: PlayerId,
+    new_target: Option<&TargetFilter>,
 ) -> Option<WaitingFor> {
     let entry = state.stack.get(stack_entry_index)?;
     let stack_ability = entry.ability()?;
@@ -285,6 +293,27 @@ pub(crate) fn retarget_prompt(
         RetargetScope::Single => Vec::new(),
         RetargetScope::All | RetargetScope::ForcedTo(_) => base,
     };
+    // CR 115.7a: "The new target must be a player." — the effect's own
+    // restriction narrows every position's pool (and the union below) to the
+    // legal targets that also match it. The parser admits only restrictions
+    // that name a kind of player or object with no relation to a source or
+    // controller, so reading it against the retargeted entry's source and the
+    // chooser (all a restored prompt still knows) cannot change its answer.
+    if let Some(filter) = new_target {
+        let admits = |target: &TargetRef| {
+            crate::game::targeting::target_ref_matches_restriction(
+                state,
+                filter,
+                target,
+                entry.source_id,
+                chooser,
+            )
+        };
+        for pool in &mut slot_pools {
+            pool.retain(|target| admits(target));
+        }
+        legal_new_targets.retain(|target| admits(target));
+    }
     for p in &slot_pools {
         for t in p {
             if !legal_new_targets.contains(t) {
@@ -342,6 +371,7 @@ pub(crate) fn retarget_prompt(
         slot_pools,
         keep_is_distinct,
         legal_new_targets,
+        new_target: new_target.cloned(),
     })
 }
 
@@ -971,6 +1001,7 @@ mod tests {
                 target: TargetFilter::Any,
                 scope: RetargetScope::Single,
                 forced_to: None,
+                new_target: None,
             },
             vec![TargetRef::Object(aura_id)],
             ObjectId(900),
@@ -1115,6 +1146,7 @@ mod tests {
                 target: bb_filter,
                 scope: RetargetScope::Single,
                 forced_to: None,
+                new_target: None,
             },
             vec![TargetRef::Object(aura_id)],
             bolt_bend,
@@ -1240,6 +1272,7 @@ mod tests {
                 target: TargetFilter::Any,
                 scope: RetargetScope::All,
                 forced_to: None,
+                new_target: None,
             },
             vec![TargetRef::Object(spell_id)],
             ObjectId(900),
@@ -1319,6 +1352,7 @@ mod tests {
                 target: TargetFilter::Any,
                 scope: RetargetScope::All,
                 forced_to: None,
+                new_target: None,
             },
             vec![TargetRef::Object(targetless_spell)],
             ObjectId(900),
@@ -1413,6 +1447,7 @@ mod tests {
                 target: TargetFilter::Any,
                 scope: RetargetScope::Single,
                 forced_to: Some(TargetFilter::SelfRef),
+                new_target: None,
             },
             vec![TargetRef::Object(spell_id)],
             spellskite,

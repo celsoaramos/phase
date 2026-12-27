@@ -29769,6 +29769,12 @@ pub enum WaitingFor {
         /// node-agnostic. NOT the admission set for any single position: that
         /// is `slot_pools[i]`. Prefix-identical to BASE's cascade.
         legal_new_targets: Vec<TargetRef>,
+        /// CR 115.7a: the effect's own restriction on the new target ("The new
+        /// target must be a player."), already applied to `slot_pools` and
+        /// `legal_new_targets`; kept so a restored prompt re-derives the same
+        /// narrowed pools.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        new_target: Option<TargetFilter>,
     },
     /// CR 508.1d + CR 508.1h + CR 509.1c + CR 509.1d: A combat declaration is paused
     /// because one or more declared creatures are covered by "can't attack/block unless

@@ -2700,6 +2700,21 @@ fn target_ref_matches_resolved_filter(
     target_ref_matches_resolved_filter_with_context(state, &target_filter, target, &ctx)
 }
 
+/// CR 115.7a: whether `target` satisfies an effect's restriction on a new
+/// target ("The new target must be a creature."), read for `controller` and
+/// `source_id` through the same zone- and player-aware legality door explicit
+/// targets use.
+pub(crate) fn target_ref_matches_restriction(
+    state: &GameState,
+    restriction: &TargetFilter,
+    target: &TargetRef,
+    source_id: ObjectId,
+    controller: PlayerId,
+) -> bool {
+    let ctx = super::filter::FilterContext::from_source_with_controller(source_id, controller);
+    target_ref_matches_resolved_filter_with_context(state, restriction, target, &ctx)
+}
+
 fn target_ref_matches_resolved_filter_with_context(
     state: &GameState,
     target_filter: &TargetFilter,

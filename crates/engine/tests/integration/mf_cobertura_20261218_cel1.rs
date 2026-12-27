@@ -36980,3 +36980,171 @@ fn guiding_spirit_does_nothing_when_the_top_card_is_not_a_creature() {
     assert_eq!(out.graveyard, out.pile.to_vec(), "nada sai do cemitério");
     assert!(out.other_graveyard_untouched);
 }
+
+// ---------------------------------------------------------------------------
+// Rebound / Silver Wyvern — "Change the target of target spell … The new
+// target must be a player / a creature."
+// ---------------------------------------------------------------------------
+
+const REBOUND: &str =
+    "Change the target of target spell that targets only a player. The new target must be a player.";
+const SILVER_WYVERN: &str = "Flying\n{U}: Change the target of target spell or ability that targets only this creature. The new target must be a creature.";
+const LIGHTNING_BOLT: &str = "Lightning Bolt deals 3 damage to any target.";
+
+/// Três jogadores, vez de P1. P1 conjura Lightning Bolt em `bolt_target`; a
+/// prioridade passa até P0, que responde com `respond`. A pilha resolve até o
+/// pedido de novo alvo, que é devolvido com o runner.
+fn bolt_then_retarget(
+    s: GameScenario,
+    bolt: ObjectId,
+    bolt_target: TargetRef,
+    respond: impl FnOnce(&mut GameRunner, ObjectId),
+) -> GameRunner {
+    let mut runner = s.build();
+    {
+        let st = runner.state_mut();
+        st.active_player = P1;
+        st.priority_player = P1;
+        st.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+    give_mana(&mut runner, 1, &[ManaType::Red]);
+    cast_with_target(&mut runner, bolt, bolt_target).expect("Lightning Bolt");
+    let bolt_on_stack = runner.state().stack.back().expect("Bolt na pilha").id;
+    for _ in 0..4 {
+        if matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P0) {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    respond(&mut runner, bolt_on_stack);
+    for _ in 0..6 {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::RetargetChoice { .. }
+        ) {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    runner
+}
+
+/// Os candidatos a novo alvo do pedido aberto.
+fn retarget_candidates(runner: &GameRunner) -> Vec<TargetRef> {
+    let WaitingFor::RetargetChoice {
+        legal_new_targets, ..
+    } = &runner.state().waiting_for
+    else {
+        panic!("sem pedido de novo alvo: {:?}", runner.state().waiting_for);
+    };
+    legal_new_targets.clone()
+}
+
+/// CR 115.7a: o Bolt mirava P0; com Rebound o novo alvo só pode ser um
+/// jogador — a criatura em jogo não é oferecida — e o dano vai para P2.
+#[test]
+fn rebound_new_target_must_be_a_player() {
+    const P2: PlayerId = PlayerId(2);
+    let mut s = GameScenario::new_n_player(3, 11);
+    s.at_phase(Phase::PreCombatMain);
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let bolt = s
+        .add_spell_to_hand_from_oracle(P1, "Lightning Bolt", true, LIGHTNING_BOLT)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![engine::types::mana::ManaCostShard::Red],
+            generic: 0,
+        })
+        .id();
+    let rebound = s
+        .add_spell_to_hand_from_oracle(P0, "Rebound", true, REBOUND)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![engine::types::mana::ManaCostShard::Blue],
+            generic: 1,
+        })
+        .id();
+    let mut runner = bolt_then_retarget(s, bolt, TargetRef::Player(P0), |runner, bolt| {
+        give_mana(runner, 0, &[ManaType::Blue, ManaType::Blue]);
+        cast_with_target(runner, rebound, TargetRef::Object(bolt)).expect("Rebound");
+    });
+    let candidates = retarget_candidates(&runner);
+    assert!(
+        !candidates.contains(&TargetRef::Object(bear)),
+        "a criatura não pode ser o novo alvo: {candidates:?}"
+    );
+    assert!(
+        candidates.contains(&TargetRef::Player(P2)),
+        "{candidates:?}"
+    );
+    assert!(candidates.iter().all(|t| matches!(t, TargetRef::Player(_))));
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Player(P2)),
+        })
+        .expect("escolhe P2");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    assert_eq!(st.players[2].life, 17, "o Bolt foi para P2");
+    assert_eq!(st.players[0].life, 20);
+    assert_eq!(st.objects[&bear].damage_marked, 0);
+}
+
+/// CR 115.7a: o Bolt mirava a Silver Wyvern; ao ativá-la o novo alvo só pode
+/// ser uma criatura — nenhum jogador é oferecido — e o dano vai para a
+/// criatura escolhida.
+#[test]
+fn silver_wyvern_new_target_must_be_a_creature() {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new_n_player(3, 12);
+    s.at_phase(Phase::PreCombatMain);
+    let wyvern = s
+        .add_creature_from_oracle(P0, "Silver Wyvern", 4, 3, SILVER_WYVERN)
+        .with_keyword(Keyword::Flying)
+        .id();
+    let ogre = s.add_creature(P1, "Ogro", 3, 3).id();
+    let bolt = s
+        .add_spell_to_hand_from_oracle(P1, "Lightning Bolt", true, LIGHTNING_BOLT)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![engine::types::mana::ManaCostShard::Red],
+            generic: 0,
+        })
+        .id();
+    let mut runner = bolt_then_retarget(s, bolt, TargetRef::Object(wyvern), |runner, bolt| {
+        give_mana(runner, 0, &[ManaType::Blue]);
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: wyvern,
+                ability_index: 0,
+                payment_mode: Default::default(),
+            })
+            .expect("ativa a Wyvern");
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::TargetSelection { .. }
+        ) {
+            runner
+                .act(GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(bolt)),
+                })
+                .expect("mira o Bolt");
+        }
+    });
+    let candidates = retarget_candidates(&runner);
+    assert!(
+        candidates.contains(&TargetRef::Object(ogre)),
+        "{candidates:?}"
+    );
+    assert!(
+        candidates.iter().all(|t| matches!(t, TargetRef::Object(_))),
+        "nenhum jogador pode ser o novo alvo: {candidates:?}"
+    );
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(ogre)),
+        })
+        .expect("escolhe o Ogro");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    assert_eq!(st.objects[&wyvern].damage_marked, 0, "a Wyvern escapou");
+    assert_ne!(st.objects[&ogre].zone, Zone::Battlefield, "o Ogro morreu");
+    assert!(st.players.iter().all(|p| p.life == 20));
+}

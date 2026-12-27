@@ -5730,6 +5730,7 @@ fn change_any_targets_of_target_spell_is_a_whole_set_retarget() {
         target,
         scope,
         forced_to,
+        ..
     } = &*root.effect
     else {
         panic!("{root:?}");
@@ -6141,4 +6142,59 @@ fn graveyard_top_card_type_gate_moves_that_card() {
         vec![crate::types::ability::TypeFilter::Creature]
     );
     assert_eq!(gate.properties, moved.properties);
+}
+
+/// CR 115.7a: "The new target must be a <player | type>." after a
+/// change-the-target effect narrows the new target (Rebound, Silver Wyvern);
+/// a restriction tied to a controller is not read as a bare kind.
+#[test]
+fn new_target_must_be_restricts_the_retarget() {
+    let new_target_of = |text: &str, types: &str| {
+        let card = parse(text, "X", &[], &[types], &[]);
+        let ability = card.abilities.last().expect("ability");
+        match &*ability.effect {
+            Effect::ChangeTargets {
+                forced_to: None,
+                new_target,
+                ..
+            } => new_target.clone(),
+            other => panic!("{text}: {other:?}"),
+        }
+    };
+    assert_eq!(
+        new_target_of(
+            "Change the target of target spell that targets only a player. The new target must be a player.",
+            "Instant",
+        ),
+        Some(TargetFilter::Player)
+    );
+    let Some(TargetFilter::Typed(creature)) = new_target_of(
+        "Flying\n{U}: Change the target of target spell or ability that targets only this creature. The new target must be a creature.",
+        "Creature",
+    ) else {
+        panic!("creature restriction");
+    };
+    assert_eq!(
+        creature.type_filters,
+        vec![crate::types::ability::TypeFilter::Creature]
+    );
+    assert!(creature.controller.is_none() && creature.properties.is_empty());
+    let card = parse(
+        "Change the target of target spell that targets only a player. The new target must be a creature you control.",
+        "X",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    assert!(
+        !matches!(
+            &*card.abilities[0].effect,
+            Effect::ChangeTargets {
+                new_target: Some(_),
+                ..
+            }
+        ),
+        "{:?}",
+        card.abilities[0]
+    );
 }

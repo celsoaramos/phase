@@ -30704,12 +30704,18 @@ pub enum Effect {
     /// `scope` controls whether a single target or all targets are changed.
     /// `forced_to` is `Some` only when the new target is specified in Oracle text
     /// (e.g. "change the target of that spell to [target]").
+    /// `new_target` is `Some` when the Oracle text narrows what the new target
+    /// may be beyond the spell's own legality ("The new target must be a
+    /// player." — Rebound, Silver Wyvern, Reflecting Mirror); the chooser may
+    /// pick only a legal target that also matches it (CR 115.7a).
     ChangeTargets {
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
         scope: RetargetScope,
         #[serde(default)]
         forced_to: Option<TargetFilter>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        new_target: Option<TargetFilter>,
     },
     /// CR 701.40a: Manifest — put the top card of a player's library onto the
     /// battlefield face down as a 2/2 creature with no text, no name, no

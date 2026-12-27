@@ -3914,6 +3914,7 @@ pub fn candidate_actions_broad_with_probe(
             slot_pools,
             keep_is_distinct: _,
             legal_new_targets,
+            new_target: _,
         } => retarget_actions(
             state,
             *stack_entry_index,
