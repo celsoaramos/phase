@@ -4026,9 +4026,9 @@ fn detect_dynamic_qty(
     // `properties[].prop`) as dynamic quantities, and suppressed both cards' real warnings.
     // Boing! lowers "scry a number of cards equal to the result" to `Scry { count: Fixed(1) }`
     // — the quantity IS dropped, and the warning it silenced was a true positive.
-    // CR 705.2: no `QuantityRef` counts lost flips, so "for each flip you
-    // lose" is never carried by a count; a won-flip count beside it in the
-    // same unit must not discharge it.
+    // CR 705.2: "for each flip you win" and "for each flip you lose" each
+    // need their own carrier; a won-flip count beside a lost-flip quantifier
+    // in the same unit must not discharge it.
     let names_flip_quantifier = |won: bool| {
         scan_at_word_boundaries(marker_text, |input: &str| {
             value(
@@ -4063,15 +4063,25 @@ fn detect_dynamic_qty(
             )
         })
     };
+    // CR 705.2: or the resolution's tally of won/lost flips read after the
+    // run (`CoinFlipsWon` / `CoinFlipsLost` — Yusri, Fortune's Flame).
+    let flip_count_carried = |won: bool| {
+        evidence.any_quantity_ref(|qty| {
+            if won {
+                matches!(qty, QuantityRef::CoinFlipsWon)
+            } else {
+                matches!(qty, QuantityRef::CoinFlipsLost)
+            }
+        })
+    };
     let names_won = names_flip_quantifier(true);
     let lost_flip_count = names_flip_quantifier(false);
-    if (names_won || lost_flip_count)
-        && (!names_won || flip_branch_carried(true))
-        && (!lost_flip_count || flip_branch_carried(false))
-    {
+    let won_carried = !names_won || flip_branch_carried(true) || flip_count_carried(true);
+    let lost_carried = !lost_flip_count || flip_branch_carried(false) || flip_count_carried(false);
+    if (names_won || lost_flip_count) && won_carried && lost_carried {
         return;
     }
-    if !lost_flip_count
+    if lost_carried
         && (evidence.any_quantity_ref(|_| true)
             || evidence.any_quantity_expr(|q| !matches!(q, QuantityExpr::Fixed { .. })))
     {
@@ -22837,15 +22847,17 @@ mod name_flip_vote_exemption_tests {
 
     /// Mutalith Vortex Beast's "for each flip you win / lose" are carried by the
     /// per-flip branches of its one-coin-per-opponent flip, so neither reports.
-    /// A lost-flip count no branch carries still reports: no `QuantityRef`
-    /// counts lost flips. Ral Zarek's "for each coin that comes up heads" is the
-    /// run's heads count (CR 705.2), so it is carried and does not report.
+    /// A lost-flip count after an N-coin run is carried by its repeat over the
+    /// run's lost flips (`QuantityRef::CoinFlipsLost`, CR 705.2), exactly as the
+    /// won-flip count is carried by `CoinFlipsWon`. Ral Zarek's "for each coin
+    /// that comes up heads" is the run's heads count (CR 705.2), so it is
+    /// carried and does not report.
     #[test]
-    fn lost_flip_quantifier_keeps_warning() {
+    fn lost_flip_quantifier_is_carried_by_the_lost_flip_count() {
         let parsed = parse(&MUTALITH_VORTEX_BEAST);
         assert!(audit_ran(&parsed));
         assert!(!warns(&parsed, "DynamicQty"), "{:?}", parsed.parse_warnings);
-        let uncarried = parse(&Printed {
+        let gambler = parse(&Printed {
             name: "Test Gambler",
             text:
                 "When this creature enters, flip three coins. For each flip you win, draw a card. \
@@ -22854,11 +22866,27 @@ mod name_flip_vote_exemption_tests {
             subtypes: &[],
             keywords: &[],
         });
-        assert!(audit_ran(&uncarried));
+        assert!(audit_ran(&gambler));
         assert!(
-            warns(&uncarried, "DynamicQty"),
+            !warns(&gambler, "DynamicQty"),
             "{:?}",
-            uncarried.parse_warnings
+            gambler.parse_warnings
+        );
+        let execute = gambler.triggers[0]
+            .execute
+            .as_deref()
+            .expect("trigger body");
+        assert!(
+            std::iter::successors(Some(execute), |def| def.sub_ability.as_deref()).any(|def| {
+                matches!(&*def.effect, Effect::DealDamage { .. })
+                    && matches!(
+                        def.repeat_for,
+                        Some(QuantityExpr::Ref {
+                            qty: QuantityRef::CoinFlipsLost
+                        })
+                    )
+            }),
+            "the damage repeats once per lost flip: {execute:#?}"
         );
         let parsed = parse(&RAL_ZAREK);
         assert!(audit_ran(&parsed));

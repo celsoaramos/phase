@@ -13906,6 +13906,27 @@ fn parse_coin_flip_tally_condition(lower: &str) -> Option<AbilityCondition> {
                 },
                 alt((tag("lose a flip"), tag("lost a flip"))),
             ),
+            // CR 705.2: "if you won five flips this way" (Yusri, Fortune's
+            // Flame) — exactly that many of this resolution's flips were won.
+            map(
+                delimited(
+                    alt((tag("win "), tag("won "))),
+                    nom_primitives::parse_number,
+                    (
+                        alt((tag(" flips"), tag(" coin flips"))),
+                        opt(tag(" this way")),
+                    ),
+                ),
+                |n| AbilityCondition::QuantityCheck {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::CoinFlipsWon,
+                    },
+                    comparator: Comparator::EQ,
+                    rhs: QuantityExpr::Fixed {
+                        value: i32::try_from(n).unwrap_or(i32::MAX),
+                    },
+                },
+            ),
         )),
     ))
     .parse(lower)

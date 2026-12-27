@@ -127661,3 +127661,111 @@ fn die_result_rows_return_cards_the_sacrifice_put_into_graveyards() {
         );
     }
 }
+
+/// CR 705.1 + CR 705.2 + CR 611.2a: "choose a number … Flip that many coins"
+/// flips the number just chosen; "for each flip you lose" counts lost flips as
+/// "for each flip you win" counts won ones; "if you won five flips this way"
+/// reads the won tally; and a hand free-cast grant with a mid-sentence "this
+/// turn" lasts the turn instead of being asked as a yes/no at resolution.
+#[test]
+fn coin_flip_tallies_and_a_turn_long_hand_free_cast_parse_from_one_chain() {
+    let parsed = parse_oracle_text(
+        "Flying\nWhenever Yusri attacks, choose a number between 1 and 5. Flip that many coins. For each flip you win, draw a card. For each flip you lose, Yusri deals 2 damage to you. If you won five flips this way, you may cast spells from your hand this turn without paying their mana costs.",
+        "Yusri, Fortune's Flame",
+        &boon_strings(&["Flying"]),
+        &boon_strings(&["Legendary", "Creature"]),
+        &boon_strings(&["Efreet"]),
+    );
+    assert!(
+        outer_gap_names(&parsed).is_empty(),
+        "{:?}",
+        outer_gap_names(&parsed)
+    );
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{:?}",
+        parsed.parse_warnings
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("trigger body");
+    let chain: Vec<&AbilityDefinition> =
+        std::iter::successors(Some(execute), |def| def.sub_ability.as_deref()).collect();
+    assert!(matches!(
+        &*chain[1].effect,
+        Effect::FlipCoins {
+            flips: crate::types::ability::CoinFlipRun::Exactly {
+                count: QuantityExpr::Ref {
+                    qty: QuantityRef::PlayerChosenNumber {
+                        player: PlayerScope::Controller
+                    }
+                }
+            },
+            ..
+        }
+    ));
+    let repeat_of = |def: &AbilityDefinition| {
+        def.repeat_for.as_ref().map(|q| match q {
+            QuantityExpr::Ref { qty } => qty.clone(),
+            other => panic!("unexpected repeat {other:?}"),
+        })
+    };
+    assert!(matches!(&*chain[2].effect, Effect::Draw { .. }));
+    assert_eq!(repeat_of(chain[2]), Some(QuantityRef::CoinFlipsWon));
+    assert!(matches!(&*chain[3].effect, Effect::DealDamage { .. }));
+    assert_eq!(repeat_of(chain[3]), Some(QuantityRef::CoinFlipsLost));
+    let grant = chain[4];
+    assert!(matches!(
+        &*grant.effect,
+        Effect::GenericEffect {
+            duration: Some(Duration::UntilEndOfTurn),
+            ..
+        }
+    ));
+    assert!(
+        !grant.optional,
+        "the permission is used later, not asked now"
+    );
+    // CR 608.2c + CR 611.2d: "if you won five flips this way" is checked once,
+    // as the grant resolves (`effects::effect` drops a failing static and
+    // clears the condition of a passing one).
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &*grant.effect
+    else {
+        unreachable!()
+    };
+    assert!(static_abilities.iter().all(|def| matches!(
+        &def.condition,
+        Some(StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::CoinFlipsWon
+            },
+            comparator: Comparator::EQ,
+            rhs: QuantityExpr::Fixed { value: 5 },
+        })
+    )));
+
+    // Control: with no number chosen first, "flip that many coins" keeps its
+    // event-bound amount.
+    let control = parse_oracle_text(
+        "Whenever you gain life, flip that many coins.",
+        "Probe",
+        &[],
+        &boon_strings(&["Enchantment"]),
+        &[],
+    );
+    let body = control.triggers[0]
+        .execute
+        .as_deref()
+        .expect("trigger body");
+    assert!(matches!(
+        &*body.effect,
+        Effect::FlipCoins {
+            flips: crate::types::ability::CoinFlipRun::Exactly {
+                count: QuantityExpr::Ref {
+                    qty: QuantityRef::EventContextAmount
+                }
+            },
+            ..
+        }
+    ));
+}

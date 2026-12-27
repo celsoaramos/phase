@@ -3959,6 +3959,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
         | QuantityRef::CoinFlipsWon
+        | QuantityRef::CoinFlipsLost
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }

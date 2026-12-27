@@ -180,14 +180,15 @@ fn flip_through_replacement(
 /// Fiery Gambit). The count restarts whenever the record is cleared — at the
 /// resolution's start and at each `WhileCondition` iteration.
 fn record_resolution_flip(state: &mut GameState, flipper: PlayerId, won: bool) {
-    let earlier_wins = state
+    let (earlier_wins, earlier_losses) = state
         .resolution_coin_flip
         .filter(|record| record.flipper == flipper)
-        .map_or(0, |record| record.won_flips);
+        .map_or((0, 0), |record| (record.won_flips, record.lost_flips));
     state.resolution_coin_flip = Some(ResolutionCoinFlip {
         flipper,
         result: CoinFlipResult::from_won(won),
         won_flips: earlier_wins.saturating_add(u16::from(won)),
+        lost_flips: earlier_losses.saturating_add(u16::from(!won)),
     });
 }
 
@@ -2080,6 +2081,7 @@ mod tests {
                 flipper: PlayerId(0),
                 result: CoinFlipResult::Won,
                 won_flips: 1,
+                lost_flips: 0,
             }),
             "final resolution flip is the winning flip for the controller"
         );
@@ -2101,6 +2103,7 @@ mod tests {
             flipper: PlayerId(0),
             result: CoinFlipResult::Won,
             won_flips: 1,
+            lost_flips: 0,
         });
 
         // A fresh, unrelated resolution that performs NO coin flip but is gated on
@@ -2288,6 +2291,7 @@ mod tests {
                 flipper: P0,
                 result: CoinFlipResult::Won,
                 won_flips: 1,
+                lost_flips: 0,
             }),
             "the process stops on the controller's winning flip"
         );

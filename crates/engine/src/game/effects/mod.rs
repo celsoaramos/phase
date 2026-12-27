@@ -72452,6 +72452,7 @@ mod tests {
             flipper: PlayerId(0),
             result: CoinFlipResult::Lost,
             won_flips: 0,
+            lost_flips: 1,
         });
         assert!(evaluate_condition(
             &AbilityCondition::CoinFlipOutcome {
@@ -72473,6 +72474,7 @@ mod tests {
             flipper: PlayerId(0),
             result: CoinFlipResult::Won,
             won_flips: 1,
+            lost_flips: 0,
         });
         assert!(evaluate_condition(
             &AbilityCondition::CoinFlipOutcome {
@@ -72487,6 +72489,7 @@ mod tests {
             flipper: PlayerId(1),
             result: CoinFlipResult::Lost,
             won_flips: 0,
+            lost_flips: 1,
         });
         assert!(!evaluate_condition(
             &AbilityCondition::CoinFlipOutcome {

@@ -7647,25 +7647,28 @@ fn parse_unlocked_door_count(input: &str) -> OracleResult<'_, QuantityRef> {
 }
 
 /// CR 705.2: the coins a resolution's flips counted — "flip(s) you won|win"
-/// (Mirror March, Goblin Traprunner) and, for a flip that cares only about
-/// heads or tails, "coin(s) that come(s)|came up heads" (Ral Zarek), which the
-/// engine records the same way as a won flip.
+/// (Mirror March, Goblin Traprunner), "flip(s) you lost|lose" (Yusri,
+/// Fortune's Flame) and, for a flip that cares only about heads or tails,
+/// "coin(s) that come(s)|came up heads" (Ral Zarek), which the engine records
+/// the same way as a won flip.
 pub(crate) fn parse_coin_flip_count_noun(input: &str) -> OracleResult<'_, QuantityRef> {
-    value(
-        QuantityRef::CoinFlipsWon,
-        alt((
-            (
-                alt((tag("flips"), tag("flip"))),
-                tag(" you "),
-                alt((tag("won"), tag("win"))),
-            ),
+    alt((
+        preceded(
+            (alt((tag("flips"), tag("flip"))), tag(" you ")),
+            alt((
+                value(QuantityRef::CoinFlipsWon, alt((tag("won"), tag("win")))),
+                value(QuantityRef::CoinFlipsLost, alt((tag("lost"), tag("lose")))),
+            )),
+        ),
+        value(
+            QuantityRef::CoinFlipsWon,
             (
                 alt((tag("coins that "), tag("coin that "))),
                 alt((tag("comes up"), tag("come up"), tag("came up"))),
                 tag(" heads"),
             ),
-        )),
-    )
+        ),
+    ))
     .parse(input)
 }
 

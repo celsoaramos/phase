@@ -4930,6 +4930,10 @@ pub struct ResolutionCoinFlip {
     /// ("if you win two or more flips", Fiery Gambit).
     #[serde(default)]
     pub won_flips: u16,
+    /// CR 705.2: the flips `flipper` has lost since the record was last
+    /// cleared — "for each flip you lose" (Yusri, Fortune's Flame).
+    #[serde(default)]
+    pub lost_flips: u16,
 }
 
 /// CR 608.2c: a pending "repeat this process" request, written when a looped
