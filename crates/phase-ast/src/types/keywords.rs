@@ -4188,7 +4188,12 @@ pub fn parse_protection_target(s: &str) -> ProtectionTarget {
         "the chosen color"
         | "chosen color"
         | "the color of your choice"
-        | "color of your choice" => ProtectionTarget::ChosenColor,
+        | "color of your choice"
+        // CR 608.2d: "the color of its controller's choice" (Wishmonger, Pale
+        // Wayfarer) is the same fresh choice made by the target's controller;
+        // the parser names that chooser on the injected `Choose`.
+        | "the color of its controller's choice"
+        | "color of its controller's choice" => ProtectionTarget::ChosenColor,
         // CR 702.16 + CR 205.2: "the chosen card type" resolves at
         // runtime from the source permanent's chosen `CardType` attribute.
         // "the card type of your choice" is the as-resolved phrasing (Pippin,

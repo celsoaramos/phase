@@ -6090,7 +6090,18 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // make a second one. That fact is cross-item, so it cannot be seen from
     // inside one chain — it arrives as `ir.injected_color_choice`, stamped before
     // lowering from `LinkedChoiceKind::LinkedColorChoice`.
-    inject_chosen_color_choice_grant(&mut result, false, ir.injected_color_choice);
+    // CR 608.2d + CR 109.4: "the color of its controller's choice" hands the
+    // choice to the target's controller.
+    let color_chooser = surviving
+        .iter()
+        .map(|clause| {
+            crate::parser::oracle_nom::filter::chosen_color_grant_chooser(
+                clause.source.fragment().unwrap_or_default(),
+            )
+        })
+        .find(|chooser| !chooser.is_you())
+        .unwrap_or(crate::types::ability::ControllerRef::You);
+    inject_chosen_color_choice_grant(&mut result, false, ir.injected_color_choice, &color_chooser);
     // CR 205.2a + CR 702.16: the card-type sibling — only when the chain's own
     // printed text makes the choice ("the card type of your choice"), never for
     // the "the chosen card type" anaphor of a choice printed elsewhere.

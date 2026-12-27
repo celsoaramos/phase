@@ -58771,10 +58771,19 @@ fn choose_on_activation_as_any_one_color(effect: &mut Effect) {
 /// head onto the carrying clause's OWN node, which removes the decorated-head
 /// case rather than patching around it.
 fn wrap_in_color_choice(def: &mut AbilityDefinition) {
+    wrap_in_color_choice_by(def, crate::types::ability::ControllerRef::You);
+}
+
+/// [`wrap_in_color_choice`] with the player who makes the choice named
+/// (CR 608.2d + CR 109.4).
+fn wrap_in_color_choice_by(
+    def: &mut AbilityDefinition,
+    chooser: crate::types::ability::ControllerRef,
+) {
     let displaced_effect = std::mem::replace(
         &mut def.effect,
         Box::new(Effect::Choose {
-            chooser: crate::types::ability::ControllerRef::You,
+            chooser,
             choice_type: ChoiceType::color(),
             // CR 607.2d + CR 613.1: `persist: true` so the choice resolver
             // carries exact source authority into `WaitingFor::NamedChoice`;
@@ -59089,10 +59098,16 @@ fn refuse_printed_color_choice(def: &mut AbilityDefinition, name: &str, fragment
 /// (including `database/synthesis.rs`), so there is no ctx channel to lift. The
 /// residual this closes is still measured at zero cards (printed supplier ∧
 /// independent grant on one object → 0 of 35,961 faces, reach-guard 110).
-fn inject_chosen_color_choice_grant(
+///
+/// CR 608.2d + CR 109.4: `chooser` is who makes the injected choice — the
+/// ability's controller for "the color of your choice", the target's controller
+/// for "the color of its controller's choice" (see
+/// `oracle_nom::filter::chosen_color_grant_chooser`).
+pub(super) fn inject_chosen_color_choice_grant(
     def: &mut AbilityDefinition,
     parent_is_color_choice: bool,
     injected: InjectedColorChoice,
+    chooser: &crate::types::ability::ControllerRef,
 ) {
     // CR 607.2d: a linked ability elsewhere on this object already made the
     // choice this chain reads back. Withholding the injection is the whole fix —
@@ -59101,12 +59116,12 @@ fn inject_chosen_color_choice_grant(
         return;
     }
     if !parent_is_color_choice && effect_grants_chosen_color_keyword(&def.effect) {
-        wrap_in_color_choice(def);
+        wrap_in_color_choice_by(def, chooser.clone());
         // The grant is now a leaf beneath the choice; recurse into it with the
         // parent flag set so it is not re-wrapped, while any prior downstream
         // chain it carries is still visited.
         if let Some(sub) = def.sub_ability.as_mut() {
-            inject_chosen_color_choice_grant(sub, true, injected);
+            inject_chosen_color_choice_grant(sub, true, injected, chooser);
         }
         return;
     }
@@ -59120,7 +59135,7 @@ fn inject_chosen_color_choice_grant(
     // not instead of — the sub_ability recursion below.
     if let Effect::ChooseOneOf { branches, .. } = &mut *def.effect {
         for branch in branches.iter_mut() {
-            inject_chosen_color_choice_grant(branch, false, injected);
+            inject_chosen_color_choice_grant(branch, false, injected, chooser);
         }
     }
 
@@ -59132,7 +59147,7 @@ fn inject_chosen_color_choice_grant(
         }
     );
     if let Some(sub) = def.sub_ability.as_mut() {
-        inject_chosen_color_choice_grant(sub, child_under_color_choice, injected);
+        inject_chosen_color_choice_grant(sub, child_under_color_choice, injected, chooser);
     }
 }
 

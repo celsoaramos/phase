@@ -7307,3 +7307,111 @@ fn scorching_lava_has_no_coverage_gaps() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+const WISHMONGER: &str = "{2}: Target creature gains protection from the color of its controller's choice until end of turn. Any player may activate this ability.";
+
+/// Activates P0's protection granter at `target`, answering the colour prompt
+/// with `color`. Returns the player the prompt went to.
+fn grant_protection_choice(
+    runner: &mut GameRunner,
+    source: ObjectId,
+    target: ObjectId,
+    color: &str,
+) -> engine::types::player::PlayerId {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::CastPaymentMode;
+    use engine::types::game_state::WaitingFor;
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the ability can be activated");
+    let mut asked = None;
+    for _ in 0..20 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(target)),
+            },
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+            WaitingFor::NamedChoice { player, .. } => {
+                asked = Some(player);
+                GameAction::ChooseOption {
+                    choice: color.to_string(),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.resolve_top();
+                continue;
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("the prompt answer is legal");
+    }
+    asked.expect("a colour must be chosen")
+}
+
+fn protection_colors(runner: &GameRunner, id: ObjectId) -> Vec<ManaColor> {
+    use engine::types::keywords::ProtectionTarget;
+    runner.state().objects[&id]
+        .keywords
+        .iter()
+        .filter_map(|k| match k {
+            Keyword::Protection(ProtectionTarget::Color(c)) => Some(*c),
+            _ => None,
+        })
+        .collect()
+}
+
+/// CR 608.2d + CR 109.4 + CR 702.16: "protection from the color of its
+/// controller's choice" — the target's controller picks the colour, each
+/// activation keeps its own answer, and on the activator's own creature the
+/// activator picks.
+#[test]
+fn wishmonger_lets_the_targets_controller_choose_the_color() {
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let monger = sc
+        .add_creature_from_oracle(P0, "Wishmonger", 3, 3, WISHMONGER)
+        .id();
+    for _ in 0..6 {
+        sc.add_basic_land(P0, ManaColor::Green);
+    }
+    let bears = sc.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    let giant = sc.add_creature(P1, "Hill Giant", 3, 3).id();
+    let mut runner = sc.build();
+
+    assert_eq!(
+        grant_protection_choice(&mut runner, monger, bears, "Red"),
+        P1
+    );
+    assert_eq!(
+        grant_protection_choice(&mut runner, monger, giant, "Black"),
+        P1
+    );
+    assert_eq!(
+        grant_protection_choice(&mut runner, monger, monger, "White"),
+        P0
+    );
+    assert_eq!(protection_colors(&runner, bears), vec![ManaColor::Red]);
+    assert_eq!(protection_colors(&runner, giant), vec![ManaColor::Black]);
+    assert_eq!(protection_colors(&runner, monger), vec![ManaColor::White]);
+}
+
+#[test]
+fn wishmonger_and_pale_wayfarer_have_no_coverage_gaps() {
+    assert!(
+        gaps_with_subtypes("Wishmonger", &[], &["Creature"], &["Djinn"], WISHMONGER).is_empty()
+    );
+    assert!(gaps_with_subtypes(
+        "Pale Wayfarer",
+        &[],
+        &["Creature"],
+        &["Spirit", "Giant"],
+        "{2}{W}{W}, {Q}: Target creature gains protection from the color of its controller's choice until end of turn. ({Q} is the untap symbol.)",
+    )
+    .is_empty());
+}
