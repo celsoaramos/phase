@@ -37347,3 +37347,86 @@ fn codespell_cleric_counts_only_as_the_second_spell() {
     assert_eq!(codespell_cleric(0), 0, "primeira mágica");
     assert_eq!(codespell_cleric(2), 0, "terceira mágica");
 }
+
+// ---------------------------------------------------------------------------
+// Monstrous War-Leech — "As this creature enters, if it was kicked, mill four
+// cards."
+// ---------------------------------------------------------------------------
+
+const MONSTROUS_WAR_LEECH: &str = "Kicker {U} (You may pay an additional {U} as you cast this spell.)\nAs this creature enters, if it was kicked, mill four cards. (To mill a card, put the top card of your library into your graveyard.)\nMonstrous War-Leech's power and toughness are each equal to the greatest mana value among cards in your graveyard.";
+
+/// Conjura a Sanguessuga (custo grátis, kicker {U}) com seis cartas no
+/// grimório; a quarta do topo custa {5}. Devolve (cartas moídas, zona da
+/// Sanguessuga, poder, resistência).
+fn monstrous_war_leech(kicked: bool) -> (usize, Zone, i32, i32) {
+    use engine::types::ability::{AbilityCost, AdditionalCost, AdditionalCostRepeatability};
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let leech = s
+        .add_creature_to_hand_from_oracle(P0, "Monstrous War-Leech", 0, 0, MONSTROUS_WAR_LEECH)
+        .with_mana_cost(free())
+        .with_additional_cost(AdditionalCost::Kicker {
+            costs: vec![AbilityCost::Mana {
+                cost: ManaCost::Cost {
+                    generic: 0,
+                    shards: vec![ManaCostShard::Blue],
+                },
+            }],
+            repeatability: AdditionalCostRepeatability::Once,
+        })
+        .id();
+    // Empilhadas de baixo para cima: a última é o topo.
+    let library: Vec<ObjectId> = (0..6)
+        .map(|i| s.add_card_to_library_top(P0, &format!("Carta {i}")))
+        .collect();
+    let mut runner = s.build();
+    // Quarta carta a partir do topo (índice 2 de baixo para cima).
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&library[2])
+        .unwrap()
+        .mana_cost = ManaCost::Cost {
+        generic: 5,
+        shards: vec![],
+    };
+    give_mana(&mut runner, 0, &[ManaType::Blue]);
+    assert!(try_cast(&mut runner, leech), "a Sanguessuga é conjurada");
+    let mut decided = false;
+    while matches!(
+        runner.state().waiting_for,
+        WaitingFor::OptionalCostChoice { .. }
+    ) {
+        runner
+            .act(GameAction::DecideOptionalCost {
+                index: if kicked { 0 } else { 1 },
+            })
+            .expect("kicker");
+        decided = true;
+    }
+    assert!(decided, "o kicker é oferecido");
+    resolve_accepting_with_target(&mut runner, None);
+    let obj = &runner.state().objects[&leech];
+    (
+        6 - runner.state().players[0].library.len(),
+        obj.zone,
+        obj.power.unwrap_or_default(),
+        obj.toughness.unwrap_or_default(),
+    )
+}
+
+/// CR 614.1c + CR 702.33d: com kicker, mói quatro antes de a característica
+/// ser lida; o maior valor de mana do cemitério (5) vira o P/R.
+#[test]
+fn monstrous_war_leech_kicked_mills_four_before_its_size_is_read() {
+    assert_eq!(monstrous_war_leech(true), (4, Zone::Battlefield, 5, 5));
+}
+
+/// Sem kicker nada é moído: com o cemitério vazio ela é 0/0 e morre
+/// (CR 704.5f).
+#[test]
+fn monstrous_war_leech_unkicked_mills_nothing() {
+    let (milled, zone, _, _) = monstrous_war_leech(false);
+    assert_eq!((milled, zone), (0, Zone::Graveyard));
+}

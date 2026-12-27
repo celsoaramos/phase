@@ -6300,3 +6300,32 @@ fn was_the_nth_spell_you_cast_is_an_ordinal_was_cast() {
         execute.effect
     );
 }
+
+/// CR 614.1c + CR 702.33d: "As ~ enters, if it was kicked, mill N cards" is
+/// the as-enters mill replacement, gated on the kicker payment.
+#[test]
+fn as_enters_mill_accepts_a_kicker_gate() {
+    use crate::types::ability::ReplacementCondition;
+    let parsed = parse(
+        "As this creature enters, if it was kicked, mill four cards.",
+        "Monstrous War-Leech",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let replacement = &parsed.replacements[0];
+    let execute = replacement.execute.as_deref().expect("execute");
+    assert!(
+        matches!(*execute.effect, Effect::Mill { .. }),
+        "{:?}",
+        execute.effect
+    );
+    assert!(execute.condition.is_none(), "{:?}", execute.condition);
+    assert_eq!(
+        replacement.condition,
+        Some(ReplacementCondition::CastViaKicker {
+            variant: None,
+            kicker_cost: None,
+        })
+    );
+}
