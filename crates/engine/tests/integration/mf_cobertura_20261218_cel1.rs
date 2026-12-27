@@ -35007,3 +35007,136 @@ fn mask_of_intolerance_reads_the_active_players_domain() {
         (17, 17, 20)
     );
 }
+
+// --- Elkin Lair / Three Wishes: sweep the exiled cards that were not played ---
+
+const ELKIN_LAIR: &str = "At the beginning of each player's upkeep, that player exiles a card at random from their hand. The player may play that card this turn. At the beginning of the next end step, if the player hasn't played the card, they put it into their graveyard.";
+
+/// Passa prioridade (sem ataques nem bloqueios) até `stop` valer.
+fn drive_until(runner: &mut GameRunner, stop: impl Fn(&GameRunner) -> bool) {
+    for _ in 0..400 {
+        if stop(runner) {
+            return;
+        }
+        let st = runner.state();
+        match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => {
+                runner.declare_attackers(&[]).expect("sem ataque");
+            }
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueio");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(st)
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| panic!("sem ação em {:?}", st.waiting_for));
+                runner.act(action).expect("ação aceita");
+            }
+        }
+    }
+    panic!("a condição de parada nunca valeu");
+}
+
+/// Três jogadores; P0 controla Elkin Lair e P1 tem só um terreno na mão.
+/// No upkeep de P1 o terreno vai ao exílio; com `play`, P1 o joga do exílio na
+/// fase principal. Devolve a zona do terreno no começo do turno de P2.
+fn elkin_lair(play: bool) -> Zone {
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Elkin Lair", ELKIN_LAIR);
+    let land = s.add_land_to_hand(P1, "Terreno de P1").id();
+    for player in [P0, P1, PlayerId(2)] {
+        for _ in 0..3 {
+            s.add_card_to_library_top(player, "Carta comprada");
+        }
+    }
+    let mut runner = s.build();
+    let start = runner.state().turn_number;
+    drive_until(&mut runner, |r| {
+        let st = r.state();
+        st.turn_number == start + 1
+            && st.phase == Phase::PreCombatMain
+            && matches!(st.waiting_for, WaitingFor::Priority { player } if player == P1)
+    });
+    assert_eq!(
+        runner.state().objects[&land].zone,
+        Zone::Exile,
+        "o upkeep de P1 exila o terreno da mão"
+    );
+    if play {
+        let card_id = runner.state().objects[&land].card_id;
+        runner
+            .act(GameAction::PlayLand {
+                object_id: land,
+                card_id,
+            })
+            .expect("P1 joga o terreno do exílio");
+    }
+    drive_until(&mut runner, |r| {
+        r.state().turn_number == start + 2 && r.state().phase == Phase::Upkeep
+    });
+    runner.state().objects[&land].zone
+}
+
+/// CR 611.2a + CR 603.7: a carta que P1 não jogou vai ao cemitério no fim do
+/// turno.
+#[test]
+fn elkin_lair_puts_the_unplayed_card_into_the_graveyard() {
+    assert_eq!(elkin_lair(false), Zone::Graveyard);
+}
+
+/// CR 400.7: a carta jogada do exílio é um objeto novo e fica no campo.
+#[test]
+fn elkin_lair_leaves_the_played_card_where_it_went() {
+    assert_eq!(elkin_lair(true), Zone::Battlefield);
+}
+
+const THREE_WISHES: &str = "Exile the top three cards of your library face down. You may look at those cards for as long as they remain exiled. Until your next turn, you may play those cards. At the beginning of your next upkeep, put any of those cards you didn't play into your graveyard.";
+
+/// CR 400.7 + CR 603.7: P0 conjura Three Wishes sobre três terrenos do topo,
+/// joga um deles do exílio e, no upkeep seguinte, os outros dois vão ao
+/// cemitério; o jogado fica no campo.
+#[test]
+fn three_wishes_sweeps_only_the_cards_not_played() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for player in [P0, P1] {
+        for _ in 0..3 {
+            s.add_card_to_library_top(player, "Carta comprada");
+        }
+    }
+    // Os três terrenos ficam no topo, acima das cartas de compra.
+    let lands: Vec<ObjectId> = (0..3)
+        .map(|i| s.add_land_to_library_top(P0, &format!("Terreno {i}")).id())
+        .collect();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Three Wishes", true, THREE_WISHES)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura Three Wishes");
+    drive_until(&mut runner, |r| r.state().stack.is_empty());
+    assert!(lands
+        .iter()
+        .all(|id| runner.state().objects[id].zone == Zone::Exile));
+    let played = lands[0];
+    let card_id = runner.state().objects[&played].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: played,
+            card_id,
+        })
+        .expect("joga um terreno do exílio");
+    let start = runner.state().turn_number;
+    drive_until(&mut runner, |r| {
+        r.state().turn_number == start + 2 && r.state().phase == Phase::Draw
+    });
+    let zone = |id: &ObjectId| runner.state().objects[id].zone;
+    assert_eq!(zone(&played), Zone::Battlefield);
+    assert_eq!(zone(&lands[1]), Zone::Graveyard);
+    assert_eq!(zone(&lands[2]), Zone::Graveyard);
+}

@@ -6397,6 +6397,10 @@ fn try_parse_at_next_phase_delayed_trigger(
 /// * Three Wishes — "At the beginning of your next upkeep, put any of those
 ///   cards you didn't play into your graveyard."
 ///
+/// Grinning Totem, Glimpse the Impossible and Three Wishes now leave this
+/// class: `strip_remaining_exiled_set_gate` rebinds their sweep to the exiled
+/// set.
+///
 /// This shape provably moves nothing at runtime: `ParentTarget` resolves to the
 /// parent instruction's chosen target — for Grinning Totem the targeted
 /// *opponent*, not the exiled card — so the swept card is stranded in exile
@@ -24194,6 +24198,15 @@ fn try_parse_per_grantee_play_grant(
         // library, so the grant binds to that card's owner.
         tag("they may play it"),
         tag("they may cast it"),
+        // CR 611.2a + CR 108.3: "that player exiles a card at random from
+        // their hand. The player may play that card this turn." (Elkin Lair) —
+        // the player named is the one who exiled the card from their OWN
+        // zone, so the grant binds to that card's owner, as "they may play
+        // it" does.
+        preceded(
+            alt((tag("the player "), tag("that player "))),
+            alt((tag("may play that card"), tag("may play it"))),
+        ),
     ))
     .parse(lower)
     .is_ok()
@@ -55417,16 +55430,41 @@ fn is_broadcast_population_filter(filter: &TargetFilter) -> bool {
 /// does not parse.
 fn strip_remaining_exiled_set_gate(text: &str) -> Option<String> {
     let lower = text.to_lowercase();
+    // The play-window gate names the player the permission was granted to:
+    // "you" (Grinning Totem) or the scoped player of a per-player trigger
+    // ("if the player hasn't played the card, they put it into their
+    // graveyard", Elkin Lair). The actor of the sweep adds nothing — the card
+    // goes to its owner's graveyard either way (CR 404.2).
     if let Ok((zone_lower, _)) = (
-        tag::<_, _, OracleError<'_>>("if you haven't played it, "),
-        tag("put it into "),
+        tag::<_, _, OracleError<'_>>("if "),
+        alt((
+            tag::<_, _, OracleError<'_>>("you haven't"),
+            tag("the player hasn't"),
+            tag("that player hasn't"),
+        )),
+        tag(" played "),
+        alt((
+            tag::<_, _, OracleError<'_>>("it"),
+            tag("the card"),
+            tag("that card"),
+        )),
+        tag(", "),
+        opt(tag::<_, _, OracleError<'_>>("they ")),
+        alt((
+            tag::<_, _, OracleError<'_>>("put it into "),
+            tag("puts it into "),
+        )),
     )
         .parse(lower.as_str())
     {
         // The zone phrase is the whole remainder: "its owner's graveyard" /
-        // "your graveyard", then only the closing period.
+        // "your graveyard" / "their graveyard", then only the closing period.
         let (_, _) = all_consuming((
-            alt((tag::<_, _, OracleError<'_>>("its owner's "), tag("your "))),
+            alt((
+                tag::<_, _, OracleError<'_>>("its owner's "),
+                tag("your "),
+                tag("their "),
+            )),
             tag("graveyard"),
             opt(tag(".")),
         ))
@@ -55436,6 +55474,27 @@ fn strip_remaining_exiled_set_gate(text: &str) -> Option<String> {
             "put the exiled card into {}",
             &text[text.len() - zone_lower.len()..]
         ));
+    }
+    // CR 400.7: the plural play-window form "put any of those cards you didn't
+    // play into your graveyard" (Three Wishes) is the same redundant gate over
+    // a set — a played card left exile and is a new object, so "those cards"
+    // swept from exile reaches exactly the unplayed ones.
+    if let Ok((zone_lower, _)) = (
+        tag::<_, _, OracleError<'_>>("put any of those cards you didn't play into "),
+        alt((tag::<_, _, OracleError<'_>>("your "), tag("their owners' "))),
+    )
+        .parse(lower.as_str())
+    {
+        let (_, _) = all_consuming((
+            tag::<_, _, OracleError<'_>>("graveyard"),
+            opt(tag("s")),
+            opt(tag(".")),
+        ))
+        .parse(zone_lower.trim_end())
+        .ok()?;
+        // The owner phrase starts right after the fixed ASCII prefix.
+        let owner_start = "put any of those cards you didn't play into ".len();
+        return Some(format!("put those cards into {}", &text[owner_start..]));
     }
     let (rest_lower, _) = tag::<_, _, OracleError<'_>>("if any of those cards remain exiled, ")
         .parse(lower.as_str())

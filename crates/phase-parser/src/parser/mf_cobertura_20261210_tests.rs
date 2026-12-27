@@ -3056,6 +3056,40 @@ fn unplayed_exiled_card_gate_reads_as_a_bound_exile_sweep() {
     assert!(json.contains(r#""type":"ChangeZoneAll","origin":"Exile","destination":"Graveyard","target":{"type":"TrackedSet""#), "{json}");
 }
 
+/// CR 611.2a + CR 603.7a + CR 400.7: the play-window sweep gate names the
+/// player the permission went to — "the player hasn't played the card" in a
+/// per-player trigger (Elkin Lair, whose grant binds to the exiled card's
+/// owner) and the plural "any of those cards you didn't play" (Three Wishes).
+/// Both read as a bound sweep of the exiled set.
+#[test]
+fn unplayed_exile_sweep_gate_reads_for_any_grantee_and_the_plural() {
+    let elkin = parse(
+        "At the beginning of each player's upkeep, that player exiles a card at random from their hand. The player may play that card this turn. At the beginning of the next end step, if the player hasn't played the card, they put it into their graveyard.",
+        "Elkin Lair",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let json = serde_json::to_string(&elkin.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains(r#""grantee":{"type":"ObjectOwner"}"#),
+        "{json}"
+    );
+    assert!(json.contains(r#""type":"ChangeZoneAll","origin":"Exile","destination":"Graveyard","target":{"type":"TrackedSet""#), "{json}");
+
+    let wishes = parse(
+        "Exile the top three cards of your library face down. You may look at those cards for as long as they remain exiled. Until your next turn, you may play those cards. At the beginning of your next upkeep, put any of those cards you didn't play into your graveyard.",
+        "Three Wishes",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let json = serde_json::to_string(&wishes.abilities).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(json.contains(r#""type":"ChangeZoneAll","origin":"Exile","destination":"Graveyard","target":{"type":"TrackedSet""#), "{json}");
+}
+
 /// CR 201.2a + CR 701.23a: Lobotomy — "the chosen card" names the card the
 /// reveal choice published, so the multi-zone same-name exile is read.
 #[test]

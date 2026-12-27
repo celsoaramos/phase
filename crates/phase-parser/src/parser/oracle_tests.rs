@@ -36228,7 +36228,9 @@ fn parsed_effect_collectors_include_trigger_execution_trees() {
 /// of those cards remain exiled" gate became a bound sweep
 /// (`strip_remaining_exiled_set_gate`; `tests/integration/glimpse_the_impossible.rs`),
 /// and Grinning Totem when the singular "if you haven't played it" gate did
-/// (same function). Bank Job's gate guards a Treasure, so it is not redundant.
+/// (same function), as did Elkin Lair's "if the player hasn't played the
+/// card" and Three Wishes' "any of those cards you didn't play". Bank Job's
+/// gate guards a Treasure, so it is not redundant.
 #[test]
 fn unbound_delayed_graveyard_sweep_stays_honestly_unimplemented() {
     let cases = [
