@@ -7127,8 +7127,41 @@ fn finalize_or_disjunction(combined: TargetFilter, shared_props: &[FilterProp]) 
     let combined = distribute_core_type_to_or(combined);
     let combined = distribute_trailing_core_type(combined);
     let combined = distribute_neg_type_filters_to_or(combined);
+    let combined = distribute_trailing_chosen_name(combined);
     let combined = distribute_shared_properties(combined, shared_props);
     distribute_properties_to_or(combined)
+}
+
+/// CR 201.2a: "an instant or sorcery spell with the chosen name" (Double
+/// Stroke, Iterative Analysis) names one noun with two types, and the name
+/// suffix restricts the noun, so it holds for every leg — like a shared mana
+/// value suffix. The suffix is a `HasChosenName` conjunct rather than a
+/// `FilterProp`, so the property distribution never sees it: the last leg
+/// alone carries `And[<typed>, HasChosenName]`. Every earlier leg that is a
+/// bare typed leg gains the same conjunct.
+fn distribute_trailing_chosen_name(filter: TargetFilter) -> TargetFilter {
+    let TargetFilter::Or { mut filters } = filter else {
+        return filter;
+    };
+    let named_last = matches!(
+        filters.last(),
+        Some(TargetFilter::And { filters: last })
+            if matches!(last.as_slice(), [TargetFilter::Typed(_), TargetFilter::HasChosenName])
+    );
+    let (_, earlier) = filters.split_last_mut().expect("an Or has legs");
+    if named_last
+        && earlier
+            .iter()
+            .all(|leg| matches!(leg, TargetFilter::Typed(_)))
+    {
+        for leg in earlier {
+            let typed = std::mem::replace(leg, TargetFilter::Any);
+            *leg = TargetFilter::And {
+                filters: vec![typed, TargetFilter::HasChosenName],
+            };
+        }
+    }
+    TargetFilter::Or { filters }
 }
 
 /// Expand the recorded property groups that the Oracle grammar joined with

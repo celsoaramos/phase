@@ -3090,6 +3090,35 @@ fn unplayed_exile_sweep_gate_reads_for_any_grantee_and_the_plural() {
     assert!(json.contains(r#""type":"ChangeZoneAll","origin":"Exile","destination":"Graveyard","target":{"type":"TrackedSet""#), "{json}");
 }
 
+/// CR 201.2a: "an instant or sorcery spell with the chosen name" restricts
+/// both types by the name (Double Stroke, Iterative Analysis); before, the
+/// suffix bound only the sorcery leg and any instant set the trigger off.
+#[test]
+fn chosen_name_suffix_distributes_over_a_type_union() {
+    for (name, text) in [
+        (
+            "Iterative Analysis",
+            "Hidden agenda (Start the game with this conspiracy face down in the command zone and secretly choose a card name. You may turn this conspiracy face up any time and reveal that name.)\nWhenever you cast an instant or sorcery spell with the chosen name, you may draw a card.",
+        ),
+        (
+            "Double Stroke",
+            "Hidden agenda (Start the game with this conspiracy face down in the command zone and secretly choose a card name. You may turn this conspiracy face up any time and reveal that name.)\nWhenever you cast an instant or sorcery spell with the chosen name, you may copy it. You may choose new targets for the copy.",
+        ),
+    ] {
+        let parsed = parse(text, name, &[], &["Conspiracy"], &[]);
+        let Some(TargetFilter::Or { filters }) = parsed.triggers[0].valid_card.clone() else {
+            panic!("{name}: {:?}", parsed.triggers[0].valid_card);
+        };
+        assert_eq!(filters.len(), 2, "{name}");
+        for leg in &filters {
+            assert!(
+                matches!(leg, TargetFilter::And { filters } if filters.contains(&TargetFilter::HasChosenName)),
+                "{name}: {leg:?}"
+            );
+        }
+    }
+}
+
 /// CR 201.2a + CR 701.23a: Lobotomy — "the chosen card" names the card the
 /// reveal choice published, so the multi-zone same-name exile is read.
 #[test]

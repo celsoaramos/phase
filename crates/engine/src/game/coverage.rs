@@ -11267,6 +11267,14 @@ fn effective_oracle_lines_for_card(oracle_text: &str, card_name: &str) -> Vec<Ef
             continue;
         }
 
+        // CR 702.106a + CR 702.106f + CR 905.4a: the agenda keyword line
+        // ("Hidden agenda" / "Double agenda") is read from the face by
+        // `conspiracy::agenda_name_count`, which starts the conspiracy face
+        // down and asks for the secret name(s) — it yields no parsed ability.
+        if crate::game::conspiracy::is_agenda_keyword_line(stripped) {
+            continue;
+        }
+
         // Fork (MagicFinder): the parser reads the restriction after the card
         // name becomes "~" ("You can't cast Jace Reawakened during your first,
         // second, or third turns of the game."), so the line is recognized in
@@ -15329,6 +15337,14 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
         // CR 905.1a + CR 905.2: Draft-procedure lines are handled by the
         // Draft engine, not by constructed-game card abilities.
         if is_draft_matters_sentence(stripped) {
+            continue;
+        }
+
+        // CR 702.106a + CR 702.106f + CR 905.4a: the agenda keyword line
+        // ("Hidden agenda" / "Double agenda") is read from the face by
+        // `conspiracy::agenda_name_count`, which starts the conspiracy face
+        // down and asks for the secret name(s) — it yields no parsed ability.
+        if crate::game::conspiracy::is_agenda_keyword_line(stripped) {
             continue;
         }
 

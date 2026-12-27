@@ -35140,3 +35140,466 @@ fn three_wishes_sweeps_only_the_cards_not_played() {
     assert_eq!(zone(&lands[1]), Zone::Graveyard);
     assert_eq!(zone(&lands[2]), Zone::Graveyard);
 }
+
+// --- Hidden agenda conspiracies: the chosen name feeds each card's ability ---
+
+/// Face de uma conspiração construída como o card-data real: o registro
+/// MTGJSON (texto Oracle, tipo e a palavra-chave "Hidden agenda") passa pelo
+/// mesmo construtor de produção.
+fn agenda_face(name: &str, text: &str) -> engine::types::card::CardFace {
+    let atomic: engine::database::mtgjson::AtomicCard = serde_json::from_value(serde_json::json!({
+        "name": name,
+        "colors": [],
+        "colorIdentity": [],
+        "text": text,
+        "layout": "normal",
+        "type": "Conspiracy",
+        "types": ["Conspiracy"],
+        "keywords": ["Hidden agenda"],
+        "manaValue": 0.0,
+        "identifiers": {},
+    }))
+    .expect("registro MTGJSON");
+    engine::database::synthesis::build_oracle_face(&atomic, None)
+}
+
+/// CR 905.4a + CR 702.106a: põe a conspiração de P0 na zona de comando com o
+/// nome secreto `chosen` e a vira de face para cima (ação especial).
+fn reveal_agenda(runner: &mut GameRunner, name: &str, text: &str, chosen: &str) -> ObjectId {
+    let face = agenda_face(name, text);
+    let gaps = engine::game::coverage::card_face_gaps(&face);
+    assert!(gaps.is_empty(), "{name} sai limpa da medição: {gaps:?}");
+    let state = runner.state_mut();
+    let mut names: Vec<String> = state.all_card_names.iter().cloned().collect();
+    names.push(chosen.to_string());
+    state.all_card_names = names.into();
+    let id =
+        engine::game::deck_loading::create_command_zone_card_from_card_face(state, &face, None, P0);
+    assert!(
+        state.objects[&id].face_down,
+        "{name} começa de face para baixo"
+    );
+    engine::game::conspiracy::record_secret_agenda_choices(state, id, P0, vec![chosen.to_string()])
+        .expect("nome secreto");
+    runner
+        .act(GameAction::TurnFaceUp {
+            object_id: id,
+            x: 0,
+        })
+        .expect("vira a conspiração");
+    id
+}
+
+/// Resolve a pilha aceitando todo "you may" e pagando o custo opcional com o
+/// que estiver na reserva.
+fn resolve_accepting(runner: &mut GameRunner) {
+    for _ in 0..200 {
+        let st = runner.state();
+        match &st.waiting_for {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => return,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("aceita");
+            }
+            WaitingFor::SearchChoice { cards, .. } => {
+                let cards = cards.clone();
+                runner
+                    .act(GameAction::SelectCards { cards })
+                    .expect("escolhe todas as cópias");
+            }
+            other => {
+                let actions = engine::ai_support::legal_actions(st);
+                let action = actions
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| panic!("sem ação em {other:?}"));
+                runner.act(action).expect("ação aceita");
+            }
+        }
+    }
+    panic!("a pilha não esvaziou");
+}
+
+fn mana(runner: &mut GameRunner, colors: &[ManaType]) {
+    give_mana(runner, 0, colors);
+}
+
+const BRAGOS_FAVOR: &str = "Hidden agenda (Start the game with this conspiracy face down in the command zone and secretly choose a card name. You may turn this conspiracy face up any time and reveal that name.)\nSpells with the chosen name you cast cost {1} less to cast.";
+
+/// CR 601.2f: o feitiço com o nome escolhido custa {1} a menos; outro nome não.
+#[test]
+fn bragos_favor_discounts_the_chosen_name() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let cost = ManaCost::Cost {
+        shards: vec![engine::types::mana::ManaCostShard::Green],
+        generic: 1,
+    };
+    let chosen = s
+        .add_creature_to_hand_from_oracle(P0, "Urso Escolhido", 2, 2, "")
+        .with_mana_cost(cost.clone())
+        .id();
+    let other = s
+        .add_creature_to_hand_from_oracle(P0, "Urso Comum", 2, 2, "")
+        .with_mana_cost(cost)
+        .id();
+    let mut runner = s.build();
+    reveal_agenda(&mut runner, "Brago's Favor", BRAGOS_FAVOR, "Urso Escolhido");
+    mana(&mut runner, &[ManaType::Green]);
+    assert!(
+        !try_cast(&mut runner, other),
+        "o outro nome ainda custa {{1}}{{G}}"
+    );
+    assert!(
+        try_cast(&mut runner, chosen),
+        "o nome escolhido custa só {{G}}"
+    );
+}
+
+const SECRET_SUMMONING: &str = "Hidden agenda (Start the game with this conspiracy face down in the command zone and secretly choose a card name. You may turn this conspiracy face up any time and reveal that name.)\nWhenever a creature you control with the chosen name enters, you may search your library for any number of cards with that name, reveal them, put them into your hand, then shuffle.";
+
+/// CR 701.23a: a criatura com o nome escolhido entra e as cópias do grimório
+/// vão para a mão.
+#[test]
+fn secret_summoning_fetches_every_copy_of_the_chosen_name() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let summoned = s
+        .add_creature_to_hand_from_oracle(P0, "Arauto", 1, 1, "")
+        .with_mana_cost(free())
+        .id();
+    let copies: Vec<ObjectId> = (0..2)
+        .map(|_| s.add_card_to_library_top(P0, "Arauto"))
+        .collect();
+    let decoy = s.add_card_to_library_top(P0, "Outro");
+    let mut runner = s.build();
+    reveal_agenda(&mut runner, "Secret Summoning", SECRET_SUMMONING, "Arauto");
+    assert!(try_cast(&mut runner, summoned));
+    resolve_accepting(&mut runner);
+    for id in &copies {
+        assert_eq!(runner.state().objects[id].zone, Zone::Hand);
+    }
+    assert_eq!(runner.state().objects[&decoy].zone, Zone::Library);
+}
+
+const DOUBLE_STROKE: &str = "Hidden agenda (Start the game with this conspiracy face down in the command zone and secretly choose a card name. You may turn this conspiracy face up any time and reveal that name.)\nWhenever you cast an instant or sorcery spell with the chosen name, you may copy it. You may choose new targets for the copy.";
+
+const ITERATIVE_ANALYSIS: &str = "Hidden agenda (Start the game with this conspiracy face down in the command zone and secretly choose a card name. You may turn this conspiracy face up any time and reveal that name.)\nWhenever you cast an instant or sorcery spell with the chosen name, you may draw a card.";
+
+/// Conjura "Compra" (instantânea "Draw a card.") com uma conspiração revelada
+/// e devolve quantas cartas P0 comprou.
+fn cast_named_draw(name: &str, text: &str, spell_name: &str, chosen: &str) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, spell_name, true, "Draw a card.")
+        .with_mana_cost(free())
+        .id();
+    for _ in 0..5 {
+        s.add_card_to_library_top(P0, "Fundo");
+    }
+    let mut runner = s.build();
+    reveal_agenda(&mut runner, name, text, chosen);
+    let before = runner.state().players[0].library.len();
+    assert!(try_cast(&mut runner, spell));
+    resolve_accepting(&mut runner);
+    before - runner.state().players[0].library.len()
+}
+
+/// CR 707.10: a cópia da mágica com o nome escolhido também compra.
+#[test]
+fn double_stroke_copies_the_chosen_spell() {
+    assert_eq!(
+        cast_named_draw("Double Stroke", DOUBLE_STROKE, "Compra", "Compra"),
+        2
+    );
+    assert_eq!(
+        cast_named_draw("Double Stroke", DOUBLE_STROKE, "Compra", "Outra"),
+        1
+    );
+}
+
+/// CR 603.2: conjurar a mágica com o nome escolhido compra mais um card.
+#[test]
+fn iterative_analysis_draws_on_the_chosen_spell() {
+    assert_eq!(
+        cast_named_draw("Iterative Analysis", ITERATIVE_ANALYSIS, "Compra", "Compra"),
+        2
+    );
+    assert_eq!(
+        cast_named_draw("Iterative Analysis", ITERATIVE_ANALYSIS, "Compra", "Outra"),
+        1
+    );
+}
+
+const ECHOING_BOON: &str = "Hidden agenda (Start the game with this conspiracy face down in the command zone and secretly choose a card name. You may turn this conspiracy face up any time and reveal that name.)\nWhenever you cast an instant or sorcery spell, if it targets a creature you control with the chosen name, you may copy that spell and may choose new targets for the copy.";
+
+/// CR 707.10: o reforço mira a criatura com o nome escolhido e é copiado.
+#[test]
+fn echoing_boon_copies_a_spell_aimed_at_the_chosen_creature() {
+    let run = |chosen: &str| {
+        let mut s = GameScenario::new();
+        s.at_phase(Phase::PreCombatMain);
+        let bear = s.add_creature(P0, "Urso", 2, 2).id();
+        let spell = s
+            .add_spell_to_hand_from_oracle(
+                P0,
+                "Reforço",
+                true,
+                "Target creature gets +2/+2 until end of turn.",
+            )
+            .with_mana_cost(free())
+            .id();
+        let mut runner = s.build();
+        reveal_agenda(&mut runner, "Echoing Boon", ECHOING_BOON, chosen);
+        cast_with_target(&mut runner, spell, TargetRef::Object(bear));
+        resolve_accepting(&mut runner);
+        engine::game::layers::evaluate_layers(runner.state_mut());
+        runner.state().objects[&bear].power
+    };
+    assert_eq!(run("Urso"), Some(6));
+    assert_eq!(run("Outro"), Some(4));
+}
+
+const IMMEDIATE_ACTION: &str = "Hidden agenda (Start the game with this conspiracy face down in the command zone and secretly choose a card name. You may turn this conspiracy face up any time and reveal that name.)\nCreatures you control with the chosen name have haste.";
+
+/// CR 702.10: só as criaturas com o nome escolhido ganham ímpeto.
+#[test]
+fn immediate_action_grants_haste_to_the_chosen_name() {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let chosen = s.add_creature(P0, "Corredor", 2, 2).id();
+    let other = s.add_creature(P0, "Andarilho", 2, 2).id();
+    let mut runner = s.build();
+    reveal_agenda(
+        &mut runner,
+        "Immediate Action",
+        IMMEDIATE_ACTION,
+        "Corredor",
+    );
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    assert!(runner.state().objects[&chosen]
+        .keywords
+        .contains(&Keyword::Haste));
+    assert!(!runner.state().objects[&other]
+        .keywords
+        .contains(&Keyword::Haste));
+}
+
+/// Leva o jogo de P0 até o fim do combate: ataca P1 com `attacker` (sem
+/// bloqueio) aceitando todo "you may" e pagando com a reserva.
+fn attack_once(runner: &mut GameRunner, attacker: ObjectId) {
+    use engine::game::combat::AttackTarget;
+    let mut attacked = false;
+    for _ in 0..300 {
+        let st = runner.state();
+        if attacked
+            && matches!(st.phase, Phase::EndCombat | Phase::PostCombatMain)
+            && st.stack.is_empty()
+        {
+            return;
+        }
+        match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => {
+                runner
+                    .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
+                    .expect("ataca");
+                attacked = true;
+            }
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueio");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("aceita");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => {
+                let action = engine::ai_support::legal_actions(st)
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| panic!("sem ação em {other:?}"));
+                runner.act(action).expect("ação aceita");
+            }
+        }
+    }
+    panic!("o combate não terminou");
+}
+
+const NATURAL_UNITY: &str = "Hidden agenda (Start the game with this conspiracy face down in the command zone and secretly choose a card name. You may turn this conspiracy face up any time and reveal that name.)\nCreatures you control with the chosen name have \"At the beginning of combat on your turn, you may pay {G}. If you do, put a +1/+1 counter on this creature.\"";
+
+/// CR 603.2 + CR 122.1: no começo do combate, pagar {G} põe o marcador na
+/// criatura com o nome escolhido.
+#[test]
+fn natural_unity_grants_the_combat_counter_trigger() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let chosen = s.add_creature(P0, "Druida", 2, 2).id();
+    let other = s.add_creature(P0, "Lenhador", 2, 2).id();
+    // A reserva esvazia entre etapas: o {G} vem de terrenos.
+    for _ in 0..2 {
+        s.add_basic_land(P0, engine::types::mana::ManaColor::Green);
+    }
+    let mut runner = s.build();
+    reveal_agenda(&mut runner, "Natural Unity", NATURAL_UNITY, "Druida");
+    attack_once(&mut runner, chosen);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    assert_eq!(runner.state().objects[&chosen].power, Some(3));
+    assert_eq!(runner.state().objects[&other].power, Some(2));
+}
+
+const ADRIANAS_VALOR: &str = "Hidden agenda (Start the game with this conspiracy face down in the command zone and secretly choose a card name. You may turn this conspiracy face up any time and reveal that name.)\nWhenever a creature you control with the chosen name attacks, you may pay {W}. If you do, that creature gains indestructible until end of turn. (Damage and effects that say \"destroy\" don't destroy it.)";
+
+/// CR 702.12b: a criatura com o nome escolhido ataca e, pagando {W}, fica
+/// indestrutível.
+#[test]
+fn adrianas_valor_makes_the_chosen_attacker_indestructible() {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let chosen = s.add_creature(P0, "Paladina", 2, 2).id();
+    s.add_basic_land(P0, engine::types::mana::ManaColor::White);
+    let mut runner = s.build();
+    reveal_agenda(&mut runner, "Adriana's Valor", ADRIANAS_VALOR, "Paladina");
+    attack_once(&mut runner, chosen);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    assert!(runner.state().objects[&chosen]
+        .keywords
+        .contains(&Keyword::Indestructible));
+}
+
+const HIRED_HEIST: &str = "Hidden agenda (Start the game with this conspiracy face down in the command zone and secretly choose a card name. You may turn this conspiracy face up any time and reveal that name.)\nWhenever a creature you control with the chosen name deals combat damage to a player, you may pay {U}. If you do, draw a card.";
+
+/// CR 510.3a: o dano de combate da criatura com o nome escolhido, pagando
+/// {U}, compra um card.
+#[test]
+fn hired_heist_draws_after_combat_damage() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let chosen = s.add_creature(P0, "Ladrão", 2, 2).id();
+    for _ in 0..3 {
+        s.add_card_to_library_top(P0, "Fundo");
+    }
+    s.add_basic_land(P0, engine::types::mana::ManaColor::Blue);
+    let mut runner = s.build();
+    reveal_agenda(&mut runner, "Hired Heist", HIRED_HEIST, "Ladrão");
+    let before = runner.state().players[0].library.len();
+    attack_once(&mut runner, chosen);
+    assert_eq!(life(&runner, P1), 18);
+    assert_eq!(before - runner.state().players[0].library.len(), 1);
+}
+
+const ASSEMBLE_THE_RANK_AND_VILE: &str = "Hidden agenda (Start the game with this conspiracy face down in the command zone and secretly choose a card name. You may turn this conspiracy face up any time and reveal that name.)\nCreatures you control with the chosen name have \"When this creature dies, you may pay {B}. If you do, create a tapped 2/2 black Zombie creature token.\"";
+
+/// CR 700.4: a criatura com o nome escolhido morre e, pagando {B}, deixa uma
+/// ficha de Zumbi 2/2 virada.
+#[test]
+fn assemble_the_rank_and_vile_leaves_a_zombie() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let chosen = s.add_creature(P0, "Recruta", 1, 1).id();
+    let kill = s
+        .add_spell_to_hand_from_oracle(P0, "Golpe", true, "Destroy target creature.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    reveal_agenda(
+        &mut runner,
+        "Assemble the Rank and Vile",
+        ASSEMBLE_THE_RANK_AND_VILE,
+        "Recruta",
+    );
+    mana(&mut runner, &[ManaType::Black]);
+    cast_with_target(&mut runner, kill, TargetRef::Object(chosen));
+    resolve_accepting(&mut runner);
+    assert_eq!(runner.state().objects[&chosen].zone, Zone::Graveyard);
+    let zombies: Vec<_> = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter_map(|id| runner.state().objects.get(id))
+        .filter(|o| o.card_types.subtypes.iter().any(|t| t == "Zombie"))
+        .collect();
+    assert_eq!(zombies.len(), 1);
+    assert!(zombies[0].tapped);
+    assert_eq!((zombies[0].power, zombies[0].toughness), (Some(2), Some(2)));
+}
+
+const INCENDIARY_DISSENT: &str = "Hidden agenda (Start the game with this conspiracy face down in the command zone and secretly choose a card name. You may turn this conspiracy face up any time and reveal that name.)\nCreatures you control with the chosen name have \"{R}: This creature gets +1/+0 until end of turn.\"";
+
+/// CR 602.1: a criatura com o nome escolhido ganha "{R}: +1/+0" e o ativa.
+#[test]
+fn incendiary_dissent_grants_firebreathing() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let chosen = s.add_creature(P0, "Agitador", 2, 2).id();
+    let mut runner = s.build();
+    reveal_agenda(
+        &mut runner,
+        "Incendiary Dissent",
+        INCENDIARY_DISSENT,
+        "Agitador",
+    );
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let index = runner.state().objects[&chosen].abilities.len() - 1;
+    mana(&mut runner, &[ManaType::Red, ManaType::Red]);
+    for _ in 0..2 {
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: chosen,
+                ability_index: index,
+                payment_mode: Default::default(),
+            })
+            .expect("ativa {R}");
+        resolve_accepting(&mut runner);
+    }
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    assert_eq!(runner.state().objects[&chosen].power, Some(4));
+}
+
+const SECRETS_OF_PARADISE: &str = "Hidden agenda (Start the game with this conspiracy face down in the command zone and secretly choose a card name. You may turn this conspiracy face up any time and reveal that name.)\nCreatures you control with the chosen name have \"{T}: Add one mana of any color.\"";
+
+/// CR 605.1a: a criatura com o nome escolhido ganha a habilidade de mana de
+/// qualquer cor; a outra não.
+#[test]
+fn secrets_of_paradise_grants_any_color_mana() {
+    use engine::types::ability::Effect;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let chosen = s.add_creature(P0, "Elfo", 1, 1).id();
+    let other = s.add_creature(P0, "Gnomo", 1, 1).id();
+    let mut runner = s.build();
+    reveal_agenda(
+        &mut runner,
+        "Secrets of Paradise",
+        SECRETS_OF_PARADISE,
+        "Elfo",
+    );
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let has_mana = |id: ObjectId| {
+        runner.state().objects[&id]
+            .abilities
+            .iter()
+            .any(|a| matches!(*a.effect, Effect::Mana { .. }))
+    };
+    assert!(has_mana(chosen));
+    assert!(!has_mana(other));
+    let index = runner.state().objects[&chosen].abilities.len() - 1;
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: chosen,
+            ability_index: index,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa a mana");
+    resolve_accepting(&mut runner);
+    assert_eq!(runner.state().players[0].mana_pool.total(), 1);
+}
