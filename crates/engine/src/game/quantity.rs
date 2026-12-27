@@ -4437,6 +4437,40 @@ fn enclosing_trigger_event_excess(state: &GameState) -> Option<i32> {
 /// Single authority for `ControllerRef::TriggeringPlayer` resolution — `filter.rs`
 /// calls this rather than duplicating the detection/resolution dual-path. Lives
 /// here because this module owns the `DETECTION_TRIGGER_EVENT` thread-local.
+/// CR 701.38 + CR 603.2: whether `player` is in `relation` to `controller` and
+/// voted, in the vote whose end triggered the resolving ability ("Whenever
+/// players finish voting"), for a choice that `agreement` relates to the
+/// controller's own ballots. Like the other trigger-event player filters it
+/// reads `state.current_trigger_event` directly: with no `VoteResolved`
+/// trigger event nobody matches.
+pub(crate) fn voted_relative_to_controller(
+    state: &GameState,
+    player: PlayerId,
+    controller: PlayerId,
+    relation: crate::types::ability::PlayerRelation,
+    agreement: crate::types::ability::VoteAgreement,
+) -> bool {
+    use crate::types::ability::VoteAgreement;
+    if !crate::game::players::matches_relation(state, player, controller, relation) {
+        return false;
+    }
+    let Some(GameEvent::VoteResolved { ballots, .. }) = state.current_trigger_event.as_ref() else {
+        return false;
+    };
+    let controller_voted_for = |choice: u32| {
+        ballots
+            .iter()
+            .any(|&(voter, c)| voter == controller && c == choice)
+    };
+    ballots
+        .iter()
+        .filter(|&&(voter, _)| voter == player)
+        .any(|&(_, choice)| match agreement {
+            VoteAgreement::SharedChoice => controller_voted_for(choice),
+            VoteAgreement::UnsharedChoice => !controller_voted_for(choice),
+        })
+}
+
 pub(crate) fn triggering_event_player(state: &GameState) -> Option<PlayerId> {
     state
         .current_trigger_event
@@ -12571,6 +12605,15 @@ pub(crate) fn player_count_matching_ids(
                     // CR 608.2c + CR 701.38: Match each player who cast a
                     // vote for the recorded choice index in the most
                     // recent vote within the current top-level resolution.
+                    // CR 701.38 + CR 603.2: each player in `relation` whose ballots in the
+                    // vote that triggered this ability share (or don't share) a choice
+                    // with the controller's ballots.
+                    PlayerFilter::VotedRelativeToController {
+                        relation,
+                        agreement,
+                    } => crate::game::quantity::voted_relative_to_controller(
+                        state, p.id, controller, *relation, *agreement,
+                    ),
                     PlayerFilter::VotedFor { choice_index } => state
                         .last_vote_ballots
                         .iter()

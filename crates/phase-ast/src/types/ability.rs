@@ -11449,6 +11449,7 @@ pub fn player_filter_contains(filter: &PlayerFilter, leaf: &dyn Fn(&TargetFilter
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
         | PlayerFilter::VotedFor { .. }
+        | PlayerFilter::VotedRelativeToController { .. }
         | PlayerFilter::ParentObjectTargetController
         | PlayerFilter::PlayerAttribute { .. }
         | PlayerFilter::ChosenPlayer { .. }
@@ -11786,6 +11787,7 @@ pub fn player_filter_grammar_any(
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
         | PlayerFilter::VotedFor { .. }
+        | PlayerFilter::VotedRelativeToController { .. }
         | PlayerFilter::ParentObjectTargetController
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::ParentObjectTargetOwner
@@ -12595,6 +12597,7 @@ pub fn rewrite_player_filter_props<C>(
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
         | PlayerFilter::VotedFor { .. }
+        | PlayerFilter::VotedRelativeToController { .. }
         | PlayerFilter::ParentObjectTargetController
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::ParentObjectTargetOwner
@@ -15357,6 +15360,7 @@ fn player_filter_has_unsupported_selected_ref(player: &PlayerFilter) -> bool {
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
         | PlayerFilter::VotedFor { .. }
+        | PlayerFilter::VotedRelativeToController { .. }
         | PlayerFilter::GrantingObjectCaster => false,
     }
 }
@@ -18454,6 +18458,18 @@ pub enum CopyChooseScope {
     Any,
 }
 
+/// CR 701.38: How a voter's ballots relate to the controller's ballots in the
+/// same vote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum VoteAgreement {
+    /// "voted for a choice you voted for": at least one of the player's votes
+    /// is for a choice the controller also voted for.
+    SharedChoice,
+    /// "voted for a choice you didn't vote for": at least one of the player's
+    /// votes is for a choice the controller cast no vote for.
+    UnsharedChoice,
+}
+
 /// CR 102.1 / CR 102.2 / CR 109.5: Relative player set for player filters that
 /// compose with an independent condition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -18801,6 +18817,16 @@ pub enum PlayerFilter {
         /// object-pool votes. Widened to `u32` so boards with >255 object
         /// candidates (token-heavy games) are addressable without aliasing.
         choice_index: u32,
+    },
+    /// CR 701.38 + CR 603.2: Each player in `relation` whose ballots in the
+    /// vote that just ended relate to the controller's ballots as `agreement`
+    /// says — "each opponent who voted for a choice you voted for" (Erestor of
+    /// the Council, Model of Unity) / "… a choice you didn't vote for" (Grudge
+    /// Keeper). Read from the ballots of the `VoteResolved` event that
+    /// triggered the resolving ability ("Whenever players finish voting").
+    VotedRelativeToController {
+        relation: PlayerRelation,
+        agreement: VoteAgreement,
     },
     /// CR 109.4 + CR 608.2c: The controller of the first object target of
     /// the resolving ability ("reduce that opponent's speed" anaphoring the
@@ -33859,6 +33885,7 @@ fn quantity_ref_recipient_read_with(
             | PlayerFilter::OpponentOfTriggeringPlayer
             | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
             | PlayerFilter::VotedFor { .. }
+            | PlayerFilter::VotedRelativeToController { .. }
             | PlayerFilter::ParentObjectTargetController
             | PlayerFilter::ChosenPlayer { .. }
             | PlayerFilter::ParentObjectTargetOwner

@@ -449,6 +449,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
             | PlayerFilter::OpponentOfTriggeringPlayer
             | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
             | PlayerFilter::VotedFor { .. }
+            | PlayerFilter::VotedRelativeToController { .. }
             | PlayerFilter::ParentObjectTargetController
             | PlayerFilter::ChosenPlayer { .. }
             | PlayerFilter::ParentObjectTargetOwner

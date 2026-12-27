@@ -3571,6 +3571,7 @@ fn advance_vote_round(
                 .cloned()
                 .zip(new_tallies.iter().copied())
                 .collect(),
+            ballots: new_ballots.iter().copied().collect(),
         });
         let candidate_object_ids: Vec<ObjectId> = candidate_objects.iter().copied().collect();
         let tally = effects::vote::resolve_tally_step(

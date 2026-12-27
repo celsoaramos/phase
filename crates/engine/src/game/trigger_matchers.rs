@@ -20722,6 +20722,7 @@ mod tests {
         let event = GameEvent::VoteResolved {
             source_id: source,
             tallies: vec![("friend".to_string(), 2), ("foe".to_string(), 1)],
+            ballots: Vec::new(),
         };
         assert!(
             match_vote_resolved(
@@ -20776,6 +20777,7 @@ mod tests {
             &[GameEvent::VoteResolved {
                 source_id: source,
                 tallies: vec![("unity".to_string(), 2)],
+                ballots: Vec::new(),
             }],
         );
 

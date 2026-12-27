@@ -21860,6 +21860,7 @@ pub(crate) fn player_filter_binding_diverges(player: &PlayerFilter, reader: Bind
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::VotedFor { .. }
+        | PlayerFilter::VotedRelativeToController { .. }
         | PlayerFilter::TrackedSetPossessor { .. }
         // CR 603.2: unlike `ControllerRef::TriggeringPlayer`, these read
         // `state.current_trigger_event` DIRECTLY, with no detection-time
@@ -25774,6 +25775,7 @@ fn evaluate_trigger_condition_with_source(
             | PlayerFilter::ZoneChangedThisWay
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::VotedFor { .. }
+            | PlayerFilter::VotedRelativeToController { .. }
             | PlayerFilter::OwnersOfCardsExiledBySource
             | PlayerFilter::SourceOwner
             | PlayerFilter::ParentObjectTargetController

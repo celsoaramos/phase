@@ -7272,6 +7272,19 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
             that_player: true,
         },
         PlayerFilter::VotedFor { choice_index: _ } => Axes::NONE,
+        // CR 701.38 + CR 603.2: reads the ballots of the triggering
+        // `VoteResolved` event, relative to the controller.
+        PlayerFilter::VotedRelativeToController {
+            relation: _,
+            agreement: _,
+        } => Axes {
+            event: true,
+            sibling: SiblingReads::None,
+            projected: false,
+            source_counters: false,
+            history: HistoryReads::NONE,
+            that_player: false,
+        },
         PlayerFilter::ParentObjectTargetController => Axes {
             event: true,
             sibling: SiblingReads::None,

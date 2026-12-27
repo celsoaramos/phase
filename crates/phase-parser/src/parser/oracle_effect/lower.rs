@@ -10017,6 +10017,7 @@ fn strip_performed_action_this_way_clause(
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
         | PlayerFilter::VotedFor { .. }
+        | PlayerFilter::VotedRelativeToController { .. }
         | PlayerFilter::ParentObjectTargetController
         | PlayerFilter::ControlsCount { .. }
         | PlayerFilter::PlayerAttribute { .. }
@@ -10034,6 +10035,9 @@ fn strip_performed_action_this_way_clause(
     // controlled a <type> sacrificed this way" quantity reads.
     if let Some((possessor, verb_phrase)) = strip_who_sacrificed_this_way(relation, rest) {
         return Some((possessor, verb_phrase));
+    }
+    if let Some((voters, verb_phrase)) = strip_who_voted_relative_to_you(relation, rest) {
+        return Some((voters, verb_phrase));
     }
     if let Some((possessor, verb_phrase)) = strip_who_controlled_one_of_those(relation, rest) {
         return Some((possessor, verb_phrase));
@@ -10056,6 +10060,34 @@ fn strip_performed_action_this_way_clause(
     Some((
         PlayerFilter::PerformedActionThisWay { relation, action },
         verb_phrase.to_string(),
+    ))
+}
+
+/// CR 701.38 + CR 603.2: "<population> who voted for a choice you voted for
+/// <verb …>" (Erestor of the Council, Model of Unity) / "… a choice you didn't
+/// vote for <verb …>" (Grudge Keeper) — the players whose ballots in the vote
+/// that just ended share, or don't share, a choice with the controller's.
+/// Read by a "Whenever players finish voting" trigger from that vote's ballots.
+fn strip_who_voted_relative_to_you(
+    relation: crate::types::ability::PlayerRelation,
+    rest: &str,
+) -> Option<(PlayerFilter, String)> {
+    let lower = rest.to_lowercase();
+    let (after, agreement) = terminated(
+        crate::parser::oracle_quantity::parse_who_voted_relative_to_you,
+        tag(" "),
+    )
+    .parse(lower.as_str())
+    .ok()?;
+    if after.is_empty() {
+        return None;
+    }
+    Some((
+        PlayerFilter::VotedRelativeToController {
+            relation,
+            agreement,
+        },
+        rest[rest.len() - after.len()..].to_string(),
     ))
 }
 

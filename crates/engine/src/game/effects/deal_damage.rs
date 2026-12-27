@@ -7131,6 +7131,19 @@ fn collect_matching_players(
                     // for the recorded choice index. Mirrors the
                     // `ZoneChangedThisWay` arm — consults the transient
                     // `last_vote_ballots` ledger.
+                    // CR 701.38 + CR 603.2: each player in `relation` whose ballots in the
+                    // vote that triggered this ability share (or don't share) a choice
+                    // with the controller's ballots.
+                    PlayerFilter::VotedRelativeToController {
+                        relation,
+                        agreement,
+                    } => crate::game::quantity::voted_relative_to_controller(
+                        state,
+                        p.id,
+                        source_controller,
+                        relation,
+                        agreement,
+                    ),
                     PlayerFilter::VotedFor { choice_index } => state
                         .last_vote_ballots
                         .iter()
@@ -7587,6 +7600,19 @@ fn collect_each_player_damage<'a>(
                         }),
                     // CR 608.2c + CR 701.38: Match each player who cast a vote
                     // for the recorded choice index in the most recent vote.
+                    // CR 701.38 + CR 603.2: each player in `relation` whose ballots in the
+                    // vote that triggered this ability share (or don't share) a choice
+                    // with the controller's ballots.
+                    PlayerFilter::VotedRelativeToController {
+                        relation,
+                        agreement,
+                    } => crate::game::quantity::voted_relative_to_controller(
+                        state,
+                        p.id,
+                        ability.controller,
+                        *relation,
+                        *agreement,
+                    ),
                     PlayerFilter::VotedFor { choice_index } => state
                         .last_vote_ballots
                         .iter()

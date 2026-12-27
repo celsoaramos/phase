@@ -2865,6 +2865,12 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
         PlayerFilter::VotedFor { choice_index } => {
             return format!("each player who voted for choice {choice_index}");
         }
+        PlayerFilter::VotedRelativeToController {
+            relation,
+            agreement,
+        } => {
+            return format!("each {relation:?} player whose votes are {agreement:?} with yours");
+        }
         PlayerFilter::ParentObjectTargetController => "the parent target's controller",
         // CR 607.2d: the slot index selects WHICH stored choice is read.
         PlayerFilter::ChosenPlayer { index } => {
@@ -14163,6 +14169,7 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
             ("OpponentOfTriggeringPlayerNotAttacked", Handled)
         }
         PlayerFilter::VotedFor { .. } => ("VotedFor", Handled),
+        PlayerFilter::VotedRelativeToController { .. } => ("VotedRelativeToController", Handled),
         PlayerFilter::ParentObjectTargetController => ("ParentObjectTargetController", Handled),
         // Resolved by `choose_one_of::choosing_players` (chosen-player / parent
         // target owner anchors for villainous-choice choosers).
