@@ -14040,6 +14040,11 @@
    "carta": "Jetpack Death Seltzer",
    "estado": "bloqueada",
    "motivo": "lacuna Effect:unknown: {TK}{TK}{TK} — 2/7"
+  },
+  {
+   "carta": "Yusri, Fortune's Flame",
+   "estado": "bloqueada",
+   "motivo": "Swallow:DynamicQty: falta contar as moedas perdidas ('for each flip you lose'); a contagem das ganhas já existe (CoinFlipsWon)."
   }
  ]
 }

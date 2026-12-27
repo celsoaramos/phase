@@ -16,7 +16,7 @@
   "Foco (26/12): primeiro as cartas do campo `foco` de cada faixa, que sozinhas completam um precon. Se a carta precisa de peça nova no motor, construir a peça; não trocar por carta mais fácil das fases 2 e 3 enquanto o foco não acabar. Só pular se depender de Planechase ou se a peça for inviável, com o motivo na fila.json."
  ],
  "totais": {
-  "A": 427,
+  "A": 428,
   "B": 529,
   "C": 542
  },
@@ -51,7 +51,8 @@
       "Jace, Architect of Thought",
       "Tempt with Mayhem",
       "Equipoise",
-      "Happily Ever After"
+      "Happily Ever After",
+      "Yusri, Fortune's Flame"
      ]
     },
     {
@@ -703,6 +704,7 @@
      "Guardian Archon",
      "Fortunate Few",
      "Emissary of Grudges",
+     "Yusri, Fortune's Flame",
      "The Valeyard",
      "Cait, Cage Brawler",
      "Selective Adaptation",
@@ -2021,7 +2023,8 @@
      "Medomai's Prophecy",
      "Rhoda, Geist Avenger",
      "Savior of Ollenbock",
-     "Thunderkin Awakener"
+     "Thunderkin Awakener",
+     "Thomil, the Destroyer"
     ],
     "fase3": [
      "Plague Reaver",
@@ -2060,7 +2063,6 @@
      "Yume, Chronicler of Valor",
      "Celestial Convergence",
      "Well of Knowledge",
-     "Thomil, the Destroyer",
      "Coiling Stalker",
      "Mana Cache",
      "Decorated Champion",
