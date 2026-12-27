@@ -7473,3 +7473,102 @@ fn sheltering_prayers_has_no_coverage_gaps() {
     )
     .is_empty());
 }
+
+const TSABOS_ASSASSIN: &str = "{T}: Destroy target creature if it shares a color with the most common color among all permanents or a color tied for most common. A creature destroyed this way can't be regenerated.";
+
+/// Three players. P0 controls Tsabo's Assassin (colorless here); P1 a red
+/// regenerator ("{0}: Regenerate this creature.") and a red Bears; P2
+/// `greens` green Bears. P0 activates the Assassin at `pick` (0 = the red
+/// regenerator, 1 = P2's first green Bears); with `regenerate`, P1 gives the
+/// regenerator a shield in response. Returns the target's zone.
+fn tsabos_assassin(greens: usize, pick: usize, regenerate: bool) -> Zone {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let assassin = sc
+        .add_creature_from_oracle(P0, "Tsabo's Assassin", 1, 1, TSABOS_ASSASSIN)
+        .id();
+    let regenerator = sc
+        .add_creature_from_oracle(
+            P1,
+            "Red Regenerator",
+            2,
+            2,
+            "{0}: Regenerate this creature.",
+        )
+        .with_color(vec![ManaColor::Red])
+        .id();
+    sc.add_creature(P1, "Red Bears", 2, 2)
+        .with_color(vec![ManaColor::Red]);
+    let green_ids: Vec<ObjectId> = (0..greens)
+        .map(|i| {
+            sc.add_creature(p2, &format!("Green Bears {i}"), 2, 2)
+                .with_color(vec![ManaColor::Green])
+                .id()
+        })
+        .collect();
+    let mut runner = sc.build();
+    let target = if pick == 0 { regenerator } else { green_ids[0] };
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: assassin,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("activate Tsabo's Assassin");
+    for _ in 0..4 {
+        match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(target)],
+                    })
+                    .expect("target");
+            }
+            WaitingFor::ManaPayment { .. } => {
+                runner.act(GameAction::PassPriority).expect("pay");
+            }
+            _ => break,
+        }
+    }
+    assert_eq!(runner.state().stack.len(), 1, "the ability is on the stack");
+    if regenerate {
+        runner.act(GameAction::PassPriority).expect("P0 passes");
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: regenerator,
+                ability_index: 0,
+                payment_mode: Default::default(),
+            })
+            .expect("P1 regenerates");
+    }
+    pass_until_stack_empty(&mut runner);
+    runner.state().objects[&target].zone
+}
+
+/// CR 105.2 + CR 608.2c + CR 701.19c: red is the most common color (two red
+/// creatures against one green), so the red target is destroyed and its
+/// regeneration shield can't save it; the green one is spared — until a
+/// second green creature ties green for most common.
+#[test]
+fn tsabos_assassin_destroys_only_a_creature_of_the_most_common_color() {
+    assert_eq!(tsabos_assassin(1, 0, false), Zone::Graveyard);
+    assert_eq!(tsabos_assassin(1, 0, true), Zone::Graveyard);
+    assert_eq!(tsabos_assassin(1, 1, false), Zone::Battlefield);
+    assert_eq!(tsabos_assassin(2, 1, false), Zone::Graveyard);
+}
+
+#[test]
+fn tsabos_assassin_has_no_coverage_gaps() {
+    assert!(gaps_with_subtypes(
+        "Tsabo's Assassin",
+        &[],
+        &["Creature"],
+        &["Phyrexian", "Zombie", "Assassin"],
+        TSABOS_ASSASSIN
+    )
+    .is_empty());
+}
