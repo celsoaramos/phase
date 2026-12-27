@@ -37644,3 +37644,139 @@ fn celestial_judgment_keeps_one_creature_of_each_power() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Saw — "sacrifice a permanent other than that creature or this Equipment":
+// nem a criatura que ataca nem a própria Saw podem ser sacrificadas.
+// ---------------------------------------------------------------------------
+
+const SAW: &str = "Equipped creature gets +2/+0.\nWhenever equipped creature attacks, you may sacrifice a permanent other than that creature or this Equipment. If you do, draw a card.\nEquip {2} ({2}: Attach to target creature you control. Equip only as a sorcery.)";
+
+/// O Urso de P0 ataca equipado com a Saw; P0 também tem o Escudo e a Bússola
+/// (artefatos). O sacrifício oferece só o Escudo e a Bússola; P0 sacrifica o
+/// Escudo e compra um card.
+#[test]
+fn saw_sacrifices_a_permanent_other_than_the_attacker_or_itself() {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let saw = s
+        .add_artifact_from_oracle(P0, "Saw", SAW)
+        .with_subtypes(vec!["Equipment"])
+        .from_oracle_text_with_keywords(&["Equip"], SAW)
+        .id();
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let shield = s.add_artifact_from_oracle(P0, "Escudo", "").id();
+    let compass = s.add_artifact_from_oracle(P0, "Bússola", "").id();
+    s.add_card_to_library_top(P0, "Compra");
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), saw, bear);
+    let before = hand_size(&runner, P0);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bear, AttackTarget::Player(P1))])
+        .expect("ataca");
+    let mut offered = None;
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            // CR 701.21a: o jogador escolhe o permanente a sacrificar.
+            WaitingFor::EffectZoneChoice { cards, .. } => {
+                let mut ids = cards.clone();
+                ids.sort();
+                offered = Some(ids);
+                GameAction::SelectCards {
+                    cards: vec![shield],
+                }
+            }
+            other => panic!("pedido inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let mut expected = vec![shield, compass];
+    expected.sort();
+    assert_eq!(
+        offered,
+        Some(expected),
+        "nem o Urso nem a Saw são oferecidos"
+    );
+    let st = runner.state();
+    assert_eq!(
+        st.objects[&shield].zone,
+        Zone::Graveyard,
+        "o Escudo é sacrificado"
+    );
+    assert_eq!(st.objects[&bear].zone, Zone::Battlefield);
+    assert_eq!(st.objects[&saw].zone, Zone::Battlefield);
+    assert_eq!(hand_size(&runner, P0), before + 1, "compra um card");
+}
+
+// ---------------------------------------------------------------------------
+// Sorin, Ravenous Neonate (−6) — "Put a lifelink counter on it if you control
+// a white permanent other than that creature or Sorin".
+// ---------------------------------------------------------------------------
+
+const SORIN_RAVENOUS_NEONATE: &str = "Extort (Whenever you cast a spell, you may pay {W/B}. If you do, each opponent loses 1 life and you gain that much life.)\n[+2]: Create a Food token.\n[−1]: Sorin deals damage equal to the amount of life you gained this turn to any target.\n[−6]: Gain control of target creature. It becomes a Vampire in addition to its other types. Put a lifelink counter on it if you control a white permanent other than that creature or Sorin.";
+
+/// P0 ativa o −6 de Sorin (branco e preto) num Anjo branco de P1. Se
+/// `other_white`, P0 também controla um Clérigo branco. Devolve (P0 controla o
+/// Anjo, o Anjo é Vampiro, o Anjo tem vínculo com a vida).
+fn sorin_minus_six(other_white: bool) -> (bool, bool, bool) {
+    use engine::types::keywords::Keyword;
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let sorin = s
+        .add_planeswalker_from_oracle(
+            P0,
+            "Sorin, Ravenous Neonate",
+            "Sorin",
+            6,
+            SORIN_RAVENOUS_NEONATE,
+        )
+        .from_oracle_text_with_keywords(&["Extort"], SORIN_RAVENOUS_NEONATE)
+        .with_color(vec![ManaColor::White, ManaColor::Black])
+        .id();
+    let angel = s
+        .add_creature(P1, "Anjo", 3, 3)
+        .with_color(vec![ManaColor::White])
+        .id();
+    if other_white {
+        s.add_creature(P0, "Clérigo", 1, 1)
+            .with_color(vec![ManaColor::White]);
+    }
+    let mut runner = s.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: sorin,
+            ability_index: 2,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o −6");
+    drive_preferring(&mut runner, angel);
+    let st = runner.state();
+    let obj = &st.objects[&angel];
+    (
+        obj.controller == P0,
+        obj.card_types.subtypes.iter().any(|t| t == "Vampire"),
+        engine::game::keywords::has_keyword(obj, &Keyword::Lifelink),
+    )
+}
+
+#[test]
+fn sorin_minus_six_puts_lifelink_with_another_white_permanent() {
+    assert_eq!(sorin_minus_six(true), (true, true, true));
+}
+
+#[test]
+fn sorin_minus_six_does_not_count_the_stolen_creature_or_sorin() {
+    // CR 608.2c: o Anjo (branco) e o próprio Sorin (branco) não contam.
+    assert_eq!(sorin_minus_six(false), (true, true, false));
+}

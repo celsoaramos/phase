@@ -7821,7 +7821,8 @@ pub(super) fn strip_routed_suffix_conditional(
             parse_condition_text_in(condition_core, ctx)
                 .or_else(|| parse_control_count_as_ability_condition(condition_core))
                 .map(|condition| (condition, LeadingConditionRoute::General))
-        });
+        })
+        .or_else(|| parse_control_condition_excluding_antecedent(condition_core, ctx));
     ctx.trigger_condition_scope = previous_trigger_condition_scope;
     if let Some((condition, route)) = condition_result {
         // CR 608.2c + CR 109.2: in an " or if " chain on a targeting effect, a
@@ -8593,6 +8594,47 @@ pub(super) fn parse_condition_text_in(text: &str, ctx: &ParseContext) -> Option<
     }
     parse_condition_text(text)
         .filter(|condition| !(ctx.in_trigger && reads_cast_time_snapshot(condition)))
+}
+
+/// CR 608.2c + CR 115.1: "you control a <permanent> other than that creature
+/// [or ~]" (Sorin, Ravenous Neonate: "if you control a white permanent other
+/// than that creature or Sorin") — the counted population excludes the clause's
+/// object antecedent (and the source, when listed). The rider is read by the
+/// shared distinctness grammar and applied to the count's filter; any other
+/// condition shape declines.
+fn parse_control_condition_excluding_antecedent(
+    text: &str,
+    ctx: &mut ParseContext,
+) -> Option<(AbilityCondition, LeadingConditionRoute)> {
+    let lower = text.to_lowercase();
+    let (offset, _, _) = nom_primitives::scan_at_word_boundaries_with_offset(
+        &lower,
+        |input| -> OracleResult<'_, ()> { value((), tag("other than that ")).parse(input) },
+    )?;
+    // allow-noncombinator: drops the separator before a word boundary the scanner located, not parsing dispatch.
+    let head = lower[..offset].strip_suffix(' ')?;
+    let (mut condition, route) =
+        try_routed_nom_condition_as_ability_condition(head, ctx).or_else(|| {
+            parse_condition_text(head)
+                .or_else(|| parse_control_count_as_ability_condition(head))
+                .map(|condition| (condition, LeadingConditionRoute::General))
+        })?;
+    let AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount { filter },
+        },
+        ..
+    } = &mut condition
+    else {
+        return None;
+    };
+    let (excluded, rest) =
+        super::apply_other_than_that_object_suffix(filter.clone(), &lower[head.len()..], ctx);
+    all_consuming((opt(char::<_, OracleError<'_>>('.')), multispace0))
+        .parse(rest)
+        .ok()?;
+    *filter = excluded;
+    Some((condition, route))
 }
 
 pub(super) fn reads_cast_time_snapshot(condition: &AbilityCondition) -> bool {

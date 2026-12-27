@@ -6470,3 +6470,62 @@ fn one_object_per_distinct_quality_is_one_choice() {
         Effect::ChooseObjectsIntoTrackedSet { .. }
     ));
 }
+
+/// CR 608.2c + CR 201.5: "other than that creature or ~" excludes the clause's
+/// object antecedent and the source — in a sacrifice (Saw) and in a control
+/// condition's count (Sorin, Ravenous Neonate's −6).
+#[test]
+fn other_than_that_creature_or_source_excludes_both() {
+    use crate::types::ability::{AbilityCondition, FilterProp, QuantityExpr, QuantityRef};
+    let saw = parse(
+        "Whenever equipped creature attacks, you may sacrifice a permanent other than that creature or this Equipment. If you do, draw a card.",
+        "Saw",
+        &[],
+        &["Artifact"],
+        &["Equipment"],
+    );
+    let execute = saw.triggers[0].execute.as_deref().expect("execute");
+    let Effect::Sacrifice {
+        target: TargetFilter::Typed(sacrificed),
+        ..
+    } = &*execute.effect
+    else {
+        panic!("{:?}", execute.effect);
+    };
+    assert!(sacrificed.properties.contains(&FilterProp::DistinctFrom {
+        reference: Box::new(TargetFilter::TriggeringSource),
+    }));
+    assert!(sacrificed.properties.contains(&FilterProp::Another));
+
+    let sorin = parse(
+        "[−6]: Gain control of target creature. It becomes a Vampire in addition to its other types. Put a lifelink counter on it if you control a white permanent other than that creature or Sorin.",
+        "Sorin, Ravenous Neonate",
+        &[],
+        &["Planeswalker"],
+        &["Sorin"],
+    );
+    let vampire = sorin.abilities[0].sub_ability.as_deref().expect("vampire");
+    let counter = vampire.sub_ability.as_deref().expect("counter");
+    assert!(
+        matches!(&*counter.effect, Effect::PutCounter { .. }),
+        "{:?}",
+        counter.effect
+    );
+    let Some(AbilityCondition::QuantityCheck {
+        lhs:
+            QuantityExpr::Ref {
+                qty:
+                    QuantityRef::ObjectCount {
+                        filter: TargetFilter::Typed(counted),
+                    },
+            },
+        ..
+    }) = &counter.condition
+    else {
+        panic!("{:?}", counter.condition);
+    };
+    assert!(counted.properties.contains(&FilterProp::DistinctFrom {
+        reference: Box::new(TargetFilter::ParentTarget),
+    }));
+    assert!(counted.properties.contains(&FilterProp::Another));
+}

@@ -3059,6 +3059,18 @@ pub(super) fn parse_targeted_action_ast(
         if matches!(count_word, CountWord::SourceExclusion) {
             add_another_to_filter_recursive(&mut target);
         }
+        // CR 115.1 + CR 608.2k: "sacrifice a permanent other than that creature
+        // [or this Equipment]" (Saw) excludes the clause's object antecedent
+        // through the shared distinctness rider.
+        let (target, rem) = super::apply_other_than_that_object_suffix(target, rem, ctx);
+        // CR 109.1: an exclusion the rider could not attach must not be dropped.
+        if nom_parse_lower(&rem.trim_start().to_lowercase(), |input| {
+            value((), tag::<_, _, OracleError<'_>>("other than ")).parse(input)
+        })
+        .is_some()
+        {
+            return None;
+        }
         // CR 301.5a + CR 701.21a: "sacrifice an Equipment attached to ~" names a population,
         // not every Equipment you control (Outfitted Jouster; Three Dog, Galaxy News DJ).
         let (target, rem) = crate::parser::oracle_cost::fold_attached_to_source_rider(target, rem);

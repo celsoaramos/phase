@@ -54228,37 +54228,65 @@ fn validate_and_capitalize_labels(labels: &[&str]) -> Option<Vec<String>> {
 /// `Or` gains it on each typed leg, and its player legs are untouched (a player
 /// is never "that permanent"). Any other shape declines, leaving the target and
 /// the rider unconsumed, so the caller's remainder handling still sees the text.
+///
+/// CR 201.5: a listed self-reference ("other than that creature or this
+/// Equipment" — Saw; "… or ~" — Sorin, Ravenous Neonate) also excludes the
+/// ability's source (`FilterProp::Another`).
 pub(super) fn apply_other_than_that_object_suffix<'a>(
     target: TargetFilter,
     remainder: &'a str,
     ctx: &ParseContext,
 ) -> (TargetFilter, &'a str) {
     let lower = remainder.to_lowercase();
-    let Ok((remaining, ())) = parse_other_than_that_object_suffix(&lower) else {
+    let Ok((remaining, also_source)) = parse_other_than_that_object_suffix(&lower) else {
         return (target, remainder);
     };
-    let reference = resolve_it_pronoun(ctx);
-    match exclude_object_antecedent(&target, &reference) {
-        Some(excluded) => (excluded, &remainder[lower.len() - remaining.len()..]),
-        None => (target, remainder),
+    // CR 608.2c: "that creature" names the clause's object antecedent — the
+    // trigger's object, or, with no trigger subject, the instruction's
+    // announced target (Sorin's −6) — never the source, which the printed
+    // text would call "~".
+    let reference = crate::parser::oracle_target::resolve_pronoun_target(&mut ctx.clone(), "it");
+    let Some(mut excluded) = exclude_object_antecedent(&target, &reference) else {
+        return (target, remainder);
+    };
+    if also_source {
+        add_another_to_object_legs(&mut excluded);
     }
+    (excluded, &remainder[lower.len() - remaining.len()..])
 }
 
-fn parse_other_than_that_object_suffix(input: &str) -> OracleResult<'_, ()> {
-    value(
-        (),
-        terminated(
+/// The rider and whether it also lists the ability's source.
+fn parse_other_than_that_object_suffix(input: &str) -> OracleResult<'_, bool> {
+    terminated(
+        preceded(
+            space1,
             preceded(
-                space1,
-                preceded(
+                (
                     tag("other than that "),
                     alt((tag("creature"), tag("permanent"), tag("token"), tag("card"))),
                 ),
+                map(
+                    opt(preceded(tag(" or "), nom_target::parse_self_reference)),
+                    |source| source.is_some(),
+                ),
             ),
-            peek(alt((eof, tag(" "), tag(","), tag(".")))),
         ),
+        peek(alt((eof, tag(" "), tag(","), tag(".")))),
     )
     .parse(input)
+}
+
+/// CR 201.5: exclude the ability's source from every typed leg of `target`.
+fn add_another_to_object_legs(target: &mut TargetFilter) {
+    match target {
+        TargetFilter::Typed(typed) => {
+            if !typed.properties.contains(&FilterProp::Another) {
+                typed.properties.push(FilterProp::Another);
+            }
+        }
+        TargetFilter::Or { filters } => filters.iter_mut().for_each(add_another_to_object_legs),
+        _ => {}
+    }
 }
 
 /// The object legs of `target` with `reference` excluded, or `None` when the
