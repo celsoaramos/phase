@@ -355,6 +355,16 @@ pub enum ObjectSelectionCardinality {
     AtRandom {
         count: u32,
     },
+    /// CR 608.2c + CR 608.2d: "for each different <quality> among <objects>,
+    /// choose a <object> with that <quality>" (Celestial Judgment) — one
+    /// chosen object per distinct value of `quality` among the eligible
+    /// objects, so the count is the number of distinct values when the
+    /// instruction resolves and the chosen objects pairwise differ in it.
+    /// Meant for qualities an object has one value of (power, toughness,
+    /// mana value).
+    OnePerDistinct {
+        quality: SharedQuality,
+    },
 }
 
 impl ObjectSelectionCardinality {
@@ -381,6 +391,9 @@ impl ObjectSelectionCardinality {
                 usize::try_from(*count).is_ok_and(|count| chosen == count)
             }
             Self::AnyNumber => true,
+            // The count depends on the objects' qualities, which the
+            // resolver publishes as the prompt's exact range.
+            Self::OnePerDistinct { .. } => true,
         }
     }
 
@@ -397,6 +410,9 @@ impl ObjectSelectionCardinality {
             Self::AnyNumber => eligible >= 1,
             // The game picks: no player has a selection to make.
             Self::AtRandom { .. } => false,
+            // Two objects either share the quality (two answers: either one)
+            // or not (one answer: both); answer conservatively.
+            Self::OnePerDistinct { .. } => eligible >= 2,
         }
     }
 
@@ -408,7 +424,7 @@ impl ObjectSelectionCardinality {
             Self::Exactly { count } => {
                 eligible > 0 && usize::try_from(*count).is_ok_and(|count| count == eligible)
             }
-            Self::AnyNumber | Self::AtRandom { .. } => false,
+            Self::AnyNumber | Self::AtRandom { .. } | Self::OnePerDistinct { .. } => false,
         }
     }
 }
@@ -8315,7 +8331,7 @@ impl AttachmentKind {
 
 /// Qualities that can be shared across multi-target selections.
 /// Used by `FilterProp::SharesQuality` for group constraint validation at resolution time.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SharedQuality {
     /// CR 201.2: object names compared by shared name.
     Name,

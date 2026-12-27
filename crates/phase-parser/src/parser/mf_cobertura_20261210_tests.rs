@@ -6409,3 +6409,64 @@ fn lesser_power_after_a_declared_target_compares_with_that_target() {
         "{target:?}"
     );
 }
+
+/// CR 608.2c + CR 608.2d: "for each different <quality> among <objects>, choose
+/// a <object> with that <quality>" is one choice of one object per distinct
+/// value, and "not chosen this way" reads its complement.
+#[test]
+fn one_object_per_distinct_quality_is_one_choice() {
+    use crate::types::ability::{
+        FilterProp, ObjectSelectionCardinality, SharedQuality, TypeFilter,
+    };
+    use crate::types::identifiers::TrackedSetId;
+    let parsed = parse(
+        "For each different power among creatures on the battlefield, choose a creature with that power. Destroy each creature not chosen this way.",
+        "Celestial Judgment",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let spell = &parsed.abilities[0];
+    assert!(spell.repeat_for.is_none(), "{:?}", spell.repeat_for);
+    let Effect::ChooseObjectsIntoTrackedSet {
+        filter: TargetFilter::Typed(filter),
+        cardinality,
+        ..
+    } = &*spell.effect
+    else {
+        panic!("{:?}", spell.effect);
+    };
+    assert_eq!(
+        *cardinality,
+        Some(ObjectSelectionCardinality::OnePerDistinct {
+            quality: SharedQuality::Power
+        })
+    );
+    assert_eq!(filter.type_filters, vec![TypeFilter::Creature]);
+    let destroy = spell.sub_ability.as_deref().expect("destroy");
+    let Effect::DestroyAll {
+        target: TargetFilter::Typed(swept),
+        ..
+    } = &*destroy.effect
+    else {
+        panic!("{:?}", destroy.effect);
+    };
+    assert!(swept.properties.contains(&FilterProp::Not {
+        prop: Box::new(FilterProp::InTrackedSet {
+            id: TrackedSetId(0)
+        }),
+    }));
+
+    // A quality the counted population does not name stays a gap.
+    let mismatched = parse(
+        "For each different power among creatures on the battlefield, choose a creature with that toughness. Destroy each creature not chosen this way.",
+        "Test Card",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert!(!matches!(
+        &*mismatched.abilities[0].effect,
+        Effect::ChooseObjectsIntoTrackedSet { .. }
+    ));
+}

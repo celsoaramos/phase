@@ -1556,7 +1556,8 @@ pub fn candidate_actions_broad_with_probe(
                 | ObjectSelectionCardinality::AtRandom { count } => {
                     select_cards_variants(*player, cards, Some(*count as usize))
                 }
-                ObjectSelectionCardinality::AnyNumber => {
+                ObjectSelectionCardinality::AnyNumber
+                | ObjectSelectionCardinality::OnePerDistinct { .. } => {
                     select_cards_variants(*player, cards, None)
                 }
             };

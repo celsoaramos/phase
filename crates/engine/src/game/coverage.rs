@@ -4783,6 +4783,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 Some(ObjectSelectionCardinality::AtRandom { count }) => {
                     d.push(("cardinality".into(), format!("{count} at random")));
                 }
+                Some(ObjectSelectionCardinality::OnePerDistinct { quality }) => {
+                    d.push(("cardinality".into(), format!("one per distinct {quality:?}")));
+                }
                 None => {}
             }
             if let Some(ObjectSelectionEligibility::RemovableCounter { counter_type }) = eligibility

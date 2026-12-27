@@ -60445,6 +60445,10 @@ fn rewrite_choose_tracked_set_exclusion(def: &mut AbilityDefinition) {
     // `try_parse_choose_objects_into_tracked_set` handles the un-stripped case).
     maybe_convert_choose_head_into_tracked_set(def);
     maybe_convert_choose_head_with_set_reader(def);
+    if maybe_convert_one_per_distinct_quality_choice(def) {
+        bind_not_chosen_mass_effect(def);
+        return;
+    }
     // The damage-exclusion head is either still unread or already a one-object
     // selection (the unclaimed battlefield-object reader); both are converted.
     let head_is_selection = matches!(*def.effect, Effect::ChooseObjectsIntoTrackedSet { .. });
@@ -60759,6 +60763,162 @@ fn maybe_convert_choose_head_with_damage_exclusion(def: &mut AbilityDefinition) 
         constraint: None,
     };
     def.optional = false;
+}
+
+/// CR 608.2c + CR 608.2d: "For each different <quality> among <objects>,
+/// choose a <object> with that <quality>" (Celestial Judgment) is one choice
+/// of one object per distinct value, made as the instruction resolves — not a
+/// repeated, independent choice. Lower the for-each head into a single
+/// `ChooseObjectsIntoTrackedSet` with `OnePerDistinct` cardinality over the
+/// counted population, so a following "not chosen this way" reads the set.
+#[inline(never)]
+fn maybe_convert_one_per_distinct_quality_choice(def: &mut AbilityDefinition) -> bool {
+    if def.repeat_timing != RepeatForTiming::SimultaneousInstances
+        || def.player_scope.is_some()
+        || def.multi_target.is_some()
+        || def.optional
+    {
+        return false;
+    }
+    let Some(QuantityExpr::Ref {
+        qty:
+            QuantityRef::ObjectCountDistinct {
+                filter: TargetFilter::Typed(population),
+                qualities,
+            },
+    }) = def.repeat_for.as_ref()
+    else {
+        return false;
+    };
+    let [quality] = qualities.as_slice() else {
+        return false;
+    };
+    let quality = *quality;
+    let Some(description) = def.effect.unimplemented_description() else {
+        return false;
+    };
+    let lower = description.to_ascii_lowercase();
+    let Some((noun, named_quality)) = parse_choose_one_with_that_quality(&lower) else {
+        return false;
+    };
+    if named_quality != quality {
+        return false;
+    }
+    // The chosen object comes from the counted population: the population
+    // minus its battlefield zone marker (the selection scans the battlefield).
+    let mut selection = population.clone();
+    selection.properties.retain(|prop| {
+        !matches!(
+            prop,
+            FilterProp::InZone {
+                zone: Zone::Battlefield
+            }
+        )
+    });
+    if selection.properties.iter().any(|prop| {
+        matches!(
+            prop,
+            FilterProp::InZone { .. } | FilterProp::InAnyZone { .. }
+        )
+    }) {
+        return false;
+    }
+    let mut noun_ctx = ParseContext::default();
+    let Some(TargetFilter::Typed(noun)) = parse_choose_object_selection_filter(noun, &mut noun_ctx)
+    else {
+        return false;
+    };
+    if noun.type_filters != selection.type_filters || !noun.properties.is_empty() {
+        return false;
+    }
+    *def.effect = Effect::ChooseObjectsIntoTrackedSet {
+        chooser: TargetFilter::Controller,
+        filter: TargetFilter::Typed(selection),
+        min: 0,
+        max: None,
+        cardinality: Some(ObjectSelectionCardinality::OnePerDistinct { quality }),
+        eligibility: None,
+        constraint: None,
+    };
+    def.repeat_for = None;
+    def.repeat_timing = RepeatForTiming::default();
+    true
+}
+
+/// "choose a/an <noun> with that <quality>" → (noun text, quality). The noun
+/// is returned unparsed for the shared selection-filter reader.
+fn parse_choose_one_with_that_quality(lower: &str) -> Option<(&str, SharedQuality)> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("choose "),
+        alt((tag("a "), tag("an "))),
+    )
+        .parse(lower)
+        .ok()?;
+    let (offset, quality, after) = nom_primitives::scan_at_word_boundaries_with_offset(
+        rest,
+        |input| -> OracleResult<'_, SharedQuality> {
+            preceded(
+                tag("with that "),
+                alt((
+                    value(SharedQuality::Power, tag("power")),
+                    value(SharedQuality::Toughness, tag("toughness")),
+                    value(SharedQuality::ManaValue, tag("mana value")),
+                )),
+            )
+            .parse(input)
+        },
+    )?;
+    let (_, _) = all_consuming((opt(one_of::<_, _, OracleError<'_>>(".;")), multispace0))
+        .parse(after)
+        .ok()?;
+    // allow-noncombinator: drops the separator before a word boundary the scanner located, not parsing dispatch.
+    let noun = rest[..offset].strip_suffix(' ')?;
+    Some((noun, quality))
+}
+
+/// CR 608.2c: after a head that publishes its chosen objects, a sibling mass
+/// instruction over "each/all <objects> not chosen this way" reads the
+/// complement of that set (Celestial Judgment: "Destroy each creature not
+/// chosen this way"). The clause is reparsed without the exclusion and its
+/// population narrowed by `Not(InTrackedSet(0))`.
+fn bind_not_chosen_mass_effect(def: &mut AbilityDefinition) {
+    let Some(sub) = def.sub_ability.as_deref_mut() else {
+        return;
+    };
+    if sub.sub_link != SubAbilityLink::SequentialSibling {
+        return;
+    }
+    let Some(description) = sub.effect.unimplemented_description() else {
+        return;
+    };
+    let lower = description.to_ascii_lowercase();
+    let Some((offset, _, _)) = nom_primitives::scan_at_word_boundaries_with_offset(
+        &lower,
+        nom_filter::parse_not_chosen_this_way,
+    ) else {
+        return;
+    };
+    // allow-noncombinator: drops the separator before a word boundary the scanner located, not parsing dispatch.
+    let Some(head) = lower[..offset].strip_suffix(' ') else {
+        return;
+    };
+    if parse_not_chosen_this_way_suffix(&lower[head.len()..]).is_err() {
+        return;
+    }
+    let mut effect = parse_effect(&description[..head.len()]);
+    let target = match &mut effect {
+        Effect::DestroyAll { target, .. } | Effect::ChangeZoneAll { target, .. } => target,
+        _ => return,
+    };
+    let TargetFilter::Typed(population) = target else {
+        return;
+    };
+    population.properties.push(FilterProp::Not {
+        prop: Box::new(FilterProp::InTrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0),
+        }),
+    });
+    *sub.effect = effect;
 }
 
 /// Reduce a `MultiTargetSpec` to the concrete `(min, max)` cardinality

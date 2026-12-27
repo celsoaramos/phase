@@ -37556,3 +37556,91 @@ fn kamiz_itself_can_be_the_weaker_attacker() {
 fn kamiz_skips_an_attacker_with_equal_power() {
     assert_eq!(kamiz(Some(("Igual", 4)), false), (true, false, false));
 }
+
+// ---------------------------------------------------------------------------
+// Celestial Judgment — uma criatura por poder diferente, escolhidas de uma vez;
+// as não escolhidas são destruídas.
+// ---------------------------------------------------------------------------
+
+const CELESTIAL_JUDGMENT: &str = "For each different power among creatures on the battlefield, choose a creature with that power. Destroy each creature not chosen this way.";
+
+/// P0 tem Um 2/2, Dois 2/2 e Três 3/3; P1 tem Quatro 3/1 e Cinco 5/5. Os poderes
+/// diferentes são 2, 3 e 5, então P0 escolhe exatamente três criaturas, uma de
+/// cada poder. Primeiro tenta escolher duas de poder 2 (recusado), depois
+/// escolhe Dois, Quatro e Cinco: Um e Três são destruídas.
+#[test]
+fn celestial_judgment_keeps_one_creature_of_each_power() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let one = s.add_creature(P0, "Um", 2, 2).id();
+    let two = s.add_creature(P0, "Dois", 2, 2).id();
+    let three = s.add_creature(P0, "Três", 3, 3).id();
+    let four = s.add_creature(P1, "Quatro", 3, 1).id();
+    let five = s.add_creature(P1, "Cinco", 5, 5).id();
+    let spell = s
+        .add_spell_to_hand(P0, "Celestial Judgment", false)
+        .from_oracle_text(CELESTIAL_JUDGMENT)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura");
+    let mut asked = None;
+    let mut refused = false;
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            // CR 608.2d: a escolha é feita ao resolver, uma criatura por poder.
+            WaitingFor::ChooseObjectsSelection { min, max, .. } => {
+                asked = Some((*min, *max));
+                refused = runner
+                    .act(GameAction::SelectTargets {
+                        targets: vec![
+                            TargetRef::Object(one),
+                            TargetRef::Object(two),
+                            TargetRef::Object(five),
+                        ],
+                    })
+                    .is_err();
+                GameAction::SelectTargets {
+                    targets: vec![
+                        TargetRef::Object(two),
+                        TargetRef::Object(four),
+                        TargetRef::Object(five),
+                    ],
+                }
+            }
+            other => panic!("pedido inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    assert_eq!(
+        asked,
+        Some((3, Some(3))),
+        "três poderes diferentes: 2, 3 e 5"
+    );
+    assert!(
+        refused,
+        "duas criaturas de poder 2 não podem ser escolhidas juntas"
+    );
+    let st = runner.state();
+    let on_battlefield = |id: ObjectId| st.battlefield.contains(&id);
+    assert!(
+        [two, four, five].into_iter().all(on_battlefield),
+        "as escolhidas ficam"
+    );
+    for id in [one, three] {
+        assert!(
+            !on_battlefield(id),
+            "{id:?} não foi escolhida e é destruída"
+        );
+        assert_eq!(
+            st.objects[&id].zone,
+            Zone::Graveyard,
+            "{id:?} vai ao cemitério"
+        );
+    }
+}
