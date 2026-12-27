@@ -18904,8 +18904,11 @@ fn parse_damage_prevention_replacement_with_provenance(
 
     // Redirection patterns ("prevent that damage. ~ deals that much damage to") are handled
     // by parse_damage_redirection_replacement — don't intercept them here.
+    // A "prevented this way" rider that deals the prevented amount (Phyrexian
+    // Vindicator) is CR 615.5's additional effect, not a redirection.
     if nom_primitives::scan_contains(working_lower, "prevent that damage")
         && nom_primitives::scan_contains(working_lower, "deals that much damage")
+        && prevented_this_way_rider_voice(working_lower).is_none()
     {
         return Err(PreventionDecline::NotThisShape);
     }
@@ -19410,6 +19413,18 @@ fn parse_damage_prevention_replacement_with_provenance(
         // iterated player.
         if recipient_is_player {
             rewrite_replacement_event_recipient_to_post_replacement_target(&mut followup_def);
+        }
+        // CR 603.12 + CR 615.5: a trigger-voiced rider ("When damage is
+        // prevented this way, …") on a passive shield is a reflexive triggered
+        // ability. One that names a target must go on the stack to choose it
+        // (Phyrexian Vindicator: "… deals that much damage to any other
+        // target"), so it is created by the shield and fires on the
+        // `DamagePrevented` event the shield just produced.
+        if recipient_is_event_filter
+            && prevented_this_way_rider_voice(original_text) == Some(RiderVoice::Trigger)
+            && rider_names_a_target(&followup)
+        {
+            followup_def = reflexive_prevention_rider(followup_def, recipient_is_self_scoped);
         }
         def = def.execute(followup_def);
     }
@@ -20051,6 +20066,72 @@ pub(crate) fn prevented_this_way_rider_source_gate(fragment: &str) -> Option<Opt
 
     // Bare form: "damage is prevented this way,".
     prevented_this_way_tail(rest).then_some(None)
+}
+
+/// CR 603.12 + CR 615.5: how a "prevented this way" rider is worded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RiderVoice {
+    /// "When/Whenever damage is prevented this way, …" — a reflexive trigger.
+    Trigger,
+    /// "If damage is prevented this way, …" — part of the prevention effect.
+    Conditional,
+}
+
+/// The voice of the text's "prevented this way" rider sentence, if it has one.
+fn prevented_this_way_rider_voice(text: &str) -> Option<RiderVoice> {
+    let lower = text.to_lowercase();
+    nom_primitives::split_sentence_units(&lower)
+        .into_iter()
+        .find(|unit| prevented_this_way_rider_source_gate(unit).is_some())
+        .map(|unit| {
+            if alt((tag::<_, _, OracleError<'_>>("when "), tag("whenever ")))
+                .parse(unit.trim_start())
+                .is_ok()
+            {
+                RiderVoice::Trigger
+            } else {
+                RiderVoice::Conditional
+            }
+        })
+}
+
+/// CR 115.1: a rider that targets says "target" ("any other target",
+/// "target creature"); a population pick ("sacrifice an Equipment") does not.
+fn rider_names_a_target(rider: &str) -> bool {
+    let lower = rider.to_lowercase();
+    nom_primitives::scan_at_word_boundaries(&lower, |i| {
+        alt((
+            tag::<_, _, OracleError<'_>>("target "),
+            tag("target."),
+            tag("target,"),
+            tag("targets"),
+        ))
+        .parse(i)
+    })
+    .is_some()
+}
+
+/// CR 603.12: wrap a prevention rider in the reflexive trigger the shield
+/// creates. It triggers on the `DamagePrevented` event of that same
+/// application — the shield-bearer's own when the shield guards itself.
+fn reflexive_prevention_rider(rider: AbilityDefinition, self_scoped: bool) -> AbilityDefinition {
+    let mut trigger =
+        crate::types::ability::TriggerDefinition::new(TriggerMode::DamagePreventedOnce);
+    if self_scoped {
+        trigger.valid_card = Some(TargetFilter::SelfRef);
+    }
+    AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::create_delayed_trigger(
+            crate::types::ability::DelayedTriggerCondition::WhenNextEvent {
+                trigger: Box::new(trigger),
+                or_trigger: None,
+                lifetime: crate::types::ability::DelayedTriggerLifetime::Reflexive,
+            },
+            rider,
+            None,
+        ),
+    )
 }
 
 /// CR 615.5: the rider's " is prevented this way[ this turn]," tail. The
@@ -24482,6 +24563,58 @@ mod tests {
              When damage is prevented this way, ~ deals 2 damage to any target.",
         );
         assert_eq!(result.as_deref(), Some("~ deals 2 damage to any target."));
+    }
+
+    /// CR 603.12 + CR 615.5: a trigger-voiced rider with a chosen target on a
+    /// self shield becomes a reflexive trigger; an untargeted rider stays the
+    /// shield's inline continuation.
+    #[test]
+    fn targeted_prevented_this_way_trigger_rider_is_reflexive() {
+        let def = parse_replacement_line(
+            "If damage would be dealt to ~, prevent that damage. When damage is prevented \
+             this way, ~ deals that much damage to any other target.",
+            "Phyrexian Vindicator",
+        )
+        .expect("prevention shield");
+        let Some(Effect::CreateDelayedTrigger {
+            condition:
+                crate::types::ability::DelayedTriggerCondition::WhenNextEvent {
+                    trigger,
+                    lifetime: crate::types::ability::DelayedTriggerLifetime::Reflexive,
+                    ..
+                },
+            effect,
+            ..
+        }) = def.execute.as_deref().map(|e| &*e.effect)
+        else {
+            panic!(
+                "expected a reflexive delayed trigger, got {:?}",
+                def.execute
+            );
+        };
+        assert_eq!(trigger.mode, TriggerMode::DamagePreventedOnce);
+        assert_eq!(trigger.valid_card, Some(TargetFilter::SelfRef));
+        assert!(matches!(
+            &*effect.effect,
+            Effect::DealDamage {
+                amount: QuantityExpr::Ref {
+                    qty: QuantityRef::EventContextAmount
+                },
+                ..
+            }
+        ));
+
+        // Control: an untargeted rider is not wrapped.
+        let inline = parse_replacement_line(
+            "If damage would be dealt to ~, prevent that damage. When damage is prevented \
+             this way, you draw a card.",
+            "Test",
+        )
+        .expect("prevention shield");
+        assert!(matches!(
+            inline.execute.as_deref().map(|e| &*e.effect),
+            Some(Effect::Draw { .. })
+        ));
     }
 
     #[test]

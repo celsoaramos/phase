@@ -5117,3 +5117,70 @@ fn strong_does_not_touch_other_life_loss() {
     settle_stack(&mut runner);
     assert_eq!(runner.state().players[0].life - before, -2);
 }
+
+// ---------------------------------------------------------------------------
+// Phyrexian Vindicator
+// ---------------------------------------------------------------------------
+
+const PHYREXIAN_VINDICATOR: &str = "Flying\nIf damage would be dealt to this creature, prevent that damage. When damage is prevented this way, this creature deals that much damage to any other target.";
+
+#[test]
+fn phyrexian_vindicator_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Phyrexian Vindicator",
+        &["Flying"],
+        &["Creature"],
+        &["Phyrexian", "Horror"],
+        PHYREXIAN_VINDICATOR,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// CR 615.5 + CR 603.12: a Shock at the Vindicator is prevented, and the
+/// reflexive trigger sends the 2 damage to the target its controller picks —
+/// never the Vindicator itself ("any other target").
+#[test]
+fn phyrexian_vindicator_sends_prevented_damage_to_another_target() {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 42);
+    sc.at_phase(Phase::PreCombatMain);
+    let vindicator = sc
+        .add_creature_from_oracle(P0, "Phyrexian Vindicator", 4, 3, PHYREXIAN_VINDICATOR)
+        .id();
+    let shock = sc
+        .add_spell_to_hand_from_oracle(P0, "Shock", true, "This deals 2 damage to any target.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    let p2_life = runner.state().players[2].life;
+    runner.cast(shock).target_objects(&[vindicator]).commit();
+    let mut prompted = false;
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TriggerTargetSelection { .. } => {
+                prompted = true;
+                let offered = engine::ai_support::legal_actions(runner.state());
+                assert!(
+                    !offered.iter().any(|a| matches!(
+                        a,
+                        GameAction::ChooseTarget { target: Some(TargetRef::Object(id)) } if *id == vindicator
+                    )),
+                    "the Vindicator is not \"any other target\": {offered:?}"
+                );
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Player(p2)),
+                }
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("act");
+    }
+    assert!(prompted, "the reflexive trigger asks for its target");
+    assert_eq!(runner.state().objects[&vindicator].damage_marked, 0);
+    assert_eq!(runner.state().players[2].life, p2_life - 2);
+}
