@@ -2230,6 +2230,83 @@ pub(crate) fn lower_effect_chain_ir(ir: &EffectChainIr) -> AbilityDefinition {
 pub(crate) fn lower_effect_chain_ir_with_provenance(
     ir: &EffectChainIr,
 ) -> crate::parser::oracle_ir::history_provenance::Lowered<AbilityDefinition> {
+    let mut lowered = lower_effect_chain_ir_unrebound(ir);
+    rebind_repeated_exile_aggregates(&mut lowered.value);
+    lowered
+}
+
+/// CR 107.1c + CR 608.2c: "the cards exiled this way" after an "As many times as
+/// you choose" exile names the card of every run, while the chain's published set
+/// holds only the last run's. The exile links the resolving source records hold
+/// exactly the cards its runs exiled, so a tracked-set aggregate in a later sentence
+/// (Dance with Calamity: "If the total mana value of the cards exiled this way is
+/// 13 or less, …") reads `ExiledBySource`.
+fn rebind_repeated_exile_aggregates(def: &mut AbilityDefinition) {
+    #[derive(PartialEq)]
+    enum Scope {
+        Before,
+        InRepeatedSentence,
+        After,
+    }
+    let mut scope = Scope::Before;
+    let mut node = Some(def);
+    while let Some(current) = node {
+        if scope == Scope::InRepeatedSentence
+            && current.sub_link == crate::types::ability::SubAbilityLink::SequentialSibling
+        {
+            scope = Scope::After;
+        }
+        if scope == Scope::After {
+            // CR 607.2a + CR 608.2g: the runs' cards reach a later window only
+            // through the source's exile links (no single exile step hands
+            // them on), so the window's pool is the source-linked ledger.
+            if let Effect::CastFromZone {
+                target,
+                driver: crate::types::ability::CastFromZoneDriver::ResolutionWindow { bounds },
+                ..
+            } = current.effect.as_mut()
+            {
+                if target.references_exiled_by_source() {
+                    bounds.pool = ResolutionCastPool::SourceLinked;
+                }
+            }
+            if let Some(AbilityCondition::QuantityCheck { lhs, rhs, .. }) =
+                current.condition.as_mut()
+            {
+                for side in [lhs, rhs] {
+                    super::each_quantity_ref_mut(side, &mut |qty| {
+                        if let QuantityRef::PropertyAggregate(aggregate) = qty {
+                            if matches!(
+                                aggregate.source(),
+                                CardTypeSetSource::TrackedSet {
+                                    set: crate::types::ability::TrackedAnaphorSource::ChainSet,
+                                    filter: None,
+                                    ..
+                                }
+                            ) {
+                                *aggregate.source_mut() = CardTypeSetSource::ExiledBySource;
+                            }
+                        }
+                    });
+                }
+            }
+        }
+        if scope == Scope::Before
+            && matches!(
+                current.repeat_until,
+                Some(crate::types::ability::RepeatContinuation::AsManyTimesAsChosen)
+            )
+            && matches!(*current.effect, Effect::ExileTop { .. })
+        {
+            scope = Scope::InRepeatedSentence;
+        }
+        node = current.sub_ability.as_deref_mut();
+    }
+}
+
+fn lower_effect_chain_ir_unrebound(
+    ir: &EffectChainIr,
+) -> crate::parser::oracle_ir::history_provenance::Lowered<AbilityDefinition> {
     let unseeded = {
         let _pass = tracing::debug_span!(target: "engine::parser::binding", "assembly_attempt", pass = "unseeded").entered();
         super::assembly::assemble_effect_chain_with_provenance(ir)

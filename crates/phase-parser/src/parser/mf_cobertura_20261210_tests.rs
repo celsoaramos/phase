@@ -6531,3 +6531,64 @@ fn other_than_that_creature_or_source_excludes_both() {
     }));
     assert!(counted.properties.contains(&FilterProp::Another));
 }
+
+/// CR 107.1c + CR 608.2c: "As many times as you choose, <instruction>" repeats
+/// that sentence alone, the controller deciding before every run; the next
+/// sentence stays outside the loop and reads every run's exiled cards.
+#[test]
+fn as_many_times_as_you_choose_loops_its_own_sentence() {
+    use crate::types::ability::{
+        AbilityCondition, CardTypeSetSource, CastFromZoneDriver, QuantityExpr, QuantityRef,
+        RepeatContinuation, ResolutionCastPool, SubAbilityLink,
+    };
+    let parsed = parse(
+        "Shuffle your library. As many times as you choose, you may exile the top card of your library. If the total mana value of the cards exiled this way is 13 or less, you may cast any number of spells from among those cards without paying their mana costs.",
+        "Dance with Calamity",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let shuffle = &parsed.abilities[0];
+    assert!(
+        matches!(&*shuffle.effect, Effect::Shuffle { .. }),
+        "{:?}",
+        shuffle.effect
+    );
+    assert!(shuffle.repeat_until.is_none());
+    let exile = shuffle.sub_ability.as_deref().expect("exile");
+    assert!(
+        matches!(&*exile.effect, Effect::ExileTop { .. }),
+        "{:?}",
+        exile.effect
+    );
+    assert_eq!(
+        exile.repeat_until,
+        Some(RepeatContinuation::AsManyTimesAsChosen)
+    );
+    let cast = exile.sub_ability.as_deref().expect("cast");
+    assert!(
+        matches!(&*cast.effect, Effect::CastFromZone { .. }),
+        "{:?}",
+        cast.effect
+    );
+    assert_eq!(cast.sub_link, SubAbilityLink::SequentialSibling);
+    let Effect::CastFromZone {
+        driver: CastFromZoneDriver::ResolutionWindow { bounds },
+        ..
+    } = &*cast.effect
+    else {
+        panic!("{:?}", cast.effect);
+    };
+    assert_eq!(bounds.pool, ResolutionCastPool::SourceLinked);
+    let Some(AbilityCondition::QuantityCheck {
+        lhs:
+            QuantityExpr::Ref {
+                qty: QuantityRef::PropertyAggregate(aggregate),
+            },
+        ..
+    }) = &cast.condition
+    else {
+        panic!("{:?}", cast.condition);
+    };
+    assert_eq!(aggregate.source(), &CardTypeSetSource::ExiledBySource);
+}

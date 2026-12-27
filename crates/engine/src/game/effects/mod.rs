@@ -3134,6 +3134,20 @@ fn drain_exposed_ability_continuation(state: &mut GameState, events: &mut Vec<Ga
     }
 }
 
+/// CR 608.2c: detach the instructions after `node`'s sentence — the chain from
+/// the first `SequentialSibling` link on (CR 608.2c: an independent instruction
+/// printed after it). The steps of the sentence itself stay attached.
+fn detach_following_sentences(node: &mut ResolvedAbility) -> Option<Box<ResolvedAbility>> {
+    match node.sub_ability.as_deref().map(|sub| sub.sub_link) {
+        None => None,
+        Some(SubAbilityLink::SequentialSibling) => node.sub_ability.take(),
+        Some(SubAbilityLink::ContinuationStep) => node
+            .sub_ability
+            .as_deref_mut()
+            .and_then(detach_following_sentences),
+    }
+}
+
 /// CR 608.2c: Resume a "repeat this process" loop that paused when
 /// an iteration's process entered an interactive `WaitingFor` state. Called by
 /// `drain_pending_continuation` once the iteration's choice (and any chained
@@ -3159,8 +3173,10 @@ fn drain_active_repeat_until(state: &mut GameState, events: &mut Vec<GameEvent>)
     }
     match &ability.repeat_until {
         // CR 107.1c: the iteration's choice has resolved — prompt the
-        // controller whether to repeat the process.
-        Some(RepeatContinuation::ControllerChoice) => {
+        // controller whether to repeat the process. (An "as many times as you
+        // choose" run is parked as `ControllerChoice`; the arm is shared for
+        // exhaustiveness.)
+        Some(RepeatContinuation::ControllerChoice | RepeatContinuation::AsManyTimesAsChosen) => {
             // CR 104.1: no repeat prompt after a recorded game end.
             if game_has_ended(state) {
                 return;
@@ -27701,9 +27717,9 @@ fn repeat_continuation_reads_created_referent(
             condition,
             max_iterations: _,
         } => condition_depends_on_last_created(condition),
-        RepeatContinuation::ControllerChoice | RepeatContinuation::UntilStopConditions { .. } => {
-            false
-        }
+        RepeatContinuation::ControllerChoice
+        | RepeatContinuation::AsManyTimesAsChosen
+        | RepeatContinuation::UntilStopConditions { .. } => false,
     }
 }
 
@@ -30372,6 +30388,33 @@ fn resolve_ability_chain_with_root_result(
         );
         match ability.repeat_until.clone() {
             None => resolve_chain_body(state, ability, events, depth, payment_choice),
+            // CR 107.1c + CR 608.2c: "As many times as you choose, <instruction>"
+            // repeats the sentence it heads, and the controller decides before
+            // every run, the first included (zero runs is a legal choice). The
+            // instructions after that sentence resolve once, after the
+            // controller stops: they are parked as this resolution's
+            // continuation, which the declined repeat decision drains
+            // (`finish_with_continuation`). Each run is the sentence under
+            // `ControllerChoice`, so it re-prompts after it resolves; the
+            // decision itself is the instruction's "you may", so the run is no
+            // longer optional.
+            Some(RepeatContinuation::AsManyTimesAsChosen) => {
+                let mut run = ability.clone();
+                if let Some(mut tail) = detach_following_sentences(&mut run) {
+                    if should_propagate_parent_targets(ability, &tail) {
+                        tail.mirror_targets_from(ability);
+                    }
+                    apply_parent_chain_context(&mut tail, ability, None, state);
+                    prepend_to_pending_continuation(state, *tail);
+                }
+                run.repeat_until = Some(RepeatContinuation::ControllerChoice);
+                run.optional = false;
+                state.waiting_for = WaitingFor::RepeatDecision {
+                    player: ability.controller,
+                    ability: Box::new(run),
+                };
+                Ok(ResolutionProgress::Waiting)
+            }
             Some(RepeatContinuation::ControllerChoice) => {
                 let stack_depth_before_iteration = state.resolution_stack.capture_child_boundary();
                 let progress = with_iteration_return_result_occurrence(state, ability, |state| {

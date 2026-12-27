@@ -44568,6 +44568,14 @@ pub enum RepeatContinuation {
     /// each iteration fully resolves, the controller is prompted
     /// (`WaitingFor::RepeatDecision`) to repeat or stop.
     ControllerChoice,
+    /// CR 107.1c + CR 608.2c: "As many times as you choose, <instruction>" —
+    /// the repetition covers THIS instruction alone, and the controller decides
+    /// before every run, the first included (zero runs is a legal choice), whether
+    /// to run it. The instructions after it resolve once, after the controller
+    /// stops (Dance with Calamity: "As many times as you choose, you may exile the
+    /// top card of your library. If the total mana value of the cards exiled this
+    /// way is 13 or less, …").
+    AsManyTimesAsChosen,
     /// CR 608.2c + CR 107.1c: "repeat this process until [stop conditions],
     /// whichever comes first" — after each iteration fully resolves, the engine
     /// checks the configured stop predicates and auto-repeats when none fired.

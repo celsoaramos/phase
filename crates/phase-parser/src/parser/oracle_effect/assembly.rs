@@ -4618,6 +4618,12 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                 def.repeat_timing = clause_ir.repeat_timing;
             }
         }
+        // CR 107.1c + CR 608.2c: a loop over this clause alone ("As many times
+        // as you choose, <instruction>") rides its own definition, so the
+        // instructions after it stay outside the repetition.
+        if let Some(repeat) = clause_ir.repeat_until.clone() {
+            def.repeat_until = Some(repeat);
+        }
         if let Some(scope) = clause_ir.player_scope.clone() {
             def.player_scope = Some(scope);
         }

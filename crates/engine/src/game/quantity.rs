@@ -1856,9 +1856,9 @@ fn repeat_continuation_is_cast_stable_for_pre_cast(repeat: &RepeatContinuation) 
         RepeatContinuation::WhileCondition { condition, .. } => {
             ability_condition_is_cast_stable_for_pre_cast(condition)
         }
-        RepeatContinuation::ControllerChoice | RepeatContinuation::UntilStopConditions { .. } => {
-            true
-        }
+        RepeatContinuation::ControllerChoice
+        | RepeatContinuation::AsManyTimesAsChosen
+        | RepeatContinuation::UntilStopConditions { .. } => true,
     }
 }
 

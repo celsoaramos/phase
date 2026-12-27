@@ -3343,6 +3343,46 @@ enum GuardPosition {
     Trailing,
 }
 
+/// CR 107.1c + CR 608.2c: peel a leading "As many times as you choose, " — the
+/// sentence it heads is repeated alone, the controller deciding before every run
+/// whether to run it (`RepeatContinuation::AsManyTimesAsChosen`).
+#[inline(never)]
+fn strip_as_many_times_as_you_choose(
+    text: &str,
+) -> (&str, Option<crate::types::ability::RepeatContinuation>) {
+    let lower = text.to_lowercase();
+    match nom_on_lower(text, &lower, |i| {
+        value(
+            (),
+            pair(
+                tag::<_, _, OracleError<'_>>("as many times as you choose"),
+                tag(", "),
+            ),
+        )
+        .parse(i)
+    }) {
+        Some(((), rest)) => (
+            rest,
+            Some(crate::types::ability::RepeatContinuation::AsManyTimesAsChosen),
+        ),
+        None => (text, None),
+    }
+}
+
+/// CR 107.1c + CR 608.2c: stamp a clause-scoped loop onto the first clause its
+/// chunk pushed (`pending` holds the clause count before that chunk).
+#[inline(never)]
+fn settle_clause_repeat(
+    clauses: &mut [ClauseIr],
+    pending: Option<(usize, crate::types::ability::RepeatContinuation)>,
+) {
+    if let Some((index, repeat)) = pending {
+        if let Some(clause) = clauses.get_mut(index) {
+            clause.repeat_until = Some(repeat);
+        }
+    }
+}
+
 /// CR 608.2c: a trailing "<instruction> if <condition>" guards that instruction
 /// alone, so the instruction after ", then" is the next independent one and is
 /// evaluated on its own guard even when the earlier one was false (Battle Angels
@@ -64835,6 +64875,12 @@ fn parse_effect_chain_ir_body(
     // A back-reference recognized as its own trailing sentence; applied to the
     // root `AbilityDefinition` during lowering.
     let mut pending_repeat_until: Option<crate::types::ability::RepeatContinuation> = None;
+    // CR 107.1c + CR 608.2c: a clause-scoped loop ("As many times as you choose,
+    // <instruction>") and the clause count before its chunk pushed anything;
+    // stamped onto that first clause at the next iteration's top and after the
+    // loop, like `pending_trailing_guard`.
+    let mut pending_clause_repeat: Option<(usize, crate::types::ability::RepeatContinuation)> =
+        None;
     // CR 608.2c + CR 109.4: Chain-spanning chosen-player state. The per-chunk
     // `chunk_ctx` is rebuilt fresh each iteration, so these loop-locals thread
     // the running `Choose(Player)` count and the active chosen-player scope
@@ -64961,6 +65007,7 @@ fn parse_effect_chain_ir_body(
             pending_trailing_guard.take(),
             &mut trailing_guard_released,
         );
+        settle_clause_repeat(builder.clauses_mut(), pending_clause_repeat.take());
         // CR 603.7a: skip chunks already consumed into a delayed payload (see
         // `swallowed_chunk_indices`). Ahead of the stamp gate below so it never
         // observes a chunk that emits no clause; the antecedent publication
@@ -65137,6 +65184,11 @@ fn parse_effect_chain_ir_body(
             );
         if lower::recognize_zada_copy_distinct_target_rider(&normalized_text.to_ascii_lowercase()) {
             continue;
+        }
+
+        let (normalized_text, clause_repeat) = strip_as_many_times_as_you_choose(normalized_text);
+        if let Some(repeat) = clause_repeat {
+            pending_clause_repeat = Some((builder.clauses().len(), repeat));
         }
 
         // CR 101.1 + CR 101.4: the printed anchor overrides APNAP. The
@@ -72608,6 +72660,7 @@ fn parse_effect_chain_ir_body(
         pending_trailing_guard.take(),
         &mut trailing_guard_released,
     );
+    settle_clause_repeat(builder.clauses_mut(), pending_clause_repeat.take());
     // Once more after the loop: the final iteration's stamp has no next-iteration
     // top to check it. See the declaration of `pending_stamp` above.
     debug_assert!(

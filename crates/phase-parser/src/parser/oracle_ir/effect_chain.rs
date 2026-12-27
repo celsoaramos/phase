@@ -988,6 +988,11 @@ pub(crate) struct ClauseIr {
     /// `SimultaneousInstances` never exists without its count.
     #[serde(skip_serializing_if = "RepeatForTiming::is_sequential")]
     pub(crate) repeat_timing: RepeatForTiming,
+    /// CR 107.1c + CR 608.2c: a loop over THIS clause alone ("As many times as
+    /// you choose, <instruction>"), stamped onto its lowered definition. The
+    /// chain-wide "repeat this process" loop is [`EffectChainIr::repeat_until`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) repeat_until: Option<crate::types::ability::RepeatContinuation>,
     /// Player scope iteration ("each opponent", "each player").
     pub(crate) player_scope: Option<PlayerFilter>,
     /// CR 101.4 + CR 800.4: Turn-order override for `player_scope` iteration.
@@ -1139,6 +1144,7 @@ impl ClauseIr {
             && self.opponent_may_scope.is_none()
             && self.player_scope.is_none()
             && self.repeat_for.is_none()
+            && self.repeat_until.is_none()
             && self.delayed_condition.is_none()
             && self.prefix_delayed_condition.is_none()
             && self.unless_pay.is_none()
@@ -1204,6 +1210,7 @@ impl ClauseIr {
             accepting_player_bindings,
             repeat_for,
             repeat_timing,
+            repeat_until,
             player_scope,
             starting_with,
             delayed_condition,
@@ -1244,6 +1251,7 @@ impl ClauseIr {
         accepting_player_bindings.clear();
         *repeat_for = None;
         *repeat_timing = RepeatForTiming::Sequential;
+        *repeat_until = None;
         *player_scope = None;
         *starting_with = None;
         *delayed_condition = None;
@@ -1437,6 +1445,7 @@ impl ClauseIrBuilder {
             opponent_may_scope: None,
             accepting_player_bindings: Vec::new(),
             repeat_for: None,
+            repeat_until: None,
             player_scope: None,
             starting_with: None,
             delayed_condition: None,
@@ -1532,6 +1541,7 @@ impl ClauseIrBuilder {
         .opponent_may_scope(c.opponent_may_scope)
         .accepting_player_bindings(c.accepting_player_bindings)
         .repeat_for(RepeatCount::from_parts(c.repeat_for, c.repeat_timing))
+        .repeat_until(c.repeat_until)
         .player_scope(c.player_scope)
         .starting_with(c.starting_with)
         .delayed_condition(c.delayed_condition)
@@ -1632,6 +1642,7 @@ pub(crate) struct ClauseDraft<'a> {
     opponent_may_scope: Option<OpponentMayScope>,
     accepting_player_bindings: Vec<AcceptingPlayerBinding>,
     repeat_for: Option<RepeatCount>,
+    repeat_until: Option<crate::types::ability::RepeatContinuation>,
     player_scope: Option<PlayerFilter>,
     starting_with: Option<TurnOrderAnchor>,
     delayed_condition: Option<DelayedTriggerCondition>,
@@ -1771,6 +1782,13 @@ impl ClauseDraft<'_> {
     }
     pub(crate) fn repeat_for(mut self, v: Option<RepeatCount>) -> Self {
         self.repeat_for = v;
+        self
+    }
+    pub(crate) fn repeat_until(
+        mut self,
+        v: Option<crate::types::ability::RepeatContinuation>,
+    ) -> Self {
+        self.repeat_until = v;
         self
     }
     pub(crate) fn player_scope(mut self, v: Option<PlayerFilter>) -> Self {
@@ -2006,6 +2024,7 @@ impl ClauseDraft<'_> {
                         && !clause.is_optional
                         && clause.opponent_may_scope.is_none()
                         && clause.repeat_for.is_none()
+                        && clause.repeat_until.is_none()
                         && clause.player_scope.is_none()
                         && clause.delayed_condition.is_none()
                         && clause.prefix_delayed_condition.is_none()
@@ -2185,6 +2204,7 @@ impl ClauseDraft<'_> {
             accepting_player_bindings: self.accepting_player_bindings,
             repeat_for,
             repeat_timing,
+            repeat_until: self.repeat_until,
             player_scope: self.player_scope,
             starting_with: self.starting_with,
             delayed_condition: self.delayed_condition,

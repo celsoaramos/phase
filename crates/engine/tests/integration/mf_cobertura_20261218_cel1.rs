@@ -37860,3 +37860,93 @@ fn eventides_shadow_draws_and_loses_life_for_each_counter_removed() {
 fn eventides_shadow_counts_only_the_counters_actually_removed() {
     assert_eq!(eventides_shadow(true), (2, 2, 2));
 }
+
+// ---------------------------------------------------------------------------
+// Dance with Calamity — "Shuffle your library. As many times as you choose, you
+// may exile the top card of your library. If the total mana value of the cards
+// exiled this way is 13 or less, you may cast any number of spells from among
+// those cards without paying their mana costs."
+// ---------------------------------------------------------------------------
+
+const DANCE_WITH_CALAMITY: &str = "Shuffle your library. As many times as you choose, you may exile the top card of your library. If the total mana value of the cards exiled this way is 13 or less, you may cast any number of spells from among those cards without paying their mana costs.";
+
+/// Biblioteca de seis criaturas de valor de mana 3. Aceita exilar `runs`
+/// vezes, depois para, e conjura de graça cada carta oferecida. Devolve
+/// (exiladas, oferecidas na primeira janela, conjuradas).
+fn dance_with_calamity(runs: usize) -> (usize, usize, usize) {
+    use engine::types::game_state::CastOfferKind;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Dance with Calamity", false)
+        .from_oracle_text(DANCE_WITH_CALAMITY)
+        .with_mana_cost(free())
+        .id();
+    let library: Vec<ObjectId> = (0..6)
+        .map(|i| {
+            s.add_creature_to_library_top(P0, &format!("Urso {i}"), 2, 2)
+                .with_mana_cost(generic(3))
+                .id()
+        })
+        .collect();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura");
+    let mut accepted = 0;
+    let mut offered = None;
+    for _ in 0..80 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::RepeatDecision { .. } => {
+                let accept = accepted < runs;
+                if accept {
+                    accepted += 1;
+                }
+                GameAction::DecideOptionalEffect { accept }
+            }
+            WaitingFor::CastOffer {
+                kind: CastOfferKind::FreeCastWindow { candidates, .. },
+                ..
+            } => {
+                offered.get_or_insert(candidates.len());
+                GameAction::FreeCastWindowChoice {
+                    selection: candidates.first().copied(),
+                }
+            }
+            other => panic!("pedido inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let in_zone = |zone: Zone| {
+        library
+            .iter()
+            .filter(|id| runner.state().objects[*id].zone == zone)
+            .count()
+    };
+    (
+        in_zone(Zone::Exile) + in_zone(Zone::Battlefield),
+        offered.unwrap_or(0),
+        in_zone(Zone::Battlefield),
+    )
+}
+
+#[test]
+fn dance_with_calamity_casts_the_cards_exiled_when_the_total_is_13_or_less() {
+    // CR 107.1c + CR 608.2c: três cartas (total 9) — todas oferecidas e conjuradas.
+    assert_eq!(dance_with_calamity(3), (3, 3, 3));
+}
+
+#[test]
+fn dance_with_calamity_offers_nothing_past_13() {
+    // Cinco cartas somam 15: nada é oferecido e elas ficam no exílio.
+    assert_eq!(dance_with_calamity(5), (5, 0, 0));
+}
+
+#[test]
+fn dance_with_calamity_may_exile_no_card() {
+    // CR 107.1c: "any number" inclui zero.
+    assert_eq!(dance_with_calamity(0), (0, 0, 0));
+}

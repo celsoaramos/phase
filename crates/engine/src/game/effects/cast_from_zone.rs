@@ -1119,12 +1119,17 @@ fn resolve_as_caster(
                 ) && target_ids.is_empty() =>
                 {
                     // CR 607.2a + CR 608.2g: a source-anchored plural anaphor can
-                    // open a one-card resolution window over the source's durable
-                    // linked-exile ledger (Evercoat Ursine). Use that ledger only
-                    // when no current-resolution batch was published.
-                    if let ExiledBySourceBinding::LinkedExile(ids) =
-                        exiled_by_source_fallback_binding(state, ability, target_filter)
-                    {
+                    // open a resolution window over the source's durable
+                    // linked-exile ledger (Evercoat Ursine; Dance with
+                    // Calamity's repeated exile). Use that ledger only when no
+                    // current-resolution batch was published, and read all of
+                    // it: "cards exiled with ~" names every linked card.
+                    if let ExiledBySourceBinding::LinkedExile(ids) = exiled_by_source_binding_in(
+                        state,
+                        ability,
+                        target_filter,
+                        LinkedExileReadScope::WholeLedger,
+                    ) {
                         target_ids = ids;
                     }
                 }
@@ -1783,13 +1788,43 @@ pub(crate) fn exiled_by_source_fallback_binding(
     ability: &ResolvedAbility,
     target_filter: &TargetFilter,
 ) -> ExiledBySourceBinding {
+    exiled_by_source_binding_in(
+        state,
+        ability,
+        target_filter,
+        LinkedExileReadScope::CurrentResolutionFirst,
+    )
+}
+
+/// Which of the source's linked exiled cards an unbound `ExiledBySource` read
+/// starts from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LinkedExileReadScope {
+    /// CR 607.2a + CR 608.2c: the cards the latest instruction exiled when it
+    /// exiled linked cards ("exiled this way" right after the exile), else the
+    /// whole ledger.
+    CurrentResolutionFirst,
+    /// CR 607.2a: every card the source's linked exile holds ("cards exiled
+    /// with ~", or the cards of every run of a repeated exile).
+    WholeLedger,
+}
+
+fn exiled_by_source_binding_in(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    target_filter: &TargetFilter,
+    scope: LinkedExileReadScope,
+) -> ExiledBySourceBinding {
     let linked = crate::game::players::linked_exile_cards_for_source(state, ability.source_id);
-    let current_linked_ids: Vec<_> = state
-        .last_zone_changed_ids
-        .iter()
-        .copied()
-        .filter(|id| linked.iter().any(|link| link.exiled_id == *id))
-        .collect();
+    let current_linked_ids: Vec<_> = match scope {
+        LinkedExileReadScope::CurrentResolutionFirst => state
+            .last_zone_changed_ids
+            .iter()
+            .copied()
+            .filter(|id| linked.iter().any(|link| link.exiled_id == *id))
+            .collect(),
+        LinkedExileReadScope::WholeLedger => Vec::new(),
+    };
     let candidate_ids: Vec<_> = if current_linked_ids.is_empty() {
         linked.iter().map(|link| link.exiled_id).collect()
     } else {

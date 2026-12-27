@@ -4272,6 +4272,10 @@ fn starts_prefix_clause(current_lower: &str) -> bool {
         // CR 601.2c: "for any number of opponents, <verb> target …" (Windgrace's
         // Judgment) is the per-opponent fan-out prefix in its optional form.
         tag("for any number of opponents"),
+        // CR 107.1c + CR 608.2c: "As many times as you choose, <instruction>"
+        // (Dance with Calamity) — the loop prefix owns the instruction after
+        // its comma.
+        tag("as many times as you choose"),
         tag("otherwise"),
         tag("if not"),
         tag("the next time "),
