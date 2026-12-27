@@ -22697,8 +22697,11 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                     Some(count),
                     Some(ObjectSelectionEligibility::RemovableCounter { counter_type }),
                 ),
+                // The removal leads ("each of N", "any number of") never yield
+                // a one-per-quality selection; it would carry no fixed count.
                 ObjectSelectionCardinality::AnyNumber
-                | ObjectSelectionCardinality::AtRandom { .. } => (0, None, None),
+                | ObjectSelectionCardinality::AtRandom { .. }
+                | ObjectSelectionCardinality::OnePerDistinct { .. } => (0, None, None),
             };
             let mut clause = parsed_clause(Effect::ChooseObjectsIntoTrackedSet {
                 chooser: TargetFilter::Controller,
