@@ -127983,3 +127983,50 @@ fn die_result_rows_return_cards_the_sacrifice_put_into_graveyards() {
         );
     }
 }
+
+/// CR 109.2a + CR 608.2d: a ranked zone description is picked as the move
+/// resolves, and the tie-break sentence that restates that pick (same rank,
+/// "you choose") adds no instruction of its own.
+#[test]
+fn ranked_zone_description_absorbs_its_tie_break_sentence() {
+    for (rank, property) in [
+        ("greatest", "power"),
+        ("least", "toughness"),
+        ("highest", "mana value"),
+    ] {
+        let text = format!(
+            "Return to your hand the creature card in your graveyard with the {rank} {property}. If two or more cards are tied for {rank} {property}, you choose one of them."
+        );
+        let def = parse_effect_chain(&text, AbilityKind::Spell);
+        assert!(!chain_has_unimplemented(&def), "{text}: {def:?}");
+        assert!(def.sub_ability.is_none(), "{text}: {def:?}");
+        assert_eq!(
+            def.target_choice_timing,
+            TargetChoiceTiming::Resolution,
+            "{text}"
+        );
+        assert!(
+            matches!(
+                def.effect.as_ref(),
+                Effect::ChangeZone {
+                    origin: Some(Zone::Graveyard),
+                    destination: Zone::Hand,
+                    ..
+                }
+            ),
+            "{text}: {:?}",
+            def.effect
+        );
+    }
+}
+
+/// A tie-break naming another rank than the description's is not a restatement
+/// of its pick, so it is not absorbed.
+#[test]
+fn mismatched_tie_break_sentence_is_not_absorbed() {
+    let def = parse_effect_chain(
+        "Return to your hand the creature card in your graveyard with the greatest power. If two or more cards are tied for greatest toughness, you choose one of them.",
+        AbilityKind::Spell,
+    );
+    assert!(def.sub_ability.is_some(), "{def:?}");
+}

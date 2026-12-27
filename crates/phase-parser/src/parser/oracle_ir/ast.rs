@@ -616,6 +616,11 @@ pub(crate) enum ContinuationAst {
     /// library-to-hand search continuation are already represented by the intrinsic
     /// SearchDestination + reveal flag and should be absorbed.
     SearchResultClauseHandled,
+    /// CR 608.2d: "If two or more <cards> are tied for <greatest|least>
+    /// <property>, you choose one of them" after an instruction whose object is
+    /// singled out by that rank and picked as it resolves: the tie-break restates
+    /// the controller's own pick among the tied objects and adds no instruction.
+    TieBreakChoiceRestated,
     /// "Exile it face down" after a SearchLibrary. The preceding search
     /// definition carries a typed delivery intent rather than a battlefield
     /// face-down profile marker.

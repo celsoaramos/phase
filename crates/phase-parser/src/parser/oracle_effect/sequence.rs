@@ -9183,6 +9183,7 @@ pub(super) fn apply_clause_continuation(
             }
         }
         ContinuationAst::SearchResultClauseHandled => {}
+        ContinuationAst::TieBreakChoiceRestated => {}
         ContinuationAst::ExileSearchResultFaceDown => {
             if let Some(previous) = defs.last_mut() {
                 previous.face_down_in_exile = ExileConcealment::FaceDown;
@@ -10621,6 +10622,7 @@ pub(super) fn continuation_absorbs_current(
         ContinuationAst::ChooseEachDescriptionFromReveal { .. } => true,
         ContinuationAst::SearchRevealResult => true,
         ContinuationAst::SearchResultClauseHandled => true,
+        ContinuationAst::TieBreakChoiceRestated => true,
         ContinuationAst::ExileSearchResultFaceDown => true,
         ContinuationAst::PutChoiceRemainderOnBottom { .. } => true,
         ContinuationAst::PutChosenLibraryCardsIntoHand => true,
@@ -12712,6 +12714,60 @@ pub(super) fn parse_next_spell_anaphoric_rider(
     super::parse_next_spell_modifier(ability_text)
 }
 
+/// CR 608.2d: "if two or more <noun phrase> are tied for [the] <greatest|least>
+/// <property>, you choose one [of them]" restates the pick of an instruction
+/// whose object is a zone description singled out by that same rank (Desecrator
+/// Hag): the controller already chooses among the tied cards as that
+/// instruction resolves.
+fn restates_superlative_tie_break(previous: &Effect, lower: &str) -> bool {
+    use crate::parser::oracle_target::filter_prop_names_non_battlefield_zone;
+    use crate::types::ability::{QuantityExpr, QuantityRef};
+    let parsed = (
+        tag::<_, _, OracleError<'_>>("if two or more "),
+        take_until(" are tied for "),
+        tag(" are tied for "),
+        opt(tag("the ")),
+        nom_primitives::parse_superlative_adjective,
+        tag(" "),
+        nom_primitives::parse_property_keyword,
+        tag(", you choose one"),
+        opt(tag(" of them")),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(lower.trim());
+    let Ok((_, (_, _, _, _, function, _, property, ..))) = parsed else {
+        return false;
+    };
+    let Some(TargetFilter::Typed(typed)) = previous.target_filter() else {
+        return false;
+    };
+    typed
+        .properties
+        .iter()
+        .any(filter_prop_names_non_battlefield_zone)
+        && typed.properties.iter().any(|prop| {
+            let value = match prop {
+                FilterProp::Cmc {
+                    comparator: Comparator::EQ,
+                    value,
+                }
+                | FilterProp::PtComparison {
+                    comparator: Comparator::EQ,
+                    value,
+                    ..
+                } => value,
+                _ => return false,
+            };
+            matches!(
+                value,
+                QuantityExpr::Ref {
+                    qty: QuantityRef::PropertyAggregate(aggregate)
+                } if aggregate.function() == function && aggregate.property() == property
+            )
+        })
+}
+
 pub(super) fn parse_followup_continuation_ast(
     text: &str,
     previous_effect: &Effect,
@@ -12767,6 +12823,10 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
     } else {
         None
     };
+
+    if restates_superlative_tie_break(previous_effect, &lower) {
+        return Some(ContinuationAst::TieBreakChoiceRestated);
+    }
 
     match previous_effect {
         Effect::ChooseAndSacrificeRest { .. } => parse_choose_and_sacrifice_rest_followup(&lower),

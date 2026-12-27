@@ -2359,6 +2359,26 @@ fn parse_target_with_referent<'a>(
             }
         }
     }
+    // CR 109.2a + CR 608.2d: "the <card> in <zone> with the <greatest|least>
+    // <property>" is not an anaphor but a description singled out by rank ("the
+    // creature card in your graveyard with the greatest power" — Desecrator
+    // Hag). It names no target, so the matching card (one of the tied ones) is
+    // chosen as the instruction is carried out. Limited to a description naming
+    // a non-battlefield zone, whose pick the zone mover makes at resolution.
+    // Must precede the anaphoric "the creature" / "the [type] card" arms below.
+    if let Ok((after_the, _)) = tag::<_, _, OracleError<'_>>("the ").parse(lower.as_str()) {
+        let mut ranked_ctx = ctx.clone();
+        let (filter, rest) = parse_type_phrase_folding_with_ctx(
+            &text[lower.len() - after_the.len()..],
+            &mut ranked_ctx,
+        );
+        if filter_ranks_by_superlative(&filter)
+            && matches!(&filter, TargetFilter::Typed(typed) if typed.properties.iter().any(filter_prop_names_non_battlefield_zone))
+        {
+            *ctx = ranked_ctx;
+            return (filter, rest, syntax);
+        }
+    }
     // CR 506.3 + CR 115.10a: "the player or planeswalker it's attacking" is a context
     // reference to what an attacking creature is attacking. It must be tried before the
     // anaphoric group below, whose bare "the player" arm would absorb its prefix.
@@ -5802,6 +5822,23 @@ fn parse_type_phrase_folding_unbound<'a>(
     }
     pos += zone_consumed;
 
+    // CR 109.2a: the bare superlative may follow the zone clause ("the creature
+    // card in your graveyard with the greatest power" — Desecrator Hag). The
+    // description then names its zone, so the ranked population is that zone's
+    // matching cards, materialized below over the same accumulators as the
+    // candidates.
+    if pending_bare_superlative.is_none()
+        && zone_consumed > 0
+        && properties
+            .iter()
+            .any(filter_prop_names_non_battlefield_zone)
+    {
+        if let Some((head, consumed)) = parse_bare_superlative_property_suffix(&lower[pos..]) {
+            pending_bare_superlative = Some(head);
+            pos += consumed;
+        }
+    }
+
     // CR 201.2 + CR 608.2c: the name relation may follow the zone phrase
     // ("all other cards from graveyards with the same name as that card" —
     // Moratorium Stone). Only when the pre-zone pass found none, so a phrase
@@ -6429,14 +6466,11 @@ fn parse_type_phrase_folding_unbound<'a>(
     // controller (including a trailing "you control" / "they control"), and every
     // other accumulated property.
     //
-    // CR 109.2 AUTHORITY. This re-check is NOT redundant with the pre-check at the
-    // detection pass: `parse_zone_suffix` runs unconditionally after that pass and
-    // pushes into the same `properties` this block snapshots. "creature with the
-    // greatest power in your graveyard" therefore reaches here with
-    // `InZone { Graveyard }` accumulated and must NOT be emitted — a
-    // battlefield-defaulted population would rank the wrong set, and a
-    // graveyard-defaulted one would lean on off-battlefield P/T reads this change
-    // does not attempt.
+    // CR 109.2 / CR 109.2a AUTHORITY. The population is emitted only when it is
+    // well defined: a description naming no zone and no "card" ranks battlefield
+    // permanents (CR 109.2), and one naming a non-battlefield zone ranks that
+    // zone's matching cards (CR 109.2a), the same set its candidates come from. A
+    // "card" description with no zone names no population and is refused.
     //
     // Ordering is load-bearing: build the population snapshot BEFORE appending the
     // prop. Reversed, the prop nests inside its own population and
@@ -6446,11 +6480,18 @@ fn parse_type_phrase_folding_unbound<'a>(
         // trailing relative type clause closes the noun phrase AFTER the detection
         // pass, so fold it into the population here rather than refusing — refusing
         // would leave the tail unparsed and drop the type clause as well.
-        if phrase_denotes_battlefield_permanents(
-            left_card_suffix,
-            &[&base_type_filters, &relative_core_type_filters],
-            &properties,
-        ) {
+        // CR 109.2a: a description naming a non-battlefield zone ranks that
+        // zone's matching cards — the same set its candidates are drawn from.
+        let names_zone = properties
+            .iter()
+            .any(filter_prop_names_non_battlefield_zone);
+        if names_zone
+            || phrase_denotes_battlefield_permanents(
+                left_card_suffix,
+                &[&base_type_filters, &relative_core_type_filters],
+                &properties,
+            )
+        {
             // Population type set == candidate type set, so ranking and candidacy
             // agree object-for-object.
             //
@@ -10184,6 +10225,35 @@ pub(crate) fn superlative_property_filter_prop_over(
         // ManaSymbolCount is a zone-aggregated chroma property (`QuantityRef::
         // Aggregate`), never a per-object superlative comparison filter.
         ObjectProperty::ManaSymbolCount(_) => return None,
+    })
+}
+
+/// CR 202.3 + CR 208.1: does this description single out its object by rank —
+/// a characteristic equal to its population's greatest or least value, as
+/// [`superlative_property_filter_prop_over`] builds it?
+fn filter_ranks_by_superlative(filter: &TargetFilter) -> bool {
+    let ranks = |value: &QuantityExpr| {
+        matches!(
+            value,
+            QuantityExpr::Ref {
+                qty: QuantityRef::PropertyAggregate(_)
+            }
+        )
+    };
+    let TargetFilter::Typed(typed) = filter else {
+        return false;
+    };
+    typed.properties.iter().any(|prop| match prop {
+        FilterProp::Cmc {
+            comparator: Comparator::EQ,
+            value,
+        }
+        | FilterProp::PtComparison {
+            comparator: Comparator::EQ,
+            value,
+            ..
+        } => ranks(value),
+        _ => false,
     })
 }
 
@@ -32868,45 +32938,70 @@ mod tests {
     }
 
     /// CR 109.2a — a description containing "card" plus a zone names cards in that
-    /// zone, a population this change does not model, so the superlative must NOT
-    /// be materialized.
-    ///
-    /// Reach-guarded: the same filter must still carry the graveyard zone prop,
-    /// proving the phrase really was parsed and only the superlative was declined —
-    /// without that guard this assertion would pass on any total parse failure.
+    /// zone, so the superlative ranks exactly that zone's matching cards: the
+    /// population carries the same type, controller and zone as the candidates.
     #[test]
-    fn card_in_nonbattlefield_zone_does_not_materialize_a_superlative() {
-        let (filter, _) =
+    fn card_in_nonbattlefield_zone_ranks_that_zones_cards() {
+        let (filter, rest) =
             parse_target("target creature card in your graveyard with the greatest power");
-        let tf = typed_leg(&filter).expect("typed");
+        assert!(rest.trim().is_empty(), "remainder: {rest:?}");
+        let (prop, population) = bare_superlative_parts(&filter);
         assert!(
-            tf.properties.iter().any(|p| matches!(
-                p,
-                FilterProp::InZone {
-                    zone: Zone::Graveyard
-                }
-            )),
-            "reach-guard: the graveyard zone must still be parsed, got {:?}",
-            tf.properties
-        );
-        assert!(
-            !tf.properties.iter().any(|p| matches!(
-                p,
-                FilterProp::Cmc {
-                    value: QuantityExpr::Ref {
-                        qty: QuantityRef::PropertyAggregate(_)
-                    },
-                    ..
-                } | FilterProp::PtComparison {
-                    value: QuantityExpr::Ref {
-                        qty: QuantityRef::PropertyAggregate(_)
-                    },
+            matches!(
+                prop,
+                FilterProp::PtComparison {
+                    stat: PtStat::Power,
+                    comparator: Comparator::EQ,
                     ..
                 }
-            )),
-            "CR 109.2a: no superlative may be emitted for a card-in-zone population, got {:?}",
-            tf.properties
+            ),
+            "{prop:?}"
         );
+        let candidates = typed_leg(&filter).expect("typed");
+        let pop = typed_leg(population).expect("typed population");
+        assert_eq!(pop.type_filters, candidates.type_filters);
+        assert_eq!(pop.controller, Some(ControllerRef::You));
+        assert!(pop.properties.contains(&FilterProp::InZone {
+            zone: Zone::Graveyard
+        }));
+    }
+
+    /// CR 109.2a + CR 608.2d: "the <card> in <zone> with the <superlative>" is a
+    /// description singled out by rank, not an anaphor for an earlier object.
+    #[test]
+    fn definite_card_in_zone_superlative_is_a_ranked_description() {
+        let (filter, rest) = parse_target(
+            "the creature card in your graveyard with the greatest power to your hand",
+        );
+        assert_eq!(rest.trim(), "to your hand");
+        let (_, population) = bare_superlative_parts(&filter);
+        assert!(typed_leg(population)
+            .expect("typed population")
+            .properties
+            .contains(&FilterProp::InZone {
+                zone: Zone::Graveyard
+            }));
+    }
+
+    /// CR 109.2 / CR 109.2a: a "card" description that names no zone names no
+    /// population, so no superlative is emitted for it.
+    #[test]
+    fn card_without_a_zone_does_not_materialize_a_superlative() {
+        let (filter, _) = parse_target("target creature card with the greatest power");
+        let has_superlative = typed_leg(&filter).is_some_and(|tf| {
+            tf.properties.iter().any(|p| {
+                matches!(
+                    p,
+                    FilterProp::PtComparison {
+                        value: QuantityExpr::Ref {
+                            qty: QuantityRef::PropertyAggregate(_)
+                        },
+                        ..
+                    }
+                )
+            })
+        });
+        assert!(!has_superlative, "{filter:?}");
     }
 
     /// The head's `not(alphanumeric1)` word boundary: a longer word starting with a

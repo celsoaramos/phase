@@ -38513,3 +38513,90 @@ fn scythe_specter_only_the_greatest_mana_value_discarder_loses_life() {
 fn scythe_specter_tied_discarders_each_lose_that_mana_value() {
     assert_eq!(scythe_specter_hits(3, 3), (0, -7, -3, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Desecrator Hag — "return to your hand the creature card in your graveyard
+// with the greatest power. If two or more cards are tied for greatest power,
+// you choose one of them."
+// ---------------------------------------------------------------------------
+
+const DESECRATOR_HAG: &str = "When this creature enters, return to your hand the creature card in your graveyard with the greatest power. If two or more cards are tied for greatest power, you choose one of them.";
+
+/// P0 conjura a Hag com as criaturas de poder `powers` no cemitério (mais uma
+/// criatura de poder 9 no cemitério de P1 e um card que não é criatura no de
+/// P0). Se o motor oferecer uma escolha, escolhe a última opção. Devolve os
+/// ids das criaturas do cemitério, as opções oferecidas e quais delas foram
+/// para a mão de P0.
+fn desecrator_hag_enters(powers: &[i32]) -> (Vec<ObjectId>, Vec<ObjectId>, Vec<ObjectId>) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let mine: Vec<ObjectId> = powers
+        .iter()
+        .enumerate()
+        .map(|(i, &p)| {
+            s.add_creature_to_graveyard(P0, &format!("Morto {i}"), p, 1)
+                .id()
+        })
+        .collect();
+    let other = s.add_creature_to_graveyard(P1, "Morto alheio", 9, 9).id();
+    let land = s.add_land_to_graveyard(P0, "Terreno morto").id();
+    let hag = s
+        .add_creature_to_hand_from_oracle(P0, "Desecrator Hag", 2, 2, DESECRATOR_HAG)
+        .with_subtypes(vec!["Hag"])
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, hag), "conjura");
+    let mut offered = Vec::new();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::EffectZoneChoice { cards, count, .. } => {
+                assert_eq!(count, 1, "uma carta só");
+                offered = cards.clone();
+                let pick = *cards.last().expect("há opção");
+                runner
+                    .act(GameAction::SelectCards { cards: vec![pick] })
+                    .expect("escolhe");
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        }
+    }
+    assert!(!runner.state().players[0].hand.contains(&land));
+    assert!(!runner.state().players[0].hand.contains(&other));
+    let returned = mine
+        .iter()
+        .copied()
+        .filter(|id| runner.state().players[0].hand.contains(id))
+        .collect();
+    (mine, offered, returned)
+}
+
+/// CR 109.2a: só as criaturas do cemitério de P0 contam; a de maior poder volta.
+#[test]
+fn desecrator_hag_returns_the_greatest_power_creature_card() {
+    let (mine, _, returned) = desecrator_hag_enters(&[2, 5, 3]);
+    assert_eq!(returned, vec![mine[1]]);
+}
+
+/// CR 608.2d: com empate no maior poder, P0 escolhe uma das empatadas.
+#[test]
+fn desecrator_hag_tie_lets_the_controller_choose_one_of_the_tied() {
+    let (mine, offered, returned) = desecrator_hag_enters(&[4, 1, 4]);
+    let mut offered_sorted = offered.clone();
+    offered_sorted.sort();
+    let mut tied = vec![mine[0], mine[2]];
+    tied.sort();
+    assert_eq!(offered_sorted, tied);
+    assert_eq!(returned, vec![*offered.last().unwrap()]);
+}
+
+#[test]
+fn desecrator_hag_with_no_creature_card_returns_nothing() {
+    let (_, offered, returned) = desecrator_hag_enters(&[]);
+    assert!(offered.is_empty());
+    assert!(returned.is_empty());
+}
