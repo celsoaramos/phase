@@ -5931,3 +5931,103 @@ fn magma_pummeler_turns_prevented_damage_into_removed_counters_and_damage() {
 fn magma_pummeler_deals_only_as_much_as_it_removed() {
     assert_eq!(pummeler_takes(3, 5), (0, false, 3, true));
 }
+
+// ---------------------------------------------------------------------------
+// Infernal Darkness — "Cumulative upkeep—Pay {B} and 1 life." (CR 702.24a +
+// CR 118.3: a mana-then-life cost paid in full, once per age counter.)
+// ---------------------------------------------------------------------------
+
+const INFERNAL_DARKNESS: &str = "Cumulative upkeep\u{2014}Pay {B} and 1 life. (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)\nIf a land is tapped for mana, it produces {B} instead of any other type.";
+
+/// Runs Infernal Darkness's upkeep with one age counter already on it (so the
+/// tick makes two) and answers the payment prompt. Returns (zone, age counters,
+/// P0 life, untapped Swamps left).
+fn infernal_darkness_upkeep(pay: bool) -> (Zone, u32, i32, usize) {
+    use engine::types::ability::{AbilityCost, QuantityExpr};
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::Untap);
+    let darkness = sc
+        .add_enchantment_from_oracle(P0, "Infernal Darkness", INFERNAL_DARKNESS)
+        .id();
+    let swamps: Vec<ObjectId> = (0..3)
+        .map(|_| sc.add_basic_land(P0, ManaColor::Black))
+        .collect();
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&darkness)
+        .expect("Infernal Darkness exists")
+        .counters
+        .insert(CounterType::Age, 1);
+    runner.auto_advance_to_main_phase();
+    runner.advance_until_stack_empty();
+    match &runner.state().waiting_for {
+        WaitingFor::UnlessPayment { cost, .. } => assert_eq!(
+            cost,
+            &AbilityCost::Composite {
+                costs: vec![
+                    AbilityCost::Mana {
+                        cost: ManaCost::Cost {
+                            shards: vec![ManaCostShard::Black, ManaCostShard::Black],
+                            generic: 0,
+                        },
+                    },
+                    AbilityCost::PayLife {
+                        amount: QuantityExpr::Fixed { value: 2 },
+                    },
+                ],
+            },
+            "two age counters ask {{B}}{{B}} and 2 life"
+        ),
+        other => panic!("expected the cumulative-upkeep payment prompt, got {other:?}"),
+    }
+    runner
+        .act(GameAction::PayUnlessCost { pay })
+        .expect("answering the upkeep cost is legal");
+    runner.advance_until_stack_empty();
+    let state = runner.state();
+    let obj = &state.objects[&darkness];
+    let untapped = swamps
+        .iter()
+        .filter(|id| !state.objects[*id].tapped)
+        .count();
+    (
+        obj.zone,
+        obj.counters.get(&CounterType::Age).copied().unwrap_or(0),
+        state.players[0].life,
+        untapped,
+    )
+}
+
+#[test]
+fn infernal_darkness_pays_mana_and_life_per_age_counter() {
+    assert_eq!(
+        infernal_darkness_upkeep(true),
+        (Zone::Battlefield, 2, 18, 1),
+        "paying spends {{B}}{{B}} and 2 life and keeps the enchantment"
+    );
+}
+
+#[test]
+fn infernal_darkness_unpaid_is_sacrificed_and_charges_nothing() {
+    assert_eq!(
+        infernal_darkness_upkeep(false),
+        (Zone::Graveyard, 0, 20, 3),
+        "declining sacrifices it and spends no mana or life"
+    );
+}
+
+#[test]
+fn infernal_darkness_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Infernal Darkness",
+        &["Cumulative upkeep"],
+        &["Enchantment"],
+        &[],
+        INFERNAL_DARKNESS,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

@@ -544,11 +544,32 @@ fn parse_cumulative_upkeep_cost(text: &str) -> Option<AbilityCost> {
     }
 
     // Non-mana costs: "Pay 2 life", "Sacrifice a land", etc.
-    let cost = parse_single_cost(text);
-    if matches!(cost, AbilityCost::Unimplemented { .. }) {
-        None
-    } else {
-        Some(cost)
+    match parse_single_cost(text) {
+        AbilityCost::Unimplemented { .. } => None,
+        cost => Some(unwrap_controller_pay_cost(cost)),
+    }
+}
+
+/// CR 118.1 + CR 702.24a: a cumulative-upkeep cost written as an imperative
+/// "Pay {B} and 1 life" is the cost itself, not an effect that pays it: paying
+/// the upkeep cost *is* paying those components. The generic cost reader lowers
+/// the "pay …" sentence into `EffectCost { PayCost { cost } }` paid by the
+/// controller; unwrap it so the per-age-counter expansion scales each leg
+/// (CR 702.24a: "pay [cost] for each age counter"). Any other effect cost — a
+/// scaled payment, or one paid by another player — is kept as written.
+fn unwrap_controller_pay_cost(cost: AbilityCost) -> AbilityCost {
+    match cost {
+        AbilityCost::EffectCost { effect } => match *effect {
+            Effect::PayCost {
+                cost,
+                scale: None,
+                payer: TargetFilter::Controller,
+            } => cost,
+            effect => AbilityCost::EffectCost {
+                effect: Box::new(effect),
+            },
+        },
+        cost => cost,
     }
 }
 
@@ -658,6 +679,71 @@ mod solve_condition_tests {
         assert!(
             matches!(cond, SolveCondition::Text { .. }),
             "expected Text fallback, got {cond:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod cumulative_upkeep_cost_tests {
+    use super::parse_cumulative_upkeep_keyword;
+    use crate::types::ability::{AbilityCost, Effect, QuantityExpr};
+    use crate::types::keywords::Keyword;
+    use crate::types::mana::{ManaCost, ManaCostShard};
+
+    /// CR 118.1 + CR 702.24a: "Pay {B} and 1 life" is the cumulative-upkeep
+    /// cost itself — a mana leg then a life leg the age-counter expansion
+    /// scales — not an effect that performs a payment.
+    #[test]
+    fn imperative_pay_cost_is_the_cumulative_upkeep_cost() {
+        let kw = parse_cumulative_upkeep_keyword(
+            "Cumulative upkeep\u{2014}Pay {B} and 1 life. (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)",
+        )
+        .expect("cumulative upkeep keyword");
+        let Keyword::CumulativeUpkeep(cost) = kw else {
+            panic!("expected cumulative upkeep, got {kw:?}");
+        };
+        assert_eq!(
+            cost,
+            AbilityCost::Composite {
+                costs: vec![
+                    AbilityCost::Mana {
+                        cost: ManaCost::Cost {
+                            shards: vec![ManaCostShard::Black],
+                            generic: 0,
+                        },
+                    },
+                    AbilityCost::PayLife {
+                        amount: QuantityExpr::Fixed { value: 1 },
+                    },
+                ],
+            }
+        );
+        assert!(cost.supports_cumulative_upkeep_payment());
+    }
+
+    /// Control: a plain life cost stays a plain cost, and a cost that is no
+    /// "pay …" sentence keeps whatever the cost reader made of it.
+    #[test]
+    fn other_cumulative_upkeep_costs_are_unchanged() {
+        let Some(Keyword::CumulativeUpkeep(life)) =
+            parse_cumulative_upkeep_keyword("Cumulative upkeep\u{2014}Pay 2 life.")
+        else {
+            panic!("pay-life cumulative upkeep");
+        };
+        assert_eq!(
+            life,
+            AbilityCost::PayLife {
+                amount: QuantityExpr::Fixed { value: 2 },
+            }
+        );
+        let Some(Keyword::CumulativeUpkeep(sac)) =
+            parse_cumulative_upkeep_keyword("Cumulative upkeep\u{2014}Sacrifice a land.")
+        else {
+            panic!("sacrifice cumulative upkeep");
+        };
+        assert!(
+            !matches!(&sac, AbilityCost::EffectCost { effect } if matches!(**effect, Effect::PayCost { .. })),
+            "{sac:?}"
         );
     }
 }
