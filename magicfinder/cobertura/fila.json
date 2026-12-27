@@ -9065,8 +9065,9 @@
   },
   {
    "carta": "Magma Pummeler",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:static_structure: If damage would be dealt to ~ while it has a +1/+1 counter on it, prevent that damage and remove that many +1/+1 counters from it. When one or more counters are"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. escudo de prevenção que remove marcadores +1/+1 e gatilho reflexivo com o dano igual aos marcadores removidos (CR 615.5 + CR 603.12).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Order of Succession",
@@ -10403,8 +10404,9 @@
   },
   {
    "carta": "Infernal Darkness",
-   "estado": "bloqueada",
-   "motivo": "lacuna Keyword:CumulativeUpkeep: No engine handler for Keyword:CumulativeUpkeep"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. manutenção cumulativa \"Pay {B} and 1 life\" paga mana e vida por marcador (CR 702.24a + CR 118.3).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Thomil, the Destroyer",
@@ -10519,8 +10521,9 @@
   },
   {
    "carta": "Hibernation's End",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:Whenever you pay ~'s cumulative upkeep: Whenever you pay ~'s cumulative upkeep, you may search your library for a creature card with mana value equal to the number of age counters on ~, put it onto th"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. gatilho \"whenever you pay ~'s cumulative upkeep\" (CR 702.24a).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Grim Contest",
@@ -10696,8 +10699,9 @@
   },
   {
    "carta": "Sivvi's Valor",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: All damage that would be dealt to target creature this turn is dealt to you instead."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. \"all damage that would be dealt to target creature this turn is dealt to you instead\" (CR 611.2a + CR 614.9).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Henry Wu, InGen Geneticist",
@@ -11172,9 +11176,9 @@
   },
   {
    "carta": "Wishmonger",
-   "estado": "bloqueada",
-   "motivo": "\"protection from the color of its controller's choice\": o parser não lê quem escolhe (o controlador do alvo) e a qualidade sai como texto inerte",
-   "branch": "card/mf-cobertura-20261226-cel51"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. \"protection from the color of its controller's choice\": o controlador do alvo escolhe a cor, cada ativação guarda a sua (CR 608.2d + CR 109.4 + CR 702.16).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Tsabo Tavoc",
@@ -11207,8 +11211,9 @@
   },
   {
    "carta": "Astral Confrontation",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unbound_subject: This spell costs {1} less to cast for each opponent you're attacking. Exile target creature."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. custa {1} a menos por oponente que você está atacando (CR 508.6 + CR 601.2f).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Imaginary Threats",
@@ -11224,8 +11229,9 @@
   },
   {
    "carta": "Shah of Naar Isle",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:When ~'s echo cost is paid: When ~'s echo cost is paid, each opponent may draw up to three cards."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. gatilho \"when ~'s echo cost is paid\" (CR 702.30a).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Sorrow's Path",
@@ -11412,8 +11418,9 @@
   },
   {
    "carta": "Concussive Bolt",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: Metalcraft — If you control three or more artifacts, creatures controlled by that player or by that planeswalker's controller can't block this turn."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. metalcraft: criaturas do jogador alvo ou do controlador do planeswalker alvo não bloqueiam neste turno (CR 608.2c + CR 509.1a).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Imaginary Pet",
@@ -11638,9 +11645,9 @@
   },
   {
    "carta": "Okk",
-   "estado": "bloqueada",
-   "motivo": "mesmo caso (companheiro com poder maior)",
-   "branch": "card/mf-cobertura-20261226-cel51"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. \"can't attack unless a creature with greater power also attacks\" (e o bloqueio): exigência de companheiros lida a partir da própria criatura (CR 508.1c + CR 509.1b).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Bladecoil Serpent",
@@ -11804,8 +11811,9 @@
   },
   {
    "carta": "Scorching Lava",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: can't be regenerated this turn and if it would die"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. kicker: a criatura não regenera e é exilada se morrer neste turno, mesmo com escudo de regeneração (CR 702.33d + CR 701.19c + CR 614.1a).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Builder's Bane",
@@ -11891,8 +11899,9 @@
   },
   {
    "carta": "Artifact Ward",
-   "estado": "bloqueada",
-   "motivo": "lacuna Static:Enchanted creature can't be the target of abilities from artifact sources: Enchanted creature can't be the target of abilities from artifact sources."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. \"can't be the target of abilities from artifact sources\" na criatura encantada (CR 115.4 + CR 205.2a).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Wall of Caltrops",
@@ -11983,8 +11992,9 @@
   },
   {
    "carta": "Kjeldoran Royal Guard",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_replacement: {T}: All combat damage that would be dealt to you by unblocked creatures this turn is dealt to ~ instead."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. \"all combat damage that would be dealt to you by unblocked creatures this turn is dealt to this creature instead\" (CR 614.9 + CR 509.1h).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Chaos Lord",
@@ -12183,8 +12193,9 @@
   },
   {
    "carta": "Pale Moon",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: Until end of turn, if a player taps a nonbasic land for mana, it produces colorless mana instead of any other type."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. \"until end of turn, if a player taps a nonbasic land for mana, it produces colorless mana instead\" (CR 106.12b + CR 614.1a).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Insubordination",
@@ -12194,8 +12205,9 @@
   },
   {
    "carta": "Species 8472",
-   "estado": "bloqueada",
-   "motivo": "lacuna Static:~ can't be the target of abilities from artifact sources your opponents c: ~ can't be the target of abilities from artifact sources your opponents control."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. \"can't be the target of abilities from artifact sources your opponents control\": restrição pela linha de tipo da fonte (CR 115.4 + CR 205.2a).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Chromatic Armor",
@@ -12249,8 +12261,9 @@
   },
   {
    "carta": "Tetsuo Umezawa",
-   "estado": "bloqueada",
-   "motivo": "lacuna Static:~ can't be the target of Aura spells.: ~ can't be the target of Aura spells."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. \"can't be the target of Aura spells\": restrição pela linha de tipo da fonte (CR 115.4 + CR 205.3).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Giant Turtle",
@@ -12560,8 +12573,9 @@
   },
   {
    "carta": "Karona's Zealot",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_replacement: all damage that would be dealt to it this turn is dealt to target creature instead"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. ao virar para cima, o dano que seria causado a ela neste turno vai para a criatura alvo (CR 611.2a + CR 614.9).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Backdraft",
@@ -12863,8 +12877,9 @@
   },
   {
    "carta": "Deep Water",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: {U}: Until end of turn, if you tap a land you control for mana, it produces {U} instead of any other type."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. \"until end of turn, if you tap a land you control for mana, it produces {U} instead\": substituição de mana flutuante (CR 106.12b + CR 614.1a).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "City in a Bottle",
@@ -13060,13 +13075,15 @@
   },
   {
    "carta": "Bartel Runeaxe",
-   "estado": "bloqueada",
-   "motivo": "lacuna Static:~ can't be the target of Aura spells.: ~ can't be the target of Aura spells."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. \"can't be the target of Aura spells\": restrição pela linha de tipo da fonte (CR 115.4 + CR 205.3).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Mirrorwood Treefolk",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_replacement: {2}{R}{W}: The next time damage would be dealt to ~ this turn, that damage is dealt to any target instead."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. \"the next time damage would be dealt to this creature this turn, that damage is dealt to any target instead\" (CR 614.9 + CR 614.5).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Wiitigo",
@@ -13128,14 +13145,15 @@
   },
   {
    "carta": "Orcish Conscripts",
-   "estado": "bloqueada",
-   "motivo": "\"can't attack unless at least two other creatures attack\": a restrição de combate \"alone\" só modela um companheiro qualquer; falta parametrizar quantidade e filtro do companheiro",
-   "branch": "card/mf-cobertura-20261226-cel51"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. \"can't attack unless at least two other creatures attack\" (e o bloqueio): exigência de companheiros na declaração (CR 508.1c + CR 509.1b).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Oracle's Attendants",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_replacement: {T}: All damage that would be dealt to target creature this turn by a source of your choice is dealt to ~ instead."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. \"all damage that would be dealt to target creature this turn by a source of your choice is dealt to this creature instead\" (CR 614.9 + CR 609.7a).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Torrent of Lava",
@@ -13155,9 +13173,9 @@
   },
   {
    "carta": "Pale Wayfarer",
-   "estado": "bloqueada",
-   "motivo": "mesmo caso de Wishmonger: escolha de cor feita pelo controlador do alvo, não pelo ativador",
-   "branch": "card/mf-cobertura-20261226-cel51"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. mesma leitura da Wishmonger: a cor da proteção é escolhida pelo controlador do alvo (CR 608.2d + CR 109.4).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Unforge",
@@ -13184,13 +13202,15 @@
   },
   {
    "carta": "Mungha Wurm",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:static_structure: You can't untap more than one land during your untap step."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. \"You can't untap more than one land during your untap step\": teto de desvirar só no turno do controlador (CR 502.3).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Shimian Night Stalker",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_replacement: {B}, {T}: All damage that would be dealt to you this turn by target attacking creature is dealt to ~ instead."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. \"all damage that would be dealt to you this turn by target attacking creature is dealt to ~ instead\" (CR 614.9).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Stomping Slabs",
@@ -13384,8 +13404,9 @@
   },
   {
    "carta": "Staff of the Ages",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:static_structure: Creatures with landwalk abilities can be blocked as though they didn't have those abilities."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. \"creatures with landwalk abilities can be blocked as though they didn't have those abilities\" (CR 702.14a + CR 509.1b).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Rime Dryad",
@@ -13459,9 +13480,9 @@
   },
   {
    "carta": "Scarred Puma",
-   "estado": "bloqueada",
-   "motivo": "mesmo caso (o companheiro precisa ser preto ou verde)",
-   "branch": "card/mf-cobertura-20261226-cel51"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. \"can't attack unless a black or green creature also attacks\": exigência de companheiros na declaração de ataque (CR 508.1c).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Moratorium Stone",
@@ -13512,8 +13533,9 @@
   },
   {
    "carta": "Stonewise Fortifier",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:prevent_damage_recipient_target_role: {4}{W}: Prevent all damage that would be dealt to ~ by target creature this turn."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. \"prevent all damage that would be dealt to this creature by target creature this turn\" (CR 615.1a + CR 609.7a).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Liquid Fire",
@@ -13589,8 +13611,9 @@
   },
   {
    "carta": "Lurker",
-   "estado": "bloqueada",
-   "motivo": "lacuna Static:~ can't be the target of spells unless it attacked or blocked this turn.: ~ can't be the target of spells unless it attacked or blocked this turn."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec46): teste de motor joga a carta, com caso de controle. \"can't be the target of spells unless it attacked or blocked this turn\": a condição \"unless\" fica presa à proibição (CR 601.2c + CR 611.3a).",
+   "branch": "card/mf-cobertura-20261227-mec46"
   },
   {
    "carta": "Custodi Peacekeeper",
