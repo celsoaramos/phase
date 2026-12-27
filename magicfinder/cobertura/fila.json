@@ -513,8 +513,8 @@
    "carta": "Extract Brain",
    "estado": "bloqueada",
    "grupo": 42,
-   "motivo": "'choose X cards from their hand. Look at those cards' (oponente escolhe X cartas para você ver e conjurar) não é representável. (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "Faltam peças: o dono escolher quais N cartas da mão revela/mostra (hoje o motor revela as N primeiras); 'chooses X cards from their hand' com X variável sem revelar (a escolha de zona só aceita número fixo); 'Look at those cards' e 'cast from among them' ligados ao conjunto escolhido.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Frontline Heroism",
@@ -804,10 +804,10 @@
   },
   {
    "carta": "Fortunate Few",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 88,
-   "motivo": "cada jogador escolhe uma permanente não terreno que não controla e que ainda não foi escolhida; o motor não tem escolha em sequência por jogador com exclusão do já escolhido (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "Você escolhe uma permanente não terreno que não controla e depois cada outro jogador, em ordem, escolhe uma que não controla e que ainda não foi escolhida (escolha na resolução, não alvo); depois destrói todas as outras permanentes não terreno.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Creeping Renaissance",
@@ -1027,10 +1027,10 @@
   },
   {
    "carta": "Anrakyr the Traveller",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 121,
-   "motivo": "três peças: (1) a frase inteira \"you may cast … by paying life equal to its mana value rather than paying its mana cost\" é tomada como cláusula solta de custo alternativo de um lançamento anterior e some (o lançamento com o próprio custo não é reconhecido); (2) a gramática de zona recusa \"from your hand or graveyard\" (segunda zona sem preposição) e o lançamento cai só na mão; (3) o lançamento durante a resolução (EffectZoneChoice) abre uma zona só, e a retomada acha a carta por essa zona — falta a escolha entre mão e cemitério",
-   "branch": "card/mf-cobertura-20261224-jog16"
+   "motivo": "Ao atacar, oferece um artefato da mão ou do cemitério do próprio jogador para conjurar pagando vida igual ao valor de mana em vez do custo de mana; antes o texto não gerava efeito nenhum.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Protection Racket",
@@ -1313,10 +1313,10 @@
   },
   {
    "carta": "Alexander, Ship's Fool",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 167,
-   "motivo": "duas peças: (1) \"where X is the greatest mana value among cards revealed this way\" sai fácil como máximo sobre o conjunto rastreado da revelação por jogador (o mesmo do Selvala), testado só no parser; (2) \"deals X damage to a random opponent\" não tem destinatário: a forma \"Choose an opponent at random. ~ deals 3 damage to that player.\" já joga (Choose aleatório + jogador escolhido), mas a frase única precisa ser dividida em escolha + dano dentro da cadeia, e os pedaços da cadeia precisam ser trechos do texto impresso; usar alvo aleatório seria errado (não é alvo: hexproof e Leyline of Sanctity não impedem, CR 115.1).",
-   "branch": "card/mf-cobertura-20261224-jog17"
+   "motivo": "Cada jogador revela o card do topo e compra; Alexander causa X de dano a um oponente sorteado na resolução (não é alvo), X = maior valor de mana entre os cards revelados por todos os jogadores. Antes o dano pedia alvo ao controlador.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Niv-Mizzet, Guildpact",
@@ -2196,10 +2196,10 @@
   },
   {
    "carta": "Guff Rewrites History",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 293,
-   "motivo": "para cada jogador, escolher alvo daquele jogador, embaralhar e cada um exila até um card não terreno e o conjura: falta alvo por jogador com efeito por jogador (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "Cada permanente não terreno volta ao grimório do dono, que embaralha; depois cada jogador que controlava uma delas exila do topo do próprio grimório até achar um card não terreno, pode conjurá-lo sem pagar o custo e põe o resto no fundo em ordem aleatória.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Equipoise",
@@ -2709,10 +2709,10 @@
   },
   {
    "carta": "Danse Macabre",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 379,
-   "motivo": "cada jogador sacrifica, rolagem d20 somada à resistência do sacrificado e devolver cards \"postos no cemitério desta forma\": o motor não liga os cards sacrificados por todos à rolagem (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "Cada jogador sacrifica uma criatura não ficha; o d20 soma só a resistência da criatura que você sacrificou (mesmo de outro dono); com 1–14 você devolve um card de criatura posto num cemitério assim, com 15+ até dois, escolhidos na resolução e sob seu controle.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Rarity",
@@ -2856,10 +2856,10 @@
   },
   {
    "carta": "The Wedding of River Song",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 404,
-   "motivo": "duas peças faltam: \"Then target opponent does the same\" precisa declarar o oponente como alvo no meio da cadeia e repetir para ele o compra-e-exila (escolhendo na mão dele), e hoje vira Unimplemented de propósito; e \"Cards exiled this way that don't have suspend gain suspend\" precisa de uma condição por carta exilada (o parser recusa de propósito).",
-   "branch": "card/mf-cobertura-20261223-jog13"
+   "motivo": "Você compra dois e pode exilar um card não terreno da mão com marcadores de tempo iguais ao valor de mana; depois o oponente alvo faz o mesmo; os cards exilados pelos dois que não têm suspender ganham suspender; depois viagem no tempo.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Blackmail",
@@ -3210,10 +3210,10 @@
   },
   {
    "carta": "Collision of Realms",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 458,
-   "motivo": "\"Each player who shuffled a nontoken creature into their library this way reveals cards ...\": o filtro de jogador \"this way\" não distingue fichas de não fichas, e a frase não é lida",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "motivo": "Cada jogador embaralha no grimório as criaturas que possui; só quem embaralhou uma criatura não ficha (inclusive uma que outro jogador controlava) revela até achar uma criatura, põe-na no campo e o resto no fundo em ordem aleatória. Antes o sujeito \"cada jogador que embaralhou\" não era lido e o conjunto embaralhado não era publicado quando cada jogador age em seu assento.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Mages' Contest",
@@ -3503,10 +3503,10 @@
   },
   {
    "carta": "Seize the Spotlight",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 5,
-   "motivo": "ganho de controle distribuído por jogador conforme a escolha de cada um (lacuna fan_out_control_boundary) não tem representação (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261218-cel1"
+   "motivo": "Escolha por jogador que escolheu fame: o conjurador escolhe a criatura na resolução; fortune dá compra e Tesouro ao conjurador.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Inniaz, the Gale Force",
@@ -3674,8 +3674,8 @@
    "carta": "Eumidian Wastewaker",
    "estado": "bloqueada",
    "grupo": 76,
-   "motivo": "\"you and defending player each discard a card or sacrifice a permanent\" é recusado de propósito (seat_order_is_unobservable): uma escolha entre descartar e sacrificar feita jogador por jogador é observável, e CR 101.4 pede as escolhas em ordem APNAP antes das ações; o coordenador existe só para o sacrifício sozinho. Depois, \"a card for each land card put into a graveyard this way\" teria de contar as cartas das duas ações",
-   "branch": "card/mf-cobertura-20261224-jog17"
+   "motivo": "Falta coordenar a escolha simultânea (CR 101.4/101.4a): cada jogador escolhe em ordem APNAP entre descartar (o card é escolhido em segredo) ou sacrificar, e só depois tudo acontece ao mesmo tempo; hoje o motor resolve um jogador por vez e revela o card descartado antes de o outro escolher.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Reins of Power",
@@ -3826,10 +3826,10 @@
   },
   {
    "carta": "Selective Obliteration",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 145,
-   "motivo": "a cor escolhida por cada jogador fica nos atributos escolhidos do card (ChosenAttribute::Color) sem registro de quem escolheu, então \"only the color its controller chose\" não tem como comparar a permanente com a escolha do controlador dela; falta guardar a escolha por jogador e um filtro \"é só da cor escolhida pelo seu controlador\" (CR 105.2 + CR 608.2c), e o \"unless it's colorless or …\" ainda vira Unimplemented",
-   "branch": "card/mf-cobertura-20261225-jog18"
+   "motivo": "Cada jogador escolhe uma cor; depois cada permanente é exilada, exceto as incolores e as que têm só a cor escolhida pelo próprio controlador, num único exílio.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Starving Revenant",
@@ -4664,9 +4664,10 @@
   },
   {
    "carta": "Conundrum Sphinx",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 12,
-   "motivo": "\"If the card a player revealed has the name they chose … If it doesn't, … bottom\": a condição dá para ler (o motor já tem o filtro de nome escolhido), mas o \"each player reveals\" move as cartas reveladas de todos num lote só, sem condição por carta, e o nome escolhido fica um só por fonte, não um por jogador. Hoje toda carta revelada vai para a mão (erro calado) (lacuna confirmada no parser atual)"
+   "motivo": "Cada jogador escolhe o próprio nome; a carta revelada por cada jogador é comparada com o nome que ele escolheu e vai para a mão ou para o fundo do grimório dele.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Khârn the Betrayer",
@@ -5709,9 +5710,10 @@
   },
   {
    "carta": "Augusta, Order Returned",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 688,
-   "motivo": "\"each player exiles a card … When one or more nonland cards are exiled this way\": produtor por jogador criaria um reflexo por jogador; recusado de propósito (lacuna confirmada no parser atual)"
+   "motivo": "Cada jogador exila uma carta do próprio cemitério; um único gatilho reflexo conta as cartas não-terreno exiladas por todos e põe esse número de marcadores +1/+1 na criatura atacante alvo.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Bloodthirsty Adversary",
@@ -6484,10 +6486,10 @@
   },
   {
    "carta": "Mutalith Vortex Beast",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 3,
-   "motivo": "\"flip a coin for each opponent you have ... For each flip you lose, this creature deals 3 damage to that player\": a moeda por oponente vira uma moeda só; mesmo a forma \"For each opponent, flip a coin\" repete sem ligar o oponente da vez, e \"that player\" no ramo de perda vira o jogador do gatilho (numa entrada, o próprio controlador)",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "motivo": "Ao entrar, lança uma moeda por oponente; cada moeda ganha compra um card para o controlador e cada moeda perdida causa 3 de dano ao oponente daquela moeda.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Lucy MacLean, Positively Armed",
@@ -7858,9 +7860,9 @@
   },
   {
    "carta": "Breeches, Brazen Plunderer",
-   "estado": "bloqueada",
-   "motivo": "\"exile the top card of each of those opponents' libraries\" pede um escopo de jogador que ainda não existe: os oponentes atingidos no lote de dano do gatilho (\"one or more Pirates … deal damage to your opponents\"). Só existe a contagem desses jogadores (EventContextPlayerCount), não o conjunto como escopo; PlayerFilter::OpponentDealtDamage lê o turno inteiro, o que pegaria oponentes atingidos antes. Hoje o exílio cai num alvo vazio (ChangeZone sobre Any)",
-   "branch": "card/mf-cobertura-20261224-jog17"
+   "estado": "corrigida",
+   "motivo": "Quando Piratas causam dano a oponentes no mesmo lote, o topo do grimório de cada oponente atingido é exilado; quem controla Breeches pode jogar essas cartas no turno, gastando mana como se fosse de qualquer cor.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Chain Assassination",
