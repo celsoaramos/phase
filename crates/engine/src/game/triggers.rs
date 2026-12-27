@@ -21074,6 +21074,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         // on both legs (not resolution-scoped like the linked-exile family).
         | QuantityRef::DeployedBossCount
         | QuantityRef::BasicLandTypeCount { .. }
+        | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -21148,6 +21149,9 @@ fn card_type_set_source_binding_diverges(
                     &CardTypeSetSource::targeted_objects_filter(slot),
                     reader,
                 ),
+                CardTypeSetSource::CostPaidObjects => {
+                    filter_binding_diverges(&CardTypeSetSource::cost_paid_objects_filter(), reader)
+                }
                 // Unrolled by the walker; never reaches this arm.
                 CardTypeSetSource::AnyOf { .. } => false,
             };
@@ -28668,8 +28672,8 @@ pub mod tests {
         assert!(state.pending_trigger_event_batch.is_empty());
         assert!(!state.stack_trigger_firings.contains_key(&vanished_entry));
         assert_eq!(
-            state.pending_trigger_abandons,
-            vec!["Vanished trigger source (stack entry 99)"],
+            state.pending_trigger_abandons.as_slice(),
+            ["Vanished trigger source (stack entry 99)"],
         );
         assert!(
             !facts.receipt_terminalized(origin),

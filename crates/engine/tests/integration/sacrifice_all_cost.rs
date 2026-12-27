@@ -274,10 +274,16 @@ fn cast_soulblast_beside(
 
 #[test]
 fn soulblast_over_a_member_that_cannot_be_sacrificed_is_unpayable() {
-    let (runner, spell, vanilla, result) = cast_soulblast_beside(true);
+    let (mut runner, spell, vanilla, result) = cast_soulblast_beside(true);
 
+    // CR 601.2c + CR 601.2h: the target is chosen before the cost is paid;
+    // paying the cost is refused (CR 118.3), so the cast is undone.
+    result.expect("the cast is offered");
+    let result = runner.act(GameAction::ChooseTarget {
+        target: Some(TargetRef::Player(P1)),
+    });
     let Err(EngineError::ActionNotAllowed(message)) = result else {
-        panic!("the cast must be refused, got {result:?}");
+        panic!("the cost must be refused, got {result:?}");
     };
     assert_eq!(
         message,

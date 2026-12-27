@@ -1313,6 +1313,11 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
     if has_enters_with_counter_tokens(lower) {
         return true;
     }
+    // CR 614.1c + CR 613.4b: "As ~ enters, sacrifice any number of … . ~'s power
+    // becomes the total power of those …" (Dracoplasm).
+    if super::oracle_replacement::is_as_enters_sacrifice_then_set_pt(lower) {
+        return true;
+    }
     if scan_contains(lower, "tapped for mana") && scan_contains(lower, "instead") {
         return true;
     }

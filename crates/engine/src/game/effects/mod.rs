@@ -30605,6 +30605,66 @@ fn join_token_population_on_resume(state: &mut GameState, chain: &ResolvedAbilit
 /// whether or not its branch runs). Building the copy here keeps it out of
 /// that frame, leaving a pointer behind.
 #[inline(never)]
+/// CR 608.2b + CR 608.2c: an instruction that reads the earlier targets
+/// (`ParentTarget`) under the random selection mode ("destroy one of them at
+/// random") chooses among the ability's declared object targets — every
+/// declared slot, since "them" names all of them ("choose target nonland
+/// permanent you control and up to two target nonland permanents you don't
+/// control" — Capricious Efreet) — that are still legal: a target that was
+/// illegal as the ability began to resolve, or has left its zone, is not a
+/// candidate. `None` when the node is not that shape.
+pub(crate) fn random_parent_pick_candidates(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> Option<Vec<(TargetRef, Option<ObjectIncarnationRef>)>> {
+    if !matches!(
+        ability.target_selection_mode,
+        crate::types::ability::TargetSelectionMode::Random
+    ) || ability.effect.target_filter() != Some(&TargetFilter::ParentTarget)
+    {
+        return None;
+    }
+    let declared = (0..)
+        .take_while(|&index| {
+            crate::game::targeting::resolve_parent_slot_from_root(state, ability, index).is_some()
+        })
+        .count();
+    let mut candidates: Vec<(TargetRef, Option<ObjectIncarnationRef>)> = (0..declared)
+        .filter_map(|index| {
+            crate::game::targeting::resolve_live_parent_slot_entry_from_root(state, ability, index)
+        })
+        .filter(|entry| matches!(entry.target, TargetRef::Object(_)))
+        .map(|entry| (entry.target, entry.pin))
+        .collect();
+    candidates.dedup_by(|a, b| a.0 == b.0);
+    Some(candidates)
+}
+
+/// CR 608.2c: the game performs the random pick of
+/// [`random_parent_pick_candidates`] as the instruction is performed, binding
+/// the node to the one chosen target (or to nothing when none is left).
+#[inline(never)]
+fn random_parent_target_pick(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+) -> Option<Box<ResolvedAbility>> {
+    let mut candidates = random_parent_pick_candidates(state, ability)?;
+    let chosen = if candidates.is_empty() {
+        Vec::new()
+    } else {
+        let index = rand::Rng::random_range(
+            state
+                .rng
+                .draw(crate::types::game_state::RandomDraw::Outcome),
+            0..candidates.len(),
+        );
+        vec![candidates.swap_remove(index)]
+    };
+    Some(rebound_ability(ability, |owned| {
+        owned.replace_target_occurrences(chosen);
+    }))
+}
+
 fn rebound_ability(
     ability: &ResolvedAbility,
     rebind: impl FnOnce(&mut ResolvedAbility),
@@ -32086,6 +32146,11 @@ fn resolve_chain_body(
     });
     let random_choice_resolved = random_choice_owned.is_some();
     let ability = random_choice_owned.as_deref().unwrap_or(ability);
+    // CR 608.2b + CR 608.2c: "Destroy one of them at random" (Capricious
+    // Efreet, Wild Swing) acts on one of the earlier targets, picked by the
+    // game as this instruction is performed, from those still legal.
+    let random_parent_pick = random_parent_target_pick(state, ability);
+    let ability = random_parent_pick.as_deref().unwrap_or(ability);
 
     if effect_depends_on_missing_chosen_player(ability) {
         state.cost_payment_failed_flag = true;
@@ -37410,6 +37475,10 @@ fn resolve_chain_body(
                     if crate::game::targeting::resolve_live_parent_slot_from_root(state, sub, *index)
                         .is_some()
             )
+            // CR 608.2c: nor does it erase the other declared targets a random
+            // "one of them" picks from (Capricious Efreet with no opposing target).
+            && !random_parent_pick_candidates(state, sub)
+                .is_some_and(|candidates| !candidates.is_empty())
             // CR 608.2c: publish the selected operation's empty owner set before
             // its terminal shuffle can read a previous instruction's owners.
             && !is_selected_owner_library_shuffle_operation(sub)
@@ -40948,7 +41017,9 @@ pub(crate) fn expand_per_counter(base: &AbilityCost, n: u32) -> AbilityCost {
                     bounds: crate::types::ability::CostObjectCount::Exactly { count },
                 } => SacrificeRequirement::count(count.saturating_mul(n)),
                 SacrificeRequirement::ObjectCount {
-                    bounds: crate::types::ability::CostObjectCount::AtLeast { .. },
+                    bounds:
+                        crate::types::ability::CostObjectCount::AtLeast { .. }
+                        | crate::types::ability::CostObjectCount::AtMost { .. },
                 } => {
                     return AbilityCost::Unimplemented {
                         description: "Ranged sacrifice in a repeated effect cost".into(),

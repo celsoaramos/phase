@@ -9001,6 +9001,21 @@ pub(super) fn handle_resolution_choice(
                     ));
                 }
             }
+            // CR 608.2d + CR 107.3: an aggregate budget offered with a ChangeZone
+            // selection ("any number of cards with total mana value X or less")
+            // makes an over-budget set an illegal option.
+            if matches!(effect_kind, EffectKind::ChangeZone)
+                && !is_cost_payment
+                && mass_library_order.is_none()
+            {
+                crate::game::ability_utils::validate_selection_budget(
+                    state,
+                    &chosen,
+                    state.zone_choice_selection_constraints.as_slice(),
+                )?;
+            }
+            // The answer is accepted: the budget belonged to this prompt alone.
+            state.zone_choice_selection_constraints.clear();
 
             // CR 608.2c: For an up-to choice ("You may put a card from among
             // them into your hand. If you don't, ..."), the validated selection

@@ -4034,8 +4034,25 @@ fn detect_dynamic_qty(
     // `properties[].prop`) as dynamic quantities, and suppressed both cards' real warnings.
     // Boing! lowers "scry a number of cards equal to the result" to `Scry { count: Fixed(1) }`
     // — the quantity IS dropped, and the warning it silenced was a true positive.
-    if evidence.any_quantity_ref(|_| true)
-        || evidence.any_quantity_expr(|q| !matches!(q, QuantityExpr::Fixed { .. }))
+    // CR 705.2: no `QuantityRef` counts lost flips, so "for each flip you
+    // lose" is never carried; a won-flip count beside it in the same unit
+    // (Mutalith Vortex Beast) must not discharge it.
+    let lost_flip_count = scan_at_word_boundaries(marker_text, |input: &str| {
+        value(
+            (),
+            (
+                tag::<_, _, OracleError<'_>>("for each "),
+                alt((tag("flips"), tag("flip"))),
+                tag(" you "),
+                alt((tag("lost"), tag("lose"))),
+            ),
+        )
+        .parse(input)
+    })
+    .is_some();
+    if !lost_flip_count
+        && (evidence.any_quantity_ref(|_| true)
+            || evidence.any_quantity_expr(|q| !matches!(q, QuantityExpr::Fixed { .. })))
     {
         return;
     }
@@ -22751,7 +22768,7 @@ mod name_flip_vote_exemption_tests {
     }
 
     /// The number of `Effect::FlipCoins` in `parsed` whose `win_effect` slot is
-    /// filled (the reach guard of the fence below).
+    /// filled (the guard of the won-flip count test below).
     fn flip_win_effect_count(parsed: &ParsedAbilities) -> usize {
         fn per_def(def: &AbilityDefinition) -> usize {
             let mut count = 0usize;
@@ -22772,44 +22789,45 @@ mod name_flip_vote_exemption_tests {
         root_aware_count(parsed, per_def)
     }
 
-    /// The fence: `FlipCoins` runs its count-one reward once per won flip, so
-    /// these printed cards still resolve wrongly (Crazed Firecat with Hardened
-    /// Scales gets six counters, not four; Mirror March's copies enter one at a
-    /// time; Goblin Traprunner's token is not offered its defender choice and a
-    /// replacement prompt drops the rest of its run). The detector must keep
-    /// reporting their per-win quantifier until the reward uses the aggregate
-    /// win count; adding an exemption back fails this test. Reach guard: the
-    /// audit ran and the parse holds the `FlipCoins` carrier that an exemption
-    /// would have trusted.
+    /// CR 705.2 + CR 608.2c: "for each flip you win/won" is the run's won-flip
+    /// count, read once after the run, so these printed cards no longer hang a
+    /// per-win reward on `FlipCoins` (Crazed Firecat's counters arrive in one
+    /// event — four with Hardened Scales after three wins, not six; Mirror
+    /// March's copies and Goblin Traprunner's tokens enter together) and the
+    /// detector has no per-win quantifier left to report. Reach guard: the
+    /// audit ran.
     #[test]
-    fn per_win_coin_flip_quantifiers_stay_reported() {
+    fn per_win_coin_flip_quantifiers_count_after_the_run() {
         for card in [GOBLIN_TRAPRUNNER, MIRROR_MARCH, CRAZED_FIRECAT] {
             let parsed = parse(&card);
             assert!(audit_ran(&parsed), "{}", card.name);
             assert_eq!(
                 flip_win_effect_count(&parsed),
-                1,
-                "{}: the parse carries the per-win FlipCoins",
+                0,
+                "{}: no per-win FlipCoins branch",
                 card.name
             );
             assert!(
-                warns(&parsed, "DynamicQty"),
-                "{}: the per-win quantifier must stay reported",
-                card.name
+                !warns(&parsed, "DynamicQty"),
+                "{}: the won-flip count is represented: {:?}",
+                card.name,
+                parsed.parse_warnings
             );
         }
     }
 
-    /// Mutalith Vortex Beast ("for each flip you lose") and Ral Zarek ("for each
-    /// coin that comes up heads") are not per-win quantifiers: they report today
-    /// and must keep doing so if the per-win shape is ever exempted again.
+    /// Mutalith Vortex Beast's "for each flip you lose" has no lost-flip count:
+    /// it reports even beside the represented won-flip count of its other
+    /// sentence. Ral Zarek's "for each coin that comes up heads" is the run's
+    /// heads count (CR 705.2), so it is carried and does not report.
     #[test]
-    fn other_for_each_flip_clauses_keep_warning() {
-        for card in [MUTALITH_VORTEX_BEAST, RAL_ZAREK] {
-            let parsed = parse(&card);
-            assert!(audit_ran(&parsed), "{}", card.name);
-            assert!(warns(&parsed, "DynamicQty"), "{}", card.name);
-        }
+    fn lost_flip_quantifier_keeps_warning() {
+        let parsed = parse(&MUTALITH_VORTEX_BEAST);
+        assert!(audit_ran(&parsed));
+        assert!(warns(&parsed, "DynamicQty"), "{:?}", parsed.parse_warnings);
+        let parsed = parse(&RAL_ZAREK);
+        assert!(audit_ran(&parsed));
+        assert!(!warns(&parsed, "DynamicQty"), "{:?}", parsed.parse_warnings);
     }
 
     #[test]

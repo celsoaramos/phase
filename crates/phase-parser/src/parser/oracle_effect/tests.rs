@@ -862,20 +862,41 @@ fn total_mana_value_return_targeted_and_per_card_siblings_shape() {
 }
 
 /// SHAPE: a dynamic untargeted budget is not claimed by the fixed-budget subset
-/// lowering; it reaches the shared aggregate-selection refusal, never a zero cap.
+/// lowering; it rides the resolution-time selection as an aggregate constraint
+/// (CR 608.2d), never a zero cap. A descriptor power budget takes the same path.
 #[test]
-fn total_mana_value_return_dynamic_untargeted_budget_is_honest_gap() {
-    let parsed = parse_oracle_text(
-        "Return any number of creature cards with total mana value X or less from your graveyard to the battlefield.",
-        "Dynamic aggregate return", &[], &["Sorcery".to_string()], &[],
-    );
-    assert_eq!(parsed.abilities.len(), 1);
-    assert!(
-        matches!(parsed.abilities[0].effect.as_ref(), Effect::Unimplemented { name, .. }
-        if name == super::lower::UNENFORCED_AGGREGATE_RESOLUTION_SELECTION_GAP),
-        "{:?}",
-        parsed.abilities[0].effect
-    );
+fn total_return_dynamic_untargeted_budget_rides_the_resolution_selection() {
+    for (text, property) in [
+        (
+            "Return any number of creature cards with total mana value X or less from your graveyard to the battlefield.",
+            crate::types::ability::ObjectProperty::ManaValue,
+        ),
+        (
+            "Return any number of other creature cards with total power X or less from your graveyard to the battlefield.",
+            crate::types::ability::ObjectProperty::Power,
+        ),
+    ] {
+        let parsed = parse_oracle_text(
+            text, "Dynamic aggregate return", &[], &["Sorcery".to_string()], &[],
+        );
+        assert_eq!(parsed.abilities.len(), 1, "{text}");
+        let ability = &parsed.abilities[0];
+        assert!(
+            matches!(ability.effect.as_ref(), Effect::ChangeZone { origin: Some(Zone::Graveyard),
+                destination: Zone::Battlefield, .. }),
+            "{text}: {:?}",
+            ability.effect
+        );
+        assert_eq!(ability.target_choice_timing, TargetChoiceTiming::Resolution, "{text}");
+        assert!(
+            matches!(ability.target_constraints.as_slice(),
+                [crate::types::game_state_kinds::TargetSelectionConstraint::Total {
+                    property: found, comparator: crate::types::ability::Comparator::LE, ..
+                }] if *found == property),
+            "{text}: {:?}",
+            ability.target_constraints
+        );
+    }
 }
 
 /// SHAPE: an unconsumed destination rider fails closed; a rider the shared
@@ -13193,6 +13214,43 @@ fn effect_exile_target_opponent_graveyard_is_change_zone_all() {
             ),
             "exile target opponent's graveyard should be ChangeZoneAll with origin=Graveyard, got {e:?}"
         );
+}
+
+/// CR 115.1 + CR 400.12: "target opponent's <zone>" declares one opponent and
+/// moves only the cards that player owns there (Assimilation Assessor), the
+/// same population as "all cards from target opponent's <zone>"; the bare
+/// player form keeps its player target.
+#[test]
+fn exile_target_opponents_zone_targets_that_opponents_cards() {
+    for (text, zone) in [
+        ("exile target opponent's graveyard", Zone::Graveyard),
+        ("exile target opponent's hand", Zone::Hand),
+    ] {
+        let e = parse_effect(text);
+        let Effect::ChangeZoneAll {
+            origin,
+            target: TargetFilter::Typed(typed),
+            ..
+        } = &e
+        else {
+            panic!("{text}: expected a typed mass move, got {e:?}");
+        };
+        assert_eq!(*origin, Some(zone), "{text}");
+        assert_eq!(typed.controller, None, "{text}");
+        assert!(
+            typed.properties.contains(&FilterProp::Owned {
+                controller: ControllerRef::TargetOpponent
+            }),
+            "{text}: {typed:?}"
+        );
+    }
+    assert!(matches!(
+        parse_effect("exile target player's graveyard"),
+        Effect::ChangeZoneAll {
+            target: TargetFilter::Player,
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -44491,39 +44549,43 @@ fn extra_turn_count_rejects_values_above_i32_max() {
     ));
 }
 
+/// CR 705.2 + CR 500.7: "take an extra turn after this one for each coin that
+/// comes up heads" (Ral Zarek) is one extra-turn instruction counted by the
+/// run's heads after the five flips, not a per-heads branch of the run.
 #[test]
-fn ral_zarek_coin_result_shell_preserves_singular_extra_turn_count() {
+fn ral_zarek_extra_turns_count_the_heads_after_the_run() {
     let def = parse_effect_chain(
         "Flip five coins. Take an extra turn after this one for each coin that comes up heads.",
         AbilityKind::Activated,
     );
     let Effect::FlipCoins {
         flips: CoinFlipRun::Exactly { count },
-        win_effect: Some(win_effect),
+        win_effect: None,
         lose_effect: None,
         ..
     } = def.effect.as_ref()
     else {
-        panic!("expected FlipCoins, got {:?}", def.effect);
+        panic!(
+            "expected FlipCoins without a per-heads branch, got {:?}",
+            def.effect
+        );
     };
     assert_eq!(count, &QuantityExpr::Fixed { value: 5 });
-    assert!(matches!(
-        win_effect.effect.as_ref(),
-        Effect::ExtraTurn {
-            target: TargetFilter::Controller,
-            count: QuantityExpr::Fixed { value: 1 },
-        }
-    ));
-}
-
-#[test]
-fn coin_heads_quantifier_uses_the_final_for_each_clause() {
-    assert_eq!(
-        strip_trailing_coin_heads_quantifier(
-            "For each player, draw a card for each coin that comes up heads."
+    let turns = def.sub_ability.as_deref().expect("the extra turns follow");
+    assert!(
+        matches!(
+            turns.effect.as_ref(),
+            Effect::ExtraTurn {
+                target: TargetFilter::Controller,
+                count: QuantityExpr::Ref {
+                    qty: QuantityRef::CoinFlipsWon
+                },
+            }
         ),
-        Some("For each player, draw a card")
+        "{:?}",
+        turns.effect
     );
+    assert!(turns.repeat_for.is_none());
 }
 
 #[test]
@@ -62135,52 +62197,42 @@ fn labeled_choice_parses_master_of_ceremonies_choose_clause() {
     }
 }
 
-/// CR 705 + CR 614.10: Ral Zarek, Guest Lecturer [-7] — "Flip five coins.
+/// CR 705.2 + CR 614.10: Ral Zarek, Guest Lecturer [-7] — "Flip five coins.
 /// Target opponent skips their next X turns, where X is the number of coins
-/// that came up heads." parses into a single `FlipCoins { count: 5,
-/// win_effect: SkipNextTurn { opponent, 1 } }`. The heads-count multiplier
-/// comes from the outer `FlipCoins` loop invoking the win_effect once per
-/// heads — the inner SkipNextTurn.count is normalized to 1.
+/// that came up heads." The run keeps no per-heads branch; X binds to the
+/// heads count, read once after the five flips.
 #[test]
 fn ral_zarek_flip_five_coins_skip_turn_per_heads() {
     let def = parse_effect_chain(
             "Flip five coins. Target opponent skips their next X turns, where X is the number of coins that came up heads.",
             AbilityKind::Activated,
         );
-
     let Effect::FlipCoins {
         flips: CoinFlipRun::Exactly { count },
-        win_effect,
-        lose_effect,
+        win_effect: None,
+        lose_effect: None,
         ..
     } = &*def.effect
     else {
-        panic!("expected FlipCoins, got {:?}", def.effect);
+        panic!("expected FlipCoins without branches, got {:?}", def.effect);
     };
-
-    assert_eq!(
-        count,
-        &crate::types::ability::QuantityExpr::Fixed { value: 5 },
-        "expected 5-flip count",
-    );
-    assert!(lose_effect.is_none(), "no lose_effect expected");
-
-    let win = win_effect
-        .as_ref()
-        .expect("win_effect should carry the SkipNextTurn")
-        .as_ref();
+    assert_eq!(count, &QuantityExpr::Fixed { value: 5 });
+    let skip = def
+        .sub_ability
+        .as_deref()
+        .expect("the skip follows the run");
     let Effect::SkipNextTurn {
         target: skip_target,
         count: skip_count,
-    } = &*win.effect
+    } = &*skip.effect
     else {
-        panic!("expected SkipNextTurn as win_effect, got {:?}", win.effect);
+        panic!("expected SkipNextTurn, got {:?}", skip.effect);
     };
-    // count normalized to 1 because outer FlipCoins already loops per heads.
     assert_eq!(
         skip_count,
-        &crate::types::ability::QuantityExpr::Fixed { value: 1 },
-        "inner skip count must be normalized to 1",
+        &QuantityExpr::Ref {
+            qty: QuantityRef::CoinFlipsWon
+        }
     );
     assert!(
         matches!(
@@ -62280,9 +62332,9 @@ fn single_flip_does_not_absorb_a_following_clause() {
         "the clause moved into win_effect"
     );
 
-    // Positive sibling: an until-loss run absorbs its per-win clause.
+    // Positive sibling: an until-loss run absorbs its unquantified next clause.
     let def = parse_effect_chain(
-        "Flip a coin until you lose a flip. For each flip you won, draw a card.",
+        "Flip a coin until you lose a flip. Draw a card.",
         AbilityKind::Spell,
     );
     let Effect::FlipCoins {
@@ -62298,12 +62350,42 @@ fn single_flip_does_not_absorb_a_following_clause() {
     };
     assert!(
         matches!(&*win.effect, Effect::Draw { .. }),
-        "the until-loss run absorbs its per-win clause, got {:?}",
+        "the until-loss run absorbs its next clause, got {:?}",
         win.effect
     );
     assert!(
         def.sub_ability.is_none(),
         "the clause moved into win_effect"
+    );
+
+    // CR 705.2 + CR 608.2c: "for each flip you won" is a count read after the
+    // run, so that clause stays a sibling scaled by the won flips.
+    let def = parse_effect_chain(
+        "Flip a coin until you lose a flip. For each flip you won, draw a card.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(
+            &*def.effect,
+            Effect::FlipCoins {
+                flips: CoinFlipRun::UntilLoss { .. },
+                win_effect: None,
+                ..
+            }
+        ),
+        "{:?}",
+        def.effect
+    );
+    let draw = def
+        .sub_ability
+        .as_deref()
+        .expect("the counted draw follows");
+    assert!(matches!(&*draw.effect, Effect::Draw { .. }), "{draw:?}");
+    assert_eq!(
+        draw.repeat_for,
+        Some(QuantityExpr::Ref {
+            qty: QuantityRef::CoinFlipsWon
+        })
     );
 
     // Positive sibling: a single flip still merges explicit win/lose branch stubs.
@@ -127491,5 +127573,74 @@ fn those_players_control_counts_the_declared_player_targets() {
             json.contains("DeclaredPlayers") && !json.contains("Unimplemented"),
             "{name}: {json}"
         );
+    }
+}
+
+/// CR 705.2 + CR 608.2c: "for each flip you win/won" is a count of the run's
+/// won flips, read once after the run — the scaled instruction is a sibling of
+/// the flip run, never its per-win branch (Goblin Traprunner, Flock of Rabid
+/// Sheep, Crazed Firecat, Mirror March).
+#[test]
+fn for_each_flip_won_counts_after_the_run() {
+    let won = QuantityExpr::Ref {
+        qty: QuantityRef::CoinFlipsWon,
+    };
+    for (name, text, types, subtypes) in [
+        (
+            "Goblin Traprunner",
+            "Whenever this creature attacks, flip three coins. For each flip you win, create a 1/1 red Goblin creature token that's tapped and attacking.",
+            "Creature",
+            "Goblin",
+        ),
+        (
+            "Flock of Rabid Sheep",
+            "Flip X coins. For each flip you win, create a 2/2 green Sheep creature token named Rabid Sheep.",
+            "Sorcery",
+            "",
+        ),
+        (
+            "Crazed Firecat",
+            "When this creature enters, flip a coin until you lose a flip. Put a +1/+1 counter on this creature for each flip you won.",
+            "Creature",
+            "Cat",
+        ),
+        (
+            "Mirror March",
+            "Whenever a nontoken creature you control enters, flip a coin until you lose a flip. For each flip you won, create a token that's a copy of that creature. Those tokens gain haste. Exile them at the beginning of the next end step.",
+            "Enchantment",
+            "",
+        ),
+    ] {
+        let subtypes: Vec<String> = if subtypes.is_empty() {
+            vec![]
+        } else {
+            vec![subtypes.to_string()]
+        };
+        let parsed = parse_oracle_text(text, name, &[], &[types.to_string()], &subtypes);
+        let root = parsed
+            .triggers
+            .first()
+            .and_then(|trigger| trigger.execute.as_deref())
+            .or_else(|| parsed.abilities.first())
+            .unwrap_or_else(|| panic!("{name}: no ability"));
+        let Effect::FlipCoins {
+            win_effect: None,
+            lose_effect: None,
+            ..
+        } = root.effect.as_ref()
+        else {
+            panic!("{name}: the run keeps no per-win branch: {root:#?}");
+        };
+        let next = root
+            .sub_ability
+            .as_deref()
+            .unwrap_or_else(|| panic!("{name}: the counted instruction follows the run"));
+        let counted = match next.effect.as_ref() {
+            Effect::Token { count, .. }
+            | Effect::PutCounter { count, .. }
+            | Effect::CopyTokenOf { count, .. } => *count == won && next.repeat_for.is_none(),
+            other => panic!("{name}: unexpected instruction {other:?}"),
+        };
+        assert!(counted, "{name}: counted by the won flips: {next:#?}");
     }
 }

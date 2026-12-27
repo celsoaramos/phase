@@ -66,7 +66,7 @@ use lower::{
     strip_for_each_opponent_who_doesnt, strip_for_each_prefix, strip_for_each_repeat_suffix,
     strip_leading_duration, strip_leading_quantifier, strip_leading_return_destination_ext,
     strip_leading_sequence_connector, strip_optional_effect_prefix, strip_player_scope_subject,
-    strip_redundant_flip_win_quantifier, strip_repeat_count_suffix, strip_return_destination_ext,
+    strip_repeat_count_suffix, strip_return_destination_ext,
     strip_return_destination_ext_with_remainder, strip_temporal_prefix, strip_temporal_suffix,
     strip_terminal_where_x, trim_dangling_target_word, try_parse_damage,
     try_parse_damage_with_remainder, try_parse_distribute_counters, try_parse_distribute_damage,
@@ -21980,10 +21980,8 @@ fn parse_skip_step_name(input: &str) -> OracleResult<'_, StepSkipTarget> {
 ///   - "target opponent skips their next turn" → Opponent-target, 1
 ///   - "target player skips their next turn" → Player-target, 1
 ///   - "target opponent skips their next N turns" → Opponent-target, N
-///   - "target opponent skips their next X turns, where X is the number of
-///     coins that came up heads" → Opponent-target, 1 (the heads-count
-///     multiplier is supplied by the outer `Effect::FlipCoins` loop, which
-///     invokes this handler once per heads).
+///   - "target opponent skips their next X turns, where X is …" → Opponent-target,
+///     X (the trailing "where X is" binds it — Ral Zarek, Guest Lecturer's heads count).
 fn try_parse_skip_next_turn(tp: TextPair) -> Option<ParsedEffectClause> {
     // Both subject forms share the count and `turn[s]` grammar below. Keep the
     // controller prefix in nom so plural counts use the same `parse_count_expr`
@@ -22055,26 +22053,6 @@ fn try_parse_skip_next_turn(tp: TextPair) -> Option<ParsedEffectClause> {
     {
         return None;
     }
-
-    // CR 705: "where X is the number of coins that came up heads" — the heads
-    // multiplier is supplied by the outer `Effect::FlipCoins` loop (one
-    // invocation per heads), so normalize the count to 1.
-    let trailing = after_turn_lower.trim_start_matches(|c: char| c == ',' || c.is_whitespace());
-    let is_heads_tail =
-        tag::<_, _, OracleError<'_>>("where x is the number of coins that came up heads")
-            .parse(trailing)
-            .is_ok();
-    let count = if matches!(
-        count,
-        QuantityExpr::Ref {
-            qty: QuantityRef::Variable { ref name },
-        } if name == "X"
-    ) && is_heads_tail
-    {
-        QuantityExpr::Fixed { value: 1 }
-    } else {
-        count
-    };
 
     Some(parsed_clause(Effect::SkipNextTurn { target, count }))
 }
@@ -22303,6 +22281,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::ZoneCardCount { .. }
         | QuantityRef::BasicLandTypeCount { .. }
+        | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::ExiledFromHandThisResolution
         // CR 608.2c: "that sticker" is the record the preceding PutSticker
         // instruction set, not a chain-local effect result; the object-scoped
@@ -33234,6 +33213,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::ExiledCardPower { .. }
             | QuantityRef::ZoneCardCount { .. }
             | QuantityRef::BasicLandTypeCount { .. }
+            | QuantityRef::UnlockedDoorCount { .. }
             | QuantityRef::TrackedSetSize
             | QuantityRef::FilteredTrackedSetSize { .. }
             | QuantityRef::ExiledFromHandThisResolution
@@ -55153,7 +55133,7 @@ fn def_slots_reference_triggering_batch(def: &AbilityDefinition) -> bool {
 /// from the context-free `TriggeringBatch` default to the chain-published set.
 /// A `source` the parser already committed to `ChainSet` (the explicit "those
 /// exiled cards" anaphor) is left alone — it named its set outright.
-fn rebind_tracked_aggregate_expr(expr: &mut QuantityExpr) {
+pub(crate) fn rebind_tracked_aggregate_expr(expr: &mut QuantityExpr) {
     match expr {
         QuantityExpr::Ref {
             qty: QuantityRef::PropertyAggregate(aggregate),
@@ -62410,44 +62390,6 @@ fn parse_reciprocal_graveyard_choice_ir(text: &str, kind: AbilityKind) -> Option
     })
 }
 
-/// CR 705.2: Strip a trailing per-head quantifier when a preceding `FlipCoins`
-/// instruction already supplies the per-head iteration. The chain consolidator
-/// installs the stripped instruction as `FlipCoins::win_effect`, so retaining a
-/// second quantity here would apply it twice.
-fn parse_coin_heads_quantifier(input: &str) -> OracleResult<'_, ()> {
-    value(
-        (),
-        (
-            tag::<_, _, OracleError<'_>>(" for each "),
-            alt((tag("coins"), tag("coin"))),
-            space1,
-            tag("that"),
-            space1,
-            alt((tag("comes"), tag("come"), tag("came"))),
-            space1,
-            tag("up"),
-            space1,
-            tag("heads"),
-            opt(tag(".")),
-        ),
-    )
-    .parse(input)
-}
-
-fn strip_trailing_coin_heads_quantifier(text: &str) -> Option<&str> {
-    let lower = text.to_ascii_lowercase();
-    let (_, base) = all_consuming(terminated(
-        recognize(many_till(
-            anychar,
-            peek(terminated(parse_coin_heads_quantifier, eof)),
-        )),
-        parse_coin_heads_quantifier,
-    ))
-    .parse(lower.as_str())
-    .ok()?;
-    Some(text[..base.len()].trim_end())
-}
-
 // CR 608.2c: only these explicit Hand-fold alternatives share one search result.
 // The A4 reveal caller retains its own unguarded, all-consuming eligibility gate.
 fn search_hand_fold_owners(non_absorbed: &[&ClauseIr]) -> Option<Vec<ClauseId>> {
@@ -64316,27 +64258,6 @@ fn parse_effect_chain_ir_body(
             );
             continue;
         }
-        let previous_is_multi_coin_flip = builder
-            .clauses()
-            .iter()
-            .rev()
-            .find(|clause| !matches!(clause.disposition, ClauseDisposition::Continue { .. }))
-            .is_some_and(|clause| {
-                // CR 705.1: only a multi-flip `Exactly` run owns a per-heads quantifier;
-                // a single flip and an until-loss run keep their pre-merge `false`.
-                matches!(
-                    &clause.parsed.effect,
-                    Effect::FlipCoins {
-                        flips: flips @ CoinFlipRun::Exactly { .. },
-                        ..
-                    } if !flips.is_single_flip()
-                )
-            });
-        let normalized_text = if previous_is_multi_coin_flip {
-            strip_trailing_coin_heads_quantifier(normalized_text).unwrap_or(normalized_text)
-        } else {
-            normalized_text
-        };
         let has_bare_recipient_counter_gate =
             crate::parser::oracle_nom::condition::is_leading_if_bare_recipient_counter_condition(
                 normalized_text,
@@ -66954,13 +66875,6 @@ fn parse_effect_chain_ir_body(
             || is_object_exiler_play_grant(&text.to_lowercase())
         {
             (None, text, None, None, None)
-        } else if let Some(stripped) = strip_redundant_flip_win_quantifier(&text) {
-            // CR 705.2: "for each flip you won, <effect>" (Mirror March) — the flip
-            // loop (`complete_run`) already runs the win effect once per win,
-            // so the quantifier is redundant. Drop it (no `repeat_for`) so the bare
-            // copy clause reaches `CopyTokenOf` instead of an `Unimplemented` "for"
-            // fallback (#5966).
-            (None, stripped, None, None, None)
         } else if let Some(body) = strip_for_each_chosen_set_member_prefix(&text, builder.clauses())
         {
             // CR 608.2c: one repetition per object the earlier choice put in
@@ -72061,6 +71975,11 @@ fn try_fold_token_repeat_into_count(effect: &mut Effect, qty: &QuantityExpr) -> 
             attach_to: None,
             ..
         } => count,
+        // CR 705.2 + CR 111.1: "for each flip you won, create a token that's a
+        // copy of that creature" (Mirror March) — the won-flip count binds no
+        // per-iteration referent, so every copy is of the same object and the
+        // copies are created together.
+        Effect::CopyTokenOf { count, .. } if is_resolution_flip_count(qty) => count,
         // CR 608.2c + CR 508.4: the donor is the same object for every
         // opponent — the linked exiled card, or the source itself (Shredder,
         // Shadow Master) — and the destination names the iterated player.
@@ -72092,6 +72011,17 @@ fn try_fold_token_repeat_into_count(effect: &mut Effect, qty: &QuantityExpr) -> 
     *count = qty.clone();
     rebind_iteration_destination(effect, qty);
     true
+}
+
+/// CR 705.2: a count of the flips won during this resolution ("for each flip
+/// you won") — read once after the run, it names no per-iteration referent.
+pub(super) fn is_resolution_flip_count(qty: &QuantityExpr) -> bool {
+    matches!(
+        qty,
+        QuantityExpr::Ref {
+            qty: QuantityRef::CoinFlipsWon
+        }
+    )
 }
 
 /// CR 608.2c: a "for each <players>" iteration folded into one token batch

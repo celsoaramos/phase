@@ -4580,6 +4580,15 @@ fn parse_for_each_clause_with_they_controller(
         });
     }
 
+    // CR 705.2 + CR 608.2c: "for each flip you won" / "for each coin that
+    // comes up heads" counts the run's flips; the instruction it scales is
+    // performed once, after the run (Mirror March, Goblin Traprunner, Ral Zarek).
+    if let Ok((_, qty)) =
+        all_consuming(nom_quantity::parse_coin_flip_count_noun).parse(lower.as_str())
+    {
+        return Some(qty);
+    }
+
     if let Ok((rest, qty)) =
         nom_quantity::parse_for_each_clause_ref_with_antecedents(clause, ctx, &antecedents)
     {

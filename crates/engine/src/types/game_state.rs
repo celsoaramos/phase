@@ -34846,6 +34846,14 @@ declare_game_state! {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub list_slot_choice_joins_chain_set: bool,
 
+    /// CR 608.2d + CR 107.3: the aggregate budget ("any number of cards with
+    /// total mana value X or less") of the resolution-time ChangeZone choice
+    /// now open, with its cap fixed when the choice was offered. A selection
+    /// that breaks it is not a legal option. Overwritten at every ChangeZone
+    /// prompt and cleared once an answer to it is accepted.
+    #[serde(default, skip_serializing_if = "LazyBoxedVec::is_empty")]
+    pub zone_choice_selection_constraints: LazyBoxedVec<TargetSelectionConstraint>,
+
     /// CR 608.2c: Isolated instruction-result records for every live resolving root.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub return_result_frames:
@@ -35359,8 +35367,11 @@ declare_game_state! {
     /// states reached at different times; a populated live state must still
     /// compare equal to snapshots taken before the abandon, or loop detection
     /// yields false negatives.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pending_trigger_abandons: Vec<String>,
+    ///
+    /// Lazily boxed (`LazyBoxedVec`, empty in every healthy game) to pay for
+    /// the inline budget of `zone_choice_selection_constraints`.
+    #[serde(default, skip_serializing_if = "LazyBoxedVec::is_empty")]
+    pub pending_trigger_abandons: LazyBoxedVec<String>,
 
     /// CR 732.2a: per-game runtime gate for the live combo (infinite-loop) detector.
     /// Default `Off` = exact pre-combo-detector behavior. This is the hot-path flag the
@@ -47152,6 +47163,7 @@ impl GameState {
             replacement_may_cost_paused: false,
             staged_population_parent: None,
             list_slot_choice_joins_chain_set: false,
+            zone_choice_selection_constraints: LazyBoxedVec::default(),
             replacement_destructions: None,
             deferred_entry_events: Vec::new(),
             unsettled_entry_batch_events: Vec::new(),
@@ -47514,7 +47526,7 @@ impl GameState {
             pending_unbounded_materialization: BTreeMap::new(),
             pending_materialization_count: BTreeMap::new(),
             unimplemented_oracle_ids: BTreeSet::new(),
-            pending_trigger_abandons: Vec::new(),
+            pending_trigger_abandons: LazyBoxedVec::default(),
             loop_detection: LoopDetectionMode::Off,
         }
     }
@@ -51516,6 +51528,8 @@ impl GameState {
             // object or incarnation id, so it is out of this class.
             staged_population_parent: _,
             list_slot_choice_joins_chain_set: _,
+            // Fixed caps over a characteristic: no object or incarnation id.
+            zone_choice_selection_constraints: _,
             replacement_destructions: _,
             pending_token_battlefield_entry: _,
             layers_dirty: _,
@@ -53175,6 +53189,8 @@ fn _gamestate_partition_is_total(s: &GameState) {
         replacement_may_cost_paused: _,
         staged_population_parent: _,
         list_slot_choice_joins_chain_set: _,
+        // Transient prompt budget, overwritten at every ChangeZone prompt.
+        zone_choice_selection_constraints: _,
         replacement_destructions: _,
         deferred_entry_events: _,
         unsettled_entry_batch_events: _,

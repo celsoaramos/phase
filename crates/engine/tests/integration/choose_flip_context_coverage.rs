@@ -21,10 +21,12 @@ use rand::Rng;
 const P2: PlayerId = PlayerId(2);
 const KRARK: &str = "If you would flip a coin, instead flip two coins and ignore one.";
 const TWO_CHOICES: &str = "Choose a creature you control and an opponent. Choose a player. Flip a coin. If you lose the flip, that player gains control of that creature.";
-// Per-head grammar from Ral Zarek; per-win grammar from Mirror March. The
-// chosen-player/object handoff is deliberately synthetic, as in TWO_CHOICES.
-const FLIP_N: &str = "Choose a creature you control and an opponent. Flip two coins. That opponent gains control of that creature for each coin that comes up heads.";
-const UNTIL_LOSE: &str = "Choose a creature you control and an opponent. Flip a coin until you lose a flip. For each flip you won, that opponent gains control of that creature.";
+// A flip run's unquantified next clause is its per-win branch ("for each flip
+// you won" / "for each coin that comes up heads" is a count read once, after
+// the run — CR 705.2 + CR 608.2c — so it no longer builds that branch).
+// The chosen-player/object handoff is deliberately synthetic, as in TWO_CHOICES.
+const FLIP_N: &str = "Choose a creature you control and an opponent. Flip two coins. That opponent gains control of that creature.";
+const UNTIL_LOSE: &str = "Choose a creature you control and an opponent. Flip a coin until you lose a flip. That opponent gains control of that creature.";
 
 struct Game {
     runner: GameRunner,

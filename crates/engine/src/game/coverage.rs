@@ -2184,6 +2184,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             // renderer below, which names the restriction.
             | CardTypeSetSource::TrackedSet { .. }
             | CardTypeSetSource::TargetedObjects { .. }
+            | CardTypeSetSource::CostPaidObjects
             | CardTypeSetSource::TurnJournal { .. }
             | CardTypeSetSource::AnyOf { .. } => {
                 format!(
@@ -2278,6 +2279,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 "basic land types among lands {}",
                 fmt_controller(controller)
             )
+        }
+        QuantityRef::UnlockedDoorCount { controller } => {
+            format!("unlocked doors among Rooms {}", fmt_controller(controller))
         }
         QuantityRef::DistinctColorsAmong { source, .. } => {
             format!(
@@ -3293,6 +3297,7 @@ fn fmt_characteristic_population(source: &CardTypeSetSource) -> String {
             None => "those cards".into(),
             Some(index) => format!("that card ({})", fmt_slot_label(*index)),
         },
+        CardTypeSetSource::CostPaidObjects => "the objects paid for its cost".into(),
         // CR 109.2: a set union renders as its members joined by "and", mirroring
         // the Oracle surface form ("permanents you control and spells you've cast
         // this turn").
@@ -13169,6 +13174,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::ZoneCardCount { .. }
         | QuantityRef::BasicLandTypeCount { .. }
+        | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
         | QuantityRef::FilteredTrackedSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
@@ -13763,6 +13769,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::ExiledCardPower { .. } => ("ExiledCardPower", Handled),
         QuantityRef::ZoneCardCount { .. } => ("ZoneCardCount", Handled),
         QuantityRef::BasicLandTypeCount { .. } => ("BasicLandTypeCount", Handled),
+        QuantityRef::UnlockedDoorCount { .. } => ("UnlockedDoorCount", Handled),
         QuantityRef::DistinctColorsAmong { source, .. } => {
             ("DistinctColorsAmong", batch_filter_support(source))
         }

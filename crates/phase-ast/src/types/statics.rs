@@ -1671,9 +1671,14 @@ pub enum StaticMode {
     /// permanents to cast spells or activate abilities." This does not stop
     /// life loss or effect-driven sacrifices; it is enforced only at cost
     /// payability/payment boundaries.
+    ///
+    /// CR 605.1a: `exemption` encodes "… or to activate abilities that aren't
+    /// mana abilities" (Karn's Sylex): a mana ability's cost stays payable.
     CantPayCost {
         who: ProhibitionScope,
         cost: CostPaymentProhibition,
+        #[serde(default)]
+        exemption: ActivationExemption,
     },
     /// CR 701.21a + CR 101.2: The scoped player(s) can't sacrifice permanents
     /// matching `filter`, whether as a cost or during an effect's resolution.
@@ -4030,7 +4035,11 @@ impl fmt::Display for StaticMode {
                 ),
                 None => write!(f, "ActivateAsInstant({cost_category:?})"),
             },
-            StaticMode::CantPayCost { who, cost } => write!(f, "CantPayCost({who},{cost})"),
+            StaticMode::CantPayCost {
+                who,
+                cost,
+                exemption,
+            } => write!(f, "CantPayCost({who},{cost},{exemption})"),
             StaticMode::CantSacrifice { who, filter: _ } => write!(f, "CantSacrifice({who})"),
             StaticMode::CantGainLife => write!(f, "CantGainLife"),
             StaticMode::CantLoseLife => write!(f, "CantLoseLife"),
@@ -4672,6 +4681,7 @@ impl FromStr for StaticMode {
             "CantPayCost" => StaticMode::CantPayCost {
                 who: ProhibitionScope::AllPlayers,
                 cost: CostPaymentProhibition::PayLife,
+                exemption: ActivationExemption::None,
             },
             "CantGainLife" => StaticMode::CantGainLife,
             "CantLoseLife" => StaticMode::CantLoseLife,

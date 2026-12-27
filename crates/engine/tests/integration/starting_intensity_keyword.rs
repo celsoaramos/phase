@@ -25,8 +25,10 @@
 use engine::game::scenario::{GameScenario, P0, P1};
 use engine::parser::parse_oracle_text;
 use engine::types::ability::{
-    AbilityDefinition, Effect, IntensityScope, ObjectScope, QuantityExpr, QuantityRef,
+    AbilityDefinition, Comparator, Effect, IntensityScope, ObjectProperty, ObjectScope,
+    QuantityExpr, QuantityRef, TargetChoiceTiming,
 };
+use engine::types::game_state::TargetSelectionConstraint;
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaType, ManaUnit};
@@ -260,49 +262,15 @@ const LEGIONS_CHANT: &str = "Starting intensity 3\n\
 Return any number of creature cards with total mana value X or less from your graveyard to the battlefield, where X is Legion's Chant's intensity.\n\
 All Chorus cards you own intensify by 1.";
 
-/// The honest-gap name of the resolution aggregate-budget refusal
-/// (`parser::oracle_effect::lower::UNENFORCED_AGGREGATE_RESOLUTION_SELECTION_GAP`).
-const UNENFORCED_AGGREGATE_SELECTION_GAP: &str = "unenforced_aggregate_resolution_selection";
-
-/// Whether any node of the lowered chain carries a `ChangeZone` zone selection.
-fn chain_has_change_zone(definition: &AbilityDefinition) -> bool {
-    if matches!(&*definition.effect, Effect::ChangeZone { .. }) {
-        return true;
-    }
-    definition
-        .sub_ability
-        .as_deref()
-        .is_some_and(chain_has_change_zone)
-        || definition
-            .else_ability
-            .as_deref()
-            .is_some_and(chain_has_change_zone)
-        || definition.mode_abilities.iter().any(chain_has_change_zone)
-}
-
-/// SHAPE + COVERAGE HONESTY: `Legion's Chant`'s clause is an UNTARGETED,
-/// resolution-timed pick whose printed cap is AGGREGATE — "any number of creature
-/// cards with total mana value X or less", X being the spell's intensity (3).
-/// CR 202.3 makes that cap a property of the CHOSEN SET, so it cannot be folded
-/// into the per-card filter: at intensity 3 two eligible mana-value-2 creature
-/// cards pass every individual filter while totalling 4, and the resolution
-/// selection (`WaitingFor::EffectZoneChoice` → `GameAction::SelectCards`) checks
-/// only cardinality, distinctness and membership — neither it nor the prompt
-/// carries `target_constraints`, whose only enforcement site is the
-/// target-announcement validator (CR 115.1 + CR 601.2c), unreachable for a
-/// resolution pick.
-///
-/// So the clause is refused at the lowering authority and the card is honestly
-/// unsupported: coverage keys `supported` on `Effect::Unimplemented`, which is
-/// exactly what the gap-name assertion pins. Reverted, the head is a `ChangeZone`
-/// again and BOTH the gap-name and the no-selection assertions fail.
-///
-/// A cast-level `SelectCards` row distinguishing the legal totals {0, 3} from the
-/// illegal 4 is deliberately absent: it cannot exist while support is withheld,
-/// because the parser no longer produces the `ChangeZone` selection such a cast
-/// would submit. Reverting the refusal is what re-enables that test.
+/// SHAPE: `Legion's Chant`'s clause is an UNTARGETED, resolution-timed pick
+/// whose printed cap is AGGREGATE — "any number of creature cards with total
+/// mana value X or less", X being the spell's intensity. CR 202.3 makes that cap
+/// a property of the CHOSEN SET, so it is not folded into the per-card filter:
+/// it rides the selection as `TargetSelectionConstraint::Total`, which the
+/// resolution prompt fixes when it is offered and the `SelectCards` answer is
+/// checked against (CR 608.2d: an over-budget set is not a legal option).
 #[test]
-fn legions_chant_class_fails_closed_instead_of_claiming_an_unenforced_budget() {
+fn legions_chant_returns_a_selection_bounded_by_its_intensity() {
     let parsed = parse_oracle_text(
         LEGIONS_CHANT,
         "Legion's Chant",
@@ -335,42 +303,44 @@ fn legions_chant_class_fails_closed_instead_of_claiming_an_unenforced_budget() {
     );
 
     let ability = &parsed.abilities[0];
-    let Effect::Unimplemented { name, description } = &*ability.effect else {
-        panic!(
-            "the aggregate-budget clause must strict-fail, not lower to a \
-             selection the resolver cannot police; got {:?}",
-            ability.effect
-        );
-    };
-    assert_eq!(
-        name, UNENFORCED_AGGREGATE_SELECTION_GAP,
-        "the gap must be the sanctioned strict-failure marker for this class"
-    );
     assert!(
-        description
-            .as_deref()
-            .is_some_and(|text| text.contains("total mana value X or less")),
-        "the gap must carry the printed clause so the report names what is \
-         missing; got {description:?}"
+        matches!(
+            &*ability.effect,
+            Effect::ChangeZone {
+                origin: Some(Zone::Graveyard),
+                destination: Zone::Battlefield,
+                ..
+            }
+        ),
+        "the clause lowers to the graveyard-to-battlefield selection; got {:?}",
+        ability.effect
+    );
+    assert_eq!(
+        ability.target_choice_timing,
+        TargetChoiceTiming::Resolution,
+        "\"any number of creature cards\" is chosen as the spell resolves"
+    );
+    assert_eq!(
+        ability.target_constraints,
+        vec![TargetSelectionConstraint::Total {
+            property: ObjectProperty::ManaValue,
+            comparator: Comparator::LE,
+            value: QuantityExpr::Ref {
+                qty: QuantityRef::Intensity {
+                    scope: ObjectScope::Source,
+                },
+            },
+        }],
+        "the aggregate budget rides the selection, capped by the spell's intensity"
     );
 
-    // Positive reach-guard for the negative assertion below: the rest of the
-    // printed chain survived, so "no ChangeZone" is a statement about the refused
-    // clause rather than about a chain that was dropped wholesale.
     let sub = ability
         .sub_ability
         .as_deref()
         .expect("the Chorus intensify sub-ability is part of the printed chain");
     assert!(
         matches!(&*sub.effect, Effect::Intensify { .. }),
-        "the intensify sibling must survive the refusal; got {:?}",
+        "the intensify sibling follows the return; got {:?}",
         sub.effect
-    );
-
-    // No silently-supported zone selection may remain anywhere in the chain: that
-    // is the shape whose submission authority ignores the aggregate constraint.
-    assert!(
-        !chain_has_change_zone(ability),
-        "no ChangeZone selection may survive once the aggregate budget is refused"
     );
 }

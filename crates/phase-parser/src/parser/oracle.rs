@@ -3122,6 +3122,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::DeployedBossCount
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::BasicLandTypeCount { .. }
+        | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
@@ -3205,6 +3206,10 @@ fn characteristic_source_uses_filter_prop(
                 | CardTypeSetSource::AnyOf { .. } => false,
                 CardTypeSetSource::TargetedObjects { slot } => target_filter_uses_filter_prop(
                     &crate::types::ability::CardTypeSetSource::targeted_objects_filter(slot),
+                    pred,
+                ),
+                CardTypeSetSource::CostPaidObjects => target_filter_uses_filter_prop(
+                    &crate::types::ability::CardTypeSetSource::cost_paid_objects_filter(),
                     pred,
                 ),
             };

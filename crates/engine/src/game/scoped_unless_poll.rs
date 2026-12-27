@@ -75,7 +75,9 @@ fn payment_is_deferred_selection(cost: &AbilityCost) -> bool {
             | SacrificeRequirement::Aggregate { .. } => true,
             // The per-seat path does not bind a minimum or a determined set.
             SacrificeRequirement::ObjectCount {
-                bounds: crate::types::ability::CostObjectCount::AtLeast { .. },
+                bounds:
+                    crate::types::ability::CostObjectCount::AtLeast { .. }
+                    | crate::types::ability::CostObjectCount::AtMost { .. },
             }
             | SacrificeRequirement::All
             | SacrificeRequirement::Quantity { .. } => false,

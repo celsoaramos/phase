@@ -3,6 +3,7 @@ use crate::types::game_state::RandomDraw;
 use rand::Rng;
 
 use crate::game::game_object::{AttachTarget, GameObject};
+
 #[cfg(test)]
 use crate::game::zones;
 use crate::types::ability::{
@@ -2529,6 +2530,11 @@ pub(super) fn resolve_with_arrivals(
         state.list_slot_choice_joins_chain_set = ability.instruction_join
             == Some(crate::types::ability::InstructionJoin::ListSlot)
             && state.chain_tracked_set_id.is_some();
+        // CR 608.2d + CR 107.3: an aggregate budget on the selection ("any
+        // number of cards with total mana value X or less") binds the choice
+        // offered here; X is fixed now, as the choice is made.
+        state.zone_choice_selection_constraints =
+            resolved_selection_budget(state, ability, &ability.target_constraints).into();
         state.waiting_for = WaitingFor::EffectZoneChoice {
             player: filter_controller,
             cards: eligible,
@@ -5565,6 +5571,41 @@ fn owner_scoped_nonbattlefield_mass_filter(
         },
         other => other,
     }
+}
+
+/// CR 608.2d + CR 107.3: the aggregate budgets of a resolution-time selection
+/// with every cap fixed to its value now, as the choice is offered. Only
+/// `Total` bounds a chosen set of cards; the other group restrictions are
+/// target-announcement rules (CR 115.1) and never reach this prompt.
+fn resolved_selection_budget(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    constraints: &[crate::types::game_state::TargetSelectionConstraint],
+) -> Vec<crate::types::game_state::TargetSelectionConstraint> {
+    use crate::types::game_state::TargetSelectionConstraint;
+    constraints
+        .iter()
+        .filter_map(|constraint| match constraint {
+            TargetSelectionConstraint::Total {
+                property,
+                comparator,
+                value,
+            } => Some(TargetSelectionConstraint::Total {
+                property: *property,
+                comparator: *comparator,
+                value: QuantityExpr::Fixed {
+                    value: crate::game::quantity::resolve_quantity_with_targets(
+                        state, value, ability,
+                    ),
+                },
+            }),
+            TargetSelectionConstraint::DifferentTargetPlayers
+            | TargetSelectionConstraint::ObjectControllers { .. }
+            | TargetSelectionConstraint::SameZoneOwner { .. }
+            | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+            | TargetSelectionConstraint::SharesQualities { .. } => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -31840,6 +31840,34 @@ fn static_cant_be_equipped_self_ref() {
 }
 
 #[test]
+fn static_cant_pay_life_for_non_mana_abilities_exempts_mana_abilities() {
+    // CR 605.1a: Karn's Sylex — mana abilities' life costs stay payable.
+    let defs = parse_static_line_multi(
+        "Players can't pay life to cast spells or to activate abilities that aren't mana abilities.",
+    );
+    assert_eq!(defs.len(), 1, "one pay-life lock: {defs:?}");
+    assert!(matches!(
+        defs[0].mode,
+        StaticMode::CantPayCost {
+            who: ProhibitionScope::AllPlayers,
+            cost: CostPaymentProhibition::PayLife,
+            exemption: ActivationExemption::ManaAbilities,
+        }
+    ));
+    // The plain lock keeps no exemption.
+    let defs =
+        parse_static_line_multi("Players can't pay life to cast spells or activate abilities.");
+    assert!(matches!(
+        defs.as_slice(),
+        [def] if matches!(def.mode, StaticMode::CantPayCost {
+            cost: CostPaymentProhibition::PayLife,
+            exemption: ActivationExemption::None,
+            ..
+        })
+    ));
+}
+
+#[test]
 fn static_cant_pay_life_or_sacrifice_nonland_permanents_emits_cost_locks() {
     let defs = parse_static_line_multi(
             "Players can't pay life or sacrifice nonland permanents to cast spells or activate abilities.",
@@ -31851,6 +31879,7 @@ fn static_cant_pay_life_or_sacrifice_nonland_permanents_emits_cost_locks() {
         StaticMode::CantPayCost {
             who: ProhibitionScope::AllPlayers,
             cost: CostPaymentProhibition::PayLife,
+            ..
         }
     )));
     assert!(defs.iter().any(|def| matches!(
@@ -31860,6 +31889,7 @@ fn static_cant_pay_life_or_sacrifice_nonland_permanents_emits_cost_locks() {
             cost: CostPaymentProhibition::Sacrifice {
                 filter: TargetFilter::Typed(filter),
             },
+            ..
         } if filter.type_filters.contains(&TypeFilter::Permanent)
             && filter
                 .type_filters

@@ -2106,6 +2106,9 @@ fn replacement_cost_description(cost: &AbilityCost) -> String {
             } => {
                 format!("Sacrifice creatures with total power {value} ({comparator:?} constraint)")
             }
+            crate::types::ability::SacrificeRequirement::ObjectCount {
+                bounds: crate::types::ability::CostObjectCount::AtMost { count },
+            } => format!("Sacrifice up to {count} permanents"),
             crate::types::ability::SacrificeRequirement::ObjectCount { bounds: crate::types::ability::CostObjectCount::AtLeast { .. } }
             | crate::types::ability::SacrificeRequirement::Variable => {
                 "Unsupported sacrifice cost".to_string()

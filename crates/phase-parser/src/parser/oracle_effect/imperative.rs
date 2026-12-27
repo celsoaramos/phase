@@ -101,22 +101,35 @@ fn parse_extra_turn(input: &str) -> OracleResult<'_, QuantityExpr> {
     all_consuming(terminated(
         preceded(
             (alt((tag("takes"), tag("take"))), space1),
-            terminated(
-                alt((
-                    value(QuantityExpr::Fixed { value: 1 }, tag("an extra turn")),
-                    map_res(
-                        (
-                            nom_primitives::parse_number,
-                            space1,
-                            alt((tag("extra turns"), tag("extra turn"))),
+            alt((
+                // CR 500.7 + CR 608.2c: "an extra turn after this one for each
+                // <set>" — one extra turn per counted element, all created by
+                // this one instruction (Ral Zarek's heads count).
+                map_opt(
+                    preceded(tag("an extra turn after this one for each "), rest),
+                    |clause: &str| {
+                        crate::parser::oracle_quantity::parse_for_each_clause_expr(
+                            clause.trim_end_matches('.'),
+                        )
+                    },
+                ),
+                terminated(
+                    alt((
+                        value(QuantityExpr::Fixed { value: 1 }, tag("an extra turn")),
+                        map_res(
+                            (
+                                nom_primitives::parse_number,
+                                space1,
+                                alt((tag("extra turns"), tag("extra turn"))),
+                            ),
+                            |(value, _, _)| {
+                                i32::try_from(value).map(|value| QuantityExpr::Fixed { value })
+                            },
                         ),
-                        |(value, _, _)| {
-                            i32::try_from(value).map(|value| QuantityExpr::Fixed { value })
-                        },
-                    ),
-                )),
-                (space1, tag("after this one")),
-            ),
+                    )),
+                    (space1, tag("after this one")),
+                ),
+            )),
         ),
         opt(tag(".")),
     ))
@@ -2628,9 +2641,8 @@ pub(super) fn aggregate_return_choice_cardinality(
     // Claim only the budgets the subset lowering enforces: a literal total, read
     // by the same parser the lowering uses, on a battlefield return. A dynamic
     // "total mana value X" budget stays on the shared target-constraint path
-    // (`lower::parse_total_target_constraint`), whose resolution
-    // refusal (`lower::refuse_unenforced_aggregate_resolution_selection`) owns
-    // that class.
+    // (`lower::parse_total_target_constraint`), which the resolution-time
+    // selection enforces when the choice is made (CR 608.2d).
     strip_return_choice_constraint(target_text)?;
     if destination?.zone != Zone::Battlefield {
         return None;
@@ -9746,12 +9758,27 @@ fn try_parse_two_targets(rest: &str, ctx: &mut ParseContext) -> Option<ChooseImp
     // target's type/quantity phrase.
     fn parse_connector(input: &str) -> nom::IResult<&str, Option<MultiTargetSpec>, E<'_>> {
         alt((
-            value(
-                Some(MultiTargetSpec::up_to(QuantityExpr::Fixed { value: 1 })),
-                tag("and up to one target "),
-            ),
+            map(preceded(tag("and "), parse_up_to_count), |count| {
+                Some(MultiTargetSpec::up_to(QuantityExpr::Fixed { value: count }))
+            }),
             value(None, alt((tag("and target "), tag("and another target ")))),
         ))
+        .parse(input)
+    }
+    // CR 115.1d + CR 601.2c: "up to N target(s) " — the second slot's own
+    // cardinality ("up to one target creature", "up to two target nonland
+    // permanents" — Capricious Efreet).
+    fn parse_up_to_count(input: &str) -> nom::IResult<&str, i32, E<'_>> {
+        map_res(
+            preceded(
+                tag("up to "),
+                terminated(
+                    nom_primitives::parse_number,
+                    (tag(" target"), opt(tag("s")), tag(" ")),
+                ),
+            ),
+            i32::try_from,
+        )
         .parse(input)
     }
 
@@ -9786,7 +9813,15 @@ fn try_parse_two_targets(rest: &str, ctx: &mut ParseContext) -> Option<ChooseImp
     // `(remainder, matched)` so we bind the first element.
     let (after_and_orig, _) = tag::<_, _, E>("and ").parse(match_start_orig).ok()?;
     let target_b_text = if target_b_multi_target.is_some() {
-        tag::<_, _, E>("up to one ").parse(after_and_orig).ok()?.0
+        let lower_after_and = after_and_orig.to_ascii_lowercase();
+        let (lower_target, _) = (
+            tag::<_, _, E>("up to "),
+            nom_primitives::parse_number,
+            tag(" "),
+        )
+            .parse(lower_after_and.as_str())
+            .ok()?;
+        &after_and_orig[after_and_orig.len() - lower_target.len()..]
     } else {
         after_and_orig
     };
@@ -15576,6 +15611,37 @@ fn target_possessive_zone(rest_lower: &str) -> Option<Zone> {
     inner(rest_lower).ok().map(|(_, zone)| zone)
 }
 
+/// CR 115.1 + CR 400.12: the whole operand "target opponent's <zone>" (a
+/// single declared opponent) as the cards that player owns in that zone, with
+/// the opponent as the instruction's target. Returns `None` unless the phrase
+/// is the entire operand.
+fn target_opponent_zone_population(zone_lower: &str) -> Option<(Zone, TargetFilter)> {
+    let (_, zone) = all_consuming(terminated(
+        preceded(
+            tag::<_, _, OracleError<'_>>("target opponent's "),
+            alt((
+                value(Zone::Graveyard, tag("graveyard")),
+                value(Zone::Library, tag("library")),
+                value(Zone::Hand, tag("hand")),
+            )),
+        ),
+        (space0, opt(tag(".")), space0),
+    ))
+    .parse(zone_lower)
+    .ok()?;
+    let filter = TargetFilter::Typed(TypedFilter {
+        type_filters: vec![TypeFilter::Card],
+        controller: None,
+        properties: vec![
+            FilterProp::Owned {
+                controller: ControllerRef::TargetOpponent,
+            },
+            FilterProp::InZone { zone },
+        ],
+    });
+    Some((zone, filter))
+}
+
 /// CR 400.12 + CR 115.1: Match a "[card|cards] of [a player]'s library" suffix
 /// and return the matched-suffix tail plus the resolved library-owner filter.
 ///
@@ -16467,6 +16533,22 @@ pub(super) fn parse_exile_ast(
         || starts_with_possessive(zone_lower, "", "library")
         || starts_with_possessive(zone_lower, "", "hand")
         || head_zone.is_some();
+    // CR 115.1 + CR 400.12: "exile target opponent's graveyard/hand/library"
+    // targets one opponent and moves only that player's cards; it is the same
+    // population as "all cards from target opponent's <zone>". The bare target
+    // reader returns the opponent as a controller-scoped filter, which a mass
+    // move would read as every opponent's zone with no target.
+    if zone_multi_target.is_none() {
+        if let Some((zone, filter)) = target_opponent_zone_population(zone_lower) {
+            return Some(ZoneCounterImperativeAst::Exile {
+                origin: Some(zone),
+                target: filter,
+                all: true,
+                enter_with_counters: vec![],
+                multi_target: None,
+            });
+        }
+    }
     if mass_zone {
         let (target, _rem) =
             ctx.with_player_antecedents(|scoped| parse_target_with_ctx(zone_text, scoped));
@@ -32843,14 +32925,6 @@ mod tests {
                 "controlled by the same opponent",
             ),
             (
-                "Capricious Efreet",
-                "At the beginning of your upkeep, choose target nonland permanent you control and up to two target nonland permanents you don't control. Destroy one of them at random.",
-                strings(&[]),
-                strings(&["Creature"]),
-                strings(&["Efreet"]),
-                "and up to two target nonland permanents you don't control",
-            ),
-            (
                 "Keeper of the Dead",
                 "{B}, {T}: Choose target opponent who has at least two fewer creature cards in their graveyard than you do as you activate this ability. Destroy target nonblack creature that player controls.",
                 strings(&[]),
@@ -33368,17 +33442,50 @@ mod tests {
         );
     }
 
+    /// CR 115.1d + CR 601.2c: the second slot keeps its own printed count —
+    /// "up to two target nonland permanents you don't control" (Capricious
+    /// Efreet) is a zero-to-two slot, never an up-to-one slot.
     #[test]
-    fn optional_dependent_second_slot_does_not_accept_two_targets() {
-        let text = "choose target opponent and up to two target creatures they control";
-        let lower = text.to_lowercase();
-        assert!(
-            !matches!(
-                parse_choose_ast(text, &lower, &mut ParseContext::default()),
-                Some(ChooseImperativeAst::TwoTargets { .. })
+    fn optional_second_slot_keeps_its_printed_up_to_count() {
+        for (text, count) in [
+            (
+                "choose target opponent and up to two target creatures they control",
+                2,
             ),
-            "the up-to-one connector must not consume a different cardinality"
-        );
+            (
+                "choose target nonland permanent you control and up to two target nonland permanents you don't control",
+                2,
+            ),
+            (
+                "choose target opponent and up to three target creatures they control",
+                3,
+            ),
+        ] {
+            let lower = text.to_lowercase();
+            let Some(ChooseImperativeAst::TwoTargets {
+                target_a_multi_target,
+                target_b,
+                target_b_multi_target,
+                ..
+            }) = parse_choose_ast(text, &lower, &mut ParseContext::default())
+            else {
+                panic!("{text}: expected TwoTargets");
+            };
+            assert_eq!(
+                target_a_multi_target,
+                Some(MultiTargetSpec::exact(QuantityExpr::Fixed { value: 1 })),
+                "{text}"
+            );
+            assert_eq!(
+                target_b_multi_target,
+                Some(MultiTargetSpec::up_to(QuantityExpr::Fixed { value: count })),
+                "{text}"
+            );
+            assert!(
+                matches!(*target_b, TargetFilter::Typed(_)),
+                "{text}: {target_b:?}"
+            );
+        }
     }
 
     #[test]

@@ -9378,7 +9378,8 @@ fn substitute_another_in_aggregate_source(source: &CardTypeSetSource) -> CardTyp
         // into a different slot).
         CardTypeSetSource::Zone { .. }
         | CardTypeSetSource::ExiledBySource
-        | CardTypeSetSource::TargetedObjects { .. } => source.clone(),
+        | CardTypeSetSource::TargetedObjects { .. }
+        | CardTypeSetSource::CostPaidObjects => source.clone(),
     }
 }
 

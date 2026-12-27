@@ -182,6 +182,9 @@ fn parse_replacement_line_inner(
     if let Some(def) = parse_as_enters_sacrifice_for_counters(&norm_lower, &text) {
         return Some(def);
     }
+    if let Some(def) = parse_as_enters_sacrifice_then_set_pt(&norm_lower, &text) {
+        return Some(def);
+    }
     if let Some(def) = parse_as_enters_optional_action_for_counters(&norm_lower, &text) {
         return Some(def);
     }
@@ -1825,6 +1828,138 @@ fn parse_as_enters_sacrifice_for_counters(
             .execute(execute)
             .valid_card(TargetFilter::SelfRef)
             // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
+    )
+}
+
+/// Classifier probe for [`parse_as_enters_sacrifice_then_set_pt`]: the line is
+/// that replacement exactly when the builder accepts it.
+pub(crate) fn is_as_enters_sacrifice_then_set_pt(lower: &str) -> bool {
+    parse_as_enters_sacrifice_then_set_pt(lower, lower).is_some()
+}
+
+/// CR 614.1c + CR 613.4b + CR 608.2h: "As ~ enters, sacrifice any number of
+/// [permanents]. ~'s power becomes the total power of those [permanents] and
+/// its toughness becomes their total toughness." (Dracoplasm).
+///
+/// A `Moved` replacement on `SelfRef` whose execute is the ranged "sacrifice
+/// any number" choice (an empty choice is legal) chained to a permanent
+/// layer-7b set of this object's power and toughness. Each value is the sum of
+/// the sacrificed set's property; the transient effect fixes it once, as it is
+/// applied (CR 608.2h), so a later change to those cards' last known values
+/// does not move it.
+fn parse_as_enters_sacrifice_then_set_pt(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    use crate::types::ability::{CardTypeSetSource, ObjectProperty, PropertyAggregate};
+
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("as "),
+        alt((
+            tag("~ enters, "),
+            tag("this creature enters, "),
+            tag("this permanent enters, "),
+        )),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    let (_, (sacrifice_text, continuation)) = nom_primitives::split_once_on(rest, ". ").ok()?;
+    tag::<_, _, OracleError<'_>>("sacrifice any number of ")
+        .parse(sacrifice_text)
+        .ok()?;
+
+    // "their total <property>": the same population as the clause before it.
+    fn total_property(input: &str) -> OracleResult<'_, ObjectProperty> {
+        alt((
+            value(ObjectProperty::Power, tag("power")),
+            value(ObjectProperty::Toughness, tag("toughness")),
+        ))
+        .parse(input)
+    }
+    let (_, (power_phrase, toughness_property)) = all_consuming((
+        preceded(
+            alt((
+                tag::<_, _, OracleError<'_>>("~'s power becomes "),
+                tag("its power becomes "),
+            )),
+            take_until(" and its toughness becomes their total "),
+        ),
+        delimited(
+            tag(" and its toughness becomes their total "),
+            total_property,
+            opt(tag(".")),
+        ),
+    ))
+    .parse(continuation.trim_end())
+    .ok()?;
+    // "those [permanents]" is a tracked-set anaphor, bound below.
+    let QuantityExpr::Ref {
+        qty: power @ QuantityRef::PropertyAggregate(_),
+    } = super::oracle_quantity::parse_cda_quantity(power_phrase)?
+    else {
+        return None;
+    };
+    let QuantityRef::PropertyAggregate(ref power_aggregate) = power else {
+        return None;
+    };
+    if !matches!(
+        power_aggregate.source(),
+        CardTypeSetSource::TrackedSet { .. }
+    ) || power_aggregate.property() != ObjectProperty::Power
+    {
+        return None;
+    }
+    let toughness = QuantityRef::PropertyAggregate(
+        PropertyAggregate::new(
+            power_aggregate.function(),
+            toughness_property,
+            power_aggregate.source().clone(),
+        )
+        .ok()?,
+    );
+
+    let sacrifice = parse_effect_chain(sacrifice_text, AbilityKind::Spell);
+    if sacrifice.sub_ability.is_some() || sacrifice.condition.is_some() {
+        return None;
+    }
+    let Effect::Sacrifice {
+        count: crate::types::ability::SacrificeSelection::Count(QuantityExpr::UpTo { .. }),
+        ..
+    } = &*sacrifice.effect
+    else {
+        return None;
+    };
+
+    // CR 613.4b: setting power and toughness to a value is layer 7b; the effect
+    // lasts as long as this object stays on the battlefield (CR 611.2a).
+    // CR 608.2c: "those" names the set the sacrifice before it published.
+    let mut power = QuantityExpr::Ref { qty: power };
+    let mut toughness = QuantityExpr::Ref { qty: toughness };
+    super::oracle_effect::rebind_tracked_aggregate_expr(&mut power);
+    super::oracle_effect::rebind_tracked_aggregate_expr(&mut toughness);
+    let set_pt = Effect::GenericEffect {
+        static_abilities: vec![StaticDefinition::continuous()
+            .affected(TargetFilter::SelfRef)
+            .modifications(vec![
+                ContinuousModification::SetPowerDynamic { value: power },
+                ContinuousModification::SetToughnessDynamic { value: toughness },
+            ])
+            .description(continuation.trim_end().trim_end_matches('.').to_string())],
+        duration: Some(Duration::Permanent),
+        target: None,
+        end_cost: None,
+    };
+    let execute = sacrifice.sub_ability(
+        AbilityDefinition::new(AbilityKind::Spell, set_pt).duration(Duration::Permanent),
+    );
+
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(execute)
+            .valid_card(TargetFilter::SelfRef)
+            // CR 614.1c: battlefield-entry-scoped.
             .destination_zone(Zone::Battlefield)
             .description(original_text.to_string()),
     )
@@ -44848,5 +44983,78 @@ mod parent_controller_population_tests {
                 )));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod as_enters_sacrifice_then_set_pt_tests {
+    use super::*;
+
+    /// CR 614.1c + CR 613.4b + CR 608.2c: Dracoplasm's line is one `Moved`
+    /// replacement: the ranged sacrifice, then a permanent layer-7b set of this
+    /// object's power and toughness to the sacrificed set's totals.
+    #[test]
+    fn as_enters_sacrifice_then_set_pt_reads_the_sacrificed_totals() {
+        let text = "As this creature enters, sacrifice any number of creatures. This \
+creature's power becomes the total power of those creatures and its toughness becomes their \
+total toughness.";
+        let lower = "as ~ enters, sacrifice any number of creatures. ~'s power becomes the total \
+power of those creatures and its toughness becomes their total toughness.";
+        let def = parse_as_enters_sacrifice_then_set_pt(lower, text).expect("parses");
+        assert!(matches!(def.event, ReplacementEvent::Moved));
+        let execute = def.execute.as_deref().expect("execute");
+        assert!(matches!(&*execute.effect, Effect::Sacrifice { .. }));
+        let set_pt = execute.sub_ability.as_deref().expect("set P/T");
+        let Effect::GenericEffect {
+            static_abilities, ..
+        } = &*set_pt.effect
+        else {
+            panic!("expected GenericEffect, got {:?}", set_pt.effect);
+        };
+        let mods = &static_abilities[0].modifications;
+        let props: Vec<_> = mods
+            .iter()
+            .map(|m| match m {
+                ContinuousModification::SetPowerDynamic {
+                    value:
+                        QuantityExpr::Ref {
+                            qty: QuantityRef::PropertyAggregate(a),
+                        },
+                }
+                | ContinuousModification::SetToughnessDynamic {
+                    value:
+                        QuantityExpr::Ref {
+                            qty: QuantityRef::PropertyAggregate(a),
+                        },
+                } => {
+                    assert!(matches!(
+                        a.source(),
+                        crate::types::ability::CardTypeSetSource::TrackedSet {
+                            set: crate::types::ability::TrackedAnaphorSource::ChainSet,
+                            ..
+                        }
+                    ));
+                    a.property()
+                }
+                other => panic!("unexpected modification {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            props,
+            vec![
+                crate::types::ability::ObjectProperty::Power,
+                crate::types::ability::ObjectProperty::Toughness
+            ]
+        );
+        assert!(is_as_enters_sacrifice_then_set_pt(lower));
+        // Neighbours stay out: the optional Devour shape and a non-sacrifice head.
+        assert!(!is_as_enters_sacrifice_then_set_pt(
+            "as ~ enters, you may sacrifice any number of creatures. ~'s power becomes the total \
+power of those creatures and its toughness becomes their total toughness."
+        ));
+        assert!(!is_as_enters_sacrifice_then_set_pt(
+            "as ~ enters, sacrifice any number of creatures. ~ enters with that many +1/+1 \
+counters on it."
+        ));
     }
 }

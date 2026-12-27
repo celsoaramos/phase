@@ -10809,8 +10809,10 @@ fn surface_next_interactive_activation_cost_leg(
 
     if let Some(sacrifice) = super::casting::find_non_self_sacrifice_cost(cost) {
         match &sacrifice.requirement {
+            // CR 602.2b + CR 601.2h: an "up to N" activation cost is chosen as
+            // it is paid, like "any number".
             SacrificeRequirement::ObjectCount {
-                bounds: CostObjectCount::Exactly { .. },
+                bounds: CostObjectCount::Exactly { .. } | CostObjectCount::AtMost { .. },
             }
             | SacrificeRequirement::Variable => {}
             SacrificeRequirement::All => {
@@ -15856,7 +15858,7 @@ fn pay_additional_cost_with_source(
             let target = &cost.target;
             match &cost.requirement {
                 SacrificeRequirement::ObjectCount {
-                    bounds: CostObjectCount::Exactly { .. },
+                    bounds: CostObjectCount::Exactly { .. } | CostObjectCount::AtMost { .. },
                 }
                 | SacrificeRequirement::Variable => {}
                 SacrificeRequirement::ObjectCount {
@@ -32410,6 +32412,7 @@ mod tests {
                                     TypedFilter::creature().into()
                                 },
                             },
+                            exemption: crate::types::statics::ActivationExemption::None,
                         });
                 }
                 let mut runner = scenario.build();

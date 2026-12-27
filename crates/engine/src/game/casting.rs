@@ -843,9 +843,11 @@ pub fn sacrifice_cost_bounds(
         SacrificeRequirement::ObjectCount {
             bounds: CostObjectCount::Exactly { count },
         } => Some((*count as usize, *count as usize)),
+        // CR 107.1c + CR 601.2h: a ranged count ("one or more", "up to N")
+        // is chosen as the cost is paid, within the eligible permanents.
         SacrificeRequirement::ObjectCount {
-            bounds: bounds @ CostObjectCount::AtLeast { .. },
-        } => Some((bounds.min_count(), eligible_len)),
+            bounds: bounds @ (CostObjectCount::AtLeast { .. } | CostObjectCount::AtMost { .. }),
+        } => Some((bounds.min_count(), bounds.max_count(eligible_len))),
         SacrificeRequirement::Variable => Some(match chosen_x {
             Some(value) => (value as usize, value as usize),
             None => (0, eligible_len),
@@ -15325,6 +15327,7 @@ pub(super) fn reserved_payment_state(
                     cost: crate::types::statics::CostPaymentProhibition::Sacrifice {
                         filter: TargetFilter::SelfRef,
                     },
+                    exemption: ActivationExemption::None,
                 })),
             }],
             None,
@@ -36238,6 +36241,7 @@ fn quantity_ref_is_board_state_relative(qty: &QuantityRef) -> bool {
                     CardTypeSetSource::ExiledBySource
                     | CardTypeSetSource::TrackedSet { .. }
                     | CardTypeSetSource::TargetedObjects { .. }
+                    | CardTypeSetSource::CostPaidObjects
                     | CardTypeSetSource::TurnJournal { .. }
                     | CardTypeSetSource::AnyOf { .. } => relative = false,
                 },
@@ -40313,6 +40317,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
             player_filter_reads_chosen_target(filter, read)
         }
         QuantityRef::BasicLandTypeCount { controller }
+        | QuantityRef::UnlockedDoorCount { controller }
         // The zones field does not affect chosen-target reading: only the
         // owner axis is consulted.
         | QuantityRef::CommanderManaValue {
@@ -40533,6 +40538,9 @@ fn card_type_set_source_reads_chosen_target(source: &CardTypeSetSource, read: Ta
             &CardTypeSetSource::targeted_objects_filter(slot),
             read,
         ),
+        CardTypeSetSource::CostPaidObjects => {
+            target_filter_reads_chosen_target(&CardTypeSetSource::cost_paid_objects_filter(), read)
+        }
     }
 }
 

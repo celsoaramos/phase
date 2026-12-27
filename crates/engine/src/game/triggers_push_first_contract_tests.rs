@@ -848,18 +848,19 @@ fn ceased_in_construction_trigger_recovers_without_panic_on_completion() {
     );
     // (a) the abandon is recorded distinguishably for telemetry (count matters).
     assert_eq!(
-        state.pending_trigger_abandons.len(),
+        state.pending_trigger_abandons.as_slice().len(),
         1,
         "the abandon must be recorded exactly once for telemetry",
     );
     // Descriptor must carry BOTH the source name and the dead stack-entry id.
     assert!(
-        state.pending_trigger_abandons[0].contains("Test Source"),
+        state.pending_trigger_abandons.as_slice()[0].contains("Test Source"),
         "diagnostic must name the source, got {:?}",
         state.pending_trigger_abandons,
     );
     assert!(
-        state.pending_trigger_abandons[0].contains(&format!("(stack entry {})", entry_id.0)),
+        state.pending_trigger_abandons.as_slice()[0]
+            .contains(&format!("(stack entry {})", entry_id.0)),
         "diagnostic must carry the dead stack-entry id, got {:?}",
         state.pending_trigger_abandons,
     );
