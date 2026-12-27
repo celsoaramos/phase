@@ -98,12 +98,18 @@ impl HeadWindowProbe {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RelativeOpponent {
     TriggeringPlayer,
+    /// CR 608.2c + CR 115.1: inside "for each opponent, <instruction> up to one
+    /// target <object> that opponent controls", the opponent of the current
+    /// iteration — the player seat the per-player target fan-out pairs with
+    /// each target.
+    FanoutOpponent,
 }
 
 impl RelativeOpponent {
-    fn controller(self) -> ControllerRef {
+    pub(crate) fn controller(self) -> ControllerRef {
         match self {
             Self::TriggeringPlayer => ControllerRef::TriggeringPlayer,
+            Self::FanoutOpponent => ControllerRef::TargetPlayer,
         }
     }
 }

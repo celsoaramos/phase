@@ -39229,3 +39229,104 @@ fn furygale_flocking_tokens_attack_the_opponent_they_were_created_for() {
         "the tokens must attack if able"
     );
 }
+
+// Havoc Eater
+
+const HAVOC_EATER: &str = "Flying\nWhen this creature enters, for each opponent, goad up to one target creature that opponent controls. Put X +1/+1 counters on this creature, where X is the total power of creatures goaded this way.";
+
+struct HavocBoard {
+    runner: GameRunner,
+    eater: ObjectId,
+    ogre: ObjectId,
+    imp: ObjectId,
+    wolf: ObjectId,
+}
+
+/// Three players. P1 controls a 3/3 Ogre and a 1/1 Imp, P2 a 2/2 Wolf; P0 has
+/// Havoc Eater in hand, free to cast.
+fn havoc_eater_board() -> HavocBoard {
+    let mut s = GameScenario::new_n_player(3, 9);
+    s.at_phase(Phase::PreCombatMain);
+    let eater = s
+        .add_creature_to_hand(P0, "Havoc Eater", 3, 3)
+        .from_oracle_text_with_keywords(&["Flying", "Goad"], HAVOC_EATER)
+        .with_mana_cost(free())
+        .id();
+    let ogre = s.add_creature(P1, "Ogre", 3, 3).id();
+    let imp = s.add_creature(P1, "Imp", 1, 1).id();
+    let wolf = s.add_creature(P2, "Wolf", 2, 2).id();
+    HavocBoard {
+        runner: s.build(),
+        eater,
+        ogre,
+        imp,
+        wolf,
+    }
+}
+
+/// Casts Havoc Eater, answers its enter trigger's target prompts with `picks`
+/// (then declines further picks), and resolves everything. Returns whether
+/// every pick was accepted.
+fn havoc_eater_enters(board: &mut HavocBoard, picks: &[ObjectId]) -> bool {
+    let runner = &mut board.runner;
+    assert!(try_cast(runner, board.eater), "Havoc Eater is castable");
+    let mut queue = picks.to_vec();
+    queue.reverse();
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::TriggerTargetSelection { player, .. }
+            | WaitingFor::TargetSelection { player, .. } => {
+                assert_eq!(*player, P0, "Havoc Eater's controller chooses");
+                GameAction::ChooseTarget {
+                    target: queue.pop().map(TargetRef::Object),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        if runner.act(action).is_err() {
+            return false;
+        }
+    }
+    queue.is_empty()
+}
+
+/// CR 701.15a + CR 608.2c: one creature of each opponent is goaded by the
+/// caster, and X is their total power (3 + 2).
+#[test]
+fn havoc_eater_goads_one_creature_per_opponent_and_grows_by_their_power() {
+    let mut board = havoc_eater_board();
+    let (ogre, wolf, imp) = (board.ogre, board.wolf, board.imp);
+    assert!(havoc_eater_enters(&mut board, &[ogre, wolf]));
+    let state = board.runner.state();
+    for id in [ogre, wolf] {
+        assert!(state.objects[&id].goaded_by.contains(&P0), "{id:?} goaded");
+    }
+    assert!(
+        state.objects[&imp].goaded_by.is_empty(),
+        "the Imp was not chosen"
+    );
+    assert_eq!(p1p1(&board.runner, board.eater), 5);
+}
+
+/// CR 115.1 + CR 608.2c: "that opponent controls" pairs each target with its
+/// own opponent, so two creatures of the same opponent can't both be chosen.
+/// Choosing none goads nothing and puts no counters.
+#[test]
+fn havoc_eater_takes_at_most_one_creature_from_each_opponent() {
+    let mut board = havoc_eater_board();
+    let (ogre, imp) = (board.ogre, board.imp);
+    let both_accepted = havoc_eater_enters(&mut board, &[ogre, imp]);
+    let state = board.runner.state();
+    assert!(
+        !both_accepted
+            || !(state.objects[&ogre].goaded_by.contains(&P0)
+                && state.objects[&imp].goaded_by.contains(&P0)),
+        "two creatures of one opponent were goaded"
+    );
+
+    let mut none = havoc_eater_board();
+    assert!(havoc_eater_enters(&mut none, &[]));
+    assert_eq!(p1p1(&none.runner, none.eater), 0);
+}

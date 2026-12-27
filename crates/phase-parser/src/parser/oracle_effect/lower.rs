@@ -38,7 +38,9 @@ use super::super::oracle_util::{
 };
 use super::gap_diagnosis::clause_gap_unimplemented;
 use crate::parser::oracle_ir::ast::*;
-use crate::parser::oracle_ir::context::{HeadWindowProbe, ParseContext, PlayerAntecedents};
+use crate::parser::oracle_ir::context::{
+    HeadWindowProbe, ParseContext, PlayerAntecedents, RelativeOpponent,
+};
 use crate::parser::oracle_ir::diagnostic::OracleDiagnostic;
 use crate::parser::oracle_ir::effect_chain::{
     AcceptingPlayerBinding, ClauseIr, EffectChainIr, RepeatCount,
@@ -7951,6 +7953,11 @@ fn parse_per_player_target_fanout_clause(
 ) -> Option<(ParsedEffectClause, ParseContext)> {
     let mut scoped_ctx = ctx.clone();
     scoped_ctx.relative_player_scope = Some(ControllerRef::TargetPlayer);
+    // CR 608.2c + CR 102.2: over the opponents, "that opponent" names the
+    // iteration's opponent — the seat each target is paired with.
+    if *population == PlayerFilter::Opponent {
+        scoped_ctx.relative_opponent_scope = Some(RelativeOpponent::FanoutOpponent);
+    }
     let clause =
         parse_per_player_target_fanout_body(text, population, &mut scoped_ctx, damage_context);
     is_per_player_target_fanout_clause(&clause, population).then_some((clause, scoped_ctx))

@@ -20781,6 +20781,23 @@ fn affected_objects_from_events(
         Effect::GoadAll { .. } if is_sole_chain_producer(state, ability) => {
             goad::goad_targets(state, ability)
         }
+        // CR 701.15a + CR 608.2c: a targeted goad ("goad up to one target
+        // creature that opponent controls … the total power of creatures goaded
+        // this way") names its declared targets still on the battlefield. One
+        // the same player had already goaded is included: CR 701.15d adds no
+        // new requirement, but the creature is goaded by that player once the
+        // instruction completes. A target that left is not goaded (CR 701.15a).
+        Effect::Goad { .. } if is_sole_chain_producer(state, ability) => {
+            goad::goad_targets(state, ability)
+                .into_iter()
+                .filter(|id| {
+                    state
+                        .objects
+                        .get(id)
+                        .is_some_and(|obj| obj.zone == Zone::Battlefield)
+                })
+                .collect()
+        }
         // CR 611.2c covers a controller change in the same sentence it covers a
         // characteristic change, so `GiveControl` publishes on the identical
         // rule — Domineering Will's "up to three target nonattacking creatures
