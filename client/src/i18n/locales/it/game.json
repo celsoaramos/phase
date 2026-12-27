@@ -192,6 +192,7 @@
       "title": "Scelto",
       "entry": "{{kind}}: {{value}}",
       "playerValue": "Giocatore {{id}}",
+      "playerLabelValue": "Giocatore {{id}}: {{label}}",
       "twoColorsValue": "{{first}}, {{second}}",
       "unknown": "Sconosciuto",
       "kind": {

@@ -14060,7 +14060,8 @@ fn static_anchor_controlled_creature_anthem_parses() {
     assert!(typed
         .properties
         .contains(&FilterProp::ControllerChoseLabel {
-            label: "Red waterfall".to_string()
+            label: "Red waterfall".to_string(),
+            record: crate::types::ability::LabelChoiceRecord::PlayerLast,
         }));
     assert!(def
         .modifications
@@ -14071,6 +14072,29 @@ fn static_anchor_controlled_creature_anthem_parses() {
         .modifications
         .iter()
         .any(|m| matches!(m, ContinuousModification::AddPower { value: 2 })));
+}
+
+#[test]
+fn static_controlled_by_players_who_chose_reads_the_source_record() {
+    // CR 607.2d: "players who chose war" (no "last") is linked to the choice
+    // the source's own as-enters ability recorded, not to each player's most
+    // recent choice anywhere.
+    let def =
+        parse_static_line("Creatures controlled by players who chose war get +3/+0.").unwrap();
+    assert_eq!(def.mode, StaticMode::Continuous);
+    let TargetFilter::Typed(typed) = def.affected.as_ref().unwrap() else {
+        panic!("expected a typed creature filter, got {:?}", def.affected);
+    };
+    assert!(typed
+        .properties
+        .contains(&FilterProp::ControllerChoseLabel {
+            label: "War".to_string(),
+            record: crate::types::ability::LabelChoiceRecord::Source,
+        }));
+    assert!(def
+        .modifications
+        .iter()
+        .any(|m| matches!(m, ContinuousModification::AddPower { value: 3 })));
 }
 
 #[test]

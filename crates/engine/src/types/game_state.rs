@@ -50605,6 +50605,7 @@ impl GameState {
                     | ChosenAttribute::TributeOutcome(_)
                     | ChosenAttribute::Keyword(_)
                     | ChosenAttribute::Label(_)
+                    | ChosenAttribute::PlayerLabel { .. }
                     | ChosenAttribute::Counter(_)
                     | ChosenAttribute::Direction(_)
                     | ChosenAttribute::CopiableSnapshot(_)

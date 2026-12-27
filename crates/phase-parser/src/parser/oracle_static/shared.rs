@@ -6413,26 +6413,39 @@ pub(crate) fn parse_hand_cards_have_derived_cost_keyword(text: &str) -> Option<S
 }
 
 /// CR 607.2d / CR 607.2m (by analogy): parse "<type> controlled by players who
-/// last chose <label>" into the base type filter carrying
-/// `FilterProp::ControllerChoseLabel`. Splits on the "controlled by player[s]
-/// who last chose " head, parses the leading type phrase (must fully consume),
-/// and canonicalizes the trailing anchor label. Returns `None` for any other
-/// shape so it never shadows the generic subject parser.
+/// [last] chose <label>" into the base type filter carrying
+/// `FilterProp::ControllerChoseLabel`. "who last chose" reads the player's
+/// durable last choice (Two Streams Facility); "who chose" reads the choice made
+/// for this object's own linked choosing ability (Archangel of Strife). Parses
+/// the leading type phrase (must fully consume) and canonicalizes the trailing
+/// anchor label. Returns `None` for any other shape so it never shadows the
+/// generic subject parser.
 fn parse_controlled_by_anchor_subject_filter(subject: &TextPair<'_>) -> Option<TargetFilter> {
-    let (type_tp, label_tp) = subject
-        .split_around(" controlled by players who last chose ")
-        .or_else(|| subject.split_around(" controlled by player who last chose "))?;
+    use crate::types::ability::LabelChoiceRecord;
+    let (type_tp, chooser_tp) = subject.split_around(" controlled by ")?;
+    let (record, label_text) = nom_on_lower(chooser_tp.original, chooser_tp.lower, |i| {
+        let (i, _) = alt((
+            tag::<_, _, OracleError<'_>>("players who "),
+            tag("player who "),
+        ))
+        .parse(i)?;
+        alt((
+            value(LabelChoiceRecord::PlayerLast, tag("last chose ")),
+            value(LabelChoiceRecord::Source, tag("chose ")),
+        ))
+        .parse(i)
+    })?;
     let (type_filter, rest) = parse_type_phrase_folding(type_tp.original.trim());
     if !rest.trim().is_empty() || matches!(type_filter, TargetFilter::Any) {
         return None;
     }
-    let label = canonicalize_anchor_label(label_tp.original.trim());
+    let label = canonicalize_anchor_label(label_text.trim());
     if label.is_empty() {
         return None;
     }
     Some(merge_filter_prop(
         type_filter,
-        FilterProp::ControllerChoseLabel { label },
+        FilterProp::ControllerChoseLabel { label, record },
     ))
 }
 

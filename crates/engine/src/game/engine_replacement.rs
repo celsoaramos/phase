@@ -4410,6 +4410,14 @@ pub(super) fn handle_entry_named_choice(
             "as-enters choice has no pending battlefield entry".to_string(),
         ));
     }
+    let WaitingFor::NamedChoice {
+        player: chooser, ..
+    } = &state.waiting_for
+    else {
+        unreachable!("a live pre-entry choice owns a NamedChoice prompt");
+    };
+    let answer =
+        super::replacement::as_enters_answer_attributes(state, *chooser, choice_type, choice);
     let pending = state
         .pending_replacement
         .as_mut()
@@ -4421,10 +4429,16 @@ pub(super) fn handle_entry_named_choice(
     enter_with_choices
         .get_or_insert_with(Default::default)
         .0
-        .extend(effects::choose::chosen_attributes_for_choice(
-            choice_type,
-            choice,
-        ));
+        .extend(answer);
+    // CR 614.12a + CR 101.4: a per-player choice is asked of each player in
+    // turn before the permanent enters.
+    if let Some(next) = super::replacement::raise_next_per_player_as_enters_choice(state, events) {
+        return Ok(next);
+    }
+    let pending = state
+        .pending_replacement
+        .as_mut()
+        .expect("a live pre-entry choice owns the pending replacement");
     // Mark before re-entering the ordinary handler so the choice is not raised
     // again while that handler applies this same replacement.
     pending.proposed.mark_applied(rid);

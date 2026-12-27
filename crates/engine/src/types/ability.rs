@@ -89,6 +89,15 @@ pub enum ChosenAttribute {
     /// label is stored case-canonicalised to match `ChoiceType::Labeled`'s
     /// capitalised option list.
     Label(String),
+    /// CR 607.2d: the anchor label one player chose for this object's own
+    /// choosing ability, when every player chooses ("As this creature enters,
+    /// each player chooses war or peace" — Archangel of Strife). Recorded on the
+    /// object alongside the player's durable last choice, so a linked reader
+    /// ("players who chose war") sees only the choices made for this object.
+    PlayerLabel {
+        player: PlayerId,
+        label: String,
+    },
     /// CR 607.2d + CR 608.2c + CR 400.7: A remembered card object — the "last
     /// chosen card" for cards like Koh, the Face Stealer ("Koh has all activated
     /// and triggered abilities of the last chosen card"). Unlike every other
@@ -191,6 +200,7 @@ impl ChosenAttribute {
             | Self::TributeOutcome(_)
             | Self::Keyword(_)
             | Self::Label(_)
+            | Self::PlayerLabel { .. }
             | Self::Card(_)
             | Self::Counter(_)
             | Self::Direction(_)
@@ -216,6 +226,7 @@ impl ChosenAttribute {
             | Self::TributeOutcome(_)
             | Self::Keyword(_)
             | Self::Label(_)
+            | Self::PlayerLabel { .. }
             | Self::Card(_)
             | Self::Counter(_)
             | Self::Direction(_)
@@ -266,7 +277,7 @@ impl ChosenAttribute {
             // (the per-card option list — e.g. ["Jeskai", "Temur"] — is
             // emitted at the choice site, mirroring the `Keyword` template
             // idiom). The stored single label is one of those options.
-            Self::Label(label) => ChoiceType::Labeled {
+            Self::Label(label) | Self::PlayerLabel { label, .. } => ChoiceType::Labeled {
                 options: vec![label.clone()],
             },
             // Engine-set, never player-prompted (written by `Effect::RememberCard`

@@ -192,6 +192,7 @@
       "title": "Choisi",
       "entry": "{{kind}} : {{value}}",
       "playerValue": "Joueur {{id}}",
+      "playerLabelValue": "Joueur {{id}} : {{label}}",
       "twoColorsValue": "{{first}}, {{second}}",
       "unknown": "Inconnu",
       "kind": {

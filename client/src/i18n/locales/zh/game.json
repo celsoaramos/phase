@@ -2513,6 +2513,7 @@
         "twoColors": "两种颜色"
       },
       "playerValue": "牌手{{id}}",
+      "playerLabelValue": "牌手{{id}}：{{label}}",
       "title": "已选择",
       "twoColorsValue": "{{first}}、{{second}}",
       "unknown": "未知"

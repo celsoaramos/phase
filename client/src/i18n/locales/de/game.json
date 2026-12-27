@@ -192,6 +192,7 @@
       "title": "Gewählt",
       "entry": "{{kind}}: {{value}}",
       "playerValue": "Spieler {{id}}",
+      "playerLabelValue": "Spieler {{id}}: {{label}}",
       "twoColorsValue": "{{first}}, {{second}}",
       "unknown": "Unbekannt",
       "kind": {

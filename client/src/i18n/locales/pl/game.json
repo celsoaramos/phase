@@ -192,6 +192,7 @@
       "title": "Wybrane",
       "entry": "{{kind}}: {{value}}",
       "playerValue": "Gracz {{id}}",
+      "playerLabelValue": "Gracz {{id}}: {{label}}",
       "twoColorsValue": "{{first}}, {{second}}",
       "unknown": "Nieznane",
       "kind": {

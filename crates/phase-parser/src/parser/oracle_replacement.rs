@@ -3396,6 +3396,14 @@ fn opponent_entry_choice(
     ))
 }
 
+/// Who makes an "As ~ enters" named choice (CR 614.12a).
+#[derive(Clone, Copy)]
+enum EntryChooser {
+    You,
+    AnOpponent,
+    EachPlayer,
+}
+
 fn parse_as_enters_choose(norm_lower: &str, original_text: &str) -> Option<ReplacementDefinition> {
     let has_phrase = |phrase: &'static str| {
         nom_primitives::scan_at_word_boundaries(norm_lower, |input| {
@@ -3419,11 +3427,17 @@ fn parse_as_enters_choose(norm_lower: &str, original_text: &str) -> Option<Repla
     // "choose " already stripped.
     // CR 608.2d: "an opponent chooses …" is the same entry choice made by an
     // opponent of the controller's choosing (Callous Oppressor).
-    let (prefix_lower, opponent_chooses, choose_suffix) =
+    // CR 608.2d + CR 614.12a: "each player chooses …" is the entry choice made
+    // by every player in turn (Archangel of Strife).
+    let (prefix_lower, entry_chooser, choose_suffix) =
         nom_primitives::scan_preceded(norm_lower, |i| {
             alt((
-                value(true, tag::<_, _, OracleError<'_>>("an opponent chooses ")),
-                value(false, tag("choose ")),
+                value(
+                    EntryChooser::AnOpponent,
+                    tag::<_, _, OracleError<'_>>("an opponent chooses "),
+                ),
+                value(EntryChooser::EachPlayer, tag("each player chooses ")),
+                value(EntryChooser::You, tag("choose ")),
             ))
             .parse(i)
         })?;
@@ -3487,9 +3501,7 @@ fn parse_as_enters_choose(norm_lower: &str, original_text: &str) -> Option<Repla
         }
     };
 
-    let choose = if opponent_chooses {
-        opponent_entry_choice(choice_type, selection)
-    } else {
+    let own_choice = |choice_type| {
         AbilityDefinition::new(
             AbilityKind::Spell,
             Effect::Choose {
@@ -3499,6 +3511,15 @@ fn parse_as_enters_choose(norm_lower: &str, original_text: &str) -> Option<Repla
                 selection,
             },
         )
+    };
+    let choose = match entry_chooser {
+        EntryChooser::AnOpponent => opponent_entry_choice(choice_type, selection),
+        EntryChooser::You => own_choice(choice_type),
+        // CR 101.4: each player chooses in turn, so the choice fans out over
+        // every player as its own chooser.
+        EntryChooser::EachPlayer => {
+            own_choice(choice_type).player_scope(crate::types::ability::PlayerFilter::All)
+        }
     };
 
     // CR 614.1c + CR 614.1d: Some "as ~ enters" replacements carry a leading
@@ -26585,6 +26606,34 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// CR 614.12a + CR 101.4: "each player chooses war or peace" — one
+    /// persisted labeled choice asked of every player.
+    #[test]
+    fn as_enters_each_player_chooses_a_label() {
+        let def = parse_replacement_line(
+            "As this creature enters, each player chooses war or peace.",
+            "Archangel of Strife",
+        )
+        .unwrap();
+        assert_eq!(def.event, ReplacementEvent::Moved);
+        let execute = def.execute.as_ref().unwrap();
+        assert_eq!(execute.player_scope, Some(PlayerFilter::All));
+        assert!(execute.sub_ability.is_none());
+        let Effect::Choose {
+            choice_type: ChoiceType::Labeled { options },
+            chooser: ControllerRef::You,
+            persist: true,
+            ..
+        } = &*execute.effect
+        else {
+            panic!(
+                "expected a persisted labeled choice, got {:?}",
+                execute.effect
+            );
+        };
+        assert_eq!(options.len(), 2);
     }
 
     #[test]

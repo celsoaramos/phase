@@ -192,6 +192,7 @@
       "title": "選択済み",
       "entry": "{{kind}}: {{value}}",
       "playerValue": "プレイヤー{{id}}",
+      "playerLabelValue": "プレイヤー{{id}}：{{label}}",
       "twoColorsValue": "{{first}}、{{second}}",
       "unknown": "不明",
       "kind": {

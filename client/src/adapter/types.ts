@@ -1664,7 +1664,8 @@ export type ChosenAttribute =
   | { type: "TwoColors"; value: [ManaColor, ManaColor] }
   | { type: "TributeOutcome"; value: "Paid" | "Declined" }
   | { type: "Keyword"; value: Keyword }
-  | { type: "Label"; value: string };
+  | { type: "Label"; value: string }
+  | { type: "PlayerLabel"; value: { player: PlayerId; label: string } };
 
 export type CounterMoveChoice = {
   destination_id: ObjectId;

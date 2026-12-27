@@ -38600,3 +38600,114 @@ fn desecrator_hag_with_no_creature_card_returns_nothing() {
     assert!(offered.is_empty());
     assert!(returned.is_empty());
 }
+
+// ---------------------------------------------------------------------------
+// Archangel of Strife — "As this creature enters, each player chooses war or
+// peace. Creatures controlled by players who chose war get +3/+0. Creatures
+// controlled by players who chose peace get +0/+3."
+// ---------------------------------------------------------------------------
+
+const ARCHANGEL_OF_STRIFE: &str = "Flying\nAs this creature enters, each player chooses war or peace.\nCreatures controlled by players who chose war get +3/+0.\nCreatures controlled by players who chose peace get +0/+3.";
+
+fn power_and_toughness(runner: &GameRunner, id: ObjectId) -> (i32, i32) {
+    let obj = &runner.state().objects[&id];
+    (obj.power.unwrap_or(0), obj.toughness.unwrap_or(0))
+}
+
+/// P0 conjura uma Archangel; cada jogador responde à escolha com o rótulo que
+/// `choices` dá para ele. Devolve quem foi perguntado, na ordem.
+fn cast_archangel(
+    runner: &mut GameRunner,
+    archangel: ObjectId,
+    choices: &[(PlayerId, &str)],
+) -> Vec<PlayerId> {
+    assert!(try_cast(runner, archangel), "conjura");
+    let mut asked = Vec::new();
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::NamedChoice { player, options, .. } => {
+                asked.push(player);
+                let label = choices
+                    .iter()
+                    .find(|(p, _)| *p == player)
+                    .map(|(_, label)| *label)
+                    .expect("todo jogador tem escolha");
+                assert!(options.iter().any(|o| o == label), "{options:?}");
+                GameAction::ChooseOption {
+                    choice: label.to_string(),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+        runner.act(action).expect("responde");
+    }
+    asked
+}
+
+/// CR 614.12a + CR 101.4: os três jogadores escolhem ao entrar; cada lado
+/// recebe o bônus da sua escolha.
+#[test]
+fn archangel_of_strife_buffs_each_side_by_its_own_choice() {
+    const P2: PlayerId = PlayerId(2);
+    let mut s = GameScenario::new_n_player(3, 11);
+    s.at_phase(Phase::PreCombatMain);
+    let bears = [
+        s.add_creature(P0, "Urso de P0", 2, 2).id(),
+        s.add_creature(P1, "Urso de P1", 2, 2).id(),
+        s.add_creature(P2, "Urso de P2", 2, 2).id(),
+    ];
+    let archangel = s
+        .add_creature_to_hand_from_oracle(P0, "Archangel of Strife", 6, 6, ARCHANGEL_OF_STRIFE)
+        .with_subtypes(vec!["Angel"])
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let mut asked = cast_archangel(
+        &mut runner,
+        archangel,
+        &[(P0, "War"), (P1, "Peace"), (P2, "War")],
+    );
+    asked.sort();
+    assert_eq!(asked, vec![P0, P1, P2], "cada jogador escolhe uma vez");
+    assert_eq!(power_and_toughness(&runner, bears[0]), (5, 2));
+    assert_eq!(power_and_toughness(&runner, bears[1]), (2, 5));
+    assert_eq!(power_and_toughness(&runner, bears[2]), (5, 2));
+    assert_eq!(power_and_toughness(&runner, archangel), (9, 6));
+}
+
+/// CR 607.2d: cada Archangel lê só as escolhas feitas para ela — a segunda
+/// escolha de um jogador não apaga a primeira.
+#[test]
+fn archangel_of_strife_reads_only_the_choices_made_for_it() {
+    const P2: PlayerId = PlayerId(2);
+    let mut s = GameScenario::new_n_player(3, 12);
+    s.at_phase(Phase::PreCombatMain);
+    let bears = [
+        s.add_creature(P0, "Urso de P0", 2, 2).id(),
+        s.add_creature(P1, "Urso de P1", 2, 2).id(),
+        s.add_creature(P2, "Urso de P2", 2, 2).id(),
+    ];
+    let first = s
+        .add_creature_to_hand_from_oracle(P0, "Archangel of Strife", 6, 6, ARCHANGEL_OF_STRIFE)
+        .with_subtypes(vec!["Angel"])
+        .with_mana_cost(free())
+        .id();
+    let second = s
+        .add_creature_to_hand_from_oracle(P0, "Archangel of Strife", 6, 6, ARCHANGEL_OF_STRIFE)
+        .with_subtypes(vec!["Angel"])
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    cast_archangel(&mut runner, first, &[(P0, "War"), (P1, "Peace"), (P2, "War")]);
+    cast_archangel(
+        &mut runner,
+        second,
+        &[(P0, "Peace"), (P1, "Peace"), (P2, "Peace")],
+    );
+    // P0 e P2: guerra pela primeira e paz pela segunda; P1: paz pelas duas.
+    assert_eq!(power_and_toughness(&runner, bears[0]), (5, 5));
+    assert_eq!(power_and_toughness(&runner, bears[1]), (2, 8));
+    assert_eq!(power_and_toughness(&runner, bears[2]), (5, 5));
+}

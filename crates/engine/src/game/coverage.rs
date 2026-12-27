@@ -23,6 +23,7 @@ use crate::parser::oracle_ir::diagnostic::{
 };
 use crate::parser::oracle_util::{apply_bracket_mode, normalize_card_name_refs, BracketMode};
 use crate::types::ability::AttackRelationReading;
+use crate::types::ability::LabelChoiceRecord;
 use crate::types::ability::LinkedExileSelector;
 use crate::types::ability::{
     filter_contains_filter_prop, AttackDefenderMatch, CombatDamageScope, TurnWindow,
@@ -996,9 +997,14 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::Token => parts.push("token".into()),
             FilterProp::NonToken => parts.push("nontoken".into()),
             FilterProp::RepresentedByCard => parts.push("represented by a card".into()),
-            FilterProp::ControllerChoseLabel { label } => {
-                parts.push(format!("controlled by a player who last chose {label}"))
-            }
+            FilterProp::ControllerChoseLabel { label, record } => parts.push(match record {
+                LabelChoiceRecord::PlayerLast => {
+                    format!("controlled by a player who last chose {label}")
+                }
+                LabelChoiceRecord::Source => {
+                    format!("controlled by a player who chose {label} for this")
+                }
+            }),
             FilterProp::ControllerMatches { player } => {
                 parts.push(format!("controlled by {}", fmt_player_filter(player)))
             }

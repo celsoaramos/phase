@@ -8647,6 +8647,25 @@ impl GraveyardAboveReach {
     }
 }
 
+/// CR 607.2d: the record a per-player label reader consults.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum LabelChoiceRecord {
+    /// The player's durable last choice of the label ("each player who last
+    /// chose green anchor", Two Streams Facility).
+    #[default]
+    PlayerLast,
+    /// The choice that player made for the reading object's own linked
+    /// choosing ability (CR 607.2d): with two Archangels of Strife, each reads
+    /// only the choices made as it entered.
+    Source,
+}
+
+impl LabelChoiceRecord {
+    pub fn is_player_last(record: &Self) -> bool {
+        matches!(record, Self::PlayerLast)
+    }
+}
+
 /// Individual filter properties that can be combined in a Typed filter.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -8669,6 +8688,12 @@ pub enum FilterProp {
     /// player-axis `TargetFilter::PlayerWhoChoseLabel`.
     ControllerChoseLabel {
         label: String,
+        /// CR 607.2d: which record of the controller's choice is read — the
+        /// player's durable last choice ("who last chose", the default), or the
+        /// choice that player made for this source's own linked choosing ability
+        /// ("players who chose war", Archangel of Strife).
+        #[serde(default, skip_serializing_if = "LabelChoiceRecord::is_player_last")]
+        record: LabelChoiceRecord,
     },
     /// CR 109.4 + CR 608.2c + CR 611.2c: Matches objects whose CONTROLLER
     /// satisfies an inner `PlayerFilter` predicate — the object-axis

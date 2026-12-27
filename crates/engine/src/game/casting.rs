@@ -44217,6 +44217,7 @@ fn cant_cast_filter_matches_for(
             | ChosenAttribute::TributeOutcome(_)
             | ChosenAttribute::Keyword(_)
             | ChosenAttribute::Label(_)
+            | ChosenAttribute::PlayerLabel { .. }
             | ChosenAttribute::Card(_)
             | ChosenAttribute::Counter(_)
             | ChosenAttribute::Direction(_)
