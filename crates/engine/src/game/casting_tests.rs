@@ -5605,6 +5605,7 @@ fn granted_freerunning_static_surfaces_freerunning_variant() {
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -14916,6 +14917,7 @@ fn x_cost_max_accounts_for_granted_affinity_exceeding_fixed_generic() {
                 source_object: None,
                 bypass_beneficiary: None,
                 protection_does_not_remove: None,
+                ignore_permission: None,
                 room_door: None,
                 granting_object: None,
                 bound_actor: None,
@@ -17779,6 +17781,7 @@ fn witherbloom_grants_affinity_to_instant_and_sorcery_spells() {
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -17901,6 +17904,7 @@ fn add_witherbloom_affinity_source(state: &mut GameState, player: PlayerId) -> O
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -57772,6 +57776,7 @@ fn declining_a_paid_offer_withdraws_only_the_triggers_it_recorded() {
             enters_with_modifications: Default::default(),
             cast_transformed: false,
             additional_cost: None,
+            cast_cost_modifier: None,
             cleanup: crate::types::ability::ResolutionCastCleanup {
                 source_id: source,
                 offer_id: Some(second_offer_id),
@@ -57864,6 +57869,7 @@ fn cancelling_an_accepted_paid_offer_withdraws_its_tail_receipt() {
             enters_with_modifications: Default::default(),
             cast_transformed: false,
             additional_cost: None,
+            cast_cost_modifier: None,
             cleanup: crate::types::ability::ResolutionCastCleanup {
                 source_id: source,
                 offer_id: Some(offer_id),
@@ -58962,6 +58968,7 @@ fn resolution_full_cost_face_choice_preserves_elected_face_and_additional_cost()
     request.cost = crate::types::ability::ResolutionCastCost::FullCost {
         mana_spend_permission: None,
         additional_cost: Some(ManaCost::generic(2)),
+        cast_cost_modifier: None,
     };
 
     let initiation =
@@ -59016,6 +59023,7 @@ fn resolution_full_cost_auto_selects_only_legal_back_face() {
     request.cost = crate::types::ability::ResolutionCastCost::FullCost {
         mana_spend_permission: None,
         additional_cost: None,
+        cast_cost_modifier: None,
     };
 
     let initiation =
@@ -59058,6 +59066,7 @@ fn resolution_full_cost_graveyard_cast_uses_printed_cost_not_flashback() {
     request.cost = crate::types::ability::ResolutionCastCost::FullCost {
         mana_spend_permission: None,
         additional_cost: None,
+        cast_cost_modifier: None,
     };
 
     let initiation =
@@ -59626,6 +59635,7 @@ fn resolution_cast_cancel_after_paid_face_preparation_routes_through_cleanup() {
     request.cost = crate::types::ability::ResolutionCastCost::FullCost {
         mana_spend_permission: None,
         additional_cost: None,
+        cast_cost_modifier: None,
     };
     let initiation =
         initiate_cast_during_resolution(&mut state, PlayerId(0), spell, request, &mut Vec::new())
@@ -59668,6 +59678,7 @@ fn resolution_cast_cancel_from_collect_evidence_routes_through_cleanup() {
     request.cost = crate::types::ability::ResolutionCastCost::FullCost {
         mana_spend_permission: None,
         additional_cost: None,
+        cast_cost_modifier: None,
     };
     let initiation =
         initiate_cast_during_resolution(&mut state, PlayerId(0), spell, request, &mut Vec::new())

@@ -3896,7 +3896,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::ExtraBlockers { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
-        | StaticMode::RevealFirstDraw
+        | StaticMode::RevealFirstDraw { .. }
         | StaticMode::SurveilLookAdditional { .. }
         | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::TopOfLibraryHasPlot
@@ -8092,7 +8092,7 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::ExtraBlockers { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
-        | StaticMode::RevealFirstDraw
+        | StaticMode::RevealFirstDraw { .. }
         | StaticMode::SurveilLookAdditional { .. }
         | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::TopOfLibraryHasPlot

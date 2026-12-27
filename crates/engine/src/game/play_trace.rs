@@ -1095,7 +1095,8 @@ fn classify(action: &GameAction, prompt: &WaitingFor) -> Choice {
         | GameAction::PayManaAbilityMana { .. }
         | GameAction::ChooseSpecializeColor { .. }
         | GameAction::PassParadigmOffer
-        | GameAction::EndContinuousEffect { .. } => Choice::Answer(Answer::Take),
+        | GameAction::EndContinuousEffect { .. }
+        | GameAction::IgnoreStaticEffect { .. } => Choice::Answer(Answer::Take),
         GameAction::PassPriority | GameAction::Concede { .. } => Choice::Answer(Answer::Pass),
     }
 }
@@ -1122,6 +1123,7 @@ fn answer_optionality(prompt: &WaitingFor, answer: Answer) -> AnswerOptionality 
         | WaitingFor::SpliceOffer { .. }
         | WaitingFor::DefilerPayment { .. }
         | WaitingFor::MiracleReveal { .. }
+        | WaitingFor::FirstDrawRevealChoice { .. }
         | WaitingFor::RippleRevealChoice { .. }
         | WaitingFor::CipherEncodeChoice { .. }
         | WaitingFor::PairChoice { .. }

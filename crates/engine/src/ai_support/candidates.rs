@@ -3134,7 +3134,10 @@ pub fn candidate_actions_broad_with_probe(
         }
         WaitingFor::OptionalEffectChoice { .. }
         | WaitingFor::OpponentMayChoice { .. }
-        | WaitingFor::TributeChoice { .. } => {
+        | WaitingFor::TributeChoice { .. }
+        // CR 701.20a: a first-draw reveal offer — reveal (listed first) or keep
+        // the card hidden.
+        | WaitingFor::FirstDrawRevealChoice { .. } => {
             vec![
                 candidate(
                     GameAction::DecideOptionalEffect { accept: true },
@@ -5587,6 +5590,21 @@ pub(crate) fn priority_actions_with_probe(
         actions.push(candidate(
             GameAction::EndContinuousEffect {
                 group: offer.group,
+                source_name: offer.source_name,
+                cost: offer.cost,
+            },
+            TacticalClass::Ability,
+            Some(player),
+        ));
+    }
+
+    // CR 116.2d: pay a static ability's printed cost to ignore its effect until
+    // end of turn (Leonin Arbiter). No timing gate — the rule grants the action
+    // "any time they have priority". This enumeration is the ONLY offering path.
+    for offer in crate::game::ignore_static_effect::ignore_static_effect_candidates(state, player) {
+        actions.push(candidate(
+            GameAction::IgnoreStaticEffect {
+                source: offer.source,
                 source_name: offer.source_name,
                 cost: offer.cost,
             },

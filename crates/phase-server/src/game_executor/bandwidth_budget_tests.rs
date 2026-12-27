@@ -705,6 +705,7 @@ impl ScriptedGame {
             | WaitingFor::PairChoice { .. }
             | WaitingFor::TributeChoice { .. }
             | WaitingFor::MiracleReveal { .. }
+            | WaitingFor::FirstDrawRevealChoice { .. }
             | WaitingFor::OpponentMayChoice { .. }
             | WaitingFor::LoopShortcut { .. }
             | WaitingFor::RespondToShortcut { .. }

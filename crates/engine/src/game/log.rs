@@ -418,6 +418,7 @@ fn importance(event: &GameEvent) -> LogImportance {
         | GameEvent::Discarded { .. }
         | GameEvent::Cycled { .. }
         | GameEvent::CardsRevealed { .. }
+        | GameEvent::FirstDrawRevealed { .. }
         | GameEvent::ChosenNumbersRevealed { .. }
         | GameEvent::BecomesTarget { .. }
         | GameEvent::ReplacementApplied { .. }
@@ -685,6 +686,7 @@ fn tone(event: &GameEvent) -> LogTone {
         | GameEvent::TurnedFaceUp { .. }
         | GameEvent::TurnedFaceDown { .. }
         | GameEvent::CardsRevealed { .. }
+        | GameEvent::FirstDrawRevealed { .. }
         | GameEvent::ChosenNumbersRevealed { .. }
         | GameEvent::CombatDamageDealtToPlayer { .. }
         | GameEvent::CrimeCommitted { .. }
@@ -1043,6 +1045,7 @@ fn categorize(event: &GameEvent) -> LogCategory {
         | GameEvent::Discarded { .. }
         | GameEvent::Cycled { .. }
         | GameEvent::CardsRevealed { .. }
+        | GameEvent::FirstDrawRevealed { .. }
         | GameEvent::ChosenNumbersRevealed { .. }
         | GameEvent::Foretold { .. }
         | GameEvent::BecameForetold { .. } => LogCategory::Zone,
@@ -1187,6 +1190,8 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
         // already names the milled card and this event exists for mill triggers.
         GameEvent::Milled { .. } => vec![],
         GameEvent::Explored { .. } => vec![],
+        // CR 701.20a: the accompanying `CardsRevealed` already logs the reveal.
+        GameEvent::FirstDrawRevealed { .. } => vec![],
 
         GameEvent::TurnStarted {
             player_id,

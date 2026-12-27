@@ -147,6 +147,8 @@ pub enum TriggerEventKey {
     Exiled,
     /// CR 701.20: A card was revealed.
     Revealed,
+    /// CR 701.20a + CR 121.1: a first-draw reveal static revealed a drawn card.
+    FirstDrawRevealed,
     /// CR 602.1 (activated abilities) + CR 603.1 (triggered abilities):
     /// keyword-activated, ability-copy, and ninjutsu activation events.
     AbilityOrCopyActivated,
@@ -241,6 +243,7 @@ impl TriggerEventKey {
             | Self::TurnStarted
             | Self::Exiled
             | Self::Revealed
+            | Self::FirstDrawRevealed
             | Self::AbilityOrCopyActivated
             | Self::Renowned
             | Self::BecomesMonstrous
@@ -629,6 +632,11 @@ pub enum TriggerMode {
     MilledAll,
     Exiled,
     Revealed,
+    /// CR 701.20a + CR 121.1 + CR 603.2: "Whenever you reveal a <type> card
+    /// this way" — the trigger source's own first-draw reveal static
+    /// (`StaticMode::RevealFirstDraw`) revealed the first card its controller
+    /// drew this turn, and that card matches `valid_card`.
+    FirstDrawRevealed,
     /// CR 701.24: Triggers when a library is shuffled.
     Shuffled,
 
@@ -1034,6 +1042,7 @@ impl TriggerMode {
             | TriggerMode::MilledAll
             | TriggerMode::Exiled
             | TriggerMode::Revealed
+            | TriggerMode::FirstDrawRevealed
             | TriggerMode::Shuffled
             | TriggerMode::LifeGained
             | TriggerMode::LifeLost
@@ -1349,6 +1358,7 @@ impl FromStr for TriggerMode {
             },
             "Proliferate" => TriggerMode::Proliferate,
             "Revealed" => TriggerMode::Revealed,
+            "FirstDrawRevealed" => TriggerMode::FirstDrawRevealed,
             "RingTemptsYou" => TriggerMode::RingTemptsYou,
             "RolledDie" => TriggerMode::RolledDie,
             "RolledDieOnce" => TriggerMode::RolledDieOnce,

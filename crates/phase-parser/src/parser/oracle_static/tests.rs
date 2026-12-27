@@ -14264,7 +14264,8 @@ fn static_anchor_controlled_creature_anthem_parses() {
     assert!(typed
         .properties
         .contains(&FilterProp::ControllerChoseLabel {
-            label: "Red waterfall".to_string()
+            label: "Red waterfall".to_string(),
+            record: crate::types::ability::LabelChoiceRecord::PlayerLast,
         }));
     assert!(def
         .modifications
@@ -14275,6 +14276,29 @@ fn static_anchor_controlled_creature_anthem_parses() {
         .modifications
         .iter()
         .any(|m| matches!(m, ContinuousModification::AddPower { value: 2 })));
+}
+
+#[test]
+fn static_controlled_by_players_who_chose_reads_the_source_record() {
+    // CR 607.2d: "players who chose war" (no "last") is linked to the choice
+    // the source's own as-enters ability recorded, not to each player's most
+    // recent choice anywhere.
+    let def =
+        parse_static_line("Creatures controlled by players who chose war get +3/+0.").unwrap();
+    assert_eq!(def.mode, StaticMode::Continuous);
+    let TargetFilter::Typed(typed) = def.affected.as_ref().unwrap() else {
+        panic!("expected a typed creature filter, got {:?}", def.affected);
+    };
+    assert!(typed
+        .properties
+        .contains(&FilterProp::ControllerChoseLabel {
+            label: "War".to_string(),
+            record: crate::types::ability::LabelChoiceRecord::Source,
+        }));
+    assert!(def
+        .modifications
+        .iter()
+        .any(|m| matches!(m, ContinuousModification::AddPower { value: 3 })));
 }
 
 #[test]
@@ -49164,4 +49188,37 @@ fn must_be_blocked_requirement_reads_blocker_minimum_and_repeated_subject() {
     assert!(defs
         .iter()
         .all(|d| d.affected == Some(TargetFilter::SelfRef)));
+}
+
+/// CR 116.2d: "<static>. Any player may pay {N} for that player to ignore this
+/// effect until end of turn." carries the opt-out on the static it follows.
+/// Control: a non-mana opt-out (Lost in Thought's "exile three cards from their
+/// graveyard") still fails closed rather than dropping its sentence.
+#[test]
+fn static_any_player_may_pay_to_ignore_this_effect_carries_the_permission() {
+    let defs = parse_static_line_multi(
+        "Players can't search libraries. Any player may pay {2} for that player to ignore this effect until end of turn.",
+    );
+    let [def] = defs.as_slice() else {
+        panic!("one static, got {defs:?}");
+    };
+    assert!(
+        matches!(def.mode, StaticMode::CantSearchLibrary { .. }),
+        "{:?}",
+        def.mode
+    );
+    assert_eq!(
+        def.ignore_permission,
+        Some(crate::types::ability::StaticIgnorePermission {
+            cost: crate::types::mana::ManaCost::generic(2),
+        })
+    );
+
+    let control = parse_static_line_multi(
+        "Enchanted creature can't attack or block, and its activated abilities can't be activated. \
+         Its controller may exile three cards from their graveyard for that player to ignore this effect until end of turn.",
+    );
+    assert!(control.is_empty(), "{control:?}");
+    let bare = parse_static_line_multi("Players can't search libraries.");
+    assert!(bare.iter().all(|def| def.ignore_permission.is_none()));
 }

@@ -23,6 +23,7 @@ use crate::parser::oracle_ir::diagnostic::{
 };
 use crate::parser::oracle_util::{apply_bracket_mode, normalize_card_name_refs, BracketMode};
 use crate::types::ability::AttackRelationReading;
+use crate::types::ability::LabelChoiceRecord;
 use crate::types::ability::LinkedExileSelector;
 use crate::types::ability::{
     filter_contains_filter_prop, AttackDefenderMatch, CombatDamageScope, TurnWindow,
@@ -309,7 +310,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // scope (`opponents`, `all_players`, or `controller`). Runtime
             // visibility sync is in derived.rs::sync_continuous_hand_reveals().
             | StaticMode::RevealHand { .. }
-            | StaticMode::RevealFirstDraw
+            | StaticMode::RevealFirstDraw { .. }
             | StaticMode::SurveilLookAdditional { .. }
             | StaticMode::ModifyLoyaltyCost { .. }
             // CR 614.1c + CR 122.1: EntersWithAdditionalCounters carries the
@@ -1004,9 +1005,14 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::Token => parts.push("token".into()),
             FilterProp::NonToken => parts.push("nontoken".into()),
             FilterProp::RepresentedByCard => parts.push("represented by a card".into()),
-            FilterProp::ControllerChoseLabel { label } => {
-                parts.push(format!("controlled by a player who last chose {label}"))
-            }
+            FilterProp::ControllerChoseLabel { label, record } => parts.push(match record {
+                LabelChoiceRecord::PlayerLast => {
+                    format!("controlled by a player who last chose {label}")
+                }
+                LabelChoiceRecord::Source => {
+                    format!("controlled by a player who chose {label} for this")
+                }
+            }),
             FilterProp::ControllerMatches { player } => {
                 parts.push(format!("controlled by {}", fmt_player_filter(player)))
             }
@@ -2388,6 +2394,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::PreviousEffectCount => "count from preceding effect".into(),
         QuantityRef::DieRollResults { .. } => "die results rolled this way".into(),
         QuantityRef::CoinFlipsWon => "coin flips won this way".into(),
+        QuantityRef::CoinFlipsLost => "coin flips lost this way".into(),
         QuantityRef::TrackedSetSize => "cards moved".into(),
         QuantityRef::FilteredTrackedSetSize { filter, .. } => {
             format!("filtered tracked set ({})", fmt_target(filter))
@@ -3975,6 +3982,22 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         }
         Effect::ExchangeLifeWithStat { player, stat } => {
             d.push(("player".into(), fmt_target(player)));
+            d.push((
+                "stat".into(),
+                match stat {
+                    PtStat::Power => "power".into(),
+                    PtStat::Toughness => "toughness".into(),
+                    PtStat::TotalPowerToughness => "total power and toughness".into(),
+                },
+            ));
+        }
+        Effect::ExchangeStat {
+            target,
+            other,
+            stat,
+        } => {
+            d.push(("target".into(), fmt_target(target)));
+            d.push(("other".into(), fmt_target(other)));
             d.push((
                 "stat".into(),
                 match stat {
@@ -13299,7 +13322,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::Speed { .. }
@@ -13947,6 +13970,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::PreviousEffectCount => ("PreviousEffectCount", Handled),
         QuantityRef::DieRollResults { .. } => ("DieRollResults", Handled),
         QuantityRef::CoinFlipsWon => ("CoinFlipsWon", Handled),
+        QuantityRef::CoinFlipsLost => ("CoinFlipsLost", Handled),
         QuantityRef::TrackedSetSize => ("TrackedSetSize", Handled),
         QuantityRef::FilteredTrackedSetSize { .. } => ("FilteredTrackedSetSize", Handled),
         QuantityRef::ExiledFromHandThisResolution => ("ExiledFromHandThisResolution", Handled),
@@ -15695,7 +15719,7 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                     && effective_lower.contains("hand")
                     && effective_lower.contains("revealed")
             }
-            StaticMode::RevealFirstDraw => effective_lower.contains("reveal the first card"),
+            StaticMode::RevealFirstDraw { .. } => effective_lower.contains("reveal the first card"),
             StaticMode::SurveilLookAdditional { .. } => {
                 effective_lower.contains("each time you surveil")
             }
@@ -19518,6 +19542,7 @@ mod tests {
                     source_object: None,
                     bypass_beneficiary: None,
                     protection_does_not_remove: None,
+                    ignore_permission: None,
                     room_door: None,
                     granting_object: None,
                     bound_actor: None,
@@ -27195,6 +27220,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                     source_object: None,
                     bypass_beneficiary: None,
                     protection_does_not_remove: None,
+                    ignore_permission: None,
                     room_door: None,
                     granting_object: None,
                     bound_actor: None,
@@ -27248,6 +27274,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                     source_object: None,
                     bypass_beneficiary: None,
                     protection_does_not_remove: None,
+                    ignore_permission: None,
                     room_door: None,
                     granting_object: None,
                     bound_actor: None,
@@ -30302,6 +30329,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -30349,6 +30377,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -30393,6 +30422,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -30431,6 +30461,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -31203,6 +31234,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -31240,6 +31272,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -31287,6 +31320,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -31325,6 +31359,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -31365,6 +31400,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -31411,6 +31447,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 source_object: None,
                 bypass_beneficiary: None,
                 protection_does_not_remove: None,
+                ignore_permission: None,
                 room_door: None,
                 granting_object: None,
                 bound_actor: None,
@@ -31703,6 +31740,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,

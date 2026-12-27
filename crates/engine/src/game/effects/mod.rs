@@ -165,6 +165,7 @@ pub mod exchange_control;
 // `intensify.rs`, so `intensify.rs` stays implementation-only).
 pub mod cloak;
 pub mod exchange_life;
+pub mod exchange_stat;
 pub mod exchange_life_totals;
 pub mod exile_face_down_pile;
 pub mod exile_from_top_until;
@@ -8258,6 +8259,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::BlightEffect { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
@@ -8925,6 +8927,7 @@ impl MovedObjectsSource {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
             | Effect::GiveControl { .. }
@@ -9418,6 +9421,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
@@ -9748,6 +9752,7 @@ fn node_with_entry_modifications(
         | Effect::ExchangeControl { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExileFaceDownPile { .. }
         | Effect::ExileFromTopUntil { .. }
         | Effect::ExileHaunting { .. }
@@ -12589,6 +12594,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
@@ -12653,6 +12659,7 @@ fn static_binds_nothing(static_ability: &StaticDefinition, host_zones: &[Zone]) 
         granting_object,
         bound_actor,
         origin: _,
+        ignore_permission,
     } = static_ability;
     condition.is_none()
         && per_player_condition.is_none()
@@ -12668,6 +12675,7 @@ fn static_binds_nothing(static_ability: &StaticDefinition, host_zones: &[Zone]) 
         && room_door.is_none()
         && granting_object.is_none()
         && bound_actor.is_none()
+        && ignore_permission.is_none()
 }
 
 /// CR 608.2c: the one object class a static ability granted by a
@@ -13807,6 +13815,7 @@ fn effect_fields_read_filter_population(
         Effect::Seek { filter, .. } => has_filter(filter),
         Effect::SetLifeTotal { target, .. } => has_filter(target),
         Effect::ExchangeLifeWithStat { player, .. } => has_filter(player),
+        Effect::ExchangeStat { target, other, .. } => has_filter(target) || has_filter(other),
         Effect::ExchangeLifeTotals { player_a, player_b } => {
             has_filter(player_a) || has_filter(player_b)
         }
@@ -14501,6 +14510,8 @@ fn static_definition_reads_filter_population(
         granting_object: _,
         bound_actor: _,
         origin: _,
+        // CR 116.2d: a mana cost — no filter.
+        ignore_permission: _,
     } = static_def;
     affected
         .as_ref()
@@ -14919,7 +14930,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::ExtraBlockers { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
-        | StaticMode::RevealFirstDraw
+        | StaticMode::RevealFirstDraw { .. }
         | StaticMode::SurveilLookAdditional { .. }
         | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::TopOfLibraryHasPlot
@@ -18679,6 +18690,7 @@ fn resolve_legacy_effect(
         Effect::CollectEvidence { .. } => collect_evidence::resolve(state, ability, events),
         Effect::SetLifeTotal { .. } => life::resolve_set_life_total(state, ability, events),
         Effect::ExchangeLifeWithStat { .. } => exchange_life::resolve(state, ability, events),
+        Effect::ExchangeStat { .. } => exchange_stat::resolve(state, ability, events),
         Effect::ExchangeLifeTotals { .. } => exchange_life_totals::resolve(state, ability, events),
         Effect::RedistributeLifeTotals => redistribute_life_totals::resolve(state, ability, events),
         Effect::SetDayNight { to } => {
@@ -26878,6 +26890,7 @@ fn settle_discard_result(state: &mut GameState, source: ObjectId, events: &[Game
                 });
             }
             GameEvent::Explored { .. }
+            | GameEvent::FirstDrawRevealed { .. }
             | GameEvent::OptionalEffectDeclined { .. }
             | GameEvent::CumulativeUpkeepUnpaid { .. }
             | GameEvent::UpkeepCostPaid { .. }
@@ -72794,6 +72807,7 @@ mod tests {
             flipper: PlayerId(0),
             result: CoinFlipResult::Lost,
             won_flips: 0,
+            lost_flips: 1,
         });
         assert!(evaluate_condition(
             &AbilityCondition::CoinFlipOutcome {
@@ -72815,6 +72829,7 @@ mod tests {
             flipper: PlayerId(0),
             result: CoinFlipResult::Won,
             won_flips: 1,
+            lost_flips: 0,
         });
         assert!(evaluate_condition(
             &AbilityCondition::CoinFlipOutcome {
@@ -72829,6 +72844,7 @@ mod tests {
             flipper: PlayerId(1),
             result: CoinFlipResult::Lost,
             won_flips: 0,
+            lost_flips: 1,
         });
         assert!(!evaluate_condition(
             &AbilityCondition::CoinFlipOutcome {

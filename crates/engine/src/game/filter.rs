@@ -27,9 +27,10 @@ use crate::types::ability::{
     AttachmentKind, AttachmentReferent, AttackDefenderMatch, AttackerBlockStatus,
     BlockPairDirection, CardTypeSetSource, CastManaSpentMetric, ChoiceValue, ChosenAttribute,
     CombatRelation, CombatRelationSubject, ContinuousModification, ControllerRef, CountScope,
-    CrewRelation, FilterGrammarNode, FilterProp, Parity, ParitySource, PlayerFilter, PtStat,
-    PtValueScope, QuantityExpr, QuantityRef, ReplacementDefinition, ResolvedAbility, SharedQuality,
-    SharedQualityRelation, TargetFilter, TargetRef, ThisTurnCardAction, TypeFilter, TypedFilter,
+    CrewRelation, FilterGrammarNode, FilterProp, LabelChoiceRecord, Parity, ParitySource,
+    PlayerFilter, PtStat, PtValueScope, QuantityExpr, QuantityRef, ReplacementDefinition,
+    ResolvedAbility, SharedQuality, SharedQualityRelation, TargetFilter, TargetRef,
+    ThisTurnCardAction, TypeFilter, TypedFilter,
 };
 use crate::types::attack_target::AttackTarget;
 use crate::types::card::CardFace;
@@ -3977,6 +3978,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
         | QuantityRef::CoinFlipsWon
+        | QuantityRef::CoinFlipsLost
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
@@ -13702,9 +13704,26 @@ fn matches_filter_prop(
         // CR 607.2d / CR 607.2m (by analogy): the object's CONTROLLER last chose
         // this anchor label ("creatures controlled by players who last chose
         // red waterfall", Two Streams Facility).
-        FilterProp::ControllerChoseLabel { label } => {
-            crate::game::players::player_last_chose_label(state, obj.controller, label)
-        }
+        FilterProp::ControllerChoseLabel { label, record } => match record {
+            LabelChoiceRecord::PlayerLast => {
+                crate::game::players::player_last_chose_label(state, obj.controller, label)
+            }
+            // CR 607.2d: only the choice the controller made for this source's
+            // own linked choosing ability counts.
+            LabelChoiceRecord::Source => {
+                state
+                    .entering_or_live_object(source.id)
+                    .is_some_and(|source_obj| {
+                        source_obj.chosen_attributes.iter().any(|attribute| {
+                        matches!(
+                            attribute,
+                            ChosenAttribute::PlayerLabel { player, label: chosen }
+                                if *player == obj.controller && chosen.eq_ignore_ascii_case(label)
+                        )
+                    })
+                    })
+            }
+        },
         // CR 109.4 + CR 608.2c: the matched object's CONTROLLER satisfies the inner
         // player predicate. Delegates to the single-authority player-scope matcher
         // (obj.controller as the candidate; source controller/id for opponent-relative

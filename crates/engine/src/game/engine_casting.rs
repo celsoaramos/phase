@@ -193,6 +193,7 @@ impl CastUndoAction {
             | GameAction::DeclineShortcut
             | GameAction::PrecastCopyShortcut { .. }
             | GameAction::EndContinuousEffect { .. }
+            | GameAction::IgnoreStaticEffect { .. }
             | GameAction::BeginResolveAll { .. }
             | GameAction::RespondResolveAllConsent { .. }
             | GameAction::RevokeResolveAllConsent { .. } => Self::Casting,

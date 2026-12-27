@@ -5505,6 +5505,7 @@ pub(crate) fn priority_checkpoint_is_settled(state: &GameState) -> bool {
         && state.resolving_trigger_firing.is_none()
         && state.pending_resolution_completion.is_none()
         && state.pending_miracle_offers.is_empty()
+        && state.pending_first_draw_reveal_offers.is_none()
         && state.pending_paradigm_remaining_offers.is_none()
         && state.pending_damage_replacements.is_empty()
         && state.pending_step_end_mana_handlers.is_empty()

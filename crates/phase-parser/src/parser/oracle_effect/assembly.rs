@@ -1937,6 +1937,12 @@ fn bind_that_many_to_chosen_number(def: &mut AbilityDefinition, prev: Option<&Ab
     }
     let amount = match def.effect.as_mut() {
         Effect::Mill { count, .. } | Effect::Draw { count, .. } => Some(count),
+        // CR 705.1: "choose a number between 1 and 5. Flip that many coins"
+        // (Yusri, Fortune's Flame) flips the number just chosen.
+        Effect::FlipCoins {
+            flips: crate::types::ability::CoinFlipRun::Exactly { count },
+            ..
+        } => Some(count),
         other => scalar_amount_mut(other),
     };
     if let Some(amount) = amount {
@@ -3110,6 +3116,7 @@ fn optional_decline_exile_origin(
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
@@ -4422,6 +4429,23 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                 ..
             }
         );
+        // CR 601.2b + CR 611.2a: a hand free-cast grant promoted to a lasting
+        // permission for its stated lifetime ("you may cast spells from your
+        // hand this turn without paying their mana costs" — Yusri, Fortune's
+        // Flame) is used by casting under it later; its "may" is not a yes/no
+        // asked while the ability resolves.
+        let is_lasting_hand_free_permission = matches!(
+            &clause_ir.parsed.effect,
+            Effect::GenericEffect {
+                duration: Some(_),
+                static_abilities,
+                ..
+            } if !static_abilities.is_empty()
+                && static_abilities.iter().all(|def| matches!(
+                    def.mode,
+                    crate::types::statics::StaticMode::CastFromHandFree { .. }
+                ))
+        );
         // CR 107.1b/c + CR 117.1d: Join Forces' "each player may pay any
         // amount of mana" is NOT an OptionalEffectChoice — the "may" only
         // means each player may pay zero. PayAmountChoice (min=0) handles
@@ -4458,6 +4482,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             )
             && !is_lingering_cast_from_zone
             && !is_resolution_window_cast_from_zone
+            && !is_lasting_hand_free_permission
             && !is_join_forces_pay_any_amount_mana_cost
             && !is_pay_to_end_effect_termination
         {
@@ -4524,6 +4549,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             )
             && !is_lingering_cast_from_zone
             && !is_resolution_window_cast_from_zone
+            && !is_lasting_hand_free_permission
             && !is_join_forces_pay_any_amount_mana_cost
             && !is_pay_to_end_effect_termination
         {

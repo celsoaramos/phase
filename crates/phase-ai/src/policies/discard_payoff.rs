@@ -314,7 +314,8 @@ fn candidate_discards_controller(ctx: &PolicyContext<'_>) -> bool {
         | GameAction::RespondToShortcut { .. }
         | GameAction::DeclineShortcut
         | GameAction::PrecastCopyShortcut { .. }
-        | GameAction::EndContinuousEffect { .. } => false,
+        | GameAction::EndContinuousEffect { .. }
+        | GameAction::IgnoreStaticEffect { .. } => false,
         GameAction::ChooseResolutionOptionalPaymentBranch { .. } => false,
     }
 }

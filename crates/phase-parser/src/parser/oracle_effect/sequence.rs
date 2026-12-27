@@ -6861,6 +6861,7 @@ fn static_same_consumption(a: &StaticDefinition, b: &StaticDefinition) -> bool {
         granting_object: a_granting_object,
         bound_actor: a_bound_actor,
         origin: a_origin,
+        ignore_permission: a_ignore_permission,
     } = a;
     let StaticDefinition {
         mode: b_mode,
@@ -6882,6 +6883,7 @@ fn static_same_consumption(a: &StaticDefinition, b: &StaticDefinition) -> bool {
         granting_object: b_granting_object,
         bound_actor: b_bound_actor,
         origin: b_origin,
+        ignore_permission: b_ignore_permission,
     } = b;
     a_mode == b_mode
         && a_affected == b_affected
@@ -6901,6 +6903,7 @@ fn static_same_consumption(a: &StaticDefinition, b: &StaticDefinition) -> bool {
         && a_granting_object == b_granting_object
         && a_bound_actor == b_bound_actor
         && a_origin == b_origin
+        && a_ignore_permission == b_ignore_permission
 }
 
 /// Do two parses CONSUME the same thing? Compares everything the ENGINE READS and
@@ -9232,6 +9235,7 @@ pub(super) fn apply_clause_continuation(
             }
         }
         ContinuationAst::SearchResultClauseHandled => {}
+        ContinuationAst::TieBreakChoiceRestated => {}
         ContinuationAst::ExileSearchResultFaceDown => {
             if let Some(previous) = defs.last_mut() {
                 previous.face_down_in_exile = ExileConcealment::FaceDown;
@@ -10670,6 +10674,7 @@ pub(super) fn continuation_absorbs_current(
         ContinuationAst::ChooseEachDescriptionFromReveal { .. } => true,
         ContinuationAst::SearchRevealResult => true,
         ContinuationAst::SearchResultClauseHandled => true,
+        ContinuationAst::TieBreakChoiceRestated => true,
         ContinuationAst::ExileSearchResultFaceDown => true,
         ContinuationAst::PutChoiceRemainderOnBottom { .. } => true,
         ContinuationAst::PutChosenLibraryCardsIntoHand => true,
@@ -12318,6 +12323,7 @@ pub(super) fn clause_is_dig_lookback_transparent(effect: &Effect) -> bool {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
@@ -12760,6 +12766,83 @@ pub(super) fn parse_next_spell_anaphoric_rider(
     super::parse_next_spell_modifier(ability_text)
 }
 
+/// CR 608.2d: "if two or more <noun phrase> are tied for [the] <greatest|least>
+/// <property>, you choose one [of them]" restates the pick of an instruction
+/// whose object is a zone description singled out by that same rank (Desecrator
+/// Hag): the controller already chooses among the tied cards as that
+/// instruction resolves.
+fn restates_superlative_tie_break(previous: &Effect, lower: &str) -> bool {
+    parse_superlative_tie_break_sentence(lower).is_some_and(|(function, property)| {
+        effect_picks_ranked_zone_description(previous, function, property)
+    })
+}
+
+/// CR 608.2d: the rank a controller tie-break sentence names — "if two or more
+/// <noun phrase> are tied for [the] <greatest|least> <property>, you choose one
+/// [of them]". Shared by the follow-up absorber and the swallow detector.
+pub(crate) fn parse_superlative_tie_break_sentence(
+    lower: &str,
+) -> Option<(
+    crate::types::ability::AggregateFunction,
+    crate::types::ability::ObjectProperty,
+)> {
+    let (_, (_, _, _, _, function, _, property, ..)) = (
+        tag::<_, _, OracleError<'_>>("if two or more "),
+        take_until(" are tied for "),
+        tag(" are tied for "),
+        opt(tag("the ")),
+        nom_primitives::parse_superlative_adjective,
+        tag(" "),
+        nom_primitives::parse_property_keyword,
+        tag(", you choose one"),
+        opt(tag(" of them")),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(lower.trim())
+        .ok()?;
+    Some((function, property))
+}
+
+/// CR 109.2a + CR 608.2d: does `effect` pick its object from a zone description
+/// singled out by `function` over `property` ("the creature card in your
+/// graveyard with the greatest power")?
+pub(crate) fn effect_picks_ranked_zone_description(
+    effect: &Effect,
+    function: crate::types::ability::AggregateFunction,
+    property: crate::types::ability::ObjectProperty,
+) -> bool {
+    use crate::parser::oracle_target::filter_prop_names_non_battlefield_zone;
+    use crate::types::ability::{QuantityExpr, QuantityRef};
+    let Some(TargetFilter::Typed(typed)) = effect.target_filter() else {
+        return false;
+    };
+    typed
+        .properties
+        .iter()
+        .any(filter_prop_names_non_battlefield_zone)
+        && typed.properties.iter().any(|prop| {
+            let value = match prop {
+                FilterProp::Cmc {
+                    comparator: Comparator::EQ,
+                    value,
+                }
+                | FilterProp::PtComparison {
+                    comparator: Comparator::EQ,
+                    value,
+                    ..
+                } => value,
+                _ => return false,
+            };
+            matches!(
+                value,
+                QuantityExpr::Ref {
+                    qty: QuantityRef::PropertyAggregate(aggregate)
+                } if aggregate.function() == function && aggregate.property() == property
+            )
+        })
+}
+
 pub(super) fn parse_followup_continuation_ast(
     text: &str,
     previous_effect: &Effect,
@@ -12815,6 +12898,10 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
     } else {
         None
     };
+
+    if restates_superlative_tie_break(previous_effect, &lower) {
+        return Some(ContinuationAst::TieBreakChoiceRestated);
+    }
 
     match previous_effect {
         Effect::ChooseAndSacrificeRest { .. } => parse_choose_and_sacrifice_rest_followup(&lower),

@@ -192,6 +192,7 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         TriggerMode::CycledOrDiscarded => silent(match_cycled_or_discarded),
         TriggerMode::Shuffled => silent(match_shuffled),
         TriggerMode::Revealed => silent(match_revealed),
+        TriggerMode::FirstDrawRevealed => silent(match_first_draw_revealed),
         TriggerMode::TapsForMana => silent(match_taps_for_mana),
         // CR 603.10d: a control-loss trigger looks back in time, so the mode (both sides) is
         // classed with departures.
@@ -497,6 +498,7 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
     r.insert(TriggerMode::CycledOrDiscarded, match_cycled_or_discarded);
     r.insert(TriggerMode::Shuffled, match_shuffled);
     r.insert(TriggerMode::Revealed, match_revealed);
+    r.insert(TriggerMode::FirstDrawRevealed, match_first_draw_revealed);
     r.insert(TriggerMode::TapsForMana, match_taps_for_mana);
     r.insert(TriggerMode::Transformed, match_transformed);
     r.insert(TriggerMode::Fight, match_fight);
@@ -1552,6 +1554,7 @@ fn count_matching_trigger_event_subjects(
         | GameEvent::TurnedFaceUp { .. }
         | GameEvent::TurnedFaceDown { .. }
         | GameEvent::CardsRevealed { .. }
+        | GameEvent::FirstDrawRevealed { .. }
         | GameEvent::ChosenNumbersRevealed { .. }
         | GameEvent::CombatDamageDealtToPlayer { .. }
         | GameEvent::PlayerEliminated { .. }
@@ -4633,6 +4636,28 @@ pub(super) fn match_revealed(
             ..
         }
     )
+}
+
+/// CR 701.20a + CR 603.2: "Whenever you reveal a <type> card this way" — the
+/// trigger source's own first-draw reveal static revealed the card, and the
+/// revealed card matches `valid_card` (read with LKI: the card may have left
+/// its owner's hand since it was revealed as it was drawn).
+pub(super) fn match_first_draw_revealed(
+    event: &GameEvent,
+    trigger: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    let GameEvent::FirstDrawRevealed {
+        object_id,
+        source_id,
+        ..
+    } = event
+    else {
+        return false;
+    };
+    *source_id == source_event_subject_id(source_context)
+        && valid_card_matches_with_lki(trigger, state, *object_id, source_context)
 }
 
 /// Card-identity predicate for `TapsForMana` triggers: does the permanent that

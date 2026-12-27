@@ -3017,6 +3017,16 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(player, target_ctx, mode));
             acc
         }
+        Effect::ExchangeStat {
+            target,
+            other,
+            stat: _,
+        } => {
+            let mut acc = Axes::NONE;
+            acc = acc.or(scan_target_filter(target, target_ctx, mode));
+            acc = acc.or(scan_target_filter(other, target_ctx, mode));
+            acc
+        }
         Effect::ExchangeLifeTotals { player_a, player_b } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(player_a, target_ctx, mode));
@@ -3948,7 +3958,9 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
         QuantityRef::PreviousEffectCount => Axes::NONE,
         // CR 706.4: reads this resolution's die-result list, a transient scalar
         // set like the previous-effect count; no resource or event axis.
-        QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon => Axes::NONE,
+        QuantityRef::DieRollResults { .. }
+        | QuantityRef::CoinFlipsWon
+        | QuantityRef::CoinFlipsLost => Axes::NONE,
         // `window` is bound and ignored on purpose: both windows read the same
         // per-player journal class (the this-turn counter or its turn-boundary
         // snapshot), so neither changes an axis. A new field forces a decision.
@@ -7993,6 +8005,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
             | Effect::GiveControl { .. }
@@ -9349,6 +9362,8 @@ fn scan_resolved_continuous_static(
         room_door: _,
         granting_object: _,
         origin: _,
+        // CR 116.2d: a fixed mana cost; the ignore records are read at enforcement.
+        ignore_permission: _,
     } = sd;
     let attack_restriction = matches!(
         static_mode,
@@ -9686,7 +9701,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::ExtraBlockers { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
-        | StaticMode::RevealFirstDraw
+        | StaticMode::RevealFirstDraw { .. }
         | StaticMode::SurveilLookAdditional { .. }
         | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::TopOfLibraryHasPlot
@@ -10500,6 +10515,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
@@ -10919,6 +10935,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::BlightEffect { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }

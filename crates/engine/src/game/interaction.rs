@@ -362,6 +362,7 @@ fn human_response_model(waiting_for: &WaitingFor, semantic_owner: PlayerId) -> H
         | WaitingFor::PairChoice { .. }
         | WaitingFor::TributeChoice { .. }
         | WaitingFor::MiracleReveal { .. }
+        | WaitingFor::FirstDrawRevealChoice { .. }
         | WaitingFor::OpponentMayChoice { .. }
         | WaitingFor::UnlessPayment { .. }
         | WaitingFor::UnlessBlightChoice { .. }
@@ -624,6 +625,7 @@ fn classify_waiting_for(waiting_for: &WaitingFor) -> WaitingClassification {
         | WaitingFor::PairChoice { .. }
         | WaitingFor::TributeChoice { .. }
         | WaitingFor::MiracleReveal { .. }
+        | WaitingFor::FirstDrawRevealChoice { .. }
         | WaitingFor::OpponentMayChoice { .. }
         | WaitingFor::PrecastCopyShortcutOffer { .. }
         | WaitingFor::RespondToPrecastCopyShortcut { .. }
@@ -1177,6 +1179,7 @@ pub(crate) fn kind_continuity(kind: GameActionKind) -> KindContinuity {
         | GameActionKind::DeclineShortcut
         | GameActionKind::PrecastCopyShortcut
         | GameActionKind::EndContinuousEffect
+        | GameActionKind::IgnoreStaticEffect
         | GameActionKind::BeginResolveAll
         | GameActionKind::RespondResolveAllConsent
         | GameActionKind::RevokeResolveAllConsent => KindContinuity::Fresh,
@@ -5708,6 +5711,7 @@ fn selection_projection(
         | WaitingFor::PairChoice { .. }
         | WaitingFor::TributeChoice { .. }
         | WaitingFor::MiracleReveal { .. }
+        | WaitingFor::FirstDrawRevealChoice { .. }
         | WaitingFor::OpponentMayChoice { .. }
         | WaitingFor::LoopShortcut { .. }
         | WaitingFor::RespondToShortcut { .. }
@@ -6118,6 +6122,7 @@ fn interaction_mana_special_action(action: SpecialAction) -> InteractionManaSpec
         SpecialAction::EndContinuousEffect => InteractionManaSpecialAction::EndContinuousEffect,
         SpecialAction::Foretell => InteractionManaSpecialAction::Foretell,
         SpecialAction::Suspend => InteractionManaSpecialAction::Suspend,
+        SpecialAction::IgnoreStaticEffect => InteractionManaSpecialAction::IgnoreStaticEffect,
     }
 }
 
@@ -7445,6 +7450,16 @@ fn project_action_payload(
             }
             push_value_surface(surfaces, InteractionRoleCode::Selected, group.0);
         }
+        // CR 116.2d: the permanent whose static grants the permission is the
+        // discriminator between two offers (two Leonin Arbiters).
+        GameAction::IgnoreStaticEffect { source, .. } => {
+            push_object_surface(
+                surfaces,
+                state,
+                *source,
+                InteractionRoleCode::PermissionSource,
+            );
+        }
     }
 }
 
@@ -7640,6 +7655,7 @@ fn action_code(action: &GameAction) -> InteractionActionCode {
         GameAction::DeclareCompanion { .. } => InteractionActionCode::DeclareCompanion,
         GameAction::CompanionToHand => InteractionActionCode::CompanionToHand,
         GameAction::EndContinuousEffect { .. } => InteractionActionCode::EndContinuousEffect,
+        GameAction::IgnoreStaticEffect { .. } => InteractionActionCode::IgnoreStaticEffect,
         GameAction::DiscoverChoice { .. } => InteractionActionCode::DiscoverChoice,
         GameAction::GraveyardPaidCastChoice { .. } => {
             InteractionActionCode::GraveyardPaidCastChoice
@@ -13911,6 +13927,7 @@ mod continuity_tests {
             | GameActionKind::DeclineShortcut
             | GameActionKind::PrecastCopyShortcut
             | GameActionKind::EndContinuousEffect
+            | GameActionKind::IgnoreStaticEffect
             | GameActionKind::BeginResolveAll
             | GameActionKind::RespondResolveAllConsent
             | GameActionKind::RevokeResolveAllConsent => Expected::Fresh,

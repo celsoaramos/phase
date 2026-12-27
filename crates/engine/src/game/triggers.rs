@@ -13280,6 +13280,7 @@ fn as_enters_roller(roll: &GameEvent) -> Option<ObjectId> {
         | GameEvent::TurnedFaceUp { .. }
         | GameEvent::TurnedFaceDown { .. }
         | GameEvent::CardsRevealed { .. }
+        | GameEvent::FirstDrawRevealed { .. }
         | GameEvent::ChosenNumbersRevealed { .. }
         | GameEvent::CombatDamageDealtToPlayer { .. }
         | GameEvent::PlayerEliminated { .. }
@@ -15685,6 +15686,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::Seek { .. }
                 | Effect::SetLifeTotal { .. }
                 | Effect::ExchangeLifeWithStat { .. }
+                | Effect::ExchangeStat { .. }
                 | Effect::ExchangeLifeTotals { .. }
                 | Effect::SetDayNight { .. }
                 | Effect::GiveControl { .. }
@@ -18253,6 +18255,7 @@ fn is_priority_intercept_prompt(waiting_for: &crate::types::game_state::WaitingF
         waiting_for,
         WaitingFor::PrecastCopyShortcutOffer { .. }
             | WaitingFor::MiracleReveal { .. }
+            | WaitingFor::FirstDrawRevealChoice { .. }
             | WaitingFor::CastOffer { .. }
     )
 }
@@ -21023,7 +21026,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         }
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
         | QuantityRef::TimesCostPaidThisResolution
         // CR 608.2c: the secret-number ledger is populated BY the
         // resolution that ran the choice (Wheel of Misfortune, Menacing Ogre) and

@@ -693,7 +693,7 @@ pub fn unsupported_protocol_capabilities() -> &'static [UnsupportedCapability] {
 /// `upstream.` = the protocol has no primitive for something the engine can do.
 /// `local.` = the protocol has the primitive but this engine cannot source it,
 /// or a documented adapter-local extension is intentionally in use.
-static UNSUPPORTED_PROTOCOL_CAPABILITIES: [UnsupportedCapability; 98] = [
+static UNSUPPORTED_PROTOCOL_CAPABILITIES: [UnsupportedCapability; 99] = [
     UnsupportedCapability {
         code: "upstream.object-selection-missing",
         area: "prompts",
@@ -1186,6 +1186,12 @@ static UNSUPPORTED_PROTOCOL_CAPABILITIES: [UnsupportedCapability; 98] = [
         area: "actions",
         reason: "Phase exposes GameAction::EndContinuousEffect with the exact effect group and cost, but AvailableActionKind has no special-action kind, so the adapter cannot advertise that choice without misclassifying it as a cast or activated ability.",
         suggested_protocol_extension: "Add a special-action available-action kind carrying the effect-group identity and displayed cost, or a generic labelled special action with equivalent typed payload.",
+    },
+    UnsupportedCapability {
+        code: "local.ignore-static-effect-unsupported",
+        area: "actions",
+        reason: "CR 116.2d: Phase exposes GameAction::IgnoreStaticEffect with the source permanent and cost, but AvailableActionKind has no special-action kind, so the adapter cannot advertise that choice without misclassifying it as a cast or activated ability.",
+        suggested_protocol_extension: "Covered by the special-action kind proposed on local.end-continuous-effect-unsupported, carrying the source permanent and displayed cost.",
     },
     UnsupportedCapability {
         code: "local.cast-offer-unsupported",
@@ -3069,6 +3075,10 @@ pub fn convert_available_action(
         // CR 116.2c: the pay-to-end special action has no Manabrew counterpart.
         GameAction::EndContinuousEffect { .. } => {
             AvailableActionConversion::Unsupported("local.end-continuous-effect-unsupported")
+        }
+        // CR 116.2d: the pay-to-ignore special action has no Manabrew counterpart.
+        GameAction::IgnoreStaticEffect { .. } => {
+            AvailableActionConversion::Unsupported("local.ignore-static-effect-unsupported")
         }
         GameAction::DiscoverChoice { .. }
         | GameAction::GraveyardPaidCastChoice { .. }

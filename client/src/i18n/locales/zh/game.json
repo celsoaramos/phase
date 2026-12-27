@@ -2513,6 +2513,7 @@
         "twoColors": "两种颜色"
       },
       "playerValue": "牌手{{id}}",
+      "playerLabelValue": "牌手{{id}}：{{label}}",
       "title": "已选择",
       "twoColorsValue": "{{first}}、{{second}}",
       "unknown": "未知"
@@ -2669,6 +2670,13 @@
     "subtitle_one": "你可以展示牌库顶的{{count}}张牌。同名的牌可以免费施放；其余的置于牌库底。",
     "subtitle_other": "你可以展示牌库顶的{{count}}张牌。同名的牌可以免费施放；其余的置于牌库底。",
     "title": "展示你牌库顶的牌？"
+  },
+  "firstDrawReveal": {
+    "eyebrow": "First draw",
+    "title": "Reveal the card you drew?",
+    "subtitle": "You may reveal the first card you drew this turn for this ability.",
+    "reveal": "Reveal it",
+    "decline": "Don't reveal"
   },
   "roomDoor": {
     "confirm": "确认",

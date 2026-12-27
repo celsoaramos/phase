@@ -36597,6 +36597,76 @@ fn mizzix_mastery_folds_card_copy_cast_to_cr_707_12_effect() {
     ));
 }
 
+/// CR 707.12 + CR 608.2g: a PAID cast of a card copy — "copy it. You may cast
+/// the copy." — is a copy of the referenced object, created in its zone, then
+/// a cast of THAT copy as the ability resolves (never a lingering permission
+/// over the original card). Both the period-split and the "and" forms fold.
+#[test]
+fn paid_card_copy_cast_folds_to_a_copy_of_the_object_and_its_cast() {
+    for text in [
+        "Exile target instant or sorcery card from your graveyard. Copy it. You may cast the copy.",
+        "Exile target instant or sorcery card from your graveyard and copy it. You may cast the copy.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let copy = def.sub_ability.as_deref().expect("copy instruction");
+        assert!(
+            matches!(
+                copy.effect.as_ref(),
+                Effect::CreateCardCopyByName {
+                    template: crate::types::ability::CardCopyTemplate::Object {
+                        of: TargetFilter::ParentTarget
+                    },
+                    ..
+                }
+            ),
+            "{text}: {:?}",
+            copy.effect
+        );
+        let cast = copy.sub_ability.as_deref().expect("cast of the copy");
+        assert!(
+            matches!(
+                cast.effect.as_ref(),
+                Effect::CastFromZone {
+                    target: TargetFilter::LastCreated,
+                    driver: DuringResolution,
+                    without_paying_mana_cost: false,
+                    ..
+                }
+            ),
+            "{text}: {:?}",
+            cast.effect
+        );
+        assert!(cast.optional, "{text}: \"you may cast\"");
+    }
+}
+
+/// CR 601.2f: "That copy costs {2} less to cast." rides the cast of the copy
+/// (God-Eternal Kefnet) instead of being left unparsed.
+#[test]
+fn that_copy_cost_rider_rides_the_cast_of_the_copy() {
+    let def = parse_effect_chain(
+        "Exile target instant card from your graveyard and copy it. You may cast the copy. That copy costs {2} less to cast.",
+        AbilityKind::Spell,
+    );
+    assert!(!chain_has_unimplemented(&def), "{def:?}");
+    let cast = def
+        .sub_ability
+        .as_deref()
+        .and_then(|copy| copy.sub_ability.as_deref())
+        .expect("cast of the copy");
+    let Effect::CastFromZone {
+        cast_cost_modifier: Some(modifier),
+        ..
+    } = cast.effect.as_ref()
+    else {
+        panic!("expected a cost-modified cast, got {:?}", cast.effect);
+    };
+    assert_eq!(
+        *modifier,
+        crate::types::ability::CastCostModifier::reduce(ManaCost::generic(2))
+    );
+}
+
 /// Regression: the period-split two-sentence wording (Mnemonic Deluge class) must
 /// keep folding to `CastCopyOfCard` through the pre-existing fold path — the new
 /// comma+and splitter must not disturb it.
@@ -84863,6 +84933,7 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
@@ -126129,34 +126200,52 @@ fn give_gift_trigger_scopes_its_player() {
 }
 
 #[test]
-fn reveal_first_draw_line_is_a_static_and_one_drawn_trigger_per_sentence() {
-    use crate::types::ability::{Comparator, StaticCondition, TriggerCondition, TriggerConstraint};
-    use crate::types::statics::StaticMode;
+fn reveal_first_draw_line_is_a_static_and_one_reveal_trigger_per_sentence() {
+    use crate::types::ability::StaticCondition;
+    use crate::types::statics::{RevealObligation, StaticMode};
     use crate::types::triggers::TriggerMode;
     // CR 701.20a + CR 121.1 + CR 603.2: each "Whenever you reveal <type> card
-    // this way" sentence is a trigger on the controller's first draw of the
-    // turn, scoped to the drawn card's type; "on each of your turns" gates both
-    // the reveal and the triggers to the controller's turn.
-    for (text, triggers, your_turns) in [
+    // this way" sentence is a trigger on that source's own first-draw reveal,
+    // scoped to the revealed card's type; "on each of your turns" gates the
+    // reveal to the controller's turn; "You may reveal … as you draw it" leaves
+    // each reveal to the controller.
+    for (text, name, triggers, your_turns, obligation) in [
         (
             "Reveal the first card you draw each turn. Whenever you reveal a creature card this way, draw a card.",
+            "Primitive Etchings",
             1,
             false,
+            RevealObligation::Always,
         ),
         (
             "Reveal the first card you draw each turn. Whenever you reveal a basic land card this way, draw a card.",
+            "Rowen",
             1,
             false,
+            RevealObligation::Always,
         ),
         (
             "Reveal the first card you draw on each of your turns. Whenever you reveal a land card this way, draw a card. Whenever you reveal a nonland card this way, Keranos deals 3 damage to any target.",
+            "Keranos, God of Storms",
             2,
             true,
+            RevealObligation::Always,
+        ),
+        (
+            "You may reveal the first card you draw each turn as you draw it. Whenever you reveal an instant or sorcery card this way, create Cherubael, a legendary 4/4 black Demon creature token with flying.",
+            "Inquisitor Eisenhorn",
+            1,
+            false,
+            RevealObligation::May,
         ),
     ] {
-        let parsed = parse_oracle_text(text, "Keranos, God of Storms", &[], &["Enchantment".into()], &[]);
+        let parsed = parse_oracle_text(text, name, &[], &["Enchantment".into()], &[]);
         assert_eq!(parsed.statics.len(), 1, "{text}: {:#?}", parsed.statics);
-        assert_eq!(parsed.statics[0].mode, StaticMode::RevealFirstDraw, "{text}");
+        assert_eq!(
+            parsed.statics[0].mode,
+            StaticMode::RevealFirstDraw { obligation },
+            "{text}"
+        );
         assert_eq!(
             parsed.statics[0].condition,
             your_turns.then_some(StaticCondition::DuringYourTurn),
@@ -126164,43 +126253,12 @@ fn reveal_first_draw_line_is_a_static_and_one_drawn_trigger_per_sentence() {
         );
         assert_eq!(parsed.triggers.len(), triggers, "{text}: {:#?}", parsed.triggers);
         for trigger in &parsed.triggers {
-            assert_eq!(trigger.mode, TriggerMode::Drawn, "{text}");
+            assert_eq!(trigger.mode, TriggerMode::FirstDrawRevealed, "{text}");
             assert!(trigger.valid_card.is_some(), "{text}");
-            assert_eq!(
-                trigger.constraint,
-                Some(TriggerConstraint::NthDrawThisTurn {
-                    n: 1,
-                    comparator: Comparator::EQ
-                }),
-                "{text}"
-            );
-            assert_eq!(
-                trigger.condition.is_some(),
-                your_turns,
-                "{text}: {:?}",
-                trigger.condition
-            );
-            if your_turns {
-                assert!(matches!(
-                    trigger.condition,
-                    Some(TriggerCondition::DuringPlayersTurn { .. })
-                ));
-            }
             assert!(trigger.execute.is_some(), "{text}");
+            assert!(!chain_has_unimplemented(trigger.execute.as_ref().unwrap()), "{text}");
         }
     }
-    // The optional "You may reveal" wording stays unclaimed.
-    let kefnet = parse_oracle_text(
-        "You may reveal the first card you draw each turn as you draw it. Whenever you reveal an instant or sorcery card this way, draw a card.",
-        "God-Eternal Kefnet",
-        &[],
-        &["Creature".into()],
-        &[],
-    );
-    assert!(kefnet
-        .statics
-        .iter()
-        .all(|s| s.mode != StaticMode::RevealFirstDraw));
 }
 
 #[test]
@@ -127999,4 +128057,271 @@ fn die_result_rows_return_cards_the_sacrifice_put_into_graveyards() {
             "an unseeded row must not invent a population: {row:#?}"
         );
     }
+}
+
+/// CR 109.2a + CR 608.2d: a ranked zone description is picked as the move
+/// resolves, and the tie-break sentence that restates that pick (same rank,
+/// "you choose") adds no instruction of its own.
+#[test]
+fn ranked_zone_description_absorbs_its_tie_break_sentence() {
+    for (rank, property) in [
+        ("greatest", "power"),
+        ("least", "toughness"),
+        ("highest", "mana value"),
+    ] {
+        let text = format!(
+            "Return to your hand the creature card in your graveyard with the {rank} {property}. If two or more cards are tied for {rank} {property}, you choose one of them."
+        );
+        let def = parse_effect_chain(&text, AbilityKind::Spell);
+        assert!(!chain_has_unimplemented(&def), "{text}: {def:?}");
+        assert!(def.sub_ability.is_none(), "{text}: {def:?}");
+        assert_eq!(
+            def.target_choice_timing,
+            TargetChoiceTiming::Resolution,
+            "{text}"
+        );
+        assert!(
+            matches!(
+                def.effect.as_ref(),
+                Effect::ChangeZone {
+                    origin: Some(Zone::Graveyard),
+                    destination: Zone::Hand,
+                    ..
+                }
+            ),
+            "{text}: {:?}",
+            def.effect
+        );
+    }
+}
+
+/// A tie-break naming another rank than the description's is not a restatement
+/// of its pick, so it is not absorbed.
+#[test]
+fn mismatched_tie_break_sentence_is_not_absorbed() {
+    let def = parse_effect_chain(
+        "Return to your hand the creature card in your graveyard with the greatest power. If two or more cards are tied for greatest toughness, you choose one of them.",
+        AbilityKind::Spell,
+    );
+    assert!(def.sub_ability.is_some(), "{def:?}");
+}
+
+/// CR 705.1 + CR 705.2 + CR 611.2a: "choose a number … Flip that many coins"
+/// flips the number just chosen; "for each flip you lose" counts lost flips as
+/// "for each flip you win" counts won ones; "if you won five flips this way"
+/// reads the won tally; and a hand free-cast grant with a mid-sentence "this
+/// turn" lasts the turn instead of being asked as a yes/no at resolution.
+#[test]
+fn coin_flip_tallies_and_a_turn_long_hand_free_cast_parse_from_one_chain() {
+    let parsed = parse_oracle_text(
+        "Flying\nWhenever Yusri attacks, choose a number between 1 and 5. Flip that many coins. For each flip you win, draw a card. For each flip you lose, Yusri deals 2 damage to you. If you won five flips this way, you may cast spells from your hand this turn without paying their mana costs.",
+        "Yusri, Fortune's Flame",
+        &boon_strings(&["Flying"]),
+        &boon_strings(&["Legendary", "Creature"]),
+        &boon_strings(&["Efreet"]),
+    );
+    assert!(
+        outer_gap_names(&parsed).is_empty(),
+        "{:?}",
+        outer_gap_names(&parsed)
+    );
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{:?}",
+        parsed.parse_warnings
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("trigger body");
+    let chain: Vec<&AbilityDefinition> =
+        std::iter::successors(Some(execute), |def| def.sub_ability.as_deref()).collect();
+    assert!(matches!(
+        &*chain[1].effect,
+        Effect::FlipCoins {
+            flips: crate::types::ability::CoinFlipRun::Exactly {
+                count: QuantityExpr::Ref {
+                    qty: QuantityRef::PlayerChosenNumber {
+                        player: PlayerScope::Controller
+                    }
+                }
+            },
+            ..
+        }
+    ));
+    let repeat_of = |def: &AbilityDefinition| {
+        def.repeat_for.as_ref().map(|q| match q {
+            QuantityExpr::Ref { qty } => qty.clone(),
+            other => panic!("unexpected repeat {other:?}"),
+        })
+    };
+    assert!(matches!(&*chain[2].effect, Effect::Draw { .. }));
+    assert_eq!(repeat_of(chain[2]), Some(QuantityRef::CoinFlipsWon));
+    assert!(matches!(&*chain[3].effect, Effect::DealDamage { .. }));
+    assert_eq!(repeat_of(chain[3]), Some(QuantityRef::CoinFlipsLost));
+    let grant = chain[4];
+    assert!(matches!(
+        &*grant.effect,
+        Effect::GenericEffect {
+            duration: Some(Duration::UntilEndOfTurn),
+            ..
+        }
+    ));
+    assert!(
+        !grant.optional,
+        "the permission is used later, not asked now"
+    );
+    // CR 608.2c + CR 611.2d: "if you won five flips this way" is checked once,
+    // as the grant resolves (`effects::effect` drops a failing static and
+    // clears the condition of a passing one).
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &*grant.effect
+    else {
+        unreachable!()
+    };
+    assert!(static_abilities.iter().all(|def| matches!(
+        &def.condition,
+        Some(StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::CoinFlipsWon
+            },
+            comparator: Comparator::EQ,
+            rhs: QuantityExpr::Fixed { value: 5 },
+        })
+    )));
+
+    // Control: with no number chosen first, "flip that many coins" keeps its
+    // event-bound amount.
+    let control = parse_oracle_text(
+        "Whenever you gain life, flip that many coins.",
+        "Probe",
+        &[],
+        &boon_strings(&["Enchantment"]),
+        &[],
+    );
+    let body = control.triggers[0]
+        .execute
+        .as_deref()
+        .expect("trigger body");
+    assert!(matches!(
+        &*body.effect,
+        Effect::FlipCoins {
+            flips: crate::types::ability::CoinFlipRun::Exactly {
+                count: QuantityExpr::Ref {
+                    qty: QuantityRef::EventContextAmount
+                }
+            },
+            ..
+        }
+    ));
+}
+
+/// CR 115.1 + CR 611.2c: "<subject> and target <object> each gain <keyword>"
+/// splits into an untargeted grant on the subject and the same grant on the
+/// announced object as a chained sub-ability. Control: a P/T change ("each
+/// get +1/+1") is outside the keyword-only class and is not split this way.
+#[test]
+fn subject_and_target_each_gain_a_keyword_split_into_two_grants() {
+    let parsed = parse_oracle_text(
+        "Flying\nAs this creature enters, secretly choose an opponent.\nReveal the player you chose: You and target permanent you control each gain protection from the chosen player until end of turn. Activate only once.",
+        "Guardian Archon",
+        &boon_strings(&["Flying"]),
+        &boon_strings(&["Creature"]),
+        &boon_strings(&["Archon"]),
+    );
+    assert!(
+        outer_gap_names(&parsed).is_empty(),
+        "{:?}",
+        outer_gap_names(&parsed)
+    );
+    let activated = parsed
+        .abilities
+        .iter()
+        .find(|def| def.kind == AbilityKind::Activated)
+        .expect("the reveal ability");
+    let grants_protection = |def: &AbilityDefinition| match &*def.effect {
+        Effect::GenericEffect {
+            static_abilities, ..
+        } => static_abilities.iter().any(|st| {
+            st.modifications.iter().any(|m| {
+                matches!(
+                    m,
+                    ContinuousModification::AddKeyword {
+                        keyword: Keyword::Protection(crate::types::ProtectionTarget::ChosenPlayer)
+                    }
+                )
+            })
+        }),
+        _ => false,
+    };
+    assert!(grants_protection(activated), "{:?}", activated.effect);
+    let secondary = activated
+        .sub_ability
+        .as_deref()
+        .expect("the targeted permanent's grant");
+    assert!(grants_protection(secondary), "{:?}", secondary.effect);
+    assert!(
+        matches!(
+            &*secondary.effect,
+            Effect::GenericEffect {
+                target: Some(TargetFilter::Typed(_)),
+                ..
+            }
+        ),
+        "the permanent is announced as a target: {:?}",
+        secondary.effect
+    );
+    assert!(activated
+        .activation_restrictions
+        .contains(&crate::types::ability::ActivationRestriction::OnlyOnce));
+}
+
+/// CR 608.2c + CR 115.9b: a chained "if <cond> and if <cond>" is one guard on
+/// the target — controller and the target spell's own targets. Control: the
+/// controller arm alone keeps parsing to the bare controller filter.
+#[test]
+fn and_if_chained_target_conditions_form_one_guard() {
+    let parsed = parse_oracle_text(
+        "Reveal the player you chose: Choose new targets for target spell or ability if it's controlled by the chosen player and if it targets you or a permanent you control. Activate only once.",
+        "Emissary of Grudges",
+        &[],
+        &boon_strings(&["Creature"]),
+        &[],
+    );
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{:?}",
+        parsed.parse_warnings
+    );
+    let def = &parsed.abilities[0];
+    assert!(matches!(&*def.effect, Effect::ChangeTargets { .. }));
+    let Some(AbilityCondition::TargetMatchesFilter { filter, .. }) = &def.condition else {
+        panic!("target gate, got {:?}", def.condition);
+    };
+    let TargetFilter::Typed(typed) = filter else {
+        panic!("typed gate, got {filter:?}");
+    };
+    assert_eq!(typed.controller, Some(ControllerRef::SourceChosenPlayer));
+    assert!(
+        typed
+            .properties
+            .iter()
+            .any(|p| matches!(p, FilterProp::Targets { .. })),
+        "{typed:?}"
+    );
+
+    let control = parse_oracle_text(
+        "Choose new targets for target spell or ability if it's controlled by the chosen player.",
+        "Probe",
+        &[],
+        &boon_strings(&["Instant"]),
+        &[],
+    );
+    let Some(AbilityCondition::TargetMatchesFilter {
+        filter: TargetFilter::Typed(typed),
+        ..
+    }) = &control.abilities[0].condition
+    else {
+        panic!("target gate, got {:?}", control.abilities[0].condition);
+    };
+    assert_eq!(typed.controller, Some(ControllerRef::SourceChosenPlayer));
+    assert!(typed.properties.is_empty());
 }

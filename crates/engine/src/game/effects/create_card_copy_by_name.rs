@@ -44,7 +44,7 @@ pub fn resolve(
             template,
             destination,
             count,
-        } => (name.clone(), *template, *destination, count.clone()),
+        } => (name.clone(), template.clone(), *destination, count.clone()),
         _ => {
             return Err(EffectError::MissingParam(
                 "CreateCardCopyByName".to_string(),
@@ -52,15 +52,34 @@ pub fn resolve(
         }
     };
 
-    let identity = match template {
-        // CR 707.12 + CR 707.2: "create a copy of this card" — the ability's own
-        // source object, read through its current copiable values. The object is
-        // in the game (Q, Stacking the Deck's exiled card), so the registry —
+    // CR 707.13: only a copy of a card defined by NAME is created outside the
+    // game, in the staging zone. CR 707.12: a copy of an object is created in
+    // the zone that object is in.
+    let mut destination = destination;
+    let mut created_outside_game = destination != Zone::Battlefield;
+    let identity = match &template {
+        // CR 707.12 + CR 707.2: a copy of an object in the game — "this card"
+        // (Q, Stacking the Deck's exiled card), or the card "it"/"that card"
+        // names (Kaervek, the Punisher; God-Eternal Kefnet) — read through its
+        // current copiable values. The object is in the game, so the registry —
         // a scoped preload of statically named cards — is the wrong source.
-        CardCopyTemplate::AbilitySource => {
-            crate::game::layers::compute_current_copiable_values(state, ability.source_id)
+        CardCopyTemplate::Object { of } => copied_object(state, ability, of).and_then(|object| {
+            let zone = state.objects.get(&object)?.zone;
+            // A copy is cast from where it is created: an object on the stack
+            // or the battlefield has no zone to create a castable card copy
+            // in, and a copy there would be a stack entry or a permanent the
+            // instruction never made.
+            if !matches!(
+                zone,
+                Zone::Hand | Zone::Graveyard | Zone::Exile | Zone::Library
+            ) {
+                return None;
+            }
+            destination = zone;
+            created_outside_game = false;
+            crate::game::layers::compute_current_copiable_values(state, object)
                 .map(|values| CopyIdentity::Object(Box::new(values)))
-        }
+        }),
         CardCopyTemplate::NamedCard => {
             // CR 201.4 + CR 608.2c: an absent literal name means "the card with
             // the chosen name" — the name THIS resolution's preceding
@@ -69,7 +88,9 @@ pub fn resolve(
             // nothing, so no earlier name may be reused, and a source that has
             // left the battlefield (CR 113.7a) stores nothing, yet its choice
             // still names a card.
-            let card_name = name.or_else(|| state.named_card_name_this_resolution.clone());
+            let card_name = name
+                .clone()
+                .or_else(|| state.named_card_name_this_resolution.clone());
             // The registry is keyed by lowercase name (see `conjure.rs`). A name
             // that is not in it is one the engine has no characteristics for.
             card_name
@@ -126,10 +147,11 @@ pub fn resolve(
             // what CR 704.5e reads.
             obj.is_token = false;
             obj.is_copy = true;
-            // CR 707.13 + CR 400.11: a copy placed anywhere but the battlefield is
-            // staged there for a following cast; it was created outside the game,
-            // and the staging zone is never a cast origin.
-            obj.created_outside_game = destination != Zone::Battlefield;
+            // CR 707.13 + CR 400.11: a named card's copy placed anywhere but the
+            // battlefield is staged there for a following cast; it was created
+            // outside the game, and the staging zone is never a cast origin. A
+            // copy of an object (CR 707.12) is in its zone and cast from it.
+            obj.created_outside_game = created_outside_game;
 
             if destination == Zone::Battlefield {
                 obj.reset_for_battlefield_entry(
@@ -168,4 +190,59 @@ pub fn resolve(
     });
 
     Ok(())
+}
+
+/// CR 707.12 + CR 608.2c: the object a `CardCopyTemplate::Object` copy is made
+/// of. `SelfRef` is the ability's source. `ParentTarget` is the object the
+/// ability's own targets name; an ability with no object target reads the
+/// object its trigger event names (`targeting::resolve_event_context_target`,
+/// e.g. the revealed card of a first-draw reveal).
+fn copied_object(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    of: &crate::types::ability::TargetFilter,
+) -> Option<ObjectId> {
+    use crate::types::ability::{TargetFilter, TargetRef};
+    let object_of = |target: &TargetRef| match target {
+        TargetRef::Object(id) => Some(*id),
+        TargetRef::Player(_) => None,
+    };
+    if matches!(of, TargetFilter::SelfRef) {
+        return state
+            .objects
+            .contains_key(&ability.source_id)
+            .then_some(ability.source_id);
+    }
+    if matches!(of, TargetFilter::ParentTarget)
+        && ability.targets.iter().any(|t| object_of(t).is_some())
+    {
+        if let Some(id) = ability
+            .live_object_targets(state)
+            .iter()
+            .find_map(object_of)
+        {
+            return Some(id);
+        }
+        // CR 608.2b + CR 400.7j: an ability whose only target became illegal
+        // does not resolve, so when the ability has ONE object target and it
+        // is no longer the same object here, an earlier part of this same
+        // effect moved it ("exile target card from your graveyard and copy
+        // it" — Kaervek, the Punisher). Moved to a public zone, that part of
+        // the effect can still find it; anywhere else it is a new object this
+        // effect cannot name. With several targets a stale one may simply have
+        // become illegal, which CR 608.2b leaves unaffected.
+        let mut objects = ability.targets.iter().filter_map(object_of);
+        return match (objects.next(), objects.next()) {
+            (Some(id), None) => state
+                .objects
+                .get(&id)
+                .is_some_and(|obj| matches!(obj.zone, Zone::Graveyard | Zone::Exile))
+                .then_some(id),
+            _ => None,
+        };
+    }
+    match crate::game::targeting::resolve_event_context_target(state, of, ability.source_id)? {
+        TargetRef::Object(id) if state.objects.contains_key(&id) => Some(id),
+        _ => None,
+    }
 }

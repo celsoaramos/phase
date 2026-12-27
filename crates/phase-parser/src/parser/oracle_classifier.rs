@@ -1566,8 +1566,14 @@ fn is_as_enters_choose_pattern(lower: &str) -> bool {
     // CR 608.2d + CR 614.1c: "an opponent chooses <named attribute>" — the same
     // entry choice made by an opponent (Callous Oppressor). The builder reads the
     // object phrase through the same `parse_named_choice_object` table.
+    // CR 608.2d + CR 614.12a: "each player chooses <named attribute>" — every
+    // player makes the entry choice (Archangel of Strife).
     let has_opponent_choose = nom_primitives::scan_at_word_boundaries(lower, |i| {
-        let (rest, _) = tag::<_, _, OracleError<'_>>("an opponent chooses ").parse(i)?;
+        let (rest, _) = alt((
+            tag::<_, _, OracleError<'_>>("an opponent chooses "),
+            tag("each player chooses "),
+        ))
+        .parse(i)?;
         if parse_named_choice_object(rest.trim_end().trim_end_matches('.').trim()).is_some()
             || parse_named_choice_object(first_sentence(rest).trim()).is_some()
         {

@@ -4971,6 +4971,10 @@ pub struct ResolutionCoinFlip {
     /// ("if you win two or more flips", Fiery Gambit).
     #[serde(default)]
     pub won_flips: u16,
+    /// CR 705.2: the flips `flipper` has lost since the record was last
+    /// cleared — "for each flip you lose" (Yusri, Fortune's Flame).
+    #[serde(default)]
+    pub lost_flips: u16,
 }
 
 /// CR 608.2c: a pending "repeat this process" request, written when a looped
@@ -16243,6 +16247,16 @@ pub enum ManaAbilityResume {
         group: EndEffectGroupId,
         cost: ManaCost,
     },
+    /// CR 116.2d + CR 605.3b + CR 616.1: A pay-to-ignore special action whose
+    /// auto-tapped mana source paused on a replacement-aware cost move. `cost`
+    /// is latched at initiation; `source` and `incarnation` name the static's
+    /// object whose effect `player` ignores once payment completes.
+    IgnoreStaticEffect {
+        player: PlayerId,
+        source: ObjectId,
+        incarnation: u64,
+        cost: ManaCost,
+    },
     /// CR 116.2m + CR 709.5e + CR 605.3b + CR 616.1: A Room-door unlock whose
     /// auto-tapped mana source paused on a replacement-aware cost move or a
     /// pre-spend echo choice. `object_id`, `door`, and `cost` are the exact
@@ -16510,6 +16524,7 @@ fn visit_mana_ability_resume_events(
         | ManaAbilityResume::PlanarDieRoll { .. }
         | ManaAbilityResume::TurnFaceUp { .. }
         | ManaAbilityResume::EndContinuousEffect { .. }
+        | ManaAbilityResume::IgnoreStaticEffect { .. }
         | ManaAbilityResume::RoomUnlock { .. }
         | ManaAbilityResume::Foretell { .. }
         | ManaAbilityResume::ManaPayment { .. }
@@ -16666,6 +16681,7 @@ impl ManaAbilityResume {
             | ManaAbilityResume::PlanarDieRoll { .. }
             | ManaAbilityResume::TurnFaceUp { .. }
             | ManaAbilityResume::EndContinuousEffect { .. }
+            | ManaAbilityResume::IgnoreStaticEffect { .. }
             | ManaAbilityResume::RoomUnlock { .. }
             | ManaAbilityResume::Foretell { .. }
             | ManaAbilityResume::UnlessPayment { .. }
@@ -16688,6 +16704,7 @@ impl ManaAbilityResume {
             | ManaAbilityResume::PlanarDieRoll { .. }
             | ManaAbilityResume::TurnFaceUp { .. }
             | ManaAbilityResume::EndContinuousEffect { .. }
+            | ManaAbilityResume::IgnoreStaticEffect { .. }
             | ManaAbilityResume::RoomUnlock { .. }
             | ManaAbilityResume::Foretell { .. }
             | ManaAbilityResume::EffectPayCost { .. }
@@ -16723,6 +16740,7 @@ impl ManaAbilityResume {
             | ManaAbilityResume::TurnFaceUp { .. }
             // CR 116.2c: paying to end a continuous effect.
             | ManaAbilityResume::EndContinuousEffect { .. }
+            | ManaAbilityResume::IgnoreStaticEffect { .. }
             // CR 116.2m: paying a Room's unlock cost.
             | ManaAbilityResume::RoomUnlock { .. }
             // CR 116.2h: paying {2} to foretell a card from hand.
@@ -16787,6 +16805,7 @@ impl ManaAbilityResume {
             | ManaAbilityResume::PlanarDieRoll { .. }
             | ManaAbilityResume::TurnFaceUp { .. }
             | ManaAbilityResume::EndContinuousEffect { .. }
+            | ManaAbilityResume::IgnoreStaticEffect { .. }
             | ManaAbilityResume::RoomUnlock { .. }
             | ManaAbilityResume::Foretell { .. } => true,
             // CR 118.12 / CR 608.2: payments made while an ability resolves.
@@ -17132,6 +17151,7 @@ impl PendingManaAbility {
             | ManaAbilityResume::PlanarDieRoll { .. }
             | ManaAbilityResume::TurnFaceUp { .. }
             | ManaAbilityResume::EndContinuousEffect { .. }
+            | ManaAbilityResume::IgnoreStaticEffect { .. }
             | ManaAbilityResume::RoomUnlock { .. }
             | ManaAbilityResume::Foretell { .. }
             | ManaAbilityResume::ManaPayment { .. }
@@ -19160,6 +19180,12 @@ pub enum CastOfferKind {
         /// an offer that pays the printed cost.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         alternative_cost: Option<crate::types::ability::AbilityCost>,
+        /// CR 601.2f: "That copy costs {2} less to cast" (God-Eternal Kefnet) —
+        /// the offering `CastFromZone`'s cost modifier, threaded into the
+        /// elected permission so the cast is priced with it. `None` for an offer
+        /// whose grant states no cost change.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cast_cost_modifier: Option<crate::types::ability::CastCostModifier>,
         /// The exact frozen policy and delayed-trigger receipt for this offer.
         /// It is transferred unchanged to the temporary cast permission.
         cleanup: crate::types::ability::ResolutionCastCleanup,
@@ -28546,6 +28572,19 @@ pub enum WaitingFor {
         object_id: ObjectId,
         cost: super::mana::ManaCost,
     },
+    /// CR 701.20a + CR 121.1: `player` may reveal `object_id`, the first card
+    /// they drew this turn, for `source_id`'s "You may reveal the first card you
+    /// draw each turn as you draw it" ability. Flushed from the head of
+    /// `pending_first_draw_reveal_offers` where priority would otherwise be
+    /// returned. `GameAction::DecideOptionalEffect` answers; either answer
+    /// consumes the offer, and priority then goes to `priority_player`, the
+    /// player the intercepted priority grant was for.
+    FirstDrawRevealChoice {
+        player: PlayerId,
+        object_id: ObjectId,
+        source_id: ObjectId,
+        priority_player: PlayerId,
+    },
     /// CR 608.2d + CR 101.4: An opponent may choose to perform an optional effect.
     /// Prompts opponents in APNAP order. First accept wins; remaining are not prompted.
     OpponentMayChoice {
@@ -30738,6 +30777,7 @@ impl WaitingFor {
             WaitingFor::PairChoice { .. } => "PairChoice",
             WaitingFor::TributeChoice { .. } => "TributeChoice",
             WaitingFor::MiracleReveal { .. } => "MiracleReveal",
+            WaitingFor::FirstDrawRevealChoice { .. } => "FirstDrawRevealChoice",
             WaitingFor::OpponentMayChoice { .. } => "OpponentMayChoice",
             WaitingFor::LoopShortcut { .. } => "LoopShortcut",
             WaitingFor::RespondToShortcut { .. } => "RespondToShortcut",
@@ -30971,6 +31011,7 @@ impl WaitingFor {
             | WaitingFor::DiscardChoice { player, .. }
             | WaitingFor::HeroEventChoice { player, .. }
             | WaitingFor::MiracleReveal { player, .. }
+            | WaitingFor::FirstDrawRevealChoice { player, .. }
             | WaitingFor::CommanderZoneChoice { player, .. }
             | WaitingFor::SeparatePilesChooseOpponent { player, .. }
             | WaitingFor::SeparatePilesPartition { player, .. }
@@ -31299,6 +31340,7 @@ impl WaitingFor {
             | WaitingFor::PairChoice { .. }
             | WaitingFor::TributeChoice { .. }
             | WaitingFor::MiracleReveal { .. }
+            | WaitingFor::FirstDrawRevealChoice { .. }
             | WaitingFor::OpponentMayChoice { .. }
             | WaitingFor::LoopShortcut { .. }
             | WaitingFor::RespondToShortcut { .. }
@@ -31528,6 +31570,7 @@ impl WaitingFor {
             | WaitingFor::PairChoice { .. }
             | WaitingFor::TributeChoice { .. }
             | WaitingFor::MiracleReveal { .. }
+            | WaitingFor::FirstDrawRevealChoice { .. }
             | WaitingFor::OpponentMayChoice { .. }
             | WaitingFor::LoopShortcut { .. }
             | WaitingFor::RespondToShortcut { .. }
@@ -32567,6 +32610,18 @@ impl PartialEq for DepartedStackSpell {
 /// card's `Keyword::Miracle(ManaCost)` payload at queue time — captured here
 /// so the reveal prompt stays accurate even if the keyword is later removed
 /// mid-resolution by a replacement or layer effect.
+/// CR 701.20a + CR 121.1: a pending "You may reveal the first card you draw
+/// each turn as you draw it" choice — `player` drew `object_id` as their first
+/// card of the turn while controlling `source_id`, whose first-draw reveal
+/// static leaves the reveal to them. One offer per such source: the player may
+/// reveal the card for any number of those abilities.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FirstDrawRevealOffer {
+    pub player: PlayerId,
+    pub object_id: ObjectId,
+    pub source_id: ObjectId,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MiracleOffer {
     pub player: PlayerId,
@@ -35823,6 +35878,14 @@ declare_game_state! {
     /// "first card drawn this turn" condition).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_miracle_offers: Vec<MiracleOffer>,
+    /// CR 701.20a + CR 121.1: optional first-draw reveal choices queued by the
+    /// draw pipeline, flushed one at a time as
+    /// `WaitingFor::FirstDrawRevealChoice` where priority would otherwise be
+    /// returned (like `pending_miracle_offers`). Reset at turn start. `Some`
+    /// only while non-empty; boxed because it is rarely filled (see
+    /// `game_state_size`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_first_draw_reveal_offers: Option<Box<Vec<FirstDrawRevealOffer>>>,
     /// CR 702.xxx: Paradigm sources still owed after a targeted copy's
     /// `CopyRetarget` finalization paused on deferred copy observers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -35988,6 +36051,14 @@ declare_game_state! {
     pub created_tokens_this_turn: im::Vector<ZoneChangeRecord>,
     #[serde(default, skip_serializing_if = "im::Vector::is_empty")]
     pub counter_added_this_turn: im::Vector<CounterAddedRecord>,
+    /// CR 116.2d + CR 514.2: players who paid a static ability's printed cost
+    /// to ignore its effect until end of turn (Leonin Arbiter), each pinned to
+    /// the source's incarnation (CR 400.7: a source that left and returned is a
+    /// new object whose effect applies again). Cleared at cleanup. Boxed: it is
+    /// empty except in a turn someone paid, and `GameState` has a stack budget
+    /// (`game_state_size.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub static_effect_ignores: Option<Box<Vec<StaticEffectIgnore>>>,
     #[serde(default)]
     #[serde(serialize_with = "crate::types::deterministic_serde::hash_set")]
     pub players_who_discarded_card_this_turn: HashSet<PlayerId>,
@@ -38810,6 +38881,7 @@ fn visit_mana_ability_resume_chains<'a>(
         | ManaAbilityResume::PlanarDieRoll { .. }
         | ManaAbilityResume::TurnFaceUp { .. }
         | ManaAbilityResume::EndContinuousEffect { .. }
+        | ManaAbilityResume::IgnoreStaticEffect { .. }
         | ManaAbilityResume::RoomUnlock { .. }
         | ManaAbilityResume::Foretell { .. }
         | ManaAbilityResume::ManaPayment { .. }
@@ -39384,6 +39456,7 @@ fn visit_waiting_for_chains<'a>(
         | WaitingFor::PairChoice { .. }
         | WaitingFor::TributeChoice { .. }
         | WaitingFor::MiracleReveal { .. }
+        | WaitingFor::FirstDrawRevealChoice { .. }
         | WaitingFor::OpponentMayChoice { .. }
         | WaitingFor::LoopShortcut { .. }
         | WaitingFor::RespondToShortcut { .. }
@@ -40396,6 +40469,15 @@ pub struct EndEffectGroupId(pub u64);
 /// Rides on the installed effect itself, so it is intrinsically bound to the
 /// exact effect one resolution created — a second activation of the same source
 /// installs a second effect with its own group, and each is ended independently.
+/// CR 116.2d: `player` ignores, until end of turn, the effect of the static
+/// ability with an ignore permission on `source` as of `incarnation`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct StaticEffectIgnore {
+    pub player: PlayerId,
+    pub source: ObjectId,
+    pub incarnation: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EndEffectPermission {
     /// CR 116.2c: the group every effect from the creating resolution shares.
@@ -42817,6 +42899,7 @@ impl GameState {
                 | ManaAbilityResume::CompanionToHand { .. }
                 | ManaAbilityResume::PlanarDieRoll { .. }
                 | ManaAbilityResume::EndContinuousEffect { .. }
+                | ManaAbilityResume::IgnoreStaticEffect { .. }
                 | ManaAbilityResume::RoomUnlock { .. }
                 | ManaAbilityResume::Foretell { .. }
                 | ManaAbilityResume::ManaPayment { .. }
@@ -47346,6 +47429,7 @@ impl GameState {
             first_card_drawn_this_turn: HashMap::new(),
             cards_drawn_this_turn: HashMap::new(),
             pending_miracle_offers: Vec::new(),
+            pending_first_draw_reveal_offers: None,
             pending_paradigm_remaining_offers: None,
             spells_cast_this_game: HashMap::new(),
             spells_cast_this_game_by_player: HashMap::new(),
@@ -47373,6 +47457,7 @@ impl GameState {
             players_who_flipped_coins_this_turn: HashSet::new(),
             created_tokens_this_turn: im::Vector::new(),
             counter_added_this_turn: im::Vector::new(),
+            static_effect_ignores: None,
             players_who_discarded_card_this_turn: HashSet::new(),
             cards_discarded_this_turn_by_player: HashMap::new(),
             players_who_sacrificed_artifact_this_turn: HashSet::new(),
@@ -49862,6 +49947,7 @@ impl GameState {
                 }
                 | GameEvent::TurnedFaceDown { .. }
                 | GameEvent::CardsRevealed { .. }
+                | GameEvent::FirstDrawRevealed { .. }
                 | GameEvent::ChosenNumbersRevealed { .. }
                 | GameEvent::PlayerEliminated { .. }
                 | GameEvent::CrimeCommitted { .. }
@@ -50253,6 +50339,7 @@ impl GameState {
                 | GameEvent::TurnedFaceUp { .. }
                 | GameEvent::TurnedFaceDown { .. }
                 | GameEvent::CardsRevealed { .. }
+                | GameEvent::FirstDrawRevealed { .. }
                 | GameEvent::ChosenNumbersRevealed { .. }
                 | GameEvent::CombatDamageDealtToPlayer { .. }
                 | GameEvent::PlayerEliminated { .. }
@@ -50443,6 +50530,7 @@ impl GameState {
                 | GameEvent::TurnedFaceUp { .. }
                 | GameEvent::TurnedFaceDown { .. }
                 | GameEvent::CardsRevealed { .. }
+                | GameEvent::FirstDrawRevealed { .. }
                 | GameEvent::ChosenNumbersRevealed { .. }
                 | GameEvent::CombatDamageDealtToPlayer { .. }
                 | GameEvent::PlayerEliminated { .. }
@@ -50560,6 +50648,7 @@ impl GameState {
                     | ChosenAttribute::TributeOutcome(_)
                     | ChosenAttribute::Keyword(_)
                     | ChosenAttribute::Label(_)
+                    | ChosenAttribute::PlayerLabel { .. }
                     | ChosenAttribute::Counter(_)
                     | ChosenAttribute::Direction(_)
                     | ChosenAttribute::CopiableSnapshot(_)
@@ -50814,6 +50903,17 @@ impl GameState {
         );
         // CR 122.6 + CR 400.7: a counter record's recipient stamp is ranked with the live
         // incarnation it is compared against, so a stale stamp stays distinct from the current one.
+        // CR 116.2d + CR 400.7: an ignore record names its source's incarnation.
+        for record in self
+            .static_effect_ignores
+            .iter()
+            .flat_map(|records| records.iter())
+        {
+            present
+                .entry(record.source)
+                .or_default()
+                .push(record.incarnation);
+        }
         for record in self.counter_added_this_turn.iter() {
             if let Some(stamp) = record.incarnation {
                 present.entry(record.object_id).or_default().push(stamp);
@@ -51190,6 +51290,13 @@ impl GameState {
                 *stamp = canonical(record.object_id, *stamp);
             }
         }
+        for record in self
+            .static_effect_ignores
+            .iter_mut()
+            .flat_map(|records| records.iter_mut())
+        {
+            record.incarnation = canonical(record.source, record.incarnation);
+        }
         for record in self.damage_dealt_this_turn.iter_mut() {
             #[cfg(test)]
             LOOP_DAMAGE_JOURNAL_VISITS.with(|visits| visits.set(visits.get() + 1));
@@ -51442,6 +51549,7 @@ impl GameState {
             triggered_abilities_added_mana_this_turn: _,
             return_result_frames: _,
             tracked_set_member_origins: _,
+            static_effect_ignores: _,
             // RANKED THROUGH A CARRIER — these hold the events, abilities and records
             // whose own pins sections 1 and 3 classify. The abilities are the ones
             // `for_each_loop_ability_carrier_mut` walks: their captured pins, snapshots
@@ -51709,6 +51817,7 @@ impl GameState {
             first_card_drawn_this_turn: _,
             cards_drawn_this_turn: _,
             pending_miracle_offers: _,
+            pending_first_draw_reveal_offers: _,
             pending_paradigm_remaining_offers: _,
             spells_cast_this_game: _,
             spells_cast_this_game_by_player: _,
@@ -53300,6 +53409,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         resolving_modal_instruction: _,
         tracked_set_member_causes: _,
         tracked_set_member_origins: _,
+        static_effect_ignores: _,
         tracked_set_participants: _,
         commander_cast_count: _,
         commander_cast_owners: _,
@@ -53396,6 +53506,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         first_card_drawn_this_turn: _,
         cards_drawn_this_turn: _,
         pending_miracle_offers: _,
+        pending_first_draw_reveal_offers: _,
         pending_paradigm_remaining_offers: _,
         spells_cast_this_game: _,
         spells_cast_this_game_by_player: _,
@@ -54143,6 +54254,7 @@ impl PartialEq for GameState {
             && self.first_card_drawn_this_turn == other.first_card_drawn_this_turn
             && self.cards_drawn_this_turn == other.cards_drawn_this_turn
             && self.pending_miracle_offers == other.pending_miracle_offers
+            && self.pending_first_draw_reveal_offers == other.pending_first_draw_reveal_offers
             && self.pending_paradigm_remaining_offers == other.pending_paradigm_remaining_offers
             && self.spells_cast_this_game == other.spells_cast_this_game
             && self.spells_cast_this_game_by_player == other.spells_cast_this_game_by_player
@@ -54177,6 +54289,7 @@ impl PartialEq for GameState {
             && self.players_who_flipped_coins_this_turn == other.players_who_flipped_coins_this_turn
             && self.created_tokens_this_turn == other.created_tokens_this_turn
             && self.counter_added_this_turn == other.counter_added_this_turn
+            && self.static_effect_ignores == other.static_effect_ignores
             && self.players_who_discarded_card_this_turn
                 == other.players_who_discarded_card_this_turn
             && self.cards_discarded_this_turn_by_player == other.cards_discarded_this_turn_by_player
@@ -56846,6 +56959,7 @@ mod tests {
                 enters_with_modifications: Default::default(),
                 cast_transformed: false,
                 additional_cost: None,
+                cast_cost_modifier: None,
                 cleanup: crate::types::ability::ResolutionCastCleanup {
                     source_id: source,
                     offer_id: Some(offer_id),
@@ -57142,6 +57256,7 @@ mod tests {
             additional_cost: None,
             cleanup: cleanup.clone(),
             alternative_cost: None,
+            cast_cost_modifier: None,
         };
         let paid_value = serde_json::to_value(&paid).unwrap();
         assert!(
@@ -57163,6 +57278,7 @@ mod tests {
             additional_cost: None,
             cleanup: cleanup.clone(),
             alternative_cost: None,
+            cast_cost_modifier: None,
         };
         let ridden_value = serde_json::to_value(&ridden_paid).unwrap();
         assert_eq!(

@@ -183,6 +183,7 @@ pub fn classify(waiting_for: &WaitingFor, action: &GameAction) -> DecisionKind {
         | WaitingFor::PairChoice { .. }
         | WaitingFor::OpponentMayChoice { .. }
         | WaitingFor::TributeChoice { .. }
+        | WaitingFor::FirstDrawRevealChoice { .. }
         | WaitingFor::UnlessPayment { .. }
         | WaitingFor::UnlessPaymentChooseCost { .. }
         | WaitingFor::WardDiscardChoice { .. }

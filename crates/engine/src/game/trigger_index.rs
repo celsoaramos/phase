@@ -297,6 +297,7 @@ pub(crate) fn keys_from_trigger_def(def: &TriggerDefinition) -> (Keys, bool) {
         }
         TriggerMode::Exiled => push(TriggerEventKey::Exiled),
         TriggerMode::Revealed => push(TriggerEventKey::Revealed),
+        TriggerMode::FirstDrawRevealed => push(TriggerEventKey::FirstDrawRevealed),
         // CR 701.24a: Shuffled matcher consumes
         // `GameEvent::PlayerPerformedAction { ShuffledLibrary }`, not a
         // dedicated `Shuffled` event. Route via the shared player-action key.
@@ -711,6 +712,7 @@ pub(crate) fn keys_from_event(event: &GameEvent, state: &GameState) -> Keys {
         GameEvent::Flipped { .. } => {}
         GameEvent::DayNightChanged { .. } => push(TriggerEventKey::DayNightChanged),
         GameEvent::CardsRevealed { .. } => push(TriggerEventKey::Revealed),
+        GameEvent::FirstDrawRevealed { .. } => push(TriggerEventKey::FirstDrawRevealed),
         // CR 101.4: publishing a chosen number is not CR 701.20 "reveal a card",
         // and no printed trigger watches for it, so it keys nothing. Listed
         // explicitly (not folded into `Revealed`) so a future "whenever a player
@@ -1095,6 +1097,7 @@ fn keys_from_effect_kind(kind: EffectKind, push: &mut impl FnMut(TriggerEventKey
         // event arms (ExchangeLifeWithStat). No-op here.
         | EffectKind::CastCopyOfCard
         | EffectKind::ExchangeLifeWithStat
+        | EffectKind::ExchangeStat
         | EffectKind::ExchangeLifeTotals
         // Heist/HeistExile have no production EffectResolved-dispatching matcher.
         | EffectKind::Heist

@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "GameAction::IgnoreStaticEffect (CR 116.2d pay-to-ignore special action, Leonin Arbiter) and GameState::static_effect_ignores are new; an older engine rejects the action and a P2P peer on an older engine drops the ignore records, so its search prohibition diverges"
+}

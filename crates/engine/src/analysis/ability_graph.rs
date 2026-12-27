@@ -1215,6 +1215,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::BlightEffect { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
@@ -1354,6 +1355,7 @@ fn trigger_axis(trig: &TriggerDefinition) -> Option<AxisKey> {
         | TriggerMode::DiscardedAll
         | TriggerMode::Exiled
         | TriggerMode::Revealed
+        | TriggerMode::FirstDrawRevealed
         | TriggerMode::Shuffled
         | TriggerMode::PayCumulativeUpkeep
         | TriggerMode::CumulativeUpkeepUnpaid

@@ -1462,16 +1462,20 @@ pub enum NumberDistinctness {
 /// CR 707.12 + CR 707.2: what a created card copy takes its characteristics from.
 /// Parse-detected; static; serialized only when non-default so the existing
 /// `CreateCardCopyByName` card-data stays byte-stable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum CardCopyTemplate {
-    /// A card identified by NAME (the effect's `name`, or the name chosen on the
-    /// source) — materialized from the card registry (Garth One-Eye).
+    /// CR 707.13: a card identified by NAME (the effect's `name`, or the name
+    /// chosen on the source) — materialized from the card registry and created
+    /// outside the game (Garth One-Eye).
     #[default]
     NamedCard,
-    /// "Create a copy of this card": the ability's own source OBJECT, wherever it
-    /// is, read through its current copiable values (Q, Stacking the Deck's
-    /// granted ability on an exiled card).
-    AbilitySource,
+    /// CR 707.12 + CR 707.2: a copy of an OBJECT in the game, read through its
+    /// current copiable values and created in the zone that object is in.
+    /// `of` names the object: `SelfRef` for "create a copy of this card" (Q,
+    /// Stacking the Deck's granted ability on an exiled card), `ParentTarget`
+    /// for "copy it/that card. You may cast the copy." (Kaervek, the Punisher;
+    /// God-Eternal Kefnet's revealed card).
+    Object { of: TargetFilter },
 }
 
 impl CardCopyTemplate {
@@ -8643,6 +8647,25 @@ impl GraveyardAboveReach {
     }
 }
 
+/// CR 607.2d: the record a per-player label reader consults.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum LabelChoiceRecord {
+    /// The player's durable last choice of the label ("each player who last
+    /// chose green anchor", Two Streams Facility).
+    #[default]
+    PlayerLast,
+    /// The choice that player made for the reading object's own linked
+    /// choosing ability (CR 607.2d): with two Archangels of Strife, each reads
+    /// only the choices made as it entered.
+    Source,
+}
+
+impl LabelChoiceRecord {
+    pub fn is_player_last(record: &Self) -> bool {
+        matches!(record, Self::PlayerLast)
+    }
+}
+
 /// Individual filter properties that can be combined in a Typed filter.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -8665,6 +8688,12 @@ pub enum FilterProp {
     /// player-axis `TargetFilter::PlayerWhoChoseLabel`.
     ControllerChoseLabel {
         label: String,
+        /// CR 607.2d: which record of the controller's choice is read — the
+        /// player's durable last choice ("who last chose", the default), or the
+        /// choice that player made for this source's own linked choosing ability
+        /// ("players who chose war", Archangel of Strife).
+        #[serde(default, skip_serializing_if = "LabelChoiceRecord::is_player_last")]
+        record: LabelChoiceRecord,
     },
     /// CR 109.4 + CR 608.2c + CR 611.2c: Matches objects whose CONTROLLER
     /// satisfies an inner `PlayerFilter` predicate — the object-axis
@@ -11904,6 +11933,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
         | QuantityRef::CoinFlipsWon
+        | QuantityRef::CoinFlipsLost
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
@@ -12839,6 +12869,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
         | QuantityRef::CoinFlipsWon
+        | QuantityRef::CoinFlipsLost
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
@@ -13824,6 +13855,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::BlightEffect { .. }
         | Effect::Seek { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
         | Effect::RemoveFromCombat { .. }
@@ -14031,6 +14063,13 @@ fn effect_target_parent_ref_slots(effect: &Effect) -> Vec<&TargetFilter> {
         Effect::UnattachAll { attachment, .. } if attachment.is_context_ref() => {
             slots.push(attachment)
         }
+        // CR 707.12 + CR 608.2c: the object a card copy is made of ("exile
+        // target card … and copy it" — Nashi, Moon's Legacy) is the parent's
+        // object, hidden in the template.
+        Effect::CreateCardCopyByName {
+            template: CardCopyTemplate::Object { of },
+            ..
+        } if of.is_context_ref() => slots.push(of),
         _ => {}
     }
     // The mass-population family, via the single authority below so this list
@@ -15592,7 +15631,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
-        | QuantityRef::CoinFlipsWon
+        | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::ChosenNumber
@@ -17137,6 +17176,9 @@ pub enum QuantityRef {
     /// CR 705.2: the coin flips the controller has won during this resolution —
     /// "if you win two or more flips" (Fiery Gambit) after a flip run.
     CoinFlipsWon,
+    /// CR 705.2: the coin flips the controller has lost during this
+    /// resolution — "for each flip you lose" (Yusri, Fortune's Flame).
+    CoinFlipsLost,
     /// CR 120.1 + CR 603.2c + CR 608.2c: Count distinct players named by the
     /// current triggering event batch, after applying a player filter relative
     /// to the resolving ability's controller. Used by "for each opponent dealt
@@ -17828,6 +17870,7 @@ impl QuantityRef {
             | QuantityRef::PreviousEffectCount
             | QuantityRef::DieRollResults { .. }
             | QuantityRef::CoinFlipsWon
+            | QuantityRef::CoinFlipsLost
             | QuantityRef::UnspentMana { .. }
             | QuantityRef::EventContextAmount
             | QuantityRef::AntecedentExcessDamage
@@ -18005,7 +18048,7 @@ impl QuantityRef {
                 letters: _,
             }
             | QuantityRef::PreviousEffectAmount { .. }
-            | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
+            | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
             | QuantityRef::LifeLost { .. }
             | QuantityRef::PartySize { .. }
             | QuantityRef::UnspentMana { .. }
@@ -18139,6 +18182,7 @@ impl QuantityRef {
             | QuantityRef::PreviousEffectCount
             | QuantityRef::DieRollResults { .. }
             | QuantityRef::CoinFlipsWon
+            | QuantityRef::CoinFlipsLost
             | QuantityRef::UnspentMana { .. }
             | QuantityRef::EventContextAmount
             | QuantityRef::AntecedentExcessDamage
@@ -19148,7 +19192,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::PlayerEnergy { .. } | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::Variable { .. } | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution | QuantityRef::PreviousEffectAmount { .. }
-        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::UnspentMana { .. }
+        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount | QuantityRef::EventContextSourceCostX
         | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceModesChosen | QuantityRef::CrimesCommittedThisTurn
@@ -19484,6 +19528,7 @@ impl Effect {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
             | Effect::GiveControl { .. }
@@ -19801,6 +19846,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }
@@ -31303,6 +31349,20 @@ pub enum Effect {
         player: TargetFilter,
         stat: PtStat,
     },
+    /// CR 701.12g: exchange a power or toughness value between two
+    /// creatures — "exchange its power and the power of target creature it's
+    /// blocking" (Serene Master). Each value becomes the other's previous
+    /// value: both are read before either changes, and each creature gets a
+    /// layer-7b continuous effect setting that stat (CR 613.4b) for the
+    /// ability's duration (indefinite without one). All-or-nothing per
+    /// CR 701.12a: if either creature is gone or has no such value, neither
+    /// changes. `target` is the declared target; `other` is the creature named
+    /// by context (`SelfRef` for "its").
+    ExchangeStat {
+        target: TargetFilter,
+        other: TargetFilter,
+        stat: PtStat,
+    },
     /// CR 701.12a: Two players exchange life totals. player_a/player_b each select a
     /// player (Controller for "you", Opponent filter for "target opponent", Player
     /// for "target player"). Both swap simultaneously, all-or-nothing.
@@ -31444,10 +31504,12 @@ pub enum Effect {
         /// only reading of `name`) or of the ability's own source object.
         #[serde(default, skip_serializing_if = "CardCopyTemplate::is_named_card")]
         template: CardCopyTemplate,
-        /// CR 707.12: where the copy is created. Exile is the default because a
-        /// copy created to be cast has to be somewhere a card can be cast FROM,
-        /// and exile is the zone whose contents are public and untouched by the
-        /// rest of the game state.
+        /// CR 707.13: where a NAMED card's copy is staged. Exile is the default
+        /// because a copy created to be cast has to be somewhere a card can be
+        /// cast FROM, and exile is the zone whose contents are public and
+        /// untouched by the rest of the game state. A copy of an object
+        /// (`CardCopyTemplate::Object`) is instead created in the zone that
+        /// object is in (CR 707.12), so this field does not apply to it.
         #[serde(default = "default_zone_exile")]
         destination: Zone,
         /// CR 707.10: how many copies to create. Defaults to one.
@@ -33849,7 +33911,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
-        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
+        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
@@ -37536,6 +37598,7 @@ impl Effect {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
             | Effect::GiveControl { .. }
@@ -37796,6 +37859,7 @@ impl Effect {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
             | Effect::GiveControl { .. }
@@ -37846,6 +37910,7 @@ impl Effect {
             | Effect::Scry { target, .. }
             | Effect::Surveil { target, .. }
             | Effect::Pump { target, .. }
+            | Effect::ExchangeStat { target, .. }
             | Effect::RememberCard { target, .. }
             | Effect::PairWith { target }
             | Effect::Destroy { target, .. }
@@ -38593,6 +38658,7 @@ impl Effect {
             | Effect::Scry { target, .. }
             | Effect::Surveil { target, .. }
             | Effect::Pump { target, .. }
+            | Effect::ExchangeStat { target, .. }
             | Effect::RememberCard { target, .. }
             | Effect::PairWith { target }
             | Effect::Destroy { target, .. }
@@ -39658,6 +39724,7 @@ impl Effect {
             | Effect::ExchangeControl { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::Exploit { .. }
             | Effect::ExtraTurn { .. }
             | Effect::Fight { .. }
@@ -39915,6 +39982,7 @@ impl Effect {
             | Effect::ExchangeControl { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExileFaceDownPile { .. }
             | Effect::ExileFromTopUntil { .. }
             | Effect::ExileHaunting { .. }
@@ -40774,6 +40842,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::CollectEvidence { .. }
             | Effect::BlightEffect { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
             | Effect::GiveControl { .. }
@@ -41149,6 +41218,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
             | Effect::GiveControl { .. }
@@ -41403,6 +41473,7 @@ impl Effect {
             | Effect::Endure { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::ExileFromTopUntil { .. }
             | Effect::ExileResolvingSpellInsteadOfGraveyard { .. }
@@ -41684,6 +41755,7 @@ impl Effect {
             | Effect::Endure { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::ExileFromTopUntil { .. }
             | Effect::ExileResolvingSpellInsteadOfGraveyard { .. }
@@ -42000,6 +42072,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::Seek { .. } => "Seek",
         Effect::SetLifeTotal { .. } => "SetLifeTotal",
         Effect::ExchangeLifeWithStat { .. } => "ExchangeLifeWithStat",
+        Effect::ExchangeStat { .. } => "ExchangeStat",
         Effect::ExchangeLifeTotals { .. } => "ExchangeLifeTotals",
         Effect::SetDayNight { .. } => "SetDayNight",
         Effect::GiveControl { .. } => "GiveControl",
@@ -42266,6 +42339,7 @@ pub enum EffectKind {
     Seek,
     SetLifeTotal,
     ExchangeLifeWithStat,
+    ExchangeStat,
     ExchangeLifeTotals,
     SetDayNight,
     GiveControl,
@@ -42570,6 +42644,7 @@ impl From<&Effect> for EffectKind {
             Effect::Seek { .. } => EffectKind::Seek,
             Effect::SetLifeTotal { .. } => EffectKind::SetLifeTotal,
             Effect::ExchangeLifeWithStat { .. } => EffectKind::ExchangeLifeWithStat,
+            Effect::ExchangeStat { .. } => EffectKind::ExchangeStat,
             Effect::ExchangeLifeTotals { .. } => EffectKind::ExchangeLifeTotals,
             Effect::SetDayNight { .. } => EffectKind::SetDayNight,
             Effect::GiveControl { .. } => EffectKind::GiveControl,
@@ -50138,6 +50213,22 @@ pub struct StaticDefinition {
     /// so graft deduplication preserves resolution-installed definitions.
     #[serde(default, skip_serializing_if = "DefinitionOrigin::is_characteristic")]
     pub origin: DefinitionOrigin,
+    /// CR 116.2d: "Any player may pay {2} for that player to ignore this effect
+    /// until end of turn" (Leonin Arbiter). A player who pays this cost as a
+    /// special action ignores this static's effect until end of turn; the
+    /// static still applies to everyone else. `None` for every static that
+    /// grants no such permission. Serde-defaulted: historical defs grant none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ignore_permission: Option<StaticIgnorePermission>,
+}
+
+/// CR 116.2d: the printed cost a player pays, as a special action taken any
+/// time they have priority, to ignore a static ability's effect until end of
+/// turn. Any player the effect applies to may pay it for themselves.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StaticIgnorePermission {
+    /// CR 118.1: the mana paid to take the special action.
+    pub cost: ManaCost,
 }
 
 /// CR 702.16n / CR 702.16p: Which attachments a protection-granting continuous
@@ -50340,6 +50431,7 @@ impl StaticDefinition {
             granting_object: None,
             bound_actor: None,
             origin: DefinitionOrigin::Characteristic,
+            ignore_permission: None,
         }
     }
 
@@ -57766,6 +57858,7 @@ mod tests {
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -58435,6 +58528,7 @@ mod tests {
                 source_object: None,
                 bypass_beneficiary: None,
                 protection_does_not_remove: None,
+                ignore_permission: None,
                 room_door: None,
                 granting_object: None,
                 bound_actor: None,

@@ -1374,6 +1374,9 @@ fn parse_cast_this_way_subject(input: &str) -> OracleResult<'_, PlayerRelation> 
         value(PlayerRelation::All, tag("each spell cast this way")),
         value(PlayerRelation::All, tag("a spell cast this way")),
         value(PlayerRelation::All, tag("spells you cast this way")),
+        // CR 601.2f + CR 707.12: "That copy costs {2} less to cast." (God-Eternal
+        // Kefnet) — the copy the preceding "you may cast the copy" casts.
+        value(PlayerRelation::All, tag("that copy")),
         // CR 601.2f + CR 102.2: "A spell cast by an opponent this way costs {2}
         // more to cast." (Soul Partition) — the grant reaches a player who may
         // not be an opponent, so the rider carries its caster scope.
@@ -4603,6 +4606,7 @@ impl ReflexiveGateParent {
             | Effect::Seek { .. }
             | Effect::SetLifeTotal { .. }
             | Effect::ExchangeLifeWithStat { .. }
+            | Effect::ExchangeStat { .. }
             | Effect::ExchangeLifeTotals { .. }
             | Effect::SetDayNight { .. }
             | Effect::GiveControl { .. }
@@ -7368,7 +7372,9 @@ pub(super) fn consolidate_die_and_coin_defs(defs: &mut Vec<AbilityDefinition>, _
 fn counts_won_flips(def: &AbilityDefinition) -> bool {
     let mut reads = false;
     let mut visit = |expr: &QuantityExpr| {
-        reads |= expr.any_ref(&mut |qty| matches!(qty, QuantityRef::CoinFlipsWon));
+        reads |= expr.any_ref(&mut |qty| {
+            matches!(qty, QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost)
+        });
     };
     if let Some(repeat_for) = &def.repeat_for {
         visit(repeat_for);
@@ -10032,6 +10038,10 @@ fn strip_performed_action_this_way_clause(
     if let Some((possessor, verb_phrase)) = strip_who_controlled_one_of_those(relation, rest) {
         return Some((possessor, verb_phrase));
     }
+    if let Some((possessor, verb_phrase)) = strip_who_performed_superlative_this_way(relation, rest)
+    {
+        return Some((possessor, verb_phrase));
+    }
     let (remainder, action) =
         crate::parser::oracle_quantity::parse_who_action_this_way(rest).ok()?;
     if action == crate::types::event_kinds::PlayerActionKind::Discard
@@ -10105,6 +10115,124 @@ fn strip_who_sacrificed_this_way(
         },
         subject::deconjugate_verb(&rest[consumed..]),
     ))
+}
+
+/// CR 608.2c + CR 109.4 + CR 202.3: "who <discarded|milled> a card with the
+/// <greatest|least> <property> among cards <discarded|milled> this way <verb …>"
+/// (Scythe Specter: "Each player who discarded a card with the greatest mana
+/// value among cards discarded this way loses life equal to that mana value").
+///
+/// The population is the players who own a member of the producing
+/// instruction's tracked set whose `property` equals the set's aggregate — the
+/// card a player discards or mills is their own (CR 701.9a / CR 701.17a), so
+/// ownership names who performed the action. "that <property>" in the verb
+/// phrase names that aggregate, so it is bound to the antecedent's own
+/// superlative phrase before the verb phrase is parsed.
+fn strip_who_performed_superlative_this_way(
+    relation: crate::types::ability::PlayerRelation,
+    rest: &str,
+) -> Option<(PlayerFilter, String)> {
+    use crate::types::ability::{
+        CardTypeSetSource, PossessionAxis, ThisWayCause, TrackedAnaphorSource,
+    };
+    let lower = rest.to_lowercase();
+    let verb = |input| {
+        alt((
+            value(
+                ThisWayCause::Discarded,
+                tag::<_, _, OracleError<'_>>("discarded"),
+            ),
+            value(ThisWayCause::Milled, tag("milled")),
+        ))
+        .parse(input)
+    };
+    let (after_noun, (_, cause, _)) = (tag::<_, _, OracleError<'_>>("who "), verb, tag(" a card "))
+        .parse(lower.as_str())
+        .ok()?;
+    let (after_head, (function, property)) =
+        crate::parser::oracle_nom::filter::parse_superlative_property_head(after_noun).ok()?;
+    let (after_population, (_, _, population_cause, _)) = (
+        tag::<_, _, OracleError<'_>>(" among "),
+        alt((tag("cards "), tag("card "))),
+        verb,
+        tag(" this way "),
+    )
+        .parse(after_head)
+        .ok()?;
+    if population_cause != cause {
+        return None;
+    }
+    let ranked = crate::parser::oracle_target::superlative_property_filter_prop_over(
+        function,
+        property,
+        CardTypeSetSource::TrackedSet {
+            set: TrackedAnaphorSource::ChainSet,
+            caused_by: Some(cause),
+            filter: None,
+        },
+    )?;
+    let (card, _) = crate::parser::oracle_target::parse_type_phrase_folding("card");
+    let TargetFilter::Typed(card) = card else {
+        return None;
+    };
+    let filter = TargetFilter::Typed(card.properties(vec![ranked]));
+
+    // "with the greatest mana value" → the antecedent phrase "the greatest mana
+    // value among cards discarded this way", sliced from the Oracle text.
+    let head_start = lower.len() - after_noun.len() + "with ".len();
+    let antecedent = format!(
+        "{}{}",
+        &rest[head_start..lower.len() - after_head.len()],
+        rest[lower.len() - after_head.len()..lower.len() - after_population.len()].trim_end()
+    );
+    let verb_phrase = subject::deconjugate_verb(&rest[lower.len() - after_population.len()..]);
+    if verb_phrase.trim().is_empty() {
+        return None;
+    }
+    Some((
+        PlayerFilter::TrackedSetPossessor {
+            relation,
+            possession: PossessionAxis::Owner,
+            filter,
+            caused_by: Some(cause),
+        },
+        bind_property_anaphor(&verb_phrase, property, &antecedent),
+    ))
+}
+
+/// CR 608.2c: replace the first "that <property>" ("that mana value") in
+/// `verb_phrase` with the phrase naming its antecedent, found at a word
+/// boundary with the shared property keyword grammar.
+fn bind_property_anaphor(
+    verb_phrase: &str,
+    property: crate::types::ability::ObjectProperty,
+    antecedent: &str,
+) -> String {
+    let lower = verb_phrase.to_lowercase();
+    let found = nom_primitives::scan_at_word_boundaries_with_offset(&lower, |input| {
+        let (rest, (_, named)) = (
+            tag::<_, _, OracleError<'_>>("that "),
+            nom_primitives::parse_property_keyword,
+        )
+            .parse(input)?;
+        if named == property {
+            Ok((rest, ()))
+        } else {
+            Err(nom::Err::Error(OracleError::new(
+                input,
+                nom::error::ErrorKind::Verify,
+            )))
+        }
+    });
+    match found {
+        Some((start, (), rest)) => format!(
+            "{}{}{}",
+            &verb_phrase[..start],
+            antecedent,
+            &verb_phrase[lower.len() - rest.len()..]
+        ),
+        None => verb_phrase.to_string(),
+    }
 }
 
 /// CR 608.2c + CR 608.2h + CR 109.4: "who controlled one of those <nouns>

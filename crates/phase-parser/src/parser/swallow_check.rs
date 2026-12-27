@@ -1267,6 +1267,14 @@ fn detect_duration_until_eot(
     }) {
         return;
     }
+    // CR 116.2d + CR 514.2: a static's pay-to-ignore permission ("Any player may pay {2}
+    // for that player to ignore this effect until end of turn.") is only parsed with that
+    // window, and the engine ends every ignore at cleanup; the carrier IS the duration.
+    if evidence
+        .any_at::<crate::types::ability::StaticIgnorePermission>(&["ignore_permission"], |_| true)
+    {
+        return;
+    }
     diagnostics.push(OracleDiagnostic::swallowed_clause(
         OracleSemanticFeature::DurationUntilEndOfTurn.detector_label(),
         truncate(original, 140),
@@ -1769,6 +1777,11 @@ fn static_mode_is_optional_permission(mode: &StaticMode) -> bool {
             // your opponents control] any time" — opt-in look permission.
             | StaticMode::MayLookAtFaceDown
             | StaticMode::MayChooseNotToUntap
+            // CR 701.20a: "You may reveal the first card you draw each turn as
+            // you draw it" — each reveal is offered to the controller.
+            | StaticMode::RevealFirstDraw {
+                obligation: crate::types::statics::RevealObligation::May,
+            }
             | StaticMode::MayPlayAdditionalLand
             | StaticMode::AdditionalLandDrop { .. }
             | StaticMode::TopOfLibraryCastPermission { .. }
@@ -4035,9 +4048,9 @@ fn detect_dynamic_qty(
     // `properties[].prop`) as dynamic quantities, and suppressed both cards' real warnings.
     // Boing! lowers "scry a number of cards equal to the result" to `Scry { count: Fixed(1) }`
     // — the quantity IS dropped, and the warning it silenced was a true positive.
-    // CR 705.2: no `QuantityRef` counts lost flips, so "for each flip you
-    // lose" is never carried by a count; a won-flip count beside it in the
-    // same unit must not discharge it.
+    // CR 705.2: "for each flip you win" and "for each flip you lose" each
+    // need their own carrier; a won-flip count beside a lost-flip quantifier
+    // in the same unit must not discharge it.
     let names_flip_quantifier = |won: bool| {
         scan_at_word_boundaries(marker_text, |input: &str| {
             value(
@@ -4072,15 +4085,25 @@ fn detect_dynamic_qty(
             )
         })
     };
+    // CR 705.2: or the resolution's tally of won/lost flips read after the
+    // run (`CoinFlipsWon` / `CoinFlipsLost` — Yusri, Fortune's Flame).
+    let flip_count_carried = |won: bool| {
+        evidence.any_quantity_ref(|qty| {
+            if won {
+                matches!(qty, QuantityRef::CoinFlipsWon)
+            } else {
+                matches!(qty, QuantityRef::CoinFlipsLost)
+            }
+        })
+    };
     let names_won = names_flip_quantifier(true);
     let lost_flip_count = names_flip_quantifier(false);
-    if (names_won || lost_flip_count)
-        && (!names_won || flip_branch_carried(true))
-        && (!lost_flip_count || flip_branch_carried(false))
-    {
+    let won_carried = !names_won || flip_branch_carried(true) || flip_count_carried(true);
+    let lost_carried = !lost_flip_count || flip_branch_carried(false) || flip_count_carried(false);
+    if (names_won || lost_flip_count) && won_carried && lost_carried {
         return;
     }
-    if !lost_flip_count
+    if lost_carried
         && (evidence.any_quantity_ref(|_| true)
             || evidence.any_quantity_expr(|q| !matches!(q, QuantityExpr::Fixed { .. })))
     {
@@ -6507,6 +6530,9 @@ fn detect_condition_if(
     // sentences of a scope-free top-tally vote are the `Effect::Vote`'s own
     // per-choice branches and tie breaker, not swallowed conditions.
     let stripped = strip_represented_vote_threshold_sentences(&stripped, parsed);
+    // CR 608.2d: "If two or more cards are tied for greatest power, you choose one
+    // of them" restates the resolution pick of a ranked zone description.
+    let stripped = strip_represented_superlative_tie_break_sentences(&stripped, evidence);
     // CR 608.2c: "if a player is dealt damage this way, they discard" — the ParentTarget
     // discard rider is structurally represented (Effect::Discard{target:ParentTarget}); the
     // leading "if" is the CR 608.2c back-reference, not a swallowed game-state condition.
@@ -6891,6 +6917,39 @@ fn has_condition_slot_besides_search_gate(evidence: &UnitEvidence) -> bool {
 /// or a card whose search chain did not lower — must stay visible to the `if`/`unless`/
 /// `as long as` detectors. Byte-identical for every sentence the predicate does not match
 /// (same `split('.')`/rejoin as the function this replaces).
+/// CR 608.2d: drop each controller tie-break sentence ("If two or more cards
+/// are tied for greatest power, you choose one of them") whose rank is the rank
+/// of a ranked zone description this unit's effects pick from — that pick IS the
+/// tie-break. Any other sentence is kept, on its own line as in the input.
+fn strip_represented_superlative_tie_break_sentences(
+    stripped: &str,
+    evidence: &UnitEvidence,
+) -> String {
+    use super::oracle_effect::sequence::{
+        effect_picks_ranked_zone_description, parse_superlative_tie_break_sentence,
+    };
+    let represented = |sentence: &str| {
+        parse_superlative_tie_break_sentence(&sentence.to_lowercase()).is_some_and(
+            |(function, property)| {
+                evidence.any_effect(|effect| {
+                    effect_picks_ranked_zone_description(effect, function, property)
+                })
+            },
+        )
+    };
+    stripped
+        .lines()
+        .map(|line| {
+            crate::parser::oracle_nom::primitives::split_sentence_units(line)
+                .into_iter()
+                .filter(|sentence| !represented(sentence))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn strip_represented_search_guard_sentences(cleaned: &str, evidence: &UnitEvidence) -> String {
     if !evidence.any::<AbilityCondition>(is_search_this_way_gate) {
         return cleaned.to_string();
@@ -9381,6 +9440,26 @@ mod tests {
             parsed.parse_warnings
         );
         found[0]
+    }
+
+    /// CR 608.2d: a controller tie-break that restates the rank of the move's
+    /// own ranked zone description is represented by that pick (Desecrator Hag);
+    /// one naming another rank is still reported.
+    #[test]
+    fn ranked_zone_pick_represents_its_tie_break_sentence() {
+        const HAG: &str = "When this creature enters, return to your hand the creature card in your graveyard with the greatest power. If two or more cards are tied for greatest power, you choose one of them.";
+        let parsed = parse_named(HAG, "Desecrator Hag", &["Creature"]);
+        assert!(
+            swallows_for(&parsed, "Condition_If").is_empty(),
+            "{:?}",
+            parsed.parse_warnings
+        );
+        let mismatched = HAG.replace("tied for greatest power", "tied for greatest toughness");
+        let parsed = parse_named(&mismatched, "Desecrator Hag", &["Creature"]);
+        assert!(
+            !parsed.parse_warnings.is_empty(),
+            "reach guard: the mismatched tie-break must still be reported"
+        );
     }
 
     /// CR 201.5 + CR 614.1a: a replacement antecedent behind an ability word
@@ -22894,15 +22973,17 @@ mod name_flip_vote_exemption_tests {
 
     /// Mutalith Vortex Beast's "for each flip you win / lose" are carried by the
     /// per-flip branches of its one-coin-per-opponent flip, so neither reports.
-    /// A lost-flip count no branch carries still reports: no `QuantityRef`
-    /// counts lost flips. Ral Zarek's "for each coin that comes up heads" is the
-    /// run's heads count (CR 705.2), so it is carried and does not report.
+    /// A lost-flip count after an N-coin run is carried by its repeat over the
+    /// run's lost flips (`QuantityRef::CoinFlipsLost`, CR 705.2), exactly as the
+    /// won-flip count is carried by `CoinFlipsWon`. Ral Zarek's "for each coin
+    /// that comes up heads" is the run's heads count (CR 705.2), so it is
+    /// carried and does not report.
     #[test]
-    fn lost_flip_quantifier_keeps_warning() {
+    fn lost_flip_quantifier_is_carried_by_the_lost_flip_count() {
         let parsed = parse(&MUTALITH_VORTEX_BEAST);
         assert!(audit_ran(&parsed));
         assert!(!warns(&parsed, "DynamicQty"), "{:?}", parsed.parse_warnings);
-        let uncarried = parse(&Printed {
+        let gambler = parse(&Printed {
             name: "Test Gambler",
             text:
                 "When this creature enters, flip three coins. For each flip you win, draw a card. \
@@ -22911,11 +22992,27 @@ mod name_flip_vote_exemption_tests {
             subtypes: &[],
             keywords: &[],
         });
-        assert!(audit_ran(&uncarried));
+        assert!(audit_ran(&gambler));
         assert!(
-            warns(&uncarried, "DynamicQty"),
+            !warns(&gambler, "DynamicQty"),
             "{:?}",
-            uncarried.parse_warnings
+            gambler.parse_warnings
+        );
+        let execute = gambler.triggers[0]
+            .execute
+            .as_deref()
+            .expect("trigger body");
+        assert!(
+            std::iter::successors(Some(execute), |def| def.sub_ability.as_deref()).any(|def| {
+                matches!(&*def.effect, Effect::DealDamage { .. })
+                    && matches!(
+                        def.repeat_for,
+                        Some(QuantityExpr::Ref {
+                            qty: QuantityRef::CoinFlipsLost
+                        })
+                    )
+            }),
+            "the damage repeats once per lost flip: {execute:#?}"
         );
         let parsed = parse(&RAL_ZAREK);
         assert!(audit_ran(&parsed));

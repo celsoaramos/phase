@@ -587,6 +587,7 @@ fn announced_spell_id(state: &GameState, action: &GameAction) -> Option<ObjectId
         | GameAction::DeclineShortcut
         | GameAction::PrecastCopyShortcut { .. }
         | GameAction::EndContinuousEffect { .. }
+        | GameAction::IgnoreStaticEffect { .. }
         | GameAction::BeginResolveAll { .. }
         | GameAction::RespondResolveAllConsent { .. }
         | GameAction::RevokeResolveAllConsent { .. } => None,
@@ -1443,6 +1444,7 @@ fn classify_deferred_life_root(
             | ManaAbilityResume::CompanionToHand { .. }
             | ManaAbilityResume::PlanarDieRoll { .. }
             | ManaAbilityResume::EndContinuousEffect { .. }
+            | ManaAbilityResume::IgnoreStaticEffect { .. }
             | ManaAbilityResume::RoomUnlock { .. }
             | ManaAbilityResume::Foretell { .. }
             | ManaAbilityResume::TurnFaceUp { .. }
@@ -1551,6 +1553,7 @@ fn record_root_from_resume(
         | ManaAbilityResume::CompanionToHand { .. }
         | ManaAbilityResume::PlanarDieRoll { .. }
         | ManaAbilityResume::EndContinuousEffect { .. }
+        | ManaAbilityResume::IgnoreStaticEffect { .. }
         | ManaAbilityResume::RoomUnlock { .. }
         | ManaAbilityResume::Foretell { .. }
         | ManaAbilityResume::TurnFaceUp { .. }

@@ -13,11 +13,11 @@ use crate::types::events::{GameEvent, PlayerActionKind};
 use crate::types::format::ZoneScope;
 use crate::types::game_state::{
     DrawDealer, DrawDealerSeat, DrawDealerStage, DrawSequenceFrameId, DrawSequenceOrigin,
-    GameState, PendingDrawDelivery,
+    FirstDrawRevealOffer, GameState, PendingDrawDelivery,
 };
 use crate::types::identifiers::ObjectId;
 use crate::types::proposed_event::{AppliedReplacementKey, DrawEventStage, ProposedEvent};
-use crate::types::statics::StaticMode;
+use crate::types::statics::{RevealObligation, StaticMode};
 #[cfg(test)]
 use crate::types::zones::Zone;
 
@@ -1359,33 +1359,67 @@ fn record_drawn_card(
     }
 }
 
-/// CR 701.20a + CR 121.1: a functioning "Reveal the first card you draw each
-/// turn" static (`StaticMode::RevealFirstDraw`) its drawing player controls
-/// reveals that player's first card of the turn as it is drawn. A "your turns
-/// only" wording is the static's condition, already applied by
+/// CR 701.20a + CR 121.1: each functioning first-draw reveal static
+/// (`StaticMode::RevealFirstDraw`) its drawing player controls reveals that
+/// player's first card of the turn as it is drawn — always, or, for "You may
+/// reveal … as you draw it", when the player accepts the offer queued here
+/// (one per source: the card may be revealed for any number of those
+/// abilities). An always-reveal discloses the card once and keys each source's
+/// "Whenever you reveal … this way" triggers (`GameEvent::FirstDrawRevealed`).
+/// A "your turns only" wording is the static's condition, already applied by
 /// `game_active_statics`.
 fn reveal_first_draw(
-    state: &GameState,
+    state: &mut GameState,
     player: crate::types::player::PlayerId,
     object_id: crate::types::identifiers::ObjectId,
     events: &mut Vec<GameEvent>,
 ) {
-    let revealed =
-        crate::game::functioning_abilities::game_active_statics(state).any(|(source, def)| {
-            matches!(def.mode, StaticMode::RevealFirstDraw) && source.controller == player
-        });
-    if !revealed {
-        return;
+    let mut always = Vec::new();
+    let mut may = Vec::new();
+    for (source, def) in crate::game::functioning_abilities::game_active_statics(state) {
+        if source.controller != player {
+            continue;
+        }
+        if let StaticMode::RevealFirstDraw { obligation } = &def.mode {
+            let sources = match obligation {
+                RevealObligation::Always => &mut always,
+                RevealObligation::May => &mut may,
+            };
+            if !sources.contains(&source.id) {
+                sources.push(source.id);
+            }
+        }
     }
-    let Some(name) = state.objects.get(&object_id).map(|obj| obj.name.clone()) else {
-        return;
-    };
-    events.push(GameEvent::CardsRevealed {
-        player,
-        occurrences: state.disclosed_occurrences(&[object_id]),
-        card_ids: vec![object_id],
-        card_names: vec![name],
-    });
+    if !always.is_empty() {
+        let Some(name) = state.objects.get(&object_id).map(|obj| obj.name.clone()) else {
+            return;
+        };
+        events.push(GameEvent::CardsRevealed {
+            player,
+            occurrences: state.disclosed_occurrences(&[object_id]),
+            card_ids: vec![object_id],
+            card_names: vec![name],
+        });
+        events.extend(
+            always
+                .into_iter()
+                .map(|source_id| GameEvent::FirstDrawRevealed {
+                    player,
+                    object_id,
+                    source_id,
+                }),
+        );
+    }
+    if !may.is_empty() {
+        state
+            .pending_first_draw_reveal_offers
+            .get_or_insert_with(Default::default)
+            .extend(may.into_iter().map(|source_id| FirstDrawRevealOffer {
+                player,
+                object_id,
+                source_id,
+            }));
+    }
 }
 
 /// CR 702.94a + CR 603.11: Continuation-only first-draw hook. The ledger edit

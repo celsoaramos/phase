@@ -119,7 +119,7 @@ use crate::types::event_kinds::{ClashResult, PlayerActionKind};
 use crate::types::keywords::{Keyword, KeywordKind};
 use crate::types::mana::{ManaColor, ManaType};
 use crate::types::phase::{Phase, PhaseGroup};
-use crate::types::statics::TriggerCause;
+use crate::types::statics::{RevealObligation, TriggerCause};
 use crate::types::triggers::{
     AbilityLifecyclePoint, AttackTargetFilter, CausedAbilitySource, ControlChangeSide,
     PlaneswalkRole, TriggerMode, UpkeepCostKeyword,
@@ -29588,20 +29588,31 @@ fn try_parse_nth_draw_any_player(lower: &str) -> Option<(TriggerMode, TriggerDef
 
 /// CR 701.20a + CR 121.1: "Reveal the first card you draw each turn" /
 /// "… on each of your turns" — the lead sentence of the reveal-first-draw
-/// class (Keranos, God of Storms; Primitive Etchings; Rowen). Returns the turn
-/// restriction: `None` for every turn, `Some(Controller)` for your turns only.
-/// Only the mandatory wording is claimed — "You may reveal …" (God-Eternal
-/// Kefnet, Inquisitor Eisenhorn) is an optional reveal the engine does not offer.
-fn parse_reveal_first_draw_lead(i: &str) -> OracleResult<'_, Option<PlayerFilter>> {
-    delimited(
-        tag("reveal the first card you draw "),
+/// class (Keranos, God of Storms; Primitive Etchings; Rowen) — or its optional
+/// form "You may reveal the first card you draw each turn as you draw it"
+/// (God-Eternal Kefnet, Inquisitor Eisenhorn). Returns the reveal's obligation
+/// and turn restriction: `None` for every turn, `Some(Controller)` for your
+/// turns only.
+fn parse_reveal_first_draw_lead(
+    i: &str,
+) -> OracleResult<'_, (RevealObligation, Option<PlayerFilter>)> {
+    let (i, obligation) = alt((
+        value(RevealObligation::May, tag("you may reveal ")),
+        value(RevealObligation::Always, tag("reveal ")),
+    ))
+    .parse(i)?;
+    let (i, turn) = preceded(
+        tag("the first card you draw "),
         alt((
             value(None, tag("each turn")),
             value(Some(PlayerFilter::Controller), tag("on each of your turns")),
         )),
-        pair(opt(tag(".")), eof),
     )
-    .parse(i)
+    .parse(i)?;
+    // CR 701.20a: "as you draw it" restates the reveal's timing.
+    let (i, _) = opt(tag(" as you draw it")).parse(i)?;
+    let (i, _) = pair(opt(tag(".")), eof).parse(i)?;
+    Ok((i, (obligation, turn)))
 }
 
 /// "whenever you reveal a/an <type phrase> card this way, " — returns the type
@@ -29615,13 +29626,14 @@ fn parse_reveal_this_way_condition(i: &str) -> OracleResult<'_, &str> {
     .parse(i)
 }
 
-/// CR 701.20a + CR 121.1 + CR 603.2: A reveal-first-draw line — "Reveal the
-/// first card you draw each turn. Whenever you reveal a <type> card this way,
-/// <effect>." — is one static (`StaticMode::RevealFirstDraw`) plus one
-/// triggered ability per "Whenever you reveal …" sentence. Each trigger fires on
-/// the controller's first draw of the turn (the draw that is revealed) when the
-/// drawn card matches the sentence's type phrase; "on each of your turns" adds
-/// the matching turn gate to the static and to every trigger.
+/// CR 701.20a + CR 121.1 + CR 603.2: A reveal-first-draw line — "(You may)
+/// Reveal the first card you draw each turn. Whenever you reveal a <type> card
+/// this way, <effect>." — is one static (`StaticMode::RevealFirstDraw`) plus one
+/// triggered ability per "Whenever you reveal …" sentence. Each trigger fires
+/// when that source's static reveals the drawn card
+/// (`TriggerMode::FirstDrawRevealed`) and the card matches the sentence's type
+/// phrase; "on each of your turns" gates the static, and so every reveal, to
+/// the controller's turn.
 ///
 /// Returns `None` unless every sentence of the line is claimed, so a partially
 /// understood line keeps its honest gap.
@@ -29633,20 +29645,36 @@ pub(crate) fn parse_reveal_first_draw_line(
 ) -> Option<(crate::types::ability::StaticDefinition, Vec<TriggerIr>)> {
     let sentences = split_sentence_units(text);
     let (lead, rest) = sentences.split_first()?;
-    let (_, turn) = parse_reveal_first_draw_lead(&lead.to_lowercase()).ok()?;
+    let (_, (obligation, turn)) = parse_reveal_first_draw_lead(&lead.to_lowercase()).ok()?;
     if rest.is_empty() {
         return None;
     }
-    let mut triggers = Vec::with_capacity(rest.len());
-    for (offset, sentence) in rest.iter().enumerate() {
+    // CR 603.1 + CR 608.2c: each "Whenever you reveal … this way" sentence
+    // opens a trigger; a following sentence that opens none continues that
+    // trigger's instructions ("That copy costs {2} less to cast." — God-Eternal
+    // Kefnet).
+    let mut groups: Vec<(String, TargetFilter)> = Vec::with_capacity(rest.len());
+    for sentence in rest {
         let lower = sentence.to_lowercase();
-        let (_, type_text) = parse_reveal_this_way_condition(&lower).ok()?;
-        let (filter, remainder) = parse_type_phrase_folding(type_text);
-        if !remainder.trim().is_empty() || matches!(filter, TargetFilter::Any) {
-            return None;
+        match parse_reveal_this_way_condition(&lower) {
+            Ok((_, type_text)) => {
+                let (filter, remainder) = parse_type_phrase_folding(type_text);
+                if !remainder.trim().is_empty() || matches!(filter, TargetFilter::Any) {
+                    return None;
+                }
+                groups.push((sentence.to_string(), filter));
+            }
+            Err(_) => {
+                let (body, _) = groups.last_mut()?;
+                body.push(' ');
+                body.push_str(sentence);
+            }
         }
+    }
+    let mut triggers = Vec::with_capacity(groups.len());
+    for (offset, (sentence, filter)) in groups.into_iter().enumerate() {
         let mut parsed = parse_trigger_lines_at_index_ir(
-            sentence,
+            &sentence,
             card_name,
             base_trigger_index.map(|b| b.offset(offset)),
             ctx,
@@ -29655,25 +29683,15 @@ pub(crate) fn parse_reveal_first_draw_line(
         if !matches!(ir.condition, TriggerMode::Unknown(_)) || ir.body.is_none() {
             return None;
         }
-        // CR 121.1 + CR 603.2: the revealed card is the controller's first draw
-        // of the turn; the trigger matches that draw and the drawn card's type.
-        ir.condition = TriggerMode::Drawn;
-        ir.partial_def.mode = TriggerMode::Drawn;
-        ir.partial_def.valid_target = Some(TargetFilter::Typed(
-            TypedFilter::default().controller(ControllerRef::You),
-        ));
+        // CR 701.20a + CR 603.2: "this way" — the trigger watches this
+        // source's own first-draw reveal, of a card matching the type phrase.
+        ir.condition = TriggerMode::FirstDrawRevealed;
+        ir.partial_def.mode = TriggerMode::FirstDrawRevealed;
         ir.partial_def.valid_card = Some(filter);
-        ir.partial_def.constraint = Some(TriggerConstraint::NthDrawThisTurn {
-            n: 1,
-            comparator: Comparator::EQ,
-        });
-        ir.partial_def.condition = turn
-            .clone()
-            .map(|player| TriggerCondition::DuringPlayersTurn { player });
         triggers.push(ir);
     }
     let mut reveal = crate::types::ability::StaticDefinition::new(
-        crate::types::statics::StaticMode::RevealFirstDraw,
+        crate::types::statics::StaticMode::RevealFirstDraw { obligation },
     );
     reveal.description = Some(text.trim().to_string());
     if turn.is_some() {

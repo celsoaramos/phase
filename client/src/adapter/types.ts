@@ -1299,7 +1299,9 @@ export type SpecialAction =
   | "EndContinuousEffect"
   // CR 116.2h: pay {2} to exile a card with foretell from hand face down.
   | "Foretell"
-  | "Suspend";
+  | "Suspend"
+  // CR 116.2d: pay a static ability's printed cost to ignore its effect.
+  | "IgnoreStaticEffect";
 
 // Mirrors `crate::types::mana::SpellProperty` (CR 106.6): a static property of
 // the spell a restricted mana may be spent on. Plain externally-tagged payload.
@@ -1664,7 +1666,8 @@ export type ChosenAttribute =
   | { type: "TwoColors"; value: [ManaColor, ManaColor] }
   | { type: "TributeOutcome"; value: "Paid" | "Declined" }
   | { type: "Keyword"; value: Keyword }
-  | { type: "Label"; value: string };
+  | { type: "Label"; value: string }
+  | { type: "PlayerLabel"; value: { player: PlayerId; label: string } };
 
 export type CounterMoveChoice = {
   destination_id: ObjectId;
@@ -3091,6 +3094,9 @@ export type CastOfferKind =
       // (Amped Raptor's energy, The Infamous Cruelclaw's discard, Bismuth
       // Mindrender's life). Absent when the offer pays the printed cost.
       alternative_cost?: SerializedAbilityCost;
+      // CR 601.2f: the grant's own cost change ("That copy costs {2} less to
+      // cast", God-Eternal Kefnet). Absent when the grant states none.
+      cast_cost_modifier?: CastCostModifier;
       // CR 614.1a + CR 608.2n: optional cast-this-way redirect.
       graveyard_replacement?: SpellStackToGraveyardReplacement;
       // CR 608.2c + CR 611.2a: optional cast-this-way gains-modifications
@@ -3391,6 +3397,8 @@ export type WaitingFor =
   | { type: "ChoosePermanentTypeSlot"; data: { player: PlayerId; object_id: ObjectId; card_id: CardId; source: ObjectId; payment_mode?: CastPaymentMode; available_slots: CoreType[]; permission?: AnnouncedGraveyardPermission | null } }
   | { type: "MultiTargetSelection"; data: { player: PlayerId; legal_targets: ObjectId[]; min_targets: number; max_targets: number; pending_ability: unknown } }
   | { type: "MiracleReveal"; data: { player: PlayerId; object_id: ObjectId; cost: ManaCost } }
+  // CR 701.20a + CR 121.1: optional first-draw reveal for one source.
+  | { type: "FirstDrawRevealChoice"; data: { player: PlayerId; object_id: ObjectId; source_id: ObjectId; priority_player: PlayerId } }
   // CR 118.3 + CR 601.2b + CR 605.3b: unified cost-payment selection. Replaces
   // DiscardForCost, SacrificeForCost, ReturnToHandForCost, ExileForCost,
   // RemoveCounterForCost, TapCreaturesForSpellCost, BeholdForCost, and the four
@@ -4034,6 +4042,13 @@ export type GameAction =
   | {
       type: "EndContinuousEffect";
       data: { group: number; source_name: string; cost: ManaCost };
+    }
+  // CR 116.2d: special action — pay a static ability's printed cost to ignore
+  // its effect until end of turn (Leonin Arbiter). `source` is the permanent
+  // whose static grants the permission.
+  | {
+      type: "IgnoreStaticEffect";
+      data: { source: ObjectId; source_name: string; cost: ManaCost };
     }
   | { type: "DiscoverChoice"; data: { choice: CastChoice } }
   | { type: "GraveyardPaidCastChoice"; data: { choice: CastChoice } }

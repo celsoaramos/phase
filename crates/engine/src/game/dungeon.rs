@@ -1172,6 +1172,7 @@ pub fn room_effects(
                 Effect::CreateEmblem {
                     statics: vec![StaticDefinition {
                         origin: Default::default(),
+                        ignore_permission: None,
                         mode: StaticMode::Continuous,
                         affected: Some(TargetFilter::Typed(
                             TypedFilter::creature().controller(ControllerRef::You),

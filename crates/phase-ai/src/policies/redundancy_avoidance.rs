@@ -718,6 +718,7 @@ fn redundancy_delta(
         // between a player's life and the source's stat — no static redundancy
         // signal (it never "does nothing" the way a duplicate keyword grant does).
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         // CR 701.12a: ExchangeLifeTotals's value depends on the live gap between
         // the two players' life totals — no static redundancy signal.
         | Effect::ExchangeLifeTotals { .. }
@@ -1469,7 +1470,7 @@ fn quoted_static_mode_supports_redundancy(mode: &StaticMode) -> bool {
         | StaticMode::ExtraBlockers { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
-        | StaticMode::RevealFirstDraw
+        | StaticMode::RevealFirstDraw { .. }
         | StaticMode::SurveilLookAdditional { .. }
         | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::GraveyardCastPermission { .. }

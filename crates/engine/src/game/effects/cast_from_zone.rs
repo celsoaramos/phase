@@ -951,6 +951,7 @@ fn resolve_as_caster(
         driver,
         mana_spend_permission,
         additional_cost,
+        cast_cost_modifier,
     ) = match &ability.effect {
         Effect::CastFromZone {
             target,
@@ -963,6 +964,7 @@ fn resolve_as_caster(
             driver,
             mana_spend_permission,
             additional_cost,
+            cast_cost_modifier,
             ..
         } => (
             target,
@@ -975,6 +977,7 @@ fn resolve_as_caster(
             *driver,
             *mana_spend_permission,
             additional_cost.clone(),
+            cast_cost_modifier.clone(),
         ),
         _ => return Err(EffectError::MissingParam("CastFromZone".to_string())),
     };
@@ -1054,6 +1057,16 @@ fn resolve_as_caster(
                 forwarded
             }
         }
+        // CR 707.12 + CR 608.2c: "cast the copy" names the copy this chain
+        // just created, never an object an earlier instruction's target handed
+        // down the chain seam ("exile target card … and copy it. You may cast
+        // the copy." — Nashi, Moon's Legacy forwards the exiled card itself).
+        TargetFilter::LastCreated => state
+            .last_created_token_ids
+            .iter()
+            .copied()
+            .filter(|id| state.objects.contains_key(id))
+            .collect(),
         _ => ability
             .live_object_targets(state)
             .iter()
@@ -1668,6 +1681,9 @@ fn resolve_as_caster(
                 // rides the offer and is charged on accept (Ogre Battlecaster).
                 additional_cost,
                 alternative_cost: paid_alternative_cost.cloned(),
+                // CR 601.2f: "That copy costs {2} less to cast" (God-Eternal
+                // Kefnet) prices the cast through the elected permission.
+                cast_cost_modifier,
                 cleanup: crate::types::ability::ResolutionCastCleanup {
                     source_id: ability.source_id,
                     offer_id: Some(offer_id),
@@ -2516,6 +2532,7 @@ fn private_resolution_cast_request(
         None if !without_paying => crate::types::ability::ResolutionCastCost::FullCost {
             mana_spend_permission,
             additional_cost,
+            cast_cost_modifier: None,
         },
         None => crate::types::ability::ResolutionCastCost::Free,
     };

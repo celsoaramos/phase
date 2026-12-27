@@ -2440,7 +2440,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         }
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
         | QuantityRef::TurnsTaken
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
@@ -3530,7 +3530,8 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::RevealTop { player: target, .. }
         | Effect::BlightEffect { player: target, .. }
         | Effect::ExileFromTopUntil { player: target, .. }
-        | Effect::ExchangeLifeWithStat { player: target, .. } => legacy_target_filter(target),
+        | Effect::ExchangeLifeWithStat { player: target, .. }
+        | Effect::ExchangeStat { target, .. } => legacy_target_filter(target),
 
         // `host` is `Box<TargetFilter>` — deref-coerced in the call.
         Effect::CombineHost { host, .. } => legacy_target_filter(host),
@@ -7397,6 +7398,7 @@ fn rw_effect(
         | Effect::SetRoomDoorLock { .. }
         | Effect::GrantExtraLoyaltyActivations { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         // CR 119.7 + CR 119.8: writes multiple players' life totals via an interactive
         // permutation — conservative alongside the life-total sibling.
@@ -7780,7 +7782,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         }
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
         | QuantityRef::TurnsTaken
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount

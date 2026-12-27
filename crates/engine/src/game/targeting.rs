@@ -3551,6 +3551,12 @@ pub(crate) fn resolve_event_context_target_for_event_or_state(
                     {
                         return Some(TargetRef::Object(*object_id));
                     }
+                    // CR 701.20a + CR 603.2: "that card" on a "whenever you reveal
+                    // … this way" trigger of a first-draw reveal is the revealed
+                    // card (God-Eternal Kefnet's "copy that card").
+                    crate::types::events::GameEvent::FirstDrawRevealed { object_id, .. } => {
+                        return Some(TargetRef::Object(*object_id));
+                    }
                     // CR 701.17c + CR 603.2: "that card" on a mill trigger is the
                     // milled card, when it is not the trigger source itself (the
                     // source keeps its chosen target). CR 701.17c admits the reference
@@ -4192,6 +4198,9 @@ pub(crate) fn extract_source_from_event(
         GameEvent::ZoneChanged { object_id, .. } => Some(*object_id),
         GameEvent::PermanentTapped { object_id, .. } => Some(*object_id),
         GameEvent::PermanentUntapped { object_id } => Some(*object_id),
+        // CR 701.20a + CR 603.2: "that card" in a "Whenever you reveal … this
+        // way" trigger is the revealed first draw.
+        GameEvent::FirstDrawRevealed { object_id, .. } => Some(*object_id),
         // CR 106.3 + CR 605.1a: For TapsForMana triggers, "that land" / "that permanent"
         // resolves to the mana source — the land/permanent being tapped for mana.
         GameEvent::ManaAdded { source_id, .. } => Some(*source_id),
@@ -4455,6 +4464,7 @@ pub(crate) fn extract_target_object_from_event(
         | GameEvent::TurnedFaceUp { .. }
         | GameEvent::TurnedFaceDown { .. }
         | GameEvent::CardsRevealed { .. }
+        | GameEvent::FirstDrawRevealed { .. }
         | GameEvent::ChosenNumbersRevealed { .. }
         | GameEvent::CombatDamageDealtToPlayer { .. }
         | GameEvent::PlayerEliminated { .. }
@@ -4561,6 +4571,8 @@ pub fn extract_player_from_event(
         GameEvent::ManaAbilityProduced { player_id, .. } => Some(*player_id),
         GameEvent::CardsDrawn { player_id, .. } => Some(*player_id),
         GameEvent::CardDrawn { player_id, .. } => Some(*player_id),
+        // CR 701.20a: the player who revealed their first draw.
+        GameEvent::FirstDrawRevealed { player, .. } => Some(*player),
         GameEvent::Discarded { player_id, .. } => Some(*player_id),
         // CR 701.17a: "that player" is the player whose library the card left.
         // CR 400.3 + CR 401.1: a library holds its owner's cards, so for a

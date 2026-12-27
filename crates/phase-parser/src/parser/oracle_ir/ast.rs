@@ -616,6 +616,11 @@ pub(crate) enum ContinuationAst {
     /// library-to-hand search continuation are already represented by the intrinsic
     /// SearchDestination + reveal flag and should be absorbed.
     SearchResultClauseHandled,
+    /// CR 608.2d: "If two or more <cards> are tied for <greatest|least>
+    /// <property>, you choose one of them" after an instruction whose object is
+    /// singled out by that rank and picked as it resolves: the tie-break restates
+    /// the controller's own pick among the tied objects and adds no instruction.
+    TieBreakChoiceRestated,
     /// "Exile it face down" after a SearchLibrary. The preceding search
     /// definition carries a typed delivery intent rather than a battlefield
     /// face-down profile marker.
@@ -1165,6 +1170,14 @@ pub(crate) enum ImperativeFamilyAst {
         player: TargetFilter,
         stat: PtStat,
     },
+    /// CR 701.12g: two creatures exchange a power or toughness value
+    /// (Serene Master). `target` is the declared target, `other` the creature
+    /// named by context.
+    ExchangeStat {
+        target: TargetFilter,
+        other: TargetFilter,
+        stat: PtStat,
+    },
     /// CR 701.12a: Two players exchange life totals (Soul Conduit, Axis of
     /// Mortality, Magus of the Mirror, Mirror Universe). `player_a`/`player_b`
     /// select each player (`Controller` for "you", an opponent filter for "target
@@ -1426,6 +1439,7 @@ impl ImperativeFamilyAst {
             | Self::Goad
             | Self::ExchangeControl { .. }
             | Self::ExchangeLifeWithStat { .. }
+            | Self::ExchangeStat { .. }
             | Self::ExchangeLifeTotals { .. }
             | Self::RedistributeLifeTotals
             | Self::MustBeBlocked
@@ -3331,7 +3345,7 @@ pub(crate) fn with_clause_duration(
 /// is a non-`Option` `Duration` and therefore has no unset sentinel to test. A new
 /// duration-bearing variant whose field DOES have a distinguishable sentinel must be
 /// guarded the same way. (`duration_arms_match_governed_set` pins the 9/5 split.)
-fn apply_duration_to_effect(effect: &mut Effect, duration: &Duration) {
+pub(crate) fn apply_duration_to_effect(effect: &mut Effect, duration: &Duration) {
     // Both gap outcomes are recorded here and applied AFTER the match, so the
     // borrow of `*effect` taken by the arms has ended before it is replaced.
     // CR 608.2c (#8174): the printed cast bound the selected driver cannot carry.
@@ -3932,6 +3946,7 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::Seek { .. }
         | Effect::SetLifeTotal { .. }
         | Effect::ExchangeLifeWithStat { .. }
+        | Effect::ExchangeStat { .. }
         | Effect::ExchangeLifeTotals { .. }
         | Effect::SetDayNight { .. }
         | Effect::GiveControl { .. }

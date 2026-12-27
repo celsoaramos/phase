@@ -1005,6 +1005,7 @@ fn special_action_registry_str(action: SpecialAction) -> &'static str {
         SpecialAction::EndContinuousEffect => "EndContinuousEffect",
         SpecialAction::Foretell => "Foretell",
         SpecialAction::Suspend => "Suspend",
+        SpecialAction::IgnoreStaticEffect => "IgnoreStaticEffect",
     }
 }
 
@@ -1022,6 +1023,8 @@ fn special_action_from_registry_str(s: &str) -> Option<SpecialAction> {
         // CR 116.2h: same non-compiler-forced registry round-trip obligation.
         "Foretell" => Some(SpecialAction::Foretell),
         "Suspend" => Some(SpecialAction::Suspend),
+        // CR 116.2d: same non-compiler-forced registry round-trip obligation.
+        "IgnoreStaticEffect" => Some(SpecialAction::IgnoreStaticEffect),
         _ => None,
     }
 }
@@ -1247,6 +1250,25 @@ pub enum CombatDeclaration {
     Attackers,
     /// CR 509.1a: which creatures block, and what each blocks.
     Blockers,
+}
+
+/// CR 701.20a: whether a reveal a static ability describes always happens
+/// ("Reveal the first card you draw each turn") or is the controller's choice
+/// each time ("You may reveal the first card you draw each turn as you draw
+/// it").
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RevealObligation {
+    /// The card is revealed.
+    #[default]
+    Always,
+    /// The controller chooses whether to reveal the card.
+    May,
+}
+
+impl RevealObligation {
+    pub fn is_always(&self) -> bool {
+        matches!(self, Self::Always)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1806,8 +1828,13 @@ pub enum StaticMode {
     },
     /// CR 701.20a + CR 121.1: "Reveal the first card you draw each turn" — the
     /// controller reveals the first card they draw each turn as they draw it.
-    /// A "your turns only" wording rides on the static's `condition`.
-    RevealFirstDraw,
+    /// "You may reveal … as you draw it" leaves each reveal to the controller
+    /// (`RevealObligation::May`). A "your turns only" wording rides on the
+    /// static's `condition`.
+    RevealFirstDraw {
+        #[serde(default, skip_serializing_if = "RevealObligation::is_always")]
+        obligation: RevealObligation,
+    },
     /// CR 701.25b: "You may look at an additional N cards each time you
     /// surveil" — each surveil its controller performs looks at `count` more
     /// cards, all of which may go to the graveyard or back on top (copies add
@@ -3232,7 +3259,7 @@ impl StaticMode {
             StaticMode::ExtraBlockers { .. } => StaticModeKind::ExtraBlockers,
             StaticMode::RevealTopOfLibrary { .. } => StaticModeKind::RevealTopOfLibrary,
             StaticMode::RevealHand { .. } => StaticModeKind::RevealHand,
-            StaticMode::RevealFirstDraw => StaticModeKind::RevealFirstDraw,
+            StaticMode::RevealFirstDraw { .. } => StaticModeKind::RevealFirstDraw,
             StaticMode::SurveilLookAdditional { .. } => StaticModeKind::SurveilLookAdditional,
             StaticMode::ModifyLoyaltyCost { .. } => StaticModeKind::ModifyLoyaltyCost,
             StaticMode::GraveyardCastPermission { .. } => StaticModeKind::GraveyardCastPermission,
@@ -3430,7 +3457,7 @@ impl StaticMode {
             | StaticMode::ExtraBlockers { .. }
             | StaticMode::RevealTopOfLibrary { .. }
             | StaticMode::RevealHand { .. }
-            | StaticMode::RevealFirstDraw
+            | StaticMode::RevealFirstDraw { .. }
             | StaticMode::SurveilLookAdditional { .. }
             | StaticMode::ModifyLoyaltyCost { .. }
             | StaticMode::GraveyardCastPermission { .. }
@@ -3617,7 +3644,7 @@ impl Hash for StaticMode {
             }
             StaticMode::RevealTopOfLibrary { all_players } => all_players.hash(state),
             StaticMode::RevealHand { who } => who.hash(state),
-            StaticMode::RevealFirstDraw => {}
+            StaticMode::RevealFirstDraw { obligation } => obligation.hash(state),
             StaticMode::SurveilLookAdditional { count } => count.hash(state),
             StaticMode::ModifyLoyaltyCost { delta } => delta.hash(state),
             StaticMode::CantBeBlockedExceptBy { kind } => match kind {
@@ -3847,7 +3874,7 @@ impl StaticMode {
             | StaticMode::ExtraBlockers { .. }
             | StaticMode::RevealTopOfLibrary { .. }
             | StaticMode::RevealHand { .. }
-            | StaticMode::RevealFirstDraw
+            | StaticMode::RevealFirstDraw { .. }
             | StaticMode::SurveilLookAdditional { .. }
             | StaticMode::ModifyLoyaltyCost { .. }
             | StaticMode::GraveyardCastPermission { .. }
@@ -4299,7 +4326,12 @@ impl fmt::Display for StaticMode {
                 }
             }
             StaticMode::RevealHand { who } => write!(f, "RevealHand({who})"),
-            StaticMode::RevealFirstDraw => write!(f, "RevealFirstDraw"),
+            StaticMode::RevealFirstDraw {
+                obligation: RevealObligation::Always,
+            } => write!(f, "RevealFirstDraw"),
+            StaticMode::RevealFirstDraw {
+                obligation: RevealObligation::May,
+            } => write!(f, "MayRevealFirstDraw"),
             StaticMode::SurveilLookAdditional { count } => {
                 write!(f, "SurveilLookAdditional({count})")
             }
@@ -4748,7 +4780,12 @@ impl FromStr for StaticMode {
                 },
             },
             "IgnoreHexproof" => StaticMode::IgnoreHexproof,
-            "RevealFirstDraw" => StaticMode::RevealFirstDraw,
+            "RevealFirstDraw" => StaticMode::RevealFirstDraw {
+                obligation: RevealObligation::Always,
+            },
+            "MayRevealFirstDraw" => StaticMode::RevealFirstDraw {
+                obligation: RevealObligation::May,
+            },
             "GraveyardCastPermission" => StaticMode::GraveyardCastPermission {
                 frequency: CastFrequency::OncePerTurn,
                 play_mode: CardPlayMode::Cast,
@@ -5456,6 +5493,13 @@ where
                     library: ControllerRef::You,
                 });
             }
+            // CR 701.20a: released writers persisted the always-reveal static
+            // as the bare unit string "RevealFirstDraw".
+            if s == "RevealFirstDraw" {
+                return Ok(StaticMode::RevealFirstDraw {
+                    obligation: RevealObligation::Always,
+                });
+            }
             if s == "BlockRestriction" {
                 return Ok(StaticMode::BlockRestriction {
                     filter: block_only_creatures_with_flying_filter(),
@@ -5932,7 +5976,12 @@ mod tests {
             StaticMode::RevealHand {
                 who: ProhibitionScope::AllPlayers,
             },
-            StaticMode::RevealFirstDraw,
+            StaticMode::RevealFirstDraw {
+                obligation: RevealObligation::Always,
+            },
+            StaticMode::RevealFirstDraw {
+                obligation: RevealObligation::May,
+            },
             StaticMode::SurveilLookAdditional { count: 2 },
             StaticMode::ModifyLoyaltyCost { delta: 1 },
             StaticMode::ModifyLoyaltyCost { delta: -1 },
