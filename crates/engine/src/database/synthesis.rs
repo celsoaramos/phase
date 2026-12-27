@@ -5803,7 +5803,7 @@ fn build_double_team_trigger() -> TriggerDefinition {
 }
 
 fn build_echo_trigger(cost: EchoCost) -> TriggerDefinition {
-    let sac = AbilityDefinition::new(
+    let mut sac = AbilityDefinition::new(
         AbilityKind::Spell,
         Effect::Sacrifice {
             target: TargetFilter::SelfRef,
@@ -5811,6 +5811,10 @@ fn build_echo_trigger(cost: EchoCost) -> TriggerDefinition {
             min_count: 0,
         },
     );
+    // CR 702.30a: the keyword origin rides the resolution context to the
+    // pay-or-sacrifice instruction, so paying it is reported as "~'s echo cost
+    // is paid".
+    sac.ability_tag = Some(AbilityTag::Echo);
     let mut trigger = TriggerDefinition::new(TriggerMode::PayEcho)
         .phase(Phase::Upkeep)
         .valid_target(TargetFilter::Controller)

@@ -5387,3 +5387,176 @@ fn orcish_conscripts_completion_respects_its_companions() {
         "CR 508.1d: with one companion the requirement can't be obeyed, so no attack is legal"
     );
 }
+
+// Verbatim Oracle text (Scryfall).
+const HIBERNATIONS_END: &str = "Cumulative upkeep {1} (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)\nWhenever you pay this enchantment's cumulative upkeep, you may search your library for a creature card with mana value equal to the number of age counters on this enchantment, put it onto the battlefield, then shuffle.";
+const SHAH_OF_NAAR_ISLE: &str = "Trample\nEcho {0} (At the beginning of your upkeep, if this came under your control since the beginning of your last upkeep, sacrifice it unless you pay its echo cost.)\nWhen this creature's echo cost is paid, each opponent may draw up to three cards.";
+
+#[test]
+fn upkeep_cost_paid_triggers_have_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Hibernation's End",
+        &["Cumulative upkeep"],
+        &["Enchantment"],
+        &[],
+        HIBERNATIONS_END,
+    );
+    assert!(gaps.is_empty(), "Hibernation's End gaps: {gaps:?}");
+    let gaps = gaps_with_subtypes(
+        "Shah of Naar Isle",
+        &["Trample", "Echo"],
+        &["Creature"],
+        &["Efreet"],
+        SHAH_OF_NAAR_ISLE,
+    );
+    assert!(gaps.is_empty(), "Shah of Naar Isle gaps: {gaps:?}");
+}
+
+/// Hibernation's End with one age counter (two after its upkeep trigger), two
+/// Forests to pay {2}, and a library holding a 2-drop and a 3-drop creature.
+/// `pay` answers the cumulative upkeep; the paid trigger's search, if offered,
+/// takes the first card it lists. Returns the runner, the enchantment, the two
+/// library creatures and the cards the search offered.
+fn hibernations_end_upkeep(pay: bool) -> (GameRunner, ObjectId, [ObjectId; 2], Vec<ObjectId>) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(2, 23);
+    sc.at_phase(Phase::Untap);
+    sc.add_basic_land(P0, ManaColor::Green);
+    sc.add_basic_land(P0, ManaColor::Green);
+    let two = sc
+        .add_creature_to_library_top(P0, "Two Drop", 2, 2)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let three = sc
+        .add_creature_to_library_top(P0, "Three Drop", 3, 3)
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    let ench = sc
+        .add_enchantment_from_oracle(P0, "Hibernation's End", HIBERNATIONS_END)
+        .id();
+    sc.with_counter(ench, CounterType::Age, 1);
+    let mut runner = sc.build();
+    runner.advance_to_upkeep();
+    let mut offered = Vec::new();
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::UnlessPayment { player, .. } => {
+                assert_eq!(*player, P0);
+                GameAction::PayUnlessCost { pay }
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::SearchChoice { cards, .. } => {
+                offered = cards.clone();
+                GameAction::SelectCards {
+                    cards: vec![cards[0]],
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    (runner, ench, [two, three], offered)
+}
+
+/// CR 702.24a + CR 603.2: paying Hibernation's End's cumulative upkeep (two age
+/// counters) triggers it, and the search offers only the creature card with
+/// mana value 2, which enters the battlefield.
+#[test]
+fn hibernations_end_paid_upkeep_fetches_a_creature_by_age_counters() {
+    let (runner, ench, [two, three], offered) = hibernations_end_upkeep(true);
+    assert_eq!(runner.state().objects[&ench].zone, Zone::Battlefield);
+    assert_eq!(offered, vec![two], "only the mana value 2 creature card");
+    assert_eq!(runner.state().objects[&two].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&three].zone, Zone::Library);
+}
+
+/// Control: declining the cumulative upkeep sacrifices Hibernation's End and
+/// its paid trigger never fires — nothing is searched for.
+#[test]
+fn hibernations_end_unpaid_upkeep_searches_nothing() {
+    let (runner, ench, [two, three], offered) = hibernations_end_upkeep(false);
+    assert_eq!(runner.state().objects[&ench].zone, Zone::Graveyard);
+    assert!(offered.is_empty());
+    assert_eq!(runner.state().objects[&two].zone, Zone::Library);
+    assert_eq!(runner.state().objects[&three].zone, Zone::Library);
+}
+
+/// Shah of Naar Isle, which came under P0's control this turn, at P0's next
+/// upkeep in a three-player game. `pay` answers the echo; each opponent who is
+/// asked draws the full three. Returns the runner, the Shah, and the hand sizes
+/// of P1 and P2 before the upkeep.
+fn shah_echo_upkeep(pay: bool) -> (GameRunner, ObjectId, [usize; 2]) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 29);
+    sc.at_phase(Phase::Untap);
+    for p in [P1, p2] {
+        sc.with_library_top(p, &["A", "B", "C", "D", "E"]);
+    }
+    let shah = sc
+        .add_creature_from_oracle(P0, "Shah of Naar Isle", 6, 6, SHAH_OF_NAAR_ISLE)
+        .id();
+    let mut runner = sc.build();
+    runner.state_mut().objects.get_mut(&shah).unwrap().echo_due = true;
+    let before = [
+        runner.state().players[1].hand.len(),
+        runner.state().players[2].hand.len(),
+    ];
+    runner.advance_to_upkeep();
+    let mut asked = 0;
+    for _ in 0..60 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::UnlessPayment { player, .. } => {
+                assert_eq!(*player, P0);
+                GameAction::PayUnlessCost { pay }
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            // CR 608.2d: each opponent announces how many it draws; take all three.
+            WaitingFor::ChooseOneOfBranch {
+                branch_descriptions,
+                ..
+            } => {
+                asked += 1;
+                GameAction::ChooseBranch {
+                    index: branch_descriptions
+                        .iter()
+                        .position(|label| label == "Draw 3 cards")
+                        .expect("an up-to-three draw offers three"),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    assert_eq!(asked, if pay { 2 } else { 0 }, "each opponent chooses");
+    (runner, shah, before)
+}
+
+/// CR 702.30a + CR 603.2: paying the Shah's echo triggers it; each opponent may
+/// draw up to three cards, and both opponents of a three-player game do.
+#[test]
+fn shah_of_naar_isle_paid_echo_lets_each_opponent_draw_three() {
+    let (runner, shah, [p1, p2]) = shah_echo_upkeep(true);
+    assert_eq!(runner.state().objects[&shah].zone, Zone::Battlefield);
+    assert_eq!(runner.state().players[1].hand.len(), p1 + 3);
+    assert_eq!(runner.state().players[2].hand.len(), p2 + 3);
+}
+
+/// Control: declining the echo sacrifices the Shah and nobody draws.
+#[test]
+fn shah_of_naar_isle_unpaid_echo_draws_nothing() {
+    let (runner, shah, [p1, p2]) = shah_echo_upkeep(false);
+    assert_eq!(runner.state().objects[&shah].zone, Zone::Graveyard);
+    assert_eq!(runner.state().players[1].hand.len(), p1);
+    assert_eq!(runner.state().players[2].hand.len(), p2);
+}

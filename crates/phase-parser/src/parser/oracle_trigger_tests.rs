@@ -24146,6 +24146,42 @@ fn trigger_cumulative_upkeep_unpaid_mode() {
     assert_ne!(paid.mode, TriggerMode::CumulativeUpkeepUnpaid);
 }
 
+/// CR 702.24a + CR 702.30a: the payment of the source's upkeep cost, actively
+/// ("you pay ~'s cumulative upkeep": the controller pays) or passively ("~'s
+/// cumulative upkeep is paid", "~'s echo cost is paid"), names the trigger's own
+/// permanent and the keyword; paying life is a different event.
+#[test]
+fn trigger_upkeep_cost_paid_mode() {
+    use crate::types::triggers::UpkeepCostKeyword;
+    for (text, name, keyword, payer) in [
+        (
+            "Whenever you pay this enchantment's cumulative upkeep, you may search your library for a creature card with mana value equal to the number of age counters on this enchantment, put it onto the battlefield, then shuffle.",
+            "Hibernation's End",
+            UpkeepCostKeyword::CumulativeUpkeep,
+            Some(TargetFilter::Controller),
+        ),
+        (
+            "Whenever this creature's cumulative upkeep is paid, it gets +1/+0 until end of turn for each {B} or {R} spent this way.",
+            "Balduvian Fallen",
+            UpkeepCostKeyword::CumulativeUpkeep,
+            None,
+        ),
+        (
+            "When this creature's echo cost is paid, each opponent may draw up to three cards.",
+            "Shah of Naar Isle",
+            UpkeepCostKeyword::Echo,
+            None,
+        ),
+    ] {
+        let def = parse_trigger_line(text, name);
+        assert_eq!(def.mode, TriggerMode::UpkeepCostPaid { keyword }, "{text}");
+        assert_eq!(def.valid_card, Some(TargetFilter::SelfRef), "{text}");
+        assert_eq!(def.valid_target, payer, "{text}");
+    }
+    let life = parse_trigger_line("Whenever you pay life, draw a card.", "Test");
+    assert_eq!(life.mode, TriggerMode::PayLife);
+}
+
 #[test]
 fn trigger_becomes_monstrous_mode() {
     let def = parse_trigger_line(

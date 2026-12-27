@@ -4428,6 +4428,7 @@ pub(crate) fn extract_target_object_from_event(
         | GameEvent::CombatTaxDeclined { .. }
         | GameEvent::OptionalEffectDeclined { .. }
         | GameEvent::CumulativeUpkeepUnpaid { .. }
+        | GameEvent::UpkeepCostPaid { .. }
         | GameEvent::VehicleCrewed { .. }
         | GameEvent::Stationed { .. }
         | GameEvent::Saddled { .. }
@@ -4656,6 +4657,8 @@ pub fn extract_player_from_event(
         // cumulative upkeep" trigger is the player whose non-payment is the
         // trigger event.
         GameEvent::CumulativeUpkeepUnpaid { player, .. } => Some(*player),
+        // CR 702.24a + CR 702.30a: the player who paid the upkeep cost.
+        GameEvent::UpkeepCostPaid { player, .. } => Some(*player),
         _ => None,
     }
 }

@@ -1356,6 +1356,7 @@ fn trigger_axis(trig: &TriggerDefinition) -> Option<AxisKey> {
         | TriggerMode::Shuffled
         | TriggerMode::PayCumulativeUpkeep
         | TriggerMode::CumulativeUpkeepUnpaid
+        | TriggerMode::UpkeepCostPaid { .. }
         | TriggerMode::PayEcho
         | TriggerMode::TurnFaceUp
         | TriggerMode::Transformed

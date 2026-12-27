@@ -153,6 +153,7 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         }
         // CR 702.24a: not paying is observed before the sacrifice it causes.
         TriggerMode::CumulativeUpkeepUnpaid => silent(match_cumulative_upkeep_unpaid),
+        TriggerMode::UpkeepCostPaid { .. } => silent(match_upkeep_cost_paid),
         TriggerMode::BecomesTarget | TriggerMode::BecomesTargetOnce => silent(match_becomes_target),
         TriggerMode::LandPlayed => silent(match_land_played),
         TriggerMode::PlayCard => silent(match_play_card_without_reader),
@@ -430,6 +431,15 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
         TriggerMode::CumulativeUpkeepUnpaid,
         match_cumulative_upkeep_unpaid,
     );
+    for keyword in [
+        crate::types::triggers::UpkeepCostKeyword::CumulativeUpkeep,
+        crate::types::triggers::UpkeepCostKeyword::Echo,
+    ] {
+        r.insert(
+            TriggerMode::UpkeepCostPaid { keyword },
+            match_upkeep_cost_paid,
+        );
+    }
     r.insert(TriggerMode::BecomesTarget, match_becomes_target);
     r.insert(TriggerMode::BecomesTargetOnce, match_becomes_target);
     r.insert(TriggerMode::LandPlayed, match_land_played);
@@ -1526,6 +1536,7 @@ fn count_matching_trigger_event_subjects(
         | GameEvent::CombatTaxDeclined { .. }
         | GameEvent::OptionalEffectDeclined { .. }
         | GameEvent::CumulativeUpkeepUnpaid { .. }
+        | GameEvent::UpkeepCostPaid { .. }
         | GameEvent::VehicleCrewed { .. }
         | GameEvent::Stationed { .. }
         | GameEvent::Saddled { .. }
@@ -6651,6 +6662,35 @@ pub(super) fn match_cumulative_upkeep_unpaid(
     let GameEvent::CumulativeUpkeepUnpaid { player, source_id } = event else {
         return false;
     };
+    if trigger.valid_card.is_some()
+        && !valid_card_matches(trigger, state, *source_id, source_context)
+    {
+        return false;
+    }
+    valid_player_matches(trigger, state, *player, source_context)
+}
+
+/// CR 702.24a + CR 702.30a + CR 603.2: "Whenever you pay ~'s cumulative
+/// upkeep" / "When ~'s echo cost is paid" — matches a paid upkeep cost of the
+/// trigger's keyword for the permanent named by `valid_card`; `valid_target`
+/// optionally gates the paying player.
+pub(super) fn match_upkeep_cost_paid(
+    event: &GameEvent,
+    trigger: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    let GameEvent::UpkeepCostPaid {
+        player,
+        source_id,
+        keyword,
+    } = event
+    else {
+        return false;
+    };
+    if trigger.mode != (TriggerMode::UpkeepCostPaid { keyword: *keyword }) {
+        return false;
+    }
     if trigger.valid_card.is_some()
         && !valid_card_matches(trigger, state, *source_id, source_context)
     {

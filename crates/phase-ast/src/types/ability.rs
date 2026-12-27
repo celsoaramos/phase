@@ -42653,6 +42653,11 @@ pub enum AbilityTag {
     /// the event "a player doesn't pay ~'s cumulative upkeep" (Thought Lash,
     /// Heart of Bogardan).
     CumulativeUpkeep,
+    /// CR 702.30a: This ability originated from an Echo keyword definition. Its
+    /// resolution context carries the tag to the "sacrifice it unless you pay"
+    /// instruction, so paying it is reported as the event "~'s echo cost is
+    /// paid" (Shah of Naar Isle).
+    Echo,
 }
 
 impl AbilityTag {
@@ -42673,6 +42678,7 @@ impl AbilityTag {
             AbilityTag::Augment => "augment",
             AbilityTag::ClassLevel => "class level",
             AbilityTag::CumulativeUpkeep => "cumulative upkeep",
+            AbilityTag::Echo => "echo",
         }
     }
 
@@ -42691,6 +42697,7 @@ impl AbilityTag {
             "augment" => Some(AbilityTag::Augment),
             "class level" => Some(AbilityTag::ClassLevel),
             "cumulative upkeep" => Some(AbilityTag::CumulativeUpkeep),
+            "echo" => Some(AbilityTag::Echo),
             _ => None,
         }
     }

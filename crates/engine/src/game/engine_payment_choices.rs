@@ -3450,6 +3450,7 @@ pub(crate) fn finish_successful_unless_payment(
     let mut report = pending_effect.terminal_report.take();
     state.cost_payment_failed_flag = false;
     clear_echo_due_for_echo_payment(state, &pending_effect);
+    note_paid_upkeep_cost(&pending_effect, events);
     // Consume this prompt before the child starts: an unchanged old prompt is
     // not a pause, while a new inner unless payment must retain its authority.
     if matches!(
@@ -3700,6 +3701,29 @@ pub(crate) fn payment_outcome_condition(condition: &AbilityCondition) -> bool {
         | AbilityCondition::ScopedPlayerMatches { .. }
         | AbilityCondition::ChosenLabelIs { .. } => false,
     }
+}
+
+/// CR 702.24a + CR 702.30a: when the paid instruction is a keyword's upkeep
+/// cost (its resolution context carries the keyword's tag), report the payment:
+/// "Whenever you pay ~'s cumulative upkeep" / "When ~'s echo cost is paid".
+/// Every successful unless payment settles here exactly once, so the event is
+/// emitted once per paid upkeep cost.
+fn note_paid_upkeep_cost(
+    pending_effect: &crate::types::ability::ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+) {
+    let Some(keyword) = pending_effect
+        .context
+        .ability_tag
+        .and_then(crate::types::triggers::UpkeepCostKeyword::from_ability_tag)
+    else {
+        return;
+    };
+    events.push(GameEvent::UpkeepCostPaid {
+        player: pending_effect.controller,
+        source_id: pending_effect.source_id,
+        keyword,
+    });
 }
 
 fn clear_echo_due_for_echo_payment(

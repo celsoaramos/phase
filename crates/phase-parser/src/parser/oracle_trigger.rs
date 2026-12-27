@@ -121,7 +121,7 @@ use crate::types::phase::{Phase, PhaseGroup};
 use crate::types::statics::TriggerCause;
 use crate::types::triggers::{
     AbilityLifecyclePoint, AttackTargetFilter, CausedAbilitySource, ControlChangeSide,
-    PlaneswalkRole, TriggerMode,
+    PlaneswalkRole, TriggerMode, UpkeepCostKeyword,
 };
 use crate::types::zones::Zone;
 use std::num::NonZeroUsize;
@@ -26921,6 +26921,21 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         return Some((TriggerMode::CumulativeUpkeepUnpaid, def));
     }
 
+    // CR 702.24a + CR 702.30a: "Whenever you pay ~'s cumulative upkeep" /
+    // "Whenever ~'s cumulative upkeep is paid" / "When ~'s echo cost is paid" —
+    // fires for the trigger's own permanent when its upkeep cost is paid.
+    if let Ok((after, (valid_target, keyword))) = parse_upkeep_cost_paid_trigger(lower) {
+        if !after.trim().is_empty() {
+            return None;
+        }
+        let mode = TriggerMode::UpkeepCostPaid { keyword };
+        let mut def = make_base();
+        def.mode = mode.clone();
+        def.valid_card = Some(TargetFilter::SelfRef);
+        def.valid_target = valid_target;
+        return Some((mode, def));
+    }
+
     // CR 309.4c + CR 701.49: "Whenever you venture into the dungeon" — fires each
     // time the controller's venture marker enters a dungeon room.
     if let Some(after) = parse_venture_into_dungeon_trigger(lower) {
@@ -32483,6 +32498,37 @@ fn parse_cumulative_upkeep_unpaid_trigger(lower: &str) -> OracleResult<'_, Targe
             ),
         )),
         tag(" pay ~'s cumulative upkeep"),
+    )
+    .parse(lower)
+}
+
+/// CR 702.24a + CR 702.30a: Parse the payment of the trigger source's upkeep
+/// cost — active "you pay ~'s cumulative upkeep" (the payer is the controller)
+/// or passive "~'s cumulative upkeep is paid" / "~'s echo cost is paid" (any
+/// payer: the controller is the only one who can pay it).
+fn parse_upkeep_cost_paid_trigger(
+    lower: &str,
+) -> OracleResult<'_, (Option<TargetFilter>, UpkeepCostKeyword)> {
+    let keyword = |i| {
+        alt((
+            value(
+                UpkeepCostKeyword::CumulativeUpkeep,
+                tag("cumulative upkeep"),
+            ),
+            value(UpkeepCostKeyword::Echo, tag("echo cost")),
+        ))
+        .parse(i)
+    };
+    preceded(
+        alt((tag("whenever "), tag("when "))),
+        alt((
+            map(preceded(tag("you pay ~'s "), keyword), |k| {
+                (Some(TargetFilter::Controller), k)
+            }),
+            map(delimited(tag("~'s "), keyword, tag(" is paid")), |k| {
+                (None, k)
+            }),
+        )),
     )
     .parse(lower)
 }
