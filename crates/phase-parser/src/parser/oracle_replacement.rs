@@ -19042,9 +19042,14 @@ fn parse_damage_prevention_replacement_with_provenance(
     // by parse_damage_redirection_replacement — don't intercept them here.
     // A "prevented this way" rider that deals the prevented amount (Phyrexian
     // Vindicator) is CR 615.5's additional effect, not a redirection.
+    // A reflexive "When <the rider's own result> this way, ~ deals that much
+    // damage …" sentence (Magma Pummeler: "When one or more counters are
+    // removed from ~ this way, it deals that much damage to any target") is
+    // likewise a triggered rider of the shield (CR 603.12), not a redirection.
     if nom_primitives::scan_contains(working_lower, "prevent that damage")
         && nom_primitives::scan_contains(working_lower, "deals that much damage")
         && prevented_this_way_rider_voice(working_lower).is_none()
+        && !has_reflexive_this_way_sentence(working_lower)
     {
         return Err(PreventionDecline::NotThisShape);
     }
@@ -20228,6 +20233,23 @@ fn prevented_this_way_rider_voice(text: &str) -> Option<RiderVoice> {
             } else {
                 RiderVoice::Conditional
             }
+        })
+}
+
+/// CR 603.12: whether some sentence of `text` opens a reflexive trigger — "When
+/// [or Whenever] <event> this way, …". The event is whatever the sentence names
+/// before its " this way, " back-reference, so the check reads the opening
+/// connector and the back-reference, not the event's wording.
+fn has_reflexive_this_way_sentence(text: &str) -> bool {
+    nom_primitives::split_sentence_units(text)
+        .into_iter()
+        .any(|unit| {
+            (
+                alt((tag::<_, _, OracleError<'_>>("when "), tag("whenever "))),
+                take_until(" this way, "),
+            )
+                .parse(unit.trim_start())
+                .is_ok()
         })
 }
 
@@ -35530,6 +35552,34 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         );
     }
 
+    /// CR 615.5 + CR 603.12: a prevention shield whose rider ends in a reflexive
+    /// "When <its own result> this way, ~ deals that much damage …" sentence
+    /// (Magma Pummeler) stays a prevention shield with the reflexive trigger in
+    /// its rider; a bare "prevent that damage. ~ deals that much damage to …"
+    /// (redirection) is still not this shape.
+    #[test]
+    fn prevention_shield_keeps_a_reflexive_counter_rider() {
+        let text = "If damage would be dealt to ~ while it has a +1/+1 counter on it, prevent that damage and remove that many +1/+1 counters from it. When one or more counters are removed from ~ this way, it deals that much damage to any target.";
+        let def = parse_damage_prevention_replacement(&text.to_lowercase(), text)
+            .expect("Magma Pummeler's shield");
+        let execute = def.execute.as_ref().expect("the rider");
+        assert!(matches!(*execute.effect, Effect::RemoveCounter { .. }));
+        let reflexive = execute.sub_ability.as_ref().expect("the reflexive trigger");
+        assert!(
+            matches!(&*reflexive.effect, Effect::CreateDelayedTrigger { .. }),
+            "got {:?}",
+            reflexive.effect
+        );
+        assert!(has_reflexive_this_way_sentence(
+            "when one or more counters are removed from ~ this way, it deals that much damage to any target."
+        ));
+        assert!(!has_reflexive_this_way_sentence(
+            "prevent that damage. ~ deals that much damage to any target."
+        ));
+        let redirect = "If damage would be dealt to ~, prevent that damage. ~ deals that much damage to any target.";
+        assert!(parse_damage_prevention_replacement(&redirect.to_lowercase(), redirect).is_err());
+    }
+
     /// CR 106.12b + CR 614.1a: the printed-tapper rewrite. "you tap a land you
     /// control" binds the lands to "you"; "a player taps a nonbasic land" keeps
     /// every controller and the supertype negation. "and amount" (Harvest Mage)
@@ -39332,8 +39382,9 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             sanwell.condition
         );
 
-        // Magma Pummeler declines before the shield route: its "When one or more
-        // counters are removed … this way" sentence keeps it a static gap.
+        // Magma Pummeler's while-guard gates its shield too; its "When one or
+        // more counters are removed … this way" sentence is the rider's
+        // reflexive trigger (CR 603.12), not a redirection.
         let pummeler = parse_oracle_text(
             "This creature enters with X +1/+1 counters on it.\nIf damage would be dealt to this creature while it has a +1/+1 counter on it, prevent that damage and remove that many +1/+1 counters from it. When one or more counters are removed from this creature this way, it deals that much damage to any target.",
             "Magma Pummeler",
@@ -39341,14 +39392,28 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             &["Creature".to_string()],
             &[],
         );
-        assert!(pummeler
+        let shield = pummeler
             .replacements
             .iter()
-            .all(|r| r.event != ReplacementEvent::DamageDone));
-        assert!(pummeler.abilities.iter().any(|a| matches!(
-            &*a.effect,
-            Effect::Unimplemented { name, .. } if name == "static_structure"
-        )));
+            .find(|r| r.event == ReplacementEvent::DamageDone)
+            .expect("Magma Pummeler: the prevention shield must parse");
+        assert!(
+            matches!(
+                &shield.condition,
+                Some(ReplacementCondition::OnlyIfQuantity {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::CountersOn { .. }
+                    },
+                    ..
+                })
+            ),
+            "got {:?}",
+            shield.condition
+        );
+        assert!(!pummeler
+            .abilities
+            .iter()
+            .any(|a| matches!(&*a.effect, Effect::Unimplemented { .. })));
     }
 
     /// `while_antecedent_clause` returns the guard text between the verb anchor's

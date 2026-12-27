@@ -3556,7 +3556,16 @@ pub(super) fn match_counter_removed(
         ..
     } = event
     {
-        if !valid_card_matches(trigger, state, *object_id, source_context) {
+        // CR 603.2 + CR 603.12: the removal happened while the subject was on
+        // the battlefield; a source that left afterwards (a 0/0 put into the
+        // graveyard by CR 704.5f before the trigger is checked — Magma
+        // Pummeler's reflexive "When one or more counters are removed from ~
+        // this way") is matched as the incarnation it was.
+        let subject_matches = valid_card_matches(trigger, state, *object_id, source_context)
+            || trigger.valid_card.as_ref().is_some_and(|filter| {
+                own_departed_subject_matches(state, *object_id, filter, source_context)
+            });
+        if !subject_matches {
             return false;
         }
         // CR 310.12b + CR 714.2b-mirror: Apply counter filter (type + optional
@@ -3862,17 +3871,30 @@ pub(super) fn match_sacrificed(
     // trigger's source IS the sacrificed object, answer the filter against its
     // battlefield departure record — the same look-back authority the ceased
     // (token) arm of `subject_filter_matches_with_lki` uses.
-    if source_event_subject_id(source_context) != *object_id {
+    trigger.valid_card.as_ref().is_some_and(|filter| {
+        own_departed_subject_matches(state, *object_id, filter, source_context)
+    })
+}
+
+/// CR 603.2 + CR 400.7: whether `object_id` — the trigger's OWN source, which
+/// has since left the battlefield — satisfied `filter` as the battlefield
+/// incarnation the source context was latched from. The event happened while
+/// that incarnation existed, so it triggered then (CR 603.2); the live object
+/// is a new graveyard object, so a `SelfRef` filter answered against it can
+/// never hold. The battlefield departure record of THIS incarnation is the
+/// look-back authority (not merely the latest move of the id: the graveyard
+/// card may already have moved again within the same batch).
+fn own_departed_subject_matches(
+    state: &GameState,
+    object_id: ObjectId,
+    filter: &TargetFilter,
+    source_context: &TriggerSourceContext,
+) -> bool {
+    if source_event_subject_id(source_context) != object_id {
         return false;
     }
-    // Bind to the departure row of THIS incarnation (the one the source context
-    // was latched from), not merely the latest move of the id: the graveyard card
-    // may already have moved again within the same batch.
-    let Some(filter) = trigger.valid_card.as_ref() else {
-        return false;
-    };
     let Some(record) = state.zone_changes_this_turn.iter().rev().find(|change| {
-        change.object_id == *object_id
+        change.object_id == object_id
             && change.from_zone == Some(Zone::Battlefield)
             && change
                 .trigger_source_context

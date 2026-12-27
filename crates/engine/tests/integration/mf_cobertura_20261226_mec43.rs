@@ -5842,3 +5842,92 @@ fn mungha_wurm_caps_only_its_controllers_land_untap() {
 fn without_mungha_wurm_every_land_untaps() {
     assert_eq!(mungha_untaps(None), (3, 3));
 }
+
+// ── Magma Pummeler ──────────────────────────────────────────────────────────
+
+// Verbatim Oracle text (Scryfall).
+const MAGMA_PUMMELER: &str = "This creature enters with X +1/+1 counters on it.\nIf damage would be dealt to this creature while it has a +1/+1 counter on it, prevent that damage and remove that many +1/+1 counters from it. When one or more counters are removed from this creature this way, it deals that much damage to any target.";
+
+#[test]
+fn magma_pummeler_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Magma Pummeler",
+        &[],
+        &["Creature"],
+        &["Elemental"],
+        MAGMA_PUMMELER,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0's Magma Pummeler (0/0) with `counters` +1/+1 counters takes a burn spell
+/// of `damage` cast by P1 (three players). The reflexive trigger, when it
+/// fires, targets P2. Returns (counters left, Pummeler still on the
+/// battlefield, P2's life lost, whether the trigger asked for a target).
+fn pummeler_takes(counters: u32, damage: u32) -> (u32, bool, i32, bool) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::zones::Zone;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 42);
+    sc.at_phase(Phase::PreCombatMain);
+    let pummeler = sc
+        .add_creature_from_oracle(P0, "Magma Pummeler", 0, 0, MAGMA_PUMMELER)
+        .id();
+    let burn_text = format!("This deals {damage} damage to any target.");
+    let burn = sc
+        .add_spell_to_hand_from_oracle(P0, "Burn", true, &burn_text)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    if counters > 0 {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&pummeler)
+            .unwrap()
+            .counters
+            .insert(CounterType::Plus1Plus1, counters);
+    }
+    let p2_life = runner.state().players[2].life;
+    runner.cast(burn).target_objects(&[pummeler]).commit();
+    let mut prompted = false;
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TriggerTargetSelection { .. } => {
+                prompted = true;
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Player(p2)),
+                }
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("act");
+    }
+    let state = runner.state();
+    let left = state.objects[&pummeler]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    let alive = state.objects[&pummeler].zone == Zone::Battlefield;
+    (left, alive, p2_life - state.players[2].life, prompted)
+}
+
+/// CR 615.5 + CR 603.12: 2 damage at a Pummeler with three counters is
+/// prevented, two counters come off, and the reflexive trigger deals 2.
+#[test]
+fn magma_pummeler_turns_prevented_damage_into_removed_counters_and_damage() {
+    assert_eq!(pummeler_takes(3, 2), (1, true, 2, true));
+}
+
+/// CR 615.5 + CR 603.12: 5 damage at three counters is all prevented, but only
+/// the three counters it has come off; "that much" is what was removed, so the
+/// trigger deals 3, and the 0/0 Pummeler then dies (CR 704.5f).
+#[test]
+fn magma_pummeler_deals_only_as_much_as_it_removed() {
+    assert_eq!(pummeler_takes(3, 5), (0, false, 3, true));
+}
