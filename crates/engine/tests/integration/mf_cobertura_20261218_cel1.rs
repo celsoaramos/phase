@@ -39138,3 +39138,94 @@ fn berserkers_frenzy_cant_be_cast_after_blockers_are_declared() {
     assert_eq!(runner.state().phase, Phase::DeclareBlockers);
     assert!(!try_cast(&mut runner, spell), "the window has closed");
 }
+
+// Furygale Flocking
+
+const FURYGALE_FLOCKING: &str = "This spell costs {1} less to cast for each instant and sorcery card in your graveyard.\nFor each opponent, create two 3/3 blue and red Elemental creature tokens with flying that attack that opponent this turn if able. They gain haste until end of turn.";
+
+/// Furygale Flocking cast for its full {8}{R}{R} in a three-player game,
+/// resolved, and advanced to the declare-attackers step. Returns the runner and
+/// the Elemental tokens in creation order.
+fn furygale_flocking_to_attacks() -> (GameRunner, Vec<ObjectId>) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Furygale Flocking", false)
+        .from_oracle_text(FURYGALE_FLOCKING)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red, ManaCostShard::Red],
+            generic: 8,
+        })
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Red; 10]);
+    assert!(try_cast(&mut runner, spell), "castable for {{8}}{{R}}{{R}}");
+    for _ in 0..20 {
+        match &runner.state().waiting_for {
+            WaitingFor::DeclareAttackers { .. } => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::DeclareAttackers { .. }
+    ));
+    let mut tokens: Vec<ObjectId> = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| runner.state().objects[id].name == "Elemental")
+        .collect();
+    tokens.sort();
+    (runner, tokens)
+}
+
+/// CR 508.1d + CR 608.2c: each opponent gets two 3/3 flying Elementals under
+/// the caster's control, with haste, and each pair must attack the opponent it
+/// was created for: attacking with every token at its own opponent is legal;
+/// swapping the pairs or holding the tokens back breaks the requirements.
+#[test]
+fn furygale_flocking_tokens_attack_the_opponent_they_were_created_for() {
+    use engine::game::combat::AttackTarget;
+    use engine::types::keywords::Keyword;
+    let (runner, tokens) = furygale_flocking_to_attacks();
+    assert_eq!(tokens.len(), 4, "two tokens for each of two opponents");
+    for id in &tokens {
+        let token = &runner.state().objects[id];
+        assert_eq!(token.controller, P0);
+        assert_eq!((token.power, token.toughness), (Some(3), Some(3)));
+        assert!(token.has_keyword(&Keyword::Flying));
+        assert!(token.has_keyword(&Keyword::Haste));
+    }
+    let declare = |pairs: [PlayerId; 2]| {
+        let mut runner = GameRunner::from_state(runner.state().clone());
+        let attacks = tokens
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (*id, AttackTarget::Player(pairs[i / 2])))
+            .collect();
+        runner
+            .act(GameAction::DeclareAttackers {
+                attacks,
+                bands: vec![],
+            })
+            .is_ok()
+    };
+    assert!(declare([P1, P2]), "each pair attacks its own opponent");
+    assert!(!declare([P2, P1]), "a pair can't attack the other opponent");
+    let mut held_back = GameRunner::from_state(runner.state().clone());
+    assert!(
+        held_back
+            .act(GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            })
+            .is_err(),
+        "the tokens must attack if able"
+    );
+}

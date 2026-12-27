@@ -4911,6 +4911,12 @@ pub struct PendingRepeatIteration {
     /// the loop is not counter-kind-driven.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub iterated_counter_kinds: Vec<crate::types::counter::CounterType>,
+    /// CR 608.2c + CR 109.5: the players of a "for each <players>" loop whose
+    /// repeated instruction names the iterated player, snapshotted at loop
+    /// entry; each resumed iteration binds `iterated_players[iteration]` as
+    /// its scoped player. Empty when the loop is not player-driven.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub iterated_players: Vec<PlayerId>,
     pub next_iteration: usize,
     pub total_iterations: usize,
     /// CR 608.2f + CR 405.3: set on a loop whose iterations pause for player
@@ -82384,6 +82390,7 @@ mod restored_exact_attack_authority_tests {
                     ability: node.clone(),
                     tracked_members: vec![],
                     iterated_counter_kinds: vec![],
+                    iterated_players: Vec::new(),
                     next_iteration: 0,
                     total_iterations: 1,
                     order_fixed: None,

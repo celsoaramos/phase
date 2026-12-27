@@ -65527,6 +65527,73 @@ fn faced_pile_choice_clauses(
     Some(Box::new(FacedPileChoice { choice, look }))
 }
 
+/// CR 508.1d + CR 608.2c + CR 109.5: "For each <players>, [you] create
+/// <tokens> that attack(s) that <player|opponent> <window> if able." (Furygale
+/// Flocking, City of the Daleks). One repetition per counted player creates
+/// the tokens under the controller and binds them to attack that repetition's
+/// player: the requirement is a `ForceAttack` over the tokens just created,
+/// whose defender is the iterated player (`ScopedPlayer`). Returns the token
+/// clause carrying that requirement and the repeat count. Kept out of
+/// `parse_effect_chain_ir_body` (and boxed) so its locals do not grow that
+/// recursive function's frame.
+#[inline(never)]
+fn per_player_token_attack_requirement_clause(
+    text: &str,
+    ctx: &mut ParseContext,
+) -> Option<Box<(ParsedEffectClause, RepeatCount)>> {
+    let (repeat_for, difference, body) = lower::strip_for_each_prefix_with_difference(text);
+    let repeat_for = repeat_for?;
+    if difference.is_some()
+        || !matches!(
+            repeat_for.count(),
+            QuantityExpr::Ref {
+                qty: QuantityRef::PlayerCount { .. }
+            }
+        )
+    {
+        return None;
+    }
+    // CR 109.5: "for each opponent, you create …" — "you" is the creator.
+    let body = subject::strip_controller_subject_clause(&body).unwrap_or(body);
+    let lower = body.to_lowercase();
+    if tag::<_, _, OracleError<'_>>("create ")
+        .parse(lower.as_str())
+        .is_err()
+    {
+        return None;
+    }
+    let (head, (), requirement) = nom_primitives::scan_preceded(&lower, |i| {
+        value(
+            (),
+            (tag("that "), peek(alt((tag("attacks "), tag("attack "))))),
+        )
+        .parse(i)
+    })?;
+    let Some(ImperativeFamilyAst::ForceAttack {
+        duration,
+        required_defender: required_defender @ TargetFilter::ScopedPlayer,
+    }) = imperative::try_parse_attack_if_able(requirement, Some(&ControllerRef::ScopedPlayer))
+    else {
+        return None;
+    };
+    let mut clause = parse_effect_clause(body[..head.len()].trim_end(), ctx);
+    if !matches!(clause.effect, Effect::Token { .. }) || clause.sub_ability.is_some() {
+        return None;
+    }
+    // CR 508.1d + CR 611.2c: the requirement binds exactly the tokens this
+    // repetition created, so it is grafted on them, not on a population.
+    clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::ForceAttack {
+            target: TargetFilter::LastCreated,
+            required_defender,
+            duration: duration.unwrap_or(Duration::UntilEndOfTurn),
+            scope: EffectScope::Single,
+        },
+    )));
+    Some(Box::new((clause, repeat_for)))
+}
+
 /// CR 706.2 + CR 608.2c: "if one or more <opponents|players> had the
 /// <highest|lowest> result, <instruction about those players>" after an
 /// "each player rolls" instruction (Chaos Dragon). The condition names a set
@@ -66140,6 +66207,25 @@ fn parse_effect_chain_ir_body(
         builder.set_pending_leading_duration(chunk.leading_duration.clone());
         let normalized_text = strip_leading_sequence_connector(&chunk.text).trim();
         if normalized_text.is_empty() {
+            continue;
+        }
+        // CR 508.1d + CR 608.2c: "for each opponent, create … tokens that
+        // attack that opponent this turn if able" repeats per opponent.
+        if let Some(per_player) = per_player_token_attack_requirement_clause(normalized_text, ctx)
+        {
+            let (clause, repeat_for) = *per_player;
+            builder
+                .clause(
+                    normalized_text,
+                    clause,
+                    chunk.boundary_after,
+                    ClauseDisposition::Emit {
+                        followup: None,
+                        intrinsic: None,
+                    },
+                )
+                .repeat_for(Some(repeat_for))
+                .push();
             continue;
         }
         // CR 706.2 + CR 608.2c: "if one or more opponents had the highest

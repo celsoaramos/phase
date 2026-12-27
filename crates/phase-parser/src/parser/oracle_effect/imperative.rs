@@ -25031,6 +25031,11 @@ pub(super) fn try_parse_attack_if_able(
     // in every card of this class, so index 0.
     let that_player_defender = match scope {
         Some(ControllerRef::TriggeringPlayer) => TargetFilter::TriggeringPlayer,
+        // CR 608.2c + CR 109.5: inside a "for each <players>" repetition the
+        // anaphor names the player that repetition is for (Furygale Flocking:
+        // "For each opponent, create … tokens … that attack that opponent this
+        // turn if able").
+        Some(ControllerRef::ScopedPlayer) => TargetFilter::ScopedPlayer,
         // An explicit chosen-player scope rides the shared anaphor
         // constructor, which preserves the scope's carried index (CR 608.2c:
         // the choose+attack resolve together, so the choice is read from
@@ -25054,7 +25059,6 @@ pub(super) fn try_parse_attack_if_able(
             ControllerRef::YourTeam
             | ControllerRef::You
             | ControllerRef::Opponent
-            | ControllerRef::ScopedPlayer
             | ControllerRef::TargetPlayer
             | ControllerRef::TargetOpponent
             | ControllerRef::ParentTargetController
@@ -25085,7 +25089,10 @@ pub(super) fn try_parse_attack_if_able(
             // is the single place that classifies which kind a filter denotes.
             alt((
                 value(TargetFilter::Controller, tag("you")),
-                value(that_player_defender, tag("that player")),
+                value(
+                    that_player_defender,
+                    alt((tag("that player"), tag("that opponent"))),
+                ),
                 // CR 108.3 + CR 508.1d: "its owner" names the owner of each
                 // affected object, resolved per member at install — "Each of
                 // them attacks its owner" (My Crushing Masterstroke), "Each

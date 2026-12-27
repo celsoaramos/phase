@@ -4000,6 +4000,7 @@ fn drain_active_repeat_for(state: &mut GameState, events: &mut Vec<GameEvent>) {
             ability,
             tracked_members,
             iterated_counter_kinds,
+            iterated_players,
             next_iteration,
             total_iterations,
             order_fixed,
@@ -4046,6 +4047,7 @@ fn drain_active_repeat_for(state: &mut GameState, events: &mut Vec<GameEvent>) {
                         ability: ability.clone(),
                         tracked_members: tracked_members.clone(),
                         iterated_counter_kinds: iterated_counter_kinds.clone(),
+                        iterated_players: iterated_players.clone(),
                         next_iteration: iteration,
                         total_iterations,
                         order_fixed,
@@ -4065,12 +4067,20 @@ fn drain_active_repeat_for(state: &mut GameState, events: &mut Vec<GameEvent>) {
             // (DistinctCounterKindsAmong loop) applies to this iteration.
             let member = tracked_members.get(iteration).copied();
             let kind = iterated_counter_kinds.get(iteration).cloned();
+            let player_member = iterated_players.get(iteration).copied();
             // Every resumed occurrence follows one that completed.
             if member.is_none() && kind.is_none() {
                 settle_entries_before_repeat_occurrence(state, events, &ability);
             }
-            let iter_effective: &ResolvedAbility = if member.is_some() || kind.is_some() {
+            let iter_effective: &ResolvedAbility = if member.is_some()
+                || kind.is_some()
+                || player_member.is_some()
+            {
                 iter_ability = (*ability).clone();
+                // CR 608.2c + CR 109.5: the resumed repetition's player.
+                if let Some(player) = player_member {
+                    iter_ability.set_scoped_player_recursive(player);
+                }
                 if per_object {
                     // CR 608.2c: each repetition resolves the choice alone —
                     // the following instruction belongs to the end of the
@@ -4142,6 +4152,7 @@ fn drain_active_repeat_for(state: &mut GameState, events: &mut Vec<GameEvent>) {
                             ability: ability.clone(),
                             tracked_members: tracked_members.clone(),
                             iterated_counter_kinds: iterated_counter_kinds.clone(),
+                            iterated_players: iterated_players.clone(),
                             next_iteration: next,
                             total_iterations,
                             order_fixed,
@@ -23478,6 +23489,37 @@ fn target_occurrence_iteration_members(
     Some(members)
 }
 
+/// CR 608.2c + CR 109.5: the players of a "for each <players>, <instruction
+/// about that player>" repetition, in the order the count enumerates them.
+/// Applies only to a `PlayerCount` repeat with no `player_scope` (a scoped
+/// repeat binds its seats through the scope driver) whose repeated chain names
+/// the iterated player (`ScopedPlayer` — "that opponent"): Furygale Flocking's
+/// "For each opponent, create two … tokens … that attack that opponent this
+/// turn if able." Each repetition binds its player as the scoped player only;
+/// the instruction's actor stays the controller ("you" create the tokens).
+fn iterated_player_members(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    effective: &ResolvedAbility,
+) -> Option<Vec<PlayerId>> {
+    let Some(QuantityExpr::Ref {
+        qty: QuantityRef::PlayerCount { filter },
+    }) = &ability.repeat_for
+    else {
+        return None;
+    };
+    let names_iterated_player = std::iter::successors(Some(effective), |node| {
+        node.sub_ability.as_deref()
+    })
+    .any(node_references_scoped_player);
+    if ability.player_scope.is_some() || !names_iterated_player {
+        return None;
+    }
+    Some(crate::game::quantity::player_count_matching_ids_for_ability(
+        state, filter, effective,
+    ))
+}
+
 /// CR 608.2c: whether the repeated chain reads the iterated target — in its
 /// own effect or in a later step ("exile the top card of your library, then ~
 /// deals damage … to that permanent or player"). The member-driven loop
@@ -25393,6 +25435,7 @@ fn drive_repeat_for_outermost(
                         ability: Box::new(resume),
                         tracked_members: Vec::new(),
                         iterated_counter_kinds: Vec::new(),
+                        iterated_players: Vec::new(),
                         next_iteration,
                         total_iterations: base_iterations,
                         order_fixed: None,
@@ -34474,6 +34517,9 @@ fn resolve_chain_body(
             if target_occurrence_members.is_some() {
                 member_driven = true;
             }
+            // CR 608.2c + CR 109.5: "for each opponent, <instruction about that
+            // opponent>" binds each repetition's player as the scoped player.
+            let iterated_players = iterated_player_members(state, ability, effective);
             let iter_tracked_members: Vec<ObjectId> = match &ability.repeat_for {
                 _ if target_occurrence_members.is_some() => Vec::new(),
                 // CR 707.10 + CR 608.2b + CR 608.2c: iterate the parent slot's legal
@@ -34685,6 +34731,9 @@ fn resolve_chain_body(
             // resolve to 0 and the loop to never execute (Torment of Hailfire bug).
             let base_iterations = if let Some(members) = &target_occurrence_members {
                 members.len()
+            } else if let Some(players) = &iterated_players {
+                // CR 608.2c: count and bindings come from one enumeration.
+                players.len()
             } else if member_driven {
                 iter_tracked_members.len()
             } else if kind_driven {
@@ -34743,6 +34792,7 @@ fn resolve_chain_body(
                         ability: Box::new(template),
                         tracked_members: iter_tracked_members.clone(),
                         iterated_counter_kinds: Vec::new(),
+                        iterated_players: Vec::new(),
                         next_iteration: 0,
                         total_iterations: iterations,
                         order_fixed: Some(0),
@@ -34839,6 +34889,7 @@ fn resolve_chain_body(
                             ability: Box::new(resume_ability),
                             tracked_members: iter_tracked_members.clone(),
                             iterated_counter_kinds: iterated_counter_kinds.clone(),
+                            iterated_players: iterated_players.clone().unwrap_or_default(),
                             next_iteration: iteration,
                             total_iterations: iterations,
                             order_fixed,
@@ -34871,12 +34922,22 @@ fn resolve_chain_body(
                     .and_then(|members| members.get(iteration));
                 let is_replacement_added_copy =
                     replacement_added_copy_start.is_some_and(|start| iteration >= start);
+                let player_member = iterated_players
+                    .as_ref()
+                    .and_then(|players| players.get(iteration))
+                    .copied();
                 let iter_effective: &ResolvedAbility = if member.is_some()
                     || target_member.is_some()
+                    || player_member.is_some()
                     || is_replacement_added_copy
                     || kind_driven
                 {
                     iter_ability = effective.clone();
+                    // CR 608.2c + CR 109.5: this repetition's player is "that
+                    // player"; the actor is unchanged.
+                    if let Some(player) = player_member {
+                        iter_ability.set_scoped_player_recursive(player);
+                    }
                     // A per-object choice names no parent target: its
                     // member keys the answer, not a target.
                     if let Some(member) = member.filter(|_| !per_object) {
@@ -35155,6 +35216,7 @@ fn resolve_chain_body(
                                 // counter kinds so each resumed iteration rebinds
                                 // its dynamic branch (empty for non-kind loops).
                                 iterated_counter_kinds: iterated_counter_kinds.clone(),
+                                iterated_players: iterated_players.clone().unwrap_or_default(),
                                 next_iteration,
                                 total_iterations: iterations,
                                 order_fixed,
@@ -64360,6 +64422,7 @@ mod tests {
             ability: Box::new(template),
             tracked_members: vec![],
             iterated_counter_kinds: vec![],
+            iterated_players: Vec::new(),
             next_iteration: 1,
             total_iterations: 2,
             order_fixed: None,
@@ -64507,6 +64570,7 @@ mod tests {
             ability: Box::new(iter_ability),
             tracked_members: vec![],
             iterated_counter_kinds: vec![],
+            iterated_players: Vec::new(),
             next_iteration: 1,
             total_iterations: 3,
             order_fixed: None,
@@ -82612,6 +82676,7 @@ mod entry_observation_settlement_tests {
             ability: Box::new(ability),
             tracked_members: Vec::new(),
             iterated_counter_kinds: Vec::new(),
+            iterated_players: Vec::new(),
             next_iteration: 1,
             total_iterations: 2,
             order_fixed: None,
@@ -84581,6 +84646,7 @@ mod resolution_progress_contract_tests {
             ability: Box::new(iteration),
             tracked_members: vec![],
             iterated_counter_kinds: vec![],
+            iterated_players: Vec::new(),
             next_iteration: 1,
             total_iterations: 3,
             order_fixed: None,

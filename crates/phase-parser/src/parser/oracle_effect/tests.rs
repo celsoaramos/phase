@@ -128491,3 +128491,77 @@ fn faced_pile_choice_needs_a_faced_exile_before_it() {
         node = d.sub_ability.as_deref();
     }
 }
+
+/// CR 508.1d + CR 608.2c: "For each <players>, [you] create <tokens> that
+/// attack(s) that <player|opponent> <window> if able" repeats once per counted
+/// player; each repetition's tokens must attack that repetition's player.
+#[test]
+fn per_player_tokens_attack_the_iterated_player() {
+    use crate::types::ability::EffectScope;
+    for (text, population, window) in [
+        (
+            "For each opponent, create two 3/3 blue and red Elemental creature tokens with flying that attack that opponent this turn if able. They gain haste until end of turn.",
+            PlayerFilter::Opponent,
+            Duration::UntilEndOfTurn,
+        ),
+        (
+            "For each opponent, you create a 3/3 black Dalek artifact creature token with menace that attacks that opponent this turn if able.",
+            PlayerFilter::Opponent,
+            Duration::UntilEndOfTurn,
+        ),
+        // CR 611.2a: "each combat" states no end, so the requirement lasts as
+        // long as the token does.
+        (
+            "For each opponent, create a 3/3 black Horror creature token that attacks that player each combat if able.",
+            PlayerFilter::Opponent,
+            Duration::Permanent,
+        ),
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        assert!(!chain_has_unimplemented(&def), "{text}: {def:?}");
+        assert!(matches!(*def.effect, Effect::Token { .. }), "{text}");
+        assert_eq!(
+            def.repeat_for,
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::PlayerCount { filter: population },
+            }),
+            "{text}"
+        );
+        let requirement = def.sub_ability.as_deref().expect("attack requirement");
+        assert_eq!(requirement.sub_link, SubAbilityLink::ContinuationStep);
+        assert_eq!(
+            *requirement.effect,
+            Effect::ForceAttack {
+                target: TargetFilter::LastCreated,
+                required_defender: TargetFilter::ScopedPlayer,
+                duration: window,
+                scope: EffectScope::Single,
+            },
+            "{text}"
+        );
+    }
+}
+
+/// Without a "for each <players>" iteration there is no repetition player for
+/// "that opponent" to name, so the relative clause is not read as one.
+#[test]
+fn token_attack_requirement_needs_a_player_iteration() {
+    let def = parse_effect_chain(
+        "Create two 3/3 blue and red Elemental creature tokens with flying that attack that opponent this turn if able.",
+        AbilityKind::Spell,
+    );
+    let mut node = Some(&def);
+    while let Some(d) = node {
+        assert!(
+            !matches!(
+                *d.effect,
+                Effect::ForceAttack {
+                    required_defender: TargetFilter::ScopedPlayer,
+                    ..
+                }
+            ),
+            "{def:?}"
+        );
+        node = d.sub_ability.as_deref();
+    }
+}
