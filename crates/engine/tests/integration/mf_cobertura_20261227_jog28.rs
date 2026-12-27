@@ -180,3 +180,52 @@ fn erestor_counts_an_opponent_with_ballots_on_both_sides_as_both() {
     assert_eq!(prompts.scries, vec![(P0, 1)]);
 }
 
+// ---------------------------------------------------------------------------
+// Grudge Keeper {1}{B} Creature — Zombie Wizard 2/1, verbatim Scryfall Oracle
+// text.
+// ---------------------------------------------------------------------------
+
+const GRUDGE_KEEPER: &str = "Whenever players finish voting, each opponent who voted for a choice \
+you didn't vote for loses 2 life.";
+
+fn life(runner: &GameRunner) -> [i32; 3] {
+    [0, 1, 2].map(|i| runner.state().players[i].life)
+}
+
+#[test]
+fn grudge_keeper_drains_only_the_opponents_who_voted_against_you() {
+    // CR 701.38 + CR 603.2: P2 voted for psychosis, which P0 didn't.
+    let (runner, _) = vote_with(
+        "Grudge Keeper",
+        GRUDGE_KEEPER,
+        false,
+        &["sickness", "sickness", "psychosis"],
+    );
+    assert_eq!(life(&runner), [20, 20, 18]);
+}
+
+#[test]
+fn grudge_keeper_spares_a_table_that_voted_with_you() {
+    // Control: every opponent voted only for P0's choice.
+    let (runner, _) = vote_with(
+        "Grudge Keeper",
+        GRUDGE_KEEPER,
+        false,
+        &["psychosis", "psychosis", "psychosis"],
+    );
+    assert_eq!(life(&runner), [20, 20, 20]);
+}
+
+#[test]
+fn grudge_keeper_drains_an_opponent_whose_extra_ballot_left_your_choice() {
+    // CR 701.38d: P1 votes sickness with P0, then psychosis with the extra
+    // Ballot Broker vote — one choice P0 didn't vote for is enough.
+    let (runner, _) = vote_with(
+        "Grudge Keeper",
+        GRUDGE_KEEPER,
+        true,
+        &["sickness", "sickness", "psychosis", "sickness"],
+    );
+    assert_eq!(life(&runner), [20, 18, 20]);
+}
+
