@@ -2788,7 +2788,8 @@
     "titleVote": "Votar",
     "subtitleLabel": "Elige una etiqueta para {{name}}",
     "subtitleVoteRemaining": "Emite un voto ({{count}} restantes)",
-    "subtitleVote": "Emite tu voto"
+    "subtitleVote": "Emite tu voto",
+    "skipAdditionalVote": "Omitir voto adicional"
   },
   "advance": {
     "resolve": "Resolver",

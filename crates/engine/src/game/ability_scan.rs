@@ -9681,7 +9681,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::CantCauseSacrificeOrExile { .. }
         | StaticMode::CantCauseForcedAction { .. }
         | StaticMode::CastWithFlash
-        | StaticMode::GrantsExtraVote
+        | StaticMode::GrantsExtraVote { .. }
         | StaticMode::GrantsExtraVillainousChoice
         | StaticMode::ReduceActionCost { .. }
         | StaticMode::ModifyActivationLimit { .. }

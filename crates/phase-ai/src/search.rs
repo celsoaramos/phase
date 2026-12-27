@@ -15486,6 +15486,7 @@ mod tests {
         WaitingFor::VoteChoice {
             player: subject,
             remaining_votes: 1,
+            optional_votes: 0,
             options: vec!["friend".to_string(), "foe".to_string()],
             option_labels: vec!["Friend".to_string(), "Foe".to_string()],
             remaining_voters: Vec::new(),
@@ -15943,6 +15944,7 @@ mod tests {
         state.waiting_for = WaitingFor::VoteChoice {
             player: controller,
             remaining_votes: 1,
+            optional_votes: 0,
             options: vec!["evidence".to_string(), "bribery".to_string()],
             option_labels: vec!["Evidence".to_string(), "Bribery".to_string()],
             remaining_voters: Vec::new(),

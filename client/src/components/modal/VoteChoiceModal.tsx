@@ -2,8 +2,9 @@ import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { motion } from "framer-motion";
 
-import { ChoiceOverlay, ConfirmButton } from "./ChoiceOverlay.tsx";
+import { CancelButton, ChoiceOverlay, ConfirmButton } from "./ChoiceOverlay.tsx";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
+import { useGameStore } from "../../stores/gameStore.ts";
 import type { WaitingFor } from "../../adapter/types.ts";
 
 type VoteChoice = Extract<WaitingFor, { type: "VoteChoice" }>;
@@ -29,6 +30,10 @@ type VoteChoice = Extract<WaitingFor, { type: "VoteChoice" }>;
  *     (no explicit CR section) — the controller labels each player one-by-one.
  * Labeling mode is `data.actor.type === "Delegated"`.
  *
+ * CR 701.38d: an optional additional vote ("you may vote an additional time")
+ * can be skipped; the Skip button appears exactly when the engine's legal
+ * actions include `DecideOptionalEffect { accept: false }`.
+ *
  * Display layer only — `remaining_votes`, the running tally, and the queued
  * voter list all come straight from the engine's `WaitingFor::VoteChoice`. For
  * secret votes the engine delivers zeroed tallies, so the running-tally badge
@@ -45,6 +50,10 @@ export function VoteChoiceModal({ data }: { data: VoteChoice["data"] }) {
   // correct long-term home for this label.
   const subjectName = t("voteChoice.subjectName", { number: data.player + 1 });
   const isObjectVote = data.candidate_objects.length > 0;
+  const legalActions = useGameStore((s) => s.legalActions);
+  const canSkip = legalActions.some(
+    (action) => action.type === "DecideOptionalEffect" && action.data.accept === false,
+  );
 
   const handleConfirm = useCallback(() => {
     if (selected === null) return;
@@ -73,7 +82,19 @@ export function VoteChoiceModal({ data }: { data: VoteChoice["data"] }) {
       subtitle={subtitle}
       widthClassName="w-fit max-w-full"
       maxWidthClassName="max-w-3xl"
-      footer={<ConfirmButton onClick={handleConfirm} disabled={selected === null} />}
+      footer={
+        canSkip ? (
+          <div className="mx-auto flex w-full max-w-xl flex-col gap-2">
+            <ConfirmButton onClick={handleConfirm} disabled={selected === null} />
+            <CancelButton
+              onClick={() => dispatch({ type: "DecideOptionalEffect", data: { accept: false } })}
+              label={t("voteChoice.skipAdditionalVote")}
+            />
+          </div>
+        ) : (
+          <ConfirmButton onClick={handleConfirm} disabled={selected === null} />
+        )
+      }
     >
       <div className="mx-auto mb-4 flex w-fit max-w-3xl flex-wrap items-center justify-center gap-3 sm:mb-6">
         {data.options.map((option, index) => {

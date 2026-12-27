@@ -18,8 +18,8 @@ use crate::types::keywords::Keyword;
 use crate::types::player::PlayerId;
 use crate::types::statics::{
     ActivationExemption, CombatAloneAction, CombatAloneRequirement, CostPaymentProhibition,
-    CrewAction, CrewContributionKind, DefendingPlayerAnchorPolarity, ProhibitionScope, StaticMode,
-    StaticModeKind,
+    CrewAction, CrewContributionKind, DefendingPlayerAnchorPolarity, ExtraVoteObligation,
+    ProhibitionScope, StaticMode, StaticModeKind,
 };
 use crate::types::zones::Zone;
 
@@ -400,11 +400,14 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
     // additional_land_drops(). Coverage support is via is_data_carrying_static().
     // CR 114.3: EmblemStatic — fallback for unparseable emblem static text.
     registry.insert(StaticMode::EmblemStatic, handle_rule_mod);
-    // CR 701.38d: GrantsExtraVote — "While voting, you may vote an additional time."
-    // Runtime enforcement is in game/effects/vote.rs::votes_per_session_for(), which
+    // CR 701.38d: GrantsExtraVote — "While voting, you may vote an additional time"
+    // / "you get an additional vote". Runtime enforcement is in
+    // game/effects/vote.rs::votes_per_session_for(), which
     // scans active_static_definitions at vote-session start. No continuous-effect
     // plumbing needed; registered here so coverage marks the card as supported.
-    registry.insert(StaticMode::GrantsExtraVote, handle_rule_mod);
+    for obligation in [ExtraVoteObligation::May, ExtraVoteObligation::Must] {
+        registry.insert(StaticMode::GrantsExtraVote { obligation }, handle_rule_mod);
+    }
     // CR 701.55c: GrantsExtraVillainousChoice — "If an opponent would face a
     // villainous choice, they face that choice an additional time." (The
     // Valeyard). Runtime enforcement is in

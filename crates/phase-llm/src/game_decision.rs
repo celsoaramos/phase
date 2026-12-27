@@ -2146,9 +2146,13 @@ mod tests {
         state.waiting_for = WaitingFor::VoteChoice {
             player: PlayerId(0),
             remaining_votes: 1,
+            optional_votes: 0,
             options: names.iter().map(|name| name.to_lowercase()).collect(),
             option_labels: names.iter().map(ToString::to_string).collect(),
-            remaining_voters: vec![(PlayerId(1), 1)],
+            remaining_voters: vec![(
+                PlayerId(1),
+                engine::types::game_state::VoteAllotment::mandatory(1),
+            )],
             tallies: vec![0; names.len()],
             ballots: Default::default(),
             per_choice_effect: Vec::new(),

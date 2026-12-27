@@ -25,7 +25,7 @@ use crate::types::ability::{
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
     GameState, PendingContinuation, PendingVoteBallotIteration, PendingVoteChoice, VoteActor,
-    WaitingFor,
+    VoteAllotment, WaitingFor,
 };
 use crate::types::identifiers::ObjectId;
 use crate::types::player::PlayerId;
@@ -204,10 +204,12 @@ pub fn resolve(
     // vote, so "While voting" grants don't apply to it either: each opponent
     // makes exactly one choice. Other scopes honor the `GrantsExtraVote`
     // static via `votes_per_session_for`.
-    let voter_queue: Vec<(PlayerId, u32)> = voters_in_order
+    let voter_queue: Vec<(PlayerId, VoteAllotment)> = voters_in_order
         .into_iter()
         .map(|pid| match scope {
-            VoterScope::ControllerLabels | VoterScope::EachOpponent => (pid, 1),
+            VoterScope::ControllerLabels | VoterScope::EachOpponent => {
+                (pid, VoteAllotment::mandatory(1))
+            }
             VoterScope::AllPlayers
             | VoterScope::AnOpponent
             | VoterScope::TargetPlayerByController
@@ -215,7 +217,7 @@ pub fn resolve(
         })
         .collect();
 
-    let (first_player, first_votes) = voter_queue[0];
+    let (first_player, first_allotment) = voter_queue[0];
     let remaining_voters = voter_queue[1..].to_vec();
 
     let tallies = vec![0u32; options.len()];
@@ -237,7 +239,8 @@ pub fn resolve(
 
     state.waiting_for = WaitingFor::VoteChoice {
         player: first_player,
-        remaining_votes: first_votes,
+        remaining_votes: first_allotment.votes,
+        optional_votes: first_allotment.optional,
         options,
         option_labels,
         remaining_voters,
@@ -761,20 +764,22 @@ fn apnap_order_from(state: &GameState, start: PlayerId) -> Vec<PlayerId> {
         .collect()
 }
 
-/// CR 701.38d: A player's total votes for one Council's dilemma session is
-/// 1 plus the count of `StaticMode::GrantsExtraVote` permanents the player
-/// currently controls (Tivit, Seller of Secrets — "While voting, you may vote
-/// an additional time").
+/// CR 701.38d: A player's votes for one Council's dilemma session: one, plus
+/// one for each `StaticMode::GrantsExtraVote` permanent the player currently
+/// controls. An additional vote granted by "you may vote an additional time"
+/// (Tivit, Seller of Secrets) is optional — the player chooses, as they vote,
+/// whether to cast it; one granted by "you get an additional vote" (Brago's
+/// Representative) is always cast.
 ///
 /// Snapshotted once at vote-session start (CR 701.38d: extra votes happen at
 /// the same time the player would otherwise have voted), so granting
 /// permanents that enter or leave mid-session do not retroactively change
 /// vote counts.
-fn votes_per_session_for(state: &GameState, player: PlayerId) -> u32 {
+fn votes_per_session_for(state: &GameState, player: PlayerId) -> VoteAllotment {
     use crate::game::functioning_abilities::active_static_definitions;
-    use crate::types::statics::StaticMode;
+    use crate::types::statics::{ExtraVoteObligation, StaticMode};
 
-    let mut extras: u32 = 0;
+    let mut allotment = VoteAllotment::mandatory(1);
     for &src_id in state.battlefield.iter() {
         let Some(obj) = state.objects.get(&src_id) else {
             continue;
@@ -783,12 +788,15 @@ fn votes_per_session_for(state: &GameState, player: PlayerId) -> u32 {
             continue;
         }
         for s in active_static_definitions(state, obj) {
-            if matches!(s.mode, StaticMode::GrantsExtraVote) {
-                extras = extras.saturating_add(1);
+            if let StaticMode::GrantsExtraVote { obligation } = s.mode {
+                allotment.votes = allotment.votes.saturating_add(1);
+                if obligation == ExtraVoteObligation::May {
+                    allotment.optional = allotment.optional.saturating_add(1);
+                }
             }
         }
     }
-    1 + extras
+    allotment
 }
 
 /// Title-case the first character of a single word for display labels. The
@@ -1122,7 +1130,7 @@ mod tests {
                 // Opponent queued next with their 1 vote.
                 assert_eq!(remaining_voters.len(), 1);
                 assert_ne!(remaining_voters[0].0, controller);
-                assert_eq!(remaining_voters[0].1, 1);
+                assert_eq!(remaining_voters[0].1, VoteAllotment::mandatory(1));
             }
             other => panic!("expected VoteChoice, got {:?}", other),
         }
@@ -1327,7 +1335,13 @@ mod tests {
                 ..
             } => {
                 assert_eq!(player, PlayerId(0));
-                assert_eq!(remaining_voters, &vec![(PlayerId(2), 1), (PlayerId(1), 1)]);
+                assert_eq!(
+                    remaining_voters,
+                    &vec![
+                        (PlayerId(2), VoteAllotment::mandatory(1)),
+                        (PlayerId(1), VoteAllotment::mandatory(1))
+                    ]
+                );
             }
             other => panic!("expected VoteChoice, got {:?}", other),
         }
@@ -1570,7 +1584,9 @@ mod tests {
                 assert_eq!(remaining_votes, 1);
                 // Two more subjects queued, both with exactly 1 vote each.
                 assert_eq!(remaining_voters.len(), 2);
-                assert!(remaining_voters.iter().all(|(_, v)| *v == 1));
+                assert!(remaining_voters
+                    .iter()
+                    .all(|(_, v)| *v == VoteAllotment::mandatory(1)));
             }
             other => panic!("expected VoteChoice, got {:?}", other),
         }
@@ -2005,6 +2021,7 @@ mod tests {
         state.waiting_for = WaitingFor::VoteChoice {
             player: opp,
             remaining_votes: 1,
+            optional_votes: 0,
             options: vec!["friend".to_string(), "foe".to_string()],
             option_labels: vec!["Friend".to_string(), "Foe".to_string()],
             remaining_voters: Vec::new(),
@@ -2049,6 +2066,7 @@ mod tests {
         state.waiting_for = WaitingFor::VoteChoice {
             player: opp,
             remaining_votes: 1,
+            optional_votes: 0,
             options: vec!["friend".to_string(), "foe".to_string()],
             option_labels: vec!["Friend".to_string(), "Foe".to_string()],
             remaining_voters: Vec::new(),

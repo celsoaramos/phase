@@ -2438,6 +2438,13 @@ export type CompanionChoiceSource =
 /** CR 701.20a + CR 608.2d: whether a RevealChoice picks among cards already
  * shown, or is the hand owner's pick of which cards are shown (to all players,
  * or only to `viewer`). Omitted for the former. */
+/** CR 701.38d: one queued voter's votes — `votes` in all, of which the last
+ * `optional` may be declined. */
+export interface VoteAllotment {
+  votes: number;
+  optional?: number;
+}
+
 export type RevealChoiceRole =
   | "ChooseAmongShown"
   | { ShowSelection: { disclosure: "Reveal" | "Look"; viewer: PlayerId } };
@@ -3535,9 +3542,12 @@ export type WaitingFor =
   | { type: "VoteChoice"; data: {
       player: PlayerId;
       remaining_votes: number;
+      // CR 701.38d: how many of `remaining_votes` may be declined ("you may
+      // vote an additional time").
+      optional_votes?: number;
       options: string[];
       option_labels: string[];
-      remaining_voters: [PlayerId, number][];
+      remaining_voters: [PlayerId, VoteAllotment][];
       tallies: number[];
       controller: PlayerId;
       source_id: ObjectId;

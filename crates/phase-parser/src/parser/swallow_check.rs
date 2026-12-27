@@ -73,7 +73,7 @@ use crate::types::keywords::{Keyword, WardCost};
 use crate::types::mana::{ManaColor, ManaCost, ManaExpiry, ManaSpellGrant};
 use crate::types::replacements::ReplacementEvent;
 use crate::types::statics::ActivationExemption;
-use crate::types::statics::{CastCostMode, StaticMode};
+use crate::types::statics::{CastCostMode, ExtraVoteObligation, StaticMode};
 use crate::types::triggers::TriggerMode;
 use crate::types::zones::Zone;
 use crate::types::Supertype;
@@ -1809,6 +1809,12 @@ fn static_mode_is_optional_permission(mode: &StaticMode) -> bool {
             // CR 107.4f: "For each {C} in a cost, you may pay 2 life rather than
             // pay that mana." K'rrik class — per-payment substitution is opt-in.
             | StaticMode::PayLifeAsColoredMana { .. }
+            // CR 701.38d: "While voting, you may vote an additional time" — the
+            // voter decides, as they vote, whether to cast the additional vote
+            // (`VoteChoice.optional_votes`, declined with `DecideOptionalEffect`).
+            | StaticMode::GrantsExtraVote {
+                obligation: ExtraVoteObligation::May,
+            }
             // CR 602.5e: "You may activate [abilities] any time you could
             // cast an instant" is an activation-timing permission, not an
             // optional effect to execute during resolution.
@@ -9088,7 +9094,7 @@ mod tests {
     use crate::types::identifiers::TrackedSetId;
     use crate::types::keywords::{Keyword, WardCost};
     use crate::types::mana::{ManaCost, ManaSpellGrant};
-    use crate::types::statics::StaticMode;
+    use crate::types::statics::{ExtraVoteObligation, StaticMode};
     use crate::types::triggers::TriggerMode;
     use crate::types::zones::Zone;
     use std::collections::BTreeSet; // the non-phrase set-equality guard
@@ -14998,21 +15004,16 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
         );
     }
 
-    /// CR 701.38d is a TIMING rule for a player who already has multiple votes
-    /// ("those votes all happen at the same time the player would otherwise have
-    /// voted") — it does NOT make the printed "While voting, you may vote an
-    /// additional time." optional. The runtime forces every allocated ballot:
-    /// `game/effects/vote.rs`'s `votes_per_session_for` allocates `1 + extras`
-    /// at vote-session start, and `engine_resolution_choices.rs`'s
-    /// `append_vote_ballot_and_advance` re-opens `WaitingFor::VoteChoice` for
-    /// the same player whenever `remaining_votes > 1` — no action declines an
-    /// allocated extra vote. The printed "you may" is therefore not represented,
-    /// so the Optional_YouMay warning must survive (red-honest). Both printed
-    /// carriers are pinned: Ballot Broker (the vote static alone) and The
-    /// Valeyard (the vote static beside its unrelated villainous-choice
-    /// sibling).
+    /// CR 701.38d: "While voting, you may vote an additional time." is an
+    /// optional additional vote: the static carries `ExtraVoteObligation::May`,
+    /// and the vote session lets the voter decline it
+    /// (`VoteChoice.optional_votes`), so the printed "you may" is represented
+    /// and raises no Optional_YouMay warning. Both printed carriers are pinned:
+    /// Ballot Broker (the vote static alone) and The Valeyard (the vote static
+    /// beside its unrelated villainous-choice sibling). Control: the mandatory
+    /// form ("you get an additional vote") carries `Must`.
     #[test]
-    fn grants_extra_vote_stays_red_until_the_vote_session_can_decline() {
+    fn grants_extra_vote_may_form_is_a_declinable_permission() {
         let ballot_broker = parse_named(
             "While voting, you may vote an additional time. (The votes can be for different \
              choices or for the same choice.)",
@@ -15020,10 +15021,10 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             &["Creature"],
         );
         assert!(
-            ballot_broker
-                .statics
-                .iter()
-                .any(|s| matches!(s.mode, StaticMode::GrantsExtraVote)),
+            ballot_broker.statics.iter().any(|s| s.mode
+                == StaticMode::GrantsExtraVote {
+                    obligation: ExtraVoteObligation::May
+                }),
             "reach: Ballot Broker's static must parse as GrantsExtraVote, got {:#?}",
             ballot_broker.statics
         );
@@ -15032,9 +15033,8 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             "reach: Ballot Broker must parse with zero Unimplemented: {ballot_broker:#?}"
         );
         assert!(
-            has_swallowed_detector(&ballot_broker, "Optional_YouMay"),
-            "the extra ballot is forced, not offered — the printed 'you may' has no decline \
-             path and must stay red: {:?}",
+            !has_swallowed_detector(&ballot_broker, "Optional_YouMay"),
+            "the declinable extra ballot represents the printed 'you may': {:?}",
             ballot_broker.parse_warnings
         );
 
@@ -15048,10 +15048,10 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             &["Artifact", "Creature"],
         );
         assert!(
-            representative
-                .statics
-                .iter()
-                .any(|s| matches!(s.mode, StaticMode::GrantsExtraVote)),
+            representative.statics.iter().any(|s| s.mode
+                == StaticMode::GrantsExtraVote {
+                    obligation: ExtraVoteObligation::Must
+                }),
             "Brago's Representative's static must parse as GrantsExtraVote, got {:#?}",
             representative.statics
         );
@@ -15066,10 +15066,10 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             &["Creature"],
         );
         assert!(
-            valeyard
-                .statics
-                .iter()
-                .any(|s| matches!(s.mode, StaticMode::GrantsExtraVote)),
+            valeyard.statics.iter().any(|s| s.mode
+                == StaticMode::GrantsExtraVote {
+                    obligation: ExtraVoteObligation::May
+                }),
             "reach: The Valeyard's vote static must parse as GrantsExtraVote, got {:#?}",
             valeyard.statics
         );
@@ -15078,19 +15078,18 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             "reach: The Valeyard must parse with zero Unimplemented: {valeyard:#?}"
         );
         assert!(
-            has_swallowed_detector(&valeyard, "Optional_YouMay"),
-            "the extra ballot is forced, not offered — the printed 'you may' has no decline \
-             path and must stay red: {:?}",
+            !has_swallowed_detector(&valeyard, "Optional_YouMay"),
+            "the declinable extra ballot represents the printed 'you may': {:?}",
             valeyard.parse_warnings
         );
     }
 
-    /// Hostile sibling of `grants_extra_vote_stays_red_until_the_vote_session_can_decline`:
-    /// the same vote-family carrier shape with the sibling mode
+    /// Hostile sibling of `grants_extra_vote_may_form_is_a_declinable_permission`:
+    /// the same vote-family carrier shape with only the sibling mode
     /// (`GrantsExtraVillainousChoice`) and the printed vote "you may" — the
-    /// villainous-choice mode is a CR 701.55 replacement, and the vote mode is a
-    /// forced-allocation static with no decline path, so neither is a CR 701.38d
-    /// "you may" permission and the unrepresented "you may" must still warn.
+    /// villainous-choice mode is a CR 701.55 replacement, not a CR 701.38d "you
+    /// may" permission, and no vote static carries the printed "you may", so the
+    /// unrepresented "you may" must still warn.
     #[test]
     fn grants_extra_villainous_choice_is_not_an_optional_permission() {
         let hostile = parsed_with_statics(vec![StaticDefinition::new(
@@ -15108,9 +15107,13 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             "reach: the villainous-choice static must be present"
         );
         assert!(
-            !super::static_mode_is_optional_permission(&StaticMode::GrantsExtraVote),
-            "red-honesty control: the vote static is not a permission — the runtime forces \
-             every allocated ballot, so the printed 'you may' has no decline path"
+            super::static_mode_is_optional_permission(&StaticMode::GrantsExtraVote {
+                obligation: ExtraVoteObligation::May
+            }) && !super::static_mode_is_optional_permission(&StaticMode::GrantsExtraVote {
+                obligation: ExtraVoteObligation::Must
+            }),
+            "control: only the declinable vote static is a permission, and this unit holds \
+             neither, so its printed vote 'you may' stays unrepresented"
         );
         assert!(
             !super::static_mode_is_optional_permission(&StaticMode::GrantsExtraVillainousChoice),

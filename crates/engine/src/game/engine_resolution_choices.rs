@@ -3417,9 +3417,13 @@ fn apply_search_partition(
 struct VoteRoundState {
     player: crate::types::player::PlayerId,
     remaining_votes: u32,
+    optional_votes: u32,
     options: Vec<String>,
     option_labels: Vec<String>,
-    remaining_voters: Vec<(crate::types::player::PlayerId, u32)>,
+    remaining_voters: Vec<(
+        crate::types::player::PlayerId,
+        crate::types::game_state::VoteAllotment,
+    )>,
     tallies: Vec<u32>,
     ballots: crate::im::Vector<(crate::types::player::PlayerId, u32)>,
     // Mirrors `WaitingFor::VoteChoice.per_choice_effect`'s boxed shape so this
@@ -3459,14 +3463,46 @@ fn append_vote_ballot_and_advance(
     idx: u32,
     round: VoteRoundState,
 ) -> ResolutionChoiceOutcome {
+    let mut round = round;
+    round.tallies[idx as usize] += 1;
+    round.ballots.push_back((round.player, idx));
+
+    // CR 701.38: Emit the public ballot event unless this is a secret vote —
+    // secret ballots are revealed simultaneously at `VoteResolved`, so the
+    // per-ballot `VoteCast` is withheld to avoid leaking the choice early.
+    if round.visibility != crate::types::ability::VoteVisibility::Secret {
+        let choice_label = round.options.get(idx as usize).cloned().unwrap_or_default();
+        events.push(GameEvent::VoteCast {
+            voter: round.player,
+            choice: choice_label,
+            source_id: round.source_id,
+        });
+    }
+
+    // CR 701.38d: the player's other votes are cast first, so a cast vote
+    // leaves at most the optional votes still to come.
+    round.remaining_votes -= 1;
+    round.optional_votes = round.optional_votes.min(round.remaining_votes);
+    advance_vote_round(state, events, round)
+}
+
+/// CR 701.38d + CR 101.4: After a ballot (or a declined optional vote), the
+/// same voter's next vote if any remain, else the next voter in turn order,
+/// else the tally.
+fn advance_vote_round(
+    state: &mut GameState,
+    events: &mut Vec<GameEvent>,
+    round: VoteRoundState,
+) -> ResolutionChoiceOutcome {
     let VoteRoundState {
         player,
         remaining_votes,
+        optional_votes,
         options,
         option_labels,
         remaining_voters,
-        tallies,
-        ballots,
+        tallies: new_tallies,
+        ballots: new_ballots,
         per_choice_effect,
         controller,
         source_id,
@@ -3478,28 +3514,12 @@ fn append_vote_ballot_and_advance(
         chain_root_targets,
     } = round;
 
-    let mut new_tallies = tallies;
-    new_tallies[idx as usize] += 1;
-    let mut new_ballots = ballots;
-    new_ballots.push_back((player, idx));
-
-    // CR 701.38: Emit the public ballot event unless this is a secret vote —
-    // secret ballots are revealed simultaneously at `VoteResolved`, so the
-    // per-ballot `VoteCast` is withheld to avoid leaking the choice early.
-    if visibility != crate::types::ability::VoteVisibility::Secret {
-        let choice_label = options.get(idx as usize).cloned().unwrap_or_default();
-        events.push(GameEvent::VoteCast {
-            voter: player,
-            choice: choice_label,
-            source_id,
-        });
-    }
-
-    if remaining_votes > 1 {
+    if remaining_votes > 0 {
         // CR 701.38d: Same player still has votes to cast.
         state.waiting_for = WaitingFor::VoteChoice {
             player,
-            remaining_votes: remaining_votes - 1,
+            remaining_votes,
+            optional_votes,
             options,
             option_labels,
             remaining_voters,
@@ -3516,11 +3536,12 @@ fn append_vote_ballot_and_advance(
             chain_root_targets,
         };
         ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
-    } else if let Some(((next_player, next_votes), rest)) = remaining_voters.split_first() {
+    } else if let Some(((next_player, next), rest)) = remaining_voters.split_first() {
         // CR 101.4: Advance to the next voter in turn order.
         state.waiting_for = WaitingFor::VoteChoice {
             player: *next_player,
-            remaining_votes: *next_votes,
+            remaining_votes: next.votes,
+            optional_votes: next.optional,
             options,
             option_labels,
             remaining_voters: rest.to_vec(),
@@ -6143,6 +6164,59 @@ pub(super) fn handle_resolution_choice(
                 ResolutionChoiceOutcome::WaitingFor(finish_with_continuation(state, player, events))
             }
         }
+        // CR 701.38d: "you may vote an additional time" — once only optional
+        // votes remain, the voter may decline them, which ends their voting.
+        (
+            WaitingFor::VoteChoice {
+                player,
+                remaining_votes,
+                optional_votes,
+                options,
+                option_labels,
+                remaining_voters,
+                tallies,
+                ballots,
+                per_choice_effect,
+                controller,
+                source_id,
+                actor,
+                tally_mode,
+                candidate_objects,
+                outcome_template,
+                visibility,
+                chain_root_targets,
+            },
+            GameAction::DecideOptionalEffect { accept: false },
+        ) => {
+            if optional_votes < remaining_votes {
+                return Err(EngineError::InvalidAction(
+                    "Only an optional additional vote can be declined".into(),
+                ));
+            }
+            advance_vote_round(
+                state,
+                events,
+                VoteRoundState {
+                    player,
+                    remaining_votes: 0,
+                    optional_votes: 0,
+                    options,
+                    option_labels,
+                    remaining_voters,
+                    tallies,
+                    ballots,
+                    per_choice_effect,
+                    controller,
+                    source_id,
+                    actor,
+                    tally_mode,
+                    candidate_objects,
+                    outcome_template,
+                    visibility,
+                    chain_root_targets,
+                },
+            )
+        }
         // CR 701.38: Tally a vote, then either advance to the same voter's
         // next vote (CR 701.38d), the next voter (CR 101.4), or — if every
         // voter has voted — fan out the per-choice sub-effects via
@@ -6151,6 +6225,7 @@ pub(super) fn handle_resolution_choice(
             WaitingFor::VoteChoice {
                 player,
                 remaining_votes,
+                optional_votes,
                 options,
                 option_labels,
                 remaining_voters,
@@ -6195,6 +6270,7 @@ pub(super) fn handle_resolution_choice(
                 VoteRoundState {
                     player,
                     remaining_votes,
+                    optional_votes,
                     options,
                     option_labels,
                     remaining_voters,
@@ -6220,6 +6296,7 @@ pub(super) fn handle_resolution_choice(
             WaitingFor::VoteChoice {
                 player,
                 remaining_votes,
+                optional_votes,
                 options,
                 option_labels,
                 remaining_voters,
@@ -6251,6 +6328,7 @@ pub(super) fn handle_resolution_choice(
                 VoteRoundState {
                     player,
                     remaining_votes,
+                    optional_votes,
                     options,
                     option_labels,
                     remaining_voters,

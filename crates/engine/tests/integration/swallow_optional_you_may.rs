@@ -67,15 +67,15 @@ const DRACH_NYEN_ORACLE: &str = "Echo of the First Murder — When Drach'Nyen en
 /// Emissary Green — the attack-triggered Council's-dilemma vote whose session
 /// Ballot Broker's extra-vote static modifies. Production path, not a parse
 /// fixture: the trigger, the `WaitingFor::VoteChoice` round-trips, and the
-/// tally all run in `grants_extra_vote_session_forces_the_extra_ballot`.
+/// tally all run in `grants_extra_vote_session_offers_a_declinable_extra_ballot`.
 const EMISSARY_GREEN_ORACLE: &str = "Whenever Emissary Green attacks, starting with you, \
      each player votes for profit or security. You create a number of Treasure tokens equal to \
      twice the number of profit votes. Put a number of +1/+1 counters on each creature you \
      control equal to the number of security votes.";
 
-/// Ballot Broker — its `GrantsExtraVote` static allocates a second ballot to its
-/// controller at vote-session start. The printed "you may" has no runtime
-/// decline path, which is why these cards stay red-honest.
+/// Ballot Broker — its `GrantsExtraVote { obligation: May }` static allocates an
+/// optional second ballot to its controller at vote-session start; the printed
+/// "you may" is the controller's choice to cast or decline it.
 const BALLOT_BROKER_ORACLE: &str = "While voting, you may vote an additional time. (The votes \
      can be for different choices or for the same choice.)";
 
@@ -543,21 +543,14 @@ fn labeled_trigger_body_still_parses() {
     );
 }
 
-/// CR 701.38d is a timing rule for a player who already has multiple votes
-/// ("those votes all happen at the same time the player would otherwise have
-/// voted"); it does not make the printed "While voting, you may vote an
-/// additional time." optional. The runtime allocates the extra ballot
-/// unconditionally — `game/effects/vote.rs`'s `votes_per_session_for` returns
-/// `1 + extras` at vote-session start — and after every ballot
-/// `engine_resolution_choices.rs`'s `append_vote_ballot_and_advance` re-opens
-/// `WaitingFor::VoteChoice` for the same player whenever `remaining_votes > 1`.
-/// There is no action that declines an allocated vote. This test drives that
-/// production path (attack trigger → vote session → tally) with Ballot Broker
-/// on the battlefield and pins the forced extra ballot: after P0's FIRST ballot
-/// the session immediately re-prompts P0, which is exactly why the
-/// `Optional_YouMay` warning on Ballot Broker stays red-honest.
+/// CR 701.38d: "While voting, you may vote an additional time." Ballot Broker's
+/// controller has two votes, cast at the time they would otherwise vote, and
+/// the additional one is optional. This drives the production path (attack
+/// trigger → vote session → tally): declining is refused while P0's own vote is
+/// still owed, P0's first ballot leaves only the optional vote, and declining it
+/// passes the turn to P1 with one ballot cast.
 #[test]
-fn grants_extra_vote_session_forces_the_extra_ballot() {
+fn grants_extra_vote_session_offers_a_declinable_extra_ballot() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::DeclareAttackers);
     let emissary = scenario
@@ -593,25 +586,31 @@ fn grants_extra_vote_session_forces_the_extra_ballot() {
         }
     }
 
-    // Reach guard: Ballot Broker's `GrantsExtraVote` static reached the vote
-    // session — P0 is allocated TWO ballots, not one.
+    // Reach guard: Ballot Broker's static reached the vote session — P0 has
+    // two votes, one of them optional.
     match runner.state().waiting_for {
         WaitingFor::VoteChoice {
             player,
             remaining_votes,
+            optional_votes,
             ..
         } => {
             assert_eq!(player, P0, "P0 is the starting voter");
             assert_eq!(
-                remaining_votes, 2,
-                "reach: Ballot Broker's extra vote must be allocated"
+                (remaining_votes, optional_votes),
+                (2, 1),
+                "reach: Ballot Broker's optional extra vote must be allocated"
             );
         }
         ref other => panic!("expected P0's first VoteChoice prompt, got {other:?}"),
     }
+    assert!(
+        runner
+            .act(GameAction::DecideOptionalEffect { accept: false })
+            .is_err(),
+        "P0's own vote is not optional: declining before it is cast is refused"
+    );
 
-    // P0's FIRST ballot. The session must not advance to P1: the allocated
-    // extra ballot is forced and immediately re-prompts the SAME player.
     runner
         .act(GameAction::ChooseOption {
             choice: "profit".to_string(),
@@ -621,34 +620,33 @@ fn grants_extra_vote_session_forces_the_extra_ballot() {
         WaitingFor::VoteChoice {
             player,
             remaining_votes,
+            optional_votes,
             ..
         } => {
+            assert_eq!(player, P0, "the extra vote belongs to the same player");
             assert_eq!(
-                player, P0,
-                "the forced extra ballot belongs to the same player, immediately"
-            );
-            assert_eq!(
-                remaining_votes, 1,
-                "the second ballot is forced — no action declines it"
+                (remaining_votes, optional_votes),
+                (1, 1),
+                "only the optional vote is left"
             );
         }
-        ref other => {
-            panic!("after P0's first ballot the session must force the extra ballot, got {other:?}")
-        }
+        ref other => panic!("after P0's first ballot P0 is offered the extra vote, got {other:?}"),
     }
 
-    // The forced extra ballot is the only way forward: completing it (then
-    // P1's ballot) is what lets the session resolve.
     runner
-        .act(GameAction::ChooseOption {
-            choice: "security".to_string(),
-        })
-        .expect("P0's forced second ballot must be accepted");
-    let next_voter = match runner.state().waiting_for {
-        WaitingFor::VoteChoice { player, .. } => player,
-        ref other => panic!("expected P1's VoteChoice after P0's ballots, got {other:?}"),
-    };
-    assert_eq!(next_voter, P1, "the queue moves on only after both ballots");
+        .act(GameAction::DecideOptionalEffect { accept: false })
+        .expect("P0 may decline the additional vote");
+    match runner.state().waiting_for {
+        WaitingFor::VoteChoice {
+            player,
+            ref ballots,
+            ..
+        } => {
+            assert_eq!(player, P1, "declining passes the vote to P1");
+            assert_eq!(ballots.len(), 1, "P0 cast exactly one ballot");
+        }
+        ref other => panic!("expected P1's VoteChoice after P0 declined, got {other:?}"),
+    }
     runner
         .act(GameAction::ChooseOption {
             choice: "profit".to_string(),

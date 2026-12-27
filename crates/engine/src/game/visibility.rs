@@ -3439,6 +3439,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
     if let WaitingFor::VoteChoice {
         player,
         remaining_votes,
+        optional_votes,
         ref options,
         ref option_labels,
         ref remaining_voters,
@@ -3459,6 +3460,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
             filtered.waiting_for = WaitingFor::VoteChoice {
                 player,
                 remaining_votes,
+                optional_votes,
                 options: options.clone(),
                 option_labels: option_labels.clone(),
                 remaining_voters: remaining_voters.clone(),

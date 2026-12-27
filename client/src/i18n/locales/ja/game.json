@@ -2809,7 +2809,8 @@
     "titleVote": "投票",
     "subtitleLabel": "{{name}}のラベルを選択",
     "subtitleVoteRemaining": "投票する（残り{{count}}）",
-    "subtitleVote": "投票する"
+    "subtitleVote": "投票する",
+    "skipAdditionalVote": "追加の投票をしない"
   },
   "advance": {
     "resolve": "解決",
