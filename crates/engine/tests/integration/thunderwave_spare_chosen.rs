@@ -3,8 +3,9 @@ use engine::database::synthesis::build_oracle_face;
 use engine::game::scenario::{CastOutcome, GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::ability::{
-    AbilityCost, AttackDefenderMatch, ControllerRef, Effect, FilterProp, PlayerFilter,
-    QuantityExpr, SubAbilityLink, TargetFilter, TargetRef, TypedFilter,
+    AbilityCost, AttackDefenderMatch, ControllerRef, Effect, FilterProp,
+    ObjectSelectionCardinality, PlayerFilter, QuantityExpr, SubAbilityLink, TargetFilter,
+    TargetRef, TypedFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::card::CardFace;
@@ -184,17 +185,19 @@ fn other_not_chosen_this_way_cards_keep_their_effect_structure() {
     let [choice] = judgment.abilities.as_slice() else {
         panic!("expected one ability, got {:?}", judgment.abilities);
     };
-    assert!(choice.repeat_for.is_some());
-    assert_eq!(
-        choice.effect.unimplemented_description(),
-        Some("choose a creature with that power")
-    );
+    // CR 608.2c + CR 608.2d: one choice of one creature per distinct power,
+    // and the destruction reads that choice's complement.
+    assert!(choice.repeat_for.is_none());
+    assert!(matches!(
+        choice.effect.as_ref(),
+        Effect::ChooseObjectsIntoTrackedSet {
+            cardinality: Some(ObjectSelectionCardinality::OnePerDistinct { .. }),
+            ..
+        }
+    ));
     let destroy = choice.sub_ability.as_deref().expect("destruction sibling");
     assert_eq!(destroy.sub_link, SubAbilityLink::SequentialSibling);
-    assert_eq!(
-        destroy.effect.unimplemented_description(),
-        Some("Destroy each creature not chosen this way")
-    );
+    assert!(matches!(destroy.effect.as_ref(), Effect::DestroyAll { .. }));
 
     let tide = oracle_face(
         json!({"name": "Consuming Tide", "manaCost": "{2}{U}{U}", "manaValue": 4.0, "colors": ["U"], "colorIdentity": ["U"], "types": ["Sorcery"], "supertypes": [], "subtypes": [], "type": "Sorcery"}),

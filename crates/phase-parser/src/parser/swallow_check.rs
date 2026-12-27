@@ -4083,6 +4083,11 @@ fn detect_dynamic_qty(
     //   CR 101.4   SeparateIntoPiles over each opponent — "for each opponent,
     //              you choose one of their piles" is the per-opponent
     //              partition the variant iterates (Make an Example).
+    //   CR 608.2d  ChooseObjectsIntoTrackedSet with a `OnePerDistinct`
+    //              cardinality — "for each different power among creatures,
+    //              choose a creature with that power" is one choice whose size
+    //              the resolver reads live as the number of distinct values
+    //              (Celestial Judgment).
     if evidence.any_effect(|e| {
         matches!(
             e,
@@ -4092,6 +4097,12 @@ fn detect_dynamic_qty(
                 | Effect::ChooseDrawnThisTurnPayOrTopdeck { .. }
                 | Effect::SeparateIntoPiles {
                     partition_subject: crate::types::ability::VoterScope::EachOpponent,
+                    ..
+                }
+                | Effect::ChooseObjectsIntoTrackedSet {
+                    cardinality: Some(
+                        crate::types::ability::ObjectSelectionCardinality::OnePerDistinct { .. }
+                    ),
                     ..
                 }
         )
