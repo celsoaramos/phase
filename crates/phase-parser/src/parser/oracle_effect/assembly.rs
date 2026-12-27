@@ -3051,6 +3051,7 @@ fn optional_decline_exile_origin(
         | Effect::ChooseOneOf { .. }
         | Effect::SetSchemeInMotion { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::Unimplemented { .. } => None,
     }
 }

@@ -129,6 +129,7 @@ fn arm_declare_attackers_against(
     state.turn_number = 2;
     state.waiting_for = WaitingFor::DeclareAttackers {
         player: P1,
+        declaring_for: None,
         valid_attacker_ids: attackers.to_vec(),
         valid_attack_targets: defenders
             .iter()

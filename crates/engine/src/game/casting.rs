@@ -35553,6 +35553,7 @@ pub fn object_permits_non_controller_activation(
                     state,
                     player,
                     reference,
+                    Some(obj.id),
                     ability.activator_filter.as_ref(),
                 )
         })
@@ -35581,6 +35582,7 @@ pub(crate) fn player_may_begin_activating(
     state: &GameState,
     player: PlayerId,
     source_controller: PlayerId,
+    source: Option<ObjectId>,
     activator_filter: Option<&PlayerFilter>,
 ) -> bool {
     match activator_filter {
@@ -35589,6 +35591,20 @@ pub(crate) fn player_may_begin_activating(
         Some(PlayerFilter::Opponent) => {
             super::players::is_opponent(state, source_controller, player)
         }
+        // CR 602.2a + CR 506.3: "Only the player ~ is attacking may activate this
+        // ability" (Capricopian) admits the player the source creature is
+        // attacking directly. A creature attacking that player's planeswalker or
+        // battle is not attacking that player, so then nobody may activate it.
+        Some(PlayerFilter::DefendingPlayer) => source.is_some_and(|source| {
+            super::combat::is_attacker_in_play(state, source)
+                && state.combat.as_ref().is_some_and(|combat| {
+                    combat.attackers.iter().any(|info| {
+                        info.object_id == source
+                            && info.attack_target
+                                == crate::types::attack_target::AttackTarget::Player(player)
+                    })
+                })
+        }),
         // Activator permission is only modeled for controller / all / opponent today.
         Some(_) => player == source_controller,
     }
@@ -35649,6 +35665,7 @@ fn activation_structural_eligibility(
                 state,
                 player,
                 obj.controller_or_owner(),
+                Some(source_id),
                 ability_def.activator_filter.as_ref(),
             )
         };
@@ -40445,6 +40462,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -42547,7 +42565,13 @@ fn reduce_ability_cost_non_target_gates_admit(
     // reference point so "you" resolves to the static controller. `None` leaves the
     // source/global scope untouched.
     if let Some(activator) = activator {
-        if !player_may_begin_activating(state, view.activator, static_controller, Some(activator)) {
+        if !player_may_begin_activating(
+            state,
+            view.activator,
+            static_controller,
+            None,
+            Some(activator),
+        ) {
             return false;
         }
     }

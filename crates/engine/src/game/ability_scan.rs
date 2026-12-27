@@ -2074,6 +2074,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             target,
             attacker: _,
             duration,
+            scope: _,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
@@ -2126,9 +2127,21 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
         }
-        Effect::ReselectAttackTarget { target } => {
+        Effect::ReselectAttackTarget { target, .. } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
+            acc
+        }
+        Effect::BecomeAttacking {
+            target,
+            attacked_by,
+            ..
+        } => {
+            let mut acc = Axes::NONE;
+            acc = acc.or(scan_target_filter(target, target_ctx, mode));
+            if let Some(player) = attacked_by {
+                acc = acc.or(scan_player_filter(player, mode));
+            }
             acc
         }
         Effect::SetClassLevel { level: _ } => Axes::NONE,
@@ -3015,7 +3028,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(recipient, target_ctx, mode));
             acc
         }
-        Effect::RemoveFromCombat { target } => {
+        Effect::RemoveFromCombat { target, .. } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
@@ -4395,6 +4408,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
         QuantityRef::CostXPaid => Axes::NONE,
         QuantityRef::KickerCount => Axes::NONE,
         QuantityRef::AdditionalCostPaymentCount => Axes::NONE,
+        QuantityRef::AdditionalCostCountersRemoved => Axes::NONE,
         QuantityRef::AdditionalCostPaymentCountFor {
             origin: _,
             origin_ordinal: _,
@@ -6535,6 +6549,8 @@ fn scan_duration(x: &Duration, mode: ScanMode) -> Axes<'_> {
         // CR 611.2a + CR 500.7: a resolved turn identity, no filter or
         // quantity read (follows the `AtBeginningOfGrantedTurn` precedent).
         Duration::UntilEndOfGrantedTurn { turn: _ } => Axes::NONE,
+        // CR 611.2a + CR 500.8: a resolved phase identity, likewise.
+        Duration::UntilEndOfAddedPhase { entry: _ } => Axes::NONE,
         // CR 611.2b: payload-free, exactly like `UntilHostLeavesPlay` — the
         // controller it is measured against lives on the carrier.
         Duration::WhileControllingHost => Axes::NONE,
@@ -7482,10 +7498,15 @@ fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<
             acc
         }
         ReplacementCondition::EffectCausedDiscard => Axes::NONE,
+        // CR 702.29c: reads only the in-flight cycling-cost discard marker for
+        // the event's own object — event-scoped, no board census.
+        ReplacementCondition::UnlessCycled => Axes::NONE,
         // CR 614.16: reads only the event's own `CounterCause` (carried on the
         // placement) — event-scoped like `EffectCausedDiscard`'s flag, no board
         // census and no projected player resource.
         ReplacementCondition::EffectCausedPlacement => Axes::NONE,
+        // CR 728.1: reads only the life-loss event's own cause.
+        ReplacementCondition::LifeLossFrom { .. } => Axes::NONE,
         ReplacementCondition::OnlyExtraTurn => Axes::NONE,
         ReplacementCondition::TokenSubtypeMatches { subtypes: _ } => Axes::NONE,
         ReplacementCondition::TokenCoreTypeMatches { core_types: _ } => Axes::NONE,
@@ -7975,6 +7996,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::Conjure { .. }
             | Effect::CreateCardCopyByName { .. }
             | Effect::ApplyPerpetual { .. }
@@ -9715,6 +9737,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::MayPlayAdditionalLand
         | StaticMode::CantWinTheGame
         | StaticMode::CantLoseTheGame
+        | StaticMode::ChoosesCombatDeclaration { .. }
         | StaticMode::LegendRuleDoesntApply
         | StaticMode::SpeedCanIncreaseBeyondFour
         | StaticMode::DefilerCostReduction { .. }
@@ -10371,6 +10394,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::BecomeSaddled { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::SetClassLevel { .. }
         | Effect::CreateDelayedTrigger { .. }
         | Effect::CreateBoon { .. }
@@ -10809,6 +10833,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::BecomeSaddled { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::SetClassLevel { .. }
         | Effect::CreateDelayedTrigger { .. }
         | Effect::CreateBoon { .. }

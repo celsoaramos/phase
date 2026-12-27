@@ -667,6 +667,7 @@
     "onlyForSpellProperty": "Gaste apenas para conjurar mágicas com uma propriedade específica",
     "impossible": "Este mana não pode ser gasto",
     "convokePayment": "Pagamento de convocação",
+    "notForGenericMana": "Não paga custo genérico",
     "grantsProperty": "Concede uma propriedade à mágica",
     "grantCantBeCountered": "Gaste nesta mágica para que ela não possa ser anulada"
   },
@@ -1324,6 +1325,7 @@
       },
       "impossible": "Este mana não pode ser gasto.",
       "convokePayment": "Apenas para este pagamento de convocar.",
+      "notForGenericMana": "Não pode ser gasto para pagar custos de mana genérica.",
       "anySpell": "qualquer"
     },
     "defiler": {

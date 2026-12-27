@@ -7766,12 +7766,12 @@ fn redemptor_dreadnought_flavor_word_line_is_its_additional_cost() {
     );
 }
 
-/// K3. CR 601.2f + CR 608.2c: Hierophant Bio-Titan's flavor-word line is its
+/// K3. CR 601.2f + CR 601.2h: Hierophant Bio-Titan's flavor-word line is its
 /// optional counter-removal cost, and its "for each counter removed this way"
-/// reduction is surfaced as unsupported instead of lowered to a static that
-/// reads a resolution look-back.
+/// reduction counts the counters that payment removed, never a resolution
+/// look-back.
 #[test]
-fn hierophant_bio_titan_flavor_word_cost_is_typed_and_its_reduction_is_honest() {
+fn hierophant_bio_titan_flavor_word_cost_is_typed_and_its_reduction_counts_the_payment() {
     let r = parse(
         HIEROPHANT_BIO_TITAN,
         "Hierophant Bio-Titan",
@@ -7810,14 +7810,22 @@ fn hierophant_bio_titan_flavor_word_cost_is_typed_and_its_reduction_is_honest() 
         r.statics
     );
     assert!(
-        r.abilities.iter().any(|a| matches!(
-            &*a.effect,
-            Effect::Unimplemented { name, description }
-                if name == "static_structure"
-                    && description.as_deref()
-                        == Some("This spell costs {2} less to cast for each counter removed this way.")
-        )),
-        "the reduction is an honest gap, got abilities: {:?}",
+        r.statics.iter().any(|s| matches!(
+            s.mode,
+            StaticMode::ModifyCost {
+                mode: crate::types::statics::CostModifyMode::Reduce,
+                dynamic_count: Some(QuantityRef::AdditionalCostCountersRemoved),
+                ..
+            }
+        ) && s.condition == Some(StaticCondition::AdditionalCostPaid)),
+        "the reduction counts the counters the paid cost removed, got statics: {:?}",
+        r.statics
+    );
+    assert!(
+        !r.abilities
+            .iter()
+            .any(|a| matches!(*a.effect, Effect::Unimplemented { .. })),
+        "no line is left unparsed, got abilities: {:?}",
         r.abilities
     );
     assert!(

@@ -618,6 +618,19 @@ fn bind_transient_effect(
             };
             &bound_duration
         }
+        // CR 608.2c + CR 500.8: "that combat" names the phase the preceding
+        // instruction of this resolution added (`last_added_phase_ids`). None
+        // added (CR 500.10a), or several, leaves no singular antecedent, and
+        // nothing is installed.
+        Duration::UntilEndOfAddedPhase { entry: None } => {
+            let [added] = state.last_added_phase_ids.as_slice() else {
+                return;
+            };
+            bound_duration = Duration::UntilEndOfAddedPhase {
+                entry: Some(*added),
+            };
+            &bound_duration
+        }
         _ => duration,
     };
     // CR 109.5: resolve the def's bound subject role once — every arm below
@@ -2015,7 +2028,8 @@ fn latch_chosen_text_words(
         matches!(
             m,
             ContinuousModification::SubstituteTextWord {
-                substitution: TextSubstitutionSpec::Chosen { .. },
+                substitution: TextSubstitutionSpec::Chosen { .. }
+                    | TextSubstitutionSpec::ChosenReplaced { .. },
             }
         )
     });
@@ -2038,6 +2052,25 @@ fn latch_chosen_text_words(
                 ContinuousModification::SubstituteTextWord {
                     substitution: latched.map_or(
                         TextSubstitutionSpec::Chosen { domains },
+                        TextSubstitutionSpec::Fixed,
+                    ),
+                }
+            }
+            // CR 612.2: the named creature type is replaced by the printed one;
+            // naming the printed type itself changes nothing and stays inert.
+            ContinuousModification::SubstituteTextWord {
+                substitution: TextSubstitutionSpec::ChosenReplaced { domain, with },
+            } => {
+                let latched = match (&answer, domain) {
+                    (
+                        Some(ChoiceValue::CreatureType(named)),
+                        crate::types::ability::TextWordDomain::CreatureType,
+                    ) => TextSubstitution::creature_type(named, &with),
+                    _ => None,
+                };
+                ContinuousModification::SubstituteTextWord {
+                    substitution: latched.map_or(
+                        TextSubstitutionSpec::ChosenReplaced { domain, with },
                         TextSubstitutionSpec::Fixed,
                     ),
                 }

@@ -63,6 +63,7 @@ fn parked_galactus(p1_life: i32, p2_life: i32, herald: Option<&str>) -> (GameRun
     let valid = get_valid_attacker_ids(runner.state());
     runner.state_mut().waiting_for = WaitingFor::DeclareAttackers {
         player: P0,
+        declaring_for: None,
         valid_attacker_ids: valid,
         valid_attack_targets: vec![AttackTarget::Player(P1), AttackTarget::Player(P2)],
         valid_attack_targets_by_attacker: None,

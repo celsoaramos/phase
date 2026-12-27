@@ -4003,6 +4003,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -11731,10 +11732,12 @@ fn spell_record_matches_type_filter(
 fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) -> bool {
     match prop {
         FilterProp::WithKeyword { value } => record.keywords.iter().any(|k| k == value),
-        FilterProp::HasKeywordKind { value } => record.keywords.iter().any(|k| k.kind() == *value),
+        FilterProp::HasKeywordKind { value } => {
+            record.keywords.iter().any(|k| value.is_found_in(k.kind()))
+        }
         FilterProp::WithoutKeyword { value } => !record.keywords.iter().any(|k| k == value),
         FilterProp::WithoutKeywordKind { value } => {
-            !record.keywords.iter().any(|k| k.kind() == *value)
+            !record.keywords.iter().any(|k| value.is_found_in(k.kind()))
         }
         // CR 303.4: "could enchant [target]" needs live target context and
         // Aura attachment legality; stack snapshots only record keyword values.
@@ -13867,13 +13870,20 @@ fn matches_filter_prop(
         // CR 603.10 + CR 608.2i: the kind answer comes from the object this door
         // holds, the same object WithKeyword reads; a Live door adds the live
         // object's off-zone grants.
+        // CR 702.29f: looking for cycling also finds typecycling.
         FilterProp::HasKeywordKind { value } => {
             crate::game::keywords::effective_keyword_kind_of(state, obj, held, *value)
+                || value.search_also_finds().is_some_and(|also| {
+                    crate::game::keywords::effective_keyword_kind_of(state, obj, held, also)
+                })
         }
         // CR 702: "without [keyword]" — negated keyword filter.
         FilterProp::WithoutKeyword { value } => !obj.has_keyword(value),
         FilterProp::WithoutKeywordKind { value } => {
             !crate::game::keywords::effective_keyword_kind_of(state, obj, held, *value)
+                && !value.search_also_finds().is_some_and(|also| {
+                    crate::game::keywords::effective_keyword_kind_of(state, obj, held, also)
+                })
         }
         // CR 122.1: Counter count threshold over `counters` (a specific type or
         // any type, summed). Dynamic thresholds (`QuantityRef::Variable { "X" }`)
@@ -15075,10 +15085,12 @@ fn zone_change_record_matches_property(
         // -------- Group 1: snapshot-derivable --------
         // CR 702: Keyword presence on the event-time object.
         FilterProp::WithKeyword { value } => record.keywords.iter().any(|k| k == value),
-        FilterProp::HasKeywordKind { value } => record.keywords.iter().any(|k| k.kind() == *value),
+        FilterProp::HasKeywordKind { value } => {
+            record.keywords.iter().any(|k| value.is_found_in(k.kind()))
+        }
         FilterProp::WithoutKeyword { value } => !record.keywords.iter().any(|k| k == value),
         FilterProp::WithoutKeywordKind { value } => {
-            !record.keywords.iter().any(|k| k.kind() == *value)
+            !record.keywords.iter().any(|k| value.is_found_in(k.kind()))
         }
         // CR 303.4: Requires live target context; zone-change snapshots cannot
         // prove attachment legality against a referenced target.

@@ -1711,6 +1711,7 @@ fn fmt_duration(d: &Duration) -> String {
             format!("until end of next turn ({})", fmt_player_scope(player))
         }
         Duration::UntilEndOfGrantedTurn { .. } => "until end of granted turn".to_string(),
+        Duration::UntilEndOfAddedPhase { .. } => "during that added phase".to_string(),
         Duration::UntilHostLeavesPlay => "while on battlefield".to_string(),
         Duration::WhileHostOnBattlefield => "while it remains on the battlefield".to_string(),
         Duration::WhileControllingHost => "while its controller controls the source".to_string(),
@@ -2582,6 +2583,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::CostXPaid => "X paid for this spell".into(),
         QuantityRef::KickerCount => "kicker payments for this spell".into(),
         QuantityRef::AdditionalCostPaymentCount => "additional cost payments for this spell".into(),
+        QuantityRef::AdditionalCostCountersRemoved => {
+            "counters removed for this spell's additional cost".into()
+        }
         QuantityRef::AdditionalCostPaymentCountFor {
             origin,
             origin_ordinal,
@@ -3618,8 +3622,12 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             target,
             attacker,
             duration,
+            scope,
         } => {
             d.push(("target".into(), fmt_target(target)));
+            if !scope.is_single() {
+                d.push(("scope".into(), format!("{scope:?}")));
+            }
             if let Some(attacker) = attacker {
                 d.push(("attacker".into(), format!("{attacker:?}")));
             }
@@ -5175,7 +5183,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             d.push(("target".into(), fmt_target(target)));
             d.push(("to".into(), fmt_target(recipient)));
         }
-        Effect::RemoveFromCombat { target } => {
+        Effect::RemoveFromCombat { target, .. } => {
             d.push(("target".into(), fmt_target(target)));
         }
         Effect::CopyTokenOf {
@@ -5235,7 +5243,8 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         }
         Effect::BecomeSaddled { target }
         | Effect::BecomeBlocked { target }
-        | Effect::ReselectAttackTarget { target }
+        | Effect::ReselectAttackTarget { target, .. }
+        | Effect::BecomeAttacking { target, .. }
         | Effect::PairWith { target } => {
             d.push(("target".into(), fmt_target(target)));
         }
@@ -6539,6 +6548,9 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
             }
             crate::types::ability::TextSubstitutionSpec::Chosen { .. } => {
                 "substitute chosen text word".into()
+            }
+            crate::types::ability::TextSubstitutionSpec::ChosenReplaced { with, .. } => {
+                format!("substitute chosen text word with {with}")
             }
         },
         ContinuousModification::AssignNoCombatDamage => "assign no combat damage".into(),
@@ -13316,6 +13328,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -14031,6 +14044,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::CostXPaid => ("CostXPaid", Handled),
         QuantityRef::KickerCount => ("KickerCount", Handled),
         QuantityRef::AdditionalCostPaymentCount => ("AdditionalCostPaymentCount", Handled),
+        QuantityRef::AdditionalCostCountersRemoved => ("AdditionalCostCountersRemoved", Handled),
         QuantityRef::AdditionalCostPaymentCountFor { .. } => {
             ("AdditionalCostPaymentCountFor", Handled)
         }

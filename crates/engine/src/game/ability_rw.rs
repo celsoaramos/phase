@@ -2342,6 +2342,7 @@ fn legacy_duration(x: &Duration) -> bool {
         | Duration::UntilNextTurnOf { .. }
         | Duration::UntilEndOfNextTurnOf { .. }
         | Duration::UntilEndOfGrantedTurn { .. }
+        | Duration::UntilEndOfAddedPhase { .. }
         | Duration::UntilNextStepOf { .. } => false,
     }
 }
@@ -2458,6 +2459,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::ColorsInCommandersColorIdentity
@@ -3464,9 +3466,10 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::GoadAll { target }
         | Effect::Detain { target, .. }
         | Effect::SetRoomDoorLock { target, .. }
-        | Effect::RemoveFromCombat { target }
+        | Effect::RemoveFromCombat { target, .. }
         | Effect::BecomeBlocked { target }
-        | Effect::ReselectAttackTarget { target }
+        | Effect::ReselectAttackTarget { target, .. }
+        | Effect::BecomeAttacking { target, .. }
         | Effect::ApplyPerpetual { target, .. }
         | Effect::TurnFaceUp { target }
         | Effect::TurnFaceDown { target, .. }
@@ -5373,6 +5376,7 @@ fn rw_duration(x: &Duration) -> RwProfile {
         // condition — reads the global `current_extra_turn`, neither
         // member-bound nor event-live.
         | Duration::UntilEndOfGrantedTurn { .. }
+        | Duration::UntilEndOfAddedPhase { .. }
         | Duration::Permanent => RwProfile::empty(),
         Duration::UntilNextTurnOf { player, .. }
         | Duration::UntilEndOfNextTurnOf { player, .. }
@@ -7193,7 +7197,7 @@ fn rw_effect(
         // a turn/combat-structure write, NOT the maximal-conservative fallback
         // that falsely conflicted (Gustcloak Savior / Lost in the Woods / Time
         // Bends to My Will).
-        Effect::RemoveFromCombat { target } => {
+        Effect::RemoveFromCombat { target, .. } => {
             let mut p = ext_write(StateKind::TurnStructure);
             flag_legacy_write_target(&mut p, target);
             (p, None)
@@ -7210,7 +7214,7 @@ fn rw_effect(
         // CR 508.7: reselecting what an attacking creature attacks rewrites its
         // combat attacked relation — a turn/combat-structure write, a no-op on a
         // non-attacker (mirrors BecomeBlocked above).
-        Effect::ReselectAttackTarget { target } => {
+        Effect::ReselectAttackTarget { target, .. } | Effect::BecomeAttacking { target, .. } => {
             let mut p = ext_write(StateKind::TurnStructure);
             flag_legacy_write_target(&mut p, target);
             (p, None)
@@ -7754,6 +7758,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::VoteCount { .. } => {
@@ -11571,6 +11576,7 @@ mod tests {
         for eff in [
             Effect::RemoveFromCombat {
                 target: TargetFilter::Any,
+                scope: EffectScope::Single,
             },
             Effect::SkipNextStep {
                 target: TargetFilter::Controller,
@@ -11598,6 +11604,7 @@ mod tests {
         let pos = cond(
             ra(Effect::RemoveFromCombat {
                 target: TargetFilter::Any,
+                scope: EffectScope::Single,
             }),
             AbilityCondition::TargetMatchesFilter {
                 filter: creature(),
@@ -11623,6 +11630,7 @@ mod tests {
         // RemoveFromCombat write alongside it DOES feed ⇒ conflict.
         let mut referent_vs_removal = ability_rw_profile(&ra(Effect::RemoveFromCombat {
             target: TargetFilter::Any,
+            scope: EffectScope::Single,
         }));
         referent_vs_removal.merge(rw_target_filter(
             &TargetFilter::AttackedPlayerOrPlaneswalker,

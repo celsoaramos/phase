@@ -793,7 +793,10 @@ fn render_net_effect_carrier_census() {
     // 246: + `Effect::MutualGainControlAll` (CR 613.1b; Reins of Power, Twist Allegiance). A
     // `TargetFilter` and a `ControllerRef`, neither of which reaches a `description`, so no
     // RENDER_DESCEND arm.
-    const EFFECT_VARIANT_PIN: usize = 246;
+    // 247: + `Effect::BecomeAttacking` (CR 508.4; Tahngarth, First Mate). A `TargetFilter`, an
+    // `EntryAttackDestination` and an `Option<PlayerFilter>`, none of which reaches a
+    // `description`, so no RENDER_DESCEND arm.
+    const EFFECT_VARIANT_PIN: usize = 247;
     /// `(enum header, pinned variant count, the ONE variant the net destructures)`.
     const PAYLOAD_ENUM_PINS: &[(&str, usize, &str)] = &[
         ("pub enum CastingPermission {", 7, "ExileWithAltCost"),

@@ -452,6 +452,49 @@ fn clause_names_that_combat(clause: &ClauseIr) -> bool {
     })
 }
 
+/// CR 611.2a + CR 500.8 + CR 608.2c: after an instruction of the same chain adds
+/// a combat phase, a later instruction's "that combat" names that added phase
+/// (Illusionist's Gambit: "After this phase, there is an additional combat
+/// phase. Each of those creatures attacks that combat if able."), not the
+/// combat in progress — so its end-of-combat window becomes the added phase's
+/// window, bound at resolution.
+#[inline(never)]
+fn bind_that_combat_to_added_phase(clauses: &mut [ClauseIr]) {
+    fn rebind(duration: &mut Option<Duration>) {
+        if matches!(duration, Some(Duration::UntilEndOfCombat)) {
+            *duration = Some(Duration::UntilEndOfAddedPhase { entry: None });
+        }
+    }
+    let mut added_combat = false;
+    for clause in clauses.iter_mut() {
+        if added_combat && clause_mentions_that_combat(clause) {
+            rebind(&mut clause.parsed.duration);
+            if let Effect::GenericEffect { duration, .. } = &mut clause.parsed.effect {
+                rebind(duration);
+            }
+        }
+        added_combat |= matches!(
+            clause.parsed.effect,
+            Effect::AdditionalPhase {
+                segment: TurnSegment::Phase(PhaseGroup::Combat),
+                ..
+            }
+        );
+    }
+}
+
+/// Whether the clause says "that combat" anywhere ("attacks that combat if
+/// able").
+fn clause_mentions_that_combat(clause: &ClauseIr) -> bool {
+    clause.source.fragment().is_some_and(|source| {
+        let lower = source.to_lowercase();
+        nom_primitives::scan_at_word_boundaries(&lower, |i| {
+            tag::<_, _, OracleError<'_>>("that combat").parse(i)
+        })
+        .is_some()
+    })
+}
+
 /// V2 is deliberately pinned to the two actual delayed-trigger producer fields.
 fn clause_installs_delayed_trigger(clause: &ClauseIr) -> bool {
     matches!(clause.parsed.effect, Effect::CreateDelayedTrigger { .. })
@@ -2320,6 +2363,7 @@ fn strip_for_each_chosen_target_prefix(
         // reselected on its own, with its own "you may".
         Effect::ReselectAttackTarget {
             target: TargetFilter::ParentTarget,
+            ..
         } => parsed.sub_ability.is_none(),
         _ => false,
     };
@@ -8394,6 +8438,7 @@ fn cast_this_way_rider_duration(duration: Duration) -> Option<Duration> {
         | Duration::UntilNextTurnOf { .. }
         | Duration::UntilEndOfNextTurnOf { .. }
         | Duration::UntilEndOfGrantedTurn { .. }
+        | Duration::UntilEndOfAddedPhase { .. }
         | Duration::UntilHostLeavesPlay
         | Duration::WhileHostOnBattlefield
         | Duration::WhileControllingHost
@@ -22707,6 +22752,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -29395,6 +29441,15 @@ fn parse_clause_ast(text: &str, ctx: &mut ParseContext) -> ClauseAst {
         }
     }
 
+    // CR 508.4: "~ is attacking <destination>" states a one-shot change of the
+    // creature's combat status, not a continuous characteristic: the
+    // imperative family lowers it to `Effect::BecomeAttacking`.
+    if imperative::parse_become_attacking(&text.to_lowercase()).is_some() {
+        return ClauseAst::Imperative {
+            text: text.to_string(),
+        };
+    }
+
     if let Some(ast) = try_parse_subject_predicate_ast(text, ctx) {
         return ast;
     }
@@ -33641,6 +33696,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::CostXPaid
             | QuantityRef::KickerCount
             | QuantityRef::AdditionalCostPaymentCount
+            | QuantityRef::AdditionalCostCountersRemoved
             | QuantityRef::AdditionalCostPaymentCountFor { .. }
             | QuantityRef::ConvokedCreatureCount
             | QuantityRef::TimesCostPaidThisResolution
@@ -57850,6 +57906,40 @@ fn rewrite_count_then_that_number(text: &str) -> Option<String> {
     Some(format!("{before}the number of {counted}{after}."))
 }
 
+/// CR 508.4 + CR 608.2c: "choose a <kinds> [that <player> is attacking]. ~ is
+/// attacking that <kinds>" (Tahngarth, First Mate) is one instruction: the
+/// choice is the destination of the attack the next sentence states, so fuse
+/// the pair into "~ is attacking a <kinds> [that <player> is attacking]",
+/// which `imperative::parse_become_attacking` lowers. The anaphor must repeat
+/// the chosen kinds.
+#[inline(never)]
+fn fuse_choose_then_is_attacking(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let (offset, choice, rest) =
+        nom_primitives::scan_at_word_boundaries_with_offset(&lower, |input| {
+            let (input, _) = tag::<_, _, OracleError<'_>>("choose a ").parse(input)?;
+            let (input, kinds) = recognize(alt((
+                tag("player, planeswalker, or battle"),
+                tag("player or planeswalker"),
+                tag("player"),
+            )))
+            .parse(input)?;
+            let (input, relative) = recognize(opt((
+                tag(" that "),
+                alt((tag("opponent"), tag("player"))),
+                tag(" is attacking"),
+            )))
+            .parse(input)?;
+            let (input, _) = (tag(". ~ is attacking that "), tag(kinds)).parse(input)?;
+            Ok((input, format!("~ is attacking a {kinds}{relative}")))
+        })?;
+    Some(format!(
+        "{}{choice}{}",
+        &text[..offset],
+        &text[text.len() - rest.len()..]
+    ))
+}
+
 /// CR 608.2c + CR 707.12: "Choose a <type> card exiled this way and copy it
 /// [N times]" (Chandra, Pyromaster) is two instructions: the choice, then the
 /// copy of the chosen card, whose "N times" belongs to the copy. Split the
@@ -58580,6 +58670,7 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::BecomeSaddled { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::SetClassLevel { .. }
         | Effect::AddRestriction { .. }
         | Effect::ReduceNextSpellCost { .. }
@@ -64485,6 +64576,8 @@ fn parse_effect_chain_ir_body(
     let text = chosen_then_copied.as_deref().unwrap_or(text);
     let counted_number = rewrite_count_then_that_number(text);
     let text = counted_number.as_deref().unwrap_or(text);
+    let chosen_attack = fuse_choose_then_is_attacking(text);
+    let text = chosen_attack.as_deref().unwrap_or(text);
     let passive_sacrifice = rewrite_each_creature_sacrificed_by_its_controller(text);
     let text = passive_sacrifice.as_deref().unwrap_or(text);
     let lower = text.to_ascii_lowercase();
@@ -66684,6 +66777,18 @@ fn parse_effect_chain_ir_body(
         } else {
             (condition, text, false)
         };
+        // CR 120.3 + CR 608.2c: "If <this object> deals damage to you this way,
+        // …" names the source as the gated clause's antecedent (Mishra's War
+        // Machine: "… tap it"), nearer than the damaged player.
+        let (condition, text, source_damage_gate) = if condition.is_none() {
+            match conditions::strip_source_dealt_you_damage_gate(&text) {
+                Some((cond, body)) => (Some(cond), body, true),
+                None => (None, text, false),
+            }
+        } else {
+            (condition, text, false)
+        };
+        let source_gate_named_source = source_gate_named_source || source_damage_gate;
         // CR 602.2a + CR 608.2c + CR 400.7: an activated ability's opening "If
         // <this object> is <zone>, …" gates its resolution on the source
         // incarnation it was activated from (Frenetic Sliver, Durkwood Tracker).
@@ -70220,6 +70325,9 @@ fn parse_effect_chain_ir_body(
             // binding; a mis-scoped bare "it" over a prior typed target
             // (Revelation of Power) still rewrites to the parent target here.
             && !binds_source_counter_pronoun
+            // CR 608.2c: the source-damage gate's subject is the source itself,
+            // the antecedent of the gated clause's bare "it".
+            && !source_damage_gate
             // CR 608.2c + CR 706.2: a guard that only compares the triggering
             // event's amount ("If the roll was 4 or higher") introduces no object,
             // so a bare "it" in the clause it gates keeps the referent the trigger
@@ -72513,6 +72621,7 @@ fn parse_effect_chain_ir_body(
     // leading-host-lifetime pass rewrites every `parsed`, so a later position would fold a different
     // sequence than the chunk loop built.
     resolve_delayed_payload_placements(builder.clauses_mut(), kind);
+    bind_that_combat_to_added_phase(builder.clauses_mut());
 
     // CR 603.12 + CR 603.12a: over the finished sequence, so repetition printed
     // anywhere in the chain is seen.
@@ -74294,6 +74403,62 @@ fn parse_declared_player_target_probe(input: &str) -> OracleResult<'_, ()> {
 }
 
 fn extract_resolution_unless_pay_modifier(
+    text: &str,
+    player_scope: Option<&PlayerFilter>,
+) -> (String, Option<UnlessPayModifier>) {
+    let (cleaned, mut modifier) = extract_resolution_unless_pay_modifier_raw(text, player_scope);
+    if let Some(modifier) = modifier.as_mut() {
+        rebind_untargeted_pronoun_in_unless_life_cost(&cleaned, modifier);
+    }
+    (cleaned, modifier)
+}
+
+/// CR 608.2c + CR 119.4: "its" in "unless they pay life equal to its <value>"
+/// names the object the punished instruction acts on. The shared life-cost
+/// reader defaults it to the instruction's object target (Essence Vortex:
+/// "destroy target creature unless … its toughness"). When the instruction
+/// declares no target and acts on the pronoun "it" (Wand of Ith: "the player
+/// discards it unless they pay life equal to its mana value"), its antecedent
+/// is the object an earlier instruction of the same ability introduced (the
+/// revealed card), so the reference is demonstrative — fixed by the text and
+/// never rebound to a clause subject.
+fn rebind_untargeted_pronoun_in_unless_life_cost(
+    effect_text: &str,
+    modifier: &mut UnlessPayModifier,
+) {
+    let AbilityCost::PayLife {
+        amount: QuantityExpr::Ref { qty },
+    } = &mut modifier.cost
+    else {
+        return;
+    };
+    let scope = match qty {
+        QuantityRef::ObjectManaValue { scope }
+        | QuantityRef::Toughness { scope }
+        | QuantityRef::Power { scope, .. } => scope,
+        _ => return,
+    };
+    if *scope != ObjectScope::Target {
+        return;
+    }
+    let lower = effect_text
+        .trim()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let acts_on_pronoun = nom_primitives::scan_last_at_word_boundaries(&lower, |i| {
+        tag::<_, _, OracleError<'_>>("it").parse(i)
+    })
+    .is_some_and(|(_, rest)| rest.is_empty());
+    let declares_target = nom_primitives::scan_at_word_boundaries(&lower, |i| {
+        tag::<_, _, OracleError<'_>>("target").parse(i)
+    })
+    .is_some();
+    if acts_on_pronoun && !declares_target {
+        *scope = ObjectScope::Demonstrative;
+    }
+}
+
+fn extract_resolution_unless_pay_modifier_raw(
     text: &str,
     player_scope: Option<&PlayerFilter>,
 ) -> (String, Option<UnlessPayModifier>) {

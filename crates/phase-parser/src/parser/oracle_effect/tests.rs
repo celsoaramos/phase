@@ -12003,9 +12003,22 @@ fn katara_non_payment_unless_unchanged_by_hoist_decline() {
         "{:?}",
         defs[0].effect
     );
-    assert_eq!(
-        unimplemented_name(defs[1]),
-        Some("Unsupported unless clause")
+    // CR 608.2c + CR 601.2b: not a payment — the discard is gated on the
+    // additional cost not having been paid.
+    assert!(defs[1].unless_pay.is_none());
+    assert!(
+        matches!(&*defs[1].effect, Effect::Discard { .. }),
+        "{:?}",
+        defs[1].effect
+    );
+    assert!(
+        matches!(
+            &defs[1].condition,
+            Some(AbilityCondition::Not { condition })
+                if matches!(**condition, AbilityCondition::AdditionalCostPaid { .. })
+        ),
+        "{:?}",
+        defs[1].condition
     );
 }
 
@@ -12225,69 +12238,51 @@ fn frightful_delusion_that_player_discard_stays_bound_and_unconditional() {
 }
 
 /// CR 118.12a + CR 608.2c: the honesty rule is class-level — an unless-outcome head
-/// ("If it deals damage to you this way,") that lowers to no condition fails closed,
-/// instead of tapping the creature every upkeep.
+/// that lowers to no condition fails closed, instead of tapping the creature every
+/// upkeep. Mishra's War Machine and Minion of Leshrac ("If it deals damage to you
+/// this way, tap it") now lower to a real gate
+/// (`source_dealt_you_damage_this_way_gates_a_self_tap`); an unrecognized outcome
+/// head on the same shape must still be refused.
 #[test]
 fn unless_outcome_continuation_without_condition_fails_closed() {
-    let cards: [(&str, &str, &[&str], &[&str]); 2] = [
-        (
-            "Mishra's War Machine",
-            "Banding (Any creatures with banding, and up to one without, can attack in a band. \
-             Bands are blocked as a group. If any creatures with banding you control are \
-             blocking or being blocked by a creature, you divide that creature's combat \
-             damage, not its controller, among any of the creatures it's being blocked by or \
-             is blocking.)\nAt the beginning of your upkeep, this creature deals 3 damage to \
-             you unless you discard a card. If it deals damage to you this way, tap it.",
-            &["Banding"],
-            &["Artifact", "Creature"],
-        ),
-        (
-            "Minion of Leshrac",
-            "Protection from black\nAt the beginning of your upkeep, this creature deals 5 \
-             damage to you unless you sacrifice a creature other than this creature. If this \
-             creature deals damage to you this way, tap it.\n{T}: Destroy target creature or \
-             land.",
-            &["Protection"],
-            &["Creature"],
-        ),
-    ];
-    for (name, text, keywords, types) in cards {
-        let parsed = parse_card(text, name, keywords, types);
-        let upkeep = parsed
-            .triggers
+    let text = "At the beginning of your upkeep, this creature deals 3 damage to you \
+                unless you discard a card. If it deals combat damage to you this way, tap it.";
+    let name = "Unrecognized outcome fixture";
+    let parsed = parse_card(text, name, &[], &["Creature"]);
+    let upkeep = parsed
+        .triggers
+        .iter()
+        .find(|t| t.mode == TriggerMode::Phase)
+        .unwrap_or_else(|| panic!("{name}: upkeep trigger"));
+    let defs = chain_defs(upkeep.execute.as_deref().expect("execute"));
+    // Reach guard: the unless-bearing damage clause is in the same chain.
+    assert!(
+        defs.iter()
+            .any(|def| matches!(*def.effect, Effect::DealDamage { .. })
+                && def.unless_pay.is_some()),
+        "{name}: {defs:#?}"
+    );
+    let dropped = defs
+        .iter()
+        .find_map(|def| match &*def.effect {
+            Effect::Unimplemented { name, description }
+                if name == "unless_paid_continuation_dropped" =>
+            {
+                description.as_deref()
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{name}: the tap continuation must fail closed: {defs:#?}"));
+    assert!(
+        dropped.ends_with("deals combat damage to you this way, tap it"),
+        "{name}: {dropped:?}"
+    );
+    assert!(
+        !defs
             .iter()
-            .find(|t| t.mode == TriggerMode::Phase)
-            .unwrap_or_else(|| panic!("{name}: upkeep trigger"));
-        let defs = chain_defs(upkeep.execute.as_deref().expect("execute"));
-        // Reach guard: the unless-bearing damage clause is in the same chain.
-        assert!(
-            defs.iter()
-                .any(|def| matches!(*def.effect, Effect::DealDamage { .. })
-                    && def.unless_pay.is_some()),
-            "{name}: {defs:#?}"
-        );
-        let dropped = defs
-            .iter()
-            .find_map(|def| match &*def.effect {
-                Effect::Unimplemented { name, description }
-                    if name == "unless_paid_continuation_dropped" =>
-                {
-                    description.as_deref()
-                }
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("{name}: the tap continuation must fail closed: {defs:#?}"));
-        assert!(
-            dropped.ends_with("deals damage to you this way, tap it"),
-            "{name}: {dropped:?}"
-        );
-        assert!(
-            !defs
-                .iter()
-                .any(|def| matches!(*def.effect, Effect::SetTapState { .. })),
-            "{name}: no unconditional tap may survive"
-        );
-    }
+            .any(|def| matches!(*def.effect, Effect::SetTapState { .. })),
+        "{name}: no unconditional tap may survive"
+    );
 }
 
 #[test]
@@ -32905,6 +32900,7 @@ fn force_block_with_named_target_preserves_generic_requirement() {
                 target: TargetFilter::Typed(_),
                 attacker: None,
                 duration: Duration::UntilEndOfTurn,
+                scope: crate::types::ability::EffectScope::Single,
             }
         ),
         "Expected generic ForceBlock with turn duration, got {:?}",
@@ -34245,6 +34241,7 @@ fn force_block_with_self_ref() {
                 target: TargetFilter::Typed(_),
                 attacker: Some(crate::types::ability::ForceBlockAttackerRef::Source),
                 duration: Duration::UntilEndOfTurn,
+                scope: crate::types::ability::EffectScope::Single,
             }
         ),
         "Expected ForceBlock with typed target, got {:?}",
@@ -34288,6 +34285,7 @@ fn force_block_blocks_it_this_combat() {
                 target: TargetFilter::Typed(_),
                 attacker: Some(crate::types::ability::ForceBlockAttackerRef::EventSource),
                 duration: Duration::UntilEndOfCombat,
+                scope: crate::types::ability::EffectScope::Single,
             }
         ),
         "Expected ForceBlock with typed target, got {:?}",
@@ -34314,6 +34312,7 @@ fn force_block_that_triggered_creature_this_combat_preserves_event_referent() {
                 target: TargetFilter::Typed(_),
                 attacker: Some(crate::types::ability::ForceBlockAttackerRef::EventSource),
                 duration: Duration::UntilEndOfCombat,
+                scope: crate::types::ability::EffectScope::Single,
             }
         ),
         "Expected an event-bound combat force block, got {:?}",
@@ -39868,7 +39867,8 @@ fn gollum_scheming_guide_guess_sequence_has_no_unimplemented() {
             matches!(
                 node.effect.as_ref(),
                 Effect::RemoveFromCombat {
-                    target: TargetFilter::SelfRef
+                    target: TargetFilter::SelfRef,
+                    scope: EffectScope::Single,
                 }
             )
         })
@@ -39907,6 +39907,105 @@ fn gollum_scheming_guide_guess_sequence_has_no_unimplemented() {
             )
         }),
         "otherwise branch should also make Gollum unable to be blocked: {else_branch:#?}"
+    );
+}
+
+/// CR 506.4 + CR 115.1: "remove all <type phrase> from combat" names a
+/// population (`EffectScope::All`, no target slot); "remove target ... from
+/// combat" keeps its single target.
+#[test]
+fn remove_all_typed_creatures_from_combat_is_a_mass_removal() {
+    let def = parse_effect_chain(
+        "Remove all attacking creatures from combat and untap them.",
+        AbilityKind::Spell,
+    );
+    let Effect::RemoveFromCombat { target, scope } = def.effect.as_ref() else {
+        panic!("mass removal head: {def:#?}");
+    };
+    assert_eq!(*scope, EffectScope::All, "{def:#?}");
+    let TargetFilter::Typed(typed) = target else {
+        panic!("population filter: {target:?}");
+    };
+    assert!(
+        typed
+            .properties
+            .iter()
+            .any(|prop| matches!(prop, FilterProp::Attacking { .. })),
+        "attacking population: {typed:?}"
+    );
+    assert!(
+        def.effect.target_filter().is_none(),
+        "a mass removal surfaces no target slot"
+    );
+    let untap = def.sub_ability.as_deref().expect("untap them");
+    assert!(
+        matches!(
+            untap.effect.as_ref(),
+            Effect::SetTapState {
+                target: TargetFilter::ParentTarget,
+                scope: EffectScope::Single,
+                ..
+            }
+        ),
+        "{untap:#?}"
+    );
+
+    let single = parse_effect_chain(
+        "Remove target attacking creature from combat.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(
+            single.effect.as_ref(),
+            Effect::RemoveFromCombat {
+                scope: EffectScope::Single,
+                ..
+            }
+        ),
+        "{single:#?}"
+    );
+}
+
+/// CR 611.2a + CR 500.8: after "there is an additional combat phase", a
+/// duration that names "that combat" lasts until the end of the ADDED phase
+/// (Illusionist's Gambit), bound at resolution; without "that combat" the
+/// ordinary "until end of combat" stays as written.
+#[test]
+fn that_combat_durations_bind_to_the_added_combat_phase() {
+    let def = parse_effect_chain(
+        "Remove all attacking creatures from combat and untap them. After this phase, \
+         there is an additional combat phase. Each of those creatures attacks that combat \
+         if able. They can't attack you or planeswalkers you control that combat.",
+        AbilityKind::Spell,
+    );
+    let mut nodes = Vec::new();
+    collect_ability_nodes(&def, &mut nodes);
+    let added = nodes
+        .iter()
+        .position(|node| matches!(node.effect.as_ref(), Effect::AdditionalPhase { .. }))
+        .unwrap_or_else(|| panic!("additional combat: {def:#?}"));
+    let after = &nodes[added + 1..];
+    assert_eq!(after.len(), 2, "{def:#?}");
+    for node in after {
+        assert_eq!(
+            node.duration,
+            Some(Duration::UntilEndOfAddedPhase { entry: None }),
+            "{node:#?}"
+        );
+    }
+
+    let control = parse_effect_chain(
+        "Untap all creatures you control. After this phase, there is an additional \
+         combat phase. Creatures you control get +1/+0 until end of combat.",
+        AbilityKind::Spell,
+    );
+    let mut nodes = Vec::new();
+    collect_ability_nodes(&control, &mut nodes);
+    assert!(
+        !nodes
+            .iter()
+            .any(|node| matches!(node.duration, Some(Duration::UntilEndOfAddedPhase { .. }))),
+        "{control:#?}"
     );
 }
 
@@ -40295,6 +40394,76 @@ fn strip_unless_entered_suffix_strips_correctly() {
         "Should produce Not(SourceEnteredThisTurn) condition"
     );
     assert_eq!(text, "discard a card");
+}
+
+/// CR 608.2c: "<verb> ~ unless it <predicate>" — "it" takes the clause's own
+/// object, the source, as antecedent (Instill Furor); "it" after any other
+/// object ("destroy target creature unless it …") reads that referent, as
+/// does "that creature" (Insubordination).
+/// CR 608.2c + CR 601.2b: "unless her additional cost was paid" (Katara,
+/// Seeking Revenge) negates the additional-cost gate; "her" / "his" read like
+/// "its".
+#[test]
+fn strip_unless_additional_cost_was_paid_negates_the_cost_gate() {
+    let mut ctx = ParseContext::default();
+    for pronoun in ["her", "its"] {
+        let text = format!("discard a card unless {pronoun} additional cost was paid");
+        let (strip, effect) = strip_unless_entered_suffix(&text, &mut ctx);
+        assert_eq!(effect, "discard a card");
+        assert!(
+            matches!(
+                strip,
+                UnlessSuffixStrip::Parsed(AbilityCondition::Not { ref condition })
+                    if matches!(**condition, AbilityCondition::AdditionalCostPaid { .. })
+            ),
+            "{pronoun}: {strip:?}"
+        );
+    }
+}
+
+#[test]
+fn strip_unless_self_anaphor_reads_the_source_predicate() {
+    let (strip, text) = strip_unless_entered_suffix(
+        "sacrifice ~ unless it attacked this turn",
+        &mut ParseContext::default(),
+    );
+    let UnlessSuffixStrip::Parsed(AbilityCondition::Not { condition }) = strip else {
+        panic!("expected a negated source gate, got {strip:?}");
+    };
+    let AbilityCondition::SourceMatchesFilter {
+        filter: TargetFilter::Typed(tf),
+    } = condition.as_ref()
+    else {
+        panic!("expected a source filter, got {condition:?}");
+    };
+    assert!(
+        tf.properties
+            .iter()
+            .any(|p| matches!(p, FilterProp::AttackedThisTurn { .. })),
+        "{tf:?}"
+    );
+    assert_eq!(text, "sacrifice ~");
+
+    for line in [
+        "destroy target creature unless it attacked this turn",
+        "~ deals 2 damage to that player unless that creature attacked this turn",
+    ] {
+        let (strip, _) = strip_unless_entered_suffix(line, &mut ParseContext::default());
+        let UnlessSuffixStrip::Parsed(AbilityCondition::Not { condition }) = strip else {
+            panic!("{line}: expected a negated referent gate, got {strip:?}");
+        };
+        assert!(
+            matches!(
+                condition.as_ref(),
+                AbilityCondition::TargetMatchesFilter {
+                    filter: TargetFilter::Typed(tf),
+                    subject: ObjectScope::Target,
+                    ..
+                } if tf.properties.iter().any(|p| matches!(p, FilterProp::AttackedThisTurn { .. }))
+            ),
+            "{line}: {condition:?}"
+        );
+    }
 }
 
 #[test]
@@ -77833,6 +78002,37 @@ fn resolution_unless_target_opponent_pays_life() {
     );
 }
 
+/// CR 608.2c + CR 119.4 + CR 202.3: "its" in a life unless-cost names the
+/// punished instruction's object — its declared target (Essence Vortex), or,
+/// for an untargeted "… it", the earlier instruction's object (Wand of Ith's
+/// revealed card), read as a demonstrative.
+#[test]
+fn resolution_unless_life_equal_to_its_value_follows_the_instruction_object() {
+    let life_scope = |text: &str| {
+        let (_, modifier) = extract_resolution_unless_pay_modifier(text, None);
+        match modifier.map(|m| m.cost) {
+            Some(AbilityCost::PayLife {
+                amount:
+                    QuantityExpr::Ref {
+                        qty:
+                            QuantityRef::ObjectManaValue { scope } | QuantityRef::Toughness { scope },
+                    },
+            }) => scope,
+            other => panic!("unexpected cost {other:?}"),
+        }
+    };
+    assert_eq!(
+        life_scope("The player discards it unless they pay life equal to its mana value."),
+        ObjectScope::Demonstrative
+    );
+    assert_eq!(
+        life_scope(
+            "Destroy target creature unless its controller pays life equal to its toughness."
+        ),
+        ObjectScope::Target
+    );
+}
+
 /// Negative guards: the existing anaphoric/scope payers must be unchanged by
 /// the new declared-target arms. "any player pays" stays `AllPlayers`;
 /// "you pay" stays `Controller`.
@@ -84637,6 +84837,7 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::Conjure { .. }
         | Effect::CreateCardCopyByName { .. }
         | Effect::ApplyPerpetual { .. }

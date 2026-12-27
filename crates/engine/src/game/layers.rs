@@ -60,7 +60,7 @@ use crate::types::game_state::{
     DayNight, GameState, LayersDirty, StaticGateKey, TransientContinuousEffect,
     TransientContinuousEffectBindings,
 };
-use crate::types::identifiers::{ExtraTurnId, ObjectId, ObjectIncarnationRef};
+use crate::types::identifiers::{ExtraPhaseId, ExtraTurnId, ObjectId, ObjectIncarnationRef};
 use crate::types::keywords::{Keyword, ProtectionTarget};
 use crate::types::layers::{
     ActiveContinuousEffect, Layer, ProtectionGrantOccurrence, ProtectionRiderGrant,
@@ -830,6 +830,9 @@ fn permission_duration_expires_at(
         // CR 611.2a: the granted-turn window is never a seam expiry; the
         // bound turn's end and both skip sites retire it (`turns.rs`).
         Duration::UntilEndOfGrantedTurn { .. } => false,
+        // CR 611.2a + CR 500.8: neither is the added-phase window; the turn
+        // boundary retires it (`turns.rs`).
+        Duration::UntilEndOfAddedPhase { .. } => false,
         Duration::UntilNextStepOf { step, player } => {
             PermissionSeam::for_step(*step) == Some(seam)
                 && permission_scope_selects(player, keyed, active_player)
@@ -926,6 +929,8 @@ pub(crate) fn casting_permission_duration_is_enforceable(
         // CR 611.2a: the granted-turn window is unrepresentable on a casting
         // permission — refused, fail-closed.
         Duration::UntilEndOfGrantedTurn { .. } => false,
+        // CR 611.2a + CR 500.8: so is the added-phase window.
+        Duration::UntilEndOfAddedPhase { .. } => false,
     }
 }
 
@@ -1361,6 +1366,7 @@ pub(crate) fn prune_lapsed_host_bound_casting_permissions(state: &mut GameState)
                 | Duration::UntilNextTurnOf { .. }
                 | Duration::UntilEndOfNextTurnOf { .. }
                 | Duration::UntilEndOfGrantedTurn { .. }
+                | Duration::UntilEndOfAddedPhase { .. }
                 | Duration::UntilNextStepOf { .. }
                 | Duration::ForAsLongAs { .. }
                 | Duration::UntilSourceExilesAnotherCard
@@ -5382,6 +5388,7 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::BattlefieldEntriesThisTurn { .. }
@@ -5820,6 +5827,7 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -10716,12 +10724,29 @@ pub(crate) fn granted_turn_window_holds(state: &GameState, turn: Option<ExtraTur
     turn.is_some_and(|bound| state.current_extra_turn == Some(bound))
 }
 
-/// CR 611.2a + CR 500.7: whether a transient effect's granted-turn duration
-/// still holds. Every other duration holds here — this predicate answers only
-/// the granted-turn window.
+/// CR 611.2a + CR 500.8: whether added phase `entry` is in progress — the
+/// single authority for every `UntilEndOfAddedPhase` reading. The window holds
+/// while that phase's unit is one of the added units the current step is
+/// inside (`turns::take_scheduled_successor` records a unit as it is taken and
+/// drops it when the unit's final step ends), so the phase in progress when
+/// the effect was created is not "that combat". `None` never holds
+/// (fail-closed).
+pub(crate) fn added_phase_window_holds(state: &GameState, entry: Option<ExtraPhaseId>) -> bool {
+    entry.is_some_and(|bound| {
+        state
+            .extra_phase_resume
+            .iter()
+            .any(|unit| unit.entry == bound)
+    })
+}
+
+/// CR 611.2a + CR 500.7 + CR 500.8: whether a transient effect's granted-turn
+/// or added-phase duration still holds. Every other duration holds here — this
+/// predicate answers only those two windows.
 pub(crate) fn granted_turn_duration_window_holds(state: &GameState, duration: &Duration) -> bool {
     match duration {
         Duration::UntilEndOfGrantedTurn { turn } => granted_turn_window_holds(state, *turn),
+        Duration::UntilEndOfAddedPhase { entry } => added_phase_window_holds(state, *entry),
         _ => true,
     }
 }
@@ -10766,6 +10791,7 @@ fn host_bound_duration_holds(
         | Duration::UntilNextTurnOf { .. }
         | Duration::UntilEndOfNextTurnOf { .. }
         | Duration::UntilEndOfGrantedTurn { .. }
+        | Duration::UntilEndOfAddedPhase { .. }
         | Duration::UntilNextStepOf { .. }
         // CR 611.2b: `transient_duration_holds` owns this reading.
         | Duration::ForAsLongAs { .. }
@@ -13037,6 +13063,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::CantHaveKeyword { .. }
         | StaticMode::CantWinTheGame
         | StaticMode::CantLoseTheGame
+        | StaticMode::ChoosesCombatDeclaration { .. }
         | StaticMode::LegendRuleDoesntApply
         | StaticMode::SpeedCanIncreaseBeyondFour
         | StaticMode::DefilerCostReduction { .. }

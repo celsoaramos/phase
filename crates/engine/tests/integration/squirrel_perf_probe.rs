@@ -99,6 +99,7 @@ fn probe_squirrel_board() {
     let mut da = state.clone();
     da.waiting_for = WaitingFor::DeclareAttackers {
         player: active,
+        declaring_for: None,
         valid_attacker_ids,
         valid_attack_targets,
         valid_attack_targets_by_attacker: None,
@@ -225,6 +226,7 @@ fn probe_declare_blockers() {
 
     state.waiting_for = WaitingFor::DeclareBlockers {
         player: defender,
+        declaring_for: None,
         valid_blocker_ids,
         valid_block_targets: vbt,
         block_requirements: std::collections::HashMap::new(),

@@ -667,6 +667,7 @@
     "onlyForSpellProperty": "Nur zum Wirken von Zaubersprüchen mit einer bestimmten Eigenschaft ausgeben",
     "impossible": "Dieses Mana kann nicht ausgegeben werden",
     "convokePayment": "Beschwörbeitrag-Bezahlung",
+    "notForGenericMana": "Bezahlt keine generischen Kosten",
     "grantsProperty": "Verleiht dem Zauberspruch eine Eigenschaft",
     "grantCantBeCountered": "Für diesen Zauberspruch ausgeben, damit er nicht neutralisiert werden kann"
   },
@@ -1324,6 +1325,7 @@
       },
       "impossible": "Dieses Mana kann nicht ausgegeben werden.",
       "convokePayment": "Nur für diese Einberufen-Zahlung.",
+      "notForGenericMana": "Kann nicht ausgegeben werden, um generische Manakosten zu bezahlen.",
       "anySpell": "beliebige"
     },
     "defiler": {

@@ -651,6 +651,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         // CR 725.1: crowning a player OTHER than yourself ("target opponent
         // becomes the monarch"). Whether handing out the designation helps you
         // is card-specific — Jared Carthalion wants an opponent crowned so it
@@ -2809,6 +2810,7 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::CantHaveKeyword { .. }
         | StaticMode::CantWinTheGame
         | StaticMode::CantLoseTheGame
+        | StaticMode::ChoosesCombatDeclaration { .. }
         | StaticMode::LegendRuleDoesntApply
         | StaticMode::SpeedCanIncreaseBeyondFour
         | StaticMode::DefilerCostReduction { .. }
@@ -3816,6 +3818,7 @@ This creature can't be blocked by creatures with power 2 or less."#,
             target: TargetFilter::ParentTarget,
             attacker: None,
             duration: Duration::UntilEndOfTurn,
+            scope: engine::types::ability::EffectScope::Single,
         };
         for rider in [set_tap_state(), pump_all(), forced_block] {
             assert_eq!(beside_a_pump(&rider), Whole, "{rider:?} rides a pump");

@@ -569,6 +569,7 @@ fn grants_extra_vote_session_forces_the_extra_ballot() {
         let state = runner.state_mut();
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: P0,
+            declaring_for: None,
             valid_attacker_ids: vec![emissary],
             valid_attack_targets: vec![AttackTarget::Player(P1)],
             valid_attack_targets_by_attacker: None,

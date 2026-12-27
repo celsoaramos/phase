@@ -10,14 +10,13 @@ use nom::combinator::{
 };
 use nom::error::ParseError;
 use nom::multi::{many0, many1, many_till, separated_list0, separated_list1};
-use nom::sequence::{pair, preceded, terminated};
+use nom::sequence::{delimited, pair, preceded, terminated};
 use nom::Parser;
 
 use super::counter::{
-    parse_counter_anaphor, remove_counter_exact_selection_count,
-    remove_counter_exact_target_multi_target, try_parse_double_effect,
-    try_parse_move_counters_from, try_parse_multiply_pt_effect, try_parse_put_counter,
-    try_parse_remove_counter,
+    parse_counter_anaphor, remove_counter_exact_target_multi_target,
+    remove_counter_object_selection, try_parse_double_effect, try_parse_move_counters_from,
+    try_parse_multiply_pt_effect, try_parse_put_counter, try_parse_remove_counter,
 };
 use super::lower::{
     parse_multi_target_count_expr, parse_where_x_quantity_expression_with_owner,
@@ -57,6 +56,7 @@ use crate::parser::oracle_static::{
     parse_quoted_ability_modifications,
 };
 use crate::types::ability::AttackRelationReading;
+use crate::types::ability::EntryAttackDestination;
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, AbilityKind, AttachCardinality,
     AttachSelection, AttachmentReferent, BounceSelection, CardDisclosure, CardSelectionMode,
@@ -1615,6 +1615,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::ChooseOneOf { .. }
             | Effect::SetSchemeInMotion { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::Unimplemented { .. } => {}
         }
     }
@@ -1899,7 +1900,7 @@ fn parse_loyalty_symbol_effect(lower: &str) -> Option<ImperativeFamilyAst> {
                 count: QuantityExpr::Fixed { value: delta.abs() },
                 target: TargetFilter::SelfRef,
                 scope: EffectScope::Single,
-                exact_selection: None,
+                selection: None,
                 multi_target: None,
             },
         )),
@@ -13852,12 +13853,24 @@ fn parse_no_longer_suspected_ast(lower: &str) -> Option<Effect> {
 /// CR 506.4: Parse "remove [target] from combat" patterns.
 /// Matches: "remove it from combat", "remove ~ from combat",
 /// "remove target [creature] from combat", "remove that creature from combat".
-fn parse_remove_from_combat_ast(lower: &str, ctx: &mut ParseContext) -> Option<TargetFilter> {
+fn parse_remove_from_combat_ast(
+    lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<(TargetFilter, EffectScope)> {
     // Strip the "remove " prefix
     let (rest, _) = tag::<_, _, OracleError<'_>>("remove ").parse(lower).ok()?;
     // Check that "from combat" appears in the remainder
     let from_combat_pos = rest.find("from combat")?;
     let subject = rest[..from_combat_pos].trim();
+    // CR 506.4 + CR 115.1: "remove all <type phrase> from combat"
+    // (Illusionist's Gambit) names a population, not a target.
+    if let Ok((population, _)) = tag::<_, _, OracleError<'_>>("all ").parse(subject) {
+        let (filter, leftover) = parse_type_phrase_folding(population);
+        if filter == TargetFilter::Any || !leftover.trim().is_empty() {
+            return None;
+        }
+        return Some((filter, EffectScope::All));
+    }
     // Resolve the subject to a target filter
     let target = match subject {
         "it" | "that creature" | "that land" | "that permanent" => TargetFilter::ParentTarget,
@@ -13881,7 +13894,7 @@ fn parse_remove_from_combat_ast(lower: &str, ctx: &mut ParseContext) -> Option<T
             tf
         }
     };
-    Some(target)
+    Some((target, EffectScope::Single))
 }
 
 /// Parse a possessive determiner from a fixed set of MTG Oracle variants.
@@ -18667,24 +18680,33 @@ fn assimilate_card_chain(target: TargetFilter, origin: Option<Zone>) -> AbilityD
 }
 
 /// CR 508.7 + CR 115.1: recognize "reselect which player or permanent
-/// <target phrase> is attacking" and return the phrase's target filter.
+/// <subject> is attacking" / "reselect which player <subject> is attacking"
+/// and return the subject's filter with the destination kinds it may pick.
 ///
-/// Anchored on `tag("reselect which ")` + `tag("player or permanent ")`, with
-/// the subject running up to the terminal " is attacking" and an optional
-/// period before end of input. The target phrase itself is delegated to
+/// Anchored on `tag("reselect which ")` + the destination phrase ("player or
+/// permanent " → any defender; "player " → CR 506.3 players only), with the
+/// subject running up to the terminal " is attacking" and an optional period
+/// before end of input. The target phrase itself is delegated to
 /// `parse_target_with_ctx`, the shared target-phrase authority.
 ///
 /// Fails closed (returns `None`, so the caller falls through to the imperative
 /// `Effect::Unimplemented` fallback and coverage stays red) when the subject is
-/// not an announced target, when the target phrase leaves an unconsumed
-/// remainder, or when it does not resolve to a typed filter. This keeps the
-/// per-attacker "for each attacking creature, you may reselect … that
-/// creature" (Windshaper Planetar, Tuvok) and the player-only "reselect which
-/// player ~ is attacking" (Capricopian) shapes reporting as unsupported.
-fn parse_reselect_attack_target(lower: &str, ctx: &mut ParseContext) -> Option<TargetFilter> {
-    let (rest, _) = (
+/// neither an anaphor this production binds nor an announced target, when the
+/// target phrase leaves an unconsumed remainder, or when it does not resolve to
+/// a typed filter.
+fn parse_reselect_attack_target(
+    lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<(TargetFilter, EntryAttackDestination)> {
+    let (rest, (_, destination)) = (
         tag::<_, _, OracleError<'_>>("reselect which "),
-        tag("player or permanent "),
+        alt((
+            value(
+                EntryAttackDestination::AnyDefender,
+                tag("player or permanent "),
+            ),
+            value(EntryAttackDestination::PlayerOnly, tag("player ")),
+        )),
     )
         .parse(lower.trim())
         .ok()?;
@@ -18699,20 +18721,74 @@ fn parse_reselect_attack_target(lower: &str, ctx: &mut ParseContext) -> Option<T
     // CR 608.2c: "that creature" names the member of the enclosing "for each
     // attacking creature" / "for each of them" loop (Windshaper Planetar,
     // Tuvok), which the loop driver binds as the parent target each iteration.
-    // "~" (Capricopian) stays red: its reselection is activated by the attacked
-    // player, which the engine does not model.
-    if all_consuming(tag::<_, _, OracleError<'_>>("that creature"))
-        .parse(subject)
-        .is_ok()
+    // CR 201.5: "~" names the ability's own source (Capricopian).
+    if let Ok((_, anaphor)) = all_consuming(alt((
+        value(
+            TargetFilter::ParentTarget,
+            tag::<_, _, OracleError<'_>>("that creature"),
+        ),
+        value(TargetFilter::SelfRef, tag("~")),
+    )))
+    .parse(subject)
     {
-        return Some(TargetFilter::ParentTarget);
+        return Some((anaphor, destination));
     }
     // Otherwise only an announced target is claimed.
     peek(tag::<_, _, OracleError<'_>>("target "))
         .parse(subject)
         .ok()?;
     let (target, remainder) = parse_target_with_ctx(subject, ctx);
-    (remainder.trim().is_empty() && !matches!(target, TargetFilter::Any)).then_some(target)
+    (remainder.trim().is_empty() && !matches!(target, TargetFilter::Any))
+        .then_some((target, destination))
+}
+
+/// CR 506.3: the destination kinds a "player or planeswalker"-style phrase
+/// names, longest alternative first.
+fn parse_attack_destination_kind(input: &str) -> OracleResult<'_, EntryAttackDestination> {
+    alt((
+        value(
+            EntryAttackDestination::AnyDefender,
+            tag("player, planeswalker, or battle"),
+        ),
+        value(
+            EntryAttackDestination::PlayerOrPlaneswalker,
+            tag("player or planeswalker"),
+        ),
+        value(EntryAttackDestination::PlayerOnly, tag("player")),
+    ))
+    .parse(input)
+}
+
+/// CR 508.4 + CR 508.6: recognize "~ is attacking a <kinds> [that <player> is
+/// attacking]" — the statement that the source creature is attacking a
+/// destination chosen among the named kinds, narrowed to what the anaphoric
+/// player ("that opponent" — the triggering player) is attacking. The
+/// "choose …. ~ is attacking that …" pair is fused into this form by
+/// `fuse_choose_then_is_attacking`.
+///
+/// The relative clause "that that opponent is attacking" is printed with one
+/// "that": the relative pronoun doubles as the anaphor's determiner.
+pub(super) fn parse_become_attacking(
+    lower: &str,
+) -> Option<(TargetFilter, EntryAttackDestination, Option<PlayerFilter>)> {
+    let (_, (target, _, destination, attacked_by, _, _)) = (
+        value(TargetFilter::SelfRef, tag::<_, _, OracleError<'_>>("~")),
+        tag(" is attacking a "),
+        parse_attack_destination_kind,
+        opt(delimited(
+            tag(" that "),
+            value(
+                PlayerFilter::TriggeringPlayer,
+                alt((tag("opponent"), tag("player"))),
+            ),
+            tag(" is attacking"),
+        )),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(lower.trim())
+        .ok()?;
+    Some((target, destination, attacked_by))
 }
 
 /// CR 701.71a: recognize the `empower Jace N` keyword action.
@@ -19519,8 +19595,21 @@ pub(super) fn parse_imperative_family_ast(
     // CR 508.7: "reselect which player or permanent <target> is attacking".
     // Anchored nom production beside `assimilate` for the same family (B)
     // reason: no new string-literal `match first_word` arm.
-    if let Some(target) = parse_reselect_attack_target(lower, ctx) {
-        return Some(ImperativeFamilyAst::ReselectAttackTarget(target));
+    if let Some((target, destination)) = parse_reselect_attack_target(lower, ctx) {
+        return Some(ImperativeFamilyAst::ReselectAttackTarget(
+            target,
+            destination,
+        ));
+    }
+
+    // CR 508.4: "~ is attacking <destination>". `parse_clause_ast` routes the
+    // statement here instead of reading it as a continuous predicate.
+    if let Some((target, destination, attacked_by)) = parse_become_attacking(lower) {
+        return Some(ImperativeFamilyAst::BecomeAttacking {
+            target,
+            destination,
+            attacked_by,
+        });
     }
 
     // CR 701.71a: `empower Jace N` is a standalone keyword action. Anchored nom
@@ -20184,6 +20273,7 @@ pub(super) fn parse_imperative_family_ast(
         // Choose (CR 608.2d)
         "choose" | "secretly" => parse_choose_discard_rest_of_hand(text, lower)
             .map(|ast| ImperativeFamilyAst::Structured(ImperativeAst::Targeted(ast)))
+            .or_else(|| parse_choose_combat_declaration(lower))
             .or_else(|| {
                 parse_choose_exile_rest_of_graveyard(text, lower).map(ImperativeFamilyAst::ZoneCounter)
             })
@@ -20903,7 +20993,7 @@ pub(super) fn parse_imperative_family_ast(
 
         // "remove" → "remove from combat" (CR 506.4) → counter removal (step 2)
         "remove" => parse_remove_from_combat_ast(lower, ctx) // allow-noncombinator: pre-existing match dispatch, only threading ctx through
-            .map(ImperativeFamilyAst::RemoveFromCombat)
+            .map(|(target, scope)| ImperativeFamilyAst::RemoveFromCombat(target, scope))
             .or_else(|| {
                 parse_zone_counter_family_ast(text, lower, ctx)
             }),
@@ -22575,16 +22665,20 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
         // creatures you control" is an untargeted exact selection followed by
         // removal from the selected set. It must not become a blank typed target
         // filter, which the targeting layer correctly interprets as a player.
+        // CR 107.1c + CR 608.2d: "remove all counters from any number of
+        // artifacts, creatures, and enchantments" (Sin, Unending Cataclysm) is
+        // the same selection with any number of the described objects, zero
+        // included; each object may be chosen whether or not it has a counter.
         ImperativeFamilyAst::ZoneCounter(ZoneCounterImperativeAst::RemoveCounter {
             counter_type,
             count,
             target,
             scope,
-            exact_selection: Some(selection_count),
+            selection: Some(selection),
             multi_target: None,
         }) => {
-            // "each of N" is a `Chosen` lead in `try_parse_remove_counter`, so a
-            // fixed exact selection is never a mass removal.
+            // "each of N" and "any number of" are `Chosen` leads in
+            // `try_parse_remove_counter`, so a selection is never a mass removal.
             debug_assert_eq!(scope, EffectScope::Single);
             let removal = AbilityDefinition::new(
                 AbilityKind::Spell,
@@ -22597,15 +22691,22 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                     scope: EffectScope::Single,
                 },
             );
+            let (min, max, eligibility) = match selection {
+                ObjectSelectionCardinality::Exactly { count } => (
+                    count,
+                    Some(count),
+                    Some(ObjectSelectionEligibility::RemovableCounter { counter_type }),
+                ),
+                ObjectSelectionCardinality::AnyNumber
+                | ObjectSelectionCardinality::AtRandom { .. } => (0, None, None),
+            };
             let mut clause = parsed_clause(Effect::ChooseObjectsIntoTrackedSet {
                 chooser: TargetFilter::Controller,
                 filter: target,
-                min: selection_count,
-                max: Some(selection_count),
-                cardinality: Some(ObjectSelectionCardinality::Exactly {
-                    count: selection_count,
-                }),
-                eligibility: Some(ObjectSelectionEligibility::RemovableCounter { counter_type }),
+                min,
+                max,
+                cardinality: Some(selection),
+                eligibility,
                 constraint: None,
             });
             clause.sub_ability = Some(Box::new(removal));
@@ -22832,7 +22933,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
         // cardinality through lowering.
         ImperativeFamilyAst::ZoneCounter(
             ast @ ZoneCounterImperativeAst::RemoveCounter {
-                exact_selection: None,
+                selection: None,
                 multi_target: Some(_),
                 ..
             },
@@ -23566,7 +23667,10 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
 /// CR 509.1c: Parse the force-block grammar after preserving the named attacker
 /// axis. This is intentionally a small nom production rather than a text
 /// substring check: the referent and duration survive lowering independently.
-fn parse_force_block_ast(input: &str, ctx: &ParseContext) -> Option<ImperativeFamilyAst> {
+pub(super) fn parse_force_block_ast(
+    input: &str,
+    ctx: &ParseContext,
+) -> Option<ImperativeFamilyAst> {
     let (rest, _) = alt((tag::<_, _, OracleError<'_>>("block "), tag("blocks ")))
         .parse(input)
         .ok()?;
@@ -23664,6 +23768,7 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
             target: TargetFilter::Any,
             attacker,
             duration,
+            scope: EffectScope::Single,
         },
         ImperativeFamilyAst::ForceAttack {
             duration,
@@ -23878,11 +23983,26 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
             target: TargetFilter::Controller,
         },
         // CR 506.4: Remove from combat.
-        ImperativeFamilyAst::RemoveFromCombat(target) => Effect::RemoveFromCombat { target },
-        // CR 508.7: reselect what an attacking creature is attacking.
-        ImperativeFamilyAst::ReselectAttackTarget(target) => {
-            Effect::ReselectAttackTarget { target }
+        ImperativeFamilyAst::RemoveFromCombat(target, scope) => {
+            Effect::RemoveFromCombat { target, scope }
         }
+        // CR 508.7: reselect what an attacking creature is attacking.
+        ImperativeFamilyAst::ReselectAttackTarget(target, destination) => {
+            Effect::ReselectAttackTarget {
+                target,
+                destination,
+            }
+        }
+        // CR 508.4: a creature an effect states is attacking.
+        ImperativeFamilyAst::BecomeAttacking {
+            target,
+            destination,
+            attacked_by,
+        } => Effect::BecomeAttacking {
+            target,
+            destination,
+            attacked_by,
+        },
         // Shuffle and Support are handled in `lower_imperative_family_ast` directly.
         ImperativeFamilyAst::Shuffle(_) | ImperativeFamilyAst::Support { .. } => unreachable!(),
     }
@@ -24354,7 +24474,7 @@ pub(super) fn parse_zone_counter_ast<'a>(
                     count,
                     target,
                     scope,
-                    exact_selection: remove_counter_exact_selection_count(lower),
+                    selection: remove_counter_object_selection(lower),
                     multi_target: remove_counter_exact_target_multi_target(lower),
                 })),
                 _ => None,
@@ -24558,7 +24678,7 @@ pub(super) fn lower_zone_counter_ast(ast: ZoneCounterImperativeAst) -> Effect {
             count,
             target,
             scope,
-            exact_selection: _,
+            selection: _,
             multi_target: _,
         } => Effect::RemoveCounter {
             counter_type,
@@ -24993,6 +25113,63 @@ pub(super) fn try_parse_attack_away_requirement(lower: &str) -> bool {
 /// (a single `alt()` over the conjugation variants), then map the phase clause to
 /// its duration. Bare/source-granted forms (empty subject) carry `target: None`;
 /// the targeted subject form binds the target via `subject.rs`.
+/// CR 101.1 + CR 508.1a / CR 509.1a: "[you] choose which creatures attack
+/// this turn" / "choose which creatures block this combat and how those
+/// creatures block" (Odric, Master Tactician; Master Warcraft) / "choose how
+/// those creatures block" (Brutal Hordechief): the ability's controller makes
+/// that combat declaration in place of the attacking or defending player for
+/// the stated window. A windowless form inherits the enclosing clause's window
+/// (the resolver's end-of-turn fallback otherwise).
+fn parse_choose_combat_declaration(lower: &str) -> Option<ImperativeFamilyAst> {
+    use crate::types::statics::CombatDeclaration;
+    let (rest, (declaration, duration)) = preceded(
+        tag::<_, _, OracleError<'_>>("choose "),
+        alt((
+            (
+                preceded(
+                    tag("which creatures "),
+                    alt((
+                        value(CombatDeclaration::Attackers, tag("attack")),
+                        value(CombatDeclaration::Blockers, tag("block")),
+                    )),
+                ),
+                opt(preceded(
+                    tag(" "),
+                    crate::parser::oracle_nom::duration::parse_duration,
+                )),
+            ),
+            value(
+                (CombatDeclaration::Blockers, None),
+                tag("how those creatures block"),
+            ),
+        )),
+    )
+    .parse(lower)
+    .ok()?;
+    // CR 509.1a: "... and how those creatures block" restates the blocking
+    // choices the same declaration already covers.
+    let (rest, _) = match declaration {
+        CombatDeclaration::Blockers => opt(tag::<_, _, OracleError<'_>>(
+            " and how those creatures block",
+        ))
+        .parse(rest)
+        .ok()?,
+        CombatDeclaration::Attackers => (rest, None),
+    };
+    all_consuming(opt(tag::<_, _, OracleError<'_>>(".")))
+        .parse(rest)
+        .ok()?;
+    let mode = StaticMode::ChoosesCombatDeclaration { declaration };
+    Some(ImperativeFamilyAst::GainKeyword(Effect::GenericEffect {
+        static_abilities: vec![StaticDefinition::new(mode.clone())
+            .affected(TargetFilter::Controller)
+            .modifications(vec![ContinuousModification::AddStaticMode { mode }])],
+        duration,
+        target: None,
+        end_cost: None,
+    }))
+}
+
 pub(super) fn try_parse_attack_or_block_if_able(lower: &str) -> Option<ImperativeFamilyAst> {
     let trimmed = lower.trim_end_matches('.');
 
@@ -34598,6 +34775,66 @@ mod tests {
         assert!(!is_standalone_combat_requirement("haste"));
         assert!(!is_standalone_combat_requirement("gains flying"));
         assert!(!is_standalone_combat_requirement("draw a card"));
+    }
+
+    /// CR 101.1 + CR 508.1a / CR 509.1a: "choose which creatures attack /
+    /// block [window] [and how those creatures block]" and "choose how those
+    /// creatures block" hand the named declaration to the ability's
+    /// controller, keeping any printed window; other "choose" clauses do not
+    /// match.
+    #[test]
+    fn choose_combat_declaration_grants_the_controller_the_declaration() {
+        use crate::types::statics::CombatDeclaration;
+        for (text, declaration, duration) in [
+            (
+                "choose which creatures attack this turn.",
+                CombatDeclaration::Attackers,
+                Some(Duration::UntilEndOfTurn),
+            ),
+            (
+                "choose which creatures block this combat and how those creatures block.",
+                CombatDeclaration::Blockers,
+                Some(Duration::UntilEndOfCombat),
+            ),
+            (
+                "choose which creatures block this turn and how those creatures block",
+                CombatDeclaration::Blockers,
+                Some(Duration::UntilEndOfTurn),
+            ),
+            (
+                "choose how those creatures block",
+                CombatDeclaration::Blockers,
+                None,
+            ),
+        ] {
+            let Some(ImperativeFamilyAst::GainKeyword(Effect::GenericEffect {
+                static_abilities,
+                duration: parsed_duration,
+                ..
+            })) = parse_choose_combat_declaration(text)
+            else {
+                panic!("{text:?} should grant a combat declaration");
+            };
+            let mode = StaticMode::ChoosesCombatDeclaration { declaration };
+            assert_eq!(parsed_duration, duration, "{text:?}");
+            assert_eq!(static_abilities.len(), 1, "{text:?}");
+            assert_eq!(static_abilities[0].mode, mode, "{text:?}");
+            assert_eq!(static_abilities[0].affected, Some(TargetFilter::Controller));
+            assert_eq!(
+                static_abilities[0].modifications,
+                vec![ContinuousModification::AddStaticMode { mode }]
+            );
+        }
+        for text in [
+            "choose which creatures attack this turn and draw a card",
+            "choose a creature type",
+            "choose how those creatures attack",
+        ] {
+            assert!(
+                parse_choose_combat_declaration(text).is_none(),
+                "{text:?} is not a combat declaration grant"
+            );
+        }
     }
 
     /// CR 400.6 + CR 701.24c: "shuffle the cards from your hand into your

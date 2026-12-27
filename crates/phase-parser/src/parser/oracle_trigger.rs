@@ -4613,6 +4613,20 @@ pub(crate) fn lower_trigger_ir_with_provenance(
         }
     }
 
+    // CR 303.4f + CR 603.6a: "When this Aura enters attached to a creature,
+    // each other nontoken creature you control becomes a copy of that
+    // creature" (Infinite Reflection). The head names the permanent the Aura
+    // entered attached to, so the body's "that creature" copy source is the
+    // Aura's host and "each other" is relative to that host.
+    if matches!(def.valid_card, Some(TargetFilter::SelfRef))
+        && trigger_head_enters_attached(&ir.source_text.to_lowercase())
+    {
+        if let Some(execute) = def.execute.as_deref_mut() {
+            bind_copy_source_anaphor_to_attached_host(execute);
+            retarget_each_other_to_attached_host_in_ability(execute);
+        }
+    }
+
     // CR 120.1 + CR 109.4 + CR 608.2c: An ACTIVE-voice damage trigger with an
     // OBJECT recipient makes "that creature's controller" / "its controller"
     // the controller of the damage RECIPIENT. Both `ParentTargetController` and
@@ -7328,6 +7342,7 @@ fn hoist_unless_pay_modifier(
 
     if let Some(modifier) =
         parse_unless_sacrifice_declared_target(after_unless, &lower[..unless_pos])
+            .or_else(|| parse_unless_sacrifice_enchanted_host(after_unless, condition_lower))
     {
         let cleaned = text[..unless_pos].trim().to_string();
         return (cleaned, Some(modifier));
@@ -8118,6 +8133,57 @@ fn parse_unless_sacrifice_declared_target(
     })?;
     Some(UnlessPayModifier {
         cost: AbilityCost::Sacrifice(SacrificeCost::count(TargetFilter::ParentTarget, 1)),
+        payer: TargetFilter::ParentTargetController,
+    })
+}
+
+/// CR 118.12a + CR 701.21a + CR 303.4b: "At the beginning of the upkeep of
+/// enchanted artifact's controller, ~ deals 2 damage to that player unless
+/// they sacrifice that artifact" (Curse Artifact). The trigger chooses no
+/// target, so "that <type>" can only be the permanent the Aura enchants, named
+/// by the trigger condition; its controller ("they" / "that player") may
+/// sacrifice it instead. The cost is the payer's permanent of that type
+/// enchanted by this Aura, which is exactly the host.
+#[inline(never)]
+fn parse_unless_sacrifice_enchanted_host(
+    after_unless: &str,
+    condition_lower: &str,
+) -> Option<UnlessPayModifier> {
+    let (_, noun) = all_consuming(terminated(
+        preceded(
+            (
+                alt((tag::<_, _, OracleError<'_>>("they "), tag("that player "))),
+                alt((tag("sacrifices "), tag("sacrifice "))),
+                tag("that "),
+            ),
+            alpha1,
+        ),
+        opt(tag(".")),
+    ))
+    .parse(after_unless.trim())
+    .ok()?;
+    // CR 303.4b: the antecedent is the enchanted permanent of the same type.
+    nom_primitives::scan_at_word_boundaries(condition_lower, |i| {
+        (
+            tag::<_, _, OracleError<'_>>("enchanted "),
+            tag(noun),
+            tag("'s controller"),
+        )
+            .parse(i)
+    })?;
+    let phrase = format!("target {noun}");
+    let (filter, remainder) = super::oracle_target::parse_synthetic_target(&phrase);
+    if !remainder.trim().is_empty() {
+        return None;
+    }
+    let TargetFilter::Typed(typed) = filter else {
+        return None;
+    };
+    let host = typed
+        .controller(ControllerRef::You)
+        .properties(vec![FilterProp::EnchantedBy]);
+    Some(UnlessPayModifier {
+        cost: AbilityCost::Sacrifice(SacrificeCost::count(TargetFilter::Typed(host), 1)),
         payer: TargetFilter::ParentTargetController,
     })
 }
@@ -9007,7 +9073,8 @@ fn parse_unless_they_exile_graveyard_cost(input: &str) -> Option<(AbilityCost, &
 /// the unconsumed remainder.
 pub(crate) fn parse_unless_they_pay_life(input: &str) -> Option<(AbilityCost, &str)> {
     // CR 119.4 + CR 118.12 + CR 608.2c: "pay life equal to its toughness"
-    // (Essence Vortex) — "its" is the instruction's target object.
+    // (Essence Vortex) / "its mana value" (CR 202.3; Wand of Ith: the revealed
+    // card the player would discard) — "its" is the instruction's target object.
     if let Ok((rest, qty)) = preceded(
         tag::<_, _, OracleError<'_>>("life equal to its "),
         alt((
@@ -9016,6 +9083,12 @@ pub(crate) fn parse_unless_they_pay_life(input: &str) -> Option<(AbilityCost, &s
                     scope: crate::types::ability::ObjectScope::Target,
                 },
                 tag("toughness"),
+            ),
+            value(
+                QuantityRef::ObjectManaValue {
+                    scope: crate::types::ability::ObjectScope::Target,
+                },
+                tag("mana value"),
             ),
             value(
                 QuantityRef::Power {
@@ -9509,6 +9582,38 @@ fn retarget_each_other_to_attached_host_in_effect(effect: &mut Effect) {
         return;
     };
     *filter = exclude_attached_host_in_filter(filter);
+}
+
+/// CR 303.4f + CR 603.6a: whether the trigger head (before the first comma)
+/// is "... enters attached to a ...".
+fn trigger_head_enters_attached(source_lower: &str) -> bool {
+    let head = take_until::<_, _, OracleError<'_>>(",")
+        .parse(source_lower)
+        .map_or(source_lower, |(_, head)| head);
+    scan_preceded(head, |input| {
+        tag::<_, _, OracleError<'_>>("enters attached to a").parse(input)
+    })
+    .is_some()
+}
+
+/// CR 303.4 + CR 707.2: "becomes a copy of that creature" after "enters
+/// attached to a creature" copies the attachment host, and "each other
+/// <type>" recipients exclude that host rather than the Aura.
+fn bind_copy_source_anaphor_to_attached_host(def: &mut AbilityDefinition) {
+    if let Effect::BecomeCopy {
+        target, recipient, ..
+    } = &mut *def.effect
+    {
+        if matches!(target, TargetFilter::ParentTarget) {
+            *target = TargetFilter::AttachedTo;
+            if let crate::types::ability::CopyRecipient::Untargeted(filter) = recipient {
+                *filter = exclude_attached_host_in_filter(filter);
+            }
+        }
+    }
+    if let Some(sub) = def.sub_ability.as_deref_mut() {
+        bind_copy_source_anaphor_to_attached_host(sub);
+    }
 }
 
 /// Walk an ability tree (effect + `sub_ability`/`else_ability` chains) applying

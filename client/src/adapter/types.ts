@@ -938,6 +938,7 @@ export type AttackTarget =
 export type EntryAttackDestination =
   | { type: "AnyDefender" }
   | { type: "PlayerOrPlaneswalker" }
+  | { type: "PlayerOnly" }
   | { type: "Exact"; data: { target: AttackTarget } };
 
 export type PermanentEntryMode =
@@ -1372,7 +1373,9 @@ export type ManaRestriction =
   // A source-dependent restriction could not resolve its required choice.
   | "Impossible"
   // Internal convoke-tap marker — never surfaced to the player.
-  | "ConvokePayment";
+  | "ConvokePayment"
+  // "This mana can't be spent to pay generic mana costs." (CR 107.4b)
+  | "NotForGenericMana";
 
 // Mirrors `crate::types::mana::ManaSpellGrant` (CR 106.6) — properties this
 // mana grants to the spell it is spent on. Externally-tagged serde.

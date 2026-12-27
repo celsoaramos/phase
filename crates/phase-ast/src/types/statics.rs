@@ -1224,6 +1224,16 @@ fn is_single_blocker(n: &u32) -> bool {
 
 /// All static ability modes from Forge's static ability registry.
 /// Matched case-sensitively against Forge mode strings.
+/// CR 508.1 / CR 509.1: the two combat declarations a player makes as a
+/// turn-based action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CombatDeclaration {
+    /// CR 508.1a: which creatures attack, and what each attacks.
+    Attackers,
+    /// CR 509.1a: which creatures block, and what each blocks.
+    Blockers,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StaticMode {
     Continuous,
@@ -2591,6 +2601,15 @@ pub enum StaticMode {
     CantWinTheGame,
     /// CR 104.3b: This player can't lose the game (Platinum Angel effect).
     CantLoseTheGame,
+    /// CR 101.1 + CR 508.1a / CR 509.1a: the affected player makes the named
+    /// combat declaration in place of the player the rules name — "you choose
+    /// which creatures block this combat and how those creatures block"
+    /// (Odric, Master Tactician; Brutal Hordechief; Master Warcraft). The
+    /// declaration stays the attacking or defending player's: their creatures,
+    /// their requirements and restrictions; only the choices move.
+    ChoosesCombatDeclaration {
+        declaration: CombatDeclaration,
+    },
     /// CR 704.5j: The "legend rule" doesn't apply to the affected permanents, so
     /// they are excluded from the same-name legendary grouping in the legend-rule
     /// SBA. Scope rides on `StaticDefinition::affected`: `None` = global (Mirror
@@ -3040,6 +3059,7 @@ pub enum StaticModeKind {
     CantHaveKeyword,
     CantWinTheGame,
     CantLoseTheGame,
+    ChoosesCombatDeclaration,
     LegendRuleDoesntApply,
     SpeedCanIncreaseBeyondFour,
     DefilerCostReduction,
@@ -3255,6 +3275,9 @@ impl StaticMode {
             StaticMode::CantHaveKeyword { .. } => StaticModeKind::CantHaveKeyword,
             StaticMode::CantWinTheGame => StaticModeKind::CantWinTheGame,
             StaticMode::CantLoseTheGame => StaticModeKind::CantLoseTheGame,
+            StaticMode::ChoosesCombatDeclaration { .. } => {
+                StaticModeKind::ChoosesCombatDeclaration
+            }
             StaticMode::LegendRuleDoesntApply => StaticModeKind::LegendRuleDoesntApply,
             StaticMode::SpeedCanIncreaseBeyondFour => StaticModeKind::SpeedCanIncreaseBeyondFour,
             StaticMode::DefilerCostReduction { .. } => StaticModeKind::DefilerCostReduction,
@@ -3428,6 +3451,7 @@ impl StaticMode {
             | StaticMode::CantHaveKeyword { .. }
             | StaticMode::CantWinTheGame
             | StaticMode::CantLoseTheGame
+            | StaticMode::ChoosesCombatDeclaration { .. }
             | StaticMode::LegendRuleDoesntApply
             | StaticMode::SpeedCanIncreaseBeyondFour
             | StaticMode::DefilerCostReduction { .. }
@@ -3718,6 +3742,7 @@ impl Hash for StaticMode {
             // resolver, never used as a HashMap key.
             | StaticMode::ReduceActionCost { .. }
             | StaticMode::SuppressTriggers { .. } => {}
+            StaticMode::ChoosesCombatDeclaration { declaration } => declaration.hash(state),
             // All other variants are unit variants — discriminant suffices.
             _ => {}
         }
@@ -3843,6 +3868,7 @@ impl StaticMode {
             | StaticMode::CantHaveKeyword { .. }
             | StaticMode::CantWinTheGame
             | StaticMode::CantLoseTheGame
+            | StaticMode::ChoosesCombatDeclaration { .. }
             | StaticMode::LegendRuleDoesntApply
             | StaticMode::SpeedCanIncreaseBeyondFour
             | StaticMode::DefilerCostReduction { .. }
@@ -4378,6 +4404,9 @@ impl fmt::Display for StaticMode {
             }
             StaticMode::CantWinTheGame => write!(f, "CantWinTheGame"),
             StaticMode::CantLoseTheGame => write!(f, "CantLoseTheGame"),
+            StaticMode::ChoosesCombatDeclaration { declaration } => {
+                write!(f, "ChoosesCombatDeclaration({declaration:?})")
+            }
             StaticMode::LegendRuleDoesntApply => write!(f, "LegendRuleDoesntApply"),
             StaticMode::SpeedCanIncreaseBeyondFour => write!(f, "SpeedCanIncreaseBeyondFour"),
             StaticMode::DefilerCostReduction { color, .. } => {
@@ -4992,6 +5021,12 @@ impl FromStr for StaticMode {
             "MayPlayAdditionalLand" => StaticMode::MayPlayAdditionalLand,
             "CantWinTheGame" => StaticMode::CantWinTheGame,
             "CantLoseTheGame" => StaticMode::CantLoseTheGame,
+            "ChoosesCombatDeclaration(Attackers)" => StaticMode::ChoosesCombatDeclaration {
+                declaration: CombatDeclaration::Attackers,
+            },
+            "ChoosesCombatDeclaration(Blockers)" => StaticMode::ChoosesCombatDeclaration {
+                declaration: CombatDeclaration::Blockers,
+            },
             "LegendRuleDoesntApply" => StaticMode::LegendRuleDoesntApply,
             "CanAttackWithDefender" => StaticMode::CanAttackWithDefender,
             // CR 509.1b + CR 609.4 + CR 702.14c: bare form = all-landwalk canceller.

@@ -667,6 +667,7 @@
     "onlyForSpellProperty": "Gastar solo para lanzar hechizos con una propiedad específica",
     "impossible": "Este maná no se puede gastar",
     "convokePayment": "Pago de convocar",
+    "notForGenericMana": "No paga costes genéricos",
     "grantsProperty": "Otorga una propiedad al hechizo",
     "grantCantBeCountered": "Gástalo en este hechizo para que no se pueda contrarrestar"
   },
@@ -1324,6 +1325,7 @@
       },
       "impossible": "Este maná no se puede gastar.",
       "convokePayment": "Solo para este pago de convocar.",
+      "notForGenericMana": "No puede gastarse para pagar costes de maná genérico.",
       "anySpell": "cualquiera"
     },
     "defiler": {

@@ -231,6 +231,7 @@ fn combat_phase_stops_pause_damage_and_end_combat_windows() {
     state.current_combat_attacker_restriction_source = Some(attacker);
     state.waiting_for = WaitingFor::DeclareBlockers {
         player: PlayerId(1),
+        declaring_for: None,
         valid_blocker_ids: Vec::new(),
         valid_block_targets: Default::default(),
         block_requirements: Default::default(),
@@ -1768,6 +1769,7 @@ fn attack_trigger_resolves_before_combat_damage_and_only_once() {
 
     state.waiting_for = WaitingFor::DeclareAttackers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_attacker_ids: vec![ajani, linden],
         valid_attack_targets: vec![AttackTarget::Player(PlayerId(1))],
         valid_attack_targets_by_attacker: None,
@@ -1966,6 +1968,7 @@ fn lifelink_replacement_does_not_double_fire_life_gain_triggers() {
     // Declare bat as attacker
     state.waiting_for = WaitingFor::DeclareAttackers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_attacker_ids: vec![bat],
         valid_attack_targets: vec![AttackTarget::Player(PlayerId(1))],
         valid_attack_targets_by_attacker: None,
@@ -5022,6 +5025,7 @@ fn declare_blockers_grants_ap_priority_when_no_legal_blockers() {
 
     state.waiting_for = WaitingFor::DeclareAttackers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_attacker_ids: vec![attacker],
         valid_attack_targets: vec![AttackTarget::Player(PlayerId(1))],
         valid_attack_targets_by_attacker: None,

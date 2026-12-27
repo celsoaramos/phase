@@ -6355,6 +6355,7 @@ mod tests {
                 "chooseAttackers",
                 WaitingFor::DeclareAttackers {
                     player: PlayerId(0),
+                    declaring_for: None,
                     valid_attacker_ids: vec![ObjectId(1)],
                     valid_attack_targets: vec![AttackTarget::Player(PlayerId(1))],
                     valid_attack_targets_by_attacker: None,
@@ -6365,6 +6366,7 @@ mod tests {
                 "chooseBlockers",
                 WaitingFor::DeclareBlockers {
                     player: PlayerId(0),
+                    declaring_for: None,
                     valid_blocker_ids: vec![ObjectId(1)],
                     valid_block_targets: HashMap::from([(ObjectId(2), vec![ObjectId(1)])]),
                     block_requirements: HashMap::new(),
@@ -6417,6 +6419,7 @@ mod tests {
     fn declare_attackers_dto_follows_per_attacker_map() {
         let some_map = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![ObjectId(1), ObjectId(2)],
             valid_attack_targets: vec![
                 AttackTarget::Player(PlayerId(1)),
@@ -6445,6 +6448,7 @@ mod tests {
 
         let none_map = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![ObjectId(1)],
             valid_attack_targets: vec![
                 AttackTarget::Player(PlayerId(1)),

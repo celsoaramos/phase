@@ -1143,6 +1143,21 @@ pub(super) fn strip_source_still_in_zone_gate(text: &str) -> Option<(AbilityCond
     Some((source_zone_ability_condition(&condition)?, body))
 }
 
+/// CR 120.3 + CR 608.2c: an opening "If <this object> deals damage to you this
+/// way, …" names the ability's source, so the body's "it" is the source
+/// (Mishra's War Machine: "If it deals damage to you this way, tap it").
+pub(super) fn strip_source_dealt_you_damage_gate(text: &str) -> Option<(AbilityCondition, String)> {
+    let (condition_fragment, body) = split_leading_conditional(text)?;
+    let condition_lower = condition_fragment.to_lowercase();
+    let (rest, _) = tag::<_, _, OracleError<'_>>("if ")
+        .parse(condition_lower.trim())
+        .ok()?;
+    Some((
+        parse_source_dealt_you_damage_this_way_condition(rest)?,
+        body,
+    ))
+}
+
 pub(super) fn strip_additional_cost_conditional(text: &str) -> (Option<AbilityCondition>, String) {
     let lower = text.to_lowercase();
 
@@ -2063,7 +2078,11 @@ pub(super) fn strip_unless_entered_suffix(
     // sacrifice it.\"" — Town-Razer Tyrant), never to the granting clause.
     if let Some((effect_part, condition_part)) = tp.rsplit_around_outside_quotes(" unless ") {
         let condition_text = condition_part.lower.trim_end_matches('.');
-        if let Some(cond) = try_nom_condition_as_unless(condition_text, ctx) {
+        if let Some(cond) = try_nom_condition_as_unless(condition_text, ctx)
+            .or_else(|| self_anaphor_unless_condition(effect_part.lower, condition_text, ctx))
+            .or_else(|| target_anaphor_unless_condition(condition_text))
+            .or_else(|| additional_cost_unless_condition(condition_text))
+        {
             let effect_text = effect_part.original.trim().to_string();
             return (UnlessSuffixStrip::Parsed(cond), effect_text);
         }
@@ -2099,6 +2118,55 @@ pub(super) fn strip_unless_shares_name_with_other_exiled_this_way(
             }),
         },
     ))
+}
+
+/// CR 608.2c: "<verb> ~ unless it <predicate>" — the pronoun's antecedent is
+/// the clause's own last object, the source itself (Instill Furor's granted
+/// "sacrifice this creature unless it attacked this turn"), so the predicate
+/// reads with the explicit self subject. Any other antecedent ("destroy target
+/// creature unless it …") is not the source and stays unrecognized.
+fn self_anaphor_unless_condition(
+    effect_part: &str,
+    condition_text: &str,
+    ctx: &mut ParseContext,
+) -> Option<AbilityCondition> {
+    let (predicate, _) = tag::<_, _, OracleError<'_>>("it ")
+        .parse(condition_text.trim())
+        .ok()?;
+    let (_, rest) = nom_primitives::scan_last_at_word_boundaries(effect_part.trim_end(), |i| {
+        tag::<_, _, OracleError<'_>>("~").parse(i)
+    })?;
+    if !rest.is_empty() {
+        return None;
+    }
+    try_nom_condition_as_unless(&format!("~ {predicate}"), ctx)
+}
+
+/// CR 608.2c + CR 508.1a: "unless that creature attacked this turn"
+/// (Insubordination) is the negation of the trailing "if that creature didn't
+/// attack this turn" gate (Aggression): the same target-anaphoric
+/// combat-history condition, read against the ability's referent object.
+/// Runs after the self-anaphor reading, so "it" whose antecedent is the source
+/// stays the source.
+/// CR 608.2c + CR 601.2b: "unless her additional cost was paid" (Katara,
+/// Seeking Revenge: "draw a card, then discard a card unless her additional
+/// cost was paid") — the instruction happens only when the source's optional
+/// additional cost was not paid.
+fn additional_cost_unless_condition(condition_text: &str) -> Option<AbilityCondition> {
+    let lower = condition_text.trim().trim_end_matches('.').to_lowercase();
+    let (_, paid) = all_consuming(parse_additional_cost_paid_gate_condition)
+        .parse(lower.as_str())
+        .ok()?;
+    Some(AbilityCondition::Not {
+        condition: Box::new(paid),
+    })
+}
+
+fn target_anaphor_unless_condition(condition_text: &str) -> Option<AbilityCondition> {
+    let attacked = parse_target_attacked_this_turn_condition_text(condition_text)?;
+    Some(AbilityCondition::Not {
+        condition: Box::new(attacked),
+    })
 }
 
 fn try_nom_condition_as_unless(
@@ -8266,7 +8334,16 @@ fn parse_additional_cost_paid_gate_condition(input: &str) -> OracleResult<'_, Ab
                     ),
                 ),
                 value((), tag("this spell's additional cost was paid")),
-                value((), tag("its additional cost was paid")),
+                // CR 601.2b: the possessive pronoun names the object whose
+                // spell paid the cost — "its", or a character card's "her" /
+                // "his" (Katara, Seeking Revenge).
+                value(
+                    (),
+                    (
+                        alt((tag("its"), tag("her"), tag("his"))),
+                        tag(" additional cost was paid"),
+                    ),
+                ),
             )),
             |()| AbilityCondition::additional_cost_paid_any(),
         ),
@@ -13866,6 +13943,27 @@ fn parse_previous_effect_typed_damage_recipient_condition(lower: &str) -> Option
         }
         DamagedThisWayRecipient::Player => None,
     }
+}
+
+/// CR 120.3 + CR 608.2c + CR 615.1: "if <it / ~> deals damage to you this way"
+/// (Mishra's War Machine, Minion of Leshrac: "~ deals N damage to you unless
+/// you … . If it deals damage to you this way, tap it") — the active-voice
+/// twin of "you are dealt damage this way". The preceding instruction is the
+/// source's damage to you, so the rider fires exactly when that instruction
+/// dealt damage: not when the unless cost was paid (no damage event), and not
+/// when prevention reduced it to zero.
+fn parse_source_dealt_you_damage_this_way_condition(lower: &str) -> Option<AbilityCondition> {
+    all_consuming((
+        nom_target::parse_self_reference,
+        tag::<_, _, OracleError<'_>>(" deals damage to you this way"),
+    ))
+    .parse(lower)
+    .ok()?;
+    Some(AbilityCondition::PreviousEffectAmount {
+        comparator: Comparator::GT,
+        rhs: QuantityExpr::Fixed { value: 0 },
+        channel: DamageChannel::Total,
+    })
 }
 
 /// CR 701.8a + CR 608.2c: Vohar's drain checks the card discarded by the

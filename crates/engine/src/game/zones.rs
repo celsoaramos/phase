@@ -2846,6 +2846,7 @@ fn list_slot_verb(kind: EffectKind) -> EffectKind {
         | EffectKind::RemoveFromCombat
         | EffectKind::BecomeBlocked
         | EffectKind::ReselectAttackTarget
+        | EffectKind::BecomeAttacking
         | EffectKind::Conjure
         | EffectKind::CreateCardCopyByName
         | EffectKind::Intensify

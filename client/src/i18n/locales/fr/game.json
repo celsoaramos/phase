@@ -667,6 +667,7 @@
     "onlyForSpellProperty": "À dépenser uniquement pour lancer des sorts ayant une propriété spécifique",
     "impossible": "Ce mana ne peut pas être dépensé",
     "convokePayment": "Paiement de la convocation",
+    "notForGenericMana": "Ne paie pas les coûts génériques",
     "grantsProperty": "Accorde une propriété au sort",
     "grantCantBeCountered": "À dépenser pour ce sort afin qu'il ne puisse pas être contrecarré"
   },
@@ -1324,6 +1325,7 @@
       },
       "impossible": "Ce mana ne peut pas être dépensé.",
       "convokePayment": "Uniquement pour ce paiement de convocation.",
+      "notForGenericMana": "Ne peut pas être dépensé pour payer des coûts de mana générique.",
       "anySpell": "n'importe quel"
     },
     "defiler": {

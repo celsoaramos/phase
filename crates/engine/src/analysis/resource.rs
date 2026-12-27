@@ -3962,6 +3962,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::IncreaseDevotion { .. }
         | StaticMode::MayPlayAdditionalLand
         | StaticMode::CantHaveKeyword { .. }
+        | StaticMode::ChoosesCombatDeclaration { .. }
         | StaticMode::CantWinTheGame
         | StaticMode::CantLoseTheGame
         | StaticMode::LegendRuleDoesntApply
@@ -8160,6 +8161,7 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::IncreaseDevotion { .. }
         | StaticMode::MayPlayAdditionalLand
         | StaticMode::CantHaveKeyword { .. }
+        | StaticMode::ChoosesCombatDeclaration { .. }
         | StaticMode::CantWinTheGame
         | StaticMode::CantLoseTheGame
         | StaticMode::LegendRuleDoesntApply
@@ -23491,6 +23493,7 @@ mod tests {
             amount: 1,
             applied: Default::default(),
             damage_source: Default::default(),
+            cause: None,
         }];
         assert!(
             crate::game::replacement::proposed_event_prompt_cause(

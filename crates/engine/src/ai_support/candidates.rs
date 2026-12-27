@@ -1167,15 +1167,22 @@ pub fn candidate_actions_broad_with_probe(
             valid_attack_targets,
             valid_attack_targets_by_attacker,
             ..
-        } => attacker_actions(
-            state,
-            *player,
-            valid_attacker_ids,
-            valid_attack_targets,
-            valid_attack_targets_by_attacker.as_ref(),
-        ),
+        } => {
+            // CR 101.1 + CR 508.1a: legality comes from the attacking player's
+            // creatures (the engine's attack model reads the active player);
+            // the declaration is submitted by the prompted player, who may
+            // declare for another (`declaring_for`).
+            attacker_actions(
+                state,
+                *player,
+                valid_attacker_ids,
+                valid_attack_targets,
+                valid_attack_targets_by_attacker.as_ref(),
+            )
+        }
         WaitingFor::DeclareBlockers {
             player,
+            declaring_for,
             valid_blocker_ids,
             valid_block_targets,
             block_requirements,
@@ -1183,6 +1190,7 @@ pub fn candidate_actions_broad_with_probe(
         } => blocker_actions(
             state,
             *player,
+            declaring_for.unwrap_or(*player),
             valid_blocker_ids,
             valid_block_targets,
             block_requirements,
@@ -5895,8 +5903,12 @@ fn attacker_actions(
     actions
 }
 
+/// CR 101.1 + CR 509.1a: `submitter` answers the prompt; `player` is the
+/// defending player whose creatures block (they differ when an effect gives
+/// another player the declaration).
 fn blocker_actions(
     state: &GameState,
+    submitter: PlayerId,
     player: PlayerId,
     valid_blocker_ids: &[crate::types::identifiers::ObjectId],
     valid_block_targets: &std::collections::HashMap<
@@ -5973,7 +5985,7 @@ fn blocker_actions(
         let mut key = assignments.clone();
         key.sort_unstable();
         seen.insert(key)
-            .then(|| candidate(action, TacticalClass::Block, Some(player)))
+            .then(|| candidate(action, TacticalClass::Block, Some(submitter)))
     })
     .collect()
 }
@@ -9412,6 +9424,7 @@ mod tests {
         let a2 = make_attacker(&mut state, 2);
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![a1, a2],
             valid_attack_targets: vec![AttackTarget::Player(PlayerId(1))],
             valid_attack_targets_by_attacker: None,
@@ -9464,6 +9477,7 @@ mod tests {
         let other_b = AttackTarget::Player(PlayerId(3));
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![attacker],
             // First target deliberately first, to catch a first-target-only generator.
             valid_attack_targets: vec![first, other_a, other_b],
@@ -9526,6 +9540,7 @@ mod tests {
 
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![a, b],
             valid_attack_targets: vec![
                 AttackTarget::Player(PlayerId(1)),
@@ -9603,6 +9618,7 @@ mod tests {
         // Required/goading player P1 deliberately ordered LAST.
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![directed, goaded],
             valid_attack_targets: vec![
                 AttackTarget::Player(PlayerId(2)),

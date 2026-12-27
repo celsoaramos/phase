@@ -50,7 +50,8 @@ use super::oracle_nom::condition::{parse_graveyard_keyword_grant_sentence, parse
 use super::oracle_nom::prevention::has_each_time_event_relative_prevention;
 use super::oracle_nom::primitives::{
     parse_number as nom_parse_number, parse_object_recipient_pronoun, parse_period_sentences,
-    scan_at_word_boundaries, scan_at_word_boundaries_with_offset, scan_contains, scan_preceded,
+    scan_at_word_boundaries, scan_at_word_boundaries_with_offset, scan_contains,
+    scan_last_at_word_boundaries_with_offset, scan_preceded,
 };
 
 use super::oracle_attraction::parse_attraction_visit_triggers;
@@ -3161,6 +3162,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -8934,12 +8936,31 @@ fn parse_normalized_oracle_ir(
             }
             if let Some(reduction_text) = trailing_reduction {
                 if let Some(mut def) = parse_static_line(reduction_text) {
+                    // CR 601.2f + CR 601.2h + CR 122.1: when the linked optional additional
+                    // cost removes counters, "for each counter removed this way" counts the
+                    // counters that payment removed (Hierophant Bio-Titan), a fact the cast's
+                    // cost authority reads as the payment is made.
+                    if let StaticMode::ModifyCost {
+                        dynamic_count: dynamic @ Some(QuantityRef::PreviousEffectAmount { .. }),
+                        ..
+                    } = &mut def.mode
+                    {
+                        if matches!(
+                            result.additional_cost,
+                            Some(AdditionalCost::Optional {
+                                cost: AbilityCost::RemoveCounter { .. },
+                                ..
+                            })
+                        ) {
+                            *dynamic = Some(QuantityRef::AdditionalCostCountersRemoved);
+                        }
+                    }
                     // CR 601.2f + CR 608.2c: a reduction linked to this spell's additional cost
                     // counts what that cost did "this way". `PreviousEffectAmount` is the
                     // look-back at the preceding instruction of a resolving ability; while the
                     // spell is being cast no instruction has been followed, so it cannot be the
-                    // count of counters removed to pay the cost (Hierophant Bio-Titan). Surface
-                    // the reduction instead of lowering a static that reads the wrong authority.
+                    // count of anything another kind of cost did. Surface the reduction instead
+                    // of lowering a static that reads the wrong authority.
                     if matches!(
                         &def.mode,
                         StaticMode::ModifyCost {
@@ -13508,6 +13529,7 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::Conjure { .. }
         | Effect::CreateCardCopyByName { .. }
         | Effect::ApplyPerpetual { .. }
@@ -14724,6 +14746,7 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::Conjure { .. }
         | Effect::CreateCardCopyByName { .. }
         | Effect::ApplyPerpetual { .. }
@@ -16796,6 +16819,25 @@ fn activation_turn_gate(
     }
 }
 
+/// CR 602.2a: the subject of an "Only <activator> may activate this ability"
+/// permission. "your opponents" admits each opponent of the source's
+/// controller; "the player ~ is attacking" (Capricopian) admits the player the
+/// source creature is attacking — CR 506.3: a creature attacking that player's
+/// planeswalker or battle is not attacking that player.
+fn parse_restricted_activator(input: &str) -> OracleResult<'_, PlayerFilter> {
+    preceded(
+        tag("only "),
+        alt((
+            value(PlayerFilter::Opponent, tag("your opponents")),
+            value(
+                PlayerFilter::DefendingPlayer,
+                tag("the player ~ is attacking"),
+            ),
+        )),
+    )
+    .parse(input)
+}
+
 fn opponents_turn_activation_restriction() -> ActivationRestriction {
     ActivationRestriction::RequiresCondition {
         condition: Some(opponents_turn_activation_condition()),
@@ -16907,17 +16949,24 @@ pub(super) fn strip_activated_constraints(text: &str) -> (String, ActivatedConst
             }
         }
 
-        // CR 602.2a + CR 602.5: "Only your opponents may activate this ability and only
-        // <restriction>" — mirror the any-player composition: record the opponent
-        // permission and delegate the timing axis to `parse_activation_timing_restriction`.
-        if let Some((before, restriction)) =
-            tp.rsplit_around("only your opponents may activate this ability and only ")
+        // CR 602.2a + CR 602.5: "Only <activator> may activate this ability and only
+        // <restriction>" — mirror the any-player composition: record the activator
+        // permission (`parse_restricted_activator`) and delegate the timing axis to
+        // `parse_activation_timing_restriction`.
+        if let Some((offset, activator, rest)) =
+            scan_last_at_word_boundaries_with_offset(lower.as_str(), |i| {
+                terminated(
+                    parse_restricted_activator,
+                    tag(" may activate this ability and only "),
+                )
+                .parse(i)
+            })
         {
-            if let Some(parsed) = parse_activation_timing_restriction(restriction.original) {
-                constraints.activator_filter = Some(PlayerFilter::Opponent);
+            let restriction = &remaining[remaining.len() - rest.len()..];
+            if let Some(parsed) = parse_activation_timing_restriction(restriction) {
+                constraints.activator_filter = Some(activator);
                 constraints.restrictions.extend(parsed);
-                remaining = before
-                    .original
+                remaining = remaining[..offset]
                     .trim_end_matches(|c: char| c == '.' || c == ',' || c.is_whitespace())
                     .to_string();
                 if remaining.trim().is_empty() {

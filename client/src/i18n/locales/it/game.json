@@ -667,6 +667,7 @@
     "onlyForSpellProperty": "Spendi solo per lanciare magie con una proprietà specifica",
     "impossible": "Questo mana non può essere speso",
     "convokePayment": "Pagamento di Convocare",
+    "notForGenericMana": "Non paga costi generici",
     "grantsProperty": "Concede una proprietà alla magia",
     "grantCantBeCountered": "Spendi per questa magia per renderla impossibile da neutralizzare"
   },
@@ -1324,6 +1325,7 @@
       },
       "impossible": "Questo mana non può essere speso.",
       "convokePayment": "Solo per questo pagamento di convocazione.",
+      "notForGenericMana": "Non può essere speso per pagare costi di mana generico.",
       "anySpell": "qualsiasi"
     },
     "defiler": {

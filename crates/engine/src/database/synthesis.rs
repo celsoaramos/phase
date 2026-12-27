@@ -6180,6 +6180,7 @@ fn build_provoke_trigger() -> TriggerDefinition {
             target: TargetFilter::ParentTarget,
             attacker: Some(crate::types::ability::ForceBlockAttackerRef::Source),
             duration: Duration::UntilEndOfCombat,
+            scope: crate::types::ability::EffectScope::Single,
         },
     )
     .description(
@@ -16419,6 +16420,7 @@ mod provoke_synthesis_tests {
                     target: TargetFilter::ParentTarget,
                     attacker: Some(crate::types::ability::ForceBlockAttackerRef::Source),
                     duration: Duration::UntilEndOfCombat,
+                    scope: crate::types::ability::EffectScope::Single,
                 }
             ),
             "sub-ability must force-block the parent (untapped) target via ParentTarget, got {:?}",
@@ -18683,6 +18685,7 @@ mod myriad_runtime_tests {
         state.priority_player = PlayerId(0);
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![],
             valid_attack_targets: vec![],
             valid_attack_targets_by_attacker: None,

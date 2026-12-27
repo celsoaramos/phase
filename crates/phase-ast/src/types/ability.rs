@@ -2434,10 +2434,12 @@ impl std::str::FromStr for BasicLandType {
 pub enum TextWordDomain {
     ColorWord,
     BasicLandType,
+    /// CR 205.3m + CR 612.2: a creature type word used as a creature type.
+    CreatureType,
 }
 
 /// CR 612.2: one concrete from-to word replacement; both words are of one class.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum TextSubstitution {
     Color {
@@ -2448,6 +2450,12 @@ pub enum TextSubstitution {
         from: BasicLandType,
         to: BasicLandType,
     },
+    /// CR 205.3m: creature types are an open list, so both words are carried
+    /// in their canonical spelling.
+    CreatureType {
+        from: String,
+        to: String,
+    },
 }
 
 /// `Fixed` is what the text layer applies, while `Chosen` is the parse-time form latched to `Fixed` when the effect installs (CR 608.2d + CR 611.2c) and inert if it reaches the layer.
@@ -2455,7 +2463,16 @@ pub enum TextSubstitution {
 #[serde(tag = "type", content = "data")]
 pub enum TextSubstitutionSpec {
     Fixed(TextSubstitution),
-    Chosen { domains: Vec<TextWordDomain> },
+    Chosen {
+        domains: Vec<TextWordDomain>,
+    },
+    /// CR 612.2 + CR 608.2d: the controller names only the replaced word of
+    /// `domain` as the effect resolves; the printed word replaces it ("one
+    /// creature type with Vampire", New Blood).
+    ChosenReplaced {
+        domain: TextWordDomain,
+        with: String,
+    },
 }
 
 impl TextSubstitution {
@@ -2481,11 +2498,20 @@ impl TextSubstitution {
         (from != to).then_some(Self::BasicLandType { from, to })
     }
 
+    /// Builds a creature-type substitution; `from == to` is rejected.
+    pub fn creature_type(from: &str, to: &str) -> Option<Self> {
+        (from != to).then(|| Self::CreatureType {
+            from: from.to_owned(),
+            to: to.to_owned(),
+        })
+    }
+
     /// The word class this substitution acts on.
     pub fn domain(&self) -> TextWordDomain {
         match self {
             Self::Color { .. } => TextWordDomain::ColorWord,
             Self::BasicLandType { .. } => TextWordDomain::BasicLandType,
+            Self::CreatureType { .. } => TextWordDomain::CreatureType,
         }
     }
 
@@ -2509,16 +2535,21 @@ impl TextSubstitution {
                         }
                     }
                 }
+                // CR 205.3m: the creature-type list is open, so no pair list
+                // is enumerated here; the replaced type is a creature-type
+                // choice instead (`TextSubstitutionSpec::ChosenReplaced`).
+                TextWordDomain::CreatureType => {}
             }
         }
         out
     }
 
     /// The (from, to) words as the serialized carriers and the type line spell them.
-    pub fn words(&self) -> (&'static str, &'static str) {
+    pub fn words(&self) -> (&str, &str) {
         match self {
             Self::Color { from, to } => (Self::color_word(*from), Self::color_word(*to)),
             Self::BasicLandType { from, to } => (from.as_subtype_str(), to.as_subtype_str()),
+            Self::CreatureType { from, to } => (from, to),
         }
     }
 
@@ -2541,6 +2572,8 @@ impl TextSubstitution {
                 from.parse::<BasicLandType>().ok()?,
                 to.parse::<BasicLandType>().ok()?,
             ),
+            // Never offered as a labeled pair (see `options`).
+            TextWordDomain::CreatureType => None,
         })
     }
 }
@@ -4905,6 +4938,9 @@ pub enum ManaSpendRestriction {
     /// "Spend this mana only on costs that include {X}."
     /// Only permits spending on spells or abilities with {X} in their cost.
     XCostOnly,
+    /// CR 106.6 + CR 107.4b: "This mana can't be spent to pay generic mana
+    /// costs" (Jegantha, the Wellspring).
+    NotForGenericMana,
     /// "Spend this mana only to cast spells with flashback."
     SpellWithKeywordKind(KeywordKind),
     /// "Spend this mana only to cast spells with flashback from a graveyard."
@@ -5034,6 +5070,8 @@ impl ManaSpendRestriction {
         match self {
             // LIVE — production coverage exists via `SpellMeta.has_x_in_cost`.
             ManaSpendRestriction::XCostOnly => true,
+            // LIVE — the payment allocator keeps the mana off generic symbols.
+            ManaSpendRestriction::NotForGenericMana => true,
             // CR 708.4: gate is `meta.is_face_down`, which `build_spell_meta` now
             // sets `true` at a `PaymentContext::Spell` site for a morph/megamorph/
             // disguise face-down cast (`AlternativeCastKeyword::FaceDown` →
@@ -5117,6 +5155,19 @@ pub enum Duration {
     UntilEndOfGrantedTurn {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn: Option<ExtraTurnId>,
+    },
+    /// CR 611.2a + CR 500.8: "that combat" naming the combat phase the
+    /// preceding instruction of the same resolution added (Illusionist's
+    /// Gambit: "After this phase, there is an additional combat phase. Each of
+    /// those creatures attacks that combat if able."). The window lasts as
+    /// stated — while that added phase is in progress — and names it by its
+    /// scheduled entry, so the combat in progress when the effect is created
+    /// is not "that combat". `None` is the unbound parser anaphor (never
+    /// installed; fail-closed); `Some` is bound at resolve from
+    /// `last_added_phase_ids`.
+    UntilEndOfAddedPhase {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entry: Option<ExtraPhaseId>,
     },
     /// CR 611.2a: Effect expires when the source object leaves the
     /// battlefield — the general "lasts as long as stated" rule.
@@ -5233,6 +5284,7 @@ impl Duration {
             | Self::UntilNextTurnOf { .. }
             | Self::UntilEndOfNextTurnOf { .. }
             | Self::UntilEndOfGrantedTurn { .. }
+            | Self::UntilEndOfAddedPhase { .. }
             | Self::UntilNextStepOf { .. }
             | Self::ForAsLongAs { .. }
             | Self::UntilSourceExilesAnotherCard
@@ -5257,6 +5309,7 @@ impl Duration {
             Self::UntilEndOfTurn
             | Self::UntilEndOfCombat
             | Self::UntilEndOfGrantedTurn { .. }
+            | Self::UntilEndOfAddedPhase { .. }
             | Self::UntilHostLeavesPlay
             | Self::WhileHostOnBattlefield
             | Self::WhileControllingHost
@@ -5290,6 +5343,7 @@ impl Duration {
             | Self::UntilSourceExilesAnotherCard
             | Self::UntilOpponentBecomesMonarch
             | Self::UntilEndOfGrantedTurn { .. }
+            | Self::UntilEndOfAddedPhase { .. }
             | Self::UntilEvent { .. }
             | Self::Permanent => None,
         }
@@ -5322,6 +5376,7 @@ impl Duration {
             | Self::UntilNextTurnOf { .. }
             | Self::UntilEndOfNextTurnOf { .. }
             | Self::UntilEndOfGrantedTurn { .. }
+            | Self::UntilEndOfAddedPhase { .. }
             | Self::UntilNextStepOf { .. }
             | Self::ForAsLongAs { .. }
             | Self::UntilSourceExilesAnotherCard
@@ -5349,6 +5404,7 @@ impl Duration {
             | Self::UntilNextTurnOf { .. }
             | Self::UntilEndOfNextTurnOf { .. }
             | Self::UntilEndOfGrantedTurn { .. }
+            | Self::UntilEndOfAddedPhase { .. }
             | Self::UntilNextStepOf { .. }
             | Self::UntilSourceExilesAnotherCard
             | Self::UntilOpponentBecomesMonarch
@@ -11865,6 +11921,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -12798,6 +12855,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -13753,6 +13811,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::Conjure { .. }
         | Effect::ApplyPerpetual { .. }
         | Effect::Intensify { .. }
@@ -15523,6 +15582,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::DungeonsCompleted
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -17456,6 +17516,13 @@ pub enum QuantityRef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         origin_ordinal: Option<u32>,
     },
+    /// CR 601.2f + CR 122.1: Number of counters removed to pay the source
+    /// spell's optional additional cost — "This spell costs {2} less to cast
+    /// for each counter removed this way" (Hierophant Bio-Titan). The count is
+    /// a fact of the cost payment (CR 601.2h), so the cast's cost authority
+    /// applies the reduction as that payment is made; nothing else can observe
+    /// it, and any other read is 0.
+    AdditionalCostCountersRemoved,
     /// CR 702.51c: Number of creatures that convoked the source spell or the
     /// spell that became the source permanent. Reads `GameObject::convoked_creatures`;
     /// ETB replacement contexts resolve against the entering object.
@@ -17772,6 +17839,7 @@ impl QuantityRef {
             | QuantityRef::CostXPaid
             | QuantityRef::KickerCount
             | QuantityRef::AdditionalCostPaymentCount
+            | QuantityRef::AdditionalCostCountersRemoved
             | QuantityRef::AdditionalCostPaymentCountFor { .. }
             | QuantityRef::ConvokedCreatureCount
             | QuantityRef::TimesCostPaidThisResolution
@@ -17953,6 +18021,7 @@ impl QuantityRef {
             | QuantityRef::CostXPaid
             | QuantityRef::KickerCount
             | QuantityRef::AdditionalCostPaymentCount
+            | QuantityRef::AdditionalCostCountersRemoved
             | QuantityRef::AdditionalCostPaymentCountFor { .. }
             | QuantityRef::ConvokedCreatureCount
             | QuantityRef::TimesCostPaidThisResolution
@@ -18081,6 +18150,7 @@ impl QuantityRef {
             | QuantityRef::CostXPaid
             | QuantityRef::KickerCount
             | QuantityRef::AdditionalCostPaymentCount
+            | QuantityRef::AdditionalCostCountersRemoved
             | QuantityRef::AdditionalCostPaymentCountFor { .. }
             | QuantityRef::ConvokedCreatureCount
             | QuantityRef::TimesCostPaidThisResolution
@@ -19070,6 +19140,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::ChosenNumber | QuantityRef::DescendedThisTurn
         | QuantityRef::DungeonsCompleted | QuantityRef::CostXPaid | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount | QuantityRef::AdditionalCostPaymentCountFor { .. }
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::ConvokedCreatureCount | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ColorsInCommandersColorIdentity | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::VoteCount { .. } => ObjectScopeRead::Unscoped,
@@ -19400,6 +19471,7 @@ impl Effect {
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::Conjure { .. }
             | Effect::CreateCardCopyByName { .. }
             | Effect::ApplyPerpetual { .. }
@@ -19716,6 +19788,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
         | Effect::ReselectAttackTarget { .. }
+        | Effect::BecomeAttacking { .. }
         | Effect::Conjure { .. }
         | Effect::ApplyPerpetual { .. }
         | Effect::Intensify { .. }
@@ -26652,6 +26725,10 @@ pub enum EntryAttackDestination {
     AnyDefender,
     /// A defending player or planeswalker they control (battle excluded).
     PlayerOrPlaneswalker,
+    /// CR 508.7 + CR 506.3: a defending player only — "reselect which player
+    /// ~ is attacking" (Capricopian) never moves the creature onto a
+    /// planeswalker or battle.
+    PlayerOnly,
     /// The instruction fixes a single destination.
     Exact {
         target: crate::types::attack_target::AttackTarget,
@@ -29299,6 +29376,17 @@ pub enum Effect {
         /// duration retain the established `this turn` lifetime.
         #[serde(default = "default_duration_until_end_of_turn")]
         duration: Duration,
+        /// CR 509.1c + CR 115.1: the single-vs-mass axis, as on
+        /// [`Effect::ForceAttack`]. `Single` makes `target` a selectable target
+        /// ("Target creature blocks this turn if able"); `All` makes it a
+        /// non-targeting population enumerated at resolution ("Creatures your
+        /// opponents control block this turn if able" — Brutal Hordechief,
+        /// Predatory Rampage), so no creature target slot is built.
+        #[serde(
+            default = "default_effect_scope_single",
+            skip_serializing_if = "EffectScope::is_single"
+        )]
+        scope: EffectScope,
     },
     /// CR 508.1d + CR 506.3: The creatures matching `target` must attack the
     /// required defender this turn/combat if able.
@@ -31190,8 +31278,16 @@ pub enum Effect {
     /// CR 506.4: Remove a creature from combat — it stops being an attacking,
     /// blocking, blocked, and/or unblocked creature.
     RemoveFromCombat {
+        /// CR 115.1: for `Single`, the selectable target or referent; for
+        /// `All`, the (non-targeting) population filter ("remove all
+        /// attacking creatures from combat" — Illusionist's Gambit).
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
+        #[serde(
+            default = "default_effect_scope_single",
+            skip_serializing_if = "EffectScope::is_single"
+        )]
+        scope: EffectScope,
     },
     /// CR 509.1h: An effect can make an attacking creature become blocked; it
     /// remains blocked even if all creatures blocking it are removed from combat.
@@ -31208,6 +31304,32 @@ pub enum Effect {
     ReselectAttackTarget {
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
+        /// CR 508.7: which kinds of destination the reselection may pick —
+        /// "player or permanent" (Misleading Signpost) is `AnyDefender`,
+        /// "which player" (Capricopian) is `PlayerOnly`.
+        #[serde(
+            default,
+            skip_serializing_if = "EntryAttackDestination::is_any_defender"
+        )]
+        destination: EntryAttackDestination,
+    },
+    /// CR 508.4: an effect states that a creature is attacking ("~ is attacking
+    /// that player or planeswalker" — Tahngarth, First Mate). The creature
+    /// becomes an attacking creature without being declared, so CR 508.3a
+    /// "whenever ~ attacks" abilities don't trigger. The ability's controller
+    /// chooses its destination among those of the `destination` kinds that are
+    /// legal for the creature's controller (CR 506.3 + CR 508.4), narrowed to
+    /// what `attacked_by` is attacking (CR 508.6) when present.
+    BecomeAttacking {
+        #[serde(default = "default_target_filter_any")]
+        target: TargetFilter,
+        #[serde(
+            default,
+            skip_serializing_if = "EntryAttackDestination::is_any_defender"
+        )]
+        destination: EntryAttackDestination,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attacked_by: Option<PlayerFilter>,
     },
     /// Digital-only keyword action (no CR entry): Conjure creates a card from outside
     /// the game and places it into a specified zone. Unlike tokens, conjured cards are
@@ -33648,6 +33770,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::CostXPaid
         | QuantityRef::KickerCount
         | QuantityRef::AdditionalCostPaymentCount
+        | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::TimesCostPaidThisResolution
@@ -37319,6 +37442,7 @@ impl Effect {
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::Conjure { .. }
             | Effect::CreateCardCopyByName { .. }
             | Effect::ApplyPerpetual { .. }
@@ -37578,6 +37702,7 @@ impl Effect {
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::Conjure { .. }
             | Effect::CreateCardCopyByName { .. }
             | Effect::ApplyPerpetual { .. }
@@ -37669,7 +37794,11 @@ impl Effect {
             | Effect::Connive { target, .. }
             | Effect::PhaseOut { target, .. }
             | Effect::PhaseIn { target, .. }
-            | Effect::ForceBlock { target, .. }
+            | Effect::ForceBlock {
+                target,
+                scope: EffectScope::Single,
+                ..
+            }
             | Effect::BecomeSaddled { target, .. }
             | Effect::CastFromZone { target, .. }
             | Effect::Exploit { target, .. }
@@ -37698,9 +37827,13 @@ impl Effect {
             | Effect::Double { target, .. }
             | Effect::SetLifeTotal { target, .. }
             | Effect::GiveControl { target, .. }
-            | Effect::RemoveFromCombat { target, .. }
+            | Effect::RemoveFromCombat {
+                target,
+                scope: EffectScope::Single,
+            }
             | Effect::BecomeBlocked { target, .. }
             | Effect::ReselectAttackTarget { target, .. }
+            | Effect::BecomeAttacking { target, .. }
             | Effect::PutSticker { target, .. }
             | Effect::ApplySticker { target, .. }
             | Effect::ProliferateTarget { target, .. }
@@ -37913,6 +38046,11 @@ impl Effect {
                 scope: EffectScope::All,
                 ..
             } => None,
+            // CR 506.4 + CR 115.1: likewise a mass removal from combat.
+            Effect::RemoveFromCombat {
+                scope: EffectScope::All,
+                ..
+            } => None,
 
             // CR 701.27a + CR 115.1 / CR 115.10a: `Transform` exposes its target
             // only for the single-permanent scope (legacy "transform target
@@ -37992,6 +38130,12 @@ impl Effect {
                 ..
             } => Some(target),
             Effect::ForceAttack {
+                scope: EffectScope::All,
+                ..
+            } => None,
+            // CR 509.1c + CR 115.1: the mass `ForceBlock` population is never
+            // targeted (Brutal Hordechief, Predatory Rampage).
+            Effect::ForceBlock {
                 scope: EffectScope::All,
                 ..
             } => None,
@@ -38387,7 +38531,11 @@ impl Effect {
             | Effect::Connive { target, .. }
             | Effect::PhaseOut { target, .. }
             | Effect::PhaseIn { target, .. }
-            | Effect::ForceBlock { target, .. }
+            | Effect::ForceBlock {
+                target,
+                scope: EffectScope::Single,
+                ..
+            }
             | Effect::BecomeSaddled { target, .. }
             | Effect::CastFromZone { target, .. }
             | Effect::Exploit { target, .. }
@@ -38409,9 +38557,13 @@ impl Effect {
             | Effect::Double { target, .. }
             | Effect::SetLifeTotal { target, .. }
             | Effect::GiveControl { target, .. }
-            | Effect::RemoveFromCombat { target, .. }
+            | Effect::RemoveFromCombat {
+                target,
+                scope: EffectScope::Single,
+            }
             | Effect::BecomeBlocked { target, .. }
             | Effect::ReselectAttackTarget { target, .. }
+            | Effect::BecomeAttacking { target, .. }
             | Effect::PutSticker { target, .. }
             | Effect::ApplySticker { target, .. }
             | Effect::ProliferateTarget { target, .. }
@@ -38528,6 +38680,11 @@ impl Effect {
                 scope: EffectScope::All,
                 ..
             } => None,
+            // CR 506.4 + CR 115.1: likewise a mass removal from combat.
+            Effect::RemoveFromCombat {
+                scope: EffectScope::All,
+                ..
+            } => None,
 
             Effect::Transform {
                 scope: EffectScope::Single,
@@ -38579,6 +38736,12 @@ impl Effect {
                 ..
             } => Some(target),
             Effect::ForceAttack {
+                scope: EffectScope::All,
+                ..
+            } => None,
+            // CR 509.1c + CR 115.1: the mass `ForceBlock` population is never
+            // targeted (Brutal Hordechief, Predatory Rampage).
+            Effect::ForceBlock {
                 scope: EffectScope::All,
                 ..
             } => None,
@@ -39350,6 +39513,7 @@ impl Effect {
             | Effect::Attach { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::BecomeCopy { .. }
             | Effect::BecomeMonarch { .. }
             | Effect::BecomePrepared { .. }
@@ -39586,6 +39750,7 @@ impl Effect {
             | Effect::Attach { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::BecomeCopy { .. }
             | Effect::BecomeMonarch { .. }
             | Effect::BecomePrepared { .. }
@@ -40515,6 +40680,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::ApplyPerpetual { .. }
             | Effect::DraftFromSpellbook { .. }
             | Effect::ChooseOneOf { .. }
@@ -40889,6 +41055,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::Conjure { .. }
             | Effect::CreateCardCopyByName { .. }
             | Effect::ApplyPerpetual { .. }
@@ -41096,6 +41263,7 @@ impl Effect {
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::ChangeTargets { .. }
             | Effect::AddRestriction { .. }
             | Effect::AddTargetReplacement { .. }
@@ -41376,6 +41544,7 @@ impl Effect {
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
             | Effect::ReselectAttackTarget { .. }
+            | Effect::BecomeAttacking { .. }
             | Effect::ChangeTargets { .. }
             | Effect::AddRestriction { .. }
             | Effect::AddTargetReplacement { .. }
@@ -41737,6 +41906,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::RemoveFromCombat { .. } => "RemoveFromCombat",
         Effect::BecomeBlocked { .. } => "BecomeBlocked",
         Effect::ReselectAttackTarget { .. } => "ReselectAttackTarget",
+        Effect::BecomeAttacking { .. } => "BecomeAttacking",
         Effect::Conjure { .. } => "Conjure",
         Effect::CreateCardCopyByName { .. } => "CreateCardCopyByName",
         Effect::Intensify { .. } => "Intensify",
@@ -42002,6 +42172,7 @@ pub enum EffectKind {
     RemoveFromCombat,
     BecomeBlocked,
     ReselectAttackTarget,
+    BecomeAttacking,
     Conjure,
     CreateCardCopyByName,
     Intensify,
@@ -42305,6 +42476,7 @@ impl From<&Effect> for EffectKind {
             Effect::RemoveFromCombat { .. } => EffectKind::RemoveFromCombat,
             Effect::BecomeBlocked { .. } => EffectKind::BecomeBlocked,
             Effect::ReselectAttackTarget { .. } => EffectKind::ReselectAttackTarget,
+            Effect::BecomeAttacking { .. } => EffectKind::BecomeAttacking,
             Effect::Conjure { .. } => EffectKind::Conjure,
             Effect::CreateCardCopyByName { .. } => EffectKind::CreateCardCopyByName,
             Effect::Intensify { .. } => EffectKind::Intensify,
@@ -47607,6 +47779,15 @@ pub enum TurnUpCostSource {
     ManifestManaCost,
 }
 
+/// CR 728.1: what caused a life loss, for a replacement that applies only to
+/// losses from that cause. A loss with no listed cause carries none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum LifeLossCause {
+    /// CR 728.1: the rad-counter inherent trigger's loss of 1 life for each
+    /// nonland card milled.
+    Radiation,
+}
+
 /// Condition that gates whether a replacement effect applies.
 /// Checked when determining if the replacement is a candidate for an event.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47778,6 +47959,12 @@ pub enum ReplacementCondition {
     /// turn-based action (cleanup hand-size discard). Used by Library of Leng
     /// ("If an effect causes you to discard a card...").
     EffectCausedDiscard,
+    /// CR 702.29c + CR 614.1a: Replacement applies unless the moving card is
+    /// being cycled — discarded to pay an activation cost of its own cycling
+    /// (or typecycling, CR 702.29f) ability. Abandoned Sarcophagus: "If a card
+    /// that has a cycling ability would be put into your graveyard from
+    /// anywhere and it wasn't cycled, exile it instead."
+    UnlessCycled,
     /// CR 614.16: Replacement applies only when a counter placement was caused
     /// by the effect of a resolving spell or ability, or as modified by another
     /// replacement or prevention effect — not by paying a cost or by a
@@ -47787,6 +47974,11 @@ pub enum ReplacementCondition {
     /// (`ProposedEvent::AddCounter` via its `CounterPlacement`, or the add
     /// stage of `ProposedEvent::MoveCounter`).
     EffectCausedPlacement,
+    /// CR 728.1 + CR 614.1a: Replacement applies only to a life loss with the
+    /// given cause ("You gain life rather than lose life from radiation" —
+    /// Strong, the Brutish Thespian). RUNTIME-evaluated by
+    /// `evaluate_replacement_condition` against `ProposedEvent::LifeLoss::cause`.
+    LifeLossFrom { cause: LifeLossCause },
     /// CR 500.7 + CR 614.10: Replacement applies only when the triggering
     /// event is an *extra* turn (granted by an effect, not a natural turn).
     /// Used by Stranglehold ("If a player would begin an extra turn...").
@@ -47962,7 +48154,9 @@ impl ReplacementCondition {
             | Self::DealtDamageThisTurnBySource { .. }
             | Self::EventSourceControlledBy { .. }
             | Self::EffectCausedDiscard
+            | Self::UnlessCycled
             | Self::EffectCausedPlacement
+            | Self::LifeLossFrom { .. }
             | Self::OnlyExtraTurn
             | Self::TokenSubtypeMatches { .. }
             | Self::TokenCoreTypeMatches { .. }
@@ -51465,6 +51659,7 @@ pub fn expiry_from_duration(duration: Option<&Duration>) -> ReplacementDurationE
         Some(Duration::UntilNextTurnOf { .. })
         | Some(Duration::UntilEndOfNextTurnOf { .. })
         | Some(Duration::UntilEndOfGrantedTurn { .. })
+        | Some(Duration::UntilEndOfAddedPhase { .. })
         | Some(Duration::UntilNextStepOf { .. }) => ReplacementDurationExpiry::Unsupported,
         // CR 611.2b: the CONTROL reading, and only it. The gate this class
         // promises is `ReplacementCondition::ControllerControlsSource`, which
@@ -57945,6 +58140,7 @@ mod tests {
             target: TargetFilter::Typed(TypedFilter::creature()),
             attacker: Some(ForceBlockAttackerRef::EventSource),
             duration: Duration::UntilEndOfCombat,
+            scope: EffectScope::Single,
         };
         let json = serde_json::to_string(&named).expect("serialize named force block");
         assert_eq!(
@@ -57959,6 +58155,7 @@ mod tests {
                 target: TargetFilter::Any,
                 attacker: None,
                 duration: Duration::UntilEndOfTurn,
+                scope: EffectScope::Single,
             }
         );
     }

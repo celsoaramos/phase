@@ -359,6 +359,11 @@ pub(crate) fn should_defer_spell_to_effect(lower: &str) -> bool {
         || scan_contains(lower, "until end of turn")
         || scan_contains(lower, "until your next turn")
         || scan_contains(lower, "this turn")
+        // CR 611.2a: "that combat" — the combat a preceding instruction added
+        // (Illusionist's Gambit: "They can't attack you or planeswalkers you
+        // control that combat") — is likewise a duration of the resolution's
+        // continuous effect.
+        || scan_contains(lower, "that combat")
         // CR 611.2b: "for as long as …" is a duration given to a continuous
         // effect the spell's resolution creates (Immortal Obligation, Soul
         // Partition); an instant's or sorcery's own static abilities never carry
@@ -1201,6 +1206,11 @@ fn is_replacement_pattern_head_scoped(lower: &str) -> bool {
     }
 
     if is_counter_prohibition_replacement_pattern(lower) {
+        return true;
+    }
+
+    // CR 614.1a + CR 728.1: "You gain life rather than lose life from radiation."
+    if super::oracle_replacement::is_gain_rather_than_lose_life_pattern(lower) {
         return true;
     }
 

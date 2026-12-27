@@ -703,6 +703,7 @@
     "onlyForSpellProperty": "特定の特性を持つ呪文を唱えるためだけに使う",
     "impossible": "このマナは使えません",
     "convokePayment": "召集による支払い",
+    "notForGenericMana": "不特定マナ・コストには支払えない",
     "grantsProperty": "呪文に特性を与える",
     "grantCantBeCountered": "この呪文に使うと打ち消されなくなる"
   },
@@ -1360,6 +1361,7 @@
       },
       "impossible": "このマナは使用できません。",
       "convokePayment": "この召集の支払いにのみ使用可能。",
+      "notForGenericMana": "不特定マナ・コストの支払いには使えない。",
       "anySpell": "任意の"
     },
     "defiler": {

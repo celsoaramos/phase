@@ -1586,6 +1586,36 @@ pub(super) fn remove_counter_exact_selection_count(lower: &str) -> Option<u32> {
     parse_fixed_count_descriptor(descriptor).map(|(count, _)| count)
 }
 
+/// CR 115.1d + CR 107.1c + CR 608.2d: The untargeted resolution-time selection
+/// of a remove-counter clause: a fixed "from each of N <permanents>"
+/// (`Exactly`) or "from any number of <permanents>" (`AnyNumber`). "each of any
+/// number of" keeps its announced choice (Garnet) and "any number of target"
+/// stays targeted, so neither is a selection here.
+pub(super) fn remove_counter_object_selection(
+    lower: &str,
+) -> Option<crate::types::ability::ObjectSelectionCardinality> {
+    use crate::types::ability::ObjectSelectionCardinality;
+    if let Some(count) = remove_counter_exact_selection_count(lower) {
+        return Some(ObjectSelectionCardinality::Exactly { count });
+    }
+    let ((), descriptor) = nom_on_lower(lower, lower, |input| {
+        preceded(
+            take_until(" from any number of "),
+            value((), tag(" from any number of ")),
+        )
+        .parse(input)
+    })?;
+    let targeted = nom_on_lower(descriptor, descriptor, |input| {
+        value(
+            (),
+            alt((tag("target "), tag("other target "), tag("another target "))),
+        )
+        .parse(input)
+    })
+    .is_some();
+    (!targeted).then_some(ObjectSelectionCardinality::AnyNumber)
+}
+
 /// CR 601.2c: Recover the announced target cardinality in the targeted
 /// counterpart, "remove … from each of two target creatures". This stays
 /// distinct from the untargeted exact-selection descriptor above.
@@ -3978,6 +4008,52 @@ mod tests {
             tf.type_filters
         );
         assert_eq!(tf.controller, Some(ControllerRef::You));
+    }
+
+    /// CR 107.1c + CR 608.2d: "remove … from any number of <permanents>" is an
+    /// untargeted any-number selection followed by removal from the chosen
+    /// set; "each of any number of" and "any number of target" are not.
+    #[test]
+    fn remove_counter_from_any_number_is_an_untargeted_selection() {
+        use crate::types::ability::ObjectSelectionCardinality;
+        assert_eq!(
+            remove_counter_object_selection(
+                "remove all counters from any number of artifacts, creatures, and enchantments"
+            ),
+            Some(ObjectSelectionCardinality::AnyNumber)
+        );
+        assert_eq!(
+            remove_counter_object_selection(
+                "remove a +1/+1 counter from each of two creatures you control"
+            ),
+            Some(ObjectSelectionCardinality::Exactly { count: 2 })
+        );
+        for text in [
+            "remove a lore counter from each of any number of sagas you control",
+            "remove a +1/+1 counter from any number of target creatures",
+            "remove all counters from target permanent",
+        ] {
+            assert_eq!(remove_counter_object_selection(text), None, "{text}");
+        }
+        let clause = super::super::parse_effect_clause(
+            "remove all counters from any number of artifacts, creatures, and enchantments",
+            &mut default_ctx(),
+        );
+        let Effect::ChooseObjectsIntoTrackedSet {
+            min: 0, max: None, ..
+        } = &clause.effect
+        else {
+            panic!("expected an any-number selection, got {:?}", clause.effect);
+        };
+        let removal = clause.sub_ability.as_deref().expect("removal follows");
+        assert!(matches!(
+            &*removal.effect,
+            Effect::RemoveCounter {
+                counter_type: None,
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            }
+        ));
     }
 
     /// CR 115.1d: Post-parse fixup must attach `MultiTargetSpec::unlimited(0)` for

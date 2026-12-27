@@ -12721,6 +12721,7 @@ fn run_auto_pass_loop_with_event_limit(
             // honor it.
             WaitingFor::DeclareBlockers {
                 player,
+                declaring_for,
                 valid_blocker_ids,
                 ..
             } if !state.phase_stop_hit(*player)
@@ -12728,7 +12729,8 @@ fn run_auto_pass_loop_with_event_limit(
                     || !super::combat::has_attackers_in_play(state)) =>
             {
                 let mut events = Vec::new();
-                match engine_combat::handle_empty_blockers(state, *player, &mut events) {
+                let defender = declaring_for.unwrap_or(*player);
+                match engine_combat::handle_empty_blockers(state, defender, &mut events) {
                     Ok(wf) => {
                         advanced = true;
                         sync_waiting_for(state, &wf);
@@ -18322,11 +18324,18 @@ fn apply_non_priority_pass_action(
                 .map_err(EngineError::InvalidAction)?
         }
         (
-            WaitingFor::DeclareAttackers { player, .. },
+            WaitingFor::DeclareAttackers {
+                player,
+                declaring_for,
+                ..
+            },
             GameAction::DeclareAttackers { attacks, bands },
         ) => {
             triggers_processed_inline = true;
-            engine_combat::handle_declare_attackers(state, *player, &attacks, &bands, &mut events)?
+            // CR 508.1a: the declaration is the active player's, even when
+            // another player makes its choices.
+            let attacker = declaring_for.unwrap_or(*player);
+            engine_combat::handle_declare_attackers(state, attacker, &attacks, &bands, &mut events)?
         }
         (
             WaitingFor::DeclareAttackers { player, .. },
@@ -18347,11 +18356,18 @@ fn apply_non_priority_pass_action(
             ));
         }
         (
-            WaitingFor::DeclareBlockers { player, .. },
+            WaitingFor::DeclareBlockers {
+                player,
+                declaring_for,
+                ..
+            },
             GameAction::DeclareBlockers { assignments },
         ) => {
             triggers_processed_inline = true;
-            engine_combat::handle_declare_blockers(state, *player, &assignments, &mut events)?
+            // CR 509.1a: the declaration is the defending player's, even when
+            // another player makes its choices.
+            let defender = declaring_for.unwrap_or(*player);
+            engine_combat::handle_declare_blockers(state, defender, &assignments, &mut events)?
         }
         (
             WaitingFor::DeclareBlockers { player, .. },

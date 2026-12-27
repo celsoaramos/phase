@@ -357,6 +357,11 @@ fn parse_replacement_line_inner(
         return Some(def);
     }
 
+    // --- "<entrants> enter as a copy of <fixed source>" (Essence of the Wild) ---
+    if let Some(def) = parse_entrants_enter_as_copy(&norm_lower, &text) {
+        return Some(def);
+    }
+
     // --- "You may have ~ enter as a copy of [filter]" (clone replacement) ---
     // CR 707.9: "Enter as a copy" is a replacement effect modifying the ETB event.
     match parse_clone_replacement(&norm_lower, &text, card_name) {
@@ -798,6 +803,11 @@ fn parse_replacement_line_inner(
 
     // --- "If [someone] would lose life, they lose twice that much life instead" ---
     if let Some(def) = parse_lose_life_replacement(&text, &lower) {
+        return Some(def);
+    }
+
+    // --- "You gain life rather than lose life from radiation" ---
+    if let Some(def) = parse_gain_rather_than_lose_life(&text, &lower) {
         return Some(def);
     }
 
@@ -2158,6 +2168,44 @@ fn parse_as_enters_exile_action(
     )
 }
 
+/// CR 608.2c: Chain `next` after the last instruction of `head`, whose result
+/// it reads.
+fn append_to_chain_tail(mut head: AbilityDefinition, next: AbilityDefinition) -> AbilityDefinition {
+    let mut tail = &mut head;
+    while tail.sub_ability.is_some() {
+        tail = tail
+            .sub_ability
+            .as_deref_mut()
+            .expect("checked by the loop");
+    }
+    tail.sub_ability = Some(Box::new(next));
+    head
+}
+
+/// CR 107.3a + CR 608.2c: "~ enters with X <kind> counters on it, where X is
+/// <amount>" — the counter sentence of an as-enters action whose amount is a
+/// defined quantity of what the action did ("twice the number of counters
+/// removed this way", Sin, Unending Cataclysm).
+fn parse_where_x_enters_with_counters(sentence: &str) -> Option<(CounterType, QuantityExpr)> {
+    let (amount, (_, counter_type, _)) = (
+        alt((
+            tag::<_, _, OracleError<'_>>("it enters with x "),
+            tag("~ enters with x "),
+        )),
+        nom_primitives::parse_counter_type_typed,
+        (
+            alt((tag(" counters"), tag(" counter"))),
+            tag(" on it, where x is "),
+        ),
+    )
+        .parse(sentence)
+        .ok()?;
+    let amount = amount.strip_suffix('.').unwrap_or(amount);
+    let count = crate::parser::oracle_quantity::parse_event_context_quantity(amount)
+        .or_else(|| crate::parser::oracle_quantity::parse_cda_quantity(amount))?;
+    Some((counter_type, count))
+}
+
 /// CR 614.1c + CR 614.12a + CR 608.2c: "As ~ enters, <action>. It enters with N
 /// <kind> counters on it for each <thing> <verb> this way." — a one-shot action
 /// performed as the permanent enters, whose result count scales the counters it
@@ -2196,59 +2244,79 @@ fn parse_as_enters_action_for_each_counters(
 
     // The counter sentence: N counters of one kind on this object for each
     // thing the action produced ("… this way").
-    let (_, ((count, counter_type), clause)) = all_consuming(terminated(
-        preceded(
-            alt((
-                tag::<_, _, OracleError<'_>>("it enters with "),
-                tag("~ enters with "),
-            )),
-            (
-                (
-                    terminated(
-                        alt((
-                            value(1u32, alt((tag("a"), tag("an")))),
-                            nom_primitives::parse_number,
-                        )),
-                        tag(" "),
-                    ),
-                    terminated(
-                        nom_primitives::parse_counter_type_typed,
+    // CR 107.3a + CR 608.2c: or "~ enters with X <kind> counters on it, where X
+    // is <amount>" (Sin, Unending Cataclysm: "twice the number of counters
+    // removed this way").
+    let (counter_type, count) =
+        if let Some(scaled) = parse_where_x_enters_with_counters(counter_sentence.trim_end()) {
+            scaled
+        } else {
+            let (_, ((count, counter_type), clause)) = all_consuming(terminated(
+                preceded(
+                    alt((
+                        tag::<_, _, OracleError<'_>>("it enters with "),
+                        tag("~ enters with "),
+                    )),
+                    (
                         (
-                            alt((tag(" counters"), tag(" counter"))),
-                            tag(" on it for each "),
+                            terminated(
+                                alt((
+                                    value(1u32, alt((tag("a"), tag("an")))),
+                                    nom_primitives::parse_number,
+                                )),
+                                tag(" "),
+                            ),
+                            terminated(
+                                nom_primitives::parse_counter_type_typed,
+                                (
+                                    alt((tag(" counters"), tag(" counter"))),
+                                    tag(" on it for each "),
+                                ),
+                            ),
                         ),
+                        recognize(terminated(take_until(" this way"), tag(" this way"))),
                     ),
                 ),
-                recognize(terminated(take_until(" this way"), tag(" this way"))),
-            ),
-        ),
-        opt(tag(".")),
-    ))
-    .parse(counter_sentence.trim_end())
-    .ok()?;
-    if count == 0 {
-        return None;
-    }
-    let per_thing = crate::parser::oracle_quantity::parse_for_each_clause_expr(clause)?;
+                opt(tag(".")),
+            ))
+            .parse(counter_sentence.trim_end())
+            .ok()?;
+            if count == 0 {
+                return None;
+            }
+            let per_thing = crate::parser::oracle_quantity::parse_for_each_clause_expr(clause)?;
+            let count = if count == 1 {
+                per_thing
+            } else {
+                QuantityExpr::Multiply {
+                    factor: count as i32,
+                    inner: Box::new(per_thing),
+                }
+            };
+            (counter_type, count)
+        };
 
-    // The action, read whole by the shared imperative parser: one instruction
-    // the count can observe.
+    // The action, read whole by the shared imperative parser: an unconditional
+    // instruction the count can observe. CR 608.2d: a resolution-time selection
+    // lowers to a choice whose chained removal is that instruction ("remove all
+    // counters from any number of …" → choose, then remove from the chosen).
     let action = parse_effect_chain(action_text, AbilityKind::Spell);
+    let mut link = Some(&action);
+    while let Some(step) = link {
+        if step.condition.is_some() || step.effect.unimplemented_description().is_some() {
+            return None;
+        }
+        link = step.sub_ability.as_deref();
+    }
     if action.sub_ability.is_some()
-        || action.condition.is_some()
-        || action.effect.unimplemented_description().is_some()
+        && !matches!(
+            action.effect.as_ref(),
+            Effect::ChooseObjectsIntoTrackedSet { .. }
+        )
     {
         return None;
     }
 
-    let count = if count == 1 {
-        per_thing
-    } else {
-        QuantityExpr::Multiply {
-            factor: count as i32,
-            inner: Box::new(per_thing),
-        }
-    };
     let mut counters = AbilityDefinition::new(
         AbilityKind::Spell,
         Effect::PutCounter {
@@ -2261,7 +2329,7 @@ fn parse_as_enters_action_for_each_counters(
 
     Some(
         ReplacementDefinition::new(ReplacementEvent::Moved)
-            .execute(action.sub_ability(counters))
+            .execute(append_to_chain_tail(action, counters))
             .valid_card(TargetFilter::SelfRef)
             // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
             .destination_zone(Zone::Battlefield)
@@ -2682,6 +2750,57 @@ fn parse_lose_life_replacement(text: &str, lower: &str) -> Option<ReplacementDef
         def = def.condition(only_during_your_turn());
     }
     Some(def)
+}
+
+/// CR 728.1: the listed cause of a life loss — "from radiation".
+fn parse_life_loss_cause(input: &str) -> OracleResult<'_, crate::types::ability::LifeLossCause> {
+    value(
+        crate::types::ability::LifeLossCause::Radiation,
+        tag("radiation"),
+    )
+    .parse(input)
+}
+
+/// CR 614.1a + CR 728.1: "You gain life rather than lose life from <cause>"
+/// (Strong, the Brutish Thespian) — "rather than" is replacement wording, so
+/// each loss of yours with that cause becomes a gain of the same amount.
+fn gain_rather_than_lose_life(
+    input: &str,
+) -> OracleResult<'_, crate::types::ability::LifeLossCause> {
+    let (i, _) = tag("you gain life rather than lose life from ").parse(input)?;
+    let (i, cause) = parse_life_loss_cause(i)?;
+    let (i, _) = opt(char('.')).parse(i)?;
+    Ok((i, cause))
+}
+
+/// Classifier hook for `gain_rather_than_lose_life`.
+pub(crate) fn is_gain_rather_than_lose_life_pattern(lower: &str) -> bool {
+    all_consuming(gain_rather_than_lose_life)
+        .parse(lower.trim())
+        .is_ok()
+}
+
+fn parse_gain_rather_than_lose_life(text: &str, lower: &str) -> Option<ReplacementDefinition> {
+    let (_, cause) = all_consuming(gain_rather_than_lose_life)
+        .parse(lower.trim())
+        .ok()?;
+    // CR 614.1a + CR 614.6: the loss is replaced by a gain of "that much" life
+    // — the replaced event's amount — for the same player ("you").
+    let gain = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::GainLife {
+            amount: QuantityExpr::Ref {
+                qty: QuantityRef::EventContextAmount,
+            },
+            player: TargetFilter::Controller,
+        },
+    );
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::LoseLife)
+            .execute(gain)
+            .condition(ReplacementCondition::LifeLossFrom { cause })
+            .description(text.to_string()),
+    )
 }
 
 /// CR 109.5 + CR 102.1: the replacement gate for "during your turn" — applies
@@ -4693,6 +4812,52 @@ fn parse_clone_replacement(
             .description(original_text.to_string()),
         history,
     }))
+}
+
+/// CR 614.1c + CR 707.2: "<entrants> enter as a copy of <fixed source>" — a
+/// static replacement that makes other permanents enter as copies of an object
+/// fixed by the replacement's source: the source itself ("Creatures you
+/// control enter as a copy of Essence of the Wild") or the permanent the
+/// source is attached to ("Nontoken creatures you control enter as a copy of
+/// enchanted creature", Infinite Reflection, CR 303.4). No choice is made, so
+/// the replacement is mandatory and its copy source is bound at application
+/// (`fixed_entry_copy_source`).
+fn parse_entrants_enter_as_copy(norm_lower: &str, text: &str) -> Option<ReplacementDefinition> {
+    let (filter, rest) = parse_type_phrase_folding(norm_lower);
+    if filter == TargetFilter::Typed(TypedFilter::default()) {
+        return None;
+    }
+    let (rest, _) = tag::<_, _, OracleError<'_>>("enter as a copy of ")
+        .parse(rest.trim_start())
+        .ok()?;
+    let (rest, source) = alt((
+        value(TargetFilter::SelfRef, tag::<_, _, OracleError<'_>>("~")),
+        value(TargetFilter::AttachedTo, tag("enchanted creature")),
+    ))
+    .parse(rest)
+    .ok()?;
+    let (rest, _) = opt(tag::<_, _, OracleError<'_>>(".")).parse(rest).ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let copy = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::BecomeCopy {
+            target: source,
+            recipient: crate::types::ability::CopyRecipient::Source,
+            duration: None,
+            mana_value_limit: None,
+            additional_modifications: Vec::new(),
+        },
+    )
+    .description(text.to_string());
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(copy)
+            .valid_card(filter)
+            .destination_zone(Zone::Battlefield)
+            .description(text.to_string()),
+    )
 }
 
 /// Locate the clone-verb phrase in a normalised Oracle line and return
@@ -10868,7 +11033,7 @@ fn parse_graveyard_redirect_replacement(
         TokenOnly,
     }
 
-    let ((scope, token_scope, outcome, subject, window, origin), consequent) =
+    let ((scope, token_scope, outcome, subject, window, origin, unless_cycled), consequent) =
         nom_on_lower(normalized, norm_lower, |i| {
             // Prefix: "if <subject> would be put into <scope> graveyard[ from <zone>][ <window>], "
             // This mandatory tag is the SOLE recognition authority for the
@@ -10957,6 +11122,17 @@ fn parse_graveyard_redirect_replacement(
             // `opt`-shaped and placed BEFORE outcome dispatch: a window-free
             // clause reaches `tag(", ")` byte-identically.
             let (i, window) = opt(preceded(tag(" "), parse_duration)).parse(i)?;
+            // CR 702.29c: "and it wasn't cycled" exempts the move that is the
+            // card's own cycling discard (Abandoned Sarcophagus).
+            let (i, unless_cycled) = opt(value(
+                ReplacementCondition::UnlessCycled,
+                (
+                    tag(" and it "),
+                    alt((tag("wasn't"), tag("wasn\u{2019}t"), tag("was not"))),
+                    tag(" cycled"),
+                ),
+            ))
+            .parse(i)?;
             let (i, _) = tag(", ").parse(i)?;
 
             // Outcome dispatch. The exile variant delegates to the shared
@@ -11015,6 +11191,7 @@ fn parse_graveyard_redirect_replacement(
                     subject.to_string(),
                     window,
                     origin,
+                    unless_cycled,
                 ),
             ))
         })?;
@@ -11239,6 +11416,9 @@ fn parse_graveyard_redirect_replacement(
     if let Some(filter) = valid_card {
         def = def.valid_card(filter);
     }
+    if let Some(condition) = unless_cycled {
+        def = def.condition(condition);
+    }
 
     // CR 113.6b: "An ability that states which zones it functions in functions
     // only from those zones." When the antecedent explicitly states a "from"
@@ -11310,6 +11490,7 @@ fn parse_graveyard_redirect_replacement(
         Some(Duration::UntilNextTurnOf { .. })
         | Some(Duration::UntilEndOfNextTurnOf { .. })
         | Some(Duration::UntilEndOfGrantedTurn { .. })
+        | Some(Duration::UntilEndOfAddedPhase { .. })
         | Some(Duration::UntilNextStepOf { .. }) => return None,
         // CR 604.2 + CR 611.2b: these end on an event or a condition rather
         // than a turn window, so `expiry: None` is the CORRECT answer, not an
@@ -18503,6 +18684,7 @@ fn stated_clause_expiry(clause_lower: &str, window_anchor: &str) -> StatedClause
         Some(Duration::UntilNextTurnOf { .. })
         | Some(Duration::UntilEndOfNextTurnOf { .. })
         | Some(Duration::UntilEndOfGrantedTurn { .. })
+        | Some(Duration::UntilEndOfAddedPhase { .. })
         | Some(Duration::UntilNextStepOf { .. }) => StatedClauseExpiry::Unsupported,
         // Not turn windows: these end on an event or a condition, so `None` is the
         // CORRECT answer, not an unmapped one — the battlefield-exit prune in
@@ -18867,8 +19049,11 @@ fn parse_damage_prevention_replacement_with_provenance(
 
     // Redirection patterns ("prevent that damage. ~ deals that much damage to") are handled
     // by parse_damage_redirection_replacement — don't intercept them here.
+    // A "prevented this way" rider that deals the prevented amount (Phyrexian
+    // Vindicator) is CR 615.5's additional effect, not a redirection.
     if nom_primitives::scan_contains(working_lower, "prevent that damage")
         && nom_primitives::scan_contains(working_lower, "deals that much damage")
+        && prevented_this_way_rider_voice(working_lower).is_none()
     {
         return Err(PreventionDecline::NotThisShape);
     }
@@ -19373,6 +19558,18 @@ fn parse_damage_prevention_replacement_with_provenance(
         // iterated player.
         if recipient_is_player {
             rewrite_replacement_event_recipient_to_post_replacement_target(&mut followup_def);
+        }
+        // CR 603.12 + CR 615.5: a trigger-voiced rider ("When damage is
+        // prevented this way, …") on a passive shield is a reflexive triggered
+        // ability. One that names a target must go on the stack to choose it
+        // (Phyrexian Vindicator: "… deals that much damage to any other
+        // target"), so it is created by the shield and fires on the
+        // `DamagePrevented` event the shield just produced.
+        if recipient_is_event_filter
+            && prevented_this_way_rider_voice(original_text) == Some(RiderVoice::Trigger)
+            && rider_names_a_target(&followup)
+        {
+            followup_def = reflexive_prevention_rider(followup_def, recipient_is_self_scoped);
         }
         def = def.execute(followup_def);
     }
@@ -20014,6 +20211,72 @@ pub(crate) fn prevented_this_way_rider_source_gate(fragment: &str) -> Option<Opt
 
     // Bare form: "damage is prevented this way,".
     prevented_this_way_tail(rest).then_some(None)
+}
+
+/// CR 603.12 + CR 615.5: how a "prevented this way" rider is worded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RiderVoice {
+    /// "When/Whenever damage is prevented this way, …" — a reflexive trigger.
+    Trigger,
+    /// "If damage is prevented this way, …" — part of the prevention effect.
+    Conditional,
+}
+
+/// The voice of the text's "prevented this way" rider sentence, if it has one.
+fn prevented_this_way_rider_voice(text: &str) -> Option<RiderVoice> {
+    let lower = text.to_lowercase();
+    nom_primitives::split_sentence_units(&lower)
+        .into_iter()
+        .find(|unit| prevented_this_way_rider_source_gate(unit).is_some())
+        .map(|unit| {
+            if alt((tag::<_, _, OracleError<'_>>("when "), tag("whenever ")))
+                .parse(unit.trim_start())
+                .is_ok()
+            {
+                RiderVoice::Trigger
+            } else {
+                RiderVoice::Conditional
+            }
+        })
+}
+
+/// CR 115.1: a rider that targets says "target" ("any other target",
+/// "target creature"); a population pick ("sacrifice an Equipment") does not.
+fn rider_names_a_target(rider: &str) -> bool {
+    let lower = rider.to_lowercase();
+    nom_primitives::scan_at_word_boundaries(&lower, |i| {
+        alt((
+            tag::<_, _, OracleError<'_>>("target "),
+            tag("target."),
+            tag("target,"),
+            tag("targets"),
+        ))
+        .parse(i)
+    })
+    .is_some()
+}
+
+/// CR 603.12: wrap a prevention rider in the reflexive trigger the shield
+/// creates. It triggers on the `DamagePrevented` event of that same
+/// application — the shield-bearer's own when the shield guards itself.
+fn reflexive_prevention_rider(rider: AbilityDefinition, self_scoped: bool) -> AbilityDefinition {
+    let mut trigger =
+        crate::types::ability::TriggerDefinition::new(TriggerMode::DamagePreventedOnce);
+    if self_scoped {
+        trigger.valid_card = Some(TargetFilter::SelfRef);
+    }
+    AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::create_delayed_trigger(
+            crate::types::ability::DelayedTriggerCondition::WhenNextEvent {
+                trigger: Box::new(trigger),
+                or_trigger: None,
+                lifetime: crate::types::ability::DelayedTriggerLifetime::Reflexive,
+            },
+            rider,
+            None,
+        ),
+    )
 }
 
 /// CR 615.5: the rider's " is prevented this way[ this turn]," tail. The
@@ -24447,6 +24710,58 @@ mod tests {
         assert_eq!(result.as_deref(), Some("~ deals 2 damage to any target."));
     }
 
+    /// CR 603.12 + CR 615.5: a trigger-voiced rider with a chosen target on a
+    /// self shield becomes a reflexive trigger; an untargeted rider stays the
+    /// shield's inline continuation.
+    #[test]
+    fn targeted_prevented_this_way_trigger_rider_is_reflexive() {
+        let def = parse_replacement_line(
+            "If damage would be dealt to ~, prevent that damage. When damage is prevented \
+             this way, ~ deals that much damage to any other target.",
+            "Phyrexian Vindicator",
+        )
+        .expect("prevention shield");
+        let Some(Effect::CreateDelayedTrigger {
+            condition:
+                crate::types::ability::DelayedTriggerCondition::WhenNextEvent {
+                    trigger,
+                    lifetime: crate::types::ability::DelayedTriggerLifetime::Reflexive,
+                    ..
+                },
+            effect,
+            ..
+        }) = def.execute.as_deref().map(|e| &*e.effect)
+        else {
+            panic!(
+                "expected a reflexive delayed trigger, got {:?}",
+                def.execute
+            );
+        };
+        assert_eq!(trigger.mode, TriggerMode::DamagePreventedOnce);
+        assert_eq!(trigger.valid_card, Some(TargetFilter::SelfRef));
+        assert!(matches!(
+            &*effect.effect,
+            Effect::DealDamage {
+                amount: QuantityExpr::Ref {
+                    qty: QuantityRef::EventContextAmount
+                },
+                ..
+            }
+        ));
+
+        // Control: an untargeted rider is not wrapped.
+        let inline = parse_replacement_line(
+            "If damage would be dealt to ~, prevent that damage. When damage is prevented \
+             this way, you draw a card.",
+            "Test",
+        )
+        .expect("prevention shield");
+        assert!(matches!(
+            inline.execute.as_deref().map(|e| &*e.effect),
+            Some(Effect::Draw { .. })
+        ));
+    }
+
     #[test]
     fn clause_is_prevented_this_way_rider_matches_the_prelude_forms() {
         // CR 615.5: the three attested prelude forms (New Way Forward,
@@ -25196,6 +25511,37 @@ mod tests {
         );
     }
 
+    /// CR 614.1a + CR 728.1: "rather than lose life from radiation" replaces
+    /// only radiation's losses with a gain of the same amount; another cause
+    /// does not parse.
+    #[test]
+    fn gain_rather_than_lose_life_from_a_cause() {
+        let def = parse_replacement_line(
+            "You gain life rather than lose life from radiation.",
+            "Strong, the Brutish Thespian",
+        )
+        .expect("rather-than replacement");
+        assert_eq!(def.event, ReplacementEvent::LoseLife);
+        assert_eq!(
+            def.condition,
+            Some(ReplacementCondition::LifeLossFrom {
+                cause: crate::types::ability::LifeLossCause::Radiation
+            })
+        );
+        assert!(matches!(
+            def.execute.as_deref().map(|e| &*e.effect),
+            Some(Effect::GainLife {
+                amount: QuantityExpr::Ref {
+                    qty: QuantityRef::EventContextAmount
+                },
+                player: TargetFilter::Controller,
+            })
+        ));
+        assert!(!is_gain_rather_than_lose_life_pattern(
+            "you gain life rather than lose life from poison."
+        ));
+    }
+
     #[test]
     fn replacement_lose_life_instead_preserves_generic_shape() {
         let def = parse_replacement_line(
@@ -25335,6 +25681,35 @@ mod tests {
             def.active_zones, expected_zones,
             "from anywhere must set active_zones to all zones except Graveyard"
         );
+    }
+
+    /// CR 702.29c: "and it wasn't cycled" after the antecedent's origin exempts
+    /// the card's own cycling discard; the subject keeps its keyword-ability
+    /// narrowing, and the clause is absent everywhere it is not printed.
+    #[test]
+    fn graveyard_redirect_unless_cycled_carries_the_cycling_exemption() {
+        for wording in ["wasn't", "wasn\u{2019}t", "was not"] {
+            let def = parse_replacement_line(
+                &format!(
+                    "If a card that has a cycling ability would be put into your graveyard \
+                     from anywhere and it {wording} cycled, exile it instead."
+                ),
+                "Synthetic",
+            )
+            .expect("the cycling-exempt redirect must parse");
+            assert_eq!(def.condition, Some(ReplacementCondition::UnlessCycled));
+            let filter = format!("{:?}", def.valid_card);
+            assert!(
+                filter.contains("HasKeywordKind { value: Cycling }"),
+                "{filter}"
+            );
+        }
+        let plain = parse_replacement_line(
+            "If a card would be put into your graveyard from anywhere, exile it instead.",
+            "Synthetic",
+        )
+        .expect("Forbidden Crypt-style redirect must parse");
+        assert_eq!(plain.condition, None);
     }
 
     /// CR 113.6b: a specific "from <zone>" clause should set active_zones to only that zone.
@@ -32108,6 +32483,51 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
     }
 
     // ── Clone replacement tests ──
+
+    /// CR 614.1c + CR 707.2: "<entrants> enter as a copy of <fixed source>"
+    /// is a mandatory Moved replacement on the entrants, copying the source
+    /// itself or the permanent the source is attached to.
+    #[test]
+    fn entrants_enter_as_copy_of_a_fixed_source() {
+        for (line, source, entrants) in [
+            (
+                "creatures you control enter as a copy of ~.",
+                TargetFilter::SelfRef,
+                TargetFilter::Typed(TypedFilter::creature().controller(ControllerRef::You)),
+            ),
+            (
+                "nontoken creatures you control enter as a copy of enchanted creature.",
+                TargetFilter::AttachedTo,
+                TargetFilter::Typed(
+                    TypedFilter::creature()
+                        .controller(ControllerRef::You)
+                        .properties(vec![FilterProp::NonToken]),
+                ),
+            ),
+        ] {
+            let def = parse_entrants_enter_as_copy(line, line).expect(line);
+            assert_eq!(def.event, ReplacementEvent::Moved, "{line}");
+            assert!(matches!(def.mode, ReplacementMode::Mandatory), "{line}");
+            assert_eq!(def.valid_card, Some(entrants), "{line}");
+            assert_eq!(def.destination_zone, Some(Zone::Battlefield), "{line}");
+            let execute = def.execute.as_deref().expect("execute");
+            assert!(
+                matches!(
+                    &*execute.effect,
+                    Effect::BecomeCopy { target, recipient: crate::types::ability::CopyRecipient::Source, .. }
+                        if *target == source
+                ),
+                "{line}: {:?}",
+                execute.effect
+            );
+        }
+        // A self-entry clone is a choice, not this class.
+        assert!(parse_entrants_enter_as_copy(
+            "you may have ~ enter as a copy of any creature on the battlefield.",
+            "",
+        )
+        .is_none());
+    }
 
     #[test]
     fn clone_creature_basic() {

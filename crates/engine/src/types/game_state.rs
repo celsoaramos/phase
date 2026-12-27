@@ -26884,7 +26884,14 @@ pub enum WaitingFor {
         selection: TargetSelectionProgress,
     },
     DeclareAttackers {
+        /// The player who submits this declaration.
         player: PlayerId,
+        /// CR 101.1 + CR 508.1a: the attacking player whose declaration `player`
+        /// makes when an effect gives another player the choice
+        /// (`StaticMode::ChoosesCombatDeclaration`). `None`: `player` declares
+        /// for themselves. Legality is always that of this player's creatures.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        declaring_for: Option<PlayerId>,
         valid_attacker_ids: Vec<ObjectId>,
         #[serde(default)]
         valid_attack_targets: Vec<crate::game::combat::AttackTarget>,
@@ -26918,7 +26925,14 @@ pub enum WaitingFor {
         attacker_constraints: HashMap<ObjectId, crate::game::combat::CombatRequirement>,
     },
     DeclareBlockers {
+        /// The player who submits this declaration.
         player: PlayerId,
+        /// CR 101.1 + CR 509.1a: the defending player whose declaration `player`
+        /// makes when an effect gives another player the choice
+        /// (`StaticMode::ChoosesCombatDeclaration`). `None`: `player` declares
+        /// for themselves. Legality is always that of this player's creatures.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        declaring_for: Option<PlayerId>,
         valid_blocker_ids: Vec<ObjectId>,
         #[serde(
             default,
@@ -37385,6 +37399,14 @@ declare_game_state! {
     /// leaves `ability.targets` empty. Never serialized and excluded from equality.
     #[serde(skip)]
     pub(crate) current_step_targets_hydrated_from_event_context: bool,
+    /// CR 702.29c: true only for the synchronous span of the source-card
+    /// discard that pays an activation cost of that card's own cycling ability
+    /// — the card is being "cycled". The only hand-to-graveyard move proposed in
+    /// that span is that card's own, so `ReplacementCondition::UnlessCycled`
+    /// reads it off the event. Set and restored by the discard cost arm.
+    /// Transient by construction: never serialized and excluded from equality.
+    #[serde(skip)]
+    pub(crate) cycling_cost_discard: bool,
 
     /// CR 601.2h + CR 616.1: Resume a sequential discard cost after a
     /// replacement choice. Cost moves use `pending_cost_move_resume` above.
@@ -47509,6 +47531,7 @@ impl GameState {
             mana_subresolution_depth: 0,
             trigger_construction_finisher_ran_this_action: false,
             current_step_targets_hydrated_from_event_context: false,
+            cycling_cost_discard: false,
             pending_discard_for_cost: None,
             pending_cast: None,
             legacy_unrouted_pending_casts: Vec::new(),
@@ -51815,6 +51838,7 @@ impl GameState {
             mana_subresolution_depth: _,
             trigger_construction_finisher_ran_this_action: _,
             current_step_targets_hydrated_from_event_context: _,
+            cycling_cost_discard: _,
             pending_discard_for_cost: _,
             pending_cast: _,
             legacy_unrouted_pending_casts: _,
@@ -53550,6 +53574,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         mana_subresolution_depth: _,
         trigger_construction_finisher_ran_this_action: _,
         current_step_targets_hydrated_from_event_context: _,
+        cycling_cost_discard: _,
         pending_discard_for_cost: _,
         pending_cast: _,
         legacy_unrouted_pending_casts: _,
@@ -75559,6 +75584,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
         }));
         variants.push(Box::new(WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![],
             valid_attack_targets: vec![],
             valid_attack_targets_by_attacker: None,
@@ -75566,6 +75592,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
         }));
         variants.push(Box::new(WaitingFor::DeclareBlockers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_blocker_ids: vec![],
             valid_block_targets: HashMap::new(),
             block_requirements: HashMap::new(),

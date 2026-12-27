@@ -227,6 +227,7 @@ fn force_block_journals_its_exact_recipient_pin() {
             target: TargetFilter::Any,
             attacker: None,
             duration: Duration::UntilEndOfTurn,
+            scope: engine::types::ability::EffectScope::Single,
         },
         vec![TargetRef::Object(blocker)],
         source,
