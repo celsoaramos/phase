@@ -1462,6 +1462,9 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             }
             FilterProp::Named { name } => parts.push(format!("named \"{name}\"")),
             FilterProp::IsChosenColor => parts.push("chosen color".into()),
+            FilterProp::IsColorItsControllerChose => {
+                parts.push("color its controller chose".into())
+            }
             FilterProp::PowerGTSource => parts.push("power > source".into()),
             FilterProp::AnyOf { props } => {
                 let inner_tf = TypedFilter::default().properties(props.clone());

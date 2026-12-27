@@ -30938,7 +30938,8 @@ fn reset_top_level_resolution_state(state: &mut GameState) {
     // sibling per-player choice ledger, for the same reason. The player axis
     // stores no other `Number`, so nothing else is disturbed. The per-player
     // card NAME ("the name they chose") is the same kind of per-resolution
-    // answer and the player axis stores no other `CardName`.
+    // answer and the player axis stores no other `CardName`; so is the
+    // per-player COLOR ("the color its controller chose").
     for player in state.players.iter_mut() {
         player.chosen_attributes.retain(|attribute| {
             !matches!(
@@ -30946,6 +30947,7 @@ fn reset_top_level_resolution_state(state: &mut GameState) {
                 ChosenAttribute::Number(_)
                     | ChosenAttribute::RevealedNumber(_)
                     | ChosenAttribute::CardName(_)
+                    | ChosenAttribute::Color(_)
             )
         });
     }

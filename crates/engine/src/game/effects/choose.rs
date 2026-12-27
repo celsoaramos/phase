@@ -818,6 +818,19 @@ pub(crate) fn record_player_chosen_answer(
                 .chosen_attributes
                 .push(ChosenAttribute::CardName(choice.to_string()));
         }
+        // CR 105.1 + CR 608.2c: "each player chooses a color … the color its
+        // controller chose" (Selective Obliteration) — each player's own color,
+        // read back by `FilterProp::IsColorItsControllerChose`.
+        ChoiceType::Color { .. } => {
+            let Some(ChoiceValue::Color(color)) = ChoiceValue::from_choice(choice_type, choice)
+            else {
+                return;
+            };
+            player
+                .chosen_attributes
+                .retain(|attribute| !matches!(attribute, ChosenAttribute::Color(_)));
+            player.chosen_attributes.push(ChosenAttribute::Color(color));
+        }
         _ => {}
     }
 }

@@ -7297,6 +7297,23 @@ fn detect_condition_unless(
     if evidence.any::<StaticCondition>(|c| matches!(c, StaticCondition::UnlessPay { .. })) {
         return;
     }
+    // CR 608.2c: "<mass instruction> unless it's <quality>" spares those members
+    // of the population — the guard is the `Not` conjunct of the mass population
+    // filter (Selective Obliteration: "exile each permanent unless it's colorless
+    // or it's only the color its controller chose").
+    let unless_it_is = cleaned.contains(" unless it's ") // allow-noncombinator: swallow detector marker scan on classified text
+        || cleaned.contains(" unless it is "); // allow-noncombinator: swallow detector marker scan on classified text
+    if unless_it_is
+        && evidence.any_effect(|effect| {
+            matches!(
+                crate::types::ability::mass_all_target_filter(effect),
+                Some(TargetFilter::And { filters })
+                    if filters.iter().any(|f| matches!(f, TargetFilter::Not { .. }))
+            )
+        })
+    {
+        return;
+    }
     // CR 508.1f + CR 701.26a: "... can't become tapped unless [they're/it's]
     // being declared as attackers." The attacker-declaration exemption is
     // inherent to the tap keyword action — CR 508.1f states that tapping a

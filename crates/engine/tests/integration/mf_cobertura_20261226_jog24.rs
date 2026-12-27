@@ -590,3 +590,106 @@ fn augusta_puts_no_counters_when_only_lands_are_exiled() {
     assert!(batches.is_empty());
     assert_eq!(plus_one_counters(&runner, augusta), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Selective Obliteration {5}{B}{B} Sorcery, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const SELECTIVE_OBLITERATION: &str = "Each player chooses a color. Then exile each permanent \
+unless it's colorless or it's only the color its controller chose.";
+
+/// The permanents of one Selective Obliteration table.
+struct ObliterationTable {
+    white_p0: ObjectId,
+    azorius_p0: ObjectId,
+    red_p0: ObjectId,
+    colorless_p0: ObjectId,
+    red_p1: ObjectId,
+    white_p1: ObjectId,
+    land_p2: ObjectId,
+    green_p2: ObjectId,
+}
+
+/// P0 casts Selective Obliteration; each player answers `colors[seat]`.
+/// Returns the runner, the table and the players asked, in order.
+fn obliterate(colors: [&str; 3]) -> (GameRunner, ObliterationTable, Vec<PlayerId>) {
+    use engine::types::mana::ManaColor;
+    let mut sc = GameScenario::new_n_player(3, 25);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Selective Obliteration", false, SELECTIVE_OBLITERATION)
+        .with_mana_cost(free())
+        .id();
+    let mut creature = |sc: &mut GameScenario, player, name: &str, colors: Vec<ManaColor>| {
+        sc.add_creature(player, name, 2, 2).with_color(colors).id()
+    };
+    let table = ObliterationTable {
+        white_p0: creature(&mut sc, P0, "White Knight", vec![ManaColor::White]),
+        azorius_p0: creature(
+            &mut sc,
+            P0,
+            "Azorius Guard",
+            vec![ManaColor::White, ManaColor::Blue],
+        ),
+        red_p0: creature(&mut sc, P0, "Red Brute", vec![ManaColor::Red]),
+        colorless_p0: creature(&mut sc, P0, "Steel Golem", vec![]),
+        red_p1: creature(&mut sc, P1, "Red Raider", vec![ManaColor::Red]),
+        white_p1: creature(&mut sc, P1, "White Squire", vec![ManaColor::White]),
+        land_p2: sc.add_basic_land(P2, ManaColor::Green),
+        green_p2: creature(&mut sc, P2, "Green Bear", vec![ManaColor::Green]),
+    };
+    let mut runner = sc.build();
+    cast(&mut runner, spell);
+    let mut asked = Vec::new();
+    for _ in 0..32 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::NamedChoice { player, .. } => {
+                let seat = [P0, P1, P2].iter().position(|p| *p == player).unwrap();
+                asked.push(player);
+                act(
+                    &mut runner,
+                    GameAction::ChooseOption {
+                        choice: colors[seat].to_string(),
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    (runner, table, asked)
+}
+
+#[test]
+fn selective_obliteration_spares_only_colorless_and_each_controllers_own_color() {
+    // P0 chooses white, P1 red, P2 blue. P1's white creature is the color P0
+    // chose, not its own controller's: exiled. P2's green creature is not
+    // the blue P2 chose: exiled. The two-color creature is not ONLY white.
+    let (runner, t, asked) = obliterate(["White", "Red", "Blue"]);
+    // CR 101.4: every player chooses, in turn order from the active player.
+    assert_eq!(asked, vec![P0, P1, P2]);
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    for kept in [t.white_p0, t.colorless_p0, t.red_p1, t.land_p2] {
+        assert_eq!(zone(kept), Zone::Battlefield, "{kept:?} stays");
+    }
+    for gone in [t.azorius_p0, t.red_p0, t.white_p1, t.green_p2] {
+        assert_eq!(zone(gone), Zone::Exile, "{gone:?} is exiled");
+    }
+}
+
+#[test]
+fn selective_obliteration_keeps_every_permanent_of_its_controllers_color() {
+    // Control: P2 now chooses green, so its green creature stays as well;
+    // the rest of the table is unchanged.
+    let (runner, t, _) = obliterate(["White", "Red", "Green"]);
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    for kept in [t.white_p0, t.colorless_p0, t.red_p1, t.land_p2, t.green_p2] {
+        assert_eq!(zone(kept), Zone::Battlefield, "{kept:?} stays");
+    }
+    for gone in [t.azorius_p0, t.red_p0, t.white_p1] {
+        assert_eq!(zone(gone), Zone::Exile, "{gone:?} is exiled");
+    }
+}

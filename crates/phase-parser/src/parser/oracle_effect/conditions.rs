@@ -1944,7 +1944,11 @@ pub(super) fn is_bare_reflexive_outcome_gate(condition: &AbilityCondition) -> bo
 pub(super) enum UnlessSuffixStrip {
     Absent,
     Parsed(AbilityCondition),
-    Unrecognized { rider: String },
+    /// `head` is the instruction before " unless ", in its original case.
+    Unrecognized {
+        rider: String,
+        head: String,
+    },
 }
 
 pub(super) fn strip_unless_entered_suffix(
@@ -1975,6 +1979,7 @@ pub(super) fn strip_unless_entered_suffix(
         return (
             UnlessSuffixStrip::Unrecognized {
                 rider: condition_text.to_string(),
+                head: text[..effect_part.len()].trim().to_string(),
             },
             text.to_string(),
         );

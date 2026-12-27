@@ -387,6 +387,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -935,6 +936,11 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::NotColor { .. }
         | FilterProp::IsChosenColor
         | FilterProp::ColorCount { .. } => CharacteristicKinds::COLOR,
+        // CR 105.1 + CR 613.1b: the color its controller chose reads both the
+        // candidate's color and whose choice it is.
+        FilterProp::IsColorItsControllerChose => {
+            CharacteristicKinds::COLOR.union(CharacteristicKinds::CONTROLLER)
+        }
         // CR 205.2 + CR 608.2c: the transient card predicate is matched on both
         // the card types and the color of the candidate.
         FilterProp::MatchesLastChosenCardPredicate => {
@@ -1379,6 +1385,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -3498,6 +3505,7 @@ fn filter_prop_contains_input(
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
             | FilterProp::IsChosenColor
+            | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
             | FilterProp::HasSingleTarget
@@ -4347,6 +4355,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -4968,6 +4977,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -7800,6 +7810,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -11223,6 +11234,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
             | FilterProp::IsChosenColor
+            | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
             | FilterProp::HasSingleTarget
@@ -11492,6 +11504,19 @@ fn spell_object_matches_property(
                 .is_some_and(|source| {
                     source
                         .current_chosen_colors()
+                        .iter()
+                        .any(|color| record.colors.contains(color))
+                })
+        }),
+        // CR 105.1 + CR 608.2c: a spell's controller is its caster.
+        FilterProp::IsColorItsControllerChose => context.is_some_and(|context| {
+            context
+                .state
+                .players
+                .iter()
+                .find(|player| player.id == context.caster)
+                .is_some_and(|player| {
+                    crate::types::ability::current_chosen_colors(&player.chosen_attributes)
                         .iter()
                         .any(|color| record.colors.contains(color))
                 })
@@ -11878,6 +11903,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
         | FilterProp::HasSingleTarget
@@ -14426,6 +14452,18 @@ fn matches_filter_prop(
                 // CR 709.4b: combined colors off the stack for a split card.
                 .any(|chosen| obj.effective_colors().contains(chosen))
         }
+        // CR 105.1 + CR 608.2c: "the color its controller chose" (Selective
+        // Obliteration) — the answer the object's own controller gave to a
+        // per-player color choice, recorded on that player.
+        FilterProp::IsColorItsControllerChose => state
+            .players
+            .iter()
+            .find(|player| player.id == obj.controller)
+            .is_some_and(|player| {
+                crate::types::ability::current_chosen_colors(&player.chosen_attributes)
+                    .iter()
+                    .any(|chosen| obj.effective_colors().contains(chosen))
+            }),
         // CR 205 + CR 205.2a: Match objects whose core type includes the
         // source's chosen card type. Used for "spells of the chosen type"
         // (Archon of Valor's Reach) and "all cards of the chosen type revealed
@@ -15663,6 +15701,7 @@ fn zone_change_record_matches_property(
         // recheck. A departed source therefore fails closed here.
         FilterProp::IsSaddled
         | FilterProp::IsChosenColor
+        | FilterProp::IsColorItsControllerChose
         | FilterProp::IsChosenCardType
         | FilterProp::HasSingleTarget
         // ZoneChangeRecord carries no modal field — conservative gap (CR 700.2
@@ -32561,6 +32600,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::IsChosenColor
+            | FilterProp::IsColorItsControllerChose
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
             | FilterProp::HasSingleTarget

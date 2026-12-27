@@ -1033,6 +1033,7 @@ impl EventObjectSnapshot {
             | FilterProp::TriggerBatchMember
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
             | FilterProp::IsChosenColor
+            | FilterProp::IsColorItsControllerChose
             | FilterProp::MatchesLastChosenCardPredicate
             | FilterProp::DistinctFrom { .. }
             | FilterProp::PairedWith { .. }

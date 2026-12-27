@@ -14549,6 +14549,57 @@ fn unless_rider_defers_to_body_parser(text: &str) -> bool {
         && parse_unless_payment(unless_tail).is_some()
 }
 
+/// CR 608.2c: "<mass instruction> unless it's <quality>[ or it's <quality>]…"
+/// — the rider names the members of the instruction's population it spares
+/// ("exile each permanent unless it's colorless or it's only the color its
+/// controller chose" — Selective Obliteration). Each quality is a color-set
+/// property or "the color its controller chose"; "only" narrows it to exactly
+/// one color (CR 105.2). Returns the spared predicate.
+fn parse_unless_it_is_object_exclusion(rider: &str) -> Option<TargetFilter> {
+    type E<'a> = OracleError<'a>;
+    let quality = |input| {
+        let (input, only) = opt(tag::<_, _, E>("only ")).parse(input)?;
+        let (input, prop) = alt((
+            value(
+                FilterProp::IsColorItsControllerChose,
+                tag::<_, _, E>("the color its controller chose"),
+            ),
+            crate::parser::oracle_nom::filter::parse_color_property,
+        ))
+        .parse(input)?;
+        let mut props = Vec::with_capacity(2);
+        if only.is_some() {
+            props.push(FilterProp::ColorCount {
+                comparator: Comparator::EQ,
+                count: 1,
+            });
+        }
+        props.push(prop);
+        Ok((input, props))
+    };
+    let (rest, qualities) = separated_list1(
+        tag::<_, _, E>(" or "),
+        preceded(
+            alt((tag("it's "), tag("it\u{2019}s "), tag("it is "))),
+            quality,
+        ),
+    )
+    .parse(rider.trim())
+    .ok()?;
+    if !rest.trim_end_matches('.').trim().is_empty() {
+        return None;
+    }
+    let mut spared: Vec<TargetFilter> = qualities
+        .into_iter()
+        .map(|props| TargetFilter::Typed(TypedFilter::default().properties(props)))
+        .collect();
+    Some(if spared.len() == 1 {
+        spared.pop()?
+    } else {
+        TargetFilter::Or { filters: spared }
+    })
+}
+
 fn parsed_unless_unsupported_clause(full_text: &str, rider: &str) -> ParsedEffectClause {
     parsed_clause(Effect::unimplemented(
         "Unsupported unless clause",
@@ -14810,7 +14861,7 @@ fn parse_effect_clause_with_damage_context_inner(
     let (unless_condition, text) = match unless_strip {
         UnlessSuffixStrip::Absent => (None, clause_text),
         UnlessSuffixStrip::Parsed(c) => (Some(c), clause_text),
-        UnlessSuffixStrip::Unrecognized { rider } => {
+        UnlessSuffixStrip::Unrecognized { rider, head } => {
             // The clause shell owns player-scope recognition. The unless-payment
             // modifier is extracted before the main shell pass below, so consult
             // the same shell here to bind an anaphoric "they" to a prepositional
@@ -14834,6 +14885,26 @@ fn parse_effect_clause_with_damage_context_inner(
                 return parsed_unless_payment_unsupported_clause(text);
             } else if unless_rider_defers_to_body_parser(text) {
                 (None, clause_text)
+            } else if let Some(spared) = parse_unless_it_is_object_exclusion(&rider) {
+                // CR 608.2c: the spared members leave the mass population; any
+                // other instruction keeps the honest gap.
+                let mut clause =
+                    parse_effect_clause_with_damage_context_inner(&head, ctx, damage_context);
+                let Some(population) =
+                    crate::types::ability::mass_all_target_filter_mut(&mut clause.effect)
+                else {
+                    return parsed_unless_unsupported_clause(text, &rider);
+                };
+                let kept = std::mem::replace(population, TargetFilter::Any);
+                *population = TargetFilter::And {
+                    filters: vec![
+                        kept,
+                        TargetFilter::Not {
+                            filter: Box::new(spared),
+                        },
+                    ],
+                };
+                return clause;
             } else {
                 return parsed_unless_unsupported_clause(text, &rider);
             }
