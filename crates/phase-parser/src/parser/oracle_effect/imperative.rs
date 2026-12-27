@@ -2558,6 +2558,23 @@ pub(super) fn add_another_to_filter_recursive(filter: &mut TargetFilter) {
 
 fn add_another_to_legs(filter: &mut TargetFilter) {
     match filter {
+        // CR 608.2c + CR 115.1: "another attacking creature with lesser power"
+        // after a declared target (Kamiz, Obscura Oculus) — "another" contrasts
+        // with that target, whose power the class is compared against, not
+        // with the ability source.
+        TargetFilter::Typed(typed)
+            if typed
+                .properties
+                .iter()
+                .any(crate::parser::oracle_target::compares_with_declared_target) =>
+        {
+            let distinct = FilterProp::DistinctFrom {
+                reference: Box::new(TargetFilter::ParentTarget),
+            };
+            if !typed.properties.contains(&distinct) {
+                typed.properties.push(distinct);
+            }
+        }
         TargetFilter::Typed(typed) if !typed.properties.contains(&FilterProp::Another) => {
             typed.properties.push(FilterProp::Another);
         }

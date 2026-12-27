@@ -9874,6 +9874,9 @@ fn parse_power_suffix(
     // resolves the first object target, while this parser cannot prove that it
     // is the particular choice named by the printed clause.
     if let Ok((after, (stat, comparator))) = nom_filter::parse_relative_pt_comparison(trimmed) {
+        if let Some(prop) = prior_declared_target_relative_pt(ctx, properties, stat, comparator) {
+            return Some((prop, text.len() - after.len()));
+        }
         let has_prior_object = ctx.chain_declared_object_target.is_some();
         let has_trigger_event_context = ctx.in_trigger
             || !matches!(
@@ -9939,6 +9942,80 @@ fn parse_power_suffix(
     // combinator's remainder (`text.len() - rest.len()`).
     let (rest, prop) = nom_filter::parse_pt_comparison(trimmed).ok()?;
     Some((prop, text.len() - rest.len()))
+}
+
+/// CR 608.2c + CR 115.1: whether `prop` compares a candidate against the
+/// chain's one declared object target (see
+/// [`prior_declared_target_relative_pt`]).
+pub(crate) fn compares_with_declared_target(prop: &FilterProp) -> bool {
+    matches!(
+        prop,
+        FilterProp::PtComparison {
+            value: QuantityExpr::Ref {
+                qty: QuantityRef::Power {
+                    scope: ObjectScope::Target,
+                    target_slot: crate::types::ability::PowerTargetSlot::ReadsAnnounced,
+                },
+            },
+            ..
+        }
+    )
+}
+
+/// CR 608.2c + CR 115.1: a bare lesser-power/toughness suffix after an earlier
+/// instruction declared exactly one object target ("target attacking creature
+/// can't be blocked this turn. … Then choose another attacking creature with
+/// lesser power" — Kamiz, Obscura Oculus) compares against that target: it is
+/// the only object the chain has named, and the declared-slot registry proves
+/// there is no other slot it could mean. The comparison reads the announced
+/// slot (`ReadsAnnounced`), never minting a slot of its own. "Another" in the
+/// same noun phrase contrasts with that target, not with the ability source
+/// (the source may be the creature chosen), so it becomes `DistinctFrom` the
+/// parent target. Any other registry shape declines, keeping the earlier
+/// refusal.
+fn prior_declared_target_relative_pt(
+    ctx: &ParseContext,
+    properties: &mut [FilterProp],
+    stat: PtStat,
+    comparator: Comparator,
+) -> Option<FilterProp> {
+    ctx.chain_declared_object_target.as_ref()?;
+    let DeclaredSlotRegistry::Known(entries) = &ctx.chain_declared_slots else {
+        return None;
+    };
+    let [only] = entries.as_slice() else {
+        return None;
+    };
+    only.index?;
+    let TargetFilter::Typed(declared) = &only.filter else {
+        return None;
+    };
+    if !declared.type_filters.contains(&TypeFilter::Creature) {
+        return None;
+    }
+    let qty = match stat {
+        PtStat::Power => QuantityRef::Power {
+            scope: ObjectScope::Target,
+            target_slot: crate::types::ability::PowerTargetSlot::ReadsAnnounced,
+        },
+        // `Toughness { Target }` carries no slot marker, so it cannot say it
+        // reads the announced slot rather than deriving one; decline.
+        PtStat::Toughness | PtStat::TotalPowerToughness => return None,
+    };
+    if let Some(property) = properties
+        .iter_mut()
+        .find(|property| **property == FilterProp::Another)
+    {
+        *property = FilterProp::DistinctFrom {
+            reference: Box::new(TargetFilter::ParentTarget),
+        };
+    }
+    Some(FilterProp::PtComparison {
+        stat,
+        scope: PtValueScope::Current,
+        comparator,
+        value: QuantityExpr::Ref { qty },
+    })
 }
 
 /// CR 608.2c: "a creature an opponent controls with the greatest power among

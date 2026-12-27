@@ -37487,3 +37487,72 @@ fn incite_rebellion_counts_each_players_own_creatures() {
         assert_eq!(st.objects[&id].damage_marked, expected, "{player:?}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Kamiz, Obscura Oculus — "Whenever you attack, target attacking creature
+// can't be blocked this turn. It connives. Then choose another attacking
+// creature with lesser power. That creature gains double strike until end of
+// turn."
+// ---------------------------------------------------------------------------
+
+const KAMIZ_OBSCURA_OCULUS: &str = "Whenever you attack, target attacking creature can't be blocked this turn. It connives. Then choose another attacking creature with lesser power. That creature gains double strike until end of turn. (To have a creature connive, draw a card, then discard a card. If you discarded a nonland card, put a +1/+1 counter on that creature.)";
+
+/// P0 ataca com "Grande" 4/4 e com `partner` (nome, poder); o topo do
+/// grimório é um terreno, então o conluio descarta terreno e o Grande segue
+/// 4/4. O alvo é o Grande. Devolve (Grande imbloqueável, parceiro com golpe
+/// duplo, Kamiz com golpe duplo).
+fn kamiz(partner: Option<(&str, i32)>, kamiz_attacks: bool) -> (bool, bool, bool) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let kamiz = s
+        .add_creature_from_oracle(P0, "Kamiz, Obscura Oculus", 2, 4, KAMIZ_OBSCURA_OCULUS)
+        .id();
+    let big = s.add_creature(P0, "Grande", 4, 4).id();
+    let other = partner.map(|(name, power)| s.add_creature(P0, name, power, power).id());
+    s.add_land_to_library_top(P0, "Ilha");
+    let wall = s.add_creature(P1, "Muralha", 0, 10).id();
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    let mut attackers = vec![(big, AttackTarget::Player(P1))];
+    if let Some(o) = other {
+        attackers.push((o, AttackTarget::Player(P1)));
+    }
+    if kamiz_attacks {
+        attackers.push((kamiz, AttackTarget::Player(P1)));
+    }
+    runner.declare_attackers(&attackers).expect("ataca");
+    drive_preferring(&mut runner, big);
+    let st = runner.state();
+    let double = |id: ObjectId| {
+        engine::game::keywords::has_keyword(&st.objects[&id], &Keyword::DoubleStrike)
+    };
+    // CR 509.1b: the target can't be blocked — a legal blocker is refused.
+    let unblockable = engine::game::combat::validate_blockers(st, &[(wall, big)]).is_err();
+    (
+        unblockable && st.objects[&big].power == Some(4),
+        other.is_some_and(double),
+        double(kamiz),
+    )
+}
+
+/// CR 608.2c + CR 115.1: "lesser power" compara com o alvo (o Grande, 4):
+/// o atacante 1/1 ganha golpe duplo; Kamiz, sem atacar, fica de fora.
+#[test]
+fn kamiz_gives_double_strike_to_an_attacker_weaker_than_the_target() {
+    assert_eq!(kamiz(Some(("Pequeno", 1)), false), (true, true, false));
+}
+
+/// "Another" se opõe ao alvo, não a Kamiz: atacando com poder 2, Kamiz é a
+/// criatura escolhida.
+#[test]
+fn kamiz_itself_can_be_the_weaker_attacker() {
+    assert_eq!(kamiz(None, true), (true, false, true));
+}
+
+/// Controle: um atacante de poder igual ao do alvo não tem poder menor.
+#[test]
+fn kamiz_skips_an_attacker_with_equal_power() {
+    assert_eq!(kamiz(Some(("Igual", 4)), false), (true, false, false));
+}

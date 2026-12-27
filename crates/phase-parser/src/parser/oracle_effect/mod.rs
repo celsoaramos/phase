@@ -40555,6 +40555,10 @@ fn single_declared_slot_filter(effect: &Effect) -> Result<Option<&TargetFilter>,
             | Effect::LoseLife { .. }
             | Effect::Pump { .. }
             | Effect::PutCounter { .. }
+            // CR 115.1 + CR 611.2a: a one-shot continuous effect ("target
+            // attacking creature can't be blocked this turn") announces its
+            // one `target` slot, like a pump.
+            | Effect::GenericEffect { target: Some(_), .. }
     ) && !filter_names_target_player(filter);
     if plain_single_slot {
         Ok(Some(filter))

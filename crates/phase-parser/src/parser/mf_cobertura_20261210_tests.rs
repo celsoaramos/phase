@@ -6357,3 +6357,55 @@ fn per_player_sweep_damages_the_iterated_player_and_their_creatures() {
         assert!(ability.sub_ability.is_none(), "{ability:?}");
     }
 }
+
+/// CR 608.2c + CR 115.1: after an instruction that declared exactly one object
+/// target, a bare "with lesser power" compares against that target's power,
+/// reading its announced slot, and "another" contrasts with that target rather
+/// than with the ability source (Kamiz, Obscura Oculus). The chosen creature is
+/// what "that creature" then names.
+#[test]
+fn lesser_power_after_a_declared_target_compares_with_that_target() {
+    use crate::types::ability::{
+        Comparator, FilterProp, ObjectScope, PowerTargetSlot, PtStat, QuantityExpr, QuantityRef,
+    };
+    let parsed = parse(
+        "Whenever you attack, target attacking creature can't be blocked this turn. It connives. Then choose another attacking creature with lesser power. That creature gains double strike until end of turn.",
+        "Kamiz, Obscura Oculus",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    let connive = execute.sub_ability.as_deref().expect("connive");
+    let choose = connive.sub_ability.as_deref().expect("choose");
+    let Effect::ChooseObjectsIntoTrackedSet {
+        filter: TargetFilter::Typed(filter),
+        ..
+    } = &*choose.effect
+    else {
+        panic!("{:?}", choose.effect);
+    };
+    assert!(filter.properties.contains(&FilterProp::PtComparison {
+        stat: PtStat::Power,
+        scope: crate::types::ability::PtValueScope::Current,
+        comparator: Comparator::LT,
+        value: QuantityExpr::Ref {
+            qty: QuantityRef::Power {
+                scope: ObjectScope::Target,
+                target_slot: PowerTargetSlot::ReadsAnnounced,
+            },
+        },
+    }));
+    assert!(filter.properties.contains(&FilterProp::DistinctFrom {
+        reference: Box::new(TargetFilter::ParentTarget),
+    }));
+    assert!(!filter.properties.contains(&FilterProp::Another));
+    let grant = choose.sub_ability.as_deref().expect("double strike");
+    let Effect::GenericEffect { target, .. } = &*grant.effect else {
+        panic!("{:?}", grant.effect);
+    };
+    assert!(
+        matches!(target, Some(TargetFilter::TrackedSet { .. })),
+        "{target:?}"
+    );
+}
