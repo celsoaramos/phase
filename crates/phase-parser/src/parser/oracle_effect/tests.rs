@@ -34132,6 +34132,37 @@ fn conditional_cant_be_regenerated_grammar_class_synthetic() {
     assert_both_riders_carry_creature_condition(&def);
 }
 
+/// CR 702.33d + CR 608.2c: the kicker-gated form of the two riders ("If this
+/// spell was kicked, that creature can't be regenerated this turn and if it
+/// would die this turn, exile it instead." — Scorching Lava): both riders carry
+/// the kicker gate, the die-exile rider sits directly under the damage clause,
+/// and the trailing "instead" does not turn the gate into an "instead" override.
+#[test]
+fn kicked_cant_be_regenerated_and_die_exile_riders() {
+    let def = parse_effect_chain(
+        "Foo deals 2 damage to any target. If this spell was kicked, that creature can't be regenerated this turn and if it would die this turn, exile it instead.",
+        AbilityKind::Spell,
+    );
+    assert!(!chain_has_unimplemented(&def), "{def:?}");
+    let exile = def.sub_ability.as_deref().expect("die-exile rider");
+    assert!(
+        matches!(&*exile.effect, Effect::AddTargetReplacement { .. }),
+        "{exile:?}"
+    );
+    let regen = exile.sub_ability.as_deref().expect("regen rider");
+    assert!(chain_has_cant_be_regenerated_rider(regen), "{regen:?}");
+    for rider in [exile, regen] {
+        assert!(
+            matches!(
+                rider.condition,
+                Some(AbilityCondition::AdditionalCostPaid { .. })
+            ),
+            "{:?}",
+            rider.condition
+        );
+    }
+}
+
 /// Maintainer #3376: the conditional rider branch is ALL-OR-NOTHING for the
 /// two-rider grammar. When the second segment after ", and " is NOT a
 /// die-exile rider (here "..., and draw a card."), the branch must NOT keep

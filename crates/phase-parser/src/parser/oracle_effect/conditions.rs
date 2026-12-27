@@ -2393,6 +2393,18 @@ pub(crate) fn core_type_to_type_filter(core: CoreType) -> TypeFilter {
 pub(super) fn card_type_condition_as_target_match(
     cond: &AbilityCondition,
 ) -> Option<AbilityCondition> {
+    card_type_condition_as_target_slot_match(cond, None)
+}
+
+/// [`card_type_condition_as_target_match`] reading the declared target at
+/// `subject_slot` of the root chain instead of the evaluating node's own first
+/// object target. A rider nested deeper in the chain (under another rider whose
+/// own target is not the damage target) still names the spell's chosen target
+/// (CR 608.2c).
+fn card_type_condition_as_target_slot_match(
+    cond: &AbilityCondition,
+    subject_slot: Option<usize>,
+) -> Option<AbilityCondition> {
     let AbilityCondition::RevealedHasCardType {
         card_types,
         additional_filter: None,
@@ -2411,8 +2423,36 @@ pub(super) fn card_type_condition_as_target_match(
         TargetFilter::Typed(TypedFilter::new(core_type_to_type_filter(*core))),
         ReferentTense::Past,
         ObjectScope::Target,
-        None,
+        subject_slot,
     ))
+}
+
+/// CR 608.2c: the gate opening a damage spell's regeneration / die-exile
+/// riders, with the text after it. Two gates head this rider sentence:
+///
+/// * "If it's a creature, it …" (Disintegrate) — the card-type gate, read as a
+///   match on the damage target, the root chain's slot 0 (see
+///   [`card_type_condition_as_target_slot_match`]).
+/// * "If this spell was kicked, that creature …" (Scorching Lava) — CR 702.33d
+///   kicker gate. "That creature" is the damage target; when a player was
+///   chosen, the riders find no creature to act on (the struck-object set is
+///   empty and no player dies), so the kicker payment alone gates them.
+pub(super) fn damage_rider_gate(text: &str) -> Option<(AbilityCondition, String)> {
+    // CR 608.2c + CR 115.1: both riders read the spell's one damage target, the
+    // root chain's declared slot 0, wherever they sit in the chain.
+    if let (Some(card_type), remainder) = strip_card_type_conditional(text) {
+        return card_type_condition_as_target_slot_match(&card_type, Some(0))
+            .map(|gate| (gate, remainder));
+    }
+    // Only the head is the gate: the trailing "exile it instead" belongs to the
+    // die-exile rider, not to the kicker.
+    let (head, remainder) = split_leading_conditional(text)?;
+    let head_lower = head.to_ascii_lowercase();
+    let (gate_text, _) = tag::<_, _, OracleError<'_>>("if ")
+        .parse(head_lower.as_str())
+        .ok()?;
+    let kicked = parse_additional_cost_paid_gate_condition_text(gate_text)?;
+    Some((kicked, remainder))
 }
 
 /// CR 614.1c + CR 614.12: an anaphoric "if it's a <type>" gate on an "enters with …

@@ -7164,3 +7164,146 @@ fn concussive_bolt_has_no_coverage_gaps() {
         gaps_with_subtypes("Concussive Bolt", &[], &["Sorcery"], &[], CONCUSSIVE_BOLT).is_empty()
     );
 }
+
+const SCORCHING_LAVA: &str = "Kicker {R} (You may pay an additional {R} as you cast this spell.)\nScorching Lava deals 2 damage to any target. If this spell was kicked, that creature can't be regenerated this turn and if it would die this turn, exile it instead.";
+
+/// Three players. P0 casts Scorching Lava, kicked or not, at P1's 2/2 Bears
+/// (or at P1). Returns the Bears' zone and P1's life.
+fn scorching_lava_outcome(kicked: bool, at_player: bool) -> (Zone, i32) {
+    damage_rider_outcome(SCORCHING_LAVA, kicked, at_player, false)
+}
+
+/// Three players. P0 casts `text` (a 2-damage spell with Kicker {R}), kicked
+/// or not, at P1's 2/2 Bears (or at P1). With `regenerate`, P1 answers by
+/// giving the Bears a regeneration shield. Returns the Bears' zone and P1's
+/// life.
+fn damage_rider_outcome(
+    text: &str,
+    kicked: bool,
+    at_player: bool,
+    regenerate: bool,
+) -> (Zone, i32) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_basic_land(P0, ManaColor::Red);
+    sc.add_basic_land(P0, ManaColor::Red);
+    sc.add_basic_land(P0, ManaColor::Red);
+    let bears = sc
+        .add_creature_from_oracle(P1, "Grizzly Bears", 2, 2, "{0}: Regenerate this creature.")
+        .id();
+    let lava = sc
+        .add_spell_to_hand_from_oracle(P0, "Damage Spell", true, text)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 1,
+        })
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&lava].card_id;
+    let target = if at_player {
+        engine::types::ability::TargetRef::Player(P1)
+    } else {
+        engine::types::ability::TargetRef::Object(bears)
+    };
+    runner
+        .act(GameAction::CastSpell {
+            object_id: lava,
+            card_id,
+            targets: if at_player { vec![] } else { vec![bears] },
+            payment_mode: Default::default(),
+        })
+        .expect("cast Scorching Lava");
+    let mut asked_kicker = false;
+    for _ in 0..8 {
+        match &runner.state().waiting_for {
+            WaitingFor::OptionalCostChoice { .. } => {
+                asked_kicker = true;
+                runner
+                    .act(GameAction::DecideOptionalCost {
+                        index: if kicked { 0 } else { 1 },
+                    })
+                    .expect("kicker decision");
+            }
+            WaitingFor::ManaPayment { .. } => {
+                runner.act(GameAction::PassPriority).expect("pay");
+            }
+            WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::SelectTargets {
+                        targets: vec![target.clone()],
+                    })
+                    .expect("target");
+            }
+            _ => break,
+        }
+    }
+    assert!(asked_kicker, "the kicker must be offered");
+    if regenerate {
+        runner.act(GameAction::PassPriority).expect("P0 passes");
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: bears,
+                ability_index: 0,
+                payment_mode: Default::default(),
+            })
+            .expect("P1 regenerates the Bears");
+    }
+    pass_until_stack_empty(&mut runner);
+    let s = runner.state();
+    (s.objects[&bears].zone, s.players[1].life)
+}
+
+/// CR 702.33d + CR 608.2c + CR 614.1a: kicked, the struck creature that would
+/// die is exiled instead; unkicked it goes to the graveyard. Aimed at a
+/// player, the kicked riders have no creature to act on.
+#[test]
+fn scorching_lava_exiles_the_creature_only_when_kicked() {
+    assert_eq!(scorching_lava_outcome(true, false), (Zone::Exile, 20));
+    assert_eq!(scorching_lava_outcome(false, false), (Zone::Graveyard, 20));
+    assert_eq!(scorching_lava_outcome(true, true), (Zone::Battlefield, 18));
+    // CR 701.19c: kicked, the regeneration shield can't save it; unkicked, it
+    // regenerates.
+    assert_eq!(
+        damage_rider_outcome(SCORCHING_LAVA, true, false, true),
+        (Zone::Exile, 20)
+    );
+    assert_eq!(
+        damage_rider_outcome(SCORCHING_LAVA, false, false, true),
+        (Zone::Battlefield, 20)
+    );
+}
+
+/// CR 608.2c + CR 109.2 + CR 614.1a: the "If it's a creature, it can't be
+/// regenerated this turn, and if it would die this turn, exile it instead."
+/// riders (Disintegrate) exile the struck creature through its regeneration
+/// shield; aimed at a player they do nothing.
+#[test]
+fn disintegrate_riders_exile_the_creature_through_regeneration() {
+    let disintegrate = "Kicker {R}\nDisintegrate deals 2 damage to any target. If it's a creature, it can't be regenerated this turn, and if it would die this turn, exile it instead.";
+    assert_eq!(
+        damage_rider_outcome(disintegrate, false, false, false),
+        (Zone::Exile, 20)
+    );
+    assert_eq!(
+        damage_rider_outcome(disintegrate, false, false, true),
+        (Zone::Exile, 20)
+    );
+    assert_eq!(
+        damage_rider_outcome(disintegrate, false, true, false),
+        (Zone::Battlefield, 18)
+    );
+}
+
+#[test]
+fn scorching_lava_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Scorching Lava",
+        &["Kicker"],
+        &["Instant"],
+        &[],
+        SCORCHING_LAVA,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
