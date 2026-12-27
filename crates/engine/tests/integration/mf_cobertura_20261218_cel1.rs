@@ -37148,3 +37148,144 @@ fn silver_wyvern_new_target_must_be_a_creature() {
     assert_ne!(st.objects[&ogre].zone, Zone::Battlefield, "o Ogro morreu");
     assert!(st.players.iter().all(|p| p.life == 20));
 }
+
+// ---------------------------------------------------------------------------
+// Arni Brokenbrow / Unruly Krasis — base power (and toughness) set to a value
+// read from the game.
+// ---------------------------------------------------------------------------
+
+const ARNI_BROKENBROW: &str = "Haste\nBoast — {1}: You may have Arni's base power become 1 plus the greatest power among other creatures you control until end of turn. (Activate only if this creature attacked this turn and only once each turn.)";
+const UNRULY_KRASIS: &str = "Trample\nWhenever this creature attacks, you may have the base power and toughness of another target creature you control become X/X until end of turn, where X is this creature's power.\n{3}{G}{U}: Adapt 3. (If this creature has no +1/+1 counters on it, put three +1/+1 counters on it.)";
+
+/// Coloca um marcador +1/+1 em `id` e recalcula as camadas.
+fn add_p1p1(runner: &mut GameRunner, id: ObjectId) {
+    let st = runner.state_mut();
+    *st.objects
+        .get_mut(&id)
+        .unwrap()
+        .counters
+        .entry(engine::types::counter::CounterType::Plus1Plus1)
+        .or_insert(0) += 1;
+    st.layers_dirty.mark_full();
+    engine::game::layers::evaluate_layers(st);
+}
+
+/// Resolve a pilha aceitando o "you may" e escolhendo `target` quando pedido.
+fn resolve_accepting_with_target(runner: &mut GameRunner, target: Option<ObjectId>) {
+    for _ in 0..40 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => return,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: target.map(TargetRef::Object),
+            },
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            other => panic!("pedido inesperado: {other:?}"),
+        };
+        runner.act(action).expect("a pilha resolve");
+    }
+}
+
+fn power_of(runner: &GameRunner, id: ObjectId) -> i32 {
+    runner.state().objects[&id].power.unwrap_or_default()
+}
+
+/// Dois jogadores, vez de P0: Arni (3/3) e mais duas criaturas, a maior 4/4.
+/// Devolve (runner, Arni, a criatura 4/4).
+fn arni_on_board() -> (GameRunner, ObjectId, ObjectId) {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let arni = s
+        .add_creature_from_oracle(P0, "Arni Brokenbrow", 3, 3, ARNI_BROKENBROW)
+        .with_keyword(Keyword::Haste)
+        .id();
+    let big = s.add_creature(P0, "Grande", 4, 4).id();
+    s.add_creature(P0, "Pequeno", 2, 2);
+    (s.build(), arni, big)
+}
+
+/// CR 702.142a + CR 602.5b: o Boast só pode ser ativado depois de Arni atacar.
+#[test]
+fn arni_brokenbrow_boast_needs_an_attack() {
+    let (mut runner, arni, _) = arni_on_board();
+    give_mana(&mut runner, 0, &[ManaType::Colorless]);
+    let activated = runner.act(GameAction::ActivateAbility {
+        source_id: arni,
+        ability_index: 0,
+        payment_mode: Default::default(),
+    });
+    assert!(
+        activated.is_err() || runner.state().stack.is_empty(),
+        "{activated:?}"
+    );
+    assert_eq!(power_of(&runner, arni), 3);
+}
+
+/// CR 613.4b + CR 608.2h: depois de atacar, o poder-base de Arni passa a ser
+/// 1 + 4 = 5 até o fim do turno; o valor é lido uma vez, na resolução, e não
+/// muda quando a 4/4 cresce depois.
+#[test]
+fn arni_brokenbrow_boast_sets_base_power_once() {
+    use engine::game::combat::AttackTarget;
+    let (mut runner, arni, big) = arni_on_board();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(arni, AttackTarget::Player(P1))])
+        .expect("Arni ataca");
+    give_mana(&mut runner, 0, &[ManaType::Colorless]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: arni,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("Boast");
+    resolve_accepting_with_target(&mut runner, None);
+    assert_eq!(power_of(&runner, arni), 5);
+    assert_eq!(runner.state().objects[&arni].toughness, Some(3));
+    add_p1p1(&mut runner, big);
+    assert_eq!(power_of(&runner, big), 5);
+    assert_eq!(
+        power_of(&runner, arni),
+        5,
+        "o valor foi fixado na resolução"
+    );
+}
+
+/// CR 613.4b + CR 107.3c + CR 608.2h: ao atacar, a outra criatura alvo vira
+/// X/X com X = poder da Krasis (3); crescer a Krasis depois não muda o valor.
+#[test]
+fn unruly_krasis_makes_the_target_x_x() {
+    use engine::game::combat::AttackTarget;
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let krasis = s
+        .add_creature_from_oracle(P0, "Unruly Krasis", 3, 2, UNRULY_KRASIS)
+        .with_keyword(Keyword::Trample)
+        .id();
+    let bear = s.add_creature(P0, "Urso", 1, 1).id();
+    let mut runner = s.build();
+    {
+        let turn = runner.state().turn_number;
+        let obj = runner.state_mut().objects.get_mut(&krasis).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(krasis, AttackTarget::Player(P1))])
+        .expect("a Krasis ataca");
+    resolve_accepting_with_target(&mut runner, Some(bear));
+    let st = runner.state();
+    assert_eq!(st.objects[&bear].power, Some(3));
+    assert_eq!(st.objects[&bear].toughness, Some(3));
+    assert_eq!(st.objects[&krasis].power, Some(3), "a Krasis não muda");
+    add_p1p1(&mut runner, krasis);
+    assert_eq!(power_of(&runner, krasis), 4);
+    assert_eq!(power_of(&runner, bear), 3, "o X foi fixado na resolução");
+}

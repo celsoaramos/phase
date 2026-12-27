@@ -449,7 +449,7 @@ pub(crate) fn parse_fixed_become_pt_prefix(text: &str) -> Option<(i32, i32, &str
 /// of turn, ~ becomes an X/X green Hydra creature" (Lair of the Hydra) to
 /// produce SetPowerDynamic + SetToughnessDynamic modifications keyed to
 /// CostXPaid.
-fn parse_cost_x_become_pt_prefix(text: &str) -> Option<&str> {
+pub(super) fn parse_cost_x_become_pt_prefix(text: &str) -> Option<&str> {
     let (rest, (power, toughness)) = nom_primitives::parse_pt_value.parse(text).ok()?;
     match (power, toughness) {
         (PtValue::Variable(ref p), PtValue::Variable(ref t))

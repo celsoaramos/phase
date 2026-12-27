@@ -22,7 +22,7 @@ use crate::types::ability::{
     AbilityDefinition, AbilityKind, ChooseOneOfKind, ChosenSubtypeKind, ColorChangeMode,
     ContinuousEffectOnset, ContinuousModification, ControllerRef, CopyRecipient, DamageKindFilter,
     Duration, EachDamageRecipient, Effect, EffectScope, FilterProp, MultiTargetSpec, ObjectScope,
-    PlayerFilter, PlayerRelation, PlayerScope, PtValue, QuantityExpr, StaticCondition,
+    PlayerFilter, PlayerRelation, PlayerScope, PtValue, QuantityExpr, QuantityRef, StaticCondition,
     StaticDefinition, TargetFilter, ThisWayCause, TypeFilter, TypedFilter,
 };
 use crate::types::game_state_kinds::DayNight;
@@ -1528,6 +1528,47 @@ enum BasePtSetValue {
     },
 }
 
+/// CR 208.4a + CR 613.4b: the bare value of a single-axis set — "~'s base power
+/// becomes 1 plus the greatest power among other creatures you control" (Arni
+/// Brokenbrow). With one characteristic there is no "N/M" pair, so the value is
+/// a number or a quantity expression, read by the same grammar as a "where X
+/// is" definition. Both axes take the pair forms above instead.
+fn parse_single_axis_base_value<'a>(
+    remainder: &'a str,
+    axes: &BasePtSetAxes,
+) -> Option<(BasePtSetValue, &'a str)> {
+    if axes.set_power == axes.set_toughness {
+        return None;
+    }
+    let expression = remainder.trim().trim_end_matches('.').trim();
+    let lower = expression.to_lowercase();
+    let value = match all_consuming(nom_primitives::parse_number).parse(lower.as_str()) {
+        Ok((_, n)) => {
+            let n = i32::try_from(n).ok()?;
+            BasePtSetValue::Fixed {
+                power: n,
+                toughness: n,
+            }
+        }
+        Err(_) => {
+            let quantity = super::lower::parse_where_x_quantity_expression(&lower)?;
+            // CR 107.3c: a bare value defines nothing for X, so an expression the
+            // where-X grammar leaves as `Variable` (a comparator bound, "equal to
+            // …" it could not read) would set the characteristic to an unbound X.
+            if matches!(
+                quantity,
+                QuantityExpr::Ref {
+                    qty: QuantityRef::Variable { .. }
+                }
+            ) {
+                return None;
+            }
+            BasePtSetValue::Dynamic(quantity)
+        }
+    };
+    Some((value, ""))
+}
+
 /// CR 208.4a + CR 613.4b: Parse the value following the "become[s] " copula of a base-P/T-set
 /// clause. Tries the fixed "N/M" form first (so "6/6" is not mis-routed through
 /// the quantity grammar), then a paired "<X>'s power and toughness" referent
@@ -1542,6 +1583,19 @@ fn parse_base_pt_set_value(remainder: &str) -> Option<(BasePtSetValue, &str)> {
         super::animation::parse_fixed_become_pt_prefix(remainder)
     {
         return Some((BasePtSetValue::Fixed { power, toughness }, after_pt));
+    }
+    // CR 107.3a + CR 107.3c: "X/X" — both axes read the same X. It is the X
+    // paid for the cost unless a "where X is" clause defines it, which the
+    // where-X binding substitutes into these modifications afterwards (Unruly
+    // Krasis: "… become X/X until end of turn, where X is this creature's
+    // power"). Mirrors the animation path's X/X reading.
+    if let Some(after_pt) = super::animation::parse_cost_x_become_pt_prefix(remainder) {
+        return Some((
+            BasePtSetValue::Dynamic(QuantityExpr::Ref {
+                qty: QuantityRef::CostXPaid,
+            }),
+            after_pt,
+        ));
     }
     // CR 208.4a + CR 613.4b: "[each] equal to <quantity>" dynamic value. "each equal to" and
     // "equal to" are the two surface forms (each/each-not are not independent
@@ -1880,11 +1934,13 @@ fn try_parse_subject_base_pt_set_clause_ast(
     let (value, after_pt) = if is_change {
         parse_change_base_pt_value(remainder)?
     } else {
-        parse_base_pt_set_value(remainder).or_else(|| {
-            parse_split_base_pt_dynamic_values(remainder).map(|(power, toughness, after)| {
-                (BasePtSetValue::SplitDynamic { power, toughness }, after)
+        parse_base_pt_set_value(remainder)
+            .or_else(|| {
+                parse_split_base_pt_dynamic_values(remainder).map(|(power, toughness, after)| {
+                    (BasePtSetValue::SplitDynamic { power, toughness }, after)
+                })
             })
-        })?
+            .or_else(|| parse_single_axis_base_value(remainder, &axes))?
     };
 
     // Parse the optional trailing grant conjunct ("and they gain trample").

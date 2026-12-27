@@ -3662,7 +3662,12 @@ pub fn normalize_card_name_refs_reporting(
     // Case-sensitive: Oracle text uses proper-noun capitalization for card name
     // references, so "Sharuum" (capitalized) is a self-ref but "mana" (lowercase
     // in "for mana, add") in "Mana Flare" is not.
-    if !result.contains('~') {
+    //
+    // CR 207.2a: a `~` that only reminder text produced ("Activate only if this
+    // creature attacked this turn" inside a Boast reminder) says nothing about
+    // how the rules text names the card, so it does not stop the fallback
+    // (Arni Brokenbrow: "You may have Arni's base power become …").
+    if !strip_reminder_text(&result).contains('~') {
         let name_words: Vec<&str> = effective_name.split_whitespace().collect();
         for len in (1..name_words.len()).rev() {
             let candidate = name_words[..len].join(" ");
@@ -3752,6 +3757,12 @@ pub fn normalize_card_name_refs_reporting(
                         || replaced.contains("~ Role")
                         // allow-noncombinator: structural guard on already-normalized output, not parsing dispatch
                         || replaced.contains("~ Aura")
+                        // CR 201.5c: a prefix followed by another capitalized word
+                        // opens a different proper name ("an Elvish Impersonators
+                        // token" on Elvish Impersonation Contest), not the card.
+                        || replaced.match_indices("~ ").any(|(at, _)| {
+                            replaced[at + 2..].chars().next().is_some_and(char::is_uppercase)
+                        })
                     {
                         continue;
                     }
@@ -4241,6 +4252,23 @@ mod tests {
             normalized,
             "Whenever ~ is put into a graveyard from the battlefield, you may attach it to the Curse attached to enchanted player."
         );
+    }
+
+    #[test]
+    fn normalize_first_word_fallback_ignores_reminder_self_refs_and_other_names() {
+        // CR 207.2a: a "this creature" inside reminder text does not stop the
+        // first-word fallback from reading the rules text's shortened name.
+        assert_eq!(
+            normalize_card_name_refs(
+                "Boast — {1}: You may have Arni's base power become 1 plus the greatest power among other creatures you control until end of turn. (Activate only if this creature attacked this turn and only once each turn.)",
+                "Arni Brokenbrow",
+            ),
+            "Boast — {1}: You may have ~'s base power become 1 plus the greatest power among other creatures you control until end of turn. (Activate only if ~ attacked this turn and only once each turn.)"
+        );
+        // CR 201.5c: a prefix followed by another capitalized word is a
+        // different proper name, not the card.
+        let text = "{T}: Add {C}. If you control a Command Tower and a Command Power Plant, add {C}{C} instead.";
+        assert_eq!(normalize_card_name_refs(text, "Command Mine"), text);
     }
 
     #[test]

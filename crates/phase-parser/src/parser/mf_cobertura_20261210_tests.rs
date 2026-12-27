@@ -6198,3 +6198,75 @@ fn new_target_must_be_restricts_the_retarget() {
         card.abilities[0]
     );
 }
+
+/// CR 613.4b + CR 107.3c: "X/X" in a base-P/T set reads the "where X is"
+/// definition (Unruly Krasis), and a single-axis set takes a bare number or
+/// quantity expression (Arni Brokenbrow: "1 plus the greatest power among
+/// other creatures you control").
+#[test]
+fn base_pt_set_reads_x_and_single_axis_values() {
+    use crate::types::ability::{ContinuousModification, QuantityExpr, QuantityRef};
+    let mods_of = |effect: &Effect| -> Vec<ContinuousModification> {
+        let Effect::GenericEffect {
+            static_abilities, ..
+        } = effect
+        else {
+            panic!("{effect:?}");
+        };
+        static_abilities[0].modifications.clone()
+    };
+    let krasis = parse(
+        "Whenever this creature attacks, you may have the base power and toughness of another target creature you control become X/X until end of turn, where X is this creature's power.",
+        "Unruly Krasis",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let execute = krasis.triggers[0].execute.as_deref().expect("execute");
+    let mods = mods_of(&execute.effect);
+    assert_eq!(mods.len(), 2, "{mods:?}");
+    for m in &mods {
+        let (ContinuousModification::SetPowerDynamic { value }
+        | ContinuousModification::SetToughnessDynamic { value }) = m
+        else {
+            panic!("{m:?}");
+        };
+        assert!(
+            matches!(
+                value,
+                QuantityExpr::Ref {
+                    qty: QuantityRef::Power { .. }
+                }
+            ),
+            "{value:?}"
+        );
+    }
+    let arni = parse(
+        "Boast — {1}: You may have Arni's base power become 1 plus the greatest power among other creatures you control until end of turn. (Activate only if this creature attacked this turn and only once each turn.)",
+        "Arni Brokenbrow",
+        &[],
+        &["Legendary", "Creature"],
+        &[],
+    );
+    let mods = mods_of(&arni.abilities[0].effect);
+    assert!(
+        matches!(
+            mods.as_slice(),
+            [ContinuousModification::SetPowerDynamic {
+                value: QuantityExpr::Offset { offset: 1, .. }
+            }]
+        ),
+        "{mods:?}"
+    );
+    let fixed = parse(
+        "{1}: This creature's base toughness becomes 5 until end of turn.",
+        "X",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    assert_eq!(
+        mods_of(&fixed.abilities[0].effect),
+        vec![ContinuousModification::SetToughness { value: 5 }]
+    );
+}
