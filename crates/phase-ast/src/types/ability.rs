@@ -11933,6 +11933,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
         | QuantityRef::CoinFlipsWon
+        | QuantityRef::CoinFlipsLost
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
@@ -12868,6 +12869,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
         | QuantityRef::CoinFlipsWon
+        | QuantityRef::CoinFlipsLost
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
@@ -15629,7 +15631,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
-        | QuantityRef::CoinFlipsWon
+        | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::ChosenNumber
@@ -17174,6 +17176,9 @@ pub enum QuantityRef {
     /// CR 705.2: the coin flips the controller has won during this resolution —
     /// "if you win two or more flips" (Fiery Gambit) after a flip run.
     CoinFlipsWon,
+    /// CR 705.2: the coin flips the controller has lost during this
+    /// resolution — "for each flip you lose" (Yusri, Fortune's Flame).
+    CoinFlipsLost,
     /// CR 120.1 + CR 603.2c + CR 608.2c: Count distinct players named by the
     /// current triggering event batch, after applying a player filter relative
     /// to the resolving ability's controller. Used by "for each opponent dealt
@@ -17865,6 +17870,7 @@ impl QuantityRef {
             | QuantityRef::PreviousEffectCount
             | QuantityRef::DieRollResults { .. }
             | QuantityRef::CoinFlipsWon
+            | QuantityRef::CoinFlipsLost
             | QuantityRef::UnspentMana { .. }
             | QuantityRef::EventContextAmount
             | QuantityRef::AntecedentExcessDamage
@@ -18042,7 +18048,7 @@ impl QuantityRef {
                 letters: _,
             }
             | QuantityRef::PreviousEffectAmount { .. }
-            | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
+            | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
             | QuantityRef::LifeLost { .. }
             | QuantityRef::PartySize { .. }
             | QuantityRef::UnspentMana { .. }
@@ -18176,6 +18182,7 @@ impl QuantityRef {
             | QuantityRef::PreviousEffectCount
             | QuantityRef::DieRollResults { .. }
             | QuantityRef::CoinFlipsWon
+            | QuantityRef::CoinFlipsLost
             | QuantityRef::UnspentMana { .. }
             | QuantityRef::EventContextAmount
             | QuantityRef::AntecedentExcessDamage
@@ -19185,7 +19192,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::PlayerEnergy { .. } | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::Variable { .. } | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution | QuantityRef::PreviousEffectAmount { .. }
-        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::UnspentMana { .. }
+        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount | QuantityRef::EventContextSourceCostX
         | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceModesChosen | QuantityRef::CrimesCommittedThisTurn
@@ -33904,7 +33911,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
-        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
+        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
@@ -50206,6 +50213,22 @@ pub struct StaticDefinition {
     /// so graft deduplication preserves resolution-installed definitions.
     #[serde(default, skip_serializing_if = "DefinitionOrigin::is_characteristic")]
     pub origin: DefinitionOrigin,
+    /// CR 116.2d: "Any player may pay {2} for that player to ignore this effect
+    /// until end of turn" (Leonin Arbiter). A player who pays this cost as a
+    /// special action ignores this static's effect until end of turn; the
+    /// static still applies to everyone else. `None` for every static that
+    /// grants no such permission. Serde-defaulted: historical defs grant none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ignore_permission: Option<StaticIgnorePermission>,
+}
+
+/// CR 116.2d: the printed cost a player pays, as a special action taken any
+/// time they have priority, to ignore a static ability's effect until end of
+/// turn. Any player the effect applies to may pay it for themselves.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StaticIgnorePermission {
+    /// CR 118.1: the mana paid to take the special action.
+    pub cost: ManaCost,
 }
 
 /// CR 702.16n / CR 702.16p: Which attachments a protection-granting continuous
@@ -50403,6 +50426,7 @@ impl StaticDefinition {
             granting_object: None,
             bound_actor: None,
             origin: DefinitionOrigin::Characteristic,
+            ignore_permission: None,
         }
     }
 
@@ -57829,6 +57853,7 @@ mod tests {
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -58498,6 +58523,7 @@ mod tests {
                 source_object: None,
                 bypass_beneficiary: None,
                 protection_does_not_remove: None,
+                ignore_permission: None,
                 room_door: None,
                 granting_object: None,
                 bound_actor: None,

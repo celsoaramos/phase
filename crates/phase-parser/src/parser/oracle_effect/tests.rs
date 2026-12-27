@@ -128105,3 +128105,223 @@ fn mismatched_tie_break_sentence_is_not_absorbed() {
     );
     assert!(def.sub_ability.is_some(), "{def:?}");
 }
+
+/// CR 705.1 + CR 705.2 + CR 611.2a: "choose a number … Flip that many coins"
+/// flips the number just chosen; "for each flip you lose" counts lost flips as
+/// "for each flip you win" counts won ones; "if you won five flips this way"
+/// reads the won tally; and a hand free-cast grant with a mid-sentence "this
+/// turn" lasts the turn instead of being asked as a yes/no at resolution.
+#[test]
+fn coin_flip_tallies_and_a_turn_long_hand_free_cast_parse_from_one_chain() {
+    let parsed = parse_oracle_text(
+        "Flying\nWhenever Yusri attacks, choose a number between 1 and 5. Flip that many coins. For each flip you win, draw a card. For each flip you lose, Yusri deals 2 damage to you. If you won five flips this way, you may cast spells from your hand this turn without paying their mana costs.",
+        "Yusri, Fortune's Flame",
+        &boon_strings(&["Flying"]),
+        &boon_strings(&["Legendary", "Creature"]),
+        &boon_strings(&["Efreet"]),
+    );
+    assert!(
+        outer_gap_names(&parsed).is_empty(),
+        "{:?}",
+        outer_gap_names(&parsed)
+    );
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{:?}",
+        parsed.parse_warnings
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("trigger body");
+    let chain: Vec<&AbilityDefinition> =
+        std::iter::successors(Some(execute), |def| def.sub_ability.as_deref()).collect();
+    assert!(matches!(
+        &*chain[1].effect,
+        Effect::FlipCoins {
+            flips: crate::types::ability::CoinFlipRun::Exactly {
+                count: QuantityExpr::Ref {
+                    qty: QuantityRef::PlayerChosenNumber {
+                        player: PlayerScope::Controller
+                    }
+                }
+            },
+            ..
+        }
+    ));
+    let repeat_of = |def: &AbilityDefinition| {
+        def.repeat_for.as_ref().map(|q| match q {
+            QuantityExpr::Ref { qty } => qty.clone(),
+            other => panic!("unexpected repeat {other:?}"),
+        })
+    };
+    assert!(matches!(&*chain[2].effect, Effect::Draw { .. }));
+    assert_eq!(repeat_of(chain[2]), Some(QuantityRef::CoinFlipsWon));
+    assert!(matches!(&*chain[3].effect, Effect::DealDamage { .. }));
+    assert_eq!(repeat_of(chain[3]), Some(QuantityRef::CoinFlipsLost));
+    let grant = chain[4];
+    assert!(matches!(
+        &*grant.effect,
+        Effect::GenericEffect {
+            duration: Some(Duration::UntilEndOfTurn),
+            ..
+        }
+    ));
+    assert!(
+        !grant.optional,
+        "the permission is used later, not asked now"
+    );
+    // CR 608.2c + CR 611.2d: "if you won five flips this way" is checked once,
+    // as the grant resolves (`effects::effect` drops a failing static and
+    // clears the condition of a passing one).
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &*grant.effect
+    else {
+        unreachable!()
+    };
+    assert!(static_abilities.iter().all(|def| matches!(
+        &def.condition,
+        Some(StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::CoinFlipsWon
+            },
+            comparator: Comparator::EQ,
+            rhs: QuantityExpr::Fixed { value: 5 },
+        })
+    )));
+
+    // Control: with no number chosen first, "flip that many coins" keeps its
+    // event-bound amount.
+    let control = parse_oracle_text(
+        "Whenever you gain life, flip that many coins.",
+        "Probe",
+        &[],
+        &boon_strings(&["Enchantment"]),
+        &[],
+    );
+    let body = control.triggers[0]
+        .execute
+        .as_deref()
+        .expect("trigger body");
+    assert!(matches!(
+        &*body.effect,
+        Effect::FlipCoins {
+            flips: crate::types::ability::CoinFlipRun::Exactly {
+                count: QuantityExpr::Ref {
+                    qty: QuantityRef::EventContextAmount
+                }
+            },
+            ..
+        }
+    ));
+}
+
+/// CR 115.1 + CR 611.2c: "<subject> and target <object> each gain <keyword>"
+/// splits into an untargeted grant on the subject and the same grant on the
+/// announced object as a chained sub-ability. Control: a P/T change ("each
+/// get +1/+1") is outside the keyword-only class and is not split this way.
+#[test]
+fn subject_and_target_each_gain_a_keyword_split_into_two_grants() {
+    let parsed = parse_oracle_text(
+        "Flying\nAs this creature enters, secretly choose an opponent.\nReveal the player you chose: You and target permanent you control each gain protection from the chosen player until end of turn. Activate only once.",
+        "Guardian Archon",
+        &boon_strings(&["Flying"]),
+        &boon_strings(&["Creature"]),
+        &boon_strings(&["Archon"]),
+    );
+    assert!(
+        outer_gap_names(&parsed).is_empty(),
+        "{:?}",
+        outer_gap_names(&parsed)
+    );
+    let activated = parsed
+        .abilities
+        .iter()
+        .find(|def| def.kind == AbilityKind::Activated)
+        .expect("the reveal ability");
+    let grants_protection = |def: &AbilityDefinition| match &*def.effect {
+        Effect::GenericEffect {
+            static_abilities, ..
+        } => static_abilities.iter().any(|st| {
+            st.modifications.iter().any(|m| {
+                matches!(
+                    m,
+                    ContinuousModification::AddKeyword {
+                        keyword: Keyword::Protection(crate::types::ProtectionTarget::ChosenPlayer)
+                    }
+                )
+            })
+        }),
+        _ => false,
+    };
+    assert!(grants_protection(activated), "{:?}", activated.effect);
+    let secondary = activated
+        .sub_ability
+        .as_deref()
+        .expect("the targeted permanent's grant");
+    assert!(grants_protection(secondary), "{:?}", secondary.effect);
+    assert!(
+        matches!(
+            &*secondary.effect,
+            Effect::GenericEffect {
+                target: Some(TargetFilter::Typed(_)),
+                ..
+            }
+        ),
+        "the permanent is announced as a target: {:?}",
+        secondary.effect
+    );
+    assert!(activated
+        .activation_restrictions
+        .contains(&crate::types::ability::ActivationRestriction::OnlyOnce));
+}
+
+/// CR 608.2c + CR 115.9b: a chained "if <cond> and if <cond>" is one guard on
+/// the target — controller and the target spell's own targets. Control: the
+/// controller arm alone keeps parsing to the bare controller filter.
+#[test]
+fn and_if_chained_target_conditions_form_one_guard() {
+    let parsed = parse_oracle_text(
+        "Reveal the player you chose: Choose new targets for target spell or ability if it's controlled by the chosen player and if it targets you or a permanent you control. Activate only once.",
+        "Emissary of Grudges",
+        &[],
+        &boon_strings(&["Creature"]),
+        &[],
+    );
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{:?}",
+        parsed.parse_warnings
+    );
+    let def = &parsed.abilities[0];
+    assert!(matches!(&*def.effect, Effect::ChangeTargets { .. }));
+    let Some(AbilityCondition::TargetMatchesFilter { filter, .. }) = &def.condition else {
+        panic!("target gate, got {:?}", def.condition);
+    };
+    let TargetFilter::Typed(typed) = filter else {
+        panic!("typed gate, got {filter:?}");
+    };
+    assert_eq!(typed.controller, Some(ControllerRef::SourceChosenPlayer));
+    assert!(
+        typed
+            .properties
+            .iter()
+            .any(|p| matches!(p, FilterProp::Targets { .. })),
+        "{typed:?}"
+    );
+
+    let control = parse_oracle_text(
+        "Choose new targets for target spell or ability if it's controlled by the chosen player.",
+        "Probe",
+        &[],
+        &boon_strings(&["Instant"]),
+        &[],
+    );
+    let Some(AbilityCondition::TargetMatchesFilter {
+        filter: TargetFilter::Typed(typed),
+        ..
+    }) = &control.abilities[0].condition
+    else {
+        panic!("target gate, got {:?}", control.abilities[0].condition);
+    };
+    assert_eq!(typed.controller, Some(ControllerRef::SourceChosenPlayer));
+    assert!(typed.properties.is_empty());
+}

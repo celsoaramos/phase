@@ -728,6 +728,14 @@ pub fn guard_game_action_payload(action: &GameAction) -> Result<(), String> {
                 bound_list("EndContinuousEffect.cost.shards", shards.len())?;
             }
         }
+        GameAction::IgnoreStaticEffect {
+            source_name, cost, ..
+        } => {
+            bound_string("IgnoreStaticEffect.source_name", source_name)?;
+            if let engine::types::mana::ManaCost::Cost { shards, .. } = cost {
+                bound_list("IgnoreStaticEffect.cost.shards", shards.len())?;
+            }
+        }
         GameAction::SubmitSpellbookDraft { card } => {
             bound_string("SubmitSpellbookDraft.card", card)?;
         }

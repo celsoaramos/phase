@@ -3345,7 +3345,7 @@ pub(crate) fn with_clause_duration(
 /// is a non-`Option` `Duration` and therefore has no unset sentinel to test. A new
 /// duration-bearing variant whose field DOES have a distinguishable sentinel must be
 /// guarded the same way. (`duration_arms_match_governed_set` pins the 9/5 split.)
-fn apply_duration_to_effect(effect: &mut Effect, duration: &Duration) {
+pub(crate) fn apply_duration_to_effect(effect: &mut Effect, duration: &Duration) {
     // Both gap outcomes are recorded here and applied AFTER the match, so the
     // borrow of `*effect` taken by the arms has ended before it is replaced.
     // CR 608.2c (#8174): the printed cast bound the selected driver cannot carry.

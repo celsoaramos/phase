@@ -22914,7 +22914,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::DistinctColorsAmong { .. }
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::VoteCount { .. }
-        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon => false,
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost => false,
     }
 }
 
@@ -34230,6 +34230,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::PreviousEffectCount
             | QuantityRef::DieRollResults { .. }
             | QuantityRef::CoinFlipsWon
+            | QuantityRef::CoinFlipsLost
             | QuantityRef::LifeLost { .. }
             | QuantityRef::PartySize { .. }
             | QuantityRef::UnspentMana { .. }
@@ -52120,6 +52121,20 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
             additional_cost,
             cast_cost_modifier: None,
         };
+        // CR 611.2a: a duration printed mid-clause, right before the free-cast
+        // rider ("you may cast spells from your hand this turn without paying
+        // their mana costs" — Yusri, Fortune's Flame), is the grant's stated
+        // lifetime exactly as a leading "until end of turn" is; the shared
+        // duration authority turns it into the lasting permission.
+        if let Some(duration) = nom_primitives::scan_at_word_boundaries(rest, |i| {
+            terminated(
+                super::oracle_nom::duration::parse_duration,
+                tag(" without paying"),
+            )
+            .parse(i)
+        }) {
+            crate::parser::oracle_ir::ast::apply_duration_to_effect(&mut effect, &duration);
+        }
         crate::parser::oracle_ir::ast::refuse_additional_cost_on_lingering_cast(&mut effect);
         return Some(effect);
     }
@@ -73937,7 +73952,7 @@ pub(super) fn is_resolution_flip_count(qty: &QuantityExpr) -> bool {
     matches!(
         qty,
         QuantityExpr::Ref {
-            qty: QuantityRef::CoinFlipsWon
+            qty: QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
         }
     )
 }

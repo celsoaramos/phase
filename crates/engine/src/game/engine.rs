@@ -56,6 +56,7 @@ use super::crew_payment;
 use super::derived_views::AutoPassRefusal;
 use super::effects;
 use super::end_continuous_effect;
+use super::ignore_static_effect;
 use super::engine_casting;
 use super::engine_combat;
 use super::engine_modes;
@@ -256,11 +257,12 @@ pub(in crate::game) enum PriorityReducerFamily {
     TurnFaceUp,
     CompanionToHand,
     EndContinuousEffect,
+    IgnoreStaticEffect,
     CastPreparedCopy,
 }
 
 impl PriorityReducerFamily {
-    const ALL: [Self; 23] = [
+    const ALL: [Self; 24] = [
         Self::PlayLand,
         Self::TapLandForMana,
         Self::ActivateManaSource,
@@ -283,6 +285,7 @@ impl PriorityReducerFamily {
         Self::TurnFaceUp,
         Self::CompanionToHand,
         Self::EndContinuousEffect,
+        Self::IgnoreStaticEffect,
         Self::CastPreparedCopy,
     ];
 }
@@ -353,6 +356,7 @@ enum PriorityAnnouncement {
     TurnFaceUp(morph::PriorityTurnFaceUpAnnouncement),
     CompanionToHand(companion::PriorityCompanionAnnouncement),
     EndContinuousEffect(end_continuous_effect::PriorityEndContinuousEffectAnnouncement),
+    IgnoreStaticEffect(ignore_static_effect::PriorityIgnoreStaticEffectAnnouncement),
     CastPreparedCopy(effects::prepare::PriorityPreparedCopyAnnouncement),
 }
 
@@ -381,6 +385,7 @@ impl PriorityAnnouncement {
             Self::TurnFaceUp(_) => PriorityReducerFamily::TurnFaceUp,
             Self::CompanionToHand(_) => PriorityReducerFamily::CompanionToHand,
             Self::EndContinuousEffect(_) => PriorityReducerFamily::EndContinuousEffect,
+            Self::IgnoreStaticEffect(_) => PriorityReducerFamily::IgnoreStaticEffect,
             Self::CastPreparedCopy(_) => PriorityReducerFamily::CastPreparedCopy,
         }
     }
@@ -484,6 +489,13 @@ fn priority_announcement_to_action(announcement: PriorityAnnouncement) -> GameAc
         PriorityAnnouncement::EndContinuousEffect(announcement) => {
             GameAction::EndContinuousEffect {
                 group: announcement.group(&_access),
+                source_name: announcement.source_name(&_access).to_string(),
+                cost: announcement.cost(&_access).clone(),
+            }
+        }
+        PriorityAnnouncement::IgnoreStaticEffect(announcement) => {
+            GameAction::IgnoreStaticEffect {
+                source: announcement.source(&_access),
                 source_name: announcement.source_name(&_access).to_string(),
                 cost: announcement.cost(&_access).clone(),
             }
@@ -702,6 +714,12 @@ fn priority_preflight_candidates(
             .map(PriorityAnnouncement::EndContinuousEffect)
             .map(PriorityPreflightCandidate::Announcement),
     );
+    candidates.extend(
+        ignore_static_effect::priority_ignore_static_effect_announcements(state, principal)
+            .into_iter()
+            .map(PriorityAnnouncement::IgnoreStaticEffect)
+            .map(PriorityPreflightCandidate::Announcement),
+    );
     if let Some(announcement) = planechase::priority_planar_die_announcement(state, principal) {
         candidates.push(PriorityPreflightCandidate::Announcement(
             PriorityAnnouncement::RollPlanarDie(announcement),
@@ -714,7 +732,7 @@ fn priority_preflight_candidates(
 /// boundary on an isolated clone. A reducer rejection is not interpreted as a
 /// pass: it remains an indeterminate mandatory-transition block.
 pub(in crate::game) fn preflight_priority_window(state: &GameState) -> PriorityPreflight {
-    debug_assert_eq!(PriorityReducerFamily::ALL.len(), 23);
+    debug_assert_eq!(PriorityReducerFamily::ALL.len(), 24);
     let principal = match priority_principal_for_preflight(state) {
         Ok(principal) => principal,
         Err(PriorityPreflightIndeterminate::NotPriority) => {
@@ -15012,6 +15030,7 @@ fn ordinary_priority_actor(
             | GameAction::UnlockRoomDoor { .. }
             | GameAction::CompanionToHand
             | GameAction::EndContinuousEffect { .. }
+            | GameAction::IgnoreStaticEffect { .. }
             | GameAction::RollPlanarDie
     )
     .then_some(actor)
@@ -19665,6 +19684,23 @@ fn apply_non_priority_pass_action(
                 state,
                 team_priority_acting,
                 group,
+                &mut events,
+            )?
+        }
+        // CR 116.2d: Special action — pay a static ability's printed cost to
+        // ignore its effect until end of turn (Leonin Arbiter). CR 116.1: it
+        // doesn't use the stack. NO timing gate: CR 116.2d grants the action
+        // "any time they have priority".
+        (WaitingFor::Priority { player }, GameAction::IgnoreStaticEffect { source, .. }) => {
+            if state.priority_player
+                != turn_control::authorized_submitter_for_player(state, *player)
+            {
+                return Err(EngineError::NotYourPriority);
+            }
+            super::ignore_static_effect::handle_ignore_static_effect(
+                state,
+                team_priority_acting,
+                source,
                 &mut events,
             )?
         }
@@ -25139,6 +25175,7 @@ mod priority_reducer_census_tests {
             "EndContinuousEffect",
             "Equip",
             "Foretell",
+            "IgnoreStaticEffect",
             "PassPriority",
             "PlayFaceDown",
             "PlayLand",

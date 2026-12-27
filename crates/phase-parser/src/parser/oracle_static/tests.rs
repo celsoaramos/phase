@@ -49188,3 +49188,36 @@ fn must_be_blocked_requirement_reads_blocker_minimum_and_repeated_subject() {
         .iter()
         .all(|d| d.affected == Some(TargetFilter::SelfRef)));
 }
+
+/// CR 116.2d: "<static>. Any player may pay {N} for that player to ignore this
+/// effect until end of turn." carries the opt-out on the static it follows.
+/// Control: a non-mana opt-out (Lost in Thought's "exile three cards from their
+/// graveyard") still fails closed rather than dropping its sentence.
+#[test]
+fn static_any_player_may_pay_to_ignore_this_effect_carries_the_permission() {
+    let defs = parse_static_line_multi(
+        "Players can't search libraries. Any player may pay {2} for that player to ignore this effect until end of turn.",
+    );
+    let [def] = defs.as_slice() else {
+        panic!("one static, got {defs:?}");
+    };
+    assert!(
+        matches!(def.mode, StaticMode::CantSearchLibrary { .. }),
+        "{:?}",
+        def.mode
+    );
+    assert_eq!(
+        def.ignore_permission,
+        Some(crate::types::ability::StaticIgnorePermission {
+            cost: crate::types::mana::ManaCost::generic(2),
+        })
+    );
+
+    let control = parse_static_line_multi(
+        "Enchanted creature can't attack or block, and its activated abilities can't be activated. \
+         Its controller may exile three cards from their graveyard for that player to ignore this effect until end of turn.",
+    );
+    assert!(control.is_empty(), "{control:?}");
+    let bare = parse_static_line_multi("Players can't search libraries.");
+    assert!(bare.iter().all(|def| def.ignore_permission.is_none()));
+}

@@ -2394,6 +2394,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::PreviousEffectCount => "count from preceding effect".into(),
         QuantityRef::DieRollResults { .. } => "die results rolled this way".into(),
         QuantityRef::CoinFlipsWon => "coin flips won this way".into(),
+        QuantityRef::CoinFlipsLost => "coin flips lost this way".into(),
         QuantityRef::TrackedSetSize => "cards moved".into(),
         QuantityRef::FilteredTrackedSetSize { filter, .. } => {
             format!("filtered tracked set ({})", fmt_target(filter))
@@ -13321,7 +13322,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::Speed { .. }
@@ -13969,6 +13970,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::PreviousEffectCount => ("PreviousEffectCount", Handled),
         QuantityRef::DieRollResults { .. } => ("DieRollResults", Handled),
         QuantityRef::CoinFlipsWon => ("CoinFlipsWon", Handled),
+        QuantityRef::CoinFlipsLost => ("CoinFlipsLost", Handled),
         QuantityRef::TrackedSetSize => ("TrackedSetSize", Handled),
         QuantityRef::FilteredTrackedSetSize { .. } => ("FilteredTrackedSetSize", Handled),
         QuantityRef::ExiledFromHandThisResolution => ("ExiledFromHandThisResolution", Handled),
@@ -19540,6 +19542,7 @@ mod tests {
                     source_object: None,
                     bypass_beneficiary: None,
                     protection_does_not_remove: None,
+                    ignore_permission: None,
                     room_door: None,
                     granting_object: None,
                     bound_actor: None,
@@ -27214,6 +27217,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                     source_object: None,
                     bypass_beneficiary: None,
                     protection_does_not_remove: None,
+                    ignore_permission: None,
                     room_door: None,
                     granting_object: None,
                     bound_actor: None,
@@ -27267,6 +27271,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                     source_object: None,
                     bypass_beneficiary: None,
                     protection_does_not_remove: None,
+                    ignore_permission: None,
                     room_door: None,
                     granting_object: None,
                     bound_actor: None,
@@ -30321,6 +30326,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -30368,6 +30374,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -30412,6 +30419,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -30450,6 +30458,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -31222,6 +31231,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -31259,6 +31269,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -31306,6 +31317,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -31344,6 +31356,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -31384,6 +31397,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
@@ -31430,6 +31444,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 source_object: None,
                 bypass_beneficiary: None,
                 protection_does_not_remove: None,
+                ignore_permission: None,
                 room_door: None,
                 granting_object: None,
                 bound_actor: None,
@@ -31722,6 +31737,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,

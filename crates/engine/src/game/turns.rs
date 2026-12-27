@@ -4422,6 +4422,8 @@ fn finish_cleanup_actions(state: &mut GameState, events: &mut Vec<GameEvent>) {
     state
         .pending_damage_replacements
         .retain(|r| !expires_at_eot(r));
+    // CR 514.2 + CR 116.2d: "ignore this effect until end of turn" ends here.
+    state.static_effect_ignores = None;
 
     // CR 514.2 + CR 613.1b: control-changing "until end of turn" effects end
     // here. Snapshot the objects whose controller is about to revert so the

@@ -2398,6 +2398,7 @@ fn lower_as_enters_anchor_word_modal(
             source_object: None,
             bypass_beneficiary: None,
             protection_does_not_remove: None,
+            ignore_permission: None,
             room_door: None,
             granting_object: None,
             bound_actor: None,
