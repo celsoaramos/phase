@@ -21843,6 +21843,7 @@ pub(crate) fn player_filter_binding_diverges(player: &PlayerFilter, reader: Bind
         PlayerFilter::ParentObjectTargetController
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::GrantingObjectCaster
         | PlayerFilter::ChosenPlayer { .. }
@@ -25774,6 +25775,7 @@ fn evaluate_trigger_condition_with_source(
             // predicates — no "whose turn" semantic. Fail-closed.
             | PlayerFilter::ParentObjectTargetOwner
             | PlayerFilter::TargetPlayer
+            | PlayerFilter::ScopedPlayer
             | PlayerFilter::DeclaredPlayers { .. }
             | PlayerFilter::GrantingObjectCaster
             | PlayerFilter::ChosenPlayer { .. }

@@ -6329,3 +6329,31 @@ fn as_enters_mill_accepts_a_kicker_gate() {
         })
     );
 }
+
+/// CR 115.10 + CR 608.2c + CR 608.2f: inside a "for each player" fan-out,
+/// "deals N damage to that player and each creature that player controls" is
+/// one simultaneous damage action whose player audience is the iterated player
+/// and whose creatures are that player's, with the amount suffix too.
+#[test]
+fn per_player_sweep_damages_the_iterated_player_and_their_creatures() {
+    use crate::types::ability::{ControllerRef, PlayerFilter};
+    for text in [
+        "For each player, ~ deals 2 damage to that player and each creature that player controls.",
+        "For each player, ~ deals damage to that player and each creature that player controls equal to the number of creatures they control.",
+    ] {
+        let parsed = parse(text, "Incite Rebellion", &[], &["Sorcery"], &[]);
+        let ability = &parsed.abilities[0];
+        assert_eq!(ability.player_scope, Some(PlayerFilter::All), "{ability:?}");
+        let Effect::DamageAll {
+            target: TargetFilter::Typed(creatures),
+            player_filter,
+            ..
+        } = &*ability.effect
+        else {
+            panic!("{text}: {:?}", ability.effect);
+        };
+        assert_eq!(player_filter, &Some(PlayerFilter::ScopedPlayer));
+        assert_eq!(creatures.controller, Some(ControllerRef::ScopedPlayer));
+        assert!(ability.sub_ability.is_none(), "{ability:?}");
+    }
+}

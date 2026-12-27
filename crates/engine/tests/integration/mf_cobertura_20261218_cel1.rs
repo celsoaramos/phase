@@ -37430,3 +37430,60 @@ fn monstrous_war_leech_unkicked_mills_nothing() {
     let (milled, zone, _, _) = monstrous_war_leech(false);
     assert_eq!((milled, zone), (0, Zone::Graveyard));
 }
+
+// ---------------------------------------------------------------------------
+// Incite Rebellion — "For each player, Incite Rebellion deals damage to that
+// player and each creature that player controls equal to the number of
+// creatures they control."
+// ---------------------------------------------------------------------------
+
+const INCITE_REBELLION: &str = "For each player, Incite Rebellion deals damage to that player and each creature that player controls equal to the number of creatures they control.";
+
+/// Mesa de 3: P0 controla 2 criaturas, P1 controla 1, P2 controla 3. Cada
+/// jogador e cada criatura dele recebem dano igual ao número de criaturas
+/// desse jogador — contado por jogador, não pelo conjurador.
+#[test]
+fn incite_rebellion_counts_each_players_own_creatures() {
+    let mut s = GameScenario::new_n_player(3, 5);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Incite Rebellion", false, INCITE_REBELLION)
+        .with_mana_cost(free())
+        .id();
+    let mut creatures = Vec::new();
+    for (player, count) in [(P0, 2), (P1, 1), (P2, 3)] {
+        for _ in 0..count {
+            creatures.push((player, s.add_creature(player, "Muralha", 0, 10).id()));
+        }
+    }
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura Incite Rebellion");
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let life: Vec<i32> = [P0, P1, P2]
+        .iter()
+        .map(|p| st.players[p.0 as usize].life)
+        .collect();
+    assert_eq!(life, vec![18, 19, 17]);
+    for (player, id) in creatures {
+        let expected = match player {
+            P0 => 2,
+            P1 => 1,
+            _ => 3,
+        };
+        assert_eq!(st.objects[&id].damage_marked, expected, "{player:?}");
+    }
+}

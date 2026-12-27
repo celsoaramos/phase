@@ -2851,6 +2851,7 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
         PlayerFilter::ParentObjectTargetOwner => "the parent target's owner",
         PlayerFilter::GrantingObjectCaster => "the player who cast the granting object",
         PlayerFilter::TargetPlayer => "the target player",
+        PlayerFilter::ScopedPlayer => "that player",
         PlayerFilter::DeclaredPlayers { .. } => "each of the target players",
         // CR 109.4 + CR 109.5: "each [player class] who controls [comparator]
         // [count] matching permanents"
@@ -14115,6 +14116,9 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
         // CR 115.1: resolved from the declared player target by
         // `speed_effects::players_for_filter`.
         PlayerFilter::TargetPlayer => ("TargetPlayer", Handled),
+        // CR 115.10 + CR 608.2c: the iterated player, bound per copy by the
+        // `player_scope` fan-out and read by `speed_effects::players_for_filter`.
+        PlayerFilter::ScopedPlayer => ("ScopedPlayer", Handled),
         PlayerFilter::DeclaredPlayers { .. } => ("DeclaredPlayers", Handled),
         PlayerFilter::ControlsCount { .. } => ("ControlsCount", Handled),
         PlayerFilter::PlayerAttribute { attr, .. } => {

@@ -22764,6 +22764,7 @@ fn player_filter_reads_chain_local_result(filter: &PlayerFilter) -> bool {
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::TargetPlayer
+        | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::GrantingObjectCaster => false,
     }
@@ -34727,6 +34728,11 @@ fn try_split_damage_compound(text: &str, ctx: &mut ParseContext) -> Option<Parse
 /// both audiences, so this emits a single `DamageAll` whose player audience is
 /// the declared group and whose object population is bound to that same group.
 ///
+/// Inside a "for each player" fan-out the same grammar names the iterated
+/// player (Incite Rebellion's "For each player, ~ deals damage to that player
+/// and each creature that player controls …"); the audience is then
+/// `PlayerFilter::ScopedPlayer`, bound per iteration (CR 115.10 + CR 608.2c).
+///
 /// Declines unless the primary recipient is the "that player" anaphor (an
 /// announced "target player" primary keeps its own target slot and is the
 /// splitter's business), and unless the object conjunct is wholly consumed and
@@ -34740,11 +34746,14 @@ fn try_parse_declared_player_sweep_damage(
     let (primary, remainder) = try_parse_damage_with_remainder(text, lower, &mut probe_ctx)?;
     // The primary recipient is the "that player" anaphor: still the lexical
     // `TriggeringPlayer` reading here (the chain rebinds it after this clause
-    // parses), or already the declared player.
+    // parses), already the declared player, or the iterated player of a
+    // "for each player" fan-out.
     let Effect::DealDamage {
         amount,
         target:
-            primary_target @ (TargetFilter::TriggeringPlayer | TargetFilter::DeclaredPlayer { .. }),
+            primary_target @ (TargetFilter::TriggeringPlayer
+            | TargetFilter::DeclaredPlayer { .. }
+            | TargetFilter::ScopedPlayer),
         damage_source,
         excess: None,
         ..
@@ -34761,32 +34770,43 @@ fn try_parse_declared_player_sweep_damage(
     if !rem.trim().is_empty() || !target_filter_names_a_type(&object_filter) {
         return None;
     }
-    // The object population must be one declared player's own permanents:
-    // `parse_target` binds "that player controls" to the chain's declared
-    // player, which names the group both audiences share.
-    fn bound_group(filter: &TargetFilter) -> Option<ChosenGroupId> {
+    // The object population must be one player's own permanents: `parse_target`
+    // binds "that player controls" to the chain's declared player, or — inside a
+    // "for each player" fan-out — to the player of the running iteration
+    // (CR 115.10 + CR 608.2c). Either names the audience both halves share.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Audience {
+        Declared(ChosenGroupId),
+        Scoped,
+    }
+    fn bound_audience(filter: &TargetFilter) -> Option<Audience> {
         match filter {
             TargetFilter::Typed(typed) => match typed.controller {
-                Some(ControllerRef::DeclaredPlayer { group }) => Some(group),
+                Some(ControllerRef::DeclaredPlayer { group }) => Some(Audience::Declared(group)),
+                Some(ControllerRef::ScopedPlayer) => Some(Audience::Scoped),
                 _ => None,
             },
             TargetFilter::Or { filters } => {
-                let mut groups = filters.iter().map(bound_group);
-                let first = groups.next()??;
-                groups.all(|g| g == Some(first)).then_some(first)
+                let mut audiences = filters.iter().map(bound_audience);
+                let first = audiences.next()??;
+                audiences.all(|a| a == Some(first)).then_some(first)
             }
             _ => None,
         }
     }
-    let group = bound_group(&object_filter)?;
-    if let TargetFilter::DeclaredPlayer {
-        group: primary_group,
-    } = primary_target
-    {
-        if primary_group != group {
+    let player_filter = match (bound_audience(&object_filter)?, primary_target) {
+        (Audience::Declared(group), TargetFilter::DeclaredPlayer { group: primary })
+            if primary != group =>
+        {
             return None;
         }
-    }
+        (
+            Audience::Declared(group),
+            TargetFilter::TriggeringPlayer | TargetFilter::DeclaredPlayer { .. },
+        ) => PlayerFilter::DeclaredPlayers { group },
+        (Audience::Scoped, TargetFilter::ScopedPlayer) => PlayerFilter::ScopedPlayer,
+        _ => return None,
+    };
     Some(ParsedEffectClause {
         history: Vec::new(),
         damage_source_subject: None,
@@ -34797,7 +34817,7 @@ fn try_parse_declared_player_sweep_damage(
         effect: Effect::DamageAll {
             amount,
             target: object_filter,
-            player_filter: Some(PlayerFilter::DeclaredPlayers { group }),
+            player_filter: Some(player_filter),
             damage_source,
         },
         duration: None,
