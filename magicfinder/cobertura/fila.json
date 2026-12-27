@@ -375,10 +375,10 @@
   },
   {
    "carta": "Tahngarth, First Mate",
-   "estado": "bloqueada",
-   "grupo": 22,
-   "motivo": "Dar o controle ao oponente até o fim do combate e colocar Tahngarth atacando o jogador ou planeswalker escolhido (entrar em ataque sem declaração, CR 506.3) não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec45): teste de motor joga a carta, com caso de controle. entra atacando o que o oponente ataca, sob o controle dele até o fim do combate (CR 508.4 + CR 508.6).",
+   "branch": "card/mf-cobertura-20261226-mec45",
+   "grupo": 22
   },
   {
    "carta": "Yidris, Maelstrom Wielder",
@@ -483,10 +483,10 @@
   },
   {
    "carta": "Capricopian",
-   "estado": "bloqueada",
-   "grupo": 38,
-   "motivo": "\"reescolha qual jogador esta criatura está atacando\" e a ativação só pelo jogador atacado: o motor não reatribui o alvo de ataque nem permite ativação por outro jogador",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec45): teste de motor joga a carta, com caso de controle. o jogador atacado reescolhe qual jogador ela ataca, e só ele ativa (CR 506.3 + CR 508.7).",
+   "branch": "card/mf-cobertura-20261226-mec45",
+   "grupo": 38
   },
   {
    "carta": "Keranos, God of Storms",
@@ -513,8 +513,8 @@
    "carta": "Extract Brain",
    "estado": "bloqueada",
    "grupo": 42,
-   "motivo": "'choose X cards from their hand. Look at those cards' (oponente escolhe X cartas para você ver e conjurar) não é representável. (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "Faltam peças: o dono escolher quais N cartas da mão revela/mostra (hoje o motor revela as N primeiras); 'chooses X cards from their hand' com X variável sem revelar (a escolha de zona só aceita número fixo); 'Look at those cards' e 'cast from among them' ligados ao conjunto escolhido.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Frontline Heroism",
@@ -692,10 +692,10 @@
   },
   {
    "carta": "Brutal Hordechief",
-   "estado": "bloqueada",
-   "grupo": 68,
-   "motivo": "'Creatures your opponents control block this turn if able' + 'you choose how those creatures block' (controlar os bloqueios do oponente) não existe. (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec45): teste de motor joga a carta, com caso de controle. \"Creatures your opponents control block this turn if able\" sem alvo e o controlador escolhe os bloqueios (CR 509.1c).",
+   "branch": "card/mf-cobertura-20261226-mec45",
+   "grupo": 68
   },
   {
    "carta": "Ward of Piety",
@@ -804,10 +804,10 @@
   },
   {
    "carta": "Fortunate Few",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 88,
-   "motivo": "cada jogador escolhe uma permanente não terreno que não controla e que ainda não foi escolhida; o motor não tem escolha em sequência por jogador com exclusão do já escolhido (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "Você escolhe uma permanente não terreno que não controla e depois cada outro jogador, em ordem, escolhe uma que não controla e que ainda não foi escolhida (escolha na resolução, não alvo); depois destrói todas as outras permanentes não terreno.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Creeping Renaissance",
@@ -1027,10 +1027,10 @@
   },
   {
    "carta": "Anrakyr the Traveller",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 121,
-   "motivo": "três peças: (1) a frase inteira \"you may cast … by paying life equal to its mana value rather than paying its mana cost\" é tomada como cláusula solta de custo alternativo de um lançamento anterior e some (o lançamento com o próprio custo não é reconhecido); (2) a gramática de zona recusa \"from your hand or graveyard\" (segunda zona sem preposição) e o lançamento cai só na mão; (3) o lançamento durante a resolução (EffectZoneChoice) abre uma zona só, e a retomada acha a carta por essa zona — falta a escolha entre mão e cemitério",
-   "branch": "card/mf-cobertura-20261224-jog16"
+   "motivo": "Ao atacar, oferece um artefato da mão ou do cemitério do próprio jogador para conjurar pagando vida igual ao valor de mana em vez do custo de mana; antes o texto não gerava efeito nenhum.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Protection Racket",
@@ -1313,10 +1313,10 @@
   },
   {
    "carta": "Alexander, Ship's Fool",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 167,
-   "motivo": "duas peças: (1) \"where X is the greatest mana value among cards revealed this way\" sai fácil como máximo sobre o conjunto rastreado da revelação por jogador (o mesmo do Selvala), testado só no parser; (2) \"deals X damage to a random opponent\" não tem destinatário: a forma \"Choose an opponent at random. ~ deals 3 damage to that player.\" já joga (Choose aleatório + jogador escolhido), mas a frase única precisa ser dividida em escolha + dano dentro da cadeia, e os pedaços da cadeia precisam ser trechos do texto impresso; usar alvo aleatório seria errado (não é alvo: hexproof e Leyline of Sanctity não impedem, CR 115.1).",
-   "branch": "card/mf-cobertura-20261224-jog17"
+   "motivo": "Cada jogador revela o card do topo e compra; Alexander causa X de dano a um oponente sorteado na resolução (não é alvo), X = maior valor de mana entre os cards revelados por todos os jogadores. Antes o dano pedia alvo ao controlador.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Niv-Mizzet, Guildpact",
@@ -1568,10 +1568,10 @@
   },
   {
    "carta": "Hierophant Bio-Titan",
-   "estado": "bloqueada",
-   "grupo": 202,
-   "motivo": "Custo adicional de remover qualquer número de marcadores +1/+1 com redução de {2} por marcador removido não é representável.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec45): teste de motor joga a carta, com caso de controle. custo adicional opcional de remover marcadores +1/+1, com redução de {2} por marcador removido (CR 601.2b + CR 601.2f).",
+   "branch": "card/mf-cobertura-20261226-mec45",
+   "grupo": 202
   },
   {
    "carta": "Obsidian Charmaw",
@@ -2196,10 +2196,10 @@
   },
   {
    "carta": "Guff Rewrites History",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 293,
-   "motivo": "para cada jogador, escolher alvo daquele jogador, embaralhar e cada um exila até um card não terreno e o conjura: falta alvo por jogador com efeito por jogador (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "Cada permanente não terreno volta ao grimório do dono, que embaralha; depois cada jogador que controlava uma delas exila do topo do próprio grimório até achar um card não terreno, pode conjurá-lo sem pagar o custo e põe o resto no fundo em ordem aleatória.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Equipoise",
@@ -2709,10 +2709,10 @@
   },
   {
    "carta": "Danse Macabre",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 379,
-   "motivo": "cada jogador sacrifica, rolagem d20 somada à resistência do sacrificado e devolver cards \"postos no cemitério desta forma\": o motor não liga os cards sacrificados por todos à rolagem (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "Cada jogador sacrifica uma criatura não ficha; o d20 soma só a resistência da criatura que você sacrificou (mesmo de outro dono); com 1–14 você devolve um card de criatura posto num cemitério assim, com 15+ até dois, escolhidos na resolução e sob seu controle.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Rarity",
@@ -2856,10 +2856,10 @@
   },
   {
    "carta": "The Wedding of River Song",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 404,
-   "motivo": "duas peças faltam: \"Then target opponent does the same\" precisa declarar o oponente como alvo no meio da cadeia e repetir para ele o compra-e-exila (escolhendo na mão dele), e hoje vira Unimplemented de propósito; e \"Cards exiled this way that don't have suspend gain suspend\" precisa de uma condição por carta exilada (o parser recusa de propósito).",
-   "branch": "card/mf-cobertura-20261223-jog13"
+   "motivo": "Você compra dois e pode exilar um card não terreno da mão com marcadores de tempo iguais ao valor de mana; depois o oponente alvo faz o mesmo; os cards exilados pelos dois que não têm suspender ganham suspender; depois viagem no tempo.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Blackmail",
@@ -3210,10 +3210,10 @@
   },
   {
    "carta": "Collision of Realms",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 458,
-   "motivo": "\"Each player who shuffled a nontoken creature into their library this way reveals cards ...\": o filtro de jogador \"this way\" não distingue fichas de não fichas, e a frase não é lida",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "motivo": "Cada jogador embaralha no grimório as criaturas que possui; só quem embaralhou uma criatura não ficha (inclusive uma que outro jogador controlava) revela até achar uma criatura, põe-na no campo e o resto no fundo em ordem aleatória. Antes o sujeito \"cada jogador que embaralhou\" não era lido e o conjunto embaralhado não era publicado quando cada jogador age em seu assento.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Mages' Contest",
@@ -3231,10 +3231,10 @@
   },
   {
    "carta": "Master Warcraft",
-   "estado": "bloqueada",
-   "grupo": 461,
-   "motivo": "você escolhe quem ataca e quem bloqueia e como: o motor não transfere as declarações de ataque e bloqueio (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec45): teste de motor joga a carta, com caso de controle. quem conjura declara os ataques e os bloqueios (CR 508.1 + CR 509.1).",
+   "branch": "card/mf-cobertura-20261226-mec45",
+   "grupo": 461
   },
   {
    "carta": "Simulacrum",
@@ -3245,10 +3245,10 @@
   },
   {
    "carta": "Strong, the Brutish Thespian",
-   "estado": "bloqueada",
-   "grupo": 465,
-   "motivo": "'gain life rather than lose life from radiation' pede substituição de perda de vida por ganho com eixo de causa (CR 728.1a); o ProposedEvent::LifeLoss não carrega a causa radiação e não há substituição perda→ganho. Caso único.",
-   "branch": "card/mf-cobertura-20261224-cel46"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec45): teste de motor joga a carta, com caso de controle. a perda de vida da radiação vira ganho de vida; outras perdas não mudam (CR 614.1a).",
+   "branch": "card/mf-cobertura-20261226-mec45",
+   "grupo": 465
   },
   {
    "carta": "Risen Executioner",
@@ -3465,10 +3465,10 @@
   },
   {
    "carta": "Illusionist's Gambit",
-   "estado": "bloqueada",
-   "grupo": 4,
-   "motivo": "a linha de efeito inteira vira estática CantAttack; tirar os atacantes do combate, combate adicional e \"attacks that combat if able\"/\"can't attack you\" valendo só naquele combate não estão modelados juntos",
-   "branch": "card/mf-cobertura-20261218-cel1"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec45): teste de motor joga a carta, com caso de controle. remove todos os atacantes do combate, cria o combate adicional e o \"that combat\" fica preso à fase criada (CR 506.4 + CR 500.8).",
+   "branch": "card/mf-cobertura-20261226-mec45",
+   "grupo": 4
   },
   {
    "carta": "Spelltwine",
@@ -3503,10 +3503,10 @@
   },
   {
    "carta": "Seize the Spotlight",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 5,
-   "motivo": "ganho de controle distribuído por jogador conforme a escolha de cada um (lacuna fan_out_control_boundary) não tem representação (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261218-cel1"
+   "motivo": "Escolha por jogador que escolheu fame: o conjurador escolhe a criatura na resolução; fortune dá compra e Tesouro ao conjurador.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Inniaz, the Gale Force",
@@ -3674,8 +3674,8 @@
    "carta": "Eumidian Wastewaker",
    "estado": "bloqueada",
    "grupo": 76,
-   "motivo": "\"you and defending player each discard a card or sacrifice a permanent\" é recusado de propósito (seat_order_is_unobservable): uma escolha entre descartar e sacrificar feita jogador por jogador é observável, e CR 101.4 pede as escolhas em ordem APNAP antes das ações; o coordenador existe só para o sacrifício sozinho. Depois, \"a card for each land card put into a graveyard this way\" teria de contar as cartas das duas ações",
-   "branch": "card/mf-cobertura-20261224-jog17"
+   "motivo": "Falta coordenar a escolha simultânea (CR 101.4/101.4a): cada jogador escolhe em ordem APNAP entre descartar (o card é escolhido em segredo) ou sacrificar, e só depois tudo acontece ao mesmo tempo; hoje o motor resolve um jogador por vez e revela o card descartado antes de o outro escolher.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Reins of Power",
@@ -3826,10 +3826,10 @@
   },
   {
    "carta": "Selective Obliteration",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 145,
-   "motivo": "a cor escolhida por cada jogador fica nos atributos escolhidos do card (ChosenAttribute::Color) sem registro de quem escolheu, então \"only the color its controller chose\" não tem como comparar a permanente com a escolha do controlador dela; falta guardar a escolha por jogador e um filtro \"é só da cor escolhida pelo seu controlador\" (CR 105.2 + CR 608.2c), e o \"unless it's colorless or …\" ainda vira Unimplemented",
-   "branch": "card/mf-cobertura-20261225-jog18"
+   "motivo": "Cada jogador escolhe uma cor; depois cada permanente é exilada, exceto as incolores e as que têm só a cor escolhida pelo próprio controlador, num único exílio.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Starving Revenant",
@@ -4664,9 +4664,10 @@
   },
   {
    "carta": "Conundrum Sphinx",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 12,
-   "motivo": "\"If the card a player revealed has the name they chose … If it doesn't, … bottom\": a condição dá para ler (o motor já tem o filtro de nome escolhido), mas o \"each player reveals\" move as cartas reveladas de todos num lote só, sem condição por carta, e o nome escolhido fica um só por fonte, não um por jogador. Hoje toda carta revelada vai para a mão (erro calado) (lacuna confirmada no parser atual)"
+   "motivo": "Cada jogador escolhe o próprio nome; a carta revelada por cada jogador é comparada com o nome que ele escolheu e vai para a mão ou para o fundo do grimório dele.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Khârn the Betrayer",
@@ -5177,10 +5178,10 @@
   },
   {
    "carta": "Phyrexian Vindicator",
-   "estado": "bloqueada",
-   "grupo": 8,
-   "branch": "card/mf-cobertura-20261217-16",
-   "motivo": "\"When damage is prevented this way, ~ deals that much damage to any other target\": a continuação de uma prevenção ESTÁTICA vira execute da substituição, que não escolhe alvo; falta o gatilho reflexivo (CR 603.12) com alvo depois da prevenção"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec45): teste de motor joga a carta, com caso de controle. o dano prevenido vira um gatilho reflexivo que causa a mesma quantidade a outro alvo (CR 615.5 + CR 603.12).",
+   "branch": "card/mf-cobertura-20261226-mec45",
+   "grupo": 8
   },
   {
    "carta": "Gyome, Master Chef",
@@ -5709,9 +5710,10 @@
   },
   {
    "carta": "Augusta, Order Returned",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 688,
-   "motivo": "\"each player exiles a card … When one or more nonland cards are exiled this way\": produtor por jogador criaria um reflexo por jogador; recusado de propósito (lacuna confirmada no parser atual)"
+   "motivo": "Cada jogador exila uma carta do próprio cemitério; um único gatilho reflexo conta as cartas não-terreno exiladas por todos e põe esse número de marcadores +1/+1 na criatura atacante alvo.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Bloodthirsty Adversary",
@@ -6484,10 +6486,10 @@
   },
   {
    "carta": "Mutalith Vortex Beast",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 3,
-   "motivo": "\"flip a coin for each opponent you have ... For each flip you lose, this creature deals 3 damage to that player\": a moeda por oponente vira uma moeda só; mesmo a forma \"For each opponent, flip a coin\" repete sem ligar o oponente da vez, e \"that player\" no ramo de perda vira o jogador do gatilho (numa entrada, o próprio controlador)",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "motivo": "Ao entrar, lança uma moeda por oponente; cada moeda ganha compra um card para o controlador e cada moeda perdida causa 3 de dano ao oponente daquela moeda.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Lucy MacLean, Positively Armed",
@@ -7654,8 +7656,9 @@
   },
   {
    "carta": "Odric, Master Tactician",
-   "estado": "bloqueada",
-   "motivo": "precisa de peça de motor de combate: o controlador do atacante declara os bloqueios do defensor (\"you choose which creatures block this combat and how those creatures block\") (lacuna confirmada no parser atual)"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec45): teste de motor joga a carta, com caso de controle. o controlador de Odric declara os bloqueios do defensor (CR 509.1).",
+   "branch": "card/mf-cobertura-20261226-mec45"
   },
   {
    "carta": "Hope of Ghirapur",
@@ -7703,8 +7706,9 @@
   },
   {
    "carta": "Jegantha, the Wellspring",
-   "estado": "bloqueada",
-   "motivo": "falta restrição de mana 'não pode pagar custo genérico'; mexe no pagamento"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec45): teste de motor joga a carta, com caso de controle. a mana gerada não paga custo genérico (CR 106.6).",
+   "branch": "card/mf-cobertura-20261226-mec45"
   },
   {
    "carta": "Waterbending Lesson",
@@ -7713,8 +7717,9 @@
   },
   {
    "carta": "New Blood",
-   "estado": "bloqueada",
-   "motivo": "\"replacing all instances of one creature type with Vampire\": a troca de texto só conhece palavra de cor e tipo básico de terreno; tipo de criatura (string, destino fixo, filtros por subtipo no layer) é peça nova"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec45): teste de motor joga a carta, com caso de controle. troca as ocorrências de um tipo de criatura no texto por Vampire (CR 612.2).",
+   "branch": "card/mf-cobertura-20261226-mec45"
   },
   {
    "carta": "Open the Way",
@@ -7838,8 +7843,9 @@
   },
   {
    "carta": "Sin, Unending Cataclysm",
-   "estado": "bloqueada",
-   "motivo": "'As Sin enters, remove all counters from any number of artifacts, creatures, and enchantments' pede uma escolha de vários permanentes no 'As ~ enters' com remoção de marcadores, e o X ('twice the number of counters removed this way') lê a contagem dessa remoção dentro da própria substituição; o motor não tem as duas peças"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec45): teste de motor joga a carta, com caso de controle. ao entrar, remove os marcadores de qualquer número de permanentes e recebe o dobro em marcadores (CR 614.1c + CR 107.1c).",
+   "branch": "card/mf-cobertura-20261226-mec45"
   },
   {
    "carta": "Turntimber Symbiosis",
@@ -7854,9 +7860,9 @@
   },
   {
    "carta": "Breeches, Brazen Plunderer",
-   "estado": "bloqueada",
-   "motivo": "\"exile the top card of each of those opponents' libraries\" pede um escopo de jogador que ainda não existe: os oponentes atingidos no lote de dano do gatilho (\"one or more Pirates … deal damage to your opponents\"). Só existe a contagem desses jogadores (EventContextPlayerCount), não o conjunto como escopo; PlayerFilter::OpponentDealtDamage lê o turno inteiro, o que pegaria oponentes atingidos antes. Hoje o exílio cai num alvo vazio (ChangeZone sobre Any)",
-   "branch": "card/mf-cobertura-20261224-jog17"
+   "estado": "corrigida",
+   "motivo": "Quando Piratas causam dano a oponentes no mesmo lote, o topo do grimório de cada oponente atingido é exilado; quem controla Breeches pode jogar essas cartas no turno, gastando mana como se fosse de qualquer cor.",
+   "branch": "card/mf-cobertura-20261226-jog24"
   },
   {
    "carta": "Chain Assassination",
@@ -9931,9 +9937,9 @@
   },
   {
    "carta": "Abandoned Sarcophagus",
-   "estado": "bloqueada",
-   "motivo": "\"and it wasn't cycled\" pede saber, na substituição de ida ao cemitério, que o descarte pagou o custo de ciclagem; o evento de descarte não diz qual habilidade pagou. Também falta o filtro \"spells that have a cycling ability\" na permissão de conjurar do cemitério.",
-   "branch": null
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec45): teste de motor joga a carta, com caso de controle. conjurar do cemitério mágicas com ciclagem e exilar os cards que vão ao cemitério sem terem sido ciclados (CR 702.29a + CR 614.1a).",
+   "branch": "card/mf-cobertura-20261226-mec45"
   },
   {
    "carta": "Spiteful Repossession",
@@ -10264,9 +10270,9 @@
   },
   {
    "carta": "Infinite Reflection",
-   "estado": "bloqueada",
-   "motivo": "\"Nontoken creatures you control enter as a copy of enchanted creature\" é uma cópia ao entrar vinda de OUTRO objeto (classe de Essence of the Wild); o motor só resolve cópia ao entrar relativa à própria criatura que entra.",
-   "branch": null
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec45): teste de motor joga a carta, com caso de controle. as criaturas não-ficha que você controla entram como cópia da criatura encantada (CR 614.1c + CR 707.2).",
+   "branch": "card/mf-cobertura-20261226-mec45"
   },
   {
    "carta": "Rhuk, Hexgold Nabber",
@@ -10889,8 +10895,9 @@
   },
   {
    "carta": "Katara, Seeking Revenge",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:Unsupported unless clause: discard a card unless her additional cost was paid (unless: her additional cost was paid)"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec45): teste de motor joga a carta, com caso de controle. \"discard a card unless her additional cost was paid\": condição negada de custo adicional pago (CR 601.2b).",
+   "branch": "card/mf-cobertura-20261226-mec45"
   },
   {
    "carta": "Unruly Krasis",
@@ -11259,8 +11266,9 @@
   },
   {
    "carta": "Minion of Leshrac",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unless_paid_continuation_dropped: If ~ deals damage to you this way, tap it"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec45): teste de motor joga a carta, com caso de controle. \"If this creature deals damage to you this way, tap it\": só vira se o dano foi causado (CR 120.3 + CR 608.2c).",
+   "branch": "card/mf-cobertura-20261226-mec45"
   },
   {
    "carta": "Nature's Wrath",
@@ -11548,8 +11556,9 @@
   },
   {
    "carta": "Essence of the Wild",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:static_structure: Creatures you control enter as a copy of ~."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec45): teste de motor joga a carta, com caso de controle. as criaturas que você controla entram como cópia dela (CR 614.1c + CR 707.2).",
+   "branch": "card/mf-cobertura-20261226-mec45"
   },
   {
    "carta": "Illusionary Mask",
@@ -11690,8 +11699,9 @@
   },
   {
    "carta": "Mishra's War Machine",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unless_paid_continuation_dropped: If it deals damage to you this way, tap it"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec45): teste de motor joga a carta, com caso de controle. \"If it deals damage to you this way, tap it\": só vira se o dano foi causado (CR 120.3 + CR 608.2c).",
+   "branch": "card/mf-cobertura-20261226-mec45"
   },
   {
    "carta": "Antagonism",
@@ -12172,8 +12182,9 @@
   },
   {
    "carta": "Insubordination",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:Unsupported unless clause: ~ deals 2 damage to that player unless that creature attacked this turn (unless: that creature attacked this turn)"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec45): teste de motor joga a carta, com caso de controle. \"unless that creature attacked this turn\" sobre a criatura encantada (CR 608.2c + CR 508.1a).",
+   "branch": "card/mf-cobertura-20261226-mec45"
   },
   {
    "carta": "Species 8472",
@@ -12652,8 +12663,9 @@
   },
   {
    "carta": "Curse Artifact",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:Unsupported unless clause: ~ deals 2 damage to that player unless they sacrifice that artifact (unless: they sacrifice that artifact)"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec45): teste de motor joga a carta, com caso de controle. \"unless they sacrifice that artifact\": o artefato encantado, pago pelo controlador dele (CR 118.12a + CR 701.21a).",
+   "branch": "card/mf-cobertura-20261226-mec45"
   },
   {
    "carta": "Arsenal Thresher",
@@ -12734,8 +12746,9 @@
   },
   {
    "carta": "Wand of Ith",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:Unsupported unless clause: the player discards it unless they pay life equal to its mana value (unless: they pay life equal to its mana value)"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec45): teste de motor joga a carta, com caso de controle. \"unless they pay life equal to its mana value\" lê o valor de mana da carta revelada (CR 202.3 + CR 119.4).",
+   "branch": "card/mf-cobertura-20261226-mec45"
   },
   {
    "carta": "Melee",
@@ -12885,8 +12898,9 @@
   },
   {
    "carta": "Instill Furor",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:Unsupported unless clause: sacrifice ~ unless it attacked this turn (unless: it attacked this turn)"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec45): teste de motor joga a carta, com caso de controle. \"sacrifice ~ unless it attacked this turn\": o \"it\" com antecedente na própria criatura lê o predicado dela (CR 608.2c).",
+   "branch": "card/mf-cobertura-20261226-mec45"
   },
   {
    "carta": "Keeper of the Beasts",
@@ -14047,6 +14061,11 @@
    "carta": "Jetpack Death Seltzer",
    "estado": "bloqueada",
    "motivo": "lacuna Effect:unknown: {TK}{TK}{TK} — 2/7"
+  },
+  {
+   "carta": "Yusri, Fortune's Flame",
+   "estado": "bloqueada",
+   "motivo": "Swallow:DynamicQty: falta contar as moedas perdidas ('for each flip you lose'); a contagem das ganhas já existe (CoinFlipsWon)."
   }
  ]
 }
