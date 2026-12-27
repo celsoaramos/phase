@@ -233,3 +233,144 @@ fn the_valeyard_controller_may_decline_the_additional_vote() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// Ballot Broker {2}{W} Creature — Human Advisor 2/3, verbatim Scryfall Oracle
+// text.
+// ---------------------------------------------------------------------------
+
+const BALLOT_BROKER: &str = "While voting, you may vote an additional time. (The votes can be \
+for different choices or for the same choice.)";
+
+#[test]
+fn ballot_broker_gives_its_controller_an_optional_second_vote() {
+    // P0 controls Ballot Broker: sickness then psychosis, P1 sickness, P2
+    // psychosis — 2-2, tied, so each opponent discards two.
+    assert_eq!(
+        bite_with(
+            P0,
+            "Ballot Broker",
+            BALLOT_BROKER,
+            &[
+                Vote("sickness"),
+                Vote("psychosis"),
+                Vote("sickness"),
+                Vote("psychosis")
+            ]
+        ),
+        [0, 2]
+    );
+    // Declining the second vote: sickness wins 2-1.
+    assert_eq!(
+        bite_with(
+            P0,
+            "Ballot Broker",
+            BALLOT_BROKER,
+            &[
+                Vote("sickness"),
+                Decline,
+                Vote("sickness"),
+                Vote("psychosis")
+            ]
+        ),
+        [2, 6]
+    );
+}
+
+#[test]
+fn optional_vote_is_offered_only_once_the_voters_own_vote_is_cast() {
+    // P0 controls Ballot Broker: declining before P0's own vote is refused and
+    // not offered; after it, the decline is a legal action.
+    let mut sc = GameScenario::new_n_player(3, 27);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Bite of the Black Rose", false, BITE_OF_THE_BLACK_ROSE)
+        .id();
+    sc.add_creature(P0, "Ballot Broker", 2, 3)
+        .from_oracle_text(BALLOT_BROKER);
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..8 {
+        if matches!(runner.state().waiting_for, WaitingFor::VoteChoice { .. }) {
+            break;
+        }
+        act(&mut runner, GameAction::PassPriority);
+    }
+    let decline = GameAction::DecideOptionalEffect { accept: false };
+    let offers_decline =
+        |runner: &GameRunner| engine::ai_support::legal_actions(runner.state()).contains(&decline);
+    assert!(!offers_decline(&runner));
+    assert!(runner.act(decline.clone()).is_err());
+    act(
+        &mut runner,
+        GameAction::ChooseOption {
+            choice: "sickness".to_string(),
+        },
+    );
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::VoteChoice { player, .. } if player == P0)
+    );
+    assert!(offers_decline(&runner));
+}
+
+// ---------------------------------------------------------------------------
+// Brago's Representative {2} Artifact Creature — Human Advisor 1/4, verbatim
+// Scryfall Oracle text: the mandatory additional vote (control).
+// ---------------------------------------------------------------------------
+
+const BRAGOS_REPRESENTATIVE: &str = "While voting, you get an additional vote. (The votes can be \
+for different choices or for the same choice.)";
+
+#[test]
+fn bragos_representative_additional_vote_cannot_be_declined() {
+    let mut sc = GameScenario::new_n_player(3, 27);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Bite of the Black Rose", false, BITE_OF_THE_BLACK_ROSE)
+        .id();
+    sc.add_creature(P0, "Brago's Representative", 1, 4)
+        .from_oracle_text(BRAGOS_REPRESENTATIVE);
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..8 {
+        if matches!(runner.state().waiting_for, WaitingFor::VoteChoice { .. }) {
+            break;
+        }
+        act(&mut runner, GameAction::PassPriority);
+    }
+    act(
+        &mut runner,
+        GameAction::ChooseOption {
+            choice: "sickness".to_string(),
+        },
+    );
+    match runner.state().waiting_for {
+        WaitingFor::VoteChoice {
+            player,
+            remaining_votes,
+            optional_votes,
+            ..
+        } => assert_eq!((player, remaining_votes, optional_votes), (P0, 1, 0)),
+        ref other => panic!("P0's additional vote is still owed, got {other:?}"),
+    }
+    let decline = GameAction::DecideOptionalEffect { accept: false };
+    assert!(!engine::ai_support::legal_actions(runner.state()).contains(&decline));
+    assert!(runner.act(decline).is_err());
+}
