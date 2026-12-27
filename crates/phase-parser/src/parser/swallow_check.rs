@@ -3236,6 +3236,7 @@ fn restriction_is_activation_limit(restriction: &ActivationRestriction) -> bool 
         | ActivationRestriction::DuringYourUpkeep
         | ActivationRestriction::DuringCombat
         | ActivationRestriction::BeforeAttackersDeclared
+        | ActivationRestriction::BeforeBlockersDeclared
         | ActivationRestriction::BeforeCombatDamage
         | ActivationRestriction::MatchesCardCastTiming => false,
         // CR 602.5: game-state gates — WHETHER it may be activated at all.

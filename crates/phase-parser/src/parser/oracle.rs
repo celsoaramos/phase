@@ -16310,6 +16310,10 @@ fn parse_activation_before_window_gate(i: &str) -> OracleResult<'_, ActivationRe
             ActivationRestriction::BeforeAttackersDeclared,
             alt((tag("before attackers are declared"), tag("before combat"))),
         ),
+        value(
+            ActivationRestriction::BeforeBlockersDeclared,
+            tag("before blockers are declared"),
+        ),
         // CR 512.1 + CR 513.1: "before the end step" — any step of the turn
         // that precedes the ending phase's end and cleanup steps (Mana Cache).
         value(

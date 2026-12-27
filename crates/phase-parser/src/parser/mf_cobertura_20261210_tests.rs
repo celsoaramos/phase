@@ -5509,3 +5509,119 @@ fn when_you_cast_it_this_turn_is_a_delayed_cast_trigger() {
     assert_eq!(*recipient, TargetFilter::SelfRef);
     assert_eq!(*duration, Some(Duration::UntilEndOfTurn));
 }
+
+/// CR 603.7c + CR 608.2c: a delayed trigger that watches the parent's target
+/// ("When that creature leaves the battlefield this turn") keeps the printed
+/// source in its body — "sacrifice this creature" is the source, not the
+/// target (Kjeldoran Elite Guard, Heart Wolf). A pronoun in the same body
+/// still names the watched object.
+#[test]
+fn parent_watching_delayed_body_keeps_this_creature() {
+    use crate::types::ability::DelayedTriggerCondition;
+    let body_target = |text: &str| {
+        let card = parse(text, "Test Guard", &[], &["Creature"], &["Human"]);
+        let delayed = card.abilities[0].sub_ability.as_deref().expect("delayed");
+        let Effect::CreateDelayedTrigger {
+            condition, effect, ..
+        } = &*delayed.effect
+        else {
+            panic!("{delayed:?}");
+        };
+        assert!(
+            matches!(
+                condition,
+                DelayedTriggerCondition::WhenLeavesPlayFiltered {
+                    filter: TargetFilter::ParentTarget,
+                    ..
+                }
+            ),
+            "{condition:?}"
+        );
+        let Effect::Sacrifice { target, .. } = &*effect.effect else {
+            panic!("{effect:?}");
+        };
+        target.clone()
+    };
+    assert_eq!(
+        body_target("{T}: Target creature gets +2/+2 until end of turn. When that creature leaves the battlefield this turn, sacrifice this creature. Activate only during combat."),
+        TargetFilter::SelfRef
+    );
+    assert_ne!(
+        body_target("{T}: Target creature gets +2/+2 until end of turn. When that creature leaves the battlefield this turn, sacrifice it."),
+        TargetFilter::SelfRef
+    );
+}
+
+/// CR 506.2 + CR 802.2a + CR 602.1b: "only if defending player controls a/no
+/// <type>" reads as "some defending player controls at least one / none"
+/// (Arcum's Sleigh, Kjeldoran Guard).
+#[test]
+fn defending_player_activation_restriction_counts_defending_players() {
+    use crate::types::ability::{
+        ActivationRestriction, Comparator, ParsedCondition, PlayerFilter, PlayerRelation,
+        QuantityExpr, QuantityRef,
+    };
+    let restriction = |text: &str| {
+        let card = parse(text, "Test", &[], &["Artifact"], &[]);
+        card.abilities[0]
+            .activation_restrictions
+            .iter()
+            .find_map(|r| match r {
+                ActivationRestriction::RequiresCondition {
+                    condition: Some(ParsedCondition::QuantityComparison { lhs, .. }),
+                } => Some(lhs.clone()),
+                _ => None,
+            })
+            .expect("restriction")
+    };
+    let per_player = |lhs: QuantityExpr| match lhs {
+        QuantityExpr::Ref {
+            qty:
+                QuantityRef::PlayerCount {
+                    filter:
+                        PlayerFilter::ControlsCount {
+                            relation,
+                            comparator,
+                            count,
+                            ..
+                        },
+                },
+        } => (relation, comparator, *count),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        per_player(restriction("{2}, {T}: Target creature gains vigilance until end of turn. Activate only during combat and only if defending player controls a snow land.")),
+        (
+            PlayerRelation::Defending,
+            Comparator::GE,
+            QuantityExpr::Fixed { value: 1 }
+        )
+    );
+    assert_eq!(
+        per_player(restriction("{T}: Target creature gets +1/+1 until end of turn. Activate only during combat and only if defending player controls no snow lands.")),
+        (
+            PlayerRelation::Defending,
+            Comparator::EQ,
+            QuantityExpr::Fixed { value: 0 }
+        )
+    );
+}
+
+/// CR 509.1: "Activate only before blockers are declared" is a combat-window
+/// activation restriction (Acidic Dagger), not an unrecognized clause.
+#[test]
+fn activate_only_before_blockers_are_declared_is_a_window() {
+    use crate::types::ability::ActivationRestriction;
+    let dagger = parse(
+        "{4}, {T}: Whenever target creature deals combat damage to a non-Wall creature this turn, destroy that non-Wall creature. When the targeted creature leaves the battlefield this turn, sacrifice this artifact. Activate only before blockers are declared.",
+        "Acidic Dagger",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    assert_eq!(
+        dagger.abilities[0].activation_restrictions,
+        vec![ActivationRestriction::BeforeBlockersDeclared]
+    );
+    assert!(!format!("{dagger:?}").contains("Unimplemented"), "{dagger:?}");
+}

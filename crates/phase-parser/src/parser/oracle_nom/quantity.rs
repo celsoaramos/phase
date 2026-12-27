@@ -279,9 +279,9 @@ pub(in crate::parser) fn player_property_leader_filter(
                 PlayerRelation::Opponent => PlayerScope::Opponent {
                     aggregate: AggregateFunction::Max,
                 },
-                PlayerRelation::Controller | PlayerRelation::AttackedByTriggeringPlayer => {
-                    return None
-                }
+                PlayerRelation::Controller
+                | PlayerRelation::AttackedByTriggeringPlayer
+                | PlayerRelation::Defending => return None,
             };
             Some(PlayerFilter::PlayerAttribute {
                 relation,
@@ -5824,7 +5824,12 @@ fn parse_for_each_life_change_players(input: &str) -> OracleResult<'_, QuantityR
         // The population axis above yields only Opponent or All; a Controller
         // population has no "for each player" reading and is not constructible
         // here. Fail closed rather than fabricate a filter.
-        (PlayerRelation::Controller | PlayerRelation::AttackedByTriggeringPlayer, _) => {
+        (
+            PlayerRelation::Controller
+            | PlayerRelation::AttackedByTriggeringPlayer
+            | PlayerRelation::Defending,
+            _,
+        ) => {
             return Err(oracle_err(input));
         }
     };

@@ -1729,6 +1729,7 @@ fn restriction_confines_to_sorcery_timing(
         | ActivationRestriction::DuringYourUpkeep
         | ActivationRestriction::DuringCombat
         | ActivationRestriction::BeforeAttackersDeclared
+        | ActivationRestriction::BeforeBlockersDeclared
         | ActivationRestriction::BeforeCombatDamage
         | ActivationRestriction::OnlyOnceEachTurn
         | ActivationRestriction::OnlyOnce
@@ -1798,6 +1799,10 @@ fn activation_restriction_applies(
         ActivationRestriction::DuringCombat => state.phase.is_combat(),
         ActivationRestriction::BeforeAttackersDeclared => {
             before_combat_step(state, Phase::DeclareAttackers, anchor)
+        }
+        // CR 509.1: blockers are declared as the declare blockers step begins.
+        ActivationRestriction::BeforeBlockersDeclared => {
+            before_combat_step(state, Phase::DeclareBlockers, anchor)
         }
         ActivationRestriction::BeforeCombatDamage => {
             before_combat_step(state, Phase::CombatDamage, anchor)

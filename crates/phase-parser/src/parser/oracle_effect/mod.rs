@@ -37383,6 +37383,27 @@ fn rewrite_triggering_spell_controller_to_parent_target_controller(effect: &mut 
     });
 }
 
+/// CR 603.7c: the delayed trigger's own subject is the parent's object — the
+/// object-watching conditions whose filter is `ParentTarget`.
+fn delayed_condition_watches_parent_object(condition: &DelayedTriggerCondition) -> bool {
+    matches!(
+        condition,
+        DelayedTriggerCondition::WhenDies {
+            filter: TargetFilter::ParentTarget,
+            ..
+        } | DelayedTriggerCondition::WhenLeavesPlayFiltered {
+            filter: TargetFilter::ParentTarget,
+            ..
+        } | DelayedTriggerCondition::WhenEntersBattlefield {
+            filter: TargetFilter::ParentTarget,
+            ..
+        } | DelayedTriggerCondition::WhenDiesOrExiled {
+            filter: TargetFilter::ParentTarget,
+            ..
+        }
+    )
+}
+
 fn replace_definition_targets_with_parent(def: &mut AbilityDefinition) {
     replace_target_with_parent(&mut def.effect);
     if let Some(sub) = def.sub_ability.as_mut() {
@@ -38159,6 +38180,13 @@ fn replace_target_with_parent(effect: &mut Effect) {
                 *target = Some(TargetFilter::ParentTarget);
             }
         }
+        // CR 603.7c + CR 608.2c: a delayed trigger that watches the parent's
+        // object ("When that creature leaves the battlefield this turn,
+        // sacrifice this creature." — Heart Wolf, Kjeldoran Elite Guard) binds
+        // its anaphor in the condition, and its body is parsed against the
+        // event's object; a `SelfRef` left in that body is the printed source.
+        Effect::CreateDelayedTrigger { condition, .. }
+            if delayed_condition_watches_parent_object(condition) => {}
         Effect::CreateDelayedTrigger { effect, .. } => {
             replace_definition_targets_with_parent(effect);
         }

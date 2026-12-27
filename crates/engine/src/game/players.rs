@@ -366,6 +366,11 @@ pub fn matches_relation(
                 crate::game::combat::player_is_attacking_player(state, attacker, player)
             })
         }
+        // CR 506.2 + CR 802.2: during the combat phase every opponent of the
+        // active (attacking) player is a defending player; outside it, none.
+        PlayerRelation::Defending => {
+            state.phase.is_combat() && is_opponent(state, state.active_player, player)
+        }
     }
 }
 

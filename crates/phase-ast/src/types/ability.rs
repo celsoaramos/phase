@@ -18292,6 +18292,15 @@ pub enum PlayerRelation {
     /// included, can be attacked; a planeswalker or battle attack attacks no
     /// player.
     AttackedByTriggeringPlayer,
+    /// CR 506.2 + CR 802.2: the defending players of the combat in progress —
+    /// the active player's opponents during the combat phase (all of them
+    /// under the attack-multiple-players option), none outside it. CR 802.2a:
+    /// "defending player" names one of them, chosen by the controller when
+    /// several could be, so a condition reads the population through an
+    /// aggregate ("only if defending player controls a snow land" — Arcum's
+    /// Sleigh: the most snow lands any defending player controls is one or
+    /// more).
+    Defending,
 }
 
 fn player_relation_all() -> PlayerRelation {
@@ -42541,6 +42550,10 @@ pub enum ActivationRestriction {
     DuringYourUpkeep,
     DuringCombat,
     BeforeAttackersDeclared,
+    /// CR 509.1: "Activate only before blockers are declared" (Acidic Dagger) —
+    /// open until the turn's declare blockers step begins, like the casting
+    /// restriction of the same name.
+    BeforeBlockersDeclared,
     BeforeCombatDamage,
     OnlyOnceEachTurn,
     OnlyOnce,

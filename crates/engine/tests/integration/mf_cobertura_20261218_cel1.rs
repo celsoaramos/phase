@@ -35809,3 +35809,246 @@ fn havengul_lich_borrows_the_activated_ability_of_the_card_it_cast() {
 fn havengul_lich_gains_nothing_without_the_cast() {
     assert_eq!(havengul_lich(false), None);
 }
+
+// ---------------------------------------------------------------------------
+// Kjeldoran Elite Guard / Kjeldoran Guard / Arcum's Sleigh — "sacrifice this
+// creature" in a delayed trigger keeps the source; "only if defending player
+// controls a/no snow land(s)".
+// ---------------------------------------------------------------------------
+
+const KJELDORAN_ELITE_GUARD: &str = "{T}: Target creature gets +2/+2 until end of turn. When that creature leaves the battlefield this turn, sacrifice this creature. Activate only during combat.";
+const KJELDORAN_GUARD: &str = "{T}: Target creature gets +1/+1 until end of turn. When that creature leaves the battlefield this turn, sacrifice this creature. Activate only during combat and only if defending player controls no snow lands.";
+const ARCUMS_SLEIGH: &str = "{2}, {T}: Target creature gains vigilance until end of turn. Activate only during combat and only if defending player controls a snow land.";
+
+/// Ativa a habilidade 0 de `source` mirando `target` e resolve a pilha.
+fn activate_targeting(
+    runner: &mut GameRunner,
+    source: ObjectId,
+    target: ObjectId,
+) -> Result<(), String> {
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    let target = TargetRef::Object(target);
+    while let WaitingFor::TargetSelection { selection, .. } = &runner.state().waiting_for {
+        if !selection.current_legal_targets.contains(&target) {
+            return Err(format!(
+                "alvo ilegal: {:?}",
+                selection.current_legal_targets
+            ));
+        }
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(target.clone()),
+            })
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    resolve_stack(runner);
+    Ok(())
+}
+
+/// O Urso 2/2 de P0 ataca e é bloqueado por um x/6 de poder `blocker_power`;
+/// na etapa de bloqueio o guarda (`text`) mira o Urso. `p1_snow` dá a P1 uma
+/// terra nevada (senão, uma terra comum). Devolve (a ativação foi aceita, zona
+/// do guarda, zona do Urso) depois do dano.
+fn guard_in_combat(
+    name: &str,
+    text: &str,
+    blocker_power: i32,
+    p1_snow: bool,
+) -> (bool, Zone, Zone) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let guard = s.add_creature_from_oracle(P0, name, 2, 2, text).id();
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let blocker = s.add_creature(P1, "Bloqueador", blocker_power, 6).id();
+    {
+        let mut land = s.add_land(P1, "Terra de P1");
+        if p1_snow {
+            land.as_snow();
+        }
+    }
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bear, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..8 {
+        if runner.waiting_for_kind() == "DeclareBlockers" {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    runner
+        .declare_blockers(&[(blocker, bear)])
+        .expect("bloqueia");
+    let activated = activate_targeting(&mut runner, guard, bear).is_ok();
+    runner.combat_damage();
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    (activated, st.objects[&guard].zone, st.objects[&bear].zone)
+}
+
+/// CR 603.7c + CR 701.21a: o Urso (4/4) morre para o bloqueador 5/6 e o
+/// gatilho atrasado sacrifica o próprio guarda.
+#[test]
+fn kjeldoran_elite_guard_is_sacrificed_when_its_target_dies() {
+    assert_eq!(
+        guard_in_combat("Kjeldoran Elite Guard", KJELDORAN_ELITE_GUARD, 5, false),
+        (true, Zone::Graveyard, Zone::Graveyard)
+    );
+}
+
+/// Controle: o Urso 4/4 sobrevive ao bloqueador 3/6 e o guarda fica.
+#[test]
+fn kjeldoran_elite_guard_stays_when_its_target_survives() {
+    assert_eq!(
+        guard_in_combat("Kjeldoran Elite Guard", KJELDORAN_ELITE_GUARD, 3, false),
+        (true, Zone::Battlefield, Zone::Battlefield)
+    );
+}
+
+/// CR 602.1b + CR 602.5 + CR 506.2: sem terra nevada do jogador defensor, o Kjeldoran
+/// Guard ativa; o Urso (3/3) morre para o 5/6 e o guarda é sacrificado.
+#[test]
+fn kjeldoran_guard_activates_when_defender_has_no_snow_land() {
+    assert_eq!(
+        guard_in_combat("Kjeldoran Guard", KJELDORAN_GUARD, 5, false),
+        (true, Zone::Graveyard, Zone::Graveyard)
+    );
+}
+
+/// Controle: o jogador defensor controla uma terra nevada; a ativação é
+/// recusada e o guarda fica (o Urso 2/2 morre sozinho).
+#[test]
+fn kjeldoran_guard_cannot_activate_against_a_snow_land() {
+    assert_eq!(
+        guard_in_combat("Kjeldoran Guard", KJELDORAN_GUARD, 5, true),
+        (false, Zone::Battlefield, Zone::Graveyard)
+    );
+}
+
+/// Ativa o Arcum's Sleigh no Urso atacante; devolve (aceita, Urso tem vigilância).
+fn arcums_sleigh(p1_snow: bool) -> (bool, bool) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let sleigh = s
+        .add_artifact_from_oracle(P0, "Arcum's Sleigh", ARCUMS_SLEIGH)
+        .id();
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    {
+        let mut land = s.add_land(P1, "Terra de P1");
+        if p1_snow {
+            land.as_snow();
+        }
+    }
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bear, AttackTarget::Player(P1))])
+        .expect("ataca");
+    give_mana(&mut runner, 0, &[ManaType::Colorless, ManaType::Colorless]);
+    let ok = activate_targeting(&mut runner, sleigh, bear).is_ok();
+    let vigilant = runner.state().objects[&bear].has_keyword(&Keyword::Vigilance);
+    (ok, vigilant)
+}
+
+/// CR 602.1b + CR 602.5 + CR 506.2: o jogador defensor controla uma terra nevada; o
+/// Sleigh ativa e o Urso ganha vigilância.
+#[test]
+fn arcums_sleigh_activates_against_a_snow_land() {
+    assert_eq!(arcums_sleigh(true), (true, true));
+}
+
+/// Controle: sem terra nevada do defensor, a ativação é recusada.
+#[test]
+fn arcums_sleigh_cannot_activate_without_a_snow_land() {
+    assert_eq!(arcums_sleigh(false), (false, false));
+}
+
+// ---------------------------------------------------------------------------
+// Acidic Dagger — "Activate only before blockers are declared".
+// ---------------------------------------------------------------------------
+
+const ACIDIC_DAGGER: &str = "{4}, {T}: Whenever target creature deals combat damage to a non-Wall creature this turn, destroy that non-Wall creature. When the targeted creature leaves the battlefield this turn, sacrifice this artifact. Activate only before blockers are declared.";
+
+/// P0 ativa a Dagger no Urso 2/2 (na fase principal, ou já com os bloqueios
+/// feitos se `late`), ataca e P1 bloqueia com um 1/5 (Muro se `wall`).
+/// Devolve (ativação aceita, zona do bloqueador, zona da Dagger).
+fn acidic_dagger(wall: bool, late: bool) -> (bool, Zone, Zone) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let dagger = s
+        .add_artifact_from_oracle(P0, "Acidic Dagger", ACIDIC_DAGGER)
+        .id();
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let blocker = {
+        let mut b = s.add_creature(P1, "Bloqueador", 1, 5);
+        if wall {
+            b.with_subtypes(vec!["Wall"]);
+        }
+        b.id()
+    };
+    let mut runner = s.build();
+    let activate = |runner: &mut GameRunner| {
+        give_mana(runner, 0, &[ManaType::Colorless; 4]);
+        activate_targeting(runner, dagger, bear).is_ok()
+    };
+    let mut ok = if late { false } else { activate(&mut runner) };
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bear, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..8 {
+        if runner.waiting_for_kind() == "DeclareBlockers" {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    runner
+        .declare_blockers(&[(blocker, bear)])
+        .expect("bloqueia");
+    if late {
+        ok = activate(&mut runner);
+    }
+    runner.combat_damage();
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    (ok, st.objects[&blocker].zone, st.objects[&dagger].zone)
+}
+
+/// CR 510.1 + CR 701.8a: o Urso causa dano de combate ao bloqueador não-Muro,
+/// que é destruído; o Urso sobrevive e a Dagger fica.
+#[test]
+fn acidic_dagger_destroys_the_non_wall_creature_its_target_damaged() {
+    assert_eq!(
+        acidic_dagger(false, false),
+        (true, Zone::Graveyard, Zone::Battlefield)
+    );
+}
+
+/// Controle: um Muro bloqueador não é destruído.
+#[test]
+fn acidic_dagger_spares_a_wall() {
+    assert_eq!(
+        acidic_dagger(true, false),
+        (true, Zone::Battlefield, Zone::Battlefield)
+    );
+}
+
+/// CR 509.1 + CR 602.5: com os bloqueios já declarados, a ativação é recusada.
+#[test]
+fn acidic_dagger_cannot_activate_after_blockers_are_declared() {
+    assert_eq!(
+        acidic_dagger(false, true),
+        (false, Zone::Battlefield, Zone::Battlefield)
+    );
+}

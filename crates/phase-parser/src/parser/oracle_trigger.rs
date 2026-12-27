@@ -30438,8 +30438,8 @@ fn graveyard_owner_scope(possessive: Option<PlayerRelation>) -> Option<Controlle
         None | Some(PlayerRelation::All) => None,
         Some(PlayerRelation::Controller) => Some(ControllerRef::You),
         Some(PlayerRelation::Opponent) => Some(ControllerRef::Opponent),
-        // No graveyard possessive names the attacked players.
-        Some(PlayerRelation::AttackedByTriggeringPlayer) => None,
+        // No graveyard possessive names the attacked or defending players.
+        Some(PlayerRelation::AttackedByTriggeringPlayer | PlayerRelation::Defending) => None,
     }
 }
 

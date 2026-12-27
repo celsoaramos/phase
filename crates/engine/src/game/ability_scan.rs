@@ -9771,6 +9771,7 @@ fn scan_activation_restriction(
         // The turn's step tally: a bare window closes once the first combat phase has ended; a
         // card's cast prohibitions read the turn's cast journal (Rule of Law).
         ActivationRestriction::BeforeAttackersDeclared
+        | ActivationRestriction::BeforeBlockersDeclared
         | ActivationRestriction::BeforeCombatDamage
         | ActivationRestriction::MatchesCardCastTiming => Axes {
             event: false,

@@ -1644,6 +1644,7 @@ fn activation_restriction_is_cast_stable_for_pre_cast(
         | crate::types::ability::ActivationRestriction::DuringYourUpkeep
         | crate::types::ability::ActivationRestriction::DuringCombat
         | crate::types::ability::ActivationRestriction::BeforeAttackersDeclared
+        | crate::types::ability::ActivationRestriction::BeforeBlockersDeclared
         | crate::types::ability::ActivationRestriction::BeforeCombatDamage
         | crate::types::ability::ActivationRestriction::OnlyOnceEachTurn
         | crate::types::ability::ActivationRestriction::OnlyOnce
@@ -12169,7 +12170,8 @@ pub(crate) fn opponent_dealt_damage_matches(
                 return false;
             }
         }
-        crate::types::ability::PlayerRelation::AttackedByTriggeringPlayer => {
+        crate::types::ability::PlayerRelation::AttackedByTriggeringPlayer
+        | crate::types::ability::PlayerRelation::Defending => {
             if !crate::game::players::matches_relation(state, player, controller, relation) {
                 return false;
             }
