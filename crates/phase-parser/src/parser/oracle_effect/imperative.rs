@@ -74,6 +74,7 @@ use crate::types::ability::{
     TypedFilter, ZoneChoiceCandidateSource, ZoneOwner, ZoneRef,
 };
 use crate::types::ability::{ChoiceRepetition, DistributedZoneChoice};
+use crate::types::ability::{SharedQuality, SharedQualityRelation};
 use crate::types::card_type::CoreType;
 use crate::types::phase::{Phase, PhaseGroup, TurnSegment};
 use crate::types::player::PlayerCounterKind;
@@ -2047,6 +2048,29 @@ fn parse_discard_unless_filter<'a>(
 /// not recognized, so the instruction fails closed; the inner `None` means a
 /// plain "card(s)", which any card in the hand satisfies.
 pub(super) fn parse_discard_noun_filter(noun: &str) -> Option<Option<TargetFilter>> {
+    // CR 201.2a + CR 109.2a: "<noun> with the same name as another card in
+    // their hand" (Hint of Insanity) compares each card of the discarding
+    // player's hand with the other cards of that same hand.
+    if let Some((base, relation)) = parse_discard_hand_name_relation(noun) {
+        let property = FilterProp::SharesQuality {
+            quality: SharedQuality::Name,
+            reference: Some(Box::new(relation)),
+            relation: SharedQualityRelation::Shares,
+        };
+        return Some(Some(match parse_discard_noun_filter(base)? {
+            None => TargetFilter::Typed(TypedFilter::card().properties(vec![property])),
+            Some(TargetFilter::Typed(mut typed)) => {
+                typed.properties.push(property);
+                TargetFilter::Typed(typed)
+            }
+            Some(filter) => TargetFilter::And {
+                filters: vec![
+                    filter,
+                    TargetFilter::Typed(TypedFilter::default().properties(vec![property])),
+                ],
+            },
+        }));
+    }
     // CR 201.2a + CR 608.2c: a trailing "with that name" binds the discard to the
     // card name chosen earlier in this resolution (Brain Pry). It composes onto
     // whatever type qualifier precedes it.
@@ -2078,6 +2102,42 @@ pub(super) fn parse_discard_noun_filter(noun: &str) -> Option<Option<TargetFilte
             filters: vec![filter, TargetFilter::HasChosenName],
         }),
     })
+}
+
+/// CR 201.2a + CR 109.2a: split "<base> with the same name as another <noun>
+/// in their hand" into the base noun and the reference population: the other
+/// cards (CR 201.2a compares two or more objects, so "another" excludes the
+/// compared card) in the discarding player's hand. The discard filter is
+/// evaluated with that player as the scoped player, so `Owned { ScopedPlayer }`
+/// names the same hand the discard reads.
+fn parse_discard_hand_name_relation(noun: &str) -> Option<(&str, TargetFilter)> {
+    let lower = noun.to_lowercase();
+    let (_, (base, reference_noun)) = (
+        terminated(
+            take_until::<_, _, OracleError<'_>>(" with the same name as another "),
+            tag(" with the same name as another "),
+        ),
+        terminated(
+            take_until(" in their hand"),
+            all_consuming((tag(" in their hand"), opt(tag(".")))),
+        ),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    let reference = match parse_discard_noun_filter(reference_noun)? {
+        None => TypedFilter::card(),
+        Some(TargetFilter::Typed(typed)) => typed,
+        Some(_) => return None,
+    };
+    let mut reference = reference;
+    reference.properties.extend([
+        FilterProp::Another,
+        FilterProp::InZone { zone: Zone::Hand },
+        FilterProp::Owned {
+            controller: ControllerRef::ScopedPlayer,
+        },
+    ]);
+    Some((&noun[..base.len()], TargetFilter::Typed(reference)))
 }
 
 /// CR 608.2k + CR 202.3: the noun of "discard all <noun> with that spell's mana
@@ -2142,6 +2202,10 @@ fn outside_chosen_set(filter: TargetFilter) -> TargetFilter {
 }
 
 fn discard_all_filter_is_representable(filter: &TargetFilter) -> bool {
+    // CR 109.2a: a name-relation reference may name its own zone (the hand of
+    // Hint of Insanity's "another card in their hand"); only the discarded
+    // pool itself must not.
+    let filter = &without_name_relation_references(filter);
     !crate::types::ability::filter_contains_filter_prop(filter, &|prop| {
         matches!(prop, FilterProp::InZone { .. })
             || matches!(prop, FilterProp::Cmc { value, .. }
@@ -2151,6 +2215,40 @@ fn discard_all_filter_is_representable(filter: &TargetFilter) -> bool {
                     ObjectScope::Demonstrative,
                 ))
     })
+}
+
+/// The discard pool filter with its name-relation (`SharesQuality { Name }`)
+/// properties removed, so a check of the pool does not read the reference
+/// population nested inside them.
+fn without_name_relation_references(filter: &TargetFilter) -> TargetFilter {
+    match filter {
+        TargetFilter::Typed(typed) => {
+            let mut typed = typed.clone();
+            typed.properties.retain(|prop| {
+                !matches!(
+                    prop,
+                    FilterProp::SharesQuality {
+                        quality: SharedQuality::Name,
+                        ..
+                    }
+                )
+            });
+            TargetFilter::Typed(typed)
+        }
+        TargetFilter::And { filters } => TargetFilter::And {
+            filters: filters
+                .iter()
+                .map(without_name_relation_references)
+                .collect(),
+        },
+        TargetFilter::Or { filters } => TargetFilter::Or {
+            filters: filters
+                .iter()
+                .map(without_name_relation_references)
+                .collect(),
+        },
+        other => other.clone(),
+    }
 }
 
 /// CR 201.4a: the gap an "all … with that name" discard lowers to when the

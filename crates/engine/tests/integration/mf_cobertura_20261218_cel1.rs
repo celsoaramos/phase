@@ -36347,3 +36347,53 @@ fn moratorium_stone_exiles_every_card_and_permanent_with_the_target_name() {
 fn moratorium_stone_first_ability_exiles_only_the_target() {
     assert_eq!(moratorium_stone(0), (2, 2));
 }
+
+// ---------------------------------------------------------------------------
+// Hint of Insanity — "Target player reveals their hand. That player discards
+// all nonland cards with the same name as another card in their hand."
+// ---------------------------------------------------------------------------
+
+const HINT_OF_INSANITY: &str = "Target player reveals their hand. That player discards all nonland cards with the same name as another card in their hand.";
+
+/// Mesa de 3. Mão de P1: dois "Urso", um "Lobo" e duas "Floresta" (terreno).
+/// Mão de P2: um "Lobo". P0 conjura mirando P1. Devolve os nomes que ficaram
+/// na mão de P1, em ordem, e o tamanho da mão de P2.
+fn hint_of_insanity() -> (Vec<String>, usize) {
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_card_to_hand(P1, "Urso");
+    s.add_card_to_hand(P1, "Urso");
+    s.add_card_to_hand(P1, "Lobo");
+    s.add_land_to_hand(P1, "Floresta");
+    s.add_land_to_hand(P1, "Floresta");
+    s.add_card_to_hand(P2, "Lobo");
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Hint of Insanity", false, HINT_OF_INSANITY)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    cast_with_target(
+        &mut runner,
+        spell,
+        engine::types::ability::TargetRef::Player(P1),
+    )
+    .expect("conjura mirando P1");
+    resolve_stack(&mut runner);
+    let state = runner.state();
+    let mut names: Vec<String> = state.players[P1.0 as usize]
+        .hand
+        .iter()
+        .map(|id| state.objects[id].name.clone())
+        .collect();
+    names.sort();
+    (names, state.players[P2.0 as usize].hand.len())
+}
+
+/// CR 201.2a + CR 701.9a: só os Ursos repetidos saem; o Lobo (sem par na
+/// mesma mão, mesmo com um Lobo na mão de P2) e as Florestas (terrenos) ficam.
+#[test]
+fn hint_of_insanity_discards_only_repeated_nonland_names_of_that_hand() {
+    let (names, p2_hand) = hint_of_insanity();
+    assert_eq!(names, vec!["Floresta", "Floresta", "Lobo"]);
+    assert_eq!(p2_hand, 1);
+}

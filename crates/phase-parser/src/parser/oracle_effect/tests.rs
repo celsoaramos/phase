@@ -117255,21 +117255,16 @@ fn card_name_characteristic_record_gates_the_all_discard() {
 }
 
 /// P2 (SHAPE). CR 701.9a + CR 608.2c: "all <noun>" discards whose noun this unit
-/// cannot represent stay explicit gaps with their base description. Hint of
-/// Insanity's hand-relative pairing and Nebuchadnezzar's revealed subset fail in the
-/// noun grammar, and Noxious Vapors's "all other" fails the `not(tag("other "))`
-/// guard. Semantics remain unsupported. (Khorvath's Fury's "all cards from their
+/// cannot represent stay explicit gaps with their base description.
+/// Nebuchadnezzar's revealed subset fails in the noun grammar. Semantics remain unsupported. (Khorvath's Fury's "all cards from their
 /// hand" is the whole-hand discard, read before this arm.)
 #[test]
 fn discard_all_unrepresentable_nouns_stay_gaps() {
     type RevealGapCase<'a> = (&'a str, &'a str, &'a [&'a str], &'a str);
     let reveal_cases: &[RevealGapCase] = &[
-        (
-            "Hint of Insanity",
-            "Target player reveals their hand. That player discards all nonland cards with the same name as another card in their hand.",
-            &["Sorcery"],
-            "discard all nonland cards with the same name as another card in their hand",
-        ),
+        // Hint of Insanity's hand-relative pairing left this list: "another
+        // card in their hand" is now the name relation's reference
+        // (`discard_all_with_the_same_name_as_another_card_in_their_hand`).
         (
             "Nebuchadnezzar",
             "{X}, {T}: Choose a card name. Target opponent reveals X cards at random from their hand. Then that player discards all cards with that name revealed this way. Activate only during your turn.",

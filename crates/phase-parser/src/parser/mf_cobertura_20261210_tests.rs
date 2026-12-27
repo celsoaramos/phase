@@ -5802,3 +5802,41 @@ fn and_all_permanents_with_that_name_binds_the_target_name() {
         "{tf:?}"
     );
 }
+
+/// CR 201.2a + CR 109.2a: "with the same name as another card in their hand"
+/// narrows a discard to the cards that share a name with another card of the
+/// same (discarding player's) hand.
+#[test]
+fn discard_all_with_the_same_name_as_another_card_in_their_hand() {
+    use crate::types::ability::{FilterProp, SharedQuality};
+    let card = parse(
+        "Target player reveals their hand. That player discards all nonland cards with the same name as another card in their hand.",
+        "Hint of Insanity",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let sub = card.abilities[0].sub_ability.as_deref().expect("discard");
+    let Effect::Discard {
+        filter: Some(TargetFilter::Typed(tf)),
+        ..
+    } = &*sub.effect
+    else {
+        panic!("{sub:?}");
+    };
+    let Some(FilterProp::SharesQuality {
+        quality: SharedQuality::Name,
+        reference: Some(reference),
+        ..
+    }) = tf.properties.first()
+    else {
+        panic!("{tf:?}");
+    };
+    let TargetFilter::Typed(reference) = &**reference else {
+        panic!("{reference:?}");
+    };
+    assert!(reference.properties.contains(&FilterProp::Another));
+    assert!(reference.properties.contains(&FilterProp::InZone {
+        zone: crate::types::zones::Zone::Hand
+    }));
+}
