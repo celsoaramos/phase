@@ -1594,3 +1594,230 @@ fn wedding_of_river_song_target_opponent_may_decline_the_exile() {
     assert_eq!(state.objects[&ids.theirs].zone, Zone::Hand);
     assert_eq!(state.players[1].hand.len(), h1 + 2);
 }
+
+// --- Danse Macabre -----------------------------------------------------------
+const DANSE_MACABRE: &str = "Each player sacrifices a nontoken creature of their choice. Roll a d20 and add the toughness of the creature you sacrificed this way.\n1—14 | Return a creature card put into a graveyard this way to the battlefield under your control.\n15+ | Return up to two creature cards put into graveyards this way to the battlefield under your control.";
+
+struct DanseRun {
+    runner: GameRunner,
+    roll: Option<(u8, Option<u8>)>,
+    offered: Vec<ObjectId>,
+}
+
+/// Each player's creatures (name, toughness, token?) for one table; returns the
+/// ids per player in order. Every player sacrifices the first nontoken one when
+/// asked; the caster takes `take` of the offered cards.
+fn run_danse(
+    seed: u64,
+    boards: [&[(&str, i32, bool)]; 3],
+    take: usize,
+) -> (DanseRun, Vec<Vec<ObjectId>>) {
+    run_danse_owned(seed, boards, take, &[])
+}
+
+/// As [`run_danse`], with `(seat, index, owner)` ownership overrides.
+fn run_danse_owned(
+    seed: u64,
+    boards: [&[(&str, i32, bool)]; 3],
+    take: usize,
+    owners: &[(usize, usize, PlayerId)],
+) -> (DanseRun, Vec<Vec<ObjectId>>) {
+    let mut sc = GameScenario::new_n_player(3, seed);
+    sc.at_phase(Phase::PreCombatMain);
+    let mut ids = Vec::new();
+    for (seat, board) in boards.iter().enumerate() {
+        let player = PlayerId(seat as u8);
+        ids.push(
+            board
+                .iter()
+                .map(|(name, toughness, _)| sc.add_creature(player, name, 1, *toughness).id())
+                .collect::<Vec<_>>(),
+        );
+    }
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Danse Macabre", false, DANSE_MACABRE)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = sc.build();
+    for (seat, board) in boards.iter().enumerate() {
+        for (i, (_, _, token)) in board.iter().enumerate() {
+            if *token {
+                runner
+                    .state_mut()
+                    .objects
+                    .get_mut(&ids[seat][i])
+                    .unwrap()
+                    .is_token = true;
+            }
+        }
+    }
+    for (seat, index, owner) in owners {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&ids[*seat][*index])
+            .unwrap()
+            .owner = *owner;
+    }
+    let mut roll = None;
+    let mut offered = Vec::new();
+    let mut events = cast(&mut runner, spell);
+    for _ in 0..40 {
+        for event in &events {
+            if let GameEvent::DieRolled {
+                sides: 20,
+                result,
+                natural,
+                ..
+            } = event
+            {
+                roll = Some((result.unwrap_or_default(), *natural));
+            }
+        }
+        events = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::ChooseFromZoneChoice { player, cards, .. } => {
+                assert_eq!(player, P0, "the caster chooses what returns");
+                offered = cards.clone();
+                let mut pick = cards.clone();
+                pick.sort();
+                pick.truncate(take);
+                act(&mut runner, GameAction::SelectCards { cards: pick })
+            }
+            WaitingFor::EffectZoneChoice { player, cards, .. } if roll.is_none() => {
+                let seat = player.0 as usize;
+                let pick = ids[seat]
+                    .iter()
+                    .copied()
+                    .find(|id| cards.contains(id))
+                    .expect("the player's nontoken creature is offered");
+                assert!(
+                    cards.iter().all(|id| !runner.state().objects[id].is_token),
+                    "a token is never offered for the sacrifice"
+                );
+                act(&mut runner, GameAction::SelectCards { cards: vec![pick] })
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+    }
+    (
+        DanseRun {
+            runner,
+            roll,
+            offered,
+        },
+        ids,
+    )
+}
+
+/// CR 701.21a + CR 706.2 + CR 608.2c: everyone sacrifices; the roll adds only
+/// the caster's own creature's toughness (14 makes the total 15+), and the
+/// caster returns up to two of the creature cards from any graveyard.
+#[test]
+fn danse_macabre_returns_up_to_two_sacrificed_creatures_when_the_total_is_fifteen_or_more() {
+    let (run, ids) = run_danse(
+        3,
+        [
+            &[("Tall Wall", 14, false)],
+            &[("Wolf", 2, false), ("Wolf Token", 2, true)],
+            &[("Bear", 3, false)],
+        ],
+        2,
+    );
+    let state = run.runner.state();
+    let (total, natural) = run.roll.expect("the d20 was rolled");
+    let natural = natural.expect("natural face recorded");
+    assert_eq!(
+        total,
+        natural + 14,
+        "only the caster's sacrificed toughness is added"
+    );
+    let wall = ids[0][0];
+    let wolf = ids[1][0];
+    let token = ids[1][1];
+    let bear = ids[2][0];
+    let mut offered = run.offered.clone();
+    offered.sort();
+    let mut expected = vec![wall, wolf, bear];
+    expected.sort();
+    assert_eq!(
+        offered, expected,
+        "every creature card put into a graveyard this way"
+    );
+    assert_eq!(
+        state.objects[&token].zone,
+        Zone::Battlefield,
+        "the token stays"
+    );
+    let returned: Vec<_> = expected
+        .iter()
+        .filter(|id| state.objects[*id].zone == Zone::Battlefield)
+        .copied()
+        .collect();
+    assert_eq!(returned.len(), 2);
+    for id in &returned {
+        assert_eq!(state.objects[id].controller, P0);
+    }
+}
+
+/// CR 706.2: a low total returns exactly one card; opponents' toughness is not
+/// added (their 14s would push any roll past 14).
+#[test]
+fn danse_macabre_low_total_returns_one_and_ignores_opponents_toughness() {
+    for seed in 0..40 {
+        let (run, ids) = run_danse(
+            seed,
+            [
+                &[("Small Bat", 1, false)],
+                &[("Tall Wall A", 14, false)],
+                &[("Tall Wall B", 14, false)],
+            ],
+            1,
+        );
+        let (total, natural) = run.roll.expect("the d20 was rolled");
+        let natural = natural.expect("natural face recorded");
+        assert_eq!(total, natural + 1);
+        if total > 14 {
+            continue;
+        }
+        let state = run.runner.state();
+        let mut offered = run.offered.clone();
+        offered.sort();
+        let mut expected = vec![ids[0][0], ids[1][0], ids[2][0]];
+        expected.sort();
+        assert_eq!(offered, expected);
+        let returned: Vec<_> = expected
+            .iter()
+            .filter(|id| state.objects[*id].zone == Zone::Battlefield)
+            .collect();
+        assert_eq!(returned.len(), 1);
+        assert_eq!(state.objects[returned[0]].controller, P0);
+        return;
+    }
+    panic!("no seed rolled a total of 14 or less");
+}
+
+/// CR 701.21a: "the creature you sacrificed" is the one you controlled, even
+/// when another player owns it and it went to that player's graveyard.
+#[test]
+fn danse_macabre_adds_the_toughness_of_a_borrowed_creature_the_caster_sacrificed() {
+    let (run, ids) = run_danse_owned(
+        3,
+        [
+            &[("Borrowed Wall", 14, false)],
+            &[("Wolf", 2, false)],
+            &[("Bear", 3, false)],
+        ],
+        0,
+        &[(0, 0, P1)],
+    );
+    let state = run.runner.state();
+    // The caster returns nothing ("up to two"), so the borrowed card stays in
+    // its owner's graveyard.
+    assert!(state.players[1].graveyard.contains(&ids[0][0]));
+    assert!(state.players[1].graveyard.contains(&ids[1][0]));
+    assert!(state.players[2].graveyard.contains(&ids[2][0]));
+    let (total, natural) = run.roll.expect("the d20 was rolled");
+    assert_eq!(total, natural.expect("natural face recorded") + 14);
+}

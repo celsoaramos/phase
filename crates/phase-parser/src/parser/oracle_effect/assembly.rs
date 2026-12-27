@@ -4775,6 +4775,14 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                     ),
                     ..
                 }
+                // CR 608.2d: "up to N cards put into graveyards this way" is a
+                // choice among the tracked cards; its count and `up_to` are on
+                // the effect, and it announces no targets.
+                | Effect::ChooseFromZone {
+                    candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Tracked,
+                    up_to: true,
+                    ..
+                }
         ) {
             if let Some(spec) =
                 extract_exact_target_multi_target(clause_ir.source.fragment().unwrap_or_default())

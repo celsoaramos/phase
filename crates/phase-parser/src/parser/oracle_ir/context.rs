@@ -619,6 +619,11 @@ pub enum TrackedSetProducer {
     /// by "those cards" / "the cards revealed this way", never by a bare
     /// pronoun.
     Revealed,
+    /// An instruction that put permanents into graveyards (sacrifice CR
+    /// 701.21a, destroy CR 701.8a): its cards are named only by "put into a
+    /// graveyard this way", never by a bare pronoun. Seeds only a die-result
+    /// table read after the roll that follows it (CR 706.3b).
+    PutIntoGraveyard,
 }
 
 impl ParseContext {

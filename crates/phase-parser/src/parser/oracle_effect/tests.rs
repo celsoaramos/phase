@@ -127592,3 +127592,72 @@ fn controlled_one_of_those_dig_then_each_player_casts_the_card_they_exiled() {
         })
     )));
 }
+
+/// CR 706.3b + CR 608.2c + CR 608.2d: a die-result row after a sacrifice reads
+/// the cards that sacrifice put into graveyards: "a creature card" is one card
+/// chosen as the row resolves, "up to two creature cards" up to two; without
+/// that set the row stays refused.
+#[test]
+fn die_result_rows_return_cards_the_sacrifice_put_into_graveyards() {
+    use crate::parser::oracle_ir::context::{
+        PendingTrackedSet, SpellAnaphorBinding, TrackedSetProducer,
+    };
+    use crate::parser::oracle_special::parse_die_result_branches_ir;
+    const LINES: [&str; 2] = [
+        "1—14 | Return a creature card put into a graveyard this way to the battlefield under your control.",
+        "15+ | Return up to two creature cards put into graveyards this way to the battlefield under your control.",
+    ];
+    let seeded = Some(PendingTrackedSet {
+        zone: Zone::Graveyard,
+        producer: TrackedSetProducer::PutIntoGraveyard,
+    });
+    let (branches, _) = parse_die_result_branches_ir(
+        &LINES,
+        0,
+        AbilityKind::Spell,
+        SpellAnaphorBinding::ParentTarget,
+        seeded,
+    );
+    assert_eq!(branches.len(), 2);
+    for (branch, (expected_count, expected_up_to)) in branches.iter().zip([(1, false), (2, true)]) {
+        let row = super::lower_ability_ir(&branch.effect);
+        let Effect::ChooseFromZone {
+            count,
+            up_to,
+            zone: Zone::Graveyard,
+            candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Tracked,
+            filter: Some(TargetFilter::Typed(tf)),
+            ..
+        } = &*row.effect
+        else {
+            panic!("expected a tracked graveyard choice, got {row:#?}");
+        };
+        assert_eq!((*count, *up_to), (expected_count, expected_up_to));
+        assert!(tf.type_filters.contains(&TypeFilter::Creature));
+        assert_eq!(row.multi_target, None, "the choice announces no targets");
+        assert!(matches!(
+            row.sub_ability.as_deref().map(|sub| &*sub.effect),
+            Some(Effect::ChangeZone {
+                origin: Some(Zone::Graveyard),
+                destination: Zone::Battlefield,
+                enters_under: Some(ControllerRef::You),
+                ..
+            })
+        ));
+    }
+    // Control: a row with no set before the roll keeps its honest refusal.
+    let (unseeded, _) = parse_die_result_branches_ir(
+        &LINES,
+        0,
+        AbilityKind::Spell,
+        SpellAnaphorBinding::ParentTarget,
+        None,
+    );
+    for branch in &unseeded {
+        let row = super::lower_ability_ir(&branch.effect);
+        assert!(
+            !matches!(&*row.effect, Effect::ChooseFromZone { .. }),
+            "an unseeded row must not invent a population: {row:#?}"
+        );
+    }
+}

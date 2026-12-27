@@ -8057,6 +8057,13 @@ pub(super) fn handle_resolution_choice(
                     cont.chain.set_unpinned_targets(
                         chosen.iter().map(|&id| TargetRef::Object(id)).collect(),
                     );
+                    // CR 608.2d + CR 609.3: an "up to N" choice answered with
+                    // nothing hands the instruction that acts on the pick no
+                    // object; it does nothing rather than choosing anew.
+                    if chosen.is_empty() && up_to {
+                        cont.chain.parent_target_missing_reason =
+                            Some(crate::types::ability::ParentTargetMissingReason::ChooseFromZone);
+                    }
                 }
                 // CR 607.2a + CR 608.2g: A `FreeCastFromZones` continuation
                 // over "the other cards exiled this way" (Plargg and Nassari)

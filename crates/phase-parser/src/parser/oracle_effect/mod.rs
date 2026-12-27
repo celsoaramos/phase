@@ -30876,37 +30876,93 @@ fn try_parse_spells_you_cast_this_turn_cant_be_countered(text: &str) -> Option<P
     Some(clause)
 }
 
+/// CR 608.2c + CR 608.2d: the grammar of "return a [creature] card put into a
+/// graveyard this way" / "return up to N [creature] cards put into graveyards
+/// this way" to the battlefield under your control: `(count, up_to, creature)`.
+/// Shared by the clause parser and the chunk loop, which must not peel the
+/// "up to N" off a choice this grammar reads whole.
+pub(crate) fn return_put_into_graveyard_this_way_choice(text: &str) -> Option<(u32, bool, bool)> {
+    let lower = text.to_lowercase();
+    // "a [creature] card put into a graveyard" (one) or "up to N [creature]
+    // cards put into graveyards" (CR 608.2d: up to N, chosen as it resolves).
+    let card_noun = |i| {
+        alt((
+            value(true, tag::<_, _, OracleError<'_>>("creature card")),
+            value(false, tag("card")),
+        ))
+        .parse(i)
+    };
+    let choice = all_consuming((
+        tag::<_, _, OracleError<'_>>("return "),
+        alt((
+            map(
+                terminated(preceded(tag("a "), card_noun), tag(" put into a graveyard")),
+                |creature| (1, false, creature),
+            ),
+            map(
+                (
+                    preceded(tag("up to "), nom_primitives::parse_number),
+                    preceded(tag(" "), card_noun),
+                    tag("s put into graveyards"),
+                ),
+                |(count, creature, _)| (count, true, creature),
+            ),
+        )),
+        // "put into YOUR graveyard" (Starfall Invocation) is upstream's
+        // `declares_return_result` binding; only "a graveyard" (Necromantic
+        // Selection, Zero Point Ballad) is read here.
+        (
+            tag(" this way to the battlefield under your control"),
+            opt(tag(".")),
+        ),
+    ))
+    .parse(lower.trim())
+    .ok()
+    .map(|(_, (_, choice, _))| choice);
+    choice
+}
+
 /// CR 608.2c + CR 608.2d + CR 400.7: "Return a creature card put into a
 /// graveyard this way to the battlefield under your control" (Necromantic
 /// Selection) — ONE card chosen on resolution among the cards the preceding
 /// destroy published as the chain's tracked set, then moved from the graveyard.
 ///
-/// Gated on a same-chain mass producer ("Destroy all creatures"): a standalone
-/// row — Danse Macabre's die-roll table, whose rows do not see the sacrifice's
-/// set — keeps its honest refusal.
+/// Gated on a same-chain mass producer ("Destroy all creatures") or, in a
+/// die-result row, on the sacrifice/destroy just before the roll (Danse
+/// Macabre: "Return up to two creature cards put into graveyards this way").
+/// Any other standalone line keeps its honest refusal.
 fn try_parse_return_one_put_into_graveyard_this_way(
     text: &str,
     ctx: &ParseContext,
 ) -> Option<ParsedEffectClause> {
-    ctx.chain_prior_mass_population.as_ref()?;
-    let lower = text.to_lowercase();
-    let (_, card) = all_consuming((
-        tag::<_, _, OracleError<'_>>("return "),
-        alt((tag("a creature card"), tag("a card"))),
-        tag(" put into "),
-        // "put into YOUR graveyard" (Starfall Invocation) is upstream's
-        // `declares_return_result` binding; only "a graveyard" (Necromantic
-        // Selection, Zero Point Ballad) is read here.
-        tag("a graveyard"),
-        tag(" this way to the battlefield under your control"),
-        opt(tag(".")),
-    ))
-    .parse(lower.trim())
-    .map(|(rest, (_, card, _, _, _, _))| (rest, card))
-    .ok()?;
-    let filter = (card == "a creature card").then(|| TargetFilter::Typed(TypedFilter::creature()));
+    // CR 706.3b: a die-result row reads the set the instruction before the
+    // roll put into graveyards (Danse Macabre's sacrifice).
+    let row_reads_graveyard_set = matches!(
+        ctx.pending_tracked_set,
+        Some(PendingTrackedSet {
+            zone: Zone::Graveyard,
+            producer: TrackedSetProducer::PutIntoGraveyard,
+        })
+    );
+    if ctx.chain_prior_mass_population.is_none() && !row_reads_graveyard_set {
+        return None;
+    }
+    let (count, up_to, creature) = return_put_into_graveyard_this_way_choice(text)?;
+    // CR 400.7 + CR 614.6: only a member that actually reached a graveyard was
+    // "put into a graveyard this way"; one a replacement sent elsewhere (Rest in
+    // Peace) is not a candidate.
+    let base = if creature {
+        TypedFilter::creature()
+    } else {
+        TypedFilter::card()
+    };
+    let filter = Some(TargetFilter::Typed(base.properties(vec![
+        crate::types::ability::FilterProp::InZone {
+            zone: Zone::Graveyard,
+        },
+    ])));
     let mut clause = parsed_clause(Effect::ChooseFromZone {
-        count: 1,
+        count,
         zone: Zone::Graveyard,
         additional_zones: Vec::new(),
         zone_owner: ZoneOwner::Controller,
@@ -30915,7 +30971,7 @@ fn try_parse_return_one_put_into_graveyard_this_way(
         candidate_source: ZoneChoiceCandidateSource::Tracked,
         reciprocal_role: None,
         gather_role: None,
-        up_to: false,
+        up_to,
         selection: crate::types::ability::CardSelectionMode::Chosen,
         constraint: None,
     });
@@ -63672,7 +63728,25 @@ pub(crate) fn pending_tracked_set_before_roll(
                 }
             )
         })
-        .and_then(pending_tracked_set_from_clause)
+        .and_then(|clause| {
+            pending_tracked_set_from_clause(clause)
+                .or_else(|| put_into_graveyard_set_from_clause(clause))
+        })
+}
+
+/// CR 706.3b + CR 608.2c: a sacrifice (CR 701.21a) or destruction (CR 701.8a)
+/// just before the roll leaves the cards it put into graveyards as the set a
+/// result row's "put into a graveyard this way" names (Danse Macabre).
+fn put_into_graveyard_set_from_clause(clause: &ClauseIr) -> Option<PendingTrackedSet> {
+    (clause.parsed.sub_ability.is_none()
+        && matches!(
+            clause.parsed.effect,
+            Effect::Sacrifice { .. } | Effect::Destroy { .. } | Effect::DestroyAll { .. }
+        ))
+    .then_some(PendingTrackedSet {
+        zone: Zone::Graveyard,
+        producer: TrackedSetProducer::PutIntoGraveyard,
+    })
 }
 
 /// CR 705.2: Parses one coin-flip outcome ("If you win the flip, …") as its own
@@ -69395,7 +69469,9 @@ fn parse_effect_chain_ir_body(
             ctx.enter_delayed_trigger_body();
         }
         let (text_no_qty, mut multi_target) =
-            if imperative::aggregate_return_choice_cardinality(text_no_temporal, ctx).is_some() {
+            if imperative::aggregate_return_choice_cardinality(text_no_temporal, ctx).is_some()
+                || return_put_into_graveyard_this_way_choice(text_no_temporal).is_some()
+            {
                 (text_no_temporal.to_string(), None)
             } else {
                 strip_any_number_quantifier(text_no_temporal)

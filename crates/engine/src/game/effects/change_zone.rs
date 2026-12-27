@@ -2043,8 +2043,12 @@ pub(super) fn resolve_with_arrivals(
     // before `resolved_targets`, whose unresolved-`ParentTarget` fallback would
     // otherwise bind the ability's own source — an empty-library Tainted Pact
     // would put itself into its controller's hand.
-    if matches!(target_filter, TargetFilter::ParentTarget)
-        && ability.parent_target_missing_reason.is_some()
+    // A bare `Any` move reads its parent's pick the same way ("return a creature
+    // card put into a graveyard this way" after the choose that picked it).
+    if matches!(
+        target_filter,
+        TargetFilter::ParentTarget | TargetFilter::Any
+    ) && ability.parent_target_missing_reason.is_some()
     {
         state.last_effect_count = Some(0);
         events.push(GameEvent::EffectResolved {
