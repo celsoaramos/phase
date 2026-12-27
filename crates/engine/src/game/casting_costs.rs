@@ -18828,6 +18828,26 @@ fn finalize_cast_pre_payment_checks(
     })
 }
 
+/// CR 601.2b: the cost-paid marker a cast variant puts on the spell, for the
+/// alternative costs whose "if this spell's <variant> cost was paid" the spell
+/// reads (CR 702.143a foretell, CR 702.176a impending, CR 702.187b mayhem,
+/// CR 702.35a madness, CR 702.173a freerunning). The single authority for the
+/// finalize-time stamp and for the announcement that routes a cast to the
+/// instruction that cost selects (`casting::select_announced_cast_variant_branch`).
+pub(super) fn cast_variant_paid_marker(
+    casting_variant: CastingVariant,
+) -> Option<crate::types::ability::CastVariantPaid> {
+    use crate::types::ability::CastVariantPaid;
+    match casting_variant {
+        CastingVariant::Foretell => Some(CastVariantPaid::Foretell),
+        CastingVariant::Impending => Some(CastVariantPaid::Impending),
+        CastingVariant::Mayhem => Some(CastVariantPaid::Mayhem),
+        CastingVariant::Madness => Some(CastVariantPaid::Madness),
+        CastingVariant::Freerunning => Some(CastVariantPaid::Freerunning),
+        _ => None,
+    }
+}
+
 /// CR 107.4f + CR 601.2f: Variant of `finalize_cast` that threads explicit per-shard
 /// Phyrexian choices through `pay_mana_cost_with_choices`. `None` preserves
 /// auto-decide behavior.
@@ -19796,47 +19816,14 @@ fn finalize_cast_with_phyrexian_choices_inner(
         super::layers::flush_layers(state);
     }
 
-    if casting_variant == CastingVariant::Foretell {
-        if let Some(obj) = state.objects.get_mut(&object_id) {
-            obj.cast_variant_paid = Some((
-                crate::types::ability::CastVariantPaid::Foretell,
-                state.turn_number,
-            ));
-        }
-    }
-    // CR 702.176a: Tag the stack object so stack resolution can read the impending
-    // cost-paid marker and place time counters when the permanent enters.
-    if casting_variant == CastingVariant::Impending {
-        if let Some(obj) = state.objects.get_mut(&object_id) {
-            obj.cast_variant_paid = Some((
-                crate::types::ability::CastVariantPaid::Impending,
-                state.turn_number,
-            ));
-        }
-    }
-    // CR 702.187b + CR 608.2c: tag the on-stack spell with the mayhem alt-cost
-    // marker so a resolving sorcery's own "if this spell's mayhem cost was paid,
-    // … instead" modal reads it via `ability.source_id`. Sorceries never enter
-    // the battlefield, so the `stack.rs` ETB re-stamp path does not apply — this
-    // finalize-time stamp is authoritative.
-    if casting_variant == CastingVariant::Mayhem {
-        if let Some(obj) = state.objects.get_mut(&object_id) {
-            obj.cast_variant_paid = Some((
-                crate::types::ability::CastVariantPaid::Mayhem,
-                state.turn_number,
-            ));
-        }
-    }
-    // CR 702.35a + CR 702.173a + CR 608.2c: same for madness and
-    // freerunning — a resolving instant or sorcery reads "if this spell's
-    // <variant> cost was paid" off the spell (From Under the Floorboards,
-    // Monastery Raid). A madness permanent is re-stamped in `stack.rs`.
-    let stamped_variant = match casting_variant {
-        CastingVariant::Madness => Some(crate::types::ability::CastVariantPaid::Madness),
-        CastingVariant::Freerunning => Some(crate::types::ability::CastVariantPaid::Freerunning),
-        _ => None,
-    };
-    if let Some(variant) = stamped_variant {
+    // CR 702.143a + CR 702.176a + CR 702.187b + CR 702.35a + CR 702.173a +
+    // CR 608.2c: tag the stack object with the alternative cost it was cast
+    // for, so a resolving spell's "if this spell's <variant> cost was paid"
+    // reads it via `ability.source_id` (foretell, impending time counters,
+    // mayhem, madness, freerunning). Sorceries never enter the battlefield, so
+    // this finalize-time stamp is authoritative for them; a madness permanent
+    // is re-stamped in `stack.rs`.
+    if let Some(variant) = cast_variant_paid_marker(casting_variant) {
         if let Some(obj) = state.objects.get_mut(&object_id) {
             obj.cast_variant_paid = Some((variant, state.turn_number));
         }

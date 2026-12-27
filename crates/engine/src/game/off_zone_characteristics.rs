@@ -908,6 +908,7 @@ fn modification_can_add_keyword_kind(
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes
         | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddSubtypesOf { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::SetColor { .. }
         | ContinuousModification::AddColor { .. }

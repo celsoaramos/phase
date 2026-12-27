@@ -129,6 +129,27 @@ fn enters_removal_with_a_target_stays_open() {
     assert!(offers_cast(&scored(&state, P0), rip));
 }
 
+/// 26/12/2026: "draw a card" names the controller, which is not a target. The gate read it as
+/// a target with nothing legal and held every "when this enters, draw a card" permanent.
+#[test]
+fn enters_draw_has_no_target_and_stays_open() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let library = ["Plains"; 10];
+    scenario.with_library_top(P0, &library);
+    scenario.with_library_top(P1, &library);
+    let card = scenario
+        .add_enchantment_to_hand_from_oracle(
+            P0,
+            "Draw Test",
+            "When this enchantment enters, draw a card.",
+        )
+        .id();
+    let state = at(Phase::PreCombatMain, scenario);
+    assert!(engine_offers_cast(&state, card));
+    assert!(offers_cast(&scored(&state, P0), card));
+}
+
 #[test]
 fn flag_dcaaede3_seam_rip_against_an_empty_board_is_not_cast() {
     let mut raw = String::new();

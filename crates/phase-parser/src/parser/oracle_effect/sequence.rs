@@ -5308,6 +5308,11 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     if starts_player_gains_control_clause(s) {
         return true;
     }
+    // CR 119.7 + CR 119.8: "… and their life total can't change" (Teferi's
+    // Reproach) — a possessive life lock is an instruction of its own.
+    if super::subject::starts_life_lock_clause(s) {
+        return true;
+    }
     // Split into multiple alt() groups chained with .or() for nom's tuple limit.
     let has_verb_prefix = alt((
         value((), tag::<_, _, OracleError<'_>>("add ")),

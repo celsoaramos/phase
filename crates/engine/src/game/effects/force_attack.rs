@@ -6,7 +6,7 @@ use crate::game::targeting::{
 };
 use crate::types::ability::{
     ContinuousModification, ControllerRef, Duration, Effect, EffectError, EffectKind, EffectScope,
-    PlayerScope, ResolvedAbility, TargetFilter, TargetRef,
+    ResolvedAbility, TargetFilter, TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;
@@ -187,33 +187,6 @@ fn lower_dynamic_affected(
     SubjectLowering::Population(TargetFilter::Typed(typed))
 }
 
-/// CR 611.2 + CR 514.2: Lower a target-scoped duration to a resolution-time
-/// snapshot, so the installed continuous effect's expiry still names a concrete
-/// player after the resolving ability (and its `targets`) is gone.
-///
-/// `PlayerScope::Target` is the only scope needing this: `Controller` is already
-/// carried by the continuous effect's own `controller` field, which
-/// `layers.rs::prune_until_next_turn_effects` reads directly. A duration whose
-/// target cannot be resolved is left untouched rather than guessed at — an
-/// unarmable expiry is a visible bug, a silently wrong player is not.
-fn lower_target_scoped_duration(ability: &ResolvedAbility, duration: Duration) -> Duration {
-    let Duration::UntilEndOfNextTurnOf {
-        player: PlayerScope::Target,
-    } = duration
-    else {
-        return duration;
-    };
-    let Some(id) = ability.targets.iter().find_map(|t| match t {
-        TargetRef::Player(pid) => Some(*pid),
-        TargetRef::Object(_) => None,
-    }) else {
-        return duration;
-    };
-    Duration::UntilEndOfNextTurnOf {
-        player: PlayerScope::SpecificPlayer { id },
-    }
-}
-
 /// CR 508.1d: Force attack — the creatures matching `target` must attack the
 /// required defender this turn/combat if able.
 pub fn resolve(
@@ -260,7 +233,7 @@ pub fn resolve(
             );
         }
         let duration = ability.duration.clone().unwrap_or_else(|| duration.clone());
-        let duration = lower_target_scoped_duration(ability, duration);
+        let duration = super::lower_target_scoped_duration(ability, duration);
         for obj_id in members {
             let Some(obj) = state.objects.get(&obj_id) else {
                 continue;
@@ -301,7 +274,7 @@ pub fn resolve(
     // `ability.targets`, which no longer exists once the continuous effect is
     // installed and the ability is gone — so snapshot it now, exactly as the
     // affected filter's controller ref is snapshotted below.
-    let duration = lower_target_scoped_duration(ability, duration);
+    let duration = super::lower_target_scoped_duration(ability, duration);
 
     let resolved = snapshot_required_defender(state, ability, required_defender);
 

@@ -502,7 +502,17 @@ fn parse_until_end_of_next_turn(input: &str) -> OracleResult<'_, Duration> {
 }
 
 fn parse_until_next_turn(input: &str) -> OracleResult<'_, Duration> {
-    let (rest, player) = parse_controller_possessive_pronoun(input)?;
+    // CR 611.2a + CR 115.1: "until that player's next turn" (Teferi's Reproach)
+    // names the targeted player of the instruction; the resolver snapshots the
+    // target into the effect's expiry.
+    let (rest, player) = alt((
+        parse_controller_possessive_pronoun,
+        value(
+            PlayerScope::Target,
+            (tag("that player"), alt((tag("\u{2019}s"), tag("'s")))),
+        ),
+    ))
+    .parse(input)?;
     let (rest, _) = tag(" next turn").parse(rest)?;
     Ok((rest, Duration::UntilNextTurnOf { player }))
 }

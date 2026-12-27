@@ -34,6 +34,47 @@ fn move_reads_incoming_set(effect: &Effect) -> bool {
         effect => effect,
     };
     operand.zone_move_tracked_set_id() == Some(TrackedSetId(0))
+        || picks_one_from_incoming_set(operand)
+}
+
+/// CR 706.3b + CR 608.2c + CR 608.2d: a row's single pick from the incoming
+/// set, narrowed by its own filter ("You may put a land card from among those
+/// cards onto the battlefield", Journey to the Lost City), reads that set too.
+/// Only the one-object move qualifies: a filtered mass move over the rows'
+/// population is not a printed row shape.
+fn picks_one_from_incoming_set(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::ChangeZone {
+            target: TargetFilter::TrackedSetFiltered {
+                id: TrackedSetId(0),
+                ..
+            },
+            ..
+        }
+    )
+}
+
+/// CR 608.2c: whether any instruction of a die row reads its parent's target.
+fn row_reads_parent_target(row: &ResolvedAbility) -> bool {
+    std::iter::successors(Some(row), |node| node.sub_ability.as_deref())
+        .any(|node| crate::types::ability::effect_refs_parent_target(&node.effect))
+}
+
+/// CR 608.2c: whether every inherited target is a member of the set the roll
+/// received, i.e. a forwarded producer result rather than a chosen target.
+fn forwarded_members_only(
+    state: &GameState,
+    targets: &[TargetRef],
+    entry_tracked_set: Option<TrackedSetId>,
+) -> bool {
+    let Some(members) = entry_tracked_set.and_then(|id| state.tracked_object_sets.get(&id)) else {
+        return false;
+    };
+    !targets.is_empty()
+        && targets
+            .iter()
+            .all(|target| matches!(target, TargetRef::Object(id) if members.contains(id)))
 }
 
 pub(super) fn table_reads_incoming_set(effect: &Effect) -> bool {
@@ -85,7 +126,22 @@ fn bind_row_input(def: &mut AbilityDefinition, input: Option<TrackedSetId>) {
         // A legacy frame with no captured input must never acquire a later
         // resolution's population while it waits for the player.
         if let Effect::ChangeZone { target, .. } | Effect::ChangeZoneAll { target, .. } = operand {
-            *target = input.map_or(TargetFilter::None, |id| TargetFilter::TrackedSet { id });
+            // A filtered pick keeps its own filter and reads the bound set.
+            *target = match (std::mem::replace(target, TargetFilter::None), input) {
+                (
+                    TargetFilter::TrackedSetFiltered {
+                        filter, caused_by, ..
+                    },
+                    Some(id),
+                ) => TargetFilter::TrackedSetFiltered {
+                    id,
+                    filter,
+                    caused_by,
+                },
+                (_, input) => {
+                    input.map_or(TargetFilter::None, |id| TargetFilter::TrackedSet { id })
+                }
+            };
         }
     }
     if let Effect::RollDie { results, .. } = def.effect.as_mut() {
@@ -985,6 +1041,18 @@ pub(crate) fn resume_after_ignore(
                 targets.clone(),
                 chain_root_targets.clone(),
             );
+            // CR 706.3b + CR 608.2c: the members a producer forwarded into the
+            // roll are the entering set, which a row reads through its tracked
+            // set ("You may put a land card from among those cards onto the
+            // battlefield", "then sacrifice it" — Journey to the Lost City). A row
+            // that names no parent target must not take them as its objects:
+            // the single pick would move every exiled card, and a sacrifice of
+            // the source would sacrifice them instead.
+            if !row_reads_parent_target(&sub)
+                && forwarded_members_only(state, &sub.targets, entry_tracked_set)
+            {
+                sub.targets.clear();
+            }
             // CR 706.3b + CR 400.7: the row is part of the ability that rolled, so
             // it acts for the object that ability captured.
             inherit_result_branch_source_identity(state, &mut sub);

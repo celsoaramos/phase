@@ -19740,8 +19740,17 @@ fn apply_non_priority_pass_action(
                     pending: pending.clone(),
                 }],
             );
-            if !effects::proliferate::apply_proliferate(state, p, &targets, completion, &mut events)
-            {
+            let applied = effects::proliferate::apply_proliferate(
+                state,
+                p,
+                &targets,
+                completion,
+                &mut events,
+            );
+            // CR 701.34a + CR 608.2c: the counters this answer put down — all of
+            // them, or those before a replacement choice paused the rest.
+            effects::proliferate::publish_counter_recipients(state, &events);
+            if !applied {
                 return Ok(ActionResult::applied(events, state.waiting_for.clone()));
             }
             if !effects::proliferate::continue_proliferate_actions(state, pending, &mut events) {

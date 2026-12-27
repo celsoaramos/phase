@@ -12057,6 +12057,42 @@ fn instruction_outlives_declined_gate(
         })
 }
 
+/// CR 611.2a + CR 514.2: Lower a target-scoped turn duration to a
+/// resolution-time snapshot, so the installed continuous effect's expiry still
+/// names a concrete player after the resolving ability (and its `targets`) is
+/// gone ("until that player's next turn", Teferi's Reproach; "during target
+/// opponent's next turn", Gideon Jura).
+///
+/// `PlayerScope::Target` is the only scope needing this: `Controller` is already
+/// carried by the continuous effect's own `controller` field, which
+/// `layers.rs::prune_until_next_turn_effects` reads directly. A duration whose
+/// target cannot be resolved is left untouched rather than guessed at — an
+/// unarmable expiry is a visible bug, a silently wrong player is not.
+pub(crate) fn lower_target_scoped_duration(
+    ability: &ResolvedAbility,
+    duration: Duration,
+) -> Duration {
+    let target_player = || {
+        ability.targets.iter().find_map(|t| match t {
+            TargetRef::Player(pid) => Some(*pid),
+            TargetRef::Object(_) => None,
+        })
+    };
+    match duration {
+        Duration::UntilEndOfNextTurnOf {
+            player: PlayerScope::Target,
+        } => target_player().map_or(duration, |id| Duration::UntilEndOfNextTurnOf {
+            player: PlayerScope::SpecificPlayer { id },
+        }),
+        Duration::UntilNextTurnOf {
+            player: PlayerScope::Target,
+        } => target_player().map_or(duration, |id| Duration::UntilNextTurnOf {
+            player: PlayerScope::SpecificPlayer { id },
+        }),
+        other => other,
+    }
+}
+
 /// CR 608.2c + CR 611.2a: whether a duration ends on a clock or an event that
 /// names nothing the gated action produced. A duration tied to the source or a
 /// host ("for as long as that card remains exiled") refers to an object the
@@ -14991,6 +15027,7 @@ fn continuous_modification_reads_filter_population(
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes
         | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddSubtypesOf { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
         | ContinuousModification::AddChosenKeyword
@@ -20244,6 +20281,21 @@ fn this_way_cause_for_resolved(
                 )
             })
             .then_some(ThisWayCause::ControlGained),
+        // CR 122.1 + CR 701.34a: only a member proliferate put a counter on
+        // "had a counter put on it this way" (Ripples of Potential). A plain
+        // counter instruction keeps no cause, so it never overwrites the cause an
+        // earlier producer stamped on the same member (Pako, Arcane Retriever:
+        // "exile … and put a fetch counter on each of them. … for each
+        // noncreature card exiled this way").
+        Effect::Proliferate | Effect::ProliferateTarget { .. } => events
+            .iter()
+            .any(|event| {
+                matches!(
+                    event,
+                    GameEvent::CounterAdded { object_id, .. } if *object_id == member
+                )
+            })
+            .then_some(ThisWayCause::CounterPut),
         other => this_way_cause_for_effect(other),
     }
 }
@@ -20745,11 +20797,15 @@ fn affected_objects_from_events(
                 _ => None,
             })
             .collect(),
+        // CR 122.1 + CR 701.34a: the permanents a counter instruction (proliferate
+        // included) actually put a counter on.
         Effect::PutCounter { .. }
         | Effect::PutCounterAll { .. }
         | Effect::MultiplyCounter { .. }
         | Effect::ReproduceEventCounters { .. }
-        | Effect::MoveCounters { .. } => events
+        | Effect::MoveCounters { .. }
+        | Effect::Proliferate
+        | Effect::ProliferateTarget { .. } => events
             .iter()
             .filter_map(|event| match event {
                 GameEvent::CounterAdded { object_id, .. } => Some(*object_id),
@@ -21322,6 +21378,21 @@ pub(crate) fn mandatory_parent_effect_performed(effect: &Effect, events: &[GameE
         Effect::Sacrifice { .. } => events
             .iter()
             .any(|event| matches!(event, GameEvent::PermanentSacrificed { .. })),
+        // CR 608.2c + CR 603.7c: "return that card ... If you do" (Flickerform)
+        // stays a singular move after the delayed binding reads its referent
+        // through the creating set (`TrackedSetFiltered` over `ParentTarget`):
+        // moving nothing is not doing it. A printed mass move keeps the
+        // `_ => true` verdict below — an empty "exile all …" was still done.
+        Effect::ChangeZoneAll {
+            target:
+                TargetFilter::TrackedSetFiltered {
+                    filter: tracked_filter,
+                    ..
+                },
+            ..
+        } if matches!(**tracked_filter, TargetFilter::ParentTarget) => events
+            .iter()
+            .any(|event| matches!(event, GameEvent::ZoneChanged { .. })),
         Effect::Mill { .. }
         | Effect::ChangeZone { .. }
         | Effect::Bounce { .. }
@@ -28908,6 +28979,61 @@ pub(crate) fn advance_pending_player_scope_sacrifice_choice(
     chosen: &[ObjectId],
     events: &mut Vec<GameEvent>,
 ) -> Result<Option<PendingPlayerScopeSacrificeOutcome>, EffectError> {
+    let context = push_resolving_entry_trigger_context(state);
+    let outcome = advance_pending_player_scope_sacrifice_choice_in_context(
+        state, player, source_id, chosen, events,
+    );
+    if let Some(context) = context {
+        super::triggers::restore_trigger_event_context(state, context);
+    }
+    outcome
+}
+
+/// CR 603.2c + CR 608.2: a player-scope sacrifice carrier continues its triggered
+/// ability's resolution in a later action, after the pass that lifted the stack
+/// entry's event context has ended. Replay the resolving entry's own context so a
+/// later player's "that many" reads the count the first player's did (Ravenous
+/// Rotbelly: "each opponent sacrifices that many creatures of their choice").
+/// A live context is left as it is.
+fn push_resolving_entry_trigger_context(
+    state: &mut GameState,
+) -> Option<super::triggers::TriggerEventContextSnapshot> {
+    if state.current_trigger_event.is_some() || state.current_trigger_match_count.is_some() {
+        return None;
+    }
+    let entry = state.resolving_stack_entry.as_ref()?;
+    let crate::types::game_state::StackEntryKind::TriggeredAbility {
+        trigger_event,
+        subject_match_count,
+        damage_total,
+        ..
+    } = &entry.kind
+    else {
+        return None;
+    };
+    let (trigger_event, subject_match_count, damage_total) =
+        (trigger_event.clone(), *subject_match_count, *damage_total);
+    let trigger_events = state
+        .stack_trigger_event_batches
+        .get(&entry.id)
+        .cloned()
+        .unwrap_or_else(|| trigger_event.iter().cloned().collect());
+    Some(super::triggers::push_trigger_event_context(
+        state,
+        trigger_event.as_ref(),
+        &trigger_events,
+        subject_match_count,
+        damage_total,
+    ))
+}
+
+fn advance_pending_player_scope_sacrifice_choice_in_context(
+    state: &mut GameState,
+    player: PlayerId,
+    source_id: ObjectId,
+    chosen: &[ObjectId],
+    events: &mut Vec<GameEvent>,
+) -> Result<Option<PendingPlayerScopeSacrificeOutcome>, EffectError> {
     // CR 101.4: Resume the APNAP choice walk until every player has chosen or a
     // nested replacement choice pauses the simultaneous action.
     let Some(mut pending) = state.pending_player_scope_sacrifice_choice.take() else {
@@ -32188,11 +32314,20 @@ fn resolve_chain_body(
     // EXCEPTION (same category): `EachPlayerCopyChosen` is likewise a
     // self-iterating APNAP effect — it seeds its own per-player continuation and
     // must receive `player_scope` intact rather than being fanned out here.
+    // EXCEPTION: a `WhenYouDo` reflexive body ("When you sacrifice one or more
+    // Zombies this way, each opponent sacrifices that many creatures", Ravenous
+    // Rotbelly) is ONE reflexive triggered ability (CR 603.12): it is created
+    // below with its scope intact, and the fan-out runs when that stack object
+    // resolves, after the creation gate is consumed. Fanning out here would
+    // create one reflexive per player.
     let driver_scope = ability.player_scope.as_ref().filter(|_| {
         !matches!(
             ability.effect,
             Effect::ChooseAndSacrificeRest { .. } | Effect::EachPlayerCopyChosen { .. }
-        )
+        ) && !ability
+            .condition
+            .as_ref()
+            .is_some_and(AbilityCondition::has_when_you_do_marker)
     });
     if let Some(scope) = driver_scope {
         let scoped_events_before = events.len();
@@ -39394,7 +39529,7 @@ fn resolve_condition_referent(
         | ObjectScope::AmassedArmy
         | ObjectScope::EventTarget
         | ObjectScope::OtherRevealedCard
-        | ObjectScope::OwnedLinkedExileCard
+        | ObjectScope::LinkedExileCard { .. }
         | ObjectScope::BatchSource
         | ObjectScope::RingBearer
         | ObjectScope::ChainRootTarget
@@ -39640,7 +39775,7 @@ pub fn evaluate_condition(
             | crate::types::ability::ObjectScope::EventSource
             | crate::types::ability::ObjectScope::CostPaidObject
             | crate::types::ability::ObjectScope::OtherRevealedCard
-            | crate::types::ability::ObjectScope::OwnedLinkedExileCard
+            | crate::types::ability::ObjectScope::LinkedExileCard { .. }
             | crate::types::ability::ObjectScope::EventTarget
             | crate::types::ability::ObjectScope::AmassedArmy
             | crate::types::ability::ObjectScope::ChainRootTarget
@@ -39962,7 +40097,7 @@ pub fn evaluate_condition(
                 | crate::types::ability::ObjectScope::EventSource
                 | crate::types::ability::ObjectScope::CostPaidObject
                 | crate::types::ability::ObjectScope::OtherRevealedCard
-                | crate::types::ability::ObjectScope::OwnedLinkedExileCard
+                | crate::types::ability::ObjectScope::LinkedExileCard { .. }
                 | crate::types::ability::ObjectScope::EventTarget
                 | crate::types::ability::ObjectScope::AmassedArmy
                 | crate::types::ability::ObjectScope::ChainRootTarget

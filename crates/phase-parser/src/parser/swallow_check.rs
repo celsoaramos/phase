@@ -7901,6 +7901,7 @@ fn detect_duration_this_turn(
             FilterProp::WasDealtDamageThisTurn { .. }
                 | FilterProp::DealtDamageThisTurn { .. }
                 | FilterProp::EnteredThisTurn
+                | FilterProp::EnteredUnderControlOf { .. }
                 | FilterProp::ZoneChangedThisTurn { .. }
                 | FilterProp::AttackedThisTurn { .. }
                 | FilterProp::BlockedThisTurn
@@ -10806,9 +10807,11 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         // `DamageSubjectConjunction` has no firing witness while the guard
         // stands. See the deliberately-absent note on the expected set.
         //
-        // The `Duration_NextTurn` fixture is Teferi's Reproach, not the former Perch
-        // Protection fixture: Perch's ", and until your next turn, …" now opens its own
-        // clause and carries the duration (CR 611.2a), so it no longer fires this detector.
+        // The `Duration_NextTurn` fixture is Summon: Yojimbo, not the former Perch
+        // Protection or Teferi's Reproach fixtures: Perch's ", and until your next turn, …"
+        // now opens its own clause and carries the duration (CR 611.2a), and Reproach's
+        // "Until that player's next turn, …" is read as the targeted player's window, so
+        // neither fires this detector.
         // The `Duration_UntilEndOfTurn` fixture is Titania's Song, not the former Dragon Egg
         // or Savage Punch fixtures: Dragon Egg's token grant now carries its duration in
         // the AST (CR 602.1a + CR 611.2a), and Savage Punch's "before it fights" bonus is
@@ -10828,7 +10831,7 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         let fixtures: &[(&str, &str, &[&str])] = &[
             ("Protection Racket", "At the beginning of your upkeep, repeat the following process for each opponent in turn order. Reveal the top card of your library. That player may pay life equal to that card's mana value. If they do, exile that card. Otherwise, put it into your hand.", &["Enchantment"]),
             ("Dementia Sliver", "All Slivers have \"{T}: Choose a card name. Target opponent reveals a card at random from their hand. If that card has the chosen name, that player discards it. Activate only during your turn.\"", &["Creature"]),
-            ("Teferi's Reproach", "Choose target opponent. Until that player's next turn, they gain protection from everything and their life total can't change. All nonland permanents they control phase out. (While they're phased out, they're treated as though they don't exist. They phase in before that player untaps during their next untap step.)\nExile Teferi's Reproach.", &["Instant"]),
+            ("Summon: Yojimbo", "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after IV.)\nI \u{2014} Exile target artifact, enchantment, or tapped creature an opponent controls.\nII, III \u{2014} Until your next turn, creatures can't attack you unless their controller pays {2} for each of those creatures.\nIV \u{2014} Create X Treasure tokens, where X is the number of opponents who control a creature with power 4 or greater.\nVigilance", &["Enchantment", "Creature"]),
             ("Jandor's Ring", "{2}, {T}, Discard the last card you drew this turn: Draw a card.", &["Artifact"]),
             ("Titania's Song", "Each noncreature artifact loses all abilities and becomes an artifact creature with power and toughness each equal to its mana value. If this enchantment leaves the battlefield, this effect continues until end of turn.", &["Enchantment"]),
             ("The Legend of Yangchen", "(As this Saga enters and after your draw step, add a lore counter.)\nI — Starting with you, each player chooses up to one permanent with mana value 3 or greater from among permanents your opponents control. Exile those permanents.\nII — You may have target opponent draw three cards. If you do, draw three cards.\nIII — Exile this Saga, then return it to the battlefield transformed under your control.", &["Enchantment"]),

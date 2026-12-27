@@ -87,6 +87,9 @@ fn entry_host_source(ability: &ResolvedAbility) -> Option<EntryHostSource> {
             Effect::ChangeZone {
                 destination: Zone::Battlefield,
                 ..
+            } | Effect::ChangeZoneAll {
+                destination: Zone::Battlefield,
+                ..
             }
         )
     {
@@ -109,8 +112,11 @@ fn entry_host_source(ability: &ResolvedAbility) -> Option<EntryHostSource> {
     }
     // CR 115.10a: a node that announces its own targets announces the cards it
     // returns. A search put-step's `Any` is the found card, not a declaration.
-    let announces_attachments =
-        crate::game::ability_utils::node_has_stack_target_declaration_matching(
+    // CR 608.2c: a mass return names its cards by its own population ("the
+    // other cards exiled this way", Flickerform), so its parent anaphor can
+    // only be the host.
+    let announces_attachments = matches!(ability.effect, Effect::ChangeZoneAll { .. })
+        || crate::game::ability_utils::node_has_stack_target_declaration_matching(
             ability,
             &|filter| !matches!(filter, TargetFilter::Any),
         );
@@ -5113,6 +5119,27 @@ pub(super) fn resolve_all_with_arrivals(
         use rand::seq::SliceRandom;
         matching.shuffle(state.rng.draw(RandomDraw::Placement));
     }
+    // CR 303.4f + CR 608.2c: "return <cards> to the battlefield attached to
+    // that creature" names the host every returned Aura enters attached to.
+    // CR 303.4i: a named host that binds nothing is undefined, so each Aura
+    // remains in its current zone; CR 301.5e: an Equipment still enters.
+    let entry_host = entry_host_source(ability)
+        .map(|_| resolve_forward_result_search_attach_host(state, ability));
+    if matches!(
+        entry_host,
+        Some(crate::types::proposed_event::TokenHostRequest::Unbound)
+    ) {
+        matching.retain(|id| {
+            !state.objects.get(id).is_some_and(|object| {
+                object
+                    .card_types
+                    .subtypes
+                    .iter()
+                    .any(|subtype| subtype == "Aura")
+            })
+        });
+    }
+    let enter_attached_to = entry_host.and_then(|request| request.bound());
     // CR 603.6a + CR 614.12: resolve every member's entry replacement against
     // the same pre-event board before the first member moves. The concrete
     // records are then reused by staged delivery, sequential delivery, and all
@@ -5173,7 +5200,7 @@ pub(super) fn resolve_all_with_arrivals(
             face_down_profile: face_down_profile.clone(),
             library_placement: member_library_placement.clone(),
             library_shuffle,
-            enter_attached_to: None,
+            enter_attached_to,
             with_entry_effect: with_entry_effect.clone(),
             host_restriction: host_restriction.clone(),
         };
@@ -5299,7 +5326,7 @@ pub(super) fn resolve_all_with_arrivals(
                 track_exiled_by_source,
                 member_library_placement.clone(),
                 library_shuffle,
-                None,
+                enter_attached_to,
                 // CR 610.3: the return duration remains relative to the resolving
                 // controller, independently of the subject performing the exile.
                 Some(ability.controller),
@@ -5395,7 +5422,7 @@ pub(super) fn resolve_all_with_arrivals(
                         host_restriction: host_restriction.clone(),
                         library_placement: member_library_placement.clone(),
                         library_shuffle,
-                        enter_attached_to: None,
+                        enter_attached_to,
                         effect_kind: EffectKind::from(&ability.effect),
                     },
                     stack_depth_before_zone_move,
@@ -5461,7 +5488,7 @@ pub(super) fn resolve_all_with_arrivals(
                         host_restriction: host_restriction.clone(),
                         library_placement: member_library_placement.clone(),
                         library_shuffle,
-                        enter_attached_to: None,
+                        enter_attached_to,
                         effect_kind: EffectKind::from(&ability.effect),
                     },
                 );

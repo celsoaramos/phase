@@ -3615,6 +3615,7 @@ fn add_copy_subtype(
                 | AddAllBasicLandTypes
                 | AddAllLandTypes
                 | AddChosenSubtype { .. }
+                | AddSubtypesOf { .. }
                 | AddChosenColor { .. }
                 | RemoveChosenKeyword
                 | AddChosenKeyword

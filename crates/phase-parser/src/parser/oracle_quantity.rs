@@ -287,6 +287,13 @@ pub(crate) fn parse_quantity_ref_with_context(
     text: &str,
     ctx: &mut ParseContext,
 ) -> Option<QuantityRef> {
+    // CR 608.2i: an entry-event count is the ledger's reading or a gap, never
+    // a live census (see `nom_quantity::counts_live_entry_event_population`).
+    parse_quantity_ref_with_context_arms(text, ctx)
+        .filter(|qty| !nom_quantity::counts_live_entry_event_population(qty))
+}
+
+fn parse_quantity_ref_with_context_arms(text: &str, ctx: &mut ParseContext) -> Option<QuantityRef> {
     let trimmed = text.trim().trim_end_matches('.');
 
     // Try nom combinator first for simple exact-match patterns.
@@ -3328,6 +3335,32 @@ fn parse_filtered_revealed_this_way(lower: &str) -> Option<QuantityRef> {
     None
 }
 
+/// CR 608.2c: "<type> card[s] among those cards" — the members of the set the
+/// earlier instruction published that match the type ("put a +1/+1 counter on
+/// it for each creature card among those cards" after an exile of the top
+/// cards, Journey to the Lost City). The noun must narrow the set: a bare
+/// "card among those cards" is not this shape.
+fn parse_filtered_among_those_cards(lower: &str) -> Option<QuantityRef> {
+    let (_, phrase) = all_consuming(terminated(
+        take_until(" among those cards"),
+        preceded(
+            tag::<_, _, OracleError<'_>>(" among "),
+            nom_quantity::parse_bare_card_set_anaphor,
+        ),
+    ))
+    .parse(lower)
+    .ok()?;
+    let (filter, remainder) = crate::parser::oracle_target::parse_type_phrase_folding(phrase);
+    if !remainder.trim().is_empty() || !filter_is_nontrivial_for_tracked_set(&filter) {
+        return None;
+    }
+    Some(QuantityRef::FilteredTrackedSetSize {
+        filter: Box::new(filter),
+        caused_by: None,
+        destination: None,
+    })
+}
+
 fn parse_filtered_destroyed_this_way(lower: &str) -> Option<QuantityRef> {
     match parse_destroyed_or_sacrificed_this_way_filter(lower)? {
         (Some(filter), cause) if filter_is_nontrivial_for_tracked_set(&filter) => {
@@ -4714,6 +4747,11 @@ fn parse_for_each_clause_with_they_controller(
     }
     // "card put into a graveyard this way" / "creature card exiled this way" / etc.
     // "this way" references objects from the preceding effect's tracked set.
+    // CR 608.2c: "<type> card[s] among those cards" — the narrowed members of
+    // the set an earlier instruction published (Journey to the Lost City).
+    if let Some(qty) = parse_filtered_among_those_cards(&lower) {
+        return Some(qty);
+    }
     if clause.contains("this way") {
         // CR 400.7 + CR 608.2c: "card exiled from [possessive] hand this way" —
         // hand-origin exiles only (Deadly Cover-Up). Resolves against the

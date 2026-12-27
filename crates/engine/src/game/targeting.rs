@@ -2960,7 +2960,10 @@ pub(crate) fn resolution_bound_attachment_hosts(
 fn names_resolution_bound_host(ability: &ResolvedAbility, recipient: &TargetFilter) -> bool {
     ability.target_choice_timing == TargetChoiceTiming::Resolution
         && ability.targets.is_empty()
-        && recipient.contains_source_attachment_host()
+        && (recipient.contains_source_attachment_host()
+            // CR 303.4b + CR 400.7j: an attached-set population ("enchanted
+            // creature and all Auras attached to it") binds its host leg.
+            || recipient.attached_set_host_leg().is_some())
 }
 
 fn live_host_meets_recipient(
@@ -2977,7 +2980,10 @@ fn live_host_meets_recipient(
         && super::filter::matches_target_filter(
             state,
             host,
-            &recipient.without_source_attachment_host(),
+            &recipient
+                .attached_set_host_leg()
+                .unwrap_or(recipient)
+                .without_source_attachment_host(),
             &ctx,
         )
 }
@@ -3027,9 +3033,12 @@ pub(crate) fn bind_resolution_attachment_hosts(
     state: &GameState,
     ability: &ResolvedAbility,
 ) -> ResolutionHostBinding {
+    // CR 303.4b + CR 400.7j: an attached-set mass move keeps its population
+    // in the hidden mass target; its host leg is the host it binds.
     let Some(recipient) = ability
         .effect
         .target_filter()
+        .or_else(|| crate::types::ability::mass_population_target(&ability.effect))
         .filter(|recipient| names_resolution_bound_host(ability, recipient))
     else {
         return ResolutionHostBinding::NotApplicable;

@@ -84336,6 +84336,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -92830,7 +92831,9 @@ fn amount_reads_the_antecedent_accepts_only_anaphoric_subject_scopes() {
         AmassedArmy,
         EventTarget,
         OtherRevealedCard,
-        OwnedLinkedExileCard,
+        LinkedExileCard {
+            selector: crate::types::ability::LinkedExileSelector::OwnedByController,
+        },
         BatchSource,
         RingBearer,
         ChainRootTarget,
@@ -104562,12 +104565,14 @@ fn p8_mark_of_eviction_bounces_the_attachee_and_its_auras() {
     );
 }
 
-/// P8 (F5): Flickerform keeps an explicit gap — its exile head now reads the
-/// described attachee population (the same shape as Mark of Eviction), but the
+/// P8 (F5): Flickerform — the exile head reads the described attachee
+/// population (the same shape as Mark of Eviction) and binds its host, and the
 /// delayed "return the other cards exiled this way ... attached to that
-/// creature" stays `Unimplemented`, so the card remains uncovered.
+/// creature" returns the rest of the exiled cards attached to the card the
+/// first return put onto the battlefield.
 #[test]
-fn p8_enchanted_creature_boundary_keeps_the_gap() {
+fn p8_flickerform_returns_the_other_exiled_cards_attached_to_that_creature() {
+    use crate::types::ability::{TargetChoiceTiming, ThisWayCause};
     let parsed = parse_oracle_text(
         "Enchant creature\n{2}{W}{W}: Exile enchanted creature and all Auras attached to it. At the beginning of the next end step, return that card to the battlefield under its owner's control. If you do, return the other cards exiled this way to the battlefield under their owners' control attached to that creature.",
         "Flickerform",
@@ -104577,20 +104582,62 @@ fn p8_enchanted_creature_boundary_keeps_the_gap() {
     );
     let json = serde_json::to_string(&parsed).unwrap();
     assert!(
-        json.contains("\"ChangeZoneAll\""),
-        "Flickerform: reach guard: {json}"
-    );
-    assert!(
-        json.contains("return the other cards exiled this way"),
-        "Flickerform: the return gap stays: {json}"
-    );
-    assert!(
-        parsed
+        !parsed
             .abilities
             .iter()
             .any(crate::parser::oracle::has_unimplemented),
-        "Flickerform: the return gap stays unimplemented: {json}"
+        "Flickerform: no gap left: {json}"
     );
+    let activation = parsed
+        .abilities
+        .iter()
+        .find(|ability| matches!(*ability.effect, Effect::ChangeZoneAll { .. }))
+        .expect("the attached-set exile");
+    // CR 115.10a + CR 400.7j: the host is affected, not targeted, and bound as
+    // the exile resolves so "that card" can find it.
+    assert_eq!(
+        activation.target_choice_timing,
+        TargetChoiceTiming::Resolution
+    );
+    let delayed = activation.sub_ability.as_ref().expect("delayed trigger");
+    let Effect::CreateDelayedTrigger {
+        effect: payload, ..
+    } = &*delayed.effect
+    else {
+        panic!("expected the end-step delayed trigger: {json}");
+    };
+    // CR 400.7j: "that card" is returned first and forwards itself as the host.
+    assert!(matches!(
+        *payload.effect,
+        Effect::ChangeZone {
+            destination: Zone::Battlefield,
+            target: TargetFilter::ParentTarget,
+            ..
+        }
+    ));
+    assert!(payload.forward_result);
+    let others = payload.sub_ability.as_ref().expect("the other cards");
+    assert!(matches!(
+        &*others.effect,
+        Effect::ChangeZone {
+            destination: Zone::Battlefield,
+            target: TargetFilter::TrackedSetFiltered {
+                caused_by: Some(ThisWayCause::Exiled),
+                ..
+            },
+            ..
+        }
+    ));
+    assert!(others.condition.is_some(), "\"If you do\" gates the return");
+    // CR 303.4f: the returned cards enter attached to "that creature".
+    assert!(matches!(
+        others.sub_ability.as_deref().map(|attach| &*attach.effect),
+        Some(Effect::Attach {
+            attachment: TargetFilter::SelfRef,
+            target: TargetFilter::ParentTarget,
+            ..
+        })
+    ));
 }
 
 /// P9 (F8): Essence Reliquary's head keeps `FilterProp::Another` — the grammar
@@ -113754,17 +113801,14 @@ fn sarulf_exile_sentence_keeps_bound_numeric_threshold() {
     );
 }
 
-/// Flickerform's delayed-trigger body: "the other" binds `TrackedSet` at the
-/// return dispatcher (so the Entry-35 guard passes), then "that creature" in
-/// the attach tail triggers the chunk-loop anaphoric rewriter, which would
-/// collapse the set to `ParentTarget` — resolving against the exiled
-/// creature instead of the other exiled cards. The rewriter must refuse the
-/// clause instead (CR 608.2c). The durable fix needs linked-exile-style
-/// binding for the delayed trigger rather than the chain set, which is stale
-/// by the time a delayed trigger fires (CR 603.7c) — DEFERRED(phase 7); this
-/// pin is the refusal, not the binding.
+/// Flickerform's delayed-trigger body: "the other cards exiled this way" binds
+/// the Exiled-caused members of the chain's set, and "that creature" in the
+/// attach tail names the entry host of the clause's own `Attach`, so the
+/// chunk-loop anaphoric rewriter leaves the returned population alone
+/// (CR 608.2c + CR 303.4f). The delayed trigger binds the set as it is created
+/// (CR 603.7c), so it is not stale when it fires.
 #[test]
-fn flickerform_return_with_exiled_this_way_and_attach_tail_is_refused() {
+fn flickerform_return_with_exiled_this_way_keeps_the_set_and_attaches_to_that_creature() {
     // Reach guard 1: the anaphoric rewriter still fires for an ordinary
     // "if you do" anaphor with no tracked set in play.
     let control = parse_effect_chain(
@@ -113818,28 +113862,46 @@ fn flickerform_return_with_exiled_this_way_and_attach_tail_is_refused() {
         no_trigger_attach.effect
     );
 
-    let refused = parse_effect_chain(
+    let chain = parse_effect_chain(
         "Return that card to the battlefield under its owner's control. If you do, return the other cards exiled this way to the battlefield under their owners' control attached to that creature.",
         AbilityKind::Spell,
     );
-    let refused_sub = refused
+    let others = chain
         .sub_ability
         .as_deref()
         .expect("the conditional followup must chain as a sub-ability");
     assert!(
-        matches!(&*refused_sub.effect, Effect::Unimplemented { name, .. } if name == "return"),
-        "Flickerform's return must refuse the clobbered tracked-set anaphor, got {:?}",
-        refused_sub.effect
+        matches!(
+            &*others.effect,
+            Effect::ChangeZone {
+                origin: Some(Zone::Exile),
+                destination: Zone::Battlefield,
+                target: TargetFilter::TrackedSetFiltered {
+                    caused_by: Some(crate::types::ability::ThisWayCause::Exiled),
+                    ..
+                },
+                ..
+            }
+        ),
+        "the other exiled cards keep their Exiled-caused set, got {:?}",
+        others.effect
     );
     assert!(
-        refused_sub.sub_ability.is_none(),
-        "the refused sentence's attach dependent must go with it, got {:?}",
-        refused_sub.sub_ability
+        matches!(
+            others.sub_ability.as_deref().map(|attach| &*attach.effect),
+            Some(Effect::Attach {
+                attachment: TargetFilter::SelfRef,
+                target: TargetFilter::ParentTarget,
+                ..
+            })
+        ),
+        "the attach tail names that creature as the host, got {:?}",
+        others.sub_ability
     );
     assert!(
-        refused_sub.condition.is_some(),
-        "the refusal must keep its \"if you do\" gate, got {:?}",
-        refused_sub.condition
+        others.condition.is_some(),
+        "the return keeps its \"if you do\" gate, got {:?}",
+        others.condition
     );
 }
 

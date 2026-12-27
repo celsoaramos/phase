@@ -2376,19 +2376,25 @@ fn strip_sacrifice_count_suffix(target_text: &str) -> String {
 }
 
 /// CR 701.21a + CR 107.1c: Parse "one or more [objects]" / "any number of
-/// [objects]" sacrifice choices. `UpTo(ObjectCount(filter))` provides the
-/// dynamic upper bound; `min_count` carries the printed lower bound — `1` for
-/// "one or more", and `0` for "any number of" (CR 107.1c: a player choosing
-/// "any number" may choose any positive number or zero).
+/// [objects]" / "up to N [objects]" sacrifice choices. The upper bound is
+/// `UpTo(ObjectCount(filter))` for the first two and `UpTo(N)` for "up to N";
+/// `min_count` carries the printed lower bound — `1` for "one or more", and
+/// `0` for "any number of" (CR 107.1c: a player choosing "any number" may
+/// choose any positive number or zero) and for "up to N" (zero is a legal
+/// choice, CR 107.1c).
 pub(super) fn parse_one_or_more_sacrifice(
     text: &str,
     ctx: &mut ParseContext,
 ) -> Option<(QuantityExpr, TargetFilter, usize)> {
     let lower = text.to_lowercase();
-    let (min_count, filter_text) = nom_on_lower(text, &lower, |input| {
+    let ((min_count, printed_max), filter_text) = nom_on_lower(text, &lower, |input| {
         alt((
-            value(1usize, tag("one or more ")),
-            value(0usize, tag("any number of ")),
+            value((1usize, None), tag("one or more ")),
+            value((0usize, None), tag("any number of ")),
+            nom::combinator::map(
+                nom::sequence::delimited(tag("up to "), nom_primitives::parse_number, tag(" ")),
+                |max| (0usize, Some(max)),
+            ),
         ))
         .parse(input)
     })?;
@@ -2401,12 +2407,17 @@ pub(super) fn parse_one_or_more_sacrifice(
         return None;
     }
     apply_actor_default(&mut target, ctx);
-    let count = QuantityExpr::up_to(QuantityExpr::Ref {
-        qty: QuantityRef::ObjectCount {
-            filter: target.clone(),
+    let ceiling = match printed_max {
+        Some(max) => QuantityExpr::Fixed {
+            value: i32::try_from(max).ok()?,
         },
-    });
-    Some((count, target, min_count))
+        None => QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: target.clone(),
+            },
+        },
+    };
+    Some((QuantityExpr::up_to(ceiling), target, min_count))
 }
 
 /// CR 701.21a: "sacrifice all <filter>" carries a mandatory count equal to the
@@ -4047,7 +4058,7 @@ pub(crate) fn return_all_to_zone_effect(
             ..
         } => Some(Zone::Exile),
         TargetFilter::TrackedSetFiltered {
-            caused_by: None | Some(ThisWayCause::OwnerLibraryShuffleSubject | ThisWayCause::Sacrificed | ThisWayCause::Destroyed | ThisWayCause::Milled | ThisWayCause::Discarded | ThisWayCause::Tapped | ThisWayCause::Returned | ThisWayCause::Bounced | ThisWayCause::PutIntoGraveyard | ThisWayCause::ControlGained | ThisWayCause::Chosen),
+            caused_by: None | Some(ThisWayCause::OwnerLibraryShuffleSubject | ThisWayCause::Sacrificed | ThisWayCause::Destroyed | ThisWayCause::Milled | ThisWayCause::Discarded | ThisWayCause::Tapped | ThisWayCause::Returned | ThisWayCause::Bounced | ThisWayCause::PutIntoGraveyard | ThisWayCause::ControlGained | ThisWayCause::CounterPut | ThisWayCause::Chosen),
             ..
         }
         // Every other shape names a population the text's own origin governs.
@@ -7102,6 +7113,51 @@ pub(super) fn is_battlefield_object_class_filter(filter: &TargetFilter) -> bool 
     }
 }
 
+/// CR 701.34a + CR 122.1 + CR 608.2d: "choose any number of permanents you
+/// control that had a counter put on them this way" (Ripples of Potential) is
+/// a resolution-time choice — no "target" word — among the objects the
+/// preceding counter instruction put a counter on. It lowers onto the
+/// tracked-set choice, whose pick "those permanents" then names.
+fn try_parse_choose_counter_put_this_way(
+    rest: &str,
+    rest_lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<ChooseImperativeAst> {
+    let mut tentative = ctx.clone();
+    // A leading "any number of" / "up to N" was already lifted onto the clause
+    // by `strip_any_number_quantifier`; the bare plural noun phrase then reads
+    // as unbounded here, and `fold_quantifier_into_object_choice` folds the
+    // lifted bounds back into the choice.
+    let (filter, min, max, selection) =
+        parse_battlefield_object_choice_core(rest, rest_lower, &mut tentative).or_else(|| {
+            tentative = ctx.clone();
+            parse_battlefield_object_choice_noun(
+                rest,
+                rest_lower,
+                0,
+                None,
+                CountWord::Plain,
+                &mut tentative,
+            )
+        })?;
+    if !matches!(
+        filter,
+        TargetFilter::TrackedSetFiltered {
+            caused_by: Some(ThisWayCause::CounterPut),
+            ..
+        }
+    ) {
+        return None;
+    }
+    *ctx = tentative;
+    Some(ChooseImperativeAst::BattlefieldObject {
+        filter,
+        min,
+        max,
+        selection,
+    })
+}
+
 /// CR 115.1d + CR 608.2d: The single recognition authority for the standalone
 /// battlefield-object choice core — the quantifier axis, the object filter, and
 /// the class predicate. Shared verbatim by Gate A
@@ -7141,6 +7197,19 @@ fn parse_battlefield_object_choice_core(
         } else {
             return None;
         };
+    parse_battlefield_object_choice_noun(rest, after_lower, min, max, count_word, ctx)
+}
+
+/// The object-noun half of [`parse_battlefield_object_choice_core`]: the class
+/// filter after the quantifier, with the quantifier's bounds already read.
+fn parse_battlefield_object_choice_noun(
+    rest: &str,
+    after_lower: &str,
+    min: u32,
+    max: Option<u32>,
+    count_word: CountWord,
+    ctx: &mut ParseContext,
+) -> Option<(TargetFilter, u32, Option<u32>, CardSelectionMode)> {
     // Map the lowercase remainder back to the original chunk text.
     let after = &rest[rest.len() - after_lower.len()..];
     // CR 608.2d (override): an "at random" qualifier on the noun is read by the
@@ -7161,6 +7230,16 @@ fn parse_battlefield_object_choice_core(
     if selection == CardSelectionMode::Random && max.is_none() {
         return None;
     }
+    // CR 122.1 + CR 701.34a + CR 608.2c: "<class> that had a counter put on
+    // them this way" narrows the class to the objects the preceding counter
+    // instruction put a counter on (Ripples of Potential).
+    let remainder_lower = remainder.trim_start().to_ascii_lowercase();
+    let counter_put_this_way = nom_on_lower(
+        remainder.trim_start(),
+        &remainder_lower,
+        parse_counter_put_this_way_rider,
+    );
+    let remainder = counter_put_this_way.map_or(remainder, |((), after)| after);
     // Optional clause terminator ("." or ",") after a whole-phrase filter parse.
     let remainder = opt(alt((tag::<_, _, OracleError<'_>>("."), tag(","))))
         .parse(remainder.trim_end())
@@ -7171,6 +7250,13 @@ fn parse_battlefield_object_choice_core(
     }
     if !is_battlefield_object_class_filter(&filter) {
         return None;
+    }
+    if counter_put_this_way.is_some() {
+        filter = TargetFilter::TrackedSetFiltered {
+            id: crate::types::identifiers::TrackedSetId(0),
+            filter: Box::new(filter),
+            caused_by: Some(ThisWayCause::CounterPut),
+        };
     }
     // CR 115.10: the class is affected, not targeted ("choose another creature
     // you control"). "another " scopes the class to objects other than the
@@ -7489,6 +7575,10 @@ pub(super) fn parse_choose_ast(
             return Some(ChooseImperativeAst::Reparse {
                 text: format!("choose {rest}"),
             });
+        }
+
+        if let Some(ast) = try_parse_choose_counter_put_this_way(rest, rest_lower, ctx) {
+            return Some(ast);
         }
 
         if super::is_choose_as_targeting(rest_lower) {
@@ -13121,6 +13211,7 @@ pub(super) fn parse_put_ast(
     if let Some(super::PutZoneChangeParts {
         effect,
         choice_count,
+        tracked_pick,
         enters_under,
         attach_host,
     }) = super::try_parse_put_zone_change_parts(lower, text, ctx)
@@ -13218,6 +13309,7 @@ pub(super) fn parse_put_ast(
                     enters_attacking,
                     up_to,
                     choice_count: choice_count.map(Box::new),
+                    tracked_pick,
                     enter_with_counters,
                     attach_host,
                 })
@@ -13332,6 +13424,7 @@ pub(super) fn lower_put_ast(ast: PutImperativeAst) -> Effect {
             enters_attacking,
             up_to,
             choice_count: _,
+            tracked_pick,
             enter_with_counters,
             attach_host,
         } => {
@@ -13369,6 +13462,7 @@ pub(super) fn lower_put_ast(ast: PutImperativeAst) -> Effect {
                     | TargetFilter::TrackedSetFiltered { .. }
             ) && enter_with_counters.is_empty()
                 && !up_to
+                && tracked_pick == AnaphorNumber::Plural
             {
                 let origin = match target {
                     TargetFilter::TrackedSetFiltered {
@@ -22597,6 +22691,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             enters_attacking,
             up_to,
             choice_count,
+            tracked_pick,
             enter_with_counters,
             attach_host: Some(host),
         }) => {
@@ -22620,6 +22715,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 enters_attacking,
                 up_to,
                 choice_count,
+                tracked_pick,
                 enter_with_counters,
                 attach_host: None,
             }));
@@ -22649,6 +22745,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             enters_attacking,
             up_to,
             choice_count: Some(choice_count),
+            tracked_pick,
             enter_with_counters,
             attach_host: None,
         }) => {
@@ -22662,6 +22759,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 enters_attacking,
                 up_to,
                 choice_count: Some(choice_count.clone()),
+                tracked_pick,
                 enter_with_counters,
                 attach_host: None,
             });
@@ -41114,6 +41212,7 @@ mod put_attach_host_lowering_tests {
             enters_attacking: false,
             up_to: true,
             choice_count: Some(Box::new(MultiTargetSpec::fixed(0, 2))),
+            tracked_pick: AnaphorNumber::Plural,
             enter_with_counters: Vec::new(),
             attach_host,
         })
@@ -41151,4 +41250,21 @@ mod put_attach_host_lowering_tests {
         assert!(bare.sub_ability.is_none());
         assert!(matches!(bare.effect, Effect::ChangeZone { .. }));
     }
+}
+
+/// CR 122.1 + CR 701.34a + CR 608.2c: the relative clause "that had a counter
+/// put on them this way" (also "one or more counters" / "counters", and the
+/// singular "it") naming the objects a preceding counter instruction put a
+/// counter on.
+fn parse_counter_put_this_way_rider(input: &str) -> OracleResult<'_, ()> {
+    let (input, _) = tag("that had ").parse(input)?;
+    let (input, _) = alt((
+        tag("a counter"),
+        tag("one or more counters"),
+        tag("counters"),
+    ))
+    .parse(input)?;
+    let (input, _) = tag(" put on ").parse(input)?;
+    let (input, _) = alt((tag("them"), tag("it"))).parse(input)?;
+    value((), tag(" this way")).parse(input)
 }

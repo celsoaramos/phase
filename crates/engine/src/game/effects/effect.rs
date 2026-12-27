@@ -68,11 +68,14 @@ pub fn resolve(
         // mints whole-line item spans, with no sub-line or sentence addressing to scope
         // the distribution to. Task #144 tracks the remaining work: that distribution
         // plus the CR 611.2a default flip to Duration::Permanent.
-        let dur = ability
-            .duration
-            .clone()
-            .or(duration.clone())
-            .unwrap_or(Duration::UntilEndOfTurn);
+        let dur = super::lower_target_scoped_duration(
+            ability,
+            ability
+                .duration
+                .clone()
+                .or(duration.clone())
+                .unwrap_or(Duration::UntilEndOfTurn),
+        );
 
         // CR 611.2a: The `UntilEndOfTurn` above is only a fallback for a
         // stated-duration-less grant. A grant that states NO duration and grants
@@ -1352,8 +1355,16 @@ fn bind_transient_effect(
         // per-player iteration. `resolve_effect_player_ref` resolves it and, unlike
         // `effects::resolve_player_for_context_ref`, never falls back to the
         // controller, so an unbound scope names no one and installs nothing.
+        // A player the chain declared ("Choose target opponent. … their life total
+        // can't change", Teferi's Reproach) and the parent target's player ("they
+        // gain protection from everything") are such references too (CR 115.1).
         // CR 800.4a: a player who left the game is not bound.
-        Some(player_ref @ (TargetFilter::SpecificPlayer { .. } | TargetFilter::ScopedPlayer)) => {
+        Some(
+            player_ref @ (TargetFilter::SpecificPlayer { .. }
+            | TargetFilter::ScopedPlayer
+            | TargetFilter::DeclaredPlayer { .. }
+            | TargetFilter::ParentTargetController),
+        ) => {
             let bound =
                 crate::game::targeting::resolve_effect_player_ref(state, ability, player_ref)
                     .filter(|id| crate::game::players::is_alive(state, *id));

@@ -465,21 +465,49 @@ pub(crate) fn remove_subtype_set(
     set: SubtypeSet,
     all_creature_types: &[String],
 ) {
+    subtypes.retain(|subtype| !subtype_in_set(subtype, set, all_creature_types));
+}
+
+/// CR 205.3 + CR 205.3g-k: whether `subtype` belongs to the subtype set `set`.
+/// Creature-type membership reads the runtime-populated `all_creature_types`.
+fn subtype_in_set(subtype: &str, set: SubtypeSet, all_creature_types: &[String]) -> bool {
     match set {
-        SubtypeSet::Creature => subtypes.retain(|subtype| {
-            !all_creature_types
-                .iter()
-                .any(|creature_type| creature_type == subtype)
-        }),
-        SubtypeSet::Land => subtypes.retain(|subtype| !is_land_subtype(subtype)),
+        SubtypeSet::Creature => all_creature_types
+            .iter()
+            .any(|creature_type| creature_type == subtype),
+        SubtypeSet::Land => is_land_subtype(subtype),
         SubtypeSet::Artifact
         | SubtypeSet::Enchantment
         | SubtypeSet::Planeswalker
         | SubtypeSet::Spell
-        | SubtypeSet::Battle => {
-            subtypes.retain(|subtype| noncreature_subtype_set(subtype) != Some(set));
-        }
+        | SubtypeSet::Battle => noncreature_subtype_set(subtype) == Some(set),
     }
+}
+
+/// CR 205.3 + CR 613.1d: the subtypes of `set` that an `AddSubtypesOf`
+/// modification reads from the object its scope names, read before the layer's
+/// per-object mutable pass. Empty for every other modification, and when the
+/// scope names no object (no card has been exiled with the source).
+fn effect_referenced_subtypes(state: &GameState, effect: &ActiveContinuousEffect) -> Vec<String> {
+    let ContinuousModification::AddSubtypesOf { set, scope } = effect.modification else {
+        return Vec::new();
+    };
+    let ctx = QuantityContext {
+        granting_object: effect.granter,
+        ..QuantityContext::new(effect.source_id)
+    };
+    crate::game::quantity::object_id_for_scope(state, scope, ctx, &[])
+        .and_then(|id| state.objects.get(&id))
+        .map(|object| {
+            object
+                .card_types
+                .subtypes
+                .iter()
+                .filter(|subtype| subtype_in_set(subtype, set, &state.all_creature_types))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Remove transient effects that have expired based on their duration.
@@ -1092,13 +1120,20 @@ pub fn prune_until_next_turn_effects(state: &mut GameState, active_player: Playe
     }
 
     let before = state.transient_continuous_effects.len();
+    // CR 611.2a: "until your next turn" ends as its controller's next turn
+    // begins; "until that player's next turn" carries the targeted player's
+    // resolution-time snapshot (`lower_target_scoped_duration`).
     state.transient_continuous_effects.retain(|e| {
-        !(matches!(
-            e.duration,
+        let ends_for = match e.duration {
             Duration::UntilNextTurnOf {
-                player: PlayerScope::Controller
-            }
-        ) && e.controller == active_player)
+                player: PlayerScope::Controller,
+            } => Some(e.controller),
+            Duration::UntilNextTurnOf {
+                player: PlayerScope::SpecificPlayer { id },
+            } => Some(id),
+            _ => None,
+        };
+        ends_for != Some(active_player)
     });
     if state.transient_continuous_effects.len() != before {
         state.layers_dirty.mark_full();
@@ -3379,7 +3414,7 @@ fn evaluate_condition_inner(
             | crate::types::ability::ObjectScope::Anaphoric
             // Never produced for a duration tap condition; fails safely.
             | crate::types::ability::ObjectScope::OtherRevealedCard
-            | crate::types::ability::ObjectScope::OwnedLinkedExileCard
+            | crate::types::ability::ObjectScope::LinkedExileCard { .. }
             | crate::types::ability::ObjectScope::Demonstrative
             | crate::types::ability::ObjectScope::AmassedArmy
             | crate::types::ability::ObjectScope::ChainRootTarget
@@ -5986,6 +6021,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::InAnyZone { .. }
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -7303,6 +7339,9 @@ fn modification_characteristic_writes_at(
             land_type_line_writes(CharacteristicKinds::SUBTYPES, true)
         }
         ContinuousModification::AddAllCreatureTypes => CharacteristicKinds::SUBTYPES,
+        ContinuousModification::AddSubtypesOf { set, .. } => {
+            land_type_line_writes(CharacteristicKinds::SUBTYPES, *set == SubtypeSet::Land)
+        }
         ContinuousModification::AddSupertype { .. }
         | ContinuousModification::RemoveSupertype { .. } => CharacteristicKinds::SUPERTYPES,
         // CR 305.7: setting a basic land type replaces the land's subtypes AND
@@ -12679,6 +12718,7 @@ fn depends_on(a: &ActiveContinuousEffect, b: &ActiveContinuousEffect, _state: &G
             | ContinuousModification::AddAllBasicLandTypes
             | ContinuousModification::AddAllLandTypes
             | ContinuousModification::AddChosenSubtype { .. }
+            | ContinuousModification::AddSubtypesOf { .. }
             | ContinuousModification::SetBasicLandType { .. }
             | ContinuousModification::SetChosenBasicLandType
     );
@@ -14254,6 +14294,8 @@ fn apply_continuous_effect_filtered(
 
     // Pre-read chosen subtype from source (avoids borrow conflict in the loop).
     let chosen_subtype = effect_chosen_subtype(state, effect);
+    // Pre-read the subtypes an `AddSubtypesOf` copies (same borrow reason).
+    let referenced_subtypes = effect_referenced_subtypes(state, effect);
 
     // Pre-read chosen color from source (avoids borrow conflict in the loop).
     // Used by `AddChosenColor` (CR 105.3) AND by `AddKeyword` when the keyword
@@ -14939,6 +14981,21 @@ fn apply_continuous_effect_filtered(
                 );
                 debug_assert_eq!(applied, TypeColorModification::Applied);
             }
+            // CR 205.3 + CR 613.1d: add the referenced object's subtypes of the
+            // set. CR 205.3d: creature types go only to an object that can have
+            // them (a characteristic-defining ability defines them regardless).
+            ContinuousModification::AddSubtypesOf { set, .. } => {
+                if *set != SubtypeSet::Creature
+                    || effect.characteristic_defining
+                    || can_have_creature_subtypes(&obj.card_types)
+                {
+                    for subtype in &referenced_subtypes {
+                        if !obj.card_types.subtypes.iter().any(|s| s == subtype) {
+                            obj.card_types.subtypes.push(subtype.clone());
+                        }
+                    }
+                }
+            }
             ContinuousModification::SetDynamicPower { .. } => {
                 if let Some(val) = dynamic_pt {
                     obj.power = Some(val);
@@ -15469,8 +15526,11 @@ pub(crate) fn apply_type_or_color_modification(
                 }
             }
         }
+        // The referenced object's subtypes are read from game state, which this
+        // per-object applier does not see; the layer pass applies it.
         ContinuousModification::SetBasicLandType { .. }
-        | ContinuousModification::SetChosenBasicLandType => {
+        | ContinuousModification::SetChosenBasicLandType
+        | ContinuousModification::AddSubtypesOf { .. } => {
             return TypeColorModification::Unsupported;
         }
         ContinuousModification::CopyValues { .. }

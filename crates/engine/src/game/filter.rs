@@ -411,6 +411,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -1026,6 +1027,9 @@ fn filter_prop_characteristic_reads_at(
         // right operand does not make the relation immutable.
         | FilterProp::CastThisTurn { .. }
         | FilterProp::Owned { .. }
+        // CR 110.2: the entry controller is fixed history, but its `ControllerRef`
+        // left operand resolves against the source's live controller, as `Owned`.
+        | FilterProp::EnteredUnderControlOf { .. }
         // CR 302.6: reads the `summoning_sick` continuity flag, which layer 2
         // re-arms for every permanent whose controller changed (CR 613.1b).
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -1403,6 +1407,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -2223,7 +2228,7 @@ fn names_exiled_by_source(filter: &TargetFilter) -> bool {
 /// evaluation scanned the flat link store (O(candidates x links)). That membership is now read
 /// once per scan, so the direct `ExiledBySource` probe costs one store read per scan. Nested
 /// quantity reads still look up per candidate as on main: a `Cmc` threshold goes through
-/// `resolve_filter_threshold`, and an `ObjectScope::OwnedLinkedExileCard` read through
+/// `resolve_filter_threshold`, and an `ObjectScope::LinkedExileCard { selector: OwnedByController }` read through
 /// `linked_exile_cards_for_source` (e.g. Triple Triad). The view is built only when
 /// `filter` names `ExiledBySource` anywhere; a context the view does not serve falls back to
 /// the direct probe, so the view can change the cost of a scan but never an answer.
@@ -3520,6 +3525,7 @@ fn filter_prop_contains_input(
             | FilterProp::InAnyZone { .. }
             | FilterProp::WasDealtDamageThisTurn { .. }
             | FilterProp::EnteredThisTurn
+            | FilterProp::EnteredUnderControlOf { .. }
             | FilterProp::ControlledContinuouslySinceTurnBegan
             | FilterProp::ZoneChangedThisTurn { .. }
             | FilterProp::CardActionThisTurn { .. }
@@ -4269,6 +4275,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
     match prop {
         FilterProp::CastThisTurn { caster: controller }
         | FilterProp::Owned { controller }
+        | FilterProp::EnteredUnderControlOf { controller }
         | FilterProp::AttachedTo {
             to: AttachmentReferent::Player { player: controller },
         }
@@ -4996,6 +5003,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -7827,6 +7835,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -11231,6 +11240,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::WasDealtDamageThisTurn { .. }
             | FilterProp::DealtDamageThisTurn { .. }
             | FilterProp::EnteredThisTurn
+            | FilterProp::EnteredUnderControlOf { .. }
             | FilterProp::ControlledContinuouslySinceTurnBegan
             | FilterProp::ZoneChangedThisTurn { .. }
             | FilterProp::CardActionThisTurn { .. }
@@ -11889,6 +11899,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -14587,6 +14598,21 @@ fn matches_filter_prop(
         }
         // CR 400.7: Object entered the battlefield this turn.
         FilterProp::EnteredThisTurn => obj.entered_battlefield_turn == Some(state.turn_number),
+        // CR 110.2 + CR 400.7: the player under whose control the object's
+        // current incarnation entered the battlefield — the latest entry this
+        // turn's ledger holds for it. An object that did not enter this turn has
+        // no such record and fails closed.
+        FilterProp::EnteredUnderControlOf { controller } => {
+            obj.entered_battlefield_turn == Some(state.turn_number)
+                && state
+                    .battlefield_entries_this_turn
+                    .iter()
+                    .rev()
+                    .find(|entry| entry.object_id == object_id)
+                    .is_some_and(|entry| {
+                        owned_axis_admits(state, source, controller, entry.controller)
+                    })
+        }
         // CR 701.17a + CR 701.9a + CR 400.7: put into its current zone by that
         // keyword action this turn.
         FilterProp::CardActionThisTurn { action } => {
@@ -15688,6 +15714,7 @@ fn zone_change_record_matches_property(
         // `None` and direct-`ParentTarget` references compare against the
         // record; any other reference stays fail-closed there.
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         // CR 302.6: continuity flag lives on the battlefield object, not on a
         // zone-change snapshot record. Fail closed.
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -32477,6 +32504,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::Attacking { .. }
             | FilterProp::ProtectorMatches { .. }
             | FilterProp::Owned { .. }
+            | FilterProp::EnteredUnderControlOf { .. }
             | FilterProp::HasAttachment { .. }
             | FilterProp::HasAnyAttachmentOf { .. }
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
@@ -32716,6 +32744,9 @@ mod characteristic_read_classification_tests {
                 controller: ControllerRef::You,
             },
             FilterProp::Owned {
+                controller: ControllerRef::You,
+            },
+            FilterProp::EnteredUnderControlOf {
                 controller: ControllerRef::You,
             },
             FilterProp::HasAttachment {
@@ -33051,6 +33082,9 @@ mod declared_group_binder_tests {
                 controller: with.clone(),
             },
             FilterProp::Owned {
+                controller: with.clone(),
+            },
+            FilterProp::EnteredUnderControlOf {
                 controller: with.clone(),
             },
             FilterProp::HasAttachment {

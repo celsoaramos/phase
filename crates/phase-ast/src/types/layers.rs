@@ -178,6 +178,7 @@ impl ContinuousModification {
             | ContinuousModification::AddAllBasicLandTypes
             | ContinuousModification::AddAllLandTypes
             | ContinuousModification::AddChosenSubtype { .. }
+            | ContinuousModification::AddSubtypesOf { .. }
             | ContinuousModification::SetBasicLandType { .. }
             | ContinuousModification::SetChosenBasicLandType => Layer::Type,
             // CR 122.1 + CR 614.1c: One-shot counter placement at copy

@@ -1546,6 +1546,103 @@ pub(crate) fn parse_continuous_modifications(text: &str) -> Vec<ContinuousModifi
     parse_continuous_modifications_for(text, None)
 }
 
+/// One characteristic a "has the <characteristics> of <object>" clause copies.
+#[derive(Clone, Copy)]
+enum CopiedCharacteristic {
+    Power,
+    Toughness,
+    CreatureTypes,
+}
+
+/// CR 607.2a + CR 406.6: "the last [<type>] card exiled with <self>" — the most
+/// recently exiled card of the source's linked-exile pile (Duplicant).
+fn parse_last_linked_exile_card(input: &str) -> OracleResult<'_, ObjectScope> {
+    let (rest, _) = tag("the last ").parse(input)?;
+    let (rest, card_type) =
+        opt(terminated(nom_primitives::parse_core_type, tag(" "))).parse(rest)?;
+    let (rest, _) = tag("card exiled with ").parse(rest)?;
+    let (rest, _) = crate::parser::oracle_nom::condition::parse_exiled_with_source_self_ref(rest)?;
+    Ok((
+        rest,
+        ObjectScope::LinkedExileCard {
+            selector: crate::types::ability::LinkedExileSelector::MostRecent { card_type },
+        },
+    ))
+}
+
+/// CR 208.1 + CR 205.3 + CR 613.4b + CR 613.1d: "has the power, toughness, and
+/// creature types of <object>" — the object's power and toughness set the base
+/// values (layer 7b) and its creature types replace the host's (layer 4).
+/// Returns the copied characteristics in printed order with the object scope.
+fn parse_has_characteristics_of(
+    input: &str,
+) -> OracleResult<'_, (Vec<CopiedCharacteristic>, ObjectScope)> {
+    let (rest, _) = alt((tag("has the "), tag("have the "))).parse(input)?;
+    let (rest, characteristics) = nom::multi::separated_list1(
+        alt((tag(", and "), tag(" and "), tag(", "))),
+        alt((
+            value(CopiedCharacteristic::Power, tag("power")),
+            value(CopiedCharacteristic::Toughness, tag("toughness")),
+            value(CopiedCharacteristic::CreatureTypes, tag("creature types")),
+        )),
+    )
+    .parse(rest)?;
+    let (rest, _) = tag(" of ").parse(rest)?;
+    let (rest, scope) = parse_last_linked_exile_card(rest)?;
+    Ok((rest, (characteristics, scope)))
+}
+
+/// CR 205.1b: a retained subtype after a characteristic-copy clause — "It's
+/// still a Shapeshifter."
+fn parse_retained_subtype(input: &str) -> OracleResult<'_, String> {
+    let (rest, _) = alt((tag(". it's still "), tag(". it is still "))).parse(input)?;
+    let (rest, _) = nom_primitives::parse_article(rest)?;
+    crate::parser::oracle_util::parse_singular_creature_subtype(rest)
+}
+
+/// Lowers a "has the <characteristics> of <object>" clause (plus an optional
+/// retained subtype) into its continuous modifications.
+fn characteristics_of_object_modifications(lower: &str) -> Option<Vec<ContinuousModification>> {
+    let (characteristics, scope, rest) =
+        nom_primitives::scan_at_word_boundaries_with_offset(lower, parse_has_characteristics_of)
+            .map(|(_, (characteristics, scope), rest)| (characteristics, scope, rest))?;
+    let mut modifications = Vec::new();
+    for characteristic in characteristics {
+        match characteristic {
+            CopiedCharacteristic::Power => {
+                modifications.push(ContinuousModification::SetPowerDynamic {
+                    value: QuantityExpr::Ref {
+                        qty: QuantityRef::Power {
+                            scope,
+                            target_slot: crate::types::ability::PowerTargetSlot::Derived,
+                        },
+                    },
+                })
+            }
+            CopiedCharacteristic::Toughness => {
+                modifications.push(ContinuousModification::SetToughnessDynamic {
+                    value: QuantityExpr::Ref {
+                        qty: QuantityRef::Toughness { scope },
+                    },
+                })
+            }
+            CopiedCharacteristic::CreatureTypes => {
+                modifications.push(ContinuousModification::RemoveAllSubtypes {
+                    set: SubtypeSet::Creature,
+                });
+                modifications.push(ContinuousModification::AddSubtypesOf {
+                    set: SubtypeSet::Creature,
+                    scope,
+                });
+            }
+        }
+    }
+    if let Ok((_, subtype)) = parse_retained_subtype(rest) {
+        modifications.push(ContinuousModification::AddSubtype { subtype });
+    }
+    Some(modifications)
+}
+
 pub(super) fn parse_continuous_modifications_for(
     text: &str,
     affected: Option<&TargetFilter>,
@@ -1566,6 +1663,12 @@ pub(super) fn parse_continuous_modifications_for(
     let unquoted_text = strip_quoted_segments(text_stripped);
     let unquoted_lower = unquoted_text.to_lowercase();
     let unquoted_tp = TextPair::new(&unquoted_text, &unquoted_lower);
+
+    // CR 208.1 + CR 205.3: "has the power, toughness, and creature types of
+    // <object>" names every characteristic the clause changes.
+    if let Some(modifications) = characteristics_of_object_modifications(&unquoted_lower) {
+        return modifications;
+    }
 
     // CR 613.1f + CR 113.3: "all [activated|triggered|activated and triggered]
     // abilities of [the exiled card | all cards exiled with it | the last chosen
