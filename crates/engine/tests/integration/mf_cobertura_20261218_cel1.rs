@@ -38434,3 +38434,82 @@ fn goblin_snowman_targets_only_the_creature_it_is_blocking() {
         "o custo {{T}} foi pago"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Scythe Specter — "each opponent discards a card. Each player who discarded a
+// card with the greatest mana value among cards discarded this way loses life
+// equal to that mana value."
+// ---------------------------------------------------------------------------
+
+const SCYTHE_SPECTER: &str = "Flying\nWhenever this creature deals combat damage to a player, each opponent discards a card. Each player who discarded a card with the greatest mana value among cards discarded this way loses life equal to that mana value.";
+
+/// Três jogadores. P1 e P2 têm na mão um card de valor de mana dado cada; o
+/// Scythe Specter de P0 (4/4) causa dano de combate a P1. Devolve a variação
+/// de vida de P0, P1 e P2 e quantos cards sobraram nas mãos de P1 e P2.
+fn scythe_specter_hits(p1_mana_value: u32, p2_mana_value: u32) -> (i32, i32, i32, usize) {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let specter = {
+        let mut b = scenario.add_creature(P0, "Scythe Specter", 4, 4);
+        b.with_subtypes(vec!["Specter"]);
+        b.from_oracle_text_with_keywords(&["Flying"], SCYTHE_SPECTER);
+        b.id()
+    };
+    for (player, mana_value) in [(P1, p1_mana_value), (P2, p2_mana_value)] {
+        scenario
+            .add_spell_to_hand(player, "Carta na mão", false)
+            .with_mana_cost(ManaCost::generic(mana_value))
+            .from_oracle_text("Draw a card.");
+    }
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&specter)
+        .unwrap()
+        .entered_battlefield_turn = Some(0);
+    let life = |r: &GameRunner, p: PlayerId| r.state().players[p.0 as usize].life;
+    let before = [life(&runner, P0), life(&runner, P1), life(&runner, P2)];
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(specter, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("ataca P1");
+    for _ in 0..40 {
+        match &runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueio");
+            }
+            WaitingFor::Priority { .. }
+                if runner.state().phase == Phase::PostCombatMain
+                    && runner.state().stack.is_empty() =>
+            {
+                break
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        }
+    }
+    let hands = runner.state().players[1].hand.len() + runner.state().players[2].hand.len();
+    (
+        life(&runner, P0) - before[0],
+        life(&runner, P1) - before[1],
+        life(&runner, P2) - before[2],
+        hands,
+    )
+}
+
+#[test]
+fn scythe_specter_only_the_greatest_mana_value_discarder_loses_life() {
+    // P1 toma 4 de combate e descarta um card de valor 2; P2 descarta o de
+    // valor 5 e perde 5.
+    assert_eq!(scythe_specter_hits(2, 5), (0, -4, -5, 0));
+    // Agora o maior é o de P1.
+    assert_eq!(scythe_specter_hits(6, 1), (0, -10, 0, 0));
+}
+
+#[test]
+fn scythe_specter_tied_discarders_each_lose_that_mana_value() {
+    assert_eq!(scythe_specter_hits(3, 3), (0, -7, -3, 0));
+}

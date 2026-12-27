@@ -10147,13 +10147,24 @@ pub(crate) fn superlative_property_filter_prop(
     property: ObjectProperty,
     filter: TargetFilter,
 ) -> FilterProp {
+    superlative_property_filter_prop_over(function, property, CardTypeSetSource::Objects { filter })
+        .expect("object populations support every aggregate property")
+}
+
+/// CR 202.3 + CR 208.1: the superlative comparison over any ranked population
+/// — the candidate's `property` equals the population's aggregate. `None` when
+/// the population cannot aggregate that property.
+pub(crate) fn superlative_property_filter_prop_over(
+    function: AggregateFunction,
+    property: ObjectProperty,
+    population: CardTypeSetSource,
+) -> Option<FilterProp> {
     let value = QuantityExpr::Ref {
         qty: QuantityRef::PropertyAggregate(
-            PropertyAggregate::new(function, property, CardTypeSetSource::Objects { filter })
-                .expect("object populations support every aggregate property"),
+            PropertyAggregate::new(function, property, population).ok()?,
         ),
     };
-    match property {
+    Some(match property {
         ObjectProperty::ManaValue => FilterProp::Cmc {
             comparator: Comparator::EQ,
             value,
@@ -10172,10 +10183,8 @@ pub(crate) fn superlative_property_filter_prop(
         },
         // ManaSymbolCount is a zone-aggregated chroma property (`QuantityRef::
         // Aggregate`), never a per-object superlative comparison filter.
-        ObjectProperty::ManaSymbolCount(_) => unreachable!(
-            "ManaSymbolCount is aggregated via QuantityRef::Aggregate, not a superlative filter"
-        ),
-    }
+        ObjectProperty::ManaSymbolCount(_) => return None,
+    })
 }
 
 /// Postnominal superlative qualifier —
