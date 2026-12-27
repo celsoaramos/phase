@@ -5752,3 +5752,93 @@ fn pale_moon_makes_nonbasic_lands_produce_colorless() {
         "control: the basic Forest makes {{G}}"
     );
 }
+
+// ── Mungha Wurm ─────────────────────────────────────────────────────────────
+
+// Verbatim Oracle text (Scryfall).
+const MUNGHA_WURM: &str = "You can't untap more than one land during your untap step.";
+
+/// P0 controls Mungha Wurm (or a vanilla Wurm) and three tapped Forests; P1 has
+/// three tapped Mountains. Returns (P1's lands untapped in P1's untap step,
+/// P0's lands untapped in P0's next untap step).
+fn mungha_untaps(wurm_oracle: Option<&str>) -> (usize, usize) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    match wurm_oracle {
+        Some(oracle) => {
+            s.add_creature_from_oracle(P0, "Mungha Wurm", 6, 5, oracle);
+        }
+        None => {
+            s.add_creature(P0, "Plain Wurm", 6, 5);
+        }
+    }
+    let mine: Vec<_> = (0..3)
+        .map(|_| s.add_basic_land(P0, ManaColor::Green))
+        .collect();
+    let theirs: Vec<_> = (0..3)
+        .map(|_| s.add_basic_land(P1, ManaColor::Red))
+        .collect();
+    s.with_library_top(P0, &["Card A", "Card B", "Card C"]);
+    s.with_library_top(P1, &["Card D", "Card E", "Card F"]);
+    let mut runner = s.build();
+    for id in theirs.iter().chain(mine.iter()) {
+        runner.state_mut().objects.get_mut(id).unwrap().tapped = true;
+    }
+    let untapped = |runner: &GameRunner, ids: &[ObjectId]| {
+        ids.iter()
+            .filter(|id| !runner.state().objects[id].tapped)
+            .count()
+    };
+    let mut theirs_count = None;
+    for _ in 0..400 {
+        let st = runner.state();
+        if theirs_count.is_none() && st.active_player == P1 && st.phase == Phase::Upkeep {
+            theirs_count = Some(untapped(&runner, &theirs));
+        }
+        let st = runner.state();
+        if theirs_count.is_some() && st.active_player == P0 && st.phase == Phase::Upkeep {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::ChooseUntapSubset { group, max, .. } => {
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: group.into_iter().take(max).collect(),
+                    })
+                    .expect("the untap subset is chosen");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let Some(a) = actions.into_iter().next() else {
+                    break;
+                };
+                runner.act(a).expect("answer");
+            }
+        }
+    }
+    (theirs_count.unwrap_or(99), untapped(&runner, &mine))
+}
+
+#[test]
+fn mungha_wurm_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Mungha Wurm", &[], &["Creature"], &["Wurm"], MUNGHA_WURM);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+/// CR 502.3: in its controller's untap step Mungha Wurm lets only one land
+/// untap; the opponent's untap step is untouched.
+#[test]
+fn mungha_wurm_caps_only_its_controllers_land_untap() {
+    assert_eq!(mungha_untaps(Some(MUNGHA_WURM)), (3, 1));
+}
+
+/// Control: without the restriction every land untaps.
+#[test]
+fn without_mungha_wurm_every_land_untaps() {
+    assert_eq!(mungha_untaps(None), (3, 3));
+}

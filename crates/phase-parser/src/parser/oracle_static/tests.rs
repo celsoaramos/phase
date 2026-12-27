@@ -47596,6 +47596,32 @@ fn cant_be_targeted_unless_rider_gates_the_prohibition() {
     );
 }
 
+/// CR 502.3 + CR 102.1: "You can't untap more than one land during your untap
+/// step" (Mungha Wurm) is the untap cap gated to its controller's turn; the
+/// "your" step form never reads "their" and vice versa.
+#[test]
+fn max_untap_you_scope_is_gated_to_your_turn() {
+    let def =
+        parse_static_line("You can't untap more than one land during your untap step.").unwrap();
+    assert!(
+        matches!(def.mode, StaticMode::MaxUntapPerType { max: 1, .. }),
+        "got {:?}",
+        def.mode
+    );
+    assert_eq!(def.condition, Some(StaticCondition::DuringYourTurn));
+
+    let players =
+        parse_static_line("Players can't untap more than one land during their untap steps.")
+            .unwrap();
+    assert_eq!(players.condition, None);
+
+    assert!(!matches!(
+        parse_static_line("You can't untap more than one land during their untap steps.")
+            .map(|d| d.mode),
+        Some(StaticMode::MaxUntapPerType { .. })
+    ));
+}
+
 /// CR 115.1 + CR 702.11b: a true self-subject still binds the source.
 #[test]
 fn cant_be_targeted_self_subject_stays_self_ref() {

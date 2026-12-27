@@ -350,6 +350,16 @@ fn parse_static_additional_land_drop_count(input: &str) -> OracleResult<'_, u8> 
 /// apostrophe and the singular form are admitted so the combinator covers
 /// reprints and the "during each player's untap step" wording without a flat
 /// alt of full sentences.
+/// The controller-scoped sibling of [`parse_during_their_untap_step_suffix`]:
+/// " during your untap step".
+fn parse_during_your_untap_step_suffix(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        all_consuming((space1, tag("during your untap step"), opt(tag(".")), space0)),
+    )
+    .parse(input)
+}
+
 fn parse_during_their_untap_step_suffix(input: &str) -> OracleResult<'_, ()> {
     value(
         (),
@@ -429,13 +439,27 @@ fn parse_max_untap_per_type_static(tp: &TextPair<'_>, text: &str) -> Option<Stat
     // more than N <type> during their untap steps" (Dovin Baan's emblem). The
     // untap step belongs to the active player, so the opponent-only scope is
     // the cap gated to an opponent's turn.
-    let (rest, opponents_only) = match nom_tag_tp(tp, "your opponents can't untap more than ") {
-        Some(rest) => (rest, true),
-        None => (nom_tag_tp(tp, "players can't untap more than ")?, false),
-    };
+    // CR 502.3 + CR 102.1: "You can't untap more than N <type> during your untap
+    // step" (Mungha Wurm) is the same cap gated to its controller's own turn.
+    let (rest, untapper) =
+        if let Some(rest) = nom_tag_tp(tp, "your opponents can't untap more than ") {
+            (rest, UntapCapScope::Opponents)
+        } else if let Some(rest) = nom_tag_tp(tp, "you can't untap more than ") {
+            (rest, UntapCapScope::You)
+        } else {
+            (
+                nom_tag_tp(tp, "players can't untap more than ")?,
+                UntapCapScope::Players,
+            )
+        };
     let (after_count, count) = nom_primitives::parse_number(rest.lower).ok()?;
     let (filter, remainder) = parse_type_phrase_folding(after_count.trim_start());
-    parse_during_their_untap_step_suffix(remainder).ok()?;
+    match untapper {
+        UntapCapScope::You => parse_during_your_untap_step_suffix(remainder).ok()?,
+        UntapCapScope::Opponents | UntapCapScope::Players => {
+            parse_during_their_untap_step_suffix(remainder).ok()?
+        }
+    };
     // Require a real permanent-type filter (parse_type_phrase_folding returns a typed
     // filter for "creature"/"artifact"/"permanent"/"nonbasic land"); a bare
     // unrecognized subject would over-broaden the cap.
@@ -444,10 +468,23 @@ fn parse_max_untap_per_type_static(tp: &TextPair<'_>, text: &str) -> Option<Stat
     }
     let mut def = StaticDefinition::new(StaticMode::MaxUntapPerType { filter, max: count })
         .description(text.to_string());
-    if opponents_only {
-        def.condition = Some(StaticCondition::DuringOpponentsTurn);
-    }
+    def.condition = match untapper {
+        UntapCapScope::Players => None,
+        UntapCapScope::Opponents => Some(StaticCondition::DuringOpponentsTurn),
+        UntapCapScope::You => Some(StaticCondition::DuringYourTurn),
+    };
     Some(def)
+}
+
+/// Whose untap step a `MaxUntapPerType` cap restricts: every player's
+/// ("players can't untap"), only the opponents' ("your opponents can't untap"),
+/// or only its controller's ("you can't untap"). The untap step belongs to the
+/// active player (CR 502.3), so the scope is a turn gate.
+#[derive(Clone, Copy)]
+enum UntapCapScope {
+    Players,
+    Opponents,
+    You,
 }
 
 /// CR 102.2 + CR 102.3: the step owner of a Seedborn-class grant — "each other
