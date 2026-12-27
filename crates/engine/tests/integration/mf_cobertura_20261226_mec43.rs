@@ -6737,3 +6737,94 @@ fn karonas_zealot_has_no_coverage_gaps() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+const STONEWISE_FORTIFIER: &str =
+    "{4}{W}: Prevent all damage that would be dealt to this creature by target creature this turn.";
+
+/// P1 attacks P0 with a Hill Giant; P0's Stonewise Fortifier blocks it and,
+/// when `activate`, P0 targets the Giant with the Fortifier's ability in the
+/// declare-blockers step. When `shock`, P0 then also Shocks the Fortifier.
+/// Returns (the Fortifier's zone, damage on the Giant).
+fn stonewise_fortifier_blocks(activate: bool, shock: bool) -> (Zone, u32) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let fortifier = sc
+        .add_creature_from_oracle(P0, "Stonewise Fortifier", 2, 2, STONEWISE_FORTIFIER)
+        .id();
+    for _ in 0..5 {
+        sc.add_basic_land(P0, ManaColor::White);
+    }
+    let shock_id = sc
+        .add_spell_to_hand_from_oracle(P0, "Shock", true, SHOCK)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let giant = sc.add_creature(P1, "Hill Giant", 3, 3).id();
+    let mut runner = sc.build();
+    runner.state_mut().active_player = P1;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(giant, AttackTarget::Player(P0))])
+        .expect("attack declared");
+    let (mut activated, mut shocked) = (!activate, !shock);
+    for _ in 0..80 {
+        let state = runner.state();
+        if matches!(state.phase, Phase::EndCombat | Phase::PostCombatMain) {
+            break;
+        }
+        let p0_blockers_window = matches!(
+            state.waiting_for,
+            WaitingFor::Priority { player } if player == P0
+        ) && state.phase == Phase::DeclareBlockers
+            && state.stack.is_empty();
+        match &state.waiting_for {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner
+                    .declare_blockers(&[(fortifier, giant)])
+                    .expect("the Fortifier blocks the Giant");
+            }
+            WaitingFor::Priority { .. } if p0_blockers_window && !activated => {
+                activated = true;
+                runner.activate(fortifier, 0).target_object(giant).resolve();
+            }
+            WaitingFor::Priority { .. } if p0_blockers_window && !shocked => {
+                shocked = true;
+                runner.cast(shock_id).target_objects(&[fortifier]).resolve();
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt in combat: {other:?}"),
+        }
+    }
+    let s = runner.state();
+    (s.objects[&fortifier].zone, s.objects[&giant].damage_marked)
+}
+
+/// CR 615.1a + CR 609.7a: only damage from the targeted creature is prevented.
+#[test]
+fn stonewise_fortifier_prevents_only_the_targeted_creatures_damage() {
+    assert_eq!(
+        stonewise_fortifier_blocks(true, false),
+        (Zone::Battlefield, 2)
+    );
+    assert_eq!(
+        stonewise_fortifier_blocks(false, false),
+        (Zone::Graveyard, 2)
+    );
+    assert_eq!(stonewise_fortifier_blocks(true, true).0, Zone::Graveyard);
+}
+
+#[test]
+fn stonewise_fortifier_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Stonewise Fortifier",
+        &[],
+        &["Creature"],
+        &["Human", "Wizard"],
+        STONEWISE_FORTIFIER,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

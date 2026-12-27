@@ -127706,3 +127706,47 @@ fn for_each_flip_won_counts_after_the_run() {
         assert!(counted, "{name}: counted by the won flips: {next:#?}");
     }
 }
+
+/// CR 615.1a + CR 609.7a: "dealt to ~ by target creature" keeps the shield on
+/// the source object and binds the declared creature as the damage source
+/// (Stonewise Fortifier); a recipient other than the source still declines.
+#[test]
+fn prevent_dealt_to_self_by_target_source_keeps_the_self_recipient() {
+    let parsed = parse_oracle_text(
+        "{4}{W}: Prevent all damage that would be dealt to this creature by target creature this turn.",
+        "Stonewise Fortifier",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    assert!(
+        matches!(
+            &*parsed.abilities[0].effect,
+            Effect::PreventDamage {
+                target: TargetFilter::SelfRef,
+                damage_source_filter: Some(TargetFilter::And { .. }),
+                ..
+            }
+        ),
+        "{:#?}",
+        parsed.abilities[0].effect
+    );
+    let other = parse_oracle_text(
+        "{4}{W}: Prevent all damage that would be dealt to target creature by target creature this turn.",
+        "Prevention Probe",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    assert!(
+        !matches!(
+            &*other.abilities[0].effect,
+            Effect::PreventDamage {
+                target: TargetFilter::SelfRef,
+                ..
+            }
+        ),
+        "{:#?}",
+        other.abilities[0].effect
+    );
+}

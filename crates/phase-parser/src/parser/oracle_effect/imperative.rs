@@ -12061,10 +12061,10 @@ fn parse_prevent_effect_with_context(
     // recipient-scoped `target` below.
     if let Some(dealt_by) = parse_prevent_dealt_by_target_source(text, &lower) {
         return match dealt_by {
-            Ok(source_filter) => Effect::PreventDamage {
+            Ok((recipient, source_filter)) => Effect::PreventDamage {
                 amount,
                 amount_dynamic: amount_dynamic.clone(),
-                target: TargetFilter::Any,
+                target: recipient,
                 recipient_scope: EffectScope::Single,
                 scope,
                 damage_source_filter: Some(source_filter),
@@ -12238,14 +12238,25 @@ pub(crate) const PREVENT_UNCONSUMED_QUANTITY_GAP: &str = "prevent_damage_unconsu
 /// "target creature" source (Horn of Deafening) is the same continuous shield:
 /// only the CR 615.8 `PreventionAmount::NextInstance` marker makes a
 /// source-scoped prevention one-shot (Awe Strike).
+///
+/// The recipient is any damage recipient unless the clause names the source
+/// object itself ("dealt to ~ by target creature this turn" — Stonewise
+/// Fortifier), which keeps the shield on that object (CR 615.1a).
 fn parse_prevent_dealt_by_target_source<'a>(
     text: &'a str,
     lower: &str,
-) -> Option<Result<TargetFilter, &'a str>> {
+) -> Option<Result<(TargetFilter, TargetFilter), &'a str>> {
     let (_, after_dealt) = split_once_on_lower(text, lower, " dealt ")?;
     let after_dealt_lower = after_dealt.to_lowercase();
-    let (_, source_text) = nom_on_lower(after_dealt, &after_dealt_lower, |i| {
-        value((), (opt(tag("this turn ")), tag("by "))).parse(i)
+    let (recipient, source_text) = nom_on_lower(after_dealt, &after_dealt_lower, |i| {
+        preceded(
+            opt(tag("this turn ")),
+            alt((
+                value(TargetFilter::SelfRef, tag("to ~ by ")),
+                value(TargetFilter::Any, tag("by ")),
+            )),
+        )
+        .parse(i)
     })?;
     let source_text = match prevent_source_optional_slot(source_text) {
         Ok(source_text) => source_text,
@@ -12273,7 +12284,7 @@ fn parse_prevent_dealt_by_target_source<'a>(
     .parse(rem_lower.as_str())
     .is_ok();
     Some(if trailing_is_window {
-        Ok(source_filter)
+        Ok((recipient, source_filter))
     } else {
         Err(text)
     })
