@@ -20656,8 +20656,13 @@ fn parse_mana_replacement(norm_lower: &str, original_text: &str) -> Option<Repla
         && !nom_primitives::scan_contains(norm_lower, "tap a permanent for mana")
         && !nom_primitives::scan_contains(norm_lower, "tap a land for mana")
         && !nom_primitives::scan_contains(norm_lower, "tap a basic land for mana")
+        && parse_tapped_land_mana_rewrite(norm_lower).is_none()
     {
         return None;
+    }
+
+    if let Some(def) = parse_tapped_land_mana_rewrite(norm_lower) {
+        return Some(def.description(original_text.to_string()));
     }
 
     let def = ReplacementDefinition::new(ReplacementEvent::ProduceMana)
@@ -20695,6 +20700,74 @@ fn parse_mana_replacement(norm_lower: &str, original_text: &str) -> Option<Repla
         ),
         None => Some(def.mana_replacement_scope(scope)),
     }
+}
+
+/// CR 106.12 + CR 614.1a: "[if ]<tapper> tap(s) a <land phrase> for mana, it
+/// produces <mana> instead of any other type|color" — the land-tapped-for-mana
+/// rewrite whose tapper and land are both printed (Deep Water: "if you tap a
+/// land you control for mana, it produces {U} instead of any other type"; Pale
+/// Moon: "if a player taps a nonbasic land for mana, it produces colorless mana
+/// instead of any other type"). A rewrite the static and the effect parsers
+/// share: the effect wraps it in a floating replacement whose expiry is the
+/// ability's duration.
+///
+/// CR 106.1a / CR 106.1b: "instead of any other color" rewrites only colored
+/// mana; "instead of any other type" rewrites every type. "you tap" binds the
+/// lands to the ones you control (only a land's controller may activate its
+/// mana abilities, CR 602.2). Only a typed land phrase is accepted, and the
+/// clause must be consumed whole.
+pub(crate) fn parse_tapped_land_mana_rewrite(norm_lower: &str) -> Option<ReplacementDefinition> {
+    use crate::types::ability::ReplacedMana;
+    let (rest, (_, tapper, _)) = (
+        opt(tag::<_, _, OracleError<'_>>("if ")),
+        alt((
+            value(Some(ControllerRef::You), tag("you tap ")),
+            value(None, tag("a player taps ")),
+        )),
+        alt((tag("an "), tag("a "))),
+    )
+        .parse(norm_lower.trim())
+        .ok()?;
+    // The wider type-phrase grammar reads supertype negations ("nonbasic land").
+    let (filter, rest) = super::oracle_target::parse_type_phrase_folding(rest);
+    let (rest, (_, mana_type, _, replaces, _, _)) = (
+        tag::<_, _, OracleError<'_>>(" for mana, it produces "),
+        alt((parse_braced_mana_type, parse_colorless_mana)),
+        tag(" instead of any other "),
+        alt((
+            value(ReplacedMana::AnyType, tag("type")),
+            value(ReplacedMana::AnyColor, tag("color")),
+        )),
+        opt(tag(" of mana")),
+        opt(char('.')),
+    )
+        .parse(rest)
+        .ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let TargetFilter::Typed(mut typed) = filter else {
+        return None;
+    };
+    if !typed.type_filters.contains(&TypeFilter::Land) {
+        return None;
+    }
+    if let Some(controller) = tapper {
+        match &typed.controller {
+            None => typed.controller = Some(controller),
+            Some(existing) if *existing == controller => {}
+            Some(_) => return None,
+        }
+    }
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::ProduceMana)
+            .mana_modification(ManaModification::ReplaceWith {
+                mana_type,
+                replaces,
+            })
+            .mana_replacement_scope(ManaReplacementScope::TappedForMana)
+            .valid_card(TargetFilter::Typed(typed)),
+    )
 }
 
 fn parse_mana_multiplier_replacement(
@@ -35455,6 +35528,70 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                 replaces: crate::types::ability::ReplacedMana::AnyType,
             })
         );
+    }
+
+    /// CR 106.12b + CR 614.1a: the printed-tapper rewrite. "you tap a land you
+    /// control" binds the lands to "you"; "a player taps a nonbasic land" keeps
+    /// every controller and the supertype negation. "and amount" (Harvest Mage)
+    /// is a different modification and stays out of this shape.
+    #[test]
+    fn tapped_land_mana_rewrite_reads_tapper_and_land_phrase() {
+        use crate::types::ability::{ManaModification, ReplacedMana};
+        let deep = parse_tapped_land_mana_rewrite(
+            "if you tap a land you control for mana, it produces {u} instead of any other type.",
+        )
+        .expect("Deep Water's rewrite");
+        assert_eq!(
+            deep.mana_modification,
+            Some(ManaModification::ReplaceWith {
+                mana_type: ManaType::Blue,
+                replaces: ReplacedMana::AnyType,
+            })
+        );
+        assert_eq!(
+            deep.mana_replacement_scope,
+            ManaReplacementScope::TappedForMana
+        );
+        assert_eq!(
+            deep.valid_card,
+            Some(TargetFilter::Typed(
+                TypedFilter::land().controller(ControllerRef::You)
+            ))
+        );
+
+        let pale = parse_tapped_land_mana_rewrite(
+            "if a player taps a nonbasic land for mana, it produces colorless mana instead of any other type",
+        )
+        .expect("Pale Moon's rewrite");
+        assert_eq!(
+            pale.mana_modification,
+            Some(ManaModification::ReplaceWith {
+                mana_type: ManaType::Colorless,
+                replaces: ReplacedMana::AnyType,
+            })
+        );
+        let Some(TargetFilter::Typed(land)) = &pale.valid_card else {
+            panic!("typed land filter, got {:?}", pale.valid_card);
+        };
+        assert_eq!(land.controller, None);
+        assert!(
+            !land.properties.is_empty(),
+            "nonbasic is kept as a property"
+        );
+
+        // Controls: a non-land noun, a different modification, and trailing text.
+        assert!(parse_tapped_land_mana_rewrite(
+            "if you tap a creature for mana, it produces {u} instead of any other type."
+        )
+        .is_none());
+        assert!(parse_tapped_land_mana_rewrite(
+            "if you tap a land for mana, it produces one mana of a color of your choice instead of any other type and amount."
+        )
+        .is_none());
+        assert!(parse_tapped_land_mana_rewrite(
+            "if you tap a land for mana, it produces {u} instead of any other type and you draw a card."
+        )
+        .is_none());
     }
 
     // ── Superior Spider-Man (Mind Swap) ──

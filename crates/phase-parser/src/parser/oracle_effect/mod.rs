@@ -6710,6 +6710,7 @@ fn parse_token_creation_replacement_effect(lower: &str) -> Option<Effect> {
 fn parse_floating_replacement_effect(lower: &str) -> Option<Effect> {
     parse_token_creation_replacement_effect(lower)
         .or_else(|| parse_land_mana_rewrite_effect(lower))
+        .or_else(|| parse_tapped_land_mana_rewrite_effect(lower))
         .or_else(|| parse_source_has_no_effect(lower))
 }
 
@@ -6765,6 +6766,20 @@ fn parse_land_mana_rewrite_effect(lower: &str) -> Option<Effect> {
         .mana_modification(ManaModification::ReplaceWithChosenColor { replaces })
         .mana_replacement_scope(ManaReplacementScope::TappedForMana)
         .valid_card(TargetFilter::Typed(TypedFilter::land()))
+        .description(lower.trim().to_string());
+    Some(Effect::AddTargetReplacement {
+        replacement: Box::new(replacement),
+        target: TargetFilter::None,
+    })
+}
+
+/// CR 106.12 + CR 614.1a + CR 611.2a: "[until end of turn, ]if you tap a land
+/// you control for mana, it produces {U} instead of any other type" (Deep
+/// Water, Pale Moon) — the floating form of the shared tapped-land rewrite. The
+/// clause's "until end of turn" is the ability's duration, which the install
+/// stamps as the expiry (as for Hall of Gemstone above).
+fn parse_tapped_land_mana_rewrite_effect(lower: &str) -> Option<Effect> {
+    let replacement = crate::parser::oracle_replacement::parse_tapped_land_mana_rewrite(lower)?
         .description(lower.trim().to_string());
     Some(Effect::AddTargetReplacement {
         replacement: Box::new(replacement),

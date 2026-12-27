@@ -5638,3 +5638,117 @@ fn lurker_never_hides_from_abilities() {
     let (lurker, _) = lurker_targetable(LurkerHistory::None, Probe::Ability(ManaColor::Red));
     assert!(lurker, "abilities aren't spells");
 }
+
+// ── Deep Water / Pale Moon ──────────────────────────────────────────────────
+
+// Verbatim Oracle text (Scryfall).
+const DEEP_WATER: &str = "{U}: Until end of turn, if you tap a land you control for mana, it produces {U} instead of any other type.";
+const PALE_MOON: &str = "Until end of turn, if a player taps a nonbasic land for mana, it produces colorless mana instead of any other type.";
+
+#[test]
+fn tapped_land_mana_rewrites_have_no_coverage_gaps() {
+    for (name, types, oracle) in [
+        ("Deep Water", "Enchantment", DEEP_WATER),
+        ("Pale Moon", "Instant", PALE_MOON),
+    ] {
+        let gaps = gaps_with_subtypes(name, &[], &[types], &[], oracle);
+        assert!(gaps.is_empty(), "{name} gaps: {gaps:?}");
+    }
+}
+
+/// Taps `land` for mana through the engine's own offered mana action.
+fn tap_for_mana(runner: &mut GameRunner, land: ObjectId) {
+    use engine::types::actions::GameAction;
+    let (_, _, grouped) = engine::ai_support::legal_actions_full(runner.state());
+    let selection = grouped
+        .get(&land)
+        .into_iter()
+        .flatten()
+        .find_map(|action| match action {
+            GameAction::TapLandForMana { selection } => Some(selection.clone()),
+            _ => None,
+        })
+        .expect("the engine offers the land's mana");
+    runner
+        .act(GameAction::TapLandForMana { selection })
+        .expect("the land is tapped");
+}
+
+fn pool_of(
+    runner: &GameRunner,
+    player: engine::types::player::PlayerId,
+    mana: engine::types::mana::ManaType,
+) -> usize {
+    runner.state().players[player.0 as usize]
+        .mana_pool
+        .count_color(mana)
+}
+
+/// Deep Water (P0) with an Island to pay {U} and a Forest to tap afterwards.
+fn deep_water_board(activate: bool) -> (GameRunner, ObjectId) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let deep_water = sc
+        .add_enchantment_from_oracle(P0, "Deep Water", DEEP_WATER)
+        .id();
+    let island = sc.add_basic_land(P0, ManaColor::Blue);
+    let forest = sc.add_basic_land(P0, ManaColor::Green);
+    let mut runner = sc.build();
+    if activate {
+        runner.activate(deep_water, 0).pay_with(&[island]).resolve();
+    }
+    (runner, forest)
+}
+
+/// CR 106.12b + CR 614.1a: after Deep Water's ability resolves, a land its
+/// controller taps for mana produces {U} instead of its own mana.
+#[test]
+fn deep_water_turns_your_forest_blue_until_end_of_turn() {
+    use engine::types::mana::ManaType;
+    let (mut runner, forest) = deep_water_board(true);
+    tap_for_mana(&mut runner, forest);
+    assert_eq!(pool_of(&runner, P0, ManaType::Blue), 1);
+    assert_eq!(pool_of(&runner, P0, ManaType::Green), 0);
+}
+
+/// Control: without the activation the Forest still makes {G}.
+#[test]
+fn deep_water_changes_nothing_until_activated() {
+    use engine::types::mana::ManaType;
+    let (mut runner, forest) = deep_water_board(false);
+    tap_for_mana(&mut runner, forest);
+    assert_eq!(pool_of(&runner, P0, ManaType::Green), 1);
+    assert_eq!(pool_of(&runner, P0, ManaType::Blue), 0);
+}
+
+/// CR 106.12b + CR 106.1b: after Pale Moon resolves, a nonbasic land tapped for
+/// mana produces colorless mana; a basic land is untouched (three players).
+#[test]
+fn pale_moon_makes_nonbasic_lands_produce_colorless() {
+    use engine::types::mana::ManaType;
+    let mut sc = GameScenario::new_n_player(3, 7);
+    sc.at_phase(Phase::PreCombatMain);
+    let moon = sc
+        .add_spell_to_hand_from_oracle(P0, "Pale Moon", true, PALE_MOON)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let grove = sc
+        .add_land_from_oracle(P0, "Verdant Grove", "{T}: Add {G}.")
+        .id();
+    let forest = sc.add_basic_land(P0, ManaColor::Green);
+    let mut runner = sc.build();
+    runner.cast(moon).resolve();
+    tap_for_mana(&mut runner, grove);
+    assert_eq!(
+        pool_of(&runner, P0, ManaType::Colorless),
+        1,
+        "the nonbasic land makes {{C}}"
+    );
+    assert_eq!(pool_of(&runner, P0, ManaType::Green), 0);
+    tap_for_mana(&mut runner, forest);
+    assert_eq!(
+        pool_of(&runner, P0, ManaType::Green),
+        1,
+        "control: the basic Forest makes {{G}}"
+    );
+}
