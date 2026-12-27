@@ -10813,19 +10813,27 @@ pub(super) fn parse_utility_imperative_ast(
             target: TargetFilter::AttachedTo,
         });
     }
-    // CR 701.3d: "unattach it" names one attachment by anaphor and no host, so
-    // it is unattached from whatever it is attached to. Only a parent-referent
-    // anaphor is admitted: other operands ("unattach ~", "unattach enchanted
-    // Equipment") have no resolver binding here and stay unimplemented.
+    // CR 701.3d: "unattach it" / "unattach enchanted Equipment" names one
+    // attachment and no host, so it is unattached from whatever it is attached
+    // to. Admitted operands are a parent-referent anaphor and the source's own
+    // host ("enchanted <type>" / "equipped <type>", Carry Away) — both name a
+    // known object without a target. Other operands stay unimplemented.
     if let Some(((), object_text)) = nom_on_lower(text, lower, |input| {
         value((), tag("unattach ")).parse(input)
     }) {
         let (attachment, rem) = parse_target_with_ctx(object_text, ctx);
+        let names_source_host = matches!(
+            &attachment,
+            TargetFilter::Typed(tf) if tf.properties.iter().any(|p| {
+                matches!(p, FilterProp::EnchantedBy | FilterProp::EquippedBy)
+            })
+        );
         if rem.trim().is_empty()
-            && matches!(
-                attachment,
-                TargetFilter::ParentTarget | TargetFilter::ParentTargetSlot { .. }
-            )
+            && (names_source_host
+                || matches!(
+                    attachment,
+                    TargetFilter::ParentTarget | TargetFilter::ParentTargetSlot { .. }
+                ))
         {
             return Some(UtilityImperativeAst::UnattachAll {
                 attachment,

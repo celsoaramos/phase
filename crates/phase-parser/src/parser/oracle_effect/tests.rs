@@ -78849,11 +78849,11 @@ fn unexpected_request_delayed_unattach_names_the_attached_equipment() {
     );
 }
 
-/// CR 701.3d: "unattach" with an operand the resolver cannot bind ("unattach ~",
-/// "unattach enchanted Equipment") stays unimplemented; only a parent anaphor is
-/// admitted by the singular unattach arm.
+/// CR 701.3d: "unattach ~" (Elbrus) unattaches the source from its host, and
+/// "unattach enchanted Equipment" (Carry Away) names the one Equipment the Aura
+/// enchants; both read as `UnattachAll`.
 #[test]
-fn unattach_non_anaphor_operands_stay_unimplemented() {
+fn unattach_source_and_enchanted_operands_are_read() {
     let elbrus = parse_oracle_text(
         "Equipped creature gets +1/+0.\nWhen equipped creature deals combat damage to a \
          player, unattach Elbrus, then transform it.\nEquip {1}",
@@ -78877,16 +78877,12 @@ fn unattach_non_anaphor_operands_stay_unimplemented() {
         elbrus_dbg.contains("UnattachAll") && !elbrus_dbg.contains("\"unattach ~\""),
         "Elbrus: the self-unattach is read. Parse:\n{elbrus_dbg}"
     );
-    for (name, parsed, fragment) in [("Carry Away", carry_away, "unattach enchanted Equipment")] {
-        let dbg = format!("{parsed:#?}");
-        assert!(
-            dbg.contains("Unimplemented")
-                && dbg.contains(&format!("\"{fragment}\""))
-                && !dbg.contains("UnattachAll"),
-            "{name}: a non-anaphor unattach operand must stay unimplemented as \
-             {fragment:?}. Parse:\n{dbg}"
-        );
-    }
+    let carry_dbg = format!("{carry_away:#?}");
+    assert!(
+        carry_dbg.contains("UnattachAll")
+            && !carry_dbg.contains("\"unattach enchanted Equipment\""),
+        "Carry Away: the enchanted-Equipment unattach is read. Parse:\n{carry_dbg}"
+    );
 }
 
 /// C2 (honest Ogre pin — measured limitation, NOT a false unlock): Ogre

@@ -35603,3 +35603,38 @@ fn secrets_of_paradise_grants_any_color_mana() {
     resolve_accepting(&mut runner);
     assert_eq!(runner.state().players[0].mana_pool.total(), 1);
 }
+
+const CARRY_AWAY: &str = "Enchant Equipment\nWhen this Aura enters, unattach enchanted Equipment.\nYou control enchanted Equipment.";
+
+/// CR 701.3d + CR 303.4e: Carry Away entra no Equipamento do oponente, o
+/// desanexa da criatura que ele equipava e passa a controlá-lo.
+#[test]
+fn carry_away_unattaches_and_takes_the_equipment() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let sword = s
+        .add_artifact_from_oracle(P1, "Espada", "Equipped creature gets +2/+0.\nEquip {2}")
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let bearer = s.add_creature(P1, "Portador", 2, 2).id();
+    let aura = s
+        .add_spell_to_hand(P0, "Carry Away", false)
+        .as_enchantment()
+        .with_subtypes(vec!["Aura"])
+        .with_mana_cost(free())
+        .from_oracle_text_with_keywords(&["Enchant"], CARRY_AWAY)
+        .id();
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), sword, bearer);
+    runner.cast(aura).target_object(sword).resolve();
+    let st = runner.state();
+    assert_eq!(st.objects[&aura].zone, Zone::Battlefield);
+    assert!(
+        st.objects[&sword].attached_to.is_none(),
+        "{:?}",
+        st.objects[&sword].attached_to
+    );
+    assert!(!st.objects[&bearer].attachments.contains(&sword));
+    assert_eq!(st.objects[&bearer].power, Some(2));
+    assert_eq!(st.objects[&sword].controller, P0);
+}
