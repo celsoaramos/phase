@@ -34562,3 +34562,124 @@ fn tpring_declined_fight_watches_no_creature() {
     assert_eq!(runner.state().objects[&theirs].zone, Zone::Graveyard);
     assert_eq!(hand_size(&runner, P0), hand_after_cast - 1);
 }
+
+// --- Reckless Crew / Goldwardens' Gambit: one Equipment per created token ---
+
+const RECKLESS_CREW: &str = "Create X 2/1 red Dwarf Berserker creature tokens, where X is the number of Vehicles you control plus the number of Equipment you control. For each of those tokens, you may attach an Equipment you control to it.";
+const GOLDWARDENS_GAMBIT: &str = "Affinity for Equipment (This spell costs {1} less to cast for each Equipment you control.)\nCreate five 2/2 red Rebel creature tokens. They gain haste until end of turn. For each of those tokens, you may attach an Equipment you control to it.";
+
+/// P0 controla `equipment` Equipamentos (um deles já preso numa criatura) e
+/// `vehicles` Veículos, conjura `spell` de graça e aceita cada anexação,
+/// escolhendo sempre a primeira opção oferecida. Devolve, por ficha criada, o
+/// Equipamento preso a ela, e os Equipamentos.
+fn equipment_per_token(
+    name: &str,
+    text: &str,
+    keywords: &[&str],
+    equipment: usize,
+    vehicles: usize,
+) -> (Vec<Option<ObjectId>>, Vec<ObjectId>) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bearer = s.add_creature(P0, "Portadora", 1, 1).id();
+    let gear: Vec<ObjectId> = (0..equipment)
+        .map(|i| {
+            s.add_artifact_from_oracle(P0, &format!("Equipamento {i}"), PLAIN_EQUIPMENT)
+                .with_subtypes(vec!["Equipment"])
+                .id()
+        })
+        .collect();
+    for i in 0..vehicles {
+        s.add_artifact_from_oracle(P0, &format!("Veículo {i}"), "Crew 1")
+            .with_subtypes(vec!["Vehicle"]);
+    }
+    let spell = s
+        .add_spell_to_hand(P0, name, false)
+        .with_mana_cost(free())
+        .from_oracle_text_with_keywords(keywords, text)
+        .id();
+    let mut runner = s.build();
+    if let Some(&first) = gear.first() {
+        equip(&mut runner, first, bearer);
+    }
+    let before: std::collections::HashSet<ObjectId> =
+        runner.state().objects.keys().copied().collect();
+    assert!(try_cast(&mut runner, spell), "conjura {name}");
+    for _ in 0..80 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("sem ação em {:?}", st.waiting_for)),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let mut tokens: Vec<ObjectId> = st
+        .objects
+        .iter()
+        .filter(|(id, o)| !before.contains(id) && o.zone == Zone::Battlefield && o.is_token)
+        .map(|(id, _)| *id)
+        .collect();
+    tokens.sort();
+    let carried = tokens
+        .iter()
+        .map(|token| {
+            gear.iter()
+                .copied()
+                .find(|g| st.objects[g].attached_to.and_then(|t| t.as_object()) == Some(*token))
+        })
+        .collect();
+    (carried, gear)
+}
+
+/// CR 701.3a + CR 608.2c: com dois Equipamentos e nenhum Veículo, Reckless
+/// Crew cria duas fichas e cada uma recebe um Equipamento diferente (um deles
+/// sai da Portadora). O mesmo Equipamento nunca passa de ficha em ficha.
+#[test]
+fn reckless_crew_gives_each_token_a_different_equipment() {
+    let (carried, gear) = equipment_per_token("Reckless Crew", RECKLESS_CREW, &[], 2, 0);
+    assert_eq!(carried.len(), 2, "duas fichas");
+    let mut worn: Vec<ObjectId> = carried.iter().map(|c| c.expect("ficha equipada")).collect();
+    worn.sort();
+    let mut all = gear.clone();
+    all.sort();
+    assert_eq!(worn, all, "cada Equipamento numa ficha");
+}
+
+/// Com dois Equipamentos e um Veículo há três fichas: duas recebem um
+/// Equipamento cada e a terceira fica sem nada (não há um terceiro).
+#[test]
+fn reckless_crew_leaves_a_token_bare_when_the_equipment_runs_out() {
+    let (carried, _) = equipment_per_token("Reckless Crew", RECKLESS_CREW, &[], 2, 1);
+    assert_eq!(carried.len(), 3, "três fichas");
+    assert_eq!(carried.iter().filter(|c| c.is_some()).count(), 2);
+    let mut worn: Vec<ObjectId> = carried.iter().flatten().copied().collect();
+    worn.dedup();
+    assert_eq!(worn.len(), 2, "nenhum Equipamento em duas fichas");
+}
+
+/// CR 701.3a + CR 608.2c: Goldwardens' Gambit cria cinco fichas com ímpeto e
+/// os três Equipamentos vão para três fichas diferentes.
+#[test]
+fn goldwardens_gambit_spreads_the_equipment_over_the_tokens() {
+    let (carried, gear) = equipment_per_token(
+        "Goldwardens' Gambit",
+        GOLDWARDENS_GAMBIT,
+        &["Affinity"],
+        3,
+        0,
+    );
+    assert_eq!(carried.len(), 5, "cinco fichas");
+    let mut worn: Vec<ObjectId> = carried.iter().flatten().copied().collect();
+    worn.sort();
+    let mut all = gear.clone();
+    all.sort();
+    assert_eq!(worn, all, "cada Equipamento numa ficha diferente");
+}

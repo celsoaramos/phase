@@ -11445,6 +11445,15 @@ fn parse_attach_recipient<'a>(text: &'a str, ctx: &mut ParseContext) -> (TargetF
         if parse_gendered_attach_self_recipient(lower.trim()).is_ok() {
             return (TargetFilter::SelfRef, &trimmed[lower.len()..]);
         }
+        // CR 608.2c: inside a per-member iteration ("for each of those tokens,
+        // you may attach an Equipment you control to it"), a bare "it" host
+        // names that iteration's member, the nearest antecedent, not the whole
+        // population the chain's producer made.
+        if parse_neuter_attach_self_recipient(lower.trim()).is_ok() {
+            if let Some(member) = ctx.iterated_member_ref.clone() {
+                return (member, &trimmed[lower.len()..]);
+            }
+        }
         // CR 608.2c: a bare "it" host names what the chain's most recent
         // producer made, whatever the attachment operand is.
         if parse_neuter_attach_self_recipient(lower.trim()).is_ok() && ctx.token_created_in_chain {

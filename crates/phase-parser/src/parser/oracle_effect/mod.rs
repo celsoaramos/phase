@@ -760,15 +760,67 @@ fn body_has_bare_plural_object_pronoun(body: &str) -> bool {
 /// CR 701.3a: true when a per-member iteration body is an attach imperative
 /// ("[you may] attach an Equipment you control to it"). Per-token attachment
 /// of permanents the controller already controls (Goldwardens' Gambit, Reckless
-/// Crew) is chosen for every token and then attached all at once, which a
-/// sequential per-member loop cannot express, so a token population does not
-/// admit it.
+/// Crew) is chosen for every token and then attached all at once: no Equipment
+/// moves between those tokens and none carries two. A token population admits
+/// it with each member's Equipment pool excluding the Equipment already
+/// attached to a member ([`token_population_attach_exclusion`]).
 fn body_is_attach_imperative(body: &str) -> bool {
     let lower = body.to_lowercase();
     nom_on_lower(body, &lower, |input| {
         value((), preceded(opt(tag("you may ")), tag("attach "))).parse(input)
     })
     .is_some()
+}
+
+/// CR 701.3a + CR 608.2c: the population a per-token attach iteration may not
+/// draw its Equipment from. "For each of those tokens, you may attach an
+/// Equipment you control to it" (Goldwardens' Gambit, Reckless Crew) chooses an
+/// Equipment for each token and attaches them all at once, so one Equipment
+/// cannot be moved from token to token as the ability resolves and no token
+/// gets two (rulings 2021-02-05, 2023-02-04). Iterating the tokens one by one
+/// keeps that reading when each iteration's choice excludes an Equipment
+/// already attached to one of those tokens. `Some(population)` only for that
+/// shape: a token-creation population restated by the anaphor, an attach
+/// body, and no plural object pronoun in the body.
+#[inline(never)]
+fn token_population_attach_exclusion(text: &str, clauses: &[ClauseIr]) -> Option<TargetFilter> {
+    let (anaphor, body) = lower::strip_for_each_population_prefix(text)?;
+    if body_has_bare_plural_object_pronoun(&body) || !body_is_attach_imperative(&body) {
+        return None;
+    }
+    admitted_population_producer(clauses)
+        .filter(|producer| {
+            *producer == AdmittedPopulationProducer::CreatedTokens
+                && producer.is_restated_by(&anaphor)
+        })
+        .map(|producer| producer.population_filter())
+}
+
+/// CR 701.3a + CR 608.2c: narrow an iteration's at-resolution attachment
+/// choice to the objects not attached to a member of `population`
+/// ([`token_population_attach_exclusion`]).
+#[inline(never)]
+fn exclude_population_attachments(
+    clause: &mut ParsedEffectClause,
+    population: Option<&TargetFilter>,
+) {
+    let Some(population) = population else {
+        return;
+    };
+    let Effect::Attach {
+        attachment: TargetFilter::Typed(typed),
+        ..
+    } = &mut clause.effect
+    else {
+        return;
+    };
+    typed.properties.push(FilterProp::Not {
+        prop: Box::new(FilterProp::AttachedTo {
+            to: crate::types::ability::AttachmentReferent::Host {
+                filter: Box::new(population.clone()),
+            },
+        }),
+    });
 }
 
 /// CR 608.2c anaphora: substitute `replacement` for the FIRST bare object
@@ -1783,6 +1835,27 @@ impl AdmittedPopulationProducer {
     }
 }
 
+/// CR 608.2c + CR 611.2c: whether `effect` is a grant whose target and every
+/// installed static's affected set are the tokens the chain's latest creation
+/// made (`LastCreated`) — "They gain haste until end of turn" after "Create
+/// five … tokens" (Goldwardens' Gambit).
+fn grant_acts_on_last_created(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::GenericEffect {
+            target,
+            static_abilities,
+            ..
+        } if target
+            .as_ref()
+            .is_none_or(|target| matches!(target, TargetFilter::LastCreated))
+            && !static_abilities.is_empty()
+            && static_abilities
+                .iter()
+                .all(|grant| matches!(grant.affected, Some(TargetFilter::LastCreated)))
+    )
+}
+
 /// CR 608.2c + CR 611.2c: whether `effect` is a grant that acts on the anaphor's
 /// own population without redefining it — a `GenericEffect` with no target of
 /// its own (or the inherited `ParentTarget`) whose every installed static is
@@ -1816,6 +1889,12 @@ enum PopulationWalkStep {
     /// Publishes no population an anaphor could name, or acts only on the
     /// anaphor's own population without redefining it: look through it.
     Transparent,
+    /// CR 608.2c + CR 611.2c: a grant to the tokens the chain's latest
+    /// creation made ("They gain haste until end of turn", target and every
+    /// affected set `LastCreated`). It acts on a token creation's population
+    /// without redefining it, so a token producer is admitted through it; it
+    /// names no other producer's population, so any other producer stops.
+    CreatedTokenGrant,
     /// The population's antecedent, and its shape is admitted.
     Producer(AdmittedPopulationProducer),
     /// Anything else — another population producer (of objects or players),
@@ -1912,8 +1991,11 @@ fn admitted_population_producer(clauses: &[ClauseIr]) -> Option<AdmittedPopulati
     let mut patches: Vec<&ContinuationAst> = Vec::new();
     // CR 608.2c: a token creation's population is published by adjacency —
     // the engine binds it only to the node directly after the token
-    // instruction — so a token producer reached across a transparent instruction is declined.
+    // instruction, looking through grants to those same tokens
+    // (`PopulationWalkStep::CreatedTokenGrant`) — so a token producer reached
+    // across any other transparent instruction is declined.
     let mut passed_transparent = false;
+    let mut passed_token_grant = false;
     for clause in clauses.iter().rev() {
         match &clause.disposition {
             ClauseDisposition::Continue {
@@ -1929,11 +2011,20 @@ fn admitted_population_producer(clauses: &[ClauseIr]) -> Option<AdmittedPopulati
                     patches.clear();
                     patches.extend(followup.as_ref());
                 }
+                PopulationWalkStep::CreatedTokenGrant => {
+                    passed_token_grant = true;
+                    patches.clear();
+                    patches.extend(followup.as_ref());
+                }
                 PopulationWalkStep::Producer(AdmittedPopulationProducer::CreatedTokens)
                     if passed_transparent =>
                 {
                     return None;
                 }
+                PopulationWalkStep::Producer(AdmittedPopulationProducer::CreatedTokens) => {
+                    return Some(AdmittedPopulationProducer::CreatedTokens);
+                }
+                PopulationWalkStep::Producer(_) if passed_token_grant => return None,
                 PopulationWalkStep::Producer(producer) => return Some(producer),
                 PopulationWalkStep::Stop => return None,
             },
@@ -2322,6 +2413,9 @@ fn classify_population_walk_step(
         // anaphor's own population acts on it without redefining it.
         Effect::GenericEffect { .. } if unpatched && grant_acts_on_admitted_population(effect) => {
             PopulationWalkStep::Transparent
+        }
+        Effect::GenericEffect { .. } if unpatched && grant_acts_on_last_created(effect) => {
+            PopulationWalkStep::CreatedTokenGrant
         }
         Effect::RevealUntil {
             filter,
@@ -66918,6 +67012,8 @@ fn parse_effect_chain_ir_body(
         // would likewise be dropped by the generic strip.
         // CR 608.2c: a per-chosen-target body of several steps, parsed whole.
         let mut chosen_target_body_chain: Option<ParsedEffectClause> = None;
+        let population_attach_exclusion =
+            token_population_attach_exclusion(&text, builder.clauses());
         let (
             repeat_for,
             text,
@@ -66996,12 +67092,8 @@ fn parse_effect_chain_ir_body(
             .and_then(|(anaphor, body)| {
                 admitted_population_producer(builder.clauses())
                     .filter(|producer| producer.is_restated_by(&anaphor))
-                    // CR 701.3a: a token population does not claim an attach
-                    // body (`body_is_attach_imperative`).
-                    .filter(|producer| {
-                        *producer != AdmittedPopulationProducer::CreatedTokens
-                            || !body_is_attach_imperative(&body)
-                    })
+                    // CR 701.3a: a token population's attach body keeps its
+                    // Equipment pool apart (`token_population_attach_exclusion`).
                     .map(|producer| (producer, body))
             })
         {
@@ -69034,6 +69126,7 @@ fn parse_effect_chain_ir_body(
         };
         ctx.stamped_delayed_chosen_player = saved_suffix_stamp;
         let mut clause = clause;
+        exclude_population_attachments(&mut clause, population_attach_exclusion.as_ref());
         bind_unless_pay_damage_event_context_amount(&clause.effect, unless_pay.as_mut());
         bind_object_anaphor_past_declared_unless_payer(&mut clause, unless_pay.as_ref(), ctx);
         if inherited_compound_owner_seed.is_some() {
@@ -81191,10 +81284,11 @@ mod token_population_walk_tests {
         assert!(reveal.is_restated_by(&PopulationAnaphor::Pronoun));
     }
 
-    /// The Equipment-attach siblings stay honest gaps; their token
-    /// instruction still parses (reach guard).
+    /// CR 701.3a + CR 608.2c: the Equipment-attach siblings iterate their token
+    /// population, attaching to each member an Equipment that no member
+    /// already carries.
     #[test]
-    fn equipment_attach_siblings_stay_unimplemented() {
+    fn equipment_attach_siblings_attach_one_equipment_per_token() {
         for (name, text, keywords) in [
             (
                 "Goldwardens' Gambit",
@@ -81219,13 +81313,34 @@ mod token_population_walk_tests {
                         .any(|node| matches!(&*node.effect, Effect::Token { .. }))
                 })
                 .unwrap_or_else(|| panic!("{name}: the token instruction parses"));
-            assert!(any_unimplemented(spell), "{name}: {spell:?}");
+            assert!(!any_unimplemented(spell), "{name}: {spell:?}");
+            let attach = chain_nodes(spell)
+                .into_iter()
+                .find(|node| matches!(&*node.effect, Effect::Attach { .. }))
+                .unwrap_or_else(|| panic!("{name}: an attach node: {spell:?}"));
             assert!(
-                !chain_nodes(spell).iter().any(|node| node
+                attach
                     .repeat_for
                     .as_ref()
-                    .is_some_and(QuantityExpr::iterates_published_population)),
-                "{name}: no token population is claimed: {spell:?}"
+                    .is_some_and(QuantityExpr::iterates_published_population),
+                "{name}: the attach iterates the token population: {attach:?}"
+            );
+            assert!(attach.optional, "{name}: each attachment is optional");
+            let Effect::Attach {
+                attachment: TargetFilter::Typed(pool),
+                target,
+                ..
+            } = &*attach.effect
+            else {
+                panic!("{name}: an Equipment pool: {attach:?}");
+            };
+            assert_eq!(target, &TargetFilter::ParentTarget, "{name}: the member");
+            assert!(
+                pool.properties.iter().any(|prop| matches!(
+                    prop,
+                    FilterProp::Not { prop } if matches!(**prop, FilterProp::AttachedTo { .. })
+                )),
+                "{name}: the pool excludes Equipment a member carries: {pool:?}"
             );
         }
         assert!(body_is_attach_imperative(

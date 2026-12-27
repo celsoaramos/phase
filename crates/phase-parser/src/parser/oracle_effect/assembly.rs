@@ -5232,6 +5232,18 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                         {
                             continue;
                         }
+                        // CR 608.2c: in a per-member iteration over the
+                        // published population ("for each of those tokens, you
+                        // may attach an Equipment you control to it"), the
+                        // body's `ParentTarget` is the member the repeat driver
+                        // binds, not the whole set.
+                        if current
+                            .repeat_for
+                            .as_ref()
+                            .is_some_and(QuantityExpr::iterates_published_population)
+                        {
+                            continue;
+                        }
                         // Per-def branch: only a battlefield-recall-shaped leg
                         // enters the carve-out; sibling defs of the same clause
                         // keep today's tracked-set rewrite.

@@ -30628,12 +30628,53 @@ fn bound_token_population_set(node: &ResolvedAbility) -> Option<TrackedSetId> {
 /// population is the consumer even if it is itself a token. A token
 /// creation's population is named only by adjacency: any node between the
 /// instruction and a reader ends it, so a reader further down never captures
-/// the instruction's tokens.
+/// the instruction's tokens — except a grant to those same tokens
+/// ([`grants_only_to_created_tokens`]: "Create five … tokens. They gain haste
+/// until end of turn. For each of those tokens, …", Goldwardens' Gambit),
+/// which acts on the population without redefining it.
 fn token_run_consumer(ability: &ResolvedAbility) -> Option<&ResolvedAbility> {
-    ability
-        .sub_ability
-        .as_deref()
-        .filter(|sub| published_population_set(sub).is_some())
+    let sub = ability.sub_ability.as_deref()?;
+    if published_population_set(sub).is_some() {
+        Some(sub)
+    } else if grants_only_to_created_tokens(sub) {
+        token_run_consumer(sub)
+    } else {
+        None
+    }
+}
+
+/// The mutable form of [`token_run_consumer`], reaching the same node.
+fn token_run_consumer_mut(ability: &mut ResolvedAbility) -> Option<&mut ResolvedAbility> {
+    let sub = ability.sub_ability.as_deref_mut()?;
+    if published_population_set(sub).is_some() {
+        Some(sub)
+    } else if grants_only_to_created_tokens(sub) {
+        token_run_consumer_mut(sub)
+    } else {
+        None
+    }
+}
+
+/// CR 608.2c + CR 611.2c: whether `node` is a plain grant whose target and
+/// every installed static's affected set are the tokens the latest creation
+/// made (`LastCreated`), so it names no population of its own.
+fn grants_only_to_created_tokens(node: &ResolvedAbility) -> bool {
+    node.repeat_for.is_none()
+        && node.condition.is_none()
+        && matches!(
+            &node.effect,
+            Effect::GenericEffect {
+                static_abilities,
+                target,
+                ..
+            } if target
+                .as_ref()
+                .is_none_or(|target| matches!(target, TargetFilter::LastCreated))
+                && !static_abilities.is_empty()
+                && static_abilities
+                    .iter()
+                    .all(|grant| matches!(grant.affected, Some(TargetFilter::LastCreated)))
+        )
 }
 
 /// CR 111.1 + CR 608.2c: add `created` to a token instruction's population, in
@@ -30684,10 +30725,7 @@ fn rebind_token_population(
     Some(rebound_ability(ability, |rebound| {
         if let Some(Some(QuantityExpr::Ref {
             qty: QuantityRef::ObjectCount { filter },
-        })) = rebound
-            .sub_ability
-            .as_deref_mut()
-            .map(|consumer| consumer.repeat_for.as_mut())
+        })) = token_run_consumer_mut(rebound).map(|consumer| consumer.repeat_for.as_mut())
         {
             *filter = token_population_on_battlefield(owned);
         }
@@ -30709,7 +30747,16 @@ fn rebind_token_population(
 /// the ledger, which persists across resolutions, never reaches a reveal's
 /// population. The union is idempotent.
 fn join_token_population_on_resume(state: &mut GameState, chain: &ResolvedAbility) {
-    if let Some(set) = bound_token_population_set(chain) {
+    // CR 608.2c: a grant to the created tokens parked ahead of the consumer
+    // ([`token_run_consumer`]) is looked through.
+    let mut head = chain;
+    while grants_only_to_created_tokens(head) {
+        match head.sub_ability.as_deref() {
+            Some(sub) => head = sub,
+            None => return,
+        }
+    }
+    if let Some(set) = bound_token_population_set(head) {
         let created = state.last_created_token_ids.clone();
         extend_token_population(state, set, &created);
     }
@@ -47641,10 +47688,43 @@ mod tests {
             "a non-token ends the instruction's reach"
         );
 
-        let broken = chain_of(cat_token_node(), vec![cat_token_node(), consumer]);
+        let broken = chain_of(cat_token_node(), vec![cat_token_node(), consumer.clone()]);
         assert!(
             token_run_consumer(&broken).is_none(),
             "a Token node between the instruction and the reader ends it"
+        );
+
+        // CR 608.2c + CR 611.2c: a grant to those same tokens ("They gain
+        // haste until end of turn", Goldwardens' Gambit) is looked through.
+        let haste = |affected: TargetFilter| {
+            ResolvedAbility::new(
+                Effect::GenericEffect {
+                    static_abilities: vec![StaticDefinition::continuous().affected(affected)],
+                    duration: None,
+                    target: None,
+                    end_cost: None,
+                },
+                vec![],
+                ObjectId(1),
+                PlayerId(0),
+            )
+        };
+        let granted = chain_of(
+            cat_token_node(),
+            vec![haste(TargetFilter::LastCreated), consumer.clone()],
+        );
+        assert_eq!(
+            token_run_consumer(&granted).map(|node| node.effect.clone()),
+            Some(consumer.effect.clone()),
+            "a grant to the created tokens does not end the reach"
+        );
+        let foreign = chain_of(
+            cat_token_node(),
+            vec![haste(TargetFilter::SelfRef), consumer],
+        );
+        assert!(
+            token_run_consumer(&foreign).is_none(),
+            "a grant to anything else ends it"
         );
     }
 
