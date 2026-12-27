@@ -753,3 +753,236 @@ fn two_leonin_arbiters_need_a_payment_each() {
     board.cast_scrying(P1);
     assert_eq!(board.land_zone(P1), Zone::Library);
 }
+
+// --- Extract Brain / hand-owner choice of the cards shown -----------------------
+
+const EXTRACT_BRAIN: &str = "Target opponent chooses X cards from their hand. Look at those cards. You may cast a spell from among them without paying its mana cost.";
+const BLACKMAIL: &str = "Target player reveals three cards from their hand and you choose one of them. That player discards that card.";
+const DIVINATION: &str = "Draw two cards.";
+const SHOCK: &str = "Shock deals 2 damage to any target.";
+
+/// What each prompt of a hand-choice resolution offered, in order.
+#[derive(Default, Debug)]
+struct HandChoiceLog {
+    /// `(player, cards offered, cards to pick)` of each owner's choice of which
+    /// cards are shown.
+    owner_picks: Vec<(PlayerId, Vec<ObjectId>, u32)>,
+    /// Cards offered to the controller afterwards (the cast pick or the
+    /// "you choose one of them" pick).
+    controller_offers: Vec<Vec<ObjectId>>,
+}
+
+/// Casts `spell` (P0) at `target_player`, answering each prompt: X, the
+/// target, the owner's pick (`owner_shows`), and the controller's pick
+/// (`controller_takes`, accepting a "may").
+fn resolve_hand_choice(
+    runner: &mut GameRunner,
+    spell: ObjectId,
+    x: u32,
+    target_player: PlayerId,
+    owner_shows: &[ObjectId],
+    controller_takes: ObjectId,
+) -> HandChoiceLog {
+    use engine::types::game_state::RevealChoiceRole;
+    let mut log = HandChoiceLog::default();
+    {
+        let pool = &mut runner.state_mut().players[0].mana_pool;
+        for _ in 0..x {
+            pool.add(engine::types::mana::ManaUnit::new(
+                engine::types::mana::ManaType::Colorless,
+                ObjectId(0),
+                false,
+                vec![],
+            ));
+        }
+    }
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..40 {
+        let state = runner.state();
+        if state.stack.is_empty() && matches!(state.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &state.waiting_for {
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: x },
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Player(target_player)),
+            },
+            WaitingFor::RevealChoice {
+                player,
+                cards,
+                cardinality,
+                role: RevealChoiceRole::ShowSelection { .. },
+                ..
+            } => {
+                let engine::types::ability::ObjectSelectionCardinality::Exactly { count } =
+                    cardinality
+                else {
+                    panic!("an exact owner pick: {cardinality:?}")
+                };
+                log.owner_picks.push((*player, cards.clone(), *count));
+                GameAction::SelectCards {
+                    cards: owner_shows.to_vec(),
+                }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(state);
+                let offered: Vec<ObjectId> = actions
+                    .iter()
+                    .filter_map(|action| match action {
+                        GameAction::SelectCards { cards } if cards.len() == 1 => Some(cards[0]),
+                        _ => None,
+                    })
+                    .collect();
+                if !offered.is_empty() {
+                    log.controller_offers.push(offered);
+                    GameAction::SelectCards {
+                        cards: vec![controller_takes],
+                    }
+                } else {
+                    actions
+                        .iter()
+                        .find(|action| {
+                            matches!(action, GameAction::DecideOptionalEffect { accept: true })
+                        })
+                        .or_else(|| actions.first())
+                        .cloned()
+                        .unwrap_or_else(|| panic!("no answer at {:?}", state.waiting_for))
+                }
+            }
+        };
+        act(runner, action);
+    }
+    log
+}
+
+struct HandBoard {
+    runner: GameRunner,
+    spell: ObjectId,
+    divination: ObjectId,
+    shock: ObjectId,
+    bear: ObjectId,
+    plains: ObjectId,
+}
+
+/// Three players. P1 holds Divination, Shock, a creature card and a land.
+fn hand_board(spell_name: &str, oracle: &str, x_cost: bool) -> HandBoard {
+    let mut sc = GameScenario::new_n_player(3, 7);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, spell_name, false, oracle)
+        .with_mana_cost(if x_cost {
+            ManaCost::Cost {
+                shards: vec![ManaCostShard::X],
+                generic: 0,
+            }
+        } else {
+            free_cost()
+        })
+        .id();
+    let divination = sc
+        .add_spell_to_hand_from_oracle(P1, "Divination", false, DIVINATION)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 2,
+        })
+        .id();
+    let shock = sc
+        .add_spell_to_hand_from_oracle(P1, "Shock", true, SHOCK)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 0,
+        })
+        .id();
+    let bear = sc.add_creature_to_hand(P1, "Grizzly Bears", 2, 2).id();
+    let plains = sc.add_land_to_hand(P1, "Plains").id();
+    for _ in 0..4 {
+        sc.add_card_to_library_top(P0, "Library Card");
+    }
+    HandBoard {
+        runner: sc.build(),
+        spell,
+        divination,
+        shock,
+        bear,
+        plains,
+    }
+}
+
+#[test]
+fn extract_brain_casts_only_from_the_cards_the_opponent_chose() {
+    let mut board = hand_board("Extract Brain", EXTRACT_BRAIN, true);
+    let p0_hand = hand_size(&board.runner, P0);
+    let log = resolve_hand_choice(
+        &mut board.runner,
+        board.spell,
+        2,
+        P1,
+        &[board.divination, board.plains],
+        board.divination,
+    );
+    // CR 701.20a: the opponent chooses which two of their four cards.
+    assert_eq!(log.owner_picks.len(), 1, "{log:?}");
+    let (picker, offered, count) = &log.owner_picks[0];
+    assert_eq!((*picker, offered.len(), *count), (P1, 4, 2));
+    let state = board.runner.state();
+    // Control: Shock and the creature card were not chosen, and a land is not
+    // a spell — only Divination may be cast.
+    assert_eq!(log.controller_offers, vec![vec![board.divination]]);
+    // CR 608.2g: P0 casts it free; it draws P0 two cards and goes to its
+    // owner's graveyard.
+    assert_eq!(hand_size(&board.runner, P0), p0_hand - 1 + 2);
+    assert_eq!(state.objects[&board.divination].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&board.divination].owner, P1);
+    for card in [board.shock, board.bear, board.plains] {
+        assert_eq!(state.objects[&card].zone, Zone::Hand);
+    }
+}
+
+#[test]
+fn extract_brain_with_x_at_least_the_hand_shows_the_whole_hand() {
+    let mut board = hand_board("Extract Brain", EXTRACT_BRAIN, true);
+    let log = resolve_hand_choice(&mut board.runner, board.spell, 5, P1, &[], board.shock);
+    // CR 609.3: with fewer cards than X, all of them are chosen — no prompt.
+    assert!(log.owner_picks.is_empty(), "{log:?}");
+    let mut offered = log.controller_offers.concat();
+    offered.sort();
+    // Every spell card of the hand (the creature card too); never the land.
+    let mut spells = vec![board.divination, board.shock, board.bear];
+    spells.sort();
+    assert_eq!(offered, spells);
+}
+
+#[test]
+fn blackmail_lets_the_revealing_player_choose_the_three_cards() {
+    let mut board = hand_board("Blackmail", BLACKMAIL, false);
+    let log = resolve_hand_choice(
+        &mut board.runner,
+        board.spell,
+        0,
+        P1,
+        &[board.divination, board.bear, board.plains],
+        board.bear,
+    );
+    // CR 701.20a: P1 chooses which three of four cards to reveal.
+    assert_eq!(log.owner_picks.len(), 1, "{log:?}");
+    assert_eq!((log.owner_picks[0].0, log.owner_picks[0].2), (P1, 3));
+    // P0 then chooses among exactly the revealed cards — never Shock.
+    let mut offered = log.controller_offers.concat();
+    offered.sort();
+    let mut revealed = vec![board.divination, board.bear, board.plains];
+    revealed.sort();
+    assert_eq!(offered, revealed);
+    let state = board.runner.state();
+    assert_eq!(state.objects[&board.bear].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&board.shock].zone, Zone::Hand);
+}

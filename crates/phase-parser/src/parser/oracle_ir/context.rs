@@ -1476,6 +1476,11 @@ pub struct ParseContext {
     /// scan, but for the hand-reveal producer shape. `None` when no such
     /// producer exists in this chain, or during standalone clause parsing.
     pub chain_prior_hand_reveal_target: Option<TargetFilter>,
+    /// CR 701.20a + CR 608.2c: the count of that hand reveal when it showed
+    /// only some cards ("chooses X cards from their hand. Look at those
+    /// cards."), so "from among them" names the shown cards rather than the
+    /// whole hand. `None` for a whole-hand reveal or no reveal.
+    pub chain_prior_hand_reveal_count: Option<crate::types::ability::QuantityExpr>,
     /// CR 608.2c: The object POPULATION established by a mass ("each …") effect in
     /// an earlier clause of this same chain — Ardbert, Warrior of Darkness:
     /// "put a +1/+1 counter on each legendary creature you control. They gain

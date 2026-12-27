@@ -117,6 +117,7 @@ pub fn resolve(
         decline_runs_continuation: true,
         cardinality: crate::types::ability::ObjectSelectionCardinality::SINGLE,
         pending_mana_ability: None,
+        role: crate::types::game_state::RevealChoiceRole::ChooseAmongShown,
     };
 
     events.push(GameEvent::EffectResolved {

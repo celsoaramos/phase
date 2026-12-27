@@ -1090,6 +1090,8 @@ export function RevealModal({ data }: { data: RevealChoice["data"] }) {
   const exactCount =
     data.cardinality === "AnyNumber" ? null : (data.cardinality?.Exactly.count ?? 1);
   const isAnyNumber = exactCount === null;
+  // CR 701.20a: the engine marks the hand owner's pick of which cards to show.
+  const isShowSelection = typeof data.role === "object" && "ShowSelection" in data.role;
   const canConfirm = exactCount === null || selected.length === exactCount;
 
   const handleConfirm = useCallback(() => {
@@ -1123,7 +1125,7 @@ export function RevealModal({ data }: { data: RevealChoice["data"] }) {
   return (
     <ChoiceOverlay
       title={
-        isOptional || isAnyNumber
+        isOptional || isAnyNumber || isShowSelection
           ? t("cardChoice.reveal.titleReveal")
           : t("cardChoice.reveal.titleOpponentHand")
       }

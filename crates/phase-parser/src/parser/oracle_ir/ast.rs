@@ -615,6 +615,10 @@ pub(crate) enum ContinuationAst {
     /// library-to-hand search continuation are already represented by the intrinsic
     /// SearchDestination + reveal flag and should be absorbed.
     SearchResultClauseHandled,
+    /// CR 701.20e: "Look at those cards." after a hand-owner choice the
+    /// controller already looks at ("Target opponent chooses X cards from their
+    /// hand.") restates that look and is absorbed.
+    LookAtShownHandCardsRestated,
     /// "Exile it face down" after a SearchLibrary. The preceding search
     /// definition carries a typed delivery intent rather than a battlefield
     /// face-down profile marker.

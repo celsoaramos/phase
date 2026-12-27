@@ -127881,3 +127881,59 @@ fn and_if_chained_target_conditions_form_one_guard() {
     assert_eq!(typed.controller, Some(ControllerRef::SourceChosenPlayer));
     assert!(typed.properties.is_empty());
 }
+
+/// CR 701.20a + CR 701.20e + CR 608.2c: "Target opponent chooses X cards from
+/// their hand. Look at those cards." is one counted look (the owner chooses,
+/// the controller looks), and "from among them" casts only from the cards it
+/// showed, not the rest of that hand. Control: a whole-hand reveal keeps the
+/// whole-hand binding.
+#[test]
+fn owner_chosen_counted_look_binds_from_among_them_to_the_shown_cards() {
+    let def = parse_effect_chain(
+        "Target opponent chooses X cards from their hand. Look at those cards. You may cast a spell from among them without paying its mana cost.",
+        AbilityKind::Spell,
+    );
+    let Effect::RevealHand {
+        count: Some(_),
+        reveal: false,
+        card_filter: TargetFilter::None,
+        ..
+    } = &*def.effect
+    else {
+        panic!("a counted look, got {:?}", def.effect);
+    };
+    let cast = def.sub_ability.as_deref().expect("the cast instruction");
+    let Effect::CastFromZone {
+        target: TargetFilter::Typed(typed),
+        without_paying_mana_cost: true,
+        ..
+    } = &*cast.effect
+    else {
+        panic!("a free cast, got {:?}", cast.effect);
+    };
+    assert!(typed
+        .properties
+        .contains(&FilterProp::InZone { zone: Zone::Hand }));
+    assert!(typed
+        .properties
+        .iter()
+        .any(|prop| matches!(prop, FilterProp::InTrackedSet { .. })));
+    assert!(cast.sub_ability.is_none(), "the look sentence is absorbed");
+
+    let whole = parse_effect_chain(
+        "Target opponent reveals their hand. You may cast an instant or sorcery spell from among those cards without paying its mana cost.",
+        AbilityKind::Spell,
+    );
+    let cast = whole.sub_ability.as_deref().expect("the cast instruction");
+    let Effect::CastFromZone {
+        target: TargetFilter::Typed(typed),
+        ..
+    } = &*cast.effect
+    else {
+        panic!("a cast, got {:?}", cast.effect);
+    };
+    assert!(!typed
+        .properties
+        .iter()
+        .any(|prop| matches!(prop, FilterProp::InTrackedSet { .. })));
+}

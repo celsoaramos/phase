@@ -2653,6 +2653,7 @@ mod tests {
             decline_runs_continuation: false,
             cardinality: crate::types::ability::ObjectSelectionCardinality::SINGLE,
             pending_mana_ability: None,
+            role: crate::types::game_state::RevealChoiceRole::ChooseAmongShown,
         };
         let may = WaitingFor::OptionalEffectChoice {
             player,

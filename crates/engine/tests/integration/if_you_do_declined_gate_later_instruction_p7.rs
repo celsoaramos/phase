@@ -136,6 +136,16 @@ fn drive(
                     cards: cards.into_iter().take(count).collect(),
                 })
             }
+            // CR 701.20a: "reveals X cards from their hand" — the revealing
+            // player chooses which X when they hold more.
+            WaitingFor::RevealChoice {
+                cards,
+                role: engine::types::game_state::RevealChoiceRole::ShowSelection { .. },
+                cardinality: engine::types::ability::ObjectSelectionCardinality::Exactly { count },
+                ..
+            } => runner.act(GameAction::SelectCards {
+                cards: cards.into_iter().take(count as usize).collect(),
+            }),
             // Until the optional action is offered, an empty stack only means
             // the trigger has not happened yet (combat damage, a death).
             WaitingFor::Priority { .. } if offered && runner.state().stack.is_empty() => {
