@@ -4575,6 +4575,20 @@ pub(crate) fn lower_trigger_ir_with_provenance(
         }
     }
 
+    // CR 303.4f + CR 603.6a: "When this Aura enters attached to a creature,
+    // each other nontoken creature you control becomes a copy of that
+    // creature" (Infinite Reflection). The head names the permanent the Aura
+    // entered attached to, so the body's "that creature" copy source is the
+    // Aura's host and "each other" is relative to that host.
+    if matches!(def.valid_card, Some(TargetFilter::SelfRef))
+        && trigger_head_enters_attached(&ir.source_text.to_lowercase())
+    {
+        if let Some(execute) = def.execute.as_deref_mut() {
+            bind_copy_source_anaphor_to_attached_host(execute);
+            retarget_each_other_to_attached_host_in_ability(execute);
+        }
+    }
+
     // CR 120.1 + CR 109.4 + CR 608.2c: An ACTIVE-voice damage trigger with an
     // OBJECT recipient makes "that creature's controller" / "its controller"
     // the controller of the damage RECIPIENT. Both `ParentTargetController` and
@@ -9529,6 +9543,38 @@ fn retarget_each_other_to_attached_host_in_effect(effect: &mut Effect) {
         return;
     };
     *filter = exclude_attached_host_in_filter(filter);
+}
+
+/// CR 303.4f + CR 603.6a: whether the trigger head (before the first comma)
+/// is "... enters attached to a ...".
+fn trigger_head_enters_attached(source_lower: &str) -> bool {
+    let head = take_until::<_, _, OracleError<'_>>(",")
+        .parse(source_lower)
+        .map_or(source_lower, |(_, head)| head);
+    scan_preceded(head, |input| {
+        tag::<_, _, OracleError<'_>>("enters attached to a").parse(input)
+    })
+    .is_some()
+}
+
+/// CR 303.4 + CR 707.2: "becomes a copy of that creature" after "enters
+/// attached to a creature" copies the attachment host, and "each other
+/// <type>" recipients exclude that host rather than the Aura.
+fn bind_copy_source_anaphor_to_attached_host(def: &mut AbilityDefinition) {
+    if let Effect::BecomeCopy {
+        target, recipient, ..
+    } = &mut *def.effect
+    {
+        if matches!(target, TargetFilter::ParentTarget) {
+            *target = TargetFilter::AttachedTo;
+            if let crate::types::ability::CopyRecipient::Untargeted(filter) = recipient {
+                *filter = exclude_attached_host_in_filter(filter);
+            }
+        }
+    }
+    if let Some(sub) = def.sub_ability.as_deref_mut() {
+        bind_copy_source_anaphor_to_attached_host(sub);
+    }
 }
 
 /// Walk an ability tree (effect + `sub_ability`/`else_ability` chains) applying

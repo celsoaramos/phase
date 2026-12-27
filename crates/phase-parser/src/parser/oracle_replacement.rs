@@ -354,6 +354,11 @@ fn parse_replacement_line_inner(
         return Some(def);
     }
 
+    // --- "<entrants> enter as a copy of <fixed source>" (Essence of the Wild) ---
+    if let Some(def) = parse_entrants_enter_as_copy(&norm_lower, &text) {
+        return Some(def);
+    }
+
     // --- "You may have ~ enter as a copy of [filter]" (clone replacement) ---
     // CR 707.9: "Enter as a copy" is a replacement effect modifying the ETB event.
     match parse_clone_replacement(&norm_lower, &text, card_name) {
@@ -4549,6 +4554,52 @@ fn parse_clone_replacement(
             .description(original_text.to_string()),
         history,
     }))
+}
+
+/// CR 614.1c + CR 707.2: "<entrants> enter as a copy of <fixed source>" — a
+/// static replacement that makes other permanents enter as copies of an object
+/// fixed by the replacement's source: the source itself ("Creatures you
+/// control enter as a copy of Essence of the Wild") or the permanent the
+/// source is attached to ("Nontoken creatures you control enter as a copy of
+/// enchanted creature", Infinite Reflection, CR 303.4). No choice is made, so
+/// the replacement is mandatory and its copy source is bound at application
+/// (`fixed_entry_copy_source`).
+fn parse_entrants_enter_as_copy(norm_lower: &str, text: &str) -> Option<ReplacementDefinition> {
+    let (filter, rest) = parse_type_phrase_folding(norm_lower);
+    if filter == TargetFilter::Typed(TypedFilter::default()) {
+        return None;
+    }
+    let (rest, _) = tag::<_, _, OracleError<'_>>("enter as a copy of ")
+        .parse(rest.trim_start())
+        .ok()?;
+    let (rest, source) = alt((
+        value(TargetFilter::SelfRef, tag::<_, _, OracleError<'_>>("~")),
+        value(TargetFilter::AttachedTo, tag("enchanted creature")),
+    ))
+    .parse(rest)
+    .ok()?;
+    let (rest, _) = opt(tag::<_, _, OracleError<'_>>(".")).parse(rest).ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let copy = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::BecomeCopy {
+            target: source,
+            recipient: crate::types::ability::CopyRecipient::Source,
+            duration: None,
+            mana_value_limit: None,
+            additional_modifications: Vec::new(),
+        },
+    )
+    .description(text.to_string());
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(copy)
+            .valid_card(filter)
+            .destination_zone(Zone::Battlefield)
+            .description(text.to_string()),
+    )
 }
 
 /// Locate the clone-verb phrase in a normalised Oracle line and return
@@ -32009,6 +32060,51 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
     }
 
     // ── Clone replacement tests ──
+
+    /// CR 614.1c + CR 707.2: "<entrants> enter as a copy of <fixed source>"
+    /// is a mandatory Moved replacement on the entrants, copying the source
+    /// itself or the permanent the source is attached to.
+    #[test]
+    fn entrants_enter_as_copy_of_a_fixed_source() {
+        for (line, source, entrants) in [
+            (
+                "creatures you control enter as a copy of ~.",
+                TargetFilter::SelfRef,
+                TargetFilter::Typed(TypedFilter::creature().controller(ControllerRef::You)),
+            ),
+            (
+                "nontoken creatures you control enter as a copy of enchanted creature.",
+                TargetFilter::AttachedTo,
+                TargetFilter::Typed(
+                    TypedFilter::creature()
+                        .controller(ControllerRef::You)
+                        .properties(vec![FilterProp::NonToken]),
+                ),
+            ),
+        ] {
+            let def = parse_entrants_enter_as_copy(line, line).expect(line);
+            assert_eq!(def.event, ReplacementEvent::Moved, "{line}");
+            assert!(matches!(def.mode, ReplacementMode::Mandatory), "{line}");
+            assert_eq!(def.valid_card, Some(entrants), "{line}");
+            assert_eq!(def.destination_zone, Some(Zone::Battlefield), "{line}");
+            let execute = def.execute.as_deref().expect("execute");
+            assert!(
+                matches!(
+                    &*execute.effect,
+                    Effect::BecomeCopy { target, recipient: crate::types::ability::CopyRecipient::Source, .. }
+                        if *target == source
+                ),
+                "{line}: {:?}",
+                execute.effect
+            );
+        }
+        // A self-entry clone is a choice, not this class.
+        assert!(parse_entrants_enter_as_copy(
+            "you may have ~ enter as a copy of any creature on the battlefield.",
+            "",
+        )
+        .is_none());
+    }
 
     #[test]
     fn clone_creature_basic() {

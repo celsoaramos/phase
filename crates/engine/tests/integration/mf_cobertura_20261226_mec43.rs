@@ -4688,3 +4688,140 @@ fn master_warcraft_declarations_are_answerable_from_ai_legal_actions_in_four_pla
         "{declarations:?}"
     );
 }
+
+const INFINITE_REFLECTION: &str = "Enchant creature\nWhen this Aura enters attached to a creature, each other nontoken creature you control becomes a copy of that creature.\nNontoken creatures you control enter as a copy of enchanted creature.";
+const ESSENCE_OF_THE_WILD: &str = "Creatures you control enter as a copy of Essence of the Wild.";
+
+/// Pass priority until the stack is empty and P0 holds priority again.
+fn settle_stack(runner: &mut GameRunner) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    for _ in 0..40 {
+        match runner.state().waiting_for {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            ref other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("stack did not settle");
+}
+
+fn name_and_pt(runner: &GameRunner, id: ObjectId) -> (String, Option<i32>, Option<i32>) {
+    let obj = &runner.state().objects[&id];
+    (obj.name.clone(), obj.power, obj.toughness)
+}
+
+/// Gives P1 priority in its own precombat main phase.
+fn hand_turn_to_p1(runner: &mut GameRunner) {
+    use engine::types::game_state::WaitingFor;
+    let state = runner.state_mut();
+    state.active_player = P1;
+    state.priority_player = P1;
+    state.waiting_for = WaitingFor::Priority { player: P1 };
+}
+
+/// CR 614.1c + CR 707.2: P0's creature spells enter as copies of Essence of
+/// the Wild; P1's do not.
+#[test]
+fn essence_of_the_wild_makes_your_creatures_enter_as_copies() {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_from_oracle(P0, "Essence of the Wild", 6, 6, ESSENCE_OF_THE_WILD)
+        .with_subtypes(vec!["Avatar"]);
+    let bear = sc.add_creature_to_hand(P0, "Grizzly Bears", 2, 2).id();
+    let p1_bear = sc.add_creature_to_hand(P1, "Runeclaw Bear", 2, 2).id();
+    let mut runner = sc.build();
+    runner.cast(bear).free_cast().resolve();
+    settle_stack(&mut runner);
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Battlefield);
+    assert_eq!(
+        name_and_pt(&runner, bear),
+        ("Essence of the Wild".to_string(), Some(6), Some(6))
+    );
+    hand_turn_to_p1(&mut runner);
+    runner.cast(p1_bear).free_cast().resolve();
+    assert_eq!(runner.state().objects[&p1_bear].zone, Zone::Battlefield);
+    assert_eq!(
+        name_and_pt(&runner, p1_bear),
+        ("Runeclaw Bear".to_string(), Some(2), Some(2)),
+        "an opponent's creature enters as itself"
+    );
+}
+
+#[test]
+fn essence_of_the_wild_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Essence of the Wild",
+            &[],
+            &["Creature"],
+            &["Avatar"],
+            ESSENCE_OF_THE_WILD
+        ),
+        Vec::<String>::new()
+    );
+}
+
+/// CR 303.4 + CR 707.2 + CR 614.1c: Infinite Reflection enchants P0's 4/4
+/// Brute. Its enter trigger turns P0's other nontoken creature into a Brute
+/// (P1's creature is untouched), and P0's next creature spell enters as a
+/// Brute.
+#[test]
+fn infinite_reflection_copies_the_enchanted_creature_now_and_on_entry() {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let brute = sc.add_creature(P0, "Brute", 4, 4).id();
+    let scout = sc.add_creature(P0, "Scout", 1, 1).id();
+    let p1_bear = sc.add_creature(P1, "Runeclaw Bear", 2, 2).id();
+    let reflection = sc
+        .add_enchantment_to_hand_from_oracle(P0, "Infinite Reflection", INFINITE_REFLECTION)
+        .with_subtypes(vec!["Aura"])
+        .from_oracle_text_with_keywords(&["Enchant"], INFINITE_REFLECTION)
+        .id();
+    let bear = sc.add_creature_to_hand(P0, "Grizzly Bears", 2, 2).id();
+    let mut runner = sc.build();
+    runner
+        .cast(reflection)
+        .free_cast()
+        .target_object(brute)
+        .resolve();
+    settle_stack(&mut runner);
+    assert_eq!(runner.state().objects[&reflection].zone, Zone::Battlefield);
+    assert_eq!(
+        name_and_pt(&runner, scout),
+        ("Brute".to_string(), Some(4), Some(4)),
+        "the other nontoken creature becomes a copy"
+    );
+    assert_eq!(
+        name_and_pt(&runner, brute),
+        ("Brute".to_string(), Some(4), Some(4))
+    );
+    assert_eq!(
+        name_and_pt(&runner, p1_bear),
+        ("Runeclaw Bear".to_string(), Some(2), Some(2)),
+        "an opponent's creature is not copied"
+    );
+    runner.cast(bear).free_cast().resolve();
+    settle_stack(&mut runner);
+    assert_eq!(
+        name_and_pt(&runner, bear),
+        ("Brute".to_string(), Some(4), Some(4)),
+        "a nontoken creature enters as a copy of the enchanted creature"
+    );
+}
+
+#[test]
+fn infinite_reflection_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Infinite Reflection",
+            &["Enchant"],
+            &["Enchantment"],
+            &["Aura"],
+            INFINITE_REFLECTION
+        ),
+        Vec::<String>::new()
+    );
+}
