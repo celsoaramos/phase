@@ -35267,6 +35267,12 @@ pub enum PileSource {
     /// (Boneyard Parley shape). The eligible set is derived from
     /// `linked_exile_cards_for_source` keyed on the ability's source.
     ExiledThisWay,
+    /// CR 700.3 + CR 406.3: Earlier instructions of the same resolution
+    /// already exiled the cards "in a face-down pile" and "in a face-up pile"
+    /// (Abstract Performance), so there is no partition step: pile A is the
+    /// face-down cards exiled this way and pile B the face-up ones. The
+    /// facing is what names each pile in the card's text.
+    ExiledThisWayByFacing,
 }
 
 /// Default pile source is Battlefield (backward-compatible with Make an Example).

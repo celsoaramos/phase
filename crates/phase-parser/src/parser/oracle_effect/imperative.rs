@@ -17216,6 +17216,25 @@ fn parse_exile_card_from_top_for_each_suffix(after_lib: &str) -> QuantityExpr {
 
 fn strip_exile_top_face_down(after_lib: &str) -> (&str, bool) {
     let trimmed = after_lib.trim_start();
+    // CR 700.3 + CR 406.3: "in a face-down pile" / "in a face-up pile" (and
+    // "in another … pile") — the facing of the pile these cards form. A later
+    // "one of those piles" reads the piles by that facing.
+    if let Ok((rest, face_down)) = preceded(
+        (
+            tag::<_, _, OracleError<'_>>("in "),
+            alt((tag("a "), tag("another "))),
+        ),
+        terminated(
+            alt((value(true, tag("face-down")), value(false, tag("face-up")))),
+            tag(" pile"),
+        ),
+    )
+    .parse(trimmed)
+    {
+        if matches!(rest.chars().next(), None | Some('.') | Some(',')) {
+            return (rest, face_down);
+        }
+    }
     if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("face down").parse(trimmed) {
         // Word-boundary check after the nom tag accepted: clause
         // terminators (EOF, '.', ',') or a separator (' ') keep us from

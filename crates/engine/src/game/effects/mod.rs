@@ -7868,6 +7868,13 @@ fn waits_for_resolution_choice(waiting_for: &WaitingFor) -> bool {
             // CR 608.2c: riders run after the choice.
             | WaitingFor::EmpowerJaceChoice { .. }
             | WaitingFor::MemberOrderChoice { .. }
+            // CR 700.3 + CR 608.2c: the instructions after a pile choice
+            // ("Look at the cards in the other pile. You may cast a spell from
+            // among them…" — Abstract Performance) act on the piles as chosen,
+            // so they wait for the partition and the choice.
+            | WaitingFor::SeparatePilesChooseOpponent { .. }
+            | WaitingFor::SeparatePilesPartition { .. }
+            | WaitingFor::SeparatePilesChoice { .. }
     )
 }
 

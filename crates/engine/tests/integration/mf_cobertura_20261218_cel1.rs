@@ -38833,3 +38833,130 @@ fn chaos_dragon_cant_attack_the_opponents_with_the_highest_roll() {
     }
     assert!(saw_barred && saw_free, "as sementes cobrem os dois casos");
 }
+
+// ---------------------------------------------------------------------------
+// Abstract Performance — "Exile the top four cards of your library in a
+// face-down pile, then exile the top four cards of your library in a face-up
+// pile. An opponent chooses one of those piles. Put that pile into your
+// graveyard. Look at the cards in the other pile. You may cast a spell from
+// among them without paying its mana cost. Put the rest into your hand."
+// ---------------------------------------------------------------------------
+
+const ABSTRACT_PERFORMANCE: &str = "Exile the top four cards of your library in a face-down pile, then exile the top four cards of your library in a face-up pile. An opponent chooses one of those piles. Put that pile into your graveyard. Look at the cards in the other pile. You may cast a spell from among them without paying its mana cost. Put the rest into your hand.";
+
+/// Três jogadores; a biblioteca de P0 tem oito criaturas de valor de mana 3
+/// (as quatro do topo formam a pilha virada para baixo). P0 escolhe P2 para
+/// escolher a pilha; P2 escolhe `pile`. P0 conjura de graça a primeira carta
+/// oferecida. Devolve as cartas das pilhas (A = virada para baixo, B = para
+/// cima), o runner e quantas cartas a janela de conjuração ofereceu.
+fn abstract_performance(
+    pile: engine::types::game_state::PileSide,
+) -> (Vec<ObjectId>, Vec<ObjectId>, GameRunner, usize) {
+    use engine::types::game_state::CastOfferKind;
+    const P2: PlayerId = PlayerId(2);
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Abstract Performance", false)
+        .from_oracle_text(ABSTRACT_PERFORMANCE)
+        .with_mana_cost(free())
+        .id();
+    // `add_creature_to_library_top` empilha: a última criada fica no topo.
+    let mut library: Vec<ObjectId> = (0..8)
+        .map(|i| {
+            s.add_creature_to_library_top(P0, &format!("Urso {i}"), 2, 2)
+                .with_mana_cost(generic(3))
+                .id()
+        })
+        .collect();
+    library.reverse();
+    let (face_down, face_up) = (library[..4].to_vec(), library[4..].to_vec());
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura");
+    let mut offered = None;
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::SeparatePilesChooseOpponent {
+                player, candidates, ..
+            } => {
+                assert_eq!(*player, P0, "quem conjurou escolhe o oponente");
+                assert_eq!(candidates.len(), 2);
+                GameAction::ChoosePileOpponent { opponent: P2 }
+            }
+            WaitingFor::SeparatePilesChoice {
+                player, current, ..
+            } => {
+                assert_eq!(*player, P2, "o oponente escolhido escolhe a pilha");
+                assert_eq!(
+                    current.pile_a.iter().copied().collect::<Vec<_>>(),
+                    face_down
+                );
+                assert_eq!(current.pile_b.iter().copied().collect::<Vec<_>>(), face_up);
+                GameAction::ChoosePile { pile }
+            }
+            WaitingFor::CastOffer {
+                kind: CastOfferKind::FreeCastWindow { candidates, .. },
+                ..
+            } => {
+                offered.get_or_insert(candidates.len());
+                GameAction::FreeCastWindowChoice {
+                    selection: candidates.first().copied(),
+                }
+            }
+            other => panic!("pedido inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (face_down, face_up, runner, offered.unwrap_or(0))
+}
+
+fn zones_of(runner: &GameRunner, ids: &[ObjectId]) -> Vec<Zone> {
+    ids.iter()
+        .map(|id| runner.state().objects[id].zone)
+        .collect()
+}
+
+/// CR 700.3 + CR 608.2d: o oponente põe a pilha virada para baixo no
+/// cemitério; da pilha virada para cima P0 conjura uma carta de graça e as
+/// outras três vão para a mão.
+#[test]
+fn abstract_performance_opponent_bins_the_face_down_pile() {
+    use engine::types::game_state::PileSide;
+    let (face_down, face_up, runner, offered) = abstract_performance(PileSide::A);
+    assert_eq!(zones_of(&runner, &face_down), vec![Zone::Graveyard; 4]);
+    assert_eq!(offered, 4, "as quatro cartas da outra pilha são oferecidas");
+    let up = zones_of(&runner, &face_up);
+    assert_eq!(
+        up.iter().filter(|z| **z == Zone::Battlefield).count(),
+        1,
+        "{up:?}"
+    );
+    assert_eq!(up.iter().filter(|z| **z == Zone::Hand).count(), 3, "{up:?}");
+}
+
+/// CR 406.3 + CR 406.3b: se o oponente descarta a pilha virada para cima, P0
+/// olha a pilha virada para baixo, conjura uma delas e leva as outras.
+#[test]
+fn abstract_performance_lets_you_look_at_and_cast_from_the_face_down_pile() {
+    use engine::types::game_state::PileSide;
+    let (face_down, face_up, runner, offered) = abstract_performance(PileSide::B);
+    assert_eq!(zones_of(&runner, &face_up), vec![Zone::Graveyard; 4]);
+    assert_eq!(offered, 4);
+    let down = zones_of(&runner, &face_down);
+    assert_eq!(
+        down.iter().filter(|z| **z == Zone::Battlefield).count(),
+        1,
+        "{down:?}"
+    );
+    assert_eq!(
+        down.iter().filter(|z| **z == Zone::Hand).count(),
+        3,
+        "{down:?}"
+    );
+}
+

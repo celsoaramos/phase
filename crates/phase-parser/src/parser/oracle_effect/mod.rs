@@ -65484,6 +65484,49 @@ fn copy_for_each_other_could_target_clause(
     Some(Box::new(clause))
 }
 
+/// The clauses of a faced pile choice: the choice itself and, when the next
+/// sentence is "Look at the cards in the other pile.", that look permission.
+struct FacedPileChoice {
+    choice: Effect,
+    look: Option<Effect>,
+}
+
+/// CR 700.3 + CR 608.2d + CR 406.3: "An opponent chooses one of those piles.
+/// Put that pile into your <zone>." read across this chunk and the next, when
+/// an earlier chunk of the chain exiled cards "in a face-down pile" (the pile
+/// identity the choice reads). Boxed and kept out of
+/// `parse_effect_chain_ir_body`'s frame.
+#[inline(never)]
+fn faced_pile_choice_clauses(
+    chunks: &[ClauseChunk],
+    chunk_idx: usize,
+    normalized_text: &str,
+    kind: AbilityKind,
+) -> Option<Box<FacedPileChoice>> {
+    let disposition = chunks.get(chunk_idx + 1)?;
+    let forms_faced_pile = chunks[..chunk_idx].iter().any(|earlier| {
+        let lower = earlier.text.to_ascii_lowercase();
+        nom_primitives::scan_at_word_boundaries(&lower, |i| {
+            tag::<_, _, OracleError<'_>>("in a face-down pile").parse(i)
+        })
+        .is_some()
+    });
+    if !forms_faced_pile {
+        return None;
+    }
+    let choice = crate::parser::oracle_separate_piles::try_parse_faced_piles_choice(
+        normalized_text,
+        strip_leading_sequence_connector(&disposition.text),
+        kind,
+    )?;
+    let look = chunks.get(chunk_idx + 2).and_then(|next| {
+        crate::parser::oracle_separate_piles::try_parse_look_at_other_pile(
+            strip_leading_sequence_connector(&next.text),
+        )
+    });
+    Some(Box::new(FacedPileChoice { choice, look }))
+}
+
 /// CR 706.2 + CR 608.2c: "if one or more <opponents|players> had the
 /// <highest|lowest> result, <instruction about those players>" after an
 /// "each player rolls" instruction (Chaos Dragon). The condition names a set
@@ -66303,6 +66346,40 @@ fn parse_effect_chain_ir_body(
                     .push();
                 continue;
             }
+        }
+
+        // CR 700.3 + CR 608.2d: the choice between piles earlier instructions
+        // exiled face down and face up (Abstract Performance).
+        if let Some(faced) = faced_pile_choice_clauses(&chunks, chunk_idx, normalized_text, kind) {
+            let FacedPileChoice { choice, look } = *faced;
+            builder
+                .clause(
+                    normalized_text,
+                    parsed_clause(choice),
+                    chunks[chunk_idx + 1].boundary_after,
+                    ClauseDisposition::Emit {
+                        followup: None,
+                        intrinsic: None,
+                    },
+                )
+                .push();
+            swallowed_chunk_indices.push(chunk_idx + 1);
+            if let Some(look) = look {
+                let look_chunk = &chunks[chunk_idx + 2];
+                builder
+                    .clause(
+                        strip_leading_sequence_connector(&look_chunk.text).trim(),
+                        parsed_clause(look),
+                        look_chunk.boundary_after,
+                        ClauseDisposition::Emit {
+                            followup: None,
+                            intrinsic: None,
+                        },
+                    )
+                    .push();
+                swallowed_chunk_indices.push(chunk_idx + 2);
+            }
+            continue;
         }
 
         // CR 700.3 + CR 608.2c: Mid-chain pile-separation recognizer —

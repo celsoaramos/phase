@@ -79,6 +79,15 @@ pub fn resolve(
             chosen_pile_effect,
             unchosen_pile_effect,
         ),
+        PileSource::ExiledThisWayByFacing => resolve_exiled_by_facing(
+            state,
+            ability,
+            events,
+            chooser_id,
+            chooser_rule,
+            chosen_pile_effect,
+            unchosen_pile_effect,
+        ),
         PileSource::ExiledThisWay => resolve_exiled_this_way(
             state,
             ability,
@@ -416,6 +425,85 @@ fn resolve_exiled_this_way(
     Ok(())
 }
 
+/// CR 700.3 + CR 406.3: ExiledThisWayByFacing pile source — the Abstract
+/// Performance path. Earlier instructions exiled the cards "in a face-down
+/// pile" and "in a face-up pile", so the piles already exist (CR 700.3d: either
+/// may be empty) and the effect goes straight to the pile choice: pile A is the
+/// face-down cards exiled this way, pile B the face-up ones.
+#[allow(clippy::too_many_arguments)]
+fn resolve_exiled_by_facing(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+    chooser_id: PlayerId,
+    chooser_rule: PileChooser,
+    chosen_pile_effect: &crate::types::ability::AbilityDefinition,
+    unchosen_pile_effect: &Option<Box<crate::types::ability::AbilityDefinition>>,
+) -> Result<(), EffectError> {
+    let (pile_a, pile_b): (crate::im::Vector<ObjectId>, crate::im::Vector<ObjectId>) =
+        crate::game::players::linked_exile_cards_for_source(state, ability.source_id)
+            .iter()
+            .map(|entry| entry.exiled_id)
+            .filter(|id| {
+                state
+                    .objects
+                    .get(id)
+                    .is_some_and(|obj| obj.zone == crate::types::zones::Zone::Exile)
+            })
+            .partition(|id| state.objects.get(id).is_some_and(|obj| obj.face_down));
+    let piles = PileResult {
+        subject: ability.controller,
+        pile_a,
+        pile_b,
+    };
+    let resolved = |events: &mut Vec<GameEvent>| {
+        events.push(GameEvent::EffectResolved {
+            kind: EffectKind::SeparateIntoPiles,
+            source_id: ability.source_id,
+            subject: None,
+        });
+    };
+    match chooser_rule {
+        // CR 608.2d: "An opponent chooses one of those piles" — the controller
+        // picks which opponent (trivial with one opponent).
+        PileChooser::OpponentOfSubject => {
+            match open_opponent_pile_choice(
+                state,
+                std::iter::once(piles).collect(),
+                crate::im::Vector::new(),
+                PileChoiceTail {
+                    chosen_pile_effect: Box::new(chosen_pile_effect.clone()),
+                    unchosen_pile_effect: unchosen_pile_effect.clone(),
+                    source_id: ability.source_id,
+                    pile_source: PileSource::ExiledThisWayByFacing,
+                },
+            ) {
+                Ok(next) => state.waiting_for = next,
+                // CR 700.3d: both piles empty — nothing to choose.
+                Err(_) => resolved(events),
+            }
+        }
+        PileChooser::Fixed => {
+            if piles.pile_a.is_empty() && piles.pile_b.is_empty() {
+                resolved(events);
+                return Ok(());
+            }
+            state.waiting_for = WaitingFor::SeparatePilesChoice {
+                player: chooser_id,
+                pending: crate::im::Vector::new(),
+                current: piles,
+                chosen_pile_effect: Box::new(chosen_pile_effect.clone()),
+                unchosen_pile_effect: unchosen_pile_effect.clone(),
+                source_id: ability.source_id,
+                pile_source: PileSource::ExiledThisWayByFacing,
+                chooser_rule,
+                decided: crate::im::Vector::new(),
+            };
+        }
+    }
+    Ok(())
+}
+
 /// CR 700.3 + CR 109.4: Apply the chosen-pile sub-effect across every
 /// completed subject.
 pub fn apply_pile_effect(
@@ -506,6 +594,77 @@ pub fn apply_unchosen_pile_effect(
         }
     }
     Ok(())
+}
+
+/// CR 608.2c + CR 700.3: a faced-pile choice whose other pile has no
+/// disposition of its own leaves that pile to the instructions that follow
+/// ("Look at the cards in the other pile. You may cast a spell from among them
+/// … Put the rest into your hand."). Those anaphors name the other pile, so it
+/// becomes the resolution's current population — replacing the batch of the
+/// last exile, which may have been the chosen pile.
+pub fn publish_other_pile(
+    state: &mut GameState,
+    source_id: ObjectId,
+    pile_source: PileSource,
+    unchosen_pile_effect: Option<&crate::types::ability::AbilityDefinition>,
+    results: &[(PileResult, crate::types::game_state::PileSide)],
+) {
+    if pile_source != PileSource::ExiledThisWayByFacing || unchosen_pile_effect.is_some() {
+        return;
+    }
+    let other: Vec<ObjectId> = results
+        .iter()
+        .flat_map(|(result, chosen_side)| match chosen_side {
+            crate::types::game_state::PileSide::A => result.pile_b.iter().copied(),
+            crate::types::game_state::PileSide::B => result.pile_a.iter().copied(),
+        })
+        .collect();
+    // The instructions after the choice inherited the last exile's batch as
+    // their referent; that batch may be the pile just put away. Rebind every
+    // parked instruction of this source that names the piled cards to the
+    // other pile, pinned to each card's current incarnation (CR 400.7).
+    let occurrences: Vec<_> = other
+        .iter()
+        .filter_map(|id| {
+            state.objects.get(id).map(|object| {
+                (
+                    crate::types::ability::TargetRef::Object(*id),
+                    Some(crate::types::identifiers::ObjectIncarnationRef::of(
+                        *id,
+                        object.incarnation,
+                    )),
+                )
+            })
+        })
+        .collect();
+    let piled: std::collections::HashSet<ObjectId> = results
+        .iter()
+        .flat_map(|(result, _)| result.pile_a.iter().chain(result.pile_b.iter()).copied())
+        .collect();
+    if let Some(frame) = state.ability_continuation_at_top_or_parent_mut() {
+        let mut node: Option<&mut crate::types::ability::ResolvedAbility> =
+            Some(&mut frame.pending.chain);
+        while let Some(current) = node {
+            let inherited_piles = current.source_id == source_id
+                && current
+                    .targets
+                    .iter()
+                    .any(|target| matches!(target, crate::types::ability::TargetRef::Object(_)))
+                && current.targets.iter().all(|target| match target {
+                    crate::types::ability::TargetRef::Object(id) => piled.contains(id),
+                    crate::types::ability::TargetRef::Player(_) => false,
+                });
+            if inherited_piles {
+                current.replace_target_occurrences(occurrences.clone());
+            }
+            node = current.sub_ability.as_deref_mut();
+        }
+    }
+    super::publish_fresh_tracked_set_with_causes(
+        state,
+        other,
+        Some(crate::types::ability::ThisWayCause::Exiled),
+    );
 }
 
 /// The parts of a pile effect that every choice prompt carries unchanged.

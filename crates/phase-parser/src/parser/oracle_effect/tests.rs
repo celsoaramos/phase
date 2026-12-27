@@ -128388,3 +128388,106 @@ fn die_roll_rank_condition_needs_a_scoped_attack_prohibition() {
     )
     .is_none());
 }
+
+/// CR 700.3 + CR 406.3 + CR 608.2d: exiles "in a face-down pile" and "in a
+/// face-up pile" record their facing, and "An opponent chooses one of those
+/// piles. Put that pile into your <zone>." chooses between them with no
+/// partition step; "Look at the cards in the other pile." is a look at the
+/// cards still exiled by the source.
+#[test]
+fn faced_exile_piles_feed_an_opponent_pile_choice() {
+    use crate::types::ability::CardDisclosure;
+    let def = parse_effect_chain(
+        "Exile the top four cards of your library in a face-down pile, then exile the top four cards of your library in a face-up pile. An opponent chooses one of those piles. Put that pile into your graveyard. Look at the cards in the other pile. You may cast a spell from among them without paying its mana cost. Put the rest into your hand.",
+        AbilityKind::Spell,
+    );
+    assert!(!chain_has_unimplemented(&def), "{def:?}");
+    let mut effects = Vec::new();
+    let mut node = Some(&def);
+    while let Some(d) = node {
+        effects.push((*d.effect).clone());
+        node = d.sub_ability.as_deref();
+    }
+    assert!(
+        matches!(
+            effects[0],
+            Effect::ExileTop {
+                face_down: true,
+                ..
+            }
+        ),
+        "{:?}",
+        effects[0]
+    );
+    assert!(
+        matches!(
+            effects[1],
+            Effect::ExileTop {
+                face_down: false,
+                ..
+            }
+        ),
+        "{:?}",
+        effects[1]
+    );
+    let Effect::SeparateIntoPiles {
+        chooser,
+        chosen_pile_effect,
+        pile_source,
+        unchosen_pile_effect,
+        ..
+    } = &effects[2]
+    else {
+        panic!("pile choice: {:?}", effects[2]);
+    };
+    assert_eq!(*pile_source, PileSource::ExiledThisWayByFacing);
+    assert!(matches!(chooser, PlayerScope::Opponent { .. }));
+    assert!(matches!(
+        *chosen_pile_effect.effect,
+        Effect::ChangeZone {
+            destination: Zone::Graveyard,
+            ..
+        }
+    ));
+    assert!(
+        unchosen_pile_effect.is_none(),
+        "the other pile stays for the next instructions"
+    );
+    assert_eq!(
+        effects[3],
+        Effect::Reveal {
+            target: TargetFilter::ExiledBySource,
+            disclosure: CardDisclosure::Look,
+        }
+    );
+    assert!(
+        matches!(effects[4], Effect::CastFromZone { .. }),
+        "{:?}",
+        effects[4]
+    );
+    assert!(matches!(
+        effects[5],
+        Effect::ChangeZoneAll {
+            destination: Zone::Hand,
+            ..
+        }
+    ));
+}
+
+/// Without an earlier exile into a face-down pile, "one of those piles" has no
+/// faced piles to choose between and the grammar declines.
+#[test]
+fn faced_pile_choice_needs_a_faced_exile_before_it() {
+    let def = parse_effect_chain(
+        "Exile the top four cards of your library. An opponent chooses one of those piles. Put that pile into your graveyard.",
+        AbilityKind::Spell,
+    );
+    let mut node = Some(&def);
+    while let Some(d) = node {
+        assert!(
+            !matches!(*d.effect, Effect::SeparateIntoPiles { .. }),
+            "{def:?}"
+        );
+        node = d.sub_ability.as_deref();
+    }
+}

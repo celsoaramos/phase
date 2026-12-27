@@ -6488,6 +6488,13 @@ pub(super) fn handle_resolution_choice(
                         EngineError::InvalidAction(format!("unchosen pile sub-effect: {e:?}"))
                     })?;
                 }
+                effects::separate_piles::publish_other_pile(
+                    state,
+                    source_id,
+                    pile_source,
+                    unchosen_pile_effect.as_deref(),
+                    &decided,
+                );
                 let active = state.active_player;
                 return Ok(ResolutionChoiceOutcome::WaitingFor(
                     finish_with_continuation(state, active, events),
@@ -6512,13 +6519,20 @@ pub(super) fn handle_resolution_choice(
                     state,
                     source_id,
                     unchosen_def,
-                    &[(current, pile)],
+                    &[(current.clone(), pile)],
                     events,
                 )
                 .map_err(|e| {
                     EngineError::InvalidAction(format!("unchosen pile sub-effect: {e:?}"))
                 })?;
             }
+            effects::separate_piles::publish_other_pile(
+                state,
+                source_id,
+                pile_source,
+                unchosen_pile_effect.as_deref(),
+                &[(current, pile)],
+            );
             if let Some(next) = pending.pop_front() {
                 state.waiting_for = WaitingFor::SeparatePilesChoice {
                     player,
