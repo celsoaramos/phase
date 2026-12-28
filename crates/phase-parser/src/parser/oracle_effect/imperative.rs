@@ -16953,6 +16953,22 @@ pub(super) fn parse_exile_ast(
         });
     }
 
+    // CR 509.1g + CR 608.2d: "exile one of those creatures" under a block
+    // trigger (Godsend) — a block partner of the trigger's subject, chosen as
+    // the exile resolves.
+    if let Some(target) =
+        crate::parser::oracle_target::trigger_block_partner_choice(rest_lower, ctx)
+    {
+        ctx.declared_target_choice_timing = Some(TargetChoiceTiming::Resolution);
+        return Some(ZoneCounterImperativeAst::Exile {
+            origin: Some(Zone::Battlefield),
+            target,
+            all: false,
+            enter_with_counters: vec![],
+            multi_target: None,
+        });
+    }
+
     if let Some(target) = try_parse_heterogeneous_chosen_exile(rest_lower, ctx)
         .or_else(|| try_parse_hand_or_permanent_exile(rest_lower, ctx))
     {

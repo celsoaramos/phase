@@ -8653,6 +8653,11 @@ pub enum CombatRelationSubject {
     /// pinned to its live battlefield incarnation (a departed subject's count
     /// is moot — its sibling effect target is gone with it).
     EventParentTarget,
+    /// CR 301.5 + CR 303.4 + CR 509.1g: the object the source is attached to
+    /// ("whenever equipped creature blocks or becomes blocked by one or more
+    /// creatures, … one of those creatures", Godsend). A triggered ability reads
+    /// the host its source had when it triggered.
+    SourceHost,
 }
 
 /// CR 701.3a + CR 303.4b: What a [`FilterProp::AttachedTo`] candidate must be

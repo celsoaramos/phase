@@ -279,11 +279,11 @@ fn filter_prop_deps(prop: &FilterProp) -> RetargetDeps {
             CombatRelationSubject::ParentTarget | CombatRelationSubject::AnaphoricTarget => {
                 RetargetDeps::AllPositions
             }
-            // Neither reads a declared slot: the resolving object, and the
-            // unannounced event narrowing.
-            CombatRelationSubject::Source | CombatRelationSubject::EventParentTarget => {
-                RetargetDeps::Independent
-            }
+            // None reads a declared slot: the resolving object, its host, and
+            // the unannounced event narrowing.
+            CombatRelationSubject::Source
+            | CombatRelationSubject::SourceHost
+            | CombatRelationSubject::EventParentTarget => RetargetDeps::Independent,
         },
         FilterProp::Attacking { defender, .. } => defender
             .as_ref()

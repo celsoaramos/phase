@@ -54274,6 +54274,70 @@ fn one_of_them_after_an_earlier_instruction_keeps_its_set_binding() {
     assert!(!text.contains("TriggerBatchMember"), "{text}");
 }
 
+#[test]
+fn block_trigger_by_one_or_more_keeps_the_type_and_names_the_partners() {
+    // CR 509.3e + CR 603.2c: "by one or more <type>" is one firing gated on a
+    // creature of that type standing in the subject's block pairing.
+    for (head, subject) in [
+        ("this creature", CombatRelationSubject::Source),
+        ("equipped creature", CombatRelationSubject::SourceHost),
+    ] {
+        let def = parse_trigger_line(
+            &format!("Whenever {head} blocks or becomes blocked by one or more black creatures, you gain 1 life."),
+            "Prueba",
+        );
+        assert_eq!(def.mode, TriggerMode::BlocksOrBecomesBlocked);
+        assert!(def.batched);
+        assert!(def.valid_target.is_none());
+        let text = format!("{:?}", def.condition.expect("the type gate"));
+        assert!(
+            text.contains("EventTime") && text.contains("Black"),
+            "{text}"
+        );
+        assert!(text.contains(&format!("subject: {subject:?}")), "{text}");
+    }
+
+    // CR 608.2d: Godsend — bare "creatures" needs no gate, and "one of those
+    // creatures" is a block partner of the equipped creature, chosen on
+    // resolution; it is never the equipped creature itself.
+    let def = parse_trigger_line(
+        "Whenever equipped creature blocks or becomes blocked by one or more creatures, you may exile one of those creatures.",
+        "Godsend",
+    );
+    assert!(def.batched && def.condition.is_none());
+    let execute = def.execute.as_deref().expect("body");
+    assert!(execute.optional);
+    assert_eq!(
+        execute.target_choice_timing,
+        crate::types::ability::TargetChoiceTiming::Resolution
+    );
+    let Effect::ChangeZone {
+        destination: Zone::Exile,
+        target: TargetFilter::Typed(typed),
+        ..
+    } = &*execute.effect
+    else {
+        panic!("{:?}", execute.effect);
+    };
+    assert!(
+        matches!(
+            &typed.properties[..],
+            [FilterProp::CombatRelation {
+                subject: CombatRelationSubject::SourceHost,
+                ..
+            }]
+        ),
+        "{typed:?}"
+    );
+
+    // Control: the singular head fires once per blocker and keeps its filter.
+    let def = parse_trigger_line(
+        "Whenever this creature blocks or becomes blocked by a black creature, you gain 1 life.",
+        "Prueba",
+    );
+    assert!(!def.batched && def.valid_target.is_some());
+}
+
 /// CR 115.1 + CR 603.2 + CR 608.2c: in a trigger whose event names a player,
 /// "choose another target player" excludes the event's player, and "the
 /// chosen player" is that announced target (The Lord of Pain).

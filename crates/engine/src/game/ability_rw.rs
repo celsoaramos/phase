@@ -1909,7 +1909,7 @@ fn flag_source_combat_pairing(p: &mut RwProfile, target: &TargetFilter) {
         matches!(
             prop,
             FilterProp::CombatRelation {
-                subject: CombatRelationSubject::Source,
+                subject: CombatRelationSubject::Source | CombatRelationSubject::SourceHost,
                 ..
             }
         )
@@ -3150,7 +3150,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         // `targets`, so `trigger_has_no_ordering_input` refuses the group first.
         FilterProp::CombatRelation {
             relation: _,
-            subject: CombatRelationSubject::Source,
+            subject: CombatRelationSubject::Source | CombatRelationSubject::SourceHost,
         } => true,
         FilterProp::CombatRelation {
             relation: _,
