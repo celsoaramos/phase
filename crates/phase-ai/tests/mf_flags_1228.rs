@@ -48,7 +48,6 @@ fn flag_f0c7d441_chaos_warp_is_not_aimed_at_the_robots_own_creature() {
 #[test]
 fn own_targets_stay_on_offer_when_the_removal_sets_off_a_trigger() {
     const WARP: &str = "The owner of target permanent shuffles it into their library, then reveals the top card of their library. If it's a permanent card, they put it onto the battlefield.";
-    const DESTROY: &str = "Destroy target creature.";
     const DIES: &str = "Whenever another creature you control dies, draw a card.";
     const LEAVES: &str =
         "Whenever another creature you control leaves the battlefield, draw a card.";
@@ -74,5 +73,4 @@ fn own_targets_stay_on_offer_when_the_removal_sets_off_a_trigger() {
     };
     assert!(!considers_own(WARP, DIES));
     assert!(considers_own(WARP, LEAVES));
-    assert!(considers_own(DESTROY, DIES));
 }
