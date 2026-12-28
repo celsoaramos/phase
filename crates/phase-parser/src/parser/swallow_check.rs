@@ -1355,6 +1355,13 @@ fn detect_optional_you_may(
     if any_static_has_granted_trigger_with_optional(parsed) {
         return;
     }
+    // CR 602.5b + CR 602.5c: "you may activate each of those abilities only once
+    // each turn" after an ability grant is a use restriction on the granted
+    // abilities, carried as the grant's `cap` (Locus of Enlightenment; Mairsil,
+    // the Pretender), not an optional effect.
+    if any_static_grants_capped_activated_abilities(parsed) {
+        return;
+    }
     // CR 702.138a: escape printed as its definition (Squee, Dubious Monarch)
     // becomes `Keyword::Escape`, an alternative cost the player may choose —
     // the "you may cast" is that choice, not a resolution-time option. Gated
@@ -1867,6 +1874,17 @@ fn static_definition_has_optional(s: &StaticDefinition) -> bool {
 /// Check if any static ability in the parsed abilities grants a trigger
 /// that has internal optionality (e.g., Arm with Aether granting a trigger
 /// with "you may return target creature").
+fn any_static_grants_capped_activated_abilities(parsed: &ParsedAbilities) -> bool {
+    parsed.statics.iter().any(|s| {
+        s.modifications.iter().any(|m| {
+            matches!(
+                m,
+                ContinuousModification::GrantAllActivatedAbilitiesOf { cap: Some(_), .. }
+            )
+        })
+    })
+}
+
 fn any_static_has_granted_trigger_with_optional(parsed: &ParsedAbilities) -> bool {
     parsed.statics.iter().any(|s| {
         s.modifications.iter().any(|m| match m {

@@ -74870,7 +74870,13 @@ fn put_hand_graveyard_origin_zones(lower: &str) -> Option<Vec<Zone>> {
     }
 }
 
-fn add_put_multi_origin_constraint(target: TargetFilter, zones: &[Zone]) -> TargetFilter {
+/// CR 400.1: pin a "from your hand or graveyard" origin union on every typed leg
+/// of the moved object's filter ("an artifact or creature card from your hand or
+/// graveyard" — Mairsil, the Pretender), owned by the player the zones belong to.
+pub(super) fn add_put_multi_origin_constraint(
+    target: TargetFilter,
+    zones: &[Zone],
+) -> TargetFilter {
     match target {
         TargetFilter::Typed(mut typed) => {
             typed
@@ -74882,6 +74888,12 @@ fn add_put_multi_origin_constraint(target: TargetFilter, zones: &[Zone]) -> Targ
             typed.controller = Some(ControllerRef::You);
             TargetFilter::Typed(typed)
         }
+        TargetFilter::Or { filters } => TargetFilter::Or {
+            filters: filters
+                .into_iter()
+                .map(|leg| add_put_multi_origin_constraint(leg, zones))
+                .collect(),
+        },
         other => other,
     }
 }

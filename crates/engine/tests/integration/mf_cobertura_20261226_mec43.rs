@@ -8699,3 +8699,150 @@ fn shuttle_has_no_coverage_gaps() {
     );
     assert!(gaps.is_empty(), "gaps: {gaps:?}");
 }
+
+const MAIRSIL: &str = "When Mairsil enters, you may exile an artifact or creature card from your hand or graveyard and put a cage counter on it.\nMairsil has all activated abilities of all cards you own in exile with cage counters on them. You may activate each of those abilities only once each turn.";
+const FIREBREATHER: &str = "Flying\n{R}: This creature gets +1/+0 until end of turn.";
+
+/// Casts Mairsil, the Pretender and answers its enters trigger by caging
+/// `cage` (or declining when `None`). An opponent's exiled card already
+/// carries a cage counter. Returns the runner, Mairsil and the opponent's card.
+fn mairsil_board(
+    cage: impl FnOnce(&mut GameScenario) -> ObjectId,
+    accept: bool,
+) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    let mut scenario = GameScenario::new_n_player(3, 11);
+    scenario.at_phase(Phase::PreCombatMain);
+    let mairsil = scenario
+        .add_creature_to_hand_from_oracle(P0, "Mairsil, the Pretender", 4, 4, MAIRSIL)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Blue, ManaCostShard::Black],
+        })
+        .id();
+    let caged = cage(&mut scenario);
+    let foreign = scenario
+        .add_creature_to_exile(P1, "Opponent's Firebreather", 2, 2)
+        .from_oracle_text("{G}: This creature gets +0/+1 until end of turn.")
+        .id();
+    scenario.with_counter(foreign, CounterType::Generic("cage".into()), 1);
+    for color in [
+        ManaColor::Blue,
+        ManaColor::Black,
+        ManaColor::Blue,
+        ManaColor::Black,
+    ] {
+        scenario.add_basic_land(P0, color);
+    }
+    for _ in 0..2 {
+        scenario.add_basic_land(P0, ManaColor::Red);
+        scenario.add_basic_land(P0, ManaColor::Green);
+    }
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&mairsil].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: mairsil,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast Mairsil");
+    for _ in 0..20 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::OptionalEffectChoice { player: P0, .. } => {
+                GameAction::DecideOptionalEffect { accept }
+            }
+            WaitingFor::EffectZoneChoice { cards, .. } => {
+                assert!(cards.contains(&caged), "the card is offered: {cards:?}");
+                assert!(!cards.contains(&foreign));
+                GameAction::SelectCards { cards: vec![caged] }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("the step is legal");
+    }
+    assert_eq!(runner.state().objects[&mairsil].zone, Zone::Battlefield);
+    (runner, mairsil, caged, foreign)
+}
+
+fn activate_mairsil(
+    runner: &mut GameRunner,
+    mairsil: ObjectId,
+    index: usize,
+) -> Result<(), String> {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::CastPaymentMode;
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: mairsil,
+            ability_index: index,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .map(|_| ())
+        .map_err(|e| format!("{e:?}"))
+}
+
+#[test]
+fn mairsil_cages_a_graveyard_card_and_uses_its_ability_once_each_turn() {
+    let (mut runner, mairsil, caged, _) = mairsil_board(
+        |scenario| {
+            scenario
+                .add_creature_to_graveyard(P0, "Firebreather", 5, 5)
+                .from_oracle_text(FIREBREATHER)
+                .id()
+        },
+        true,
+    );
+    assert_eq!(runner.state().objects[&caged].zone, Zone::Exile);
+    assert_eq!(
+        runner.state().objects[&caged]
+            .counters
+            .get(&CounterType::Generic("cage".into())),
+        Some(&1)
+    );
+    // Only the caged card you own donates: the opponent's caged card does not.
+    let abilities = &runner.state().objects[&mairsil].abilities;
+    assert_eq!(abilities.len(), 1, "{abilities:?}");
+    activate_mairsil(&mut runner, mairsil, 0).expect("first activation this turn");
+    runner.resolve_top();
+    assert_eq!(runner.state().objects[&mairsil].power, Some(5));
+    assert!(
+        activate_mairsil(&mut runner, mairsil, 0).is_err(),
+        "the granted ability is limited to once each turn"
+    );
+    assert_eq!(runner.state().objects[&mairsil].power, Some(5));
+}
+
+#[test]
+fn mairsil_cages_a_card_from_hand() {
+    let (runner, mairsil, caged, _) = mairsil_board(
+        |scenario| {
+            scenario
+                .add_creature_to_hand_from_oracle(P0, "Firebreather", 5, 5, FIREBREATHER)
+                .id()
+        },
+        true,
+    );
+    assert_eq!(runner.state().objects[&caged].zone, Zone::Exile);
+    assert_eq!(runner.state().objects[&mairsil].abilities.len(), 1);
+}
+
+#[test]
+fn mairsil_without_a_caged_card_of_yours_has_no_abilities() {
+    // Control: declining the trigger leaves only the opponent's caged card.
+    let (runner, mairsil, caged, _) = mairsil_board(
+        |scenario| {
+            scenario
+                .add_creature_to_graveyard(P0, "Firebreather", 5, 5)
+                .from_oracle_text(FIREBREATHER)
+                .id()
+        },
+        false,
+    );
+    assert_eq!(runner.state().objects[&caged].zone, Zone::Graveyard);
+    assert!(runner.state().objects[&mairsil].abilities.is_empty());
+}

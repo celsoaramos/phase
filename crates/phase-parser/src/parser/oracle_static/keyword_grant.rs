@@ -1195,9 +1195,9 @@ fn grant_source_noun_phrase(input: &str) -> OracleResult<'_, crate::types::abili
         // CR 613.1f + CR 108.3: "all <type> cards in your graveyard | all
         // graveyards" (Necrotic Ooze, Thranduil, the Elvenking).
         grant_graveyard_source,
-        // CR 613.1f + CR 122.1: "all cards in exile with <kind> counters on
-        // them" (Rex, Cyber-Hound) — every exiled card carrying that counter,
-        // whoever owns it and whatever exiled it.
+        // CR 613.1f + CR 122.1: "all cards [you own] in exile with <kind>
+        // counters on them" (Rex, Cyber-Hound; Mairsil, the Pretender) — every
+        // exiled card carrying that counter, whatever exiled it.
         grant_exile_counter_source,
         // CR 613.1f: "all lands on the battlefield" (Manascape Refractor)
         // — zone is explicit in the phrase; encode it so graveyard/hand land
@@ -1365,19 +1365,25 @@ fn grant_graveyard_source(input: &str) -> OracleResult<'_, TargetFilter> {
 /// counts too, as the printed text says.
 fn grant_exile_counter_source(input: &str) -> OracleResult<'_, TargetFilter> {
     (
-        tag("all cards in exile with "),
+        tag("all cards "),
+        // CR 108.3: "you own" (Mairsil, the Pretender) narrows the set to cards
+        // whose owner is the player who controls the host.
+        opt(value(ControllerRef::You, tag("you own "))),
+        tag("in exile with "),
         nom_primitives::parse_counter_type_typed,
         tag(" counters on them"),
     )
-        .map(|(_, counter, _)| {
-            TargetFilter::Typed(TypedFilter::default().properties(vec![
+        .map(|(_, owner, _, counter, _)| {
+            let mut properties = vec![
                 FilterProp::InZone { zone: Zone::Exile },
                 FilterProp::Counters {
                     counters: crate::types::counter::CounterMatch::OfType(counter),
                     comparator: Comparator::GE,
                     count: QuantityExpr::Fixed { value: 1 },
                 },
-            ]))
+            ];
+            properties.extend(owner.map(|controller| FilterProp::Owned { controller }));
+            TargetFilter::Typed(TypedFilter::default().properties(properties))
         })
         .parse(input)
 }
