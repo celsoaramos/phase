@@ -14284,10 +14284,17 @@ mod continuity_tests {
         bind_interaction_authority(&mut state, InteractionSessionId("probe-session".into()))
             .expect("the session binds");
         let actions = crate::ai_support::legal_actions(&state);
+        perf_counters::reset();
         let walked = derive_viewer_interaction(&state, &state, P0);
+        let walked_builds = perf_counters::snapshot().priority_cast_probe_builds;
         perf_counters::reset();
         let reused = derive_viewer_interaction_with_actions(&state, &state, P0, Some(&actions));
-        assert_eq!(perf_counters::snapshot().priority_cast_probe_builds, 1);
+        let reused_builds = perf_counters::snapshot().priority_cast_probe_builds;
+        assert_eq!(
+            reused_builds + 1,
+            walked_builds,
+            "the action list is enumerated once less"
+        );
         assert!(
             matches!(
                 reused.availability,
