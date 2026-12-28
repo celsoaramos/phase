@@ -3127,7 +3127,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. }
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }

@@ -44776,7 +44776,9 @@ fn ral_zarek_extra_turns_count_the_heads_after_the_run() {
             Effect::ExtraTurn {
                 target: TargetFilter::Controller,
                 count: QuantityExpr::Ref {
-                    qty: QuantityRef::CoinFlipsWon
+                    qty: QuantityRef::CoinFlips {
+                        result: Some(CoinFlipResult::Won)
+                    }
                 },
             }
         ),
@@ -62429,7 +62431,9 @@ fn ral_zarek_flip_five_coins_skip_turn_per_heads() {
     assert_eq!(
         skip_count,
         &QuantityExpr::Ref {
-            qty: QuantityRef::CoinFlipsWon
+            qty: QuantityRef::CoinFlips {
+                result: Some(CoinFlipResult::Won)
+            }
         }
     );
     assert!(
@@ -62582,7 +62586,9 @@ fn single_flip_does_not_absorb_a_following_clause() {
     assert_eq!(
         draw.repeat_for,
         Some(QuantityExpr::Ref {
-            qty: QuantityRef::CoinFlipsWon
+            qty: QuantityRef::CoinFlips {
+                result: Some(CoinFlipResult::Won)
+            }
         })
     );
 
@@ -127872,7 +127878,9 @@ fn those_players_control_counts_the_declared_player_targets() {
 #[test]
 fn for_each_flip_won_counts_after_the_run() {
     let won = QuantityExpr::Ref {
-        qty: QuantityRef::CoinFlipsWon,
+        qty: QuantityRef::CoinFlips {
+            result: Some(CoinFlipResult::Won),
+        },
     };
     for (name, text, types, subtypes) in [
         (
@@ -128289,9 +128297,19 @@ fn coin_flip_tallies_and_a_turn_long_hand_free_cast_parse_from_one_chain() {
         })
     };
     assert!(matches!(&*chain[2].effect, Effect::Draw { .. }));
-    assert_eq!(repeat_of(chain[2]), Some(QuantityRef::CoinFlipsWon));
+    assert_eq!(
+        repeat_of(chain[2]),
+        Some(QuantityRef::CoinFlips {
+            result: Some(CoinFlipResult::Won)
+        })
+    );
     assert!(matches!(&*chain[3].effect, Effect::DealDamage { .. }));
-    assert_eq!(repeat_of(chain[3]), Some(QuantityRef::CoinFlipsLost));
+    assert_eq!(
+        repeat_of(chain[3]),
+        Some(QuantityRef::CoinFlips {
+            result: Some(CoinFlipResult::Lost)
+        })
+    );
     let grant = chain[4];
     assert!(matches!(
         &*grant.effect,
@@ -128317,7 +128335,9 @@ fn coin_flip_tallies_and_a_turn_long_hand_free_cast_parse_from_one_chain() {
         &def.condition,
         Some(StaticCondition::QuantityComparison {
             lhs: QuantityExpr::Ref {
-                qty: QuantityRef::CoinFlipsWon
+                qty: QuantityRef::CoinFlips {
+                    result: Some(CoinFlipResult::Won)
+                }
             },
             comparator: Comparator::EQ,
             rhs: QuantityExpr::Fixed { value: 5 },
@@ -128781,5 +128801,60 @@ fn paid_amount_gates_and_counts_the_following_instructions() {
         ),
         "{:?}",
         play.effect
+    );
+}
+
+/// CR 705.2 + CR 608.2c: "Flip a coin that many times or until you lose a
+/// flip, whichever comes first" after "choose a number" is an until-loss run
+/// capped at the chosen number; "if you win all the flips" means no flip was
+/// lost, and "for each flip" counts every flip of the run.
+#[test]
+fn capped_until_loss_run_reads_the_chosen_number_and_counts_every_flip() {
+    let def = parse_effect_chain(
+        "Choose a number. Flip a coin that many times or until you lose a flip, whichever \
+         comes first. If you win all the flips, draw two cards for each flip.",
+        AbilityKind::Spell,
+    );
+    let flip = def.sub_ability.as_deref().expect("the flips");
+    assert_eq!(
+        &*flip.effect,
+        &Effect::FlipCoins {
+            flips: CoinFlipRun::UntilLoss {
+                stop: crate::types::ability::CoinFlipStop::OnLoss,
+                limit: Some(QuantityExpr::Ref {
+                    qty: QuantityRef::PlayerChosenNumber {
+                        player: PlayerScope::Controller,
+                    },
+                }),
+            },
+            win_effect: None,
+            lose_effect: None,
+            flipper: TargetFilter::Controller,
+        }
+    );
+    let draw = flip.sub_ability.as_deref().expect("the draw");
+    assert_eq!(
+        draw.condition,
+        Some(AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::CoinFlips {
+                    result: Some(CoinFlipResult::Lost),
+                },
+            },
+            comparator: Comparator::EQ,
+            rhs: QuantityExpr::Fixed { value: 0 },
+        })
+    );
+    let Effect::Draw { count, .. } = &*draw.effect else {
+        panic!("the draw: {:?}", draw.effect);
+    };
+    assert_eq!(
+        count,
+        &QuantityExpr::Multiply {
+            factor: 2,
+            inner: Box::new(QuantityExpr::Ref {
+                qty: QuantityRef::CoinFlips { result: None },
+            }),
+        }
     );
 }

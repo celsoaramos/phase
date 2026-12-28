@@ -461,7 +461,12 @@ fn next_step(kind: PendingCoinFlipKind) -> FlipRunStep {
     match kind {
         PendingCoinFlipKind::Exactly { remaining: 0 } => FlipRunStep::Finished { owed_wins: 0 },
         // The cap is checked before every flip, including the first after a resume.
-        PendingCoinFlipKind::UntilLoss { wins_so_far, .. } if wins_so_far >= MAX_FLIPS => {
+        // CR 705.2 + CR 608.2c: a run told to flip "N times or until you lose a
+        // flip, whichever comes first" also ends once it has flipped N coins;
+        // every flip before the loss was won, so the flips so far are its wins.
+        PendingCoinFlipKind::UntilLoss {
+            wins_so_far, limit, ..
+        } if wins_so_far >= limit.map_or(MAX_FLIPS, |limit| limit.min(MAX_FLIPS)) => {
             FlipRunStep::Finished {
                 owed_wins: wins_so_far,
             }
@@ -508,10 +513,15 @@ fn settle_flip(
                 Ok(next_step(kind_after))
             }
         }
-        PendingCoinFlipKind::UntilLoss { wins_so_far, stop } if won => {
+        PendingCoinFlipKind::UntilLoss {
+            wins_so_far,
+            stop,
+            limit,
+        } if won => {
             let kind = PendingCoinFlipKind::UntilLoss {
                 wins_so_far: wins_so_far + 1,
                 stop,
+                limit,
             };
             // CR 705.2: "or choose to stop flipping" — after a won flip the
             // flipper decides whether the run goes on (unless the cap ends it).
@@ -585,11 +595,11 @@ fn drive_flip_run(
                     PendingCoinFlipKind::Exactly { remaining } => PendingCoinFlipKind::Exactly {
                         remaining: remaining - 1,
                     },
-                    PendingCoinFlipKind::UntilLoss { wins_so_far, stop } => {
+                    kind @ PendingCoinFlipKind::UntilLoss { .. } => {
                         // CR 705.3: "flip a coin until you lose a flip" flips one
                         // coin at a time, so each flip starts a new set.
                         set = FlipSet::Unstarted;
-                        PendingCoinFlipKind::UntilLoss { wins_so_far, stop }
+                        kind
                     }
                 };
                 step = match flip_through_replacement(state, run.flipper, &mut set, events) {
@@ -709,9 +719,12 @@ pub fn resolve(
         CoinFlipRun::Exactly { count } => PendingCoinFlipKind::Exactly {
             remaining: resolve_quantity_with_targets(state, count, ability).max(0) as u32,
         },
-        CoinFlipRun::UntilLoss { stop } => PendingCoinFlipKind::UntilLoss {
+        CoinFlipRun::UntilLoss { stop, limit } => PendingCoinFlipKind::UntilLoss {
             wins_so_far: 0,
             stop: *stop,
+            limit: limit
+                .as_ref()
+                .map(|limit| resolve_quantity_with_targets(state, limit, ability).max(0) as u32),
         },
     };
 
@@ -1924,7 +1937,8 @@ mod tests {
                 until_loss,
                 Effect::FlipCoins {
                     flips: CoinFlipRun::UntilLoss {
-                        stop: CoinFlipStop::OnLoss
+                        stop: CoinFlipStop::OnLoss,
+                        limit: None,
                     },
                     win_effect: None,
                     lose_effect: None,
@@ -2582,6 +2596,7 @@ mod tests {
             kind: PendingCoinFlipKind::UntilLoss {
                 wins_so_far,
                 stop: CoinFlipStop::OnLoss,
+                limit: None,
             },
             chain_root_targets: vec![],
             branch_context: FlipBranchContext::default(),

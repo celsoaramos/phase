@@ -11936,8 +11936,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
-        | QuantityRef::CoinFlipsWon
-        | QuantityRef::CoinFlipsLost
+        | QuantityRef::CoinFlips { .. }
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
@@ -12875,8 +12874,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
-        | QuantityRef::CoinFlipsWon
-        | QuantityRef::CoinFlipsLost
+        | QuantityRef::CoinFlips { .. }
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
@@ -15642,7 +15640,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
-        | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
+        | QuantityRef::CoinFlips { .. }
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::ChosenNumber
@@ -17184,12 +17182,15 @@ pub enum QuantityRef {
         #[serde(default, skip_serializing_if = "DieRollSet::is_this_resolution")]
         rolls: DieRollSet,
     },
-    /// CR 705.2: the coin flips the controller has won during this resolution —
-    /// "if you win two or more flips" (Fiery Gambit) after a flip run.
-    CoinFlipsWon,
-    /// CR 705.2: the coin flips the controller has lost during this
-    /// resolution — "for each flip you lose" (Yusri, Fortune's Flame).
-    CoinFlipsLost,
+    /// CR 705.2: the coin flips the controller has flipped during this
+    /// resolution with the given result — won ("if you win two or more
+    /// flips", Fiery Gambit), lost ("for each flip you lose", Yusri, Fortune's
+    /// Flame) — or every flip whatever its result (`None`: "draw two cards for
+    /// each flip", Squee's Revenge).
+    CoinFlips {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<CoinFlipResult>,
+    },
     /// CR 120.1 + CR 603.2c + CR 608.2c: Count distinct players named by the
     /// current triggering event batch, after applying a player filter relative
     /// to the resolving ability's controller. Used by "for each opponent dealt
@@ -17893,8 +17894,7 @@ impl QuantityRef {
             | QuantityRef::PreviousEffectAmount { .. }
             | QuantityRef::PreviousEffectCount
             | QuantityRef::DieRollResults { .. }
-            | QuantityRef::CoinFlipsWon
-            | QuantityRef::CoinFlipsLost
+            | QuantityRef::CoinFlips { .. }
             | QuantityRef::UnspentMana { .. }
             | QuantityRef::EventContextAmount
             | QuantityRef::AntecedentExcessDamage
@@ -18072,7 +18072,7 @@ impl QuantityRef {
                 letters: _,
             }
             | QuantityRef::PreviousEffectAmount { .. }
-            | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
+            | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. }
             | QuantityRef::LifeLost { .. }
             | QuantityRef::PartySize { .. }
             | QuantityRef::UnspentMana { .. }
@@ -18207,8 +18207,7 @@ impl QuantityRef {
             | QuantityRef::PreviousEffectAmount { .. }
             | QuantityRef::PreviousEffectCount
             | QuantityRef::DieRollResults { .. }
-            | QuantityRef::CoinFlipsWon
-            | QuantityRef::CoinFlipsLost
+            | QuantityRef::CoinFlips { .. }
             | QuantityRef::UnspentMana { .. }
             | QuantityRef::EventContextAmount
             | QuantityRef::AntecedentExcessDamage
@@ -19292,7 +19291,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::PlayerEnergy { .. } | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::Variable { .. } | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution | QuantityRef::PreviousEffectAmount { .. }
-        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost | QuantityRef::UnspentMana { .. }
+        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. } | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount | QuantityRef::EventContextSourceCostX
         | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceModesChosen | QuantityRef::CrimesCommittedThisTurn
@@ -34033,7 +34032,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
-        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
+        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. }
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
@@ -48791,6 +48790,11 @@ pub enum CoinFlipRun {
         /// unit (`{"type":"UntilLoss"}`) reading as the loss-only run.
         #[serde(default, skip_serializing_if = "CoinFlipStop::is_on_loss")]
         stop: CoinFlipStop,
+        /// CR 705.2 + CR 608.2h: "flip a coin N times or until you lose a flip,
+        /// whichever comes first" (Squee's Revenge) — the run also ends once it
+        /// has flipped `limit` coins. Resolved once, when the run starts.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<QuantityExpr>,
     },
 }
 
@@ -48837,14 +48841,16 @@ impl CoinFlipRun {
     pub fn until_loss() -> Self {
         CoinFlipRun::UntilLoss {
             stop: CoinFlipStop::OnLoss,
+            limit: None,
         }
     }
 
-    /// The flip count of an `Exactly` run; `UntilLoss` has no count.
+    /// The flip count of an `Exactly` run, or the most coins a limited
+    /// `UntilLoss` run flips; an unlimited `UntilLoss` run has no count.
     pub fn count_expr(&self) -> Option<&QuantityExpr> {
         match self {
             CoinFlipRun::Exactly { count } => Some(count),
-            CoinFlipRun::UntilLoss { .. } => None,
+            CoinFlipRun::UntilLoss { limit, .. } => limit.as_ref(),
         }
     }
 
@@ -48852,11 +48858,12 @@ impl CoinFlipRun {
     pub fn count_expr_mut(&mut self) -> Option<&mut QuantityExpr> {
         match self {
             CoinFlipRun::Exactly { count } => Some(count),
-            CoinFlipRun::UntilLoss { .. } => None,
+            CoinFlipRun::UntilLoss { limit, .. } => limit.as_mut(),
         }
     }
 
-    /// Visit every quantity expression the run carries (CR 608.2h: the `Exactly` count).
+    /// Visit every quantity expression the run carries (CR 608.2h: the
+    /// `Exactly` count, or the `UntilLoss` limit).
     pub fn for_each_quantity_expr<'a>(&'a self, f: &mut dyn FnMut(&'a QuantityExpr)) {
         if let Some(count) = self.count_expr() {
             f(count);

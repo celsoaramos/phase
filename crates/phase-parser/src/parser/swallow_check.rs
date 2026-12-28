@@ -4103,14 +4103,14 @@ fn detect_dynamic_qty(
         })
     };
     // CR 705.2: or the resolution's tally of won/lost flips read after the
-    // run (`CoinFlipsWon` / `CoinFlipsLost` — Yusri, Fortune's Flame).
+    // run (`CoinFlips { Won }` / `CoinFlips { Lost }` — Yusri, Fortune's Flame).
     let flip_count_carried = |won: bool| {
         evidence.any_quantity_ref(|qty| {
-            if won {
-                matches!(qty, QuantityRef::CoinFlipsWon)
-            } else {
-                matches!(qty, QuantityRef::CoinFlipsLost)
-            }
+            matches!(
+                qty,
+                QuantityRef::CoinFlips { result: Some(result) }
+                    if *result == crate::types::ability::CoinFlipResult::from_won(won)
+            )
         })
     };
     let names_won = names_flip_quantifier(true);
@@ -23042,8 +23042,8 @@ mod name_flip_vote_exemption_tests {
     /// Mutalith Vortex Beast's "for each flip you win / lose" are carried by the
     /// per-flip branches of its one-coin-per-opponent flip, so neither reports.
     /// A lost-flip count after an N-coin run is carried by its repeat over the
-    /// run's lost flips (`QuantityRef::CoinFlipsLost`, CR 705.2), exactly as the
-    /// won-flip count is carried by `CoinFlipsWon`. Ral Zarek's "for each coin
+    /// run's lost flips (`QuantityRef::CoinFlips { Lost }`, CR 705.2), exactly as the
+    /// won-flip count is carried by `CoinFlips { Won }`. Ral Zarek's "for each coin
     /// that comes up heads" is the run's heads count (CR 705.2), so it is
     /// carried and does not report.
     #[test]
@@ -23076,7 +23076,9 @@ mod name_flip_vote_exemption_tests {
                     && matches!(
                         def.repeat_for,
                         Some(QuantityExpr::Ref {
-                            qty: QuantityRef::CoinFlipsLost
+                            qty: QuantityRef::CoinFlips {
+                                result: Some(crate::types::ability::CoinFlipResult::Lost)
+                            }
                         })
                     )
             }),

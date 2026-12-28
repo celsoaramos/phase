@@ -7372,9 +7372,7 @@ pub(super) fn consolidate_die_and_coin_defs(defs: &mut Vec<AbilityDefinition>, _
 fn counts_won_flips(def: &AbilityDefinition) -> bool {
     let mut reads = false;
     let mut visit = |expr: &QuantityExpr| {
-        reads |= expr.any_ref(&mut |qty| {
-            matches!(qty, QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost)
-        });
+        reads |= expr.any_ref(&mut |qty| matches!(qty, QuantityRef::CoinFlips { .. }));
     };
     if let Some(repeat_for) = &def.repeat_for {
         visit(repeat_for);

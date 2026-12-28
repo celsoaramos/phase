@@ -11957,7 +11957,9 @@ fn assert_copies_batched_after_the_run(exec: &AbilityDefinition, run: &str) {
             &*copy.effect,
             Effect::CopyTokenOf {
                 count: QuantityExpr::Ref {
-                    qty: QuantityRef::CoinFlipsWon
+                    qty: QuantityRef::CoinFlips {
+                        result: Some(crate::types::ability::CoinFlipResult::Won)
+                    }
                 },
                 ..
             }

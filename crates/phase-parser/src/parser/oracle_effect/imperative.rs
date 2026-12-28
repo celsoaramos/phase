@@ -20787,6 +20787,9 @@ pub(super) fn parse_imperative_family_ast(
             if let Some(ast) = parse_flip_until_loss(lower) {
                 return Some(ast);
             }
+            if let Some(ast) = parse_flip_n_times_or_until_loss(lower) {
+                return Some(ast);
+            }
             // CR 705.1 + CR 107.1: "flip N coins" / "flip X coins" — N-coin form.
             if let Some(ast) = try_parse_flip_n_coins(lower) {
                 return Some(ast);
@@ -21902,7 +21905,48 @@ fn parse_flip_until_loss(lower: &str) -> Option<ImperativeFamilyAst> {
         .parse(lower)
         .ok()?;
     Some(ImperativeFamilyAst::FlipCoins {
-        flips: CoinFlipRun::UntilLoss { stop },
+        flips: CoinFlipRun::UntilLoss { stop, limit: None },
+    })
+}
+
+/// CR 705.2 + CR 608.2c: "flip a coin <N> times or until you lose a flip,
+/// whichever comes first" (Squee's Revenge) — an until-loss run that also ends
+/// once it has flipped N coins. "that many" names an amount the sentence before
+/// it set (a chosen number), bound later like any other "that many".
+#[inline(never)]
+fn parse_flip_n_times_or_until_loss(lower: &str) -> Option<ImperativeFamilyAst> {
+    use crate::types::ability::CoinFlipStop;
+    let (_, (_, limit, _)) = (
+        alt((
+            tag::<_, _, OracleError<'_>>("flip a coin "),
+            tag("flips a coin "),
+        )),
+        terminated(
+            alt((
+                value(
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::EventContextAmount,
+                    },
+                    tag("that many"),
+                ),
+                map(nom_primitives::parse_number, |n| QuantityExpr::Fixed {
+                    value: i32::try_from(n).unwrap_or(i32::MAX),
+                }),
+            )),
+            tag(" times"),
+        ),
+        alt((
+            tag(" or until you lose a flip, whichever comes first"),
+            tag(" or until they lose a flip, whichever comes first"),
+        )),
+    )
+        .parse(lower)
+        .ok()?;
+    Some(ImperativeFamilyAst::FlipCoins {
+        flips: CoinFlipRun::UntilLoss {
+            stop: CoinFlipStop::OnLoss,
+            limit: Some(limit),
+        },
     })
 }
 

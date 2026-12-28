@@ -2442,7 +2442,9 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         } => {
             let flips = match flips {
                 CoinFlipRun::Exactly { count } => scan_quantity_expr(count, mode),
-                CoinFlipRun::UntilLoss { .. } => Axes::NONE,
+                CoinFlipRun::UntilLoss { limit, .. } => limit
+                    .as_ref()
+                    .map_or(Axes::NONE, |limit| scan_quantity_expr(limit, mode)),
             };
             [win_effect, lose_effect].into_iter().flatten().fold(
                 Axes::CONSERVATIVE
@@ -3963,9 +3965,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
         QuantityRef::PreviousEffectCount => Axes::NONE,
         // CR 706.4: reads this resolution's die-result list, a transient scalar
         // set like the previous-effect count; no resource or event axis.
-        QuantityRef::DieRollResults { .. }
-        | QuantityRef::CoinFlipsWon
-        | QuantityRef::CoinFlipsLost => Axes::NONE,
+        QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. } => Axes::NONE,
         // `window` is bound and ignored on purpose: both windows read the same
         // per-player journal class (the this-turn counter or its turn-boundary
         // snapshot), so neither changes an axis. A new field forces a decision.

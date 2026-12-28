@@ -3,5 +3,5 @@
     "full",
     "wire"
   ],
-  "reason": "Player votes: VoteSubject::Players, QuantityRef::VotesReceived and WaitingFor::VoteChoice.candidate_players (an older peer cannot resolve or display a vote for players)"
+  "reason": "Player votes: VoteSubject::Players, QuantityRef::VotesReceived and WaitingFor::VoteChoice.candidate_players (an older peer cannot resolve or display a vote for players); coin flips: QuantityRef::CoinFlips { result } replaces CoinFlipsWon/CoinFlipsLost and an until-loss run carries a flip limit (an older peer cannot read either)"
 }

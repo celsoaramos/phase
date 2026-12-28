@@ -1601,3 +1601,89 @@ fn vault_112_paying_no_energy_does_nothing() {
         }
     );
 }
+
+const SQUEES_REVENGE: &str = "Choose a number. Flip a coin that many times or until you lose a \
+flip, whichever comes first. If you win all the flips, draw two cards for each flip.";
+
+/// What one Squee's Revenge did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Revenge {
+    /// The results of the coins P0 flipped, in order.
+    flips: Vec<bool>,
+    /// The cards P0 drew.
+    drawn: usize,
+}
+
+/// P0 casts Squee's Revenge (seeded game `seed`) and chooses `number`.
+fn cast_squees_revenge(seed: u64, number: u32) -> Revenge {
+    let mut sc = GameScenario::new_n_player(2, seed);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Squee's Revenge", false, SQUEES_REVENGE)
+        .id();
+    sc.with_library_top(P0, &["Library Card"; 12]);
+    let mut runner = sc.build();
+    let hand_before = runner.state().players[0].hand.len() - 1;
+    let card_id = runner.state().objects[&spell].card_id;
+    let mut flips = Vec::new();
+    let mut events = runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("cast Squee's Revenge")
+        .events;
+    for _ in 0..40 {
+        flips.extend(events.iter().filter_map(|event| match event {
+            GameEvent::CoinFlipped { won, .. } => Some(*won),
+            _ => None,
+        }));
+        let state = runner.state();
+        if state.stack.is_empty() && matches!(state.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match state.waiting_for.clone() {
+            // CR 107.1c: the open number choice is answered directly.
+            WaitingFor::NamedChoice { .. } => GameAction::ChooseOption {
+                choice: number.to_string(),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        events = runner.act(action).expect("answer").events;
+    }
+    Revenge {
+        flips,
+        drawn: runner.state().players[0].hand.len() - hand_before,
+    }
+}
+
+/// CR 705.2 + CR 608.2c: choosing 2, the coin is flipped twice or until the
+/// first lost flip; winning both draws four cards, losing one draws none. Over
+/// several seeded games both outcomes happen, and every game keeps the rule.
+#[test]
+fn squees_revenge_flips_that_many_times_or_until_a_loss() {
+    let games: Vec<Revenge> = (0..24).map(|seed| cast_squees_revenge(seed, 2)).collect();
+    for game in &games {
+        let won_all = game.flips == [true, true];
+        let stopped_at_loss = matches!(game.flips.as_slice(), [false] | [true, false]);
+        assert!(won_all || stopped_at_loss, "flips {:?}", game.flips);
+        assert_eq!(game.drawn, if won_all { 4 } else { 0 }, "{game:?}");
+    }
+    assert!(games.iter().any(|game| game.drawn == 4), "{games:?}");
+    assert!(games.iter().any(|game| game.drawn == 0), "{games:?}");
+}
+
+/// Control case: choosing 0 flips no coin and draws nothing.
+#[test]
+fn squees_revenge_choosing_zero_flips_nothing() {
+    assert_eq!(
+        cast_squees_revenge(28, 0),
+        Revenge {
+            flips: vec![],
+            drawn: 0,
+        }
+    );
+}

@@ -1939,8 +1939,14 @@ fn bind_that_many_to_chosen_number(def: &mut AbilityDefinition, prev: Option<&Ab
         Effect::Mill { count, .. } | Effect::Draw { count, .. } => Some(count),
         // CR 705.1: "choose a number between 1 and 5. Flip that many coins"
         // (Yusri, Fortune's Flame) flips the number just chosen.
+        // CR 705.2: "choose a number. Flip a coin that many times or until you
+        // lose a flip" (Squee's Revenge) caps the run at the number chosen.
         Effect::FlipCoins {
-            flips: crate::types::ability::CoinFlipRun::Exactly { count },
+            flips:
+                crate::types::ability::CoinFlipRun::Exactly { count }
+                | crate::types::ability::CoinFlipRun::UntilLoss {
+                    limit: Some(count), ..
+                },
             ..
         } => Some(count),
         other => scalar_amount_mut(other),

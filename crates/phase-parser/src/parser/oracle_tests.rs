@@ -45512,7 +45512,8 @@ fn fiery_gambit_stoppable_flip_run_gates_each_tier_on_wins_and_no_loss() {
     assert_eq!(
         flips,
         &CoinFlipRun::UntilLoss {
-            stop: CoinFlipStop::OnLossOrFlipperChoice
+            stop: CoinFlipStop::OnLossOrFlipperChoice,
+            limit: None,
         }
     );
     let veto = AbilityCondition::Not {
@@ -45524,7 +45525,9 @@ fn fiery_gambit_stoppable_flip_run_gates_each_tier_on_wins_and_no_loss() {
         conditions: vec![
             AbilityCondition::QuantityCheck {
                 lhs: QuantityExpr::Ref {
-                    qty: QuantityRef::CoinFlipsWon,
+                    qty: QuantityRef::CoinFlips {
+                        result: Some(crate::types::ability::CoinFlipResult::Won),
+                    },
                 },
                 comparator: Comparator::GE,
                 rhs: QuantityExpr::Fixed { value: n },

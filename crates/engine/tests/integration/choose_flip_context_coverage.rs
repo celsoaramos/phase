@@ -480,6 +480,7 @@ fn multi_flip(until_lose: bool, thumb: bool) {
                 PendingCoinFlipKind::UntilLoss {
                     wins_so_far: index as u32,
                     stop: engine::types::ability::CoinFlipStop::OnLoss,
+                    limit: None,
                 }
             } else {
                 PendingCoinFlipKind::Exactly {

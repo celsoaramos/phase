@@ -14272,7 +14272,9 @@ fn parse_coin_flip_tally_condition(lower: &str) -> Option<AbilityCondition> {
                 ),
                 |n| AbilityCondition::QuantityCheck {
                     lhs: QuantityExpr::Ref {
-                        qty: QuantityRef::CoinFlipsWon,
+                        qty: QuantityRef::CoinFlips {
+                            result: Some(crate::types::ability::CoinFlipResult::Won),
+                        },
                     },
                     comparator: Comparator::GE,
                     rhs: QuantityExpr::Fixed {
@@ -14285,6 +14287,20 @@ fn parse_coin_flip_tally_condition(lower: &str) -> Option<AbilityCondition> {
                     result: crate::types::ability::CoinFlipResult::Lost,
                 },
                 alt((tag("lose a flip"), tag("lost a flip"))),
+            ),
+            // CR 705.2: "if you win all the flips" (Squee's Revenge) — no flip
+            // of this resolution was lost.
+            value(
+                AbilityCondition::QuantityCheck {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::CoinFlips {
+                            result: Some(crate::types::ability::CoinFlipResult::Lost),
+                        },
+                    },
+                    comparator: Comparator::EQ,
+                    rhs: QuantityExpr::Fixed { value: 0 },
+                },
+                (alt((tag("win all "), tag("won all "))), tag("the flips")),
             ),
             // CR 705.2: "if you won five flips this way" (Yusri, Fortune's
             // Flame) — exactly that many of this resolution's flips were won.
@@ -14299,7 +14315,9 @@ fn parse_coin_flip_tally_condition(lower: &str) -> Option<AbilityCondition> {
                 ),
                 |n| AbilityCondition::QuantityCheck {
                     lhs: QuantityExpr::Ref {
-                        qty: QuantityRef::CoinFlipsWon,
+                        qty: QuantityRef::CoinFlips {
+                            result: Some(crate::types::ability::CoinFlipResult::Won),
+                        },
                     },
                     comparator: Comparator::EQ,
                     rhs: QuantityExpr::Fixed {

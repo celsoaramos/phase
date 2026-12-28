@@ -271,6 +271,7 @@ fn assert_complete_until_loss_run(effect: &Effect) {
         flips:
             CoinFlipRun::UntilLoss {
                 stop: engine::types::ability::CoinFlipStop::OnLoss,
+                limit: None,
             },
         win_effect: None,
         lose_effect: None,

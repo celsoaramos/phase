@@ -7710,23 +7710,42 @@ fn parse_unlocked_door_count(input: &str) -> OracleResult<'_, QuantityRef> {
 /// (Mirror March, Goblin Traprunner), "flip(s) you lost|lose" (Yusri,
 /// Fortune's Flame) and, for a flip that cares only about heads or tails,
 /// "coin(s) that come(s)|came up heads" (Ral Zarek), which the engine records
-/// the same way as a won flip.
+/// the same way as a won flip, and the bare "flip(s)" (Squee's Revenge), every
+/// flip whatever its result.
 pub(crate) fn parse_coin_flip_count_noun(input: &str) -> OracleResult<'_, QuantityRef> {
     alt((
         preceded(
             (alt((tag("flips"), tag("flip"))), tag(" you ")),
             alt((
-                value(QuantityRef::CoinFlipsWon, alt((tag("won"), tag("win")))),
-                value(QuantityRef::CoinFlipsLost, alt((tag("lost"), tag("lose")))),
+                value(
+                    QuantityRef::CoinFlips {
+                        result: Some(crate::types::ability::CoinFlipResult::Won),
+                    },
+                    alt((tag("won"), tag("win"))),
+                ),
+                value(
+                    QuantityRef::CoinFlips {
+                        result: Some(crate::types::ability::CoinFlipResult::Lost),
+                    },
+                    alt((tag("lost"), tag("lose"))),
+                ),
             )),
         ),
         value(
-            QuantityRef::CoinFlipsWon,
+            QuantityRef::CoinFlips {
+                result: Some(crate::types::ability::CoinFlipResult::Won),
+            },
             (
                 alt((tag("coins that "), tag("coin that "))),
                 alt((tag("comes up"), tag("come up"), tag("came up"))),
                 tag(" heads"),
             ),
+        ),
+        // CR 705.2: "for each flip" (Squee's Revenge) counts every flip of the
+        // run, whatever its result.
+        value(
+            QuantityRef::CoinFlips { result: None },
+            (alt((tag("flips"), tag("flip"))), eof),
         ),
     ))
     .parse(input)

@@ -2399,8 +2399,11 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         },
         QuantityRef::PreviousEffectCount => "count from preceding effect".into(),
         QuantityRef::DieRollResults { .. } => "die results rolled this way".into(),
-        QuantityRef::CoinFlipsWon => "coin flips won this way".into(),
-        QuantityRef::CoinFlipsLost => "coin flips lost this way".into(),
+        QuantityRef::CoinFlips { result } => match result {
+            Some(crate::types::ability::CoinFlipResult::Won) => "coin flips won this way".into(),
+            Some(crate::types::ability::CoinFlipResult::Lost) => "coin flips lost this way".into(),
+            None => "coin flips this way".into(),
+        },
         QuantityRef::TrackedSetSize => "cards moved".into(),
         QuantityRef::FilteredTrackedSetSize { filter, .. } => {
             format!("filtered tracked set ({})", fmt_target(filter))
@@ -4645,8 +4648,11 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 }
             };
             match flips {
-                CoinFlipRun::UntilLoss { .. } => {
+                CoinFlipRun::UntilLoss { limit, .. } => {
                     d.push(("mode".into(), "until lose".into()));
+                    if let Some(limit) = limit {
+                        d.push(("at most".into(), format!("{limit:?}")));
+                    }
                     push_flipper(&mut d);
                 }
                 CoinFlipRun::Exactly { count } => {
@@ -13339,7 +13345,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::Speed { .. }
@@ -13988,8 +13994,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::PreviousEffectAmount { .. } => ("PreviousEffectAmount", Handled),
         QuantityRef::PreviousEffectCount => ("PreviousEffectCount", Handled),
         QuantityRef::DieRollResults { .. } => ("DieRollResults", Handled),
-        QuantityRef::CoinFlipsWon => ("CoinFlipsWon", Handled),
-        QuantityRef::CoinFlipsLost => ("CoinFlipsLost", Handled),
+        QuantityRef::CoinFlips { .. } => ("CoinFlips", Handled),
         QuantityRef::TrackedSetSize => ("TrackedSetSize", Handled),
         QuantityRef::FilteredTrackedSetSize { .. } => ("FilteredTrackedSetSize", Handled),
         QuantityRef::ExiledFromHandThisResolution => ("ExiledFromHandThisResolution", Handled),

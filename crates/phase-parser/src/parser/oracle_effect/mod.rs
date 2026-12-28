@@ -22934,7 +22934,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::VoteCount { .. }
         | QuantityRef::VotesReceived { .. }
-        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost => false,
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. } => false,
     }
 }
 
@@ -34386,8 +34386,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::PreviousEffectAmount { .. }
             | QuantityRef::PreviousEffectCount
             | QuantityRef::DieRollResults { .. }
-            | QuantityRef::CoinFlipsWon
-            | QuantityRef::CoinFlipsLost
+            | QuantityRef::CoinFlips { .. }
             | QuantityRef::LifeLost { .. }
             | QuantityRef::PartySize { .. }
             | QuantityRef::UnspentMana { .. }
@@ -74314,7 +74313,7 @@ pub(super) fn is_resolution_flip_count(qty: &QuantityExpr) -> bool {
     matches!(
         qty,
         QuantityExpr::Ref {
-            qty: QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
+            qty: QuantityRef::CoinFlips { .. }
         }
     )
 }

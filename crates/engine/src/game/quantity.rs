@@ -2804,8 +2804,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
-        | QuantityRef::CoinFlipsWon
-        | QuantityRef::CoinFlipsLost
+        | QuantityRef::CoinFlips { .. }
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::Speed { .. }
@@ -3212,7 +3211,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. }
         | QuantityRef::LifeLost { .. }
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
@@ -3572,7 +3571,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. }
         | QuantityRef::LifeLost { .. }
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::Speed { .. }
@@ -3909,7 +3908,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. }
         | QuantityRef::LifeLost { .. }
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
@@ -7479,16 +7478,16 @@ fn resolve_ref(
             rolls: DieRollSet::TriggeringEvents,
         } => count.count(&triggering_die_results(state)),
         // CR 705.2: only the player who flips wins or loses the flip, so the
-        // count is the controller's won flips on the resolution's coin record.
-        QuantityRef::CoinFlipsWon => state
+        // count is the controller's flips with that result (or all of them)
+        // on the resolution's coin record.
+        QuantityRef::CoinFlips { result } => state
             .resolution_coin_flip
             .filter(|record| record.flipper == controller)
-            .map_or(0, |record| i32::from(record.won_flips)),
-        // CR 705.2: the flips the controller lost during this resolution.
-        QuantityRef::CoinFlipsLost => state
-            .resolution_coin_flip
-            .filter(|record| record.flipper == controller)
-            .map_or(0, |record| i32::from(record.lost_flips)),
+            .map_or(0, |record| match result {
+                Some(crate::types::ability::CoinFlipResult::Won) => i32::from(record.won_flips),
+                Some(crate::types::ability::CoinFlipResult::Lost) => i32::from(record.lost_flips),
+                None => i32::from(record.won_flips) + i32::from(record.lost_flips),
+            }),
         // CR 608.2c: "for each [thing] this way" — read the most recent tracked set size.
         // CR 700.2 + CR 608.2c: "highest id" == "the set the currently-resolving
         // instruction published" — the ordering argument is written once, on
