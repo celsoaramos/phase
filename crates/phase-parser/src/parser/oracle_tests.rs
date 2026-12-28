@@ -15405,7 +15405,7 @@ fn cairn_wanderer_distributes_graveyard_keyword_gate_per_keyword() {
         ContinuousModification, Effect, FilterProp, StaticCondition, StaticDefinition,
         TargetFilter, TypeFilter,
     };
-    use crate::types::keywords::Keyword;
+    use crate::types::keywords::{Keyword, KeywordKind};
     use crate::types::zones::Zone;
 
     // CR 611.3a + CR 702: Cairn Wanderer grants each listed keyword ONLY while a
@@ -15421,17 +15421,47 @@ fn cairn_wanderer_distributes_graveyard_keyword_gate_per_keyword() {
         &["Shapeshifter"],
     );
 
-    // 11 gated grants: the modeled "flying" plus the 10 continuation keywords that
-    // resolve to a real Keyword. The unqualified `landwalk` / `protection` entries
-    // resolve to Keyword::Unknown (no quality/subtype to type) and are NOT cloned into
-    // inert statics — they surface as an explicit Unimplemented residual instead
-    // (coverage-honesty; asserted below), so the card is not falsely marked supported.
+    // 13 gated grants: the modeled "flying", the 10 continuation keywords that
+    // resolve to a real Keyword, and one family grant each for the unqualified
+    // `landwalk` / `protection` (CR 702.14a + CR 702.16a: each landwalk and each
+    // protection a gating card has — `GrantKeywordsOfKind`).
     assert_eq!(
         r.statics.len(),
-        11,
-        "expected one gated static per parameter-free keyword, got {:#?}",
+        13,
+        "expected one gated static per listed keyword, got {:#?}",
         r.statics
     );
+    for kind in [KeywordKind::Landwalk, KeywordKind::Protection] {
+        let family = r
+            .statics
+            .iter()
+            .find_map(|def| match def.modifications.as_slice() {
+                [ContinuousModification::GrantKeywordsOfKind {
+                    kind: granted,
+                    source: TargetFilter::Typed(source),
+                }] if *granted == kind => Some((def, source)),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no family grant for {kind:?}"));
+        assert!(family.1.type_filters.contains(&TypeFilter::Creature));
+        assert!(family.1.properties.contains(&FilterProp::InZone {
+            zone: Zone::Graveyard
+        }));
+        assert!(family
+            .1
+            .properties
+            .contains(&FilterProp::HasKeywordKind { value: kind }));
+        assert!(
+            matches!(
+                family.0.condition,
+                Some(StaticCondition::IsPresent {
+                    filter: Some(TargetFilter::Typed(ref gate)),
+                }) if gate == family.1
+            ),
+            "the family grant is gated on the same population: {:?}",
+            family.0.condition
+        );
+    }
 
     let grant_keyword = |def: &StaticDefinition| -> Option<Keyword> {
         def.modifications.iter().find_map(|m| match m {
@@ -15488,8 +15518,8 @@ fn cairn_wanderer_distributes_graveyard_keyword_gate_per_keyword() {
         );
     }
 
-    // Every gated static grants exactly the keyword it gates on.
-    for def in &r.statics {
+    // Every single-keyword static grants exactly the keyword it gates on.
+    for def in r.statics.iter().filter(|def| grant_keyword(def).is_some()) {
         assert_eq!(
             grant_keyword(def),
             gate_keyword(def),
@@ -15497,31 +15527,20 @@ fn cairn_wanderer_distributes_graveyard_keyword_gate_per_keyword() {
         );
     }
 
-    // Coverage-honesty: NO static may grant Keyword::Unknown — an inert
-    // AddKeyword(Unknown) would still read as Continuous-mode "supported" in
-    // game/coverage.rs, letting the card be marked supported while a clause does
-    // nothing. The unqualified `landwalk` / `protection` continuation clauses must
-    // instead surface as an explicit Unimplemented residual (a loud unsupported gap).
+    // Coverage-honesty: NO static may grant Keyword::Unknown, and no residual is
+    // left — every listed keyword is modeled.
     for def in &r.statics {
         assert!(
             !matches!(grant_keyword(def), Some(Keyword::Unknown(_))),
             "no gated static may grant Keyword::Unknown, got {def:#?}"
         );
     }
-    let residual = r
-        .abilities
-        .iter()
-        .find_map(|a| match &*a.effect {
-            Effect::Unimplemented {
-                description: Some(d),
-                ..
-            } => Some(d.to_lowercase()),
-            _ => None,
-        })
-        .expect("unqualified landwalk/protection must surface as an Unimplemented residual");
     assert!(
-        residual.contains("landwalk") && residual.contains("protection"),
-        "the Unimplemented residual must name the unqualified keywords, got {residual:?}"
+        !r.abilities
+            .iter()
+            .any(|a| matches!(&*a.effect, Effect::Unimplemented { .. })),
+        "no residual: {:#?}",
+        r.abilities
     );
 }
 

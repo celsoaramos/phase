@@ -9392,6 +9392,17 @@ fn parse_unless_return_to_hand(rest: &str) -> Option<AbilityCost> {
 /// property lists so nested filters are covered.
 fn substitute_another_in_filter(filter: &TargetFilter) -> TargetFilter {
     match filter {
+        // CR 115.1 + CR 603.4: "other creatures that spell could target"
+        // (Beamsplitter Mage) — the triggering object is a spell on the stack,
+        // never one of the counted permanents, so "other" can only set aside
+        // the ability's source; the source exclusion stays.
+        TargetFilter::Typed(tf)
+            if tf
+                .properties
+                .contains(&FilterProp::CouldBeTargetedByTriggeringSpell) =>
+        {
+            filter.clone()
+        }
         TargetFilter::Typed(tf) => {
             let mut rewritten = tf.clone();
             for prop in &mut rewritten.properties {
@@ -19100,10 +19111,27 @@ fn trigger_plural_object_pronoun_ref_for_intervening_if(
             _ => false,
         }
     }
-    if_condition
-        .as_ref()
-        .filter(|condition| entails_nonempty_linked_exile_pool(condition))
-        .map(|_| TargetFilter::ExiledBySource)
+    /// CR 603.4 + CR 608.2c: "if you control one or more <objects> ..., choose
+    /// one of those <objects>" — a presence count of at least one introduces
+    /// the counted objects for the body's plural anaphor (Beamsplitter Mage).
+    fn nonempty_counted_objects(condition: &TriggerCondition) -> Option<&TargetFilter> {
+        match condition {
+            TriggerCondition::QuantityComparison {
+                lhs:
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::ObjectCount { filter },
+                    },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value },
+            } if *value >= 1 => Some(filter),
+            _ => None,
+        }
+    }
+    let condition = if_condition.as_ref()?;
+    if entails_nonempty_linked_exile_pool(condition) {
+        return Some(TargetFilter::ExiledBySource);
+    }
+    nonempty_counted_objects(condition).cloned()
 }
 
 /// CR 608.2k: When an intervening-if pins the trigger source off the
@@ -27870,6 +27898,13 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
                 def.valid_target = Some(TargetFilter::Typed(
                     TypedFilter::default().controller(ControllerRef::Opponent),
                 ));
+            } else if scan_contains(who, "defending player") {
+                // CR 508.5 + CR 508.5a: "defending player" is the one defending
+                // player of the attack the ability refers to; a delayed trigger
+                // binds it to that player as it is created (Nuka-Nuke Launcher).
+                def.valid_target = Some(TargetFilter::PlayerMatching {
+                    player: Box::new(PlayerFilter::DefendingPlayer),
+                });
             } else if scan_contains(who, "enchanted player") {
                 // CR 303.4m + CR 702.5a: "enchanted player" refers to whatever
                 // player this Aura is attached to (CR 303.4m); Enchant player

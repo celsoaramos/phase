@@ -726,6 +726,13 @@ pub fn matches_player_scope(
                         .as_ref()
                         .and_then(|e| crate::game::targeting::event_referent_controller(state, e))
                         .is_some_and(|pid| pid == p.id),
+                    // CR 115.1 + CR 603.2: a controller of an object the
+                    // triggering spell targets; names nobody outside a spell
+                    // cast trigger.
+                    PlayerFilter::TriggeringSpellTargetController => {
+                        crate::game::targeting::triggering_spell_target_controllers(state)
+                            .contains(&p.id)
+                    }
                     // CR 120.3 + CR 603.2c: Each opponent other than the triggering opponent.
                     // Falls back to plain Opponent semantics when no trigger event is in scope.
                     PlayerFilter::OpponentOtherThanTriggering => {
@@ -15164,7 +15171,8 @@ fn continuous_modification_reads_filter_population(
             cap,
             kind: _,
         } => has_filter(source) || cap.as_ref().is_some_and(has_restriction),
-        ContinuousModification::GrantAllTriggeredAbilitiesOf { source } => has_filter(source),
+        ContinuousModification::GrantAllTriggeredAbilitiesOf { source }
+        | ContinuousModification::GrantKeywordsOfKind { source, .. } => has_filter(source),
         ContinuousModification::SetDynamicPower { value } => has_quantity(value),
         ContinuousModification::SetDynamicToughness { value } => has_quantity(value),
         ContinuousModification::SetPowerDynamic { value } => has_quantity(value),
@@ -16627,6 +16635,7 @@ fn scope_keeps_scoped_whole_hand_shuffle_local(scope: &PlayerFilter) -> bool {
         | PlayerFilter::ActivePlayer
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -20158,6 +20167,7 @@ fn player_filter_references_tracked_set(filter: &PlayerFilter) -> bool {
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -41420,6 +41430,7 @@ fn scoped_player_matches_filter(
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
         | PlayerFilter::OpponentOfTriggeringPlayer

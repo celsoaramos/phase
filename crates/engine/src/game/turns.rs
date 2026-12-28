@@ -3112,6 +3112,26 @@ fn delayed_trigger_controller_turn(
         == normalize_shared_turn_recipient(state, active)
 }
 
+/// CR 603.7b + CR 611.2a: whether `active`'s turn is the turn that bounds a
+/// delayed trigger's "until [player's] next turn" expiry — its controller's by
+/// default, else the player bound at creation (Nuka-Nuke Launcher: "until the
+/// end of defending player's next turn"). A still-symbolic owner never reaches
+/// the board (creation binds it or creates nothing), so it ends no turn.
+fn is_next_turn_expiry_owners_turn(
+    state: &GameState,
+    controller: PlayerId,
+    turn_of: crate::types::ability::NextTurnOwner,
+    active: PlayerId,
+) -> bool {
+    use crate::types::ability::NextTurnOwner;
+
+    match turn_of {
+        NextTurnOwner::Controller => delayed_trigger_controller_turn(state, controller, active),
+        NextTurnOwner::Player(player) => delayed_trigger_controller_turn(state, player, active),
+        NextTurnOwner::DefendingPlayer => false,
+    }
+}
+
 /// CR 611.2a: end the durations whose deadline is the start of `active`'s
 /// turn, as that turn's untap step begins (with the untap-step
 /// casting-permission deadline, CR 500.4, which that seam also runs).
@@ -3141,10 +3161,11 @@ fn expire_next_turn_durations(state: &mut GameState, active: PlayerId) {
                     expiry: WheneverEventExpiry::UntilControllersNextTurn {
                         after: TurnGate::After(floor),
                         ends: NextTurnExpiryBoundary::Start,
+                        turn_of,
                     },
                     ..
                 } if turn_number > *floor
-                    && delayed_trigger_controller_turn(state, trigger.controller, active)
+                    && is_next_turn_expiry_owners_turn(state, trigger.controller, *turn_of, active)
             ) {
                 expired.push(trigger);
             } else {
@@ -4591,14 +4612,20 @@ fn finish_cleanup_actions(state: &mut GameState, events: &mut Vec<GameEvent>) {
             // their controller reaches the stated boundary.
             || match &trigger.condition {
                 Cond::WheneverEvent {
-                    expiry: WheneverEventExpiry::UntilControllersNextTurn { after, ends },
+                    expiry:
+                        WheneverEventExpiry::UntilControllersNextTurn {
+                            after,
+                            ends,
+                            turn_of,
+                        },
                     ..
                 } => {
                     *ends == NextTurnExpiryBoundary::Start
                         || !matches!(after, TurnGate::After(floor) if state.turn_number > *floor)
-                        || !delayed_trigger_controller_turn(
+                        || !is_next_turn_expiry_owners_turn(
                             state,
                             trigger.controller,
+                            *turn_of,
                             state.active_player,
                         )
                 }
@@ -12986,6 +13013,7 @@ card into your hand at the beginning of your next end step.";
                     expiry: WheneverEventExpiry::UntilControllersNextTurn {
                         after: TurnGate::After(state.turn_number),
                         ends,
+                        turn_of: crate::types::ability::NextTurnOwner::Controller,
                     },
                 },
                 Box::new(ResolvedAbility::new(
@@ -13072,6 +13100,7 @@ card into your hand at the beginning of your next end step.";
                 expiry: WheneverEventExpiry::UntilControllersNextTurn {
                     after: TurnGate::After(1),
                     ends: NextTurnExpiryBoundary::Start,
+                    turn_of: crate::types::ability::NextTurnOwner::Controller,
                 },
             },
             Box::new(ResolvedAbility::new(Effect::NoOp, vec![], foe, PlayerId(0))),

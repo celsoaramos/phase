@@ -7446,7 +7446,9 @@ pub enum WheneverEventExpiry {
     /// backstop (it is not `UntilControllersNextTurn`).
     EndOfCombat,
     /// CR 603.7b + CR 603.7d: The trigger survives intervening turns and expires
-    /// at the specified boundary of the delayed trigger controller's next turn.
+    /// at the specified boundary of a player's next turn — the delayed trigger
+    /// controller's by default, or the player `turn_of` names ("until the end of
+    /// defending player's next turn" — Nuka-Nuke Launcher).
     /// `after` is the symbolic `AfterCreationTurn` at parse time, stamped to
     /// `After(creation_turn)` at delayed-trigger resolution (mirroring
     /// `AtNextPhaseForPlayer.gate`).
@@ -7454,11 +7456,45 @@ pub enum WheneverEventExpiry {
         after: TurnGate,
         #[serde(default, skip_serializing_if = "NextTurnExpiryBoundary::is_start")]
         ends: NextTurnExpiryBoundary,
+        #[serde(default, skip_serializing_if = "NextTurnOwner::is_controller")]
+        turn_of: NextTurnOwner,
     },
     /// CR 603.7b: the stated duration is the whole game — "when each opponent
     /// casts their first spell of the game" (Chancellor of the Annex) triggers
     /// once for each opponent, however many turns later, so no cleanup prunes it.
     ThisGame,
+    /// CR 603.12: a reflexive "whenever <event> this way" — the trigger fires
+    /// once for each matching event of the resolution that created it
+    /// ("Whenever a card is drawn this way" — Explosion of Riches) and ends when
+    /// that resolution's event batch closes, matched or not. Cleanup prunes it
+    /// as a backstop.
+    Reflexive,
+}
+
+/// CR 603.7b + CR 611.2a: whose next turn bounds an `UntilControllersNextTurn`
+/// expiry. Symbolic at parse time and concrete once the delayed trigger exists,
+/// like [`TurnGate`]'s `AfterCreationTurn` -> `After(turn)` split.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum NextTurnOwner {
+    /// "your next turn" — the delayed trigger's controller. DEFAULT; every
+    /// pre-existing card (Kang Dynasty, Season of the Bold) is this owner.
+    #[default]
+    Controller,
+    /// CR 508.5 + CR 508.5a: "defending player's next turn" — the one defending
+    /// player of the attack the creating ability refers to. Parse-time only:
+    /// `effects::delayed_trigger::resolve` binds it to `Player` at creation, and
+    /// creates no trigger when there is no such player.
+    DefendingPlayer,
+    /// The player bound at creation.
+    Player(PlayerId),
+}
+
+impl NextTurnOwner {
+    /// Serde skip-helper: `Controller` is the default and is omitted from JSON,
+    /// so every pre-existing serialized expiry stays byte-identical.
+    pub fn is_controller(&self) -> bool {
+        matches!(self, NextTurnOwner::Controller)
+    }
 }
 
 impl WheneverEventExpiry {
@@ -11513,6 +11549,7 @@ pub fn player_filter_contains(filter: &PlayerFilter, leaf: &dyn Fn(&TargetFilter
         | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -11856,6 +11893,7 @@ pub fn player_filter_grammar_any(
         | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -12681,6 +12719,7 @@ pub fn rewrite_player_filter_props<C>(
         | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -14125,8 +14164,19 @@ fn effect_target_parent_ref_slots(effect: &Effect) -> Vec<&TargetFilter> {
         Effect::CopyTokenOf {
             target,
             source_filter: None,
+            attach_to,
             ..
-        } if target.is_context_ref() => slots.push(target),
+        } => {
+            // CR 707.2 + CR 303.4f: the copy source and the named host are both
+            // hidden slots, each surfaced iff it is a context ref ("a copy of
+            // that Aura attached to that creature").
+            if target.is_context_ref() {
+                slots.push(target);
+            }
+            if let Some(host) = attach_to.as_ref().filter(|host| host.is_context_ref()) {
+                slots.push(host);
+            }
+        }
         Effect::Token {
             attach_to,
             enters_blocking,
@@ -15449,6 +15499,7 @@ fn player_filter_has_unsupported_selected_ref(player: &PlayerFilter) -> bool {
         | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -18967,6 +19018,14 @@ pub enum PlayerFilter {
     /// Not `TriggeringPlayer`, which names the event's player (a zone change's
     /// arrival snapshot, a damage event's damaged player).
     TriggeringSourceController,
+    /// CR 115.1 + CR 603.2: the controller of each object the triggering spell
+    /// targets — the opponent "an opponent controls" names in "whenever you
+    /// cast a spell that targets only a single nonland permanent an opponent
+    /// controls", so that a later "another opponent" (Exterminator Magmarch)
+    /// is an opponent other than this one. Read live from the spell on the
+    /// stack named by `state.current_trigger_event`; names nobody outside a
+    /// spell-cast trigger.
+    TriggeringSpellTargetController,
     /// CR 120.3 + CR 603.2c: Each opponent other than the player identified by
     /// `state.current_trigger_event`. Used by "each other opponent" phrasing on
     /// damage triggers — the triggering opponent has already received the source's
@@ -33369,6 +33428,7 @@ fn immediate_modification_target_slot_filter(
         | ContinuousModification::GrantAbility { .. }
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::GrantTrigger { .. }
         | ContinuousModification::GrantReplacement { .. }
         | ContinuousModification::RemoveAllAbilities { .. }
@@ -34137,6 +34197,7 @@ fn quantity_ref_recipient_read_with(
             | PlayerFilter::SourceChosenPlayers { .. }
             | PlayerFilter::TriggeringPlayer
             | PlayerFilter::TriggeringSourceController
+            | PlayerFilter::TriggeringSpellTargetController
             | PlayerFilter::OpponentOtherThanTriggering
             | PlayerFilter::OpponentOfTriggeringPlayer
             | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -52686,6 +52747,21 @@ pub enum ContinuousModification {
     GrantAllTriggeredAbilitiesOf {
         source: TargetFilter,
     },
+    /// CR 613.1f + CR 702.14a + CR 702.16a: Grant the affected object **every
+    /// keyword ability of `kind`** that an object matching `source` has — the
+    /// family words of a "the same is true for … landwalk, protection" list
+    /// (Cairn Wanderer, Death-Mask Duplicant, Eater of Virtue): a creature card
+    /// with swampwalk grants swampwalk, one with protection from red grants
+    /// protection from red. The keyword-store mirror of
+    /// `GrantAllActivatedAbilitiesOf` / `GrantAllTriggeredAbilitiesOf`: the set
+    /// is dynamic, so it is expanded in layer 6 into one `AddKeyword` per
+    /// distinct donated keyword. A separate sibling because keywords live in
+    /// their own store (`obj.keywords`) and are selected by family
+    /// (`KeywordKind`), not copied wholesale.
+    GrantKeywordsOfKind {
+        kind: crate::types::keywords::KeywordKind,
+        source: TargetFilter,
+    },
     /// CR 604.1: Grant a triggered ability to the affected object.
     /// Unlike GrantAbility (which pushes to obj.abilities), this pushes to
     /// obj.trigger_definitions so the trigger's event/condition metadata is
@@ -53119,10 +53195,25 @@ mod tests {
                 WheneverEventExpiry::UntilControllersNextTurn {
                     after: TurnGate::AfterCreationTurn,
                     ends,
+                    turn_of: NextTurnOwner::Controller,
                 }
             );
             assert_eq!(serde_json::to_value(expiry).unwrap(), json);
         }
+        let defending = WheneverEventExpiry::UntilControllersNextTurn {
+            after: TurnGate::AfterCreationTurn,
+            ends: NextTurnExpiryBoundary::End,
+            turn_of: NextTurnOwner::DefendingPlayer,
+        };
+        let json = serde_json::to_value(&defending).unwrap();
+        assert_eq!(
+            json["UntilControllersNextTurn"]["turn_of"],
+            "DefendingPlayer"
+        );
+        assert_eq!(
+            serde_json::from_value::<WheneverEventExpiry>(json).unwrap(),
+            defending
+        );
     }
 
     /// F1-T4: the exile-cost count wire contract — sentinels serialize as

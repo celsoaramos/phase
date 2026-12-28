@@ -297,6 +297,7 @@ fn cleanup_discard_fires_persistent_delayed_trigger_exactly_once() {
                 expiry: WheneverEventExpiry::UntilControllersNextTurn {
                     after: TurnGate::After(creation_turn),
                     ends: engine::types::ability::NextTurnExpiryBoundary::Start,
+                    turn_of: engine::types::ability::NextTurnOwner::Controller,
                 },
             },
             Box::new(ability),

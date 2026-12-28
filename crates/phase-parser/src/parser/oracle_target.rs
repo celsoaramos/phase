@@ -13728,6 +13728,24 @@ pub(crate) fn parse_that_clause_suffix<'a>(
     let trimmed = text.trim_start();
     let leading_ws = text.len() - trimmed.len();
 
+    // CR 115.1 + CR 707.10d: "that [the] spell could target" narrows the
+    // noun to the objects the triggering spell could legally target
+    // ("if you control one or more other creatures that spell could target",
+    // Beamsplitter Mage).
+    if let Ok((rest, _)) = (
+        tag::<_, _, OracleError<'_>>("that "),
+        opt(tag("the ")),
+        alt((tag("spell"), tag("ability"))),
+        tag(" could target"),
+    )
+        .parse(trimmed)
+    {
+        return Some((
+            vec![FilterProp::CouldBeTargetedByTriggeringSpell],
+            text.len() - rest.len(),
+        ));
+    }
+
     // CR 509.1g + CR 608.2i: "that blocked or was blocked [by a <kind>] this
     // turn" (Heat Stroke, You Cannot Pass!, Time to Reflect).
     if let Some((prop, consumed)) = parse_block_partner_by_kind_clause(trimmed) {

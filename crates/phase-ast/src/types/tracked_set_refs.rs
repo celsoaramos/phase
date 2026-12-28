@@ -84,6 +84,7 @@ pub fn player_filter_references_tracked_set(filter: &PlayerFilter) -> bool {
         // published only when `next_sub_needs_tracked_set` reports a consumer.
         PlayerFilter::TrackedSetPossessor { .. } => true,
         PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::DeclaredPlayers { .. }
         | // Reads `last_zone_changed_ids` — a DIFFERENT ledger, unconditionally
         // recomputed after every effect and needing no publication gate.
