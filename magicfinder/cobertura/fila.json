@@ -511,10 +511,10 @@
   },
   {
    "carta": "Extract Brain",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 42,
-   "motivo": "Faltam peças: o dono escolher quais N cartas da mão revela/mostra (hoje o motor revela as N primeiras); 'chooses X cards from their hand' com X variável sem revelar (a escolha de zona só aceita número fixo); 'Look at those cards' e 'cast from among them' ligados ao conjunto escolhido.",
-   "branch": "card/mf-cobertura-20261226-jog24"
+   "motivo": "o dono da mão escolhe quais N cartas mostra (CR 701.20a/701.20e); conjurar só entre as escolhidas — corrige também a classe \"revela N cartas da mão\" (Blackmail, Hollow Specter, Taster of Wares)",
+   "branch": "card/mf-cobertura-20261227-jog26"
   },
   {
    "carta": "Frontline Heroism",
@@ -1133,15 +1133,15 @@
    "carta": "Warp World",
    "estado": "bloqueada",
    "grupo": 138,
-   "motivo": "cada jogador embaralha suas permanentes e revela essa quantidade, pondo artefatos, criaturas e terrenos e depois encantamentos: falta a contagem por jogador e a entrada em duas levas (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "inviável nesta faixa sem reescrever o núcleo do resolvedor: as instruções \"each player ...\" rodam jogador por jogador, e a carta pede quatro peças juntas: (1) cada jogador revela do topo a própria contagem (\"reveals that many cards\", o número de permanentes que ele embaralhou); (2) as revelações de todos formam um único conjunto \"revealed this way\"; (3) os artefatos, criaturas e terrenos revelados por todos entram de uma vez, cada um sob o controle do dono, e só depois os encantamentos de todos (CR 101.4 + CR 303.4f: uma Aura pode encantar criatura revelada por outro jogador, e os gatilhos de entrada veem o lote inteiro); (4) o resto vai para o fundo do grimório de cada dono na ordem que o dono escolher (CR 401.4), escolha que esse caminho não oferece. Hoje o passo (3) seria feito um jogador por vez",
+   "branch": "card/mf-cobertura-20261227-jog26"
   },
   {
    "carta": "Guardian Archon",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 139,
-   "motivo": "o sujeito composto \"you and target permanent\" com alvo é recusado de propósito pelo parser, e falta o custo de escolha secreta revelada. (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261220-cel15"
+   "motivo": "\"You and target permanent you control each gain protection from the chosen player until end of turn\" agora protege você e a permanente-alvo do oponente escolhido na entrada; o outro oponente ainda pode mirar; ativa só uma vez",
+   "branch": "card/mf-cobertura-20261227-jog26"
   },
   {
    "carta": "Transmutation Font",
@@ -3639,10 +3639,10 @@
   },
   {
    "carta": "Leonin Arbiter",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 57,
-   "motivo": "falta mecanismo de \"pagar para ignorar\" a proibição de busca",
-   "branch": "card/mf-cobertura-20261224-jog15"
+   "motivo": "pagamento para ignorar efeito estático (ação especial CR 116.2d) até o fim do turno; só quem paga pode procurar",
+   "branch": "card/mf-cobertura-20261227-jog26"
   },
   {
    "carta": "Stalking Leonin",
@@ -10462,9 +10462,9 @@
   },
   {
    "carta": "Emissary of Grudges",
-   "estado": "bloqueada",
-   "motivo": "\"secretly choose an opponent\" e o custo \"Reveal the player you chose\": a escolha secreta de jogador não existe (só número, tipo ou nome), nem revelar essa escolha como custo",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "escolhe novos alvos só para mágica ou habilidade do oponente escolhido que mira você ou uma permanente sua; a do outro oponente, ou a que mira outro jogador, fica como está; ativa só uma vez",
+   "branch": "card/mf-cobertura-20261227-jog26"
   },
   {
    "carta": "Coiling Stalker",
@@ -14109,8 +14109,9 @@
   },
   {
    "carta": "Yusri, Fortune's Flame",
-   "estado": "bloqueada",
-   "motivo": "Swallow:DynamicQty: falta contar as moedas perdidas ('for each flip you lose'); a contagem das ganhas já existe (CoinFlipsWon)."
+   "estado": "corrigida",
+   "motivo": "lança o número escolhido de moedas; compra um card por moeda ganha e sofre 2 por moeda perdida; com cinco vitórias, conjura da mão sem pagar até o fim do turno (com quatro, não)",
+   "branch": "card/mf-cobertura-20261227-jog26"
   }
  ]
 }
