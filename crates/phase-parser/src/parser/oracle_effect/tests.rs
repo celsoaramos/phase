@@ -78291,6 +78291,7 @@ fn each_player_copy_chosen_human_time_lord_trigger() {
             copy_modifications,
             scale,
             choose_scope,
+            ..
         } => {
             assert_eq!(
                 *choose_scope,
@@ -128547,4 +128548,65 @@ fn numbered_player_control_declines_a_mismatched_turn_owner() {
         .and_then(|second| second.sub_ability.as_deref())
         .expect("tail clause");
     assert!(!matches!(*tail.effect, Effect::ControlNextTurn { .. }));
+}
+
+/// CR 102.1 + CR 103.1 + CR 613.1b: a leading "Choose left or right" lets the
+/// each-player choice proceed in the chosen direction and draw from "the next
+/// player in that direction", and "gains control of the <noun> they chose" is
+/// the control outcome. Without the direction choice, "that direction" names
+/// nothing and the block declines.
+#[test]
+fn each_player_chooses_in_the_chosen_direction_and_gains_control() {
+    let def = parse_effect_chain(
+        "Choose left or right. Starting with you and proceeding in the chosen direction, each \
+         player chooses a creature controlled by the next player in that direction. Each player \
+         gains control of the creature they chose.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*def.effect, Effect::Choose { .. }),
+        "the direction choice comes first, got {:?}",
+        def.effect
+    );
+    let each = def.sub_ability.as_deref().expect("each-player choice");
+    assert_eq!(each.player_scope, Some(PlayerFilter::All));
+    assert_eq!(
+        *each.effect,
+        Effect::EachPlayerCopyChosen {
+            choose_filter: TargetFilter::Typed(TypedFilter::creature()),
+            min: 1,
+            max: 1,
+            copy_modifications: Vec::new(),
+            scale: None,
+            choose_scope: CopyChooseScope::NeighborInChosenDirection,
+            order: ChooserOrder::FromControllerInChosenDirection,
+            outcome: ChosenObjectOutcome::GainControl,
+        }
+    );
+
+    // A fixed neighbor with the control outcome needs no direction choice.
+    let def = parse_effect_chain(
+        "Each player chooses a creature controlled by the player to their left. Each player \
+         gains control of the creature they chose.",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(
+        &*def.effect,
+        Effect::EachPlayerCopyChosen {
+            choose_scope: CopyChooseScope::Neighbor {
+                direction: SeatDirection::Left
+            },
+            order: ChooserOrder::Apnap,
+            outcome: ChosenObjectOutcome::GainControl,
+            ..
+        }
+    ));
+
+    // "That direction" with no direction chosen is not read.
+    let def = parse_effect_chain(
+        "Each player chooses a creature controlled by the next player in that direction. Each \
+         player gains control of the creature they chose.",
+        AbilityKind::Spell,
+    );
+    assert!(!matches!(&*def.effect, Effect::EachPlayerCopyChosen { .. }));
 }

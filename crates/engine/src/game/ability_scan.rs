@@ -1238,6 +1238,8 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             copy_modifications: _,
             scale: _,
             choose_scope: _,
+            order: _,
+            outcome: _,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(choose_filter, target_ctx, mode));

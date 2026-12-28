@@ -37982,6 +37982,8 @@ fn render_net_reaches_every_nested_description_carrier() {
         copy_modifications: vec![granted("each_player_copy_chosen")],
         scale: None,
         choose_scope: CopyChooseScope::Chooser,
+        order: Default::default(),
+        outcome: Default::default(),
     }));
     tags.push("each_player_copy_chosen");
 
@@ -38303,6 +38305,8 @@ fn guard_walk_reaches_every_continuous_modification_carrier() {
                 copy_modifications: vec![marked()],
                 scale: None,
                 choose_scope: CopyChooseScope::Chooser,
+                order: Default::default(),
+                outcome: Default::default(),
             },
         ),
         (

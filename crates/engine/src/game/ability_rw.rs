@@ -3880,6 +3880,8 @@ fn legacy_effect(x: &Effect) -> bool {
             copy_modifications,
             scale: _,
             choose_scope: _,
+            order: _,
+            outcome: _,
         } => {
             legacy_target_filter(choose_filter)
                 || copy_modifications

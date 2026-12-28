@@ -22947,6 +22947,7 @@ fn caught_in_a_parallel_universe_lowers_to_left_neighbor_copy_chosen() {
             copy_modifications,
             scale,
             choose_scope,
+            ..
         } => {
             assert_eq!((*min, *max), (1, 1), "chooses a (single) creature");
             assert!(

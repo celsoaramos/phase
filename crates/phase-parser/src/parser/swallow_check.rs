@@ -3338,6 +3338,17 @@ fn def_tree_has_apnap_ordering(def: &AbilityDefinition) -> bool {
     if matches!(&*def.effect, Effect::Vote { .. }) {
         return true;
     }
+    // CR 101.4 + CR 103.1: "starting with you and proceeding in the chosen
+    // direction" is carried as the each-player choice's typed order.
+    if matches!(
+        &*def.effect,
+        Effect::EachPlayerCopyChosen {
+            order: crate::types::ability::ChooserOrder::FromControllerInChosenDirection,
+            ..
+        }
+    ) {
+        return true;
+    }
     if let Effect::CreateDelayedTrigger { effect, .. } = &*def.effect {
         if def_tree_has_apnap_ordering(effect) {
             return true;

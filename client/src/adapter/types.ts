@@ -3609,7 +3609,11 @@ export type WaitingFor =
       choose_scope?:
         | { type: "Chooser" }
         | { type: "Neighbor"; direction: { type: "Left" | "Right" } }
-        | { type: "Any" };
+        | { type: "Any" }
+        | { type: "NeighborInChosenDirection" };
+      // CR 608.2c: what the completed choice set does — a copy (absent) or
+      // each chooser gaining control of their pick. Words the prompt.
+      outcome?: { type: "Copy" } | { type: "GainControl" };
       source_id: ObjectId;
       source_controller: PlayerId;
       remaining_players: PlayerId[];

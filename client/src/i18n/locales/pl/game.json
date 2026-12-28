@@ -1504,6 +1504,8 @@
     "eachPlayerCopyChosen": {
       "singleTitle": "Wybierz stworzenie do skopiowania",
       "singlePrompt": "Wybrane stworzenie zostanie skopiowane.",
+      "gainControlTitle": "Wybierz stworzenie, nad którym przejmiesz kontrolę",
+      "gainControlPrompt": "Przejmujesz kontrolę nad wybranym stworzeniem.",
       "title": "Choose creatures to copy",
       "prompt": "The first creature you choose is copied; if you choose a second, its power becomes +1/+1 counters on the copy.",
       "confirm": "Potwierdź",

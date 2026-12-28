@@ -138,28 +138,29 @@ use crate::types::ability::{
     AbilityTag, AggregateFunction, AttachCardinality, AttachSelection, AttackSubject,
     BounceSelection, CardPlayMode, CardTypeSetSource, CastFromZoneDriver, CastMechanism,
     CastPermissionConstraint, CastingPermission, ChoiceType, ChooseFromZoneConstraint,
-    ChooseOneOfKind, Chooser, ChosenGroupId, CoinFlipResult, CoinFlipRun, CombatDamageScope,
-    CombatHistoryScope, Comparator, ConjureCard, ConjureSource, ContinuousEffectOnset,
-    ContinuousModification, ControlWindow, ControllerRef, CopyCastObligation, CopyChooseScope,
-    CopyRetargetPermission, CopyScale, DamageModification, DamageSource, DelayedTriggerCondition,
-    DelayedTriggerLifetime, DelayedTriggerPlayerBinding, DieResultBranch, DigRestOrder, Duration,
-    EachDamageRecipient, Effect, EffectOutcomeSignal, EffectScope, ExtraPhaseRecipient, FilterProp,
-    GameRestriction, GuardReading, GuessSubject, InstructionJoin, IntensityScope,
-    IterationKindBinding, KeeperConstraint, KeeperCounterMark, LibraryPosition, LibraryShuffleMode,
-    LingeringCastBudget, ManaProduction, ManaSpendPermission, ManaTargetRole, MultiTargetSpec,
-    NameStickerSet, NumberDistinctness, ObjectProperty, ObjectScope, ObjectSelectionCardinality,
-    OriginConstraint, PerPlayerScope, PerpetualModification, PlayFromExileProvenance,
-    PlayPermissionInvalidation, PlayerChoiceDistinctness, PlayerFilter, PlayerRelation,
-    PlayerScope, PreventionAmount, PreventionScope, ProhibitedActivity, PropertyAggregate, PtValue,
-    QuantityExpr, QuantityRef, ReciprocalZoneChoiceRole, RepeatForTiming, ReplacementCondition,
-    ReplacementDefinition, ResolutionCastWindow, RestrictionExpiry, RestrictionPlayerScope,
-    RevealUntilDisposition, RoundingMode, SharedQuality, SharedQualityRelation, SiblingCondition,
-    SkipScope, SpellStackToGraveyardReplacement, SpellbookSelection, StaticCondition,
-    StaticDefinition, StepSkipTarget, SubAbilityLink, TapStateChange, TargetFilter,
-    TargetReadOrigin, TargetSelectionMode, ThisWayCause, TokenAttackDestination,
-    TrackedAnaphorSource, TriggerCondition, TriggerDefinition, TurnGate, TypeFilter, TypedFilter,
-    UnlessPayModifier, UnloweredGuard, UntilCondition, VoteSubject, WheneverEventExpiry,
-    ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneChoiceGatherRole, ZoneOwner,
+    ChooseOneOfKind, Chooser, ChooserOrder, ChosenGroupId, ChosenObjectOutcome, CoinFlipResult,
+    CoinFlipRun, CombatDamageScope, CombatHistoryScope, Comparator, ConjureCard, ConjureSource,
+    ContinuousEffectOnset, ContinuousModification, ControlWindow, ControllerRef,
+    CopyCastObligation, CopyChooseScope, CopyRetargetPermission, CopyScale, DamageModification,
+    DamageSource, DelayedTriggerCondition, DelayedTriggerLifetime, DelayedTriggerPlayerBinding,
+    DieResultBranch, DigRestOrder, Duration, EachDamageRecipient, Effect, EffectOutcomeSignal,
+    EffectScope, ExtraPhaseRecipient, FilterProp, GameRestriction, GuardReading, GuessSubject,
+    InstructionJoin, IntensityScope, IterationKindBinding, KeeperConstraint, KeeperCounterMark,
+    LibraryPosition, LibraryShuffleMode, LingeringCastBudget, ManaProduction, ManaSpendPermission,
+    ManaTargetRole, MultiTargetSpec, NameStickerSet, NumberDistinctness, ObjectProperty,
+    ObjectScope, ObjectSelectionCardinality, OriginConstraint, PerPlayerScope,
+    PerpetualModification, PlayFromExileProvenance, PlayPermissionInvalidation,
+    PlayerChoiceDistinctness, PlayerFilter, PlayerRelation, PlayerScope, PreventionAmount,
+    PreventionScope, ProhibitedActivity, PropertyAggregate, PtValue, QuantityExpr, QuantityRef,
+    ReciprocalZoneChoiceRole, RepeatForTiming, ReplacementCondition, ReplacementDefinition,
+    ResolutionCastWindow, RestrictionExpiry, RestrictionPlayerScope, RevealUntilDisposition,
+    RoundingMode, SharedQuality, SharedQualityRelation, SiblingCondition, SkipScope,
+    SpellStackToGraveyardReplacement, SpellbookSelection, StaticCondition, StaticDefinition,
+    StepSkipTarget, SubAbilityLink, TapStateChange, TargetFilter, TargetReadOrigin,
+    TargetSelectionMode, ThisWayCause, TokenAttackDestination, TrackedAnaphorSource,
+    TriggerCondition, TriggerDefinition, TurnGate, TypeFilter, TypedFilter, UnlessPayModifier,
+    UnloweredGuard, UntilCondition, VoteSubject, WheneverEventExpiry, ZoneChoiceCandidateSource,
+    ZoneChoiceChooser, ZoneChoiceGatherRole, ZoneOwner,
 };
 use crate::types::ability::{TurnOrderAnchor, TurnWindow};
 // Imported on its own line rather than folded into the block above: that block
@@ -61380,6 +61381,27 @@ pub(crate) fn parse_each_player_copy_chosen_ir(
     let lower = text.to_ascii_lowercase();
     let i = lower.as_str();
 
+    // CR 102.1 + CR 103.1 (Order of Succession): an optional leading direction
+    // choice — "Choose left or right." — then "Starting with you and proceeding
+    // in the chosen direction, " fixes the choosing order. Both are read only
+    // together, and only they make "the next player in that direction" legal.
+    let (i, direction_choice) = opt(terminated(
+        tag::<_, _, OracleError<'_>>("choose left or right"),
+        (opt(tag(".")), multispace1),
+    ))
+    .parse(i)
+    .ok()?;
+    let (i, order) = if direction_choice.is_some() {
+        let (i, _) = tag::<_, _, OracleError<'_>>(
+            "starting with you and proceeding in the chosen direction, ",
+        )
+        .parse(i)
+        .ok()?;
+        (i, ChooserOrder::FromControllerInChosenDirection)
+    } else {
+        (i, ChooserOrder::Apnap)
+    };
+
     // Segment 1: "each player chooses <cardinality> <type> <controller-clause>."
     // The controller clause is either "they control" (each chooser's own
     // battlefield → CopyChooseScope::Chooser) or "controlled by the player to
@@ -61430,11 +61452,50 @@ pub(crate) fn parse_each_player_copy_chosen_ir(
             ),
             |direction| CopyChooseScope::Neighbor { direction },
         ),
+        value(
+            CopyChooseScope::NeighborInChosenDirection,
+            tag::<_, _, OracleError<'_>>(" controlled by the next player in that direction"),
+        ),
     ))
     .parse(i)
     .ok()?;
+    // "That direction" names the chosen direction: it needs the choice above.
+    if (choose_scope == CopyChooseScope::NeighborInChosenDirection) != direction_choice.is_some() {
+        return None;
+    }
     let (i, _) = opt(tag::<_, _, OracleError<'_>>(".")).parse(i).ok()?;
     let i = i.trim_start();
+
+    // CR 613.1b (Order of Succession): "each player gains control of the <noun>
+    // they chose." — the control outcome, a single pick and no copy terms.
+    if let Ok((rest, _)) = (
+        tag::<_, _, OracleError<'_>>("each player gains control of the "),
+        take_until(" they chose"),
+        tag(" they chose"),
+        opt(tag(".")),
+    )
+        .parse(i)
+    {
+        if !rest.trim().is_empty() || max != 1 {
+            return None;
+        }
+        return Some(each_player_chooses_chain(
+            text,
+            kind,
+            ctx,
+            direction_choice.is_some(),
+            Effect::EachPlayerCopyChosen {
+                choose_filter,
+                min,
+                max,
+                copy_modifications: Vec::new(),
+                scale: None,
+                choose_scope,
+                order,
+                outcome: ChosenObjectOutcome::GainControl,
+            },
+        ));
+    }
 
     // Segment 2: "each player creates a token that's a copy of the [first] <noun>
     // they chose[, except <body>]." The "first" ordinal is present only when a
@@ -61474,23 +61535,51 @@ pub(crate) fn parse_each_player_copy_chosen_ir(
         return None;
     }
 
-    Some(EffectChainIr::single_clause(
+    Some(each_player_chooses_chain(
         text,
         kind,
-        parsed_clause(Effect::EachPlayerCopyChosen {
+        ctx,
+        direction_choice.is_some(),
+        Effect::EachPlayerCopyChosen {
             choose_filter,
             min,
             max,
             copy_modifications,
             scale,
             choose_scope,
-        }),
-        // CR 101.4: "each player" → scope over all players; the self-iterating
-        // resolver reads this and walks the scoped set itself.
-        Some(PlayerFilter::All),
-        ctx.actor.clone(),
-        ctx.in_trigger,
+            order,
+            outcome: ChosenObjectOutcome::Copy,
+        },
     ))
+}
+
+/// The chain for [`parse_each_player_copy_chosen_ir`]: the each-player effect
+/// scoped over all players (CR 101.4 — the self-iterating resolver walks the
+/// scoped set itself), behind the "Choose left or right" direction choice when
+/// the text opens with one (CR 102.1 + CR 103.1).
+fn each_player_chooses_chain(
+    text: &str,
+    kind: AbilityKind,
+    ctx: &ParseContext,
+    direction_choice: bool,
+    effect: Effect,
+) -> EffectChainIr {
+    if !direction_choice {
+        return EffectChainIr::single_clause(
+            text,
+            kind,
+            parsed_clause(effect),
+            Some(PlayerFilter::All),
+            ctx.actor.clone(),
+            ctx.in_trigger,
+        );
+    }
+    let mut choose =
+        parse_effect_clause("Choose left or right", &mut ctx.clone_player_antecedents());
+    let mut each_player = AbilityDefinition::new(kind, effect);
+    each_player.player_scope = Some(PlayerFilter::All);
+    choose.sub_ability = Some(Box::new(each_player));
+    EffectChainIr::single_clause(text, kind, choose, None, ctx.actor.clone(), ctx.in_trigger)
 }
 
 /// CR 122.1 + CR 208.1: Parse the optional scaling sentence of

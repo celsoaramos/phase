@@ -8473,6 +8473,7 @@ mod tests {
                     copy_modifications: Vec::new(),
                     scale: None,
                     choose_scope: Default::default(),
+                    outcome: Default::default(),
                     source_id: paid,
                     source_controller: owner,
                     remaining_players: Vec::new(),

@@ -18472,6 +18472,55 @@ pub enum CopyChooseScope {
     /// objects — "a copy of one of those creatures" picks from the set an
     /// earlier instruction chose, across every controller (Benthic Anomaly).
     Any,
+    /// CR 102.1 + CR 103.1: objects controlled by "the next player in that
+    /// direction" — the chooser's seat-neighbor in the direction chosen earlier
+    /// in the same resolution and recorded on the source (Order of Succession,
+    /// after "Choose left or right"). Resolved live through
+    /// `game::players::neighbor`; with no direction chosen there is no pool.
+    NeighborInChosenDirection,
+}
+
+/// CR 101.4 + CR 608.2c: the order in which [`Effect::EachPlayerCopyChosen`]'s
+/// players make their choices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "type")]
+pub enum ChooserOrder {
+    /// CR 101.4: APNAP order — active player first, then in turn order.
+    #[default]
+    Apnap,
+    /// CR 102.1 + CR 103.1: "starting with you and proceeding in the chosen
+    /// direction" — the ability's controller first, then each next seat in the
+    /// direction recorded on the source (Order of Succession).
+    FromControllerInChosenDirection,
+}
+
+impl ChooserOrder {
+    /// Serde skip-helper: `Apnap` is the default and is omitted from JSON.
+    pub fn is_apnap(&self) -> bool {
+        matches!(self, Self::Apnap)
+    }
+}
+
+/// CR 608.2c: what [`Effect::EachPlayerCopyChosen`] does with each player's
+/// chosen object once every player has chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "type")]
+pub enum ChosenObjectOutcome {
+    /// CR 707.2: the player creates a token that's a copy of the first object
+    /// they chose (with the effect's `copy_modifications` and `scale`).
+    #[default]
+    Copy,
+    /// CR 613.1b: the player gains control of the object they chose ("Each
+    /// player gains control of the creature they chose", Order of Succession).
+    /// Carries no copy modification or scale.
+    GainControl,
+}
+
+impl ChosenObjectOutcome {
+    /// Serde skip-helper: `Copy` is the default and is omitted from JSON.
+    pub fn is_copy(&self) -> bool {
+        matches!(self, Self::Copy)
+    }
 }
 
 /// CR 701.38: How a voter's ballots relate to the controller's ballots in the
@@ -30628,6 +30677,14 @@ pub enum Effect {
         /// existing records and Human—Time Lord Meta-Crisis are unchanged.
         #[serde(default)]
         choose_scope: CopyChooseScope,
+        /// CR 101.4: the order the players choose in. APNAP by default.
+        #[serde(default, skip_serializing_if = "ChooserOrder::is_apnap")]
+        order: ChooserOrder,
+        /// CR 608.2c: what each player does with what they chose. A copy by
+        /// default; `GainControl` takes `copy_modifications: []` and `scale:
+        /// None`.
+        #[serde(default, skip_serializing_if = "ChosenObjectOutcome::is_copy")]
+        outcome: ChosenObjectOutcome,
     },
     /// CR 702.110b: Exploit — sacrifice a creature you control (optional).
     /// The controller may sacrifice any creature they control, including the exploiter itself.

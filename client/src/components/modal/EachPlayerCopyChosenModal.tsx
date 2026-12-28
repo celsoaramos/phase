@@ -61,15 +61,20 @@ export function EachPlayerCopyChosenModal({
   const canConfirm =
     selected.length >= data.min && selected.length <= data.max;
   const singlePick = data.max === 1;
+  const gainControl = data.outcome?.type === "GainControl";
 
   return (
     <ChoiceOverlay
-      title={t(singlePick
-        ? "cardChoice.eachPlayerCopyChosen.singleTitle"
-        : "cardChoice.eachPlayerCopyChosen.title")}
-      subtitle={t(singlePick
-        ? "cardChoice.eachPlayerCopyChosen.singlePrompt"
-        : "cardChoice.eachPlayerCopyChosen.prompt")}
+      title={t(gainControl
+        ? "cardChoice.eachPlayerCopyChosen.gainControlTitle"
+        : singlePick
+          ? "cardChoice.eachPlayerCopyChosen.singleTitle"
+          : "cardChoice.eachPlayerCopyChosen.title")}
+      subtitle={t(gainControl
+        ? "cardChoice.eachPlayerCopyChosen.gainControlPrompt"
+        : singlePick
+          ? "cardChoice.eachPlayerCopyChosen.singlePrompt"
+          : "cardChoice.eachPlayerCopyChosen.prompt")}
       footer={
         <ConfirmButton
           onClick={handleConfirm}

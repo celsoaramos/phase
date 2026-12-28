@@ -880,3 +880,153 @@ fn cruel_entertainment_with_its_caster_swaps_turns_with_the_other_player() {
         vec![(P1, Some(P0)), (P2, None), (P0, Some(P1))]
     );
 }
+
+// ---------------------------------------------------------------------------
+// Order of Succession
+// ---------------------------------------------------------------------------
+
+const ORDER_OF_SUCCESSION: &str = "Choose left or right. Starting with you and proceeding in the \
+chosen direction, each player chooses a creature controlled by the next player in that direction. \
+Each player gains control of the creature they chose.";
+
+/// What Order of Succession asked and did.
+#[derive(Debug, PartialEq, Eq)]
+struct Succession {
+    /// Each chooser's prompt, in order: `(chooser, offered creatures)`.
+    prompts: Vec<(PlayerId, Vec<String>)>,
+    /// Who controls each creature afterwards, by name.
+    controllers: Vec<(String, PlayerId)>,
+}
+
+/// Three players, each controlling two creatures ("A0"/"B0" for P0, …). P0
+/// casts Order of Succession and chooses `direction`; every chooser takes the
+/// "A" creature of the player they choose from.
+fn play_order_of_succession(direction: &str) -> Succession {
+    let mut sc = GameScenario::new_n_player(3, 28);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = {
+        let mut builder =
+            sc.add_spell_to_hand_from_oracle(P0, "Order of Succession", false, ORDER_OF_SUCCESSION);
+        builder.with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 0,
+        });
+        builder.id()
+    };
+    let mut creatures = Vec::new();
+    for (seat, p) in [P0, P1, P2].into_iter().enumerate() {
+        for letter in ["A", "B"] {
+            let name = format!("{letter}{seat}");
+            creatures.push((name.clone(), sc.add_creature(p, &name, 2, 2).id()));
+        }
+    }
+    let mut runner = sc.build();
+    runner.state_mut().players[0].mana_pool.add(ManaUnit::new(
+        ManaType::Blue,
+        ObjectId(0),
+        false,
+        vec![],
+    ));
+    runner.cast(spell).choose_option(direction).resolve();
+    let name_of = |runner: &GameRunner, id: ObjectId| runner.state().objects[&id].name.clone();
+    let mut prompts = Vec::new();
+    for _ in 0..6 {
+        let WaitingFor::EachPlayerCopyChosenSelection {
+            player, eligible, ..
+        } = runner.state().waiting_for.clone()
+        else {
+            break;
+        };
+        let mut offered: Vec<String> = eligible
+            .iter()
+            .map(|target| match target {
+                TargetRef::Object(id) => name_of(&runner, *id),
+                TargetRef::Player(p) => panic!("player {p:?} offered"),
+            })
+            .collect();
+        offered.sort();
+        let pick = eligible
+            .iter()
+            .find(|target| {
+                matches!(target, TargetRef::Object(id) if name_of(&runner, *id).starts_with('A'))
+            })
+            .cloned()
+            .expect("an A creature");
+        prompts.push((player, offered));
+        act(
+            &mut runner,
+            GameAction::SelectTargets {
+                targets: vec![pick],
+            },
+        );
+    }
+    runner.advance_until_stack_empty();
+    let controllers = creatures
+        .iter()
+        .map(|(name, id)| (name.clone(), runner.state().objects[id].controller))
+        .collect();
+    Succession {
+        prompts,
+        controllers,
+    }
+}
+
+fn controllers(pairs: &[(&str, PlayerId)]) -> Vec<(String, PlayerId)> {
+    pairs
+        .iter()
+        .map(|(name, player)| (name.to_string(), *player))
+        .collect()
+}
+
+/// CR 102.1 + CR 103.1: choosing left, P0 chooses from P1 (the next player
+/// to the left), then P1 from P2, then P2 from P0; each gains control of the
+/// creature they chose (CR 613.1b) and the others stay put.
+#[test]
+fn order_of_succession_left_passes_each_chosen_creature_one_seat_back() {
+    let played = play_order_of_succession("Left");
+    assert_eq!(
+        played.prompts,
+        vec![
+            (P0, vec!["A1".to_string(), "B1".to_string()]),
+            (P1, vec!["A2".to_string(), "B2".to_string()]),
+            (P2, vec!["A0".to_string(), "B0".to_string()]),
+        ]
+    );
+    assert_eq!(
+        played.controllers,
+        controllers(&[
+            ("A0", P2),
+            ("B0", P0),
+            ("A1", P0),
+            ("B1", P1),
+            ("A2", P1),
+            ("B2", P2),
+        ])
+    );
+}
+
+/// Control case: choosing right reverses both the order and the neighbors —
+/// P0 chooses from P2, then P2 from P1, then P1 from P0.
+#[test]
+fn order_of_succession_right_reverses_the_order_and_the_neighbors() {
+    let played = play_order_of_succession("Right");
+    assert_eq!(
+        played.prompts,
+        vec![
+            (P0, vec!["A2".to_string(), "B2".to_string()]),
+            (P2, vec!["A1".to_string(), "B1".to_string()]),
+            (P1, vec!["A0".to_string(), "B0".to_string()]),
+        ]
+    );
+    assert_eq!(
+        played.controllers,
+        controllers(&[
+            ("A0", P1),
+            ("B0", P0),
+            ("A1", P2),
+            ("B1", P1),
+            ("A2", P0),
+            ("B2", P2),
+        ])
+    );
+}
