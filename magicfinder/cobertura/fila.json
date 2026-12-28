@@ -546,10 +546,10 @@
   },
   {
    "carta": "Círdan the Shipwright",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 47,
-   "motivo": "o motor já tem votação secreta (CR 701.38), mas só vota em palavras ou objetos; \"votes for a player\" (voto em jogador) e \"draw a card for each vote they received\" (votos recebidos por jogador) não existem.",
-   "branch": "card/mf-cobertura-20261223-jog11"
+   "motivo": "ao entrar ou atacar, cada jogador vota em segredo em qualquer jogador (inclusive em si); cada jogador compra um card por voto recebido e, depois, cada jogador que não recebeu voto pode pôr um card de permanente da mão no campo de batalha (CR 701.38b + CR 608.2c)",
+   "branch": "card/mf-cobertura-20261227-jog28"
   },
   {
    "carta": "Havengul Lich",
@@ -574,10 +574,10 @@
   },
   {
    "carta": "Erestor of the Council",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 51,
-   "motivo": "o motor já tem votação (CR 701.38); falta o gatilho \"Whenever players finish voting\" (não há evento de fim de votação) e o filtro \"each opponent who voted for a choice you voted for\".",
-   "branch": "card/mf-cobertura-20261223-jog11"
+   "motivo": "\"Whenever players finish voting\" lê as cédulas da votação que acabou (CR 701.38 + CR 603.2): cada oponente que votou numa escolha em que você votou cria um Tesouro; você vidência X, X = oponentes que votaram numa escolha em que você não votou (um oponente com votos dos dois lados conta nos dois); depois compra",
+   "branch": "card/mf-cobertura-20261227-jog28"
   },
   {
    "carta": "The Fourth Doctor",
@@ -588,10 +588,10 @@
   },
   {
    "carta": "Model of Unity",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 53,
-   "motivo": "o motor já tem votação (CR 701.38); falta o filtro de jogador \"each opponent who voted for a choice you voted for\" (quem votou igual a você), lido como sujeito não ligado.",
-   "branch": "card/mf-cobertura-20261223-jog11"
+   "motivo": "\"you and each opponent who voted for a choice you voted for may scry 2\": você e cada oponente que votou numa escolha em que você votou podem vidênciar 2, cada um decidindo por si (CR 701.38 + CR 109.5)",
+   "branch": "card/mf-cobertura-20261227-jog28"
   },
   {
    "carta": "Juxtapose",
@@ -1034,10 +1034,10 @@
   },
   {
    "carta": "Protection Racket",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 122,
-   "motivo": "jogado no motor com três jogadores: a repetição por oponente (CR 101.4, CR 608.2c) cobre só a primeira instrução; o pagamento e as mudanças de zona rodam uma vez só, para o controlador (só P0 decide e nenhuma carta sai do grimório). Dentro da repetição, \"your library\" e \"that player\" são lidos como o mesmo jogador da vez, e o motor não tem como manter \"you\" no controlador e \"that player\" no oponente da vez em todas as instruções do processo.",
-   "branch": "card/mf-cobertura-20261223-jog12"
+   "motivo": "em cada manutenção sua, para cada oponente em ordem de turno revela o topo do SEU grimório; aquele oponente decide pagar vida igual ao valor de mana (exila) ou não (vai para sua mão) (testes com 3 jogadores).",
+   "branch": "card/mf-cobertura-20261227-jog28"
   },
   {
    "carta": "Hostile Negotiations",
@@ -1173,10 +1173,10 @@
   },
   {
    "carta": "Vault 112: Sadistic Simulation",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 144,
-   "motivo": "o capítulo III precisa levar a quantidade de energia paga através do embaralhar até \"exile that many cards from the top\" (topo sem dono explícito) e abrir uma janela de jogar um desses cards de graça que também aceite terreno; nenhuma dessas três peças existe ligada hoje. (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261220-cel12"
+   "motivo": "no capítulo III você paga qualquer quantidade de energia; pagando uma ou mais, embaralha o grimório, exila do topo tantas cartas quanto pagou e pode jogar uma delas sem pagar o custo (inclusive um terreno); pagando zero, nada acontece.",
+   "branch": "card/mf-cobertura-20261227-jog28"
   },
   {
    "carta": "Valgavoth, the Lifeline",
@@ -1533,10 +1533,10 @@
   },
   {
    "carta": "The Beamtown Bullies",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 197,
-   "motivo": "três peças: \"under their control\" ligado ao oponente-alvo sujeito da frase é recusado de propósito (o controle iria pelo primeiro alvo jogador, sem o grupo declarado do sujeito); \"It gains haste\" cai na própria Beamtown em vez da criatura devolvida; e o alvo \"target opponent whose turn it is\" não restringe ao jogador da vez.",
-   "branch": "card/mf-cobertura-20261223-jog14"
+   "motivo": "só o oponente cujo turno é pode ser alvo (no próprio turno não ativa); a criatura não lendária do seu cemitério entra sob o controle desse oponente, ganha ímpeto, fica incitada por você e é exilada na próxima etapa final (testes com 3 jogadores).",
+   "branch": "card/mf-cobertura-20261227-jog28"
   },
   {
    "carta": "Obeka, Brute Chronologist",
@@ -2063,10 +2063,10 @@
   },
   {
    "carta": "Prisoner's Dilemma",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 274,
-   "motivo": "\"Each player secretly chooses silence or snitch, then the choices are revealed\": a escolha secreta só existe para número, tipo de criatura ou nome; a escolha secreta entre duas palavras com revelação, e os resultados pelas combinações das escolhas, não são lidos (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "\"Each opponent secretly chooses silence or snitch\" é uma escolha secreta só dos oponentes (CR 701.38c: não é voto, votos extras não se aplicam), revelada junta; os três resultados são exclusivos: 4 de dano a cada oponente se todos ficaram em silêncio, 8 se todos delataram, senão 12 só a cada oponente que escolheu silêncio",
+   "branch": "card/mf-cobertura-20261227-jog28"
   },
   {
    "carta": "Goblin Game",
@@ -2765,10 +2765,10 @@
   },
   {
    "carta": "Mob Verdict",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 389,
-   "motivo": "o motor já tem votação secreta (CR 701.38), mas só vota em palavras ou objetos; \"votes for another player\" (voto em outro jogador) e \"for each vote an opponent received\" (votos recebidos por jogador) não existem.",
-   "branch": "card/mf-cobertura-20261223-jog11"
+   "motivo": "o voto secreto é em jogadores (CR 701.38b): cada jogador só pode votar em outro jogador; \"For each vote an opponent received\" repete os 2 de dano a esse oponente e a cada criatura dele uma vez por voto que ele recebeu, e \"For each vote you received, draw a card\" compra pelos votos do controlador",
+   "branch": "card/mf-cobertura-20261227-jog28"
   },
   {
    "carta": "Speedbrood Stalker",
@@ -2816,8 +2816,8 @@
    "carta": "Whims of the Fates",
    "estado": "bloqueada",
    "grupo": 397,
-   "motivo": "cada jogador separa suas permanentes em três pilhas e sacrifica uma aleatória: o motor não tem pilhas de permanentes (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "a separação em pilhas do motor é de duas pilhas com escolha de um jogador; a carta pede três pilhas por jogador (das próprias permanentes) e escolha aleatória da pilha sacrificada.",
+   "branch": "card/mf-cobertura-20261227-jog28"
   },
   {
    "carta": "Bramblearmor Brawler",
@@ -2898,10 +2898,10 @@
   },
   {
    "carta": "Cruel Entertainment",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 410,
-   "motivo": "o trecho \"The first player controls the second player during the second player's next turn, and…\" não é reconhecido pelo parser (fica sem efeito). (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o segundo alvo é um jogador diferente do primeiro (nunca uma criatura); cada um controla o outro no próximo turno do outro (testes com 3 jogadores: P1/P2 trocam turnos e P0 joga normal; caso de controle com o próprio conjurador).",
+   "branch": "card/mf-cobertura-20261227-jog28"
   },
   {
    "carta": "Chef's Kiss",
@@ -3531,10 +3531,10 @@
   },
   {
    "carta": "Change of Plans",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 9,
-   "motivo": "o parser já pode ler as duas frases (testado: \"each of X target\" pelo cortador de contagem exata, e \"any number of them phase out\" como escolha de até todos os alvos com PhaseOut nos escolhidos), mas o Connive com vários alvos só faz o primeiro conspirar: falta o motor fazer cada alvo conspirar um de cada vez, na ordem escolhida pelo controlador, com o descarte de cada um antes do próximo (ruling oficial; CR 701.50). Sem isso a carta jogaria errado com X ≥ 2.",
-   "branch": "card/mf-cobertura-20261223-jog14"
+   "motivo": "\"Each of X target creatures you control connive\" anuncia exatamente X alvos e cada um conspira por vez, o controlador escolhendo qual vai primeiro (CR 701.50c), com o descarte de cada um antes do próximo; \"You may have any number of them phase out\" escolhe, depois de todos conspirarem, quais dos alvos somem (CR 107.1c + CR 608.2d)",
+   "branch": "card/mf-cobertura-20261227-jog28"
   },
   {
    "carta": "Aluren",
@@ -3674,8 +3674,8 @@
    "carta": "Eumidian Wastewaker",
    "estado": "bloqueada",
    "grupo": 76,
-   "motivo": "Falta coordenar a escolha simultânea (CR 101.4/101.4a): cada jogador escolhe em ordem APNAP entre descartar (o card é escolhido em segredo) ou sacrificar, e só depois tudo acontece ao mesmo tempo; hoje o motor resolve um jogador por vez e revela o card descartado antes de o outro escolher.",
-   "branch": "card/mf-cobertura-20261226-jog24"
+   "motivo": "\"you and defending player each discard a card or sacrifice a permanent\" precisa de um coordenador de escolha simultânea (CR 101.4): você e o jogador defensor, em ordem APNAP, escolhem descartar ou sacrificar e o objeto, e só então os dois agem ao mesmo tempo, guardando os terrenos que foram ao cemitério \"this way\"; hoje a escolha entre duas ações resolve jogador por jogador",
+   "branch": "card/mf-cobertura-20261227-jog28"
   },
   {
    "carta": "Reins of Power",
@@ -4127,10 +4127,10 @@
   },
   {
    "carta": "Squee's Revenge",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 362,
-   "motivo": "três peças: (1) \"Flip a coin that many times or until you lose a flip, whichever comes first\" vira um lançamento só de moeda (o resto da frase some): falta o limite de lançamentos na sequência até perder; (2) \"if you win all the flips\" cai no \"you win\" genérico, que numa mágica sem evento lê outra coisa; (3) \"draw two cards for each flip\" não é lida: o motor só conta lançamentos vencidos, não lançamentos feitos",
-   "branch": "card/mf-cobertura-20261224-jog16"
+   "motivo": "escolhe um número; lança a moeda essa quantidade de vezes ou até perder um lançamento; vencendo todos, compra duas cartas por lançamento; perdendo um, não compra; escolhendo zero, nada acontece.",
+   "branch": "card/mf-cobertura-20261227-jog28"
   },
   {
    "carta": "Precursor Golem",
@@ -6602,15 +6602,17 @@
   },
   {
    "carta": "Tivit, Seller of Secrets",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 47,
-   "motivo": "o voto adicional (\"you may vote an additional time\") é obrigatório no motor; recusar exige ação nova e botão na mesa. (lacuna confirmada no parser atual)"
+   "motivo": "\"While voting, you may vote an additional time\" agora é opcional (CR 701.38d): depois do próprio voto, o controlador escolhe dar o voto adicional ou dispensá-lo; cada voto de evidência investiga e cada voto de propina cria um Tesouro",
+   "branch": "card/mf-cobertura-20261227-jog28"
   },
   {
    "carta": "The Valeyard",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 47,
-   "motivo": "mesmo voto adicional obrigatório do Tivit (\"While voting, you may vote an additional time\"). (lacuna confirmada no parser atual)"
+   "motivo": "o voto adicional opcional do controlador pode empatar ou dispensar a votação (CR 701.38d); a escolha vilanesa adicional do oponente continua como estava",
+   "branch": "card/mf-cobertura-20261227-jog28"
   },
   {
    "carta": "Aven Soulgazer",
@@ -7441,9 +7443,9 @@
   },
   {
    "carta": "Trial of a Time Lord",
-   "estado": "parcial",
-   "branch": "card/mf-cobertura-20261223-jog14",
-   "motivo": "capítulos I–III jogam e o capítulo IV já é lido como votação certa (empate vai para \"innocent\", sem efeito, então \"guilty\" só vence com mais votos; o resultado põe cada carta exilada no fundo do grimório do dono); o que resta é o detector Swallow:Condition_If, que de propósito continua reportando votações com uma única frase de limiar sem \"or the vote is tied\" e votações cujo resultado age por jogador (o mesmo freio de Tyrant's Choice, Bite of the Black Rose e Sail into the West). Tirar esse freio pede provar no motor o ramo por dono desta carta e dessas outras."
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261227-jog28",
+   "motivo": "capítulo IV: votação; se \"guilty\" tiver mais votos, cada dono põe todos os seus cards exilados pela Saga no fundo do grimório, na ordem que escolher; empate ou \"innocent\" não faz nada."
   },
   {
    "carta": "The War in Heaven",
@@ -9074,9 +9076,9 @@
   },
   {
    "carta": "Order of Succession",
-   "estado": "bloqueada",
-   "motivo": "\"Choose left or right. Starting with you and proceeding in the chosen direction, each player chooses a creature controlled by the next player in that direction\": a direção escolhida e a escolha pelo vizinho nessa direção não existem",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "escolhe esquerda/direita; a partir de você e na direção escolhida, cada jogador escolhe uma criatura do próximo jogador nessa direção; depois todos ganham o controle do que escolheram (testes com 3 jogadores nos dois sentidos).",
+   "branch": "card/mf-cobertura-20261227-jog28"
   },
   {
    "carta": "Psychogenic Probe",
@@ -9852,9 +9854,9 @@
   },
   {
    "carta": "Ballot Broker",
-   "estado": "bloqueada",
-   "motivo": "\"While voting, you may vote an additional time\": o motor sempre lança o voto extra; não há como recusá-lo, e o \"may\" muda o resultado de votações",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "o controlador tem um segundo voto opcional (CR 701.38d); só pode dispensá-lo depois do próprio voto; o voto adicional obrigatório (Brago's Representative) continua sem opção de dispensa",
+   "branch": "card/mf-cobertura-20261227-jog28"
   },
   {
    "carta": "The Brothers' War",
@@ -9869,15 +9871,15 @@
   },
   {
    "carta": "Grudge Keeper",
-   "estado": "bloqueada",
-   "motivo": "\"Whenever players finish voting, each opponent who voted for a choice you didn't vote for loses 2 life\": o gatilho de fim de votação e a comparação de votos por jogador não existem",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "cada oponente que votou numa escolha em que você não votou perde 2 de vida, lido das cédulas da votação que acabou (CR 701.38 + CR 603.2); basta um voto fora da sua escolha, inclusive o voto adicional",
+   "branch": "card/mf-cobertura-20261227-jog28"
   },
   {
    "carta": "Vault 11: Voter's Dilemma",
-   "estado": "bloqueada",
-   "motivo": "\"Each player secretly votes for up to one creature ... If no creature got votes, each player draws a card. Otherwise, destroy each creature with the most votes\": o voto por objeto só tem como resultado exilar ou devolver (não destruir), votar em \"up to one\" (abster-se) não existe e o ramo \"If no creature got votes / Otherwise\" não é lido",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "voto secreto em até uma criatura (cada jogador pode se abster); sem votos, cada jogador compra; senão, destrói as criaturas mais votadas ou empatadas (testes com 3 jogadores).",
+   "branch": "card/mf-cobertura-20261227-jog28"
   },
   {
    "carta": "Choice of Damnations",
@@ -10320,9 +10322,9 @@
   },
   {
    "carta": "Expert-Level Safe",
-   "estado": "bloqueada",
-   "motivo": "\"You and target opponent each secretly choose 1, 2, or 3. Then those choices are revealed. If they match ... Otherwise ...\": a condição \"If they match\" (comparar os números escolhidos pelos dois) e o ramo \"Otherwise\" não são lidos; o sacrifício e a volta das cartas aconteceriam sempre",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "ao entrar exila duas cartas do topo viradas para baixo; ativada, você e o oponente alvo escolhem em segredo 1, 2 ou 3; se coincidem, sacrifica o cofre e as cartas exiladas com ele vão para as mãos dos donos; senão, exila mais uma carta virada para baixo (testes com 3 jogadores; o oponente não alvo não escolhe).",
+   "branch": "card/mf-cobertura-20261227-jog28"
   },
   {
    "carta": "Dinosaur Headdress",
