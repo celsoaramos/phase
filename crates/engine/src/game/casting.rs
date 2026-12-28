@@ -3437,7 +3437,13 @@ pub(super) fn granted_spell_additional_costs(
                         false,
                     )
                 })
-                .then(|| (source_obj.id, cost.clone(), *entry_counter_per_payment))
+                .then(|| {
+                    (
+                        source_obj.id,
+                        (**cost).clone(),
+                        entry_counter_per_payment.clone(),
+                    )
+                })
         })
         .collect()
 }

@@ -165,8 +165,8 @@ pub mod exchange_control;
 // `intensify.rs`, so `intensify.rs` stays implementation-only).
 pub mod cloak;
 pub mod exchange_life;
-pub mod exchange_stat;
 pub mod exchange_life_totals;
+pub mod exchange_stat;
 pub mod exile_face_down_pile;
 pub mod exile_from_top_until;
 pub mod exile_top;
@@ -14831,6 +14831,7 @@ fn static_mode_reads_filter_population(
         StaticMode::ImposeAdditionalCost {
             cost, spell_filter, ..
         } => has_cost(cost) || spell_filter.as_ref().is_some_and(has_filter),
+        StaticMode::GrantSpellAdditionalCost { cost, .. } => cost.ability_costs().any(has_cost),
         StaticMode::ReduceAbilityCost {
             dynamic_count,
             activator,

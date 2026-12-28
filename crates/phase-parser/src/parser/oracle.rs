@@ -8878,9 +8878,18 @@ fn parse_normalized_oracle_ir(
         // CR 207.2c + CR 207.2d: a leading ability word or flavor word
         // ("Fallen Warrior —") has no rules meaning; `additional_cost_line_text`
         // reads the cost after it, and the Defiler exclusion applies to that text.
+        //
+        // CR 601.2b: a cost granted to OTHER spells ("As an additional cost to
+        // cast creature spells, you may ..." — Chorus of the Conclave) is a
+        // static ability of this permanent, not a cost of this card; it falls
+        // through to the static dispatcher.
         if let Some((cost_text, cost_text_lower)) = additional_cost_line_text(&line)
             .map(|text| (text, text.to_lowercase()))
             .filter(|(_, text_lower)| !is_defiler_cost_pattern(text_lower))
+            .filter(|(text, text_lower)| {
+                super::oracle_static::try_parse_granted_spell_additional_cost(text, text_lower)
+                    .is_none()
+            })
         {
             let (cost_line, trailing_reduction) =
                 split_additional_cost_trailing_spell_reduction(cost_text, &cost_text_lower);

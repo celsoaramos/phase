@@ -3391,7 +3391,7 @@ fn paid_entry_counters(
 ) -> Vec<(CounterType, u32)> {
     let mut counters: Vec<(CounterType, u32)> = Vec::new();
     for payment in payments {
-        let Some(counter_type) = payment.entry_counter_per_payment.as_ref() else {
+        let Some(counter_type) = payment.entry_counter_per_payment.as_deref() else {
             continue;
         };
         match counters.iter_mut().find(|(kind, _)| kind == counter_type) {

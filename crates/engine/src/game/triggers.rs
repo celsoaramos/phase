@@ -54699,6 +54699,7 @@ pub mod tests {
                     count: 1,
                     objects_paid: 0,
                     grant_source: None,
+                    entry_counter_per_payment: None,
                 },
             );
         }

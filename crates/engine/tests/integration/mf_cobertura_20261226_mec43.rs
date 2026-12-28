@@ -8081,7 +8081,10 @@ const CHORUS_OF_THE_CONCLAVE: &str = "Forestwalk (This creature can't be blocked
 /// Chorus of the Conclave, paying the granted cost `payments` times when it is
 /// offered. Returns (whether the cost was offered, +1/+1 counters on the
 /// Bears, untapped Forests).
-fn chorus_of_the_conclave(chorus_controller: engine::types::player::PlayerId, payments: u32) -> (bool, u32, usize) {
+fn chorus_of_the_conclave(
+    chorus_controller: engine::types::player::PlayerId,
+    payments: u32,
+) -> (bool, u32, usize) {
     use engine::types::actions::GameAction;
     use engine::types::game_state::WaitingFor;
     let mut sc = GameScenario::new_n_player(3, 48);

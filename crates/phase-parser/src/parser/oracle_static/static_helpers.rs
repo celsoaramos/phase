@@ -641,13 +641,13 @@ pub(crate) fn try_parse_granted_spell_additional_cost(
     let affected = apply_spell_keyword_subject_constraints(spell_filter, None, None, Vec::new());
     Some(
         StaticDefinition::new(StaticMode::GrantSpellAdditionalCost {
-            cost: crate::types::ability::AdditionalCost::Optional {
+            cost: Box::new(crate::types::ability::AdditionalCost::Optional {
                 cost: AbilityCost::Mana {
                     cost: crate::types::mana::ManaCost::generic(1),
                 },
                 printed_additional_cost_ordinal: None,
                 repeatability: crate::types::ability::AdditionalCostRepeatability::Repeatable,
-            },
+            }),
             entry_counter_per_payment: Some(counter_type),
         })
         .affected(affected)

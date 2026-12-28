@@ -462,6 +462,7 @@ fn detect_replacement(
     // with" marker, mirroring the identical technique the sibling Condition_If
     // detector already uses for this exact carrier shape.
     if enters_with_counter_carrier_is_only_enters_with_marker(cleaned, evidence)
+        || granted_cost_entry_counter_is_whole_unit(cleaned, evidence)
         || library_entry_counter_carrier_is_only_enters_with_marker(cleaned, evidence)
         || next_spell_entry_counter_carrier_is_only_enters_with_marker(cleaned, evidence)
     {
@@ -1806,6 +1807,9 @@ fn static_mode_is_optional_permission(mode: &StaticMode) -> bool {
             // opt-in substitution — "you may" is the permission itself
             // (New Perspectives, Heart of Kiran, Gavi Nest Warden).
             | StaticMode::AlternativeKeywordCost { .. }
+            // CR 601.2b: "As an additional cost to cast creature spells, you may
+            // pay ..." (Chorus of the Conclave) — the granted cost is elective.
+            | StaticMode::GrantSpellAdditionalCost { .. }
             // CR 107.4f: "For each {C} in a cost, you may pay 2 life rather than
             // pay that mana." K'rrik class — per-payment substitution is opt-in.
             | StaticMode::PayLifeAsColoredMana { .. }
@@ -5777,6 +5781,24 @@ fn conditional_enter_counters_if_is_only_if_marker(
     !has_other_if
 }
 
+/// CR 601.2b + CR 614.1c: the unit is exactly one granted-cost static whose
+/// linked "If you do, that creature enters with that many additional ...
+/// counters" rider is folded onto the static as its per-payment entry counter
+/// (Chorus of the Conclave). The static's parser consumes the whole sentence
+/// pair to its end, so a unit it accepts holds no other "if" or "enters with"
+/// clause that could hide behind this carrier.
+fn granted_cost_entry_counter_is_whole_unit(unit: &str, evidence: &UnitEvidence) -> bool {
+    evidence.any_static_mode(|mode| {
+        matches!(
+            mode,
+            StaticMode::GrantSpellAdditionalCost {
+                entry_counter_per_payment: Some(_),
+                ..
+            }
+        )
+    }) && super::oracle_static::try_parse_granted_spell_additional_cost(unit, unit).is_some()
+}
+
 /// CR 614.1c: a cast-permission static with an
 /// `enters_with_counter` rider represents "if you cast a spell this way, that
 /// permanent enters with a counter". Suppress only that represented sentence;
@@ -6605,6 +6627,12 @@ fn detect_condition_if(
         return;
     }
     if enters_with_finality_this_way_is_only_if_marker(&stripped, evidence) {
+        return;
+    }
+    // CR 601.2b + CR 614.1c: "If you do, that creature enters with that many
+    // additional +1/+1 counters on it" is the per-payment entry counter folded
+    // onto the granted-cost static (Chorus of the Conclave).
+    if granted_cost_entry_counter_is_whole_unit(&stripped, evidence) {
         return;
     }
     // CR 106.6 + CR 608.2c: the leading "If this/that mana is spent …" of an

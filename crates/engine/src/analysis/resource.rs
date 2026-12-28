@@ -3848,6 +3848,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
             .filter(|dynamic_count| reads_projected(dynamic_count)),
         // All other variants do not carry a projected-resource-reading dynamic_count.
         StaticMode::ImposeAdditionalCost { .. }
+        | StaticMode::GrantSpellAdditionalCost { .. }
         | StaticMode::AlternativeKeywordCost { .. }
         | StaticMode::CastWithAlternativeCost { .. }
         | StaticMode::TopOfLibraryCastPermission { .. }
@@ -8009,6 +8010,9 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         StaticMode::ImposeAdditionalCost { cost, .. }
         | StaticMode::AlternativeKeywordCost { cost, .. }
         | StaticMode::CastWithAlternativeCost { cost, .. } => cost_reads(cost),
+        // CR 601.2b: an elective granted additional cost routes each payment it
+        // can ask for through the same AbilityCost scanner.
+        StaticMode::GrantSpellAdditionalCost { cost, .. } => cost.ability_costs().any(cost_reads),
         // CR 118.9 + CR 601.2f: cast-permission riders carrying an optional
         // `AbilityCost` payment (Bolas's Citadel's `alt_cost`, the graveyard/exile
         // permissions' `extra_cost`). Same fail-closed AbilityCost routing so a

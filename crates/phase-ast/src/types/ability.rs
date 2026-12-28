@@ -24770,6 +24770,21 @@ pub enum AdditionalCost {
     Required(AbilityCost),
 }
 
+impl AdditionalCost {
+    /// Every payment this additional cost can ask for, in printed order: the
+    /// one optional or required cost, each kicker cost, or each alternative of
+    /// a choice (CR 601.2b).
+    pub fn ability_costs(&self) -> impl Iterator<Item = &AbilityCost> {
+        let costs: &[AbilityCost] = match self {
+            AdditionalCost::Optional { cost, .. } | AdditionalCost::Required(cost) => {
+                std::slice::from_ref(cost)
+            }
+            AdditionalCost::Kicker { costs, .. } | AdditionalCost::Choice(costs) => costs,
+        };
+        costs.iter()
+    }
+}
+
 /// CR 113.2c + CR 601.2b/f: Linked identity for one independently functioning
 /// additional-cost keyword instance. Cast-time copy triggers read their own
 /// Casualty/Replicate payments via CR 702.153b / CR 702.56b; ETB-linked

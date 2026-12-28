@@ -1587,7 +1587,9 @@ pub enum StaticMode {
     /// announcement queue, naming this permanent as its grant source. The
     /// spell filter lives in `affected`, as for [`StaticMode::CastWithKeyword`].
     GrantSpellAdditionalCost {
-        cost: super::ability::AdditionalCost,
+        /// Boxed: `StaticMode` rides inline in game state moved by value, and
+        /// an `AdditionalCost` would widen every static mode.
+        cost: Box<super::ability::AdditionalCost>,
         /// CR 614.1c + CR 122.6: the linked "If you do, that creature enters
         /// with that many additional [counter] counters on it" — one counter of
         /// this type per payment. Fixed by the payment and carried on the spell,
@@ -3256,9 +3258,7 @@ impl StaticMode {
             StaticMode::AlternativeKeywordCost { .. } => StaticModeKind::AlternativeKeywordCost,
             StaticMode::ModifyCost { .. } => StaticModeKind::ModifyCost,
             StaticMode::ImposeAdditionalCost { .. } => StaticModeKind::ImposeAdditionalCost,
-            StaticMode::GrantSpellAdditionalCost { .. } => {
-                StaticModeKind::GrantSpellAdditionalCost
-            }
+            StaticMode::GrantSpellAdditionalCost { .. } => StaticModeKind::GrantSpellAdditionalCost,
             StaticMode::ReduceAbilityCost { .. } => StaticModeKind::ReduceAbilityCost,
             StaticMode::ReduceActionCost { .. } => StaticModeKind::ReduceActionCost,
             StaticMode::ModifyActivationLimit { .. } => StaticModeKind::ModifyActivationLimit,
@@ -3457,6 +3457,7 @@ impl StaticMode {
             | StaticMode::AlternativeKeywordCost { .. }
             | StaticMode::ModifyCost { .. }
             | StaticMode::ImposeAdditionalCost { .. }
+            | StaticMode::GrantSpellAdditionalCost { .. }
             | StaticMode::ReduceAbilityCost { .. }
             | StaticMode::ReduceActionCost { .. }
             | StaticMode::ModifyActivationLimit { .. }
@@ -3569,15 +3570,19 @@ impl StaticMode {
 
 /// O(1) presence index over [`StaticModeKind`] discriminants, populated as a byproduct of the
 /// layers pipeline. Answers "does any functioning static of kind K exist?" without an
-/// O(battlefield) scan. Backed by a fixed-size `bool` array indexed by `kind as usize`.
+/// O(battlefield) scan. Backed by a fixed-size bit set indexed by `kind as usize`: it rides
+/// inline in `GameState`, which is moved by value, so one bit per kind (not one byte) keeps a
+/// new kind from widening that frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StaticModePresence([bool; StaticModeKind::COUNT]);
+pub struct StaticModePresence([u64; STATIC_MODE_PRESENCE_WORDS]);
+
+const STATIC_MODE_PRESENCE_WORDS: usize = StaticModeKind::COUNT.div_ceil(u64::BITS as usize);
 
 impl StaticModePresence {
     /// All-false. Only used inside the layers-pipeline refresh fold, which rebuilds the index
     /// wholesale from the same iterator its consumers would scan.
     pub fn empty() -> Self {
-        StaticModePresence([false; StaticModeKind::COUNT])
+        StaticModePresence([0; STATIC_MODE_PRESENCE_WORDS])
     }
 
     /// All-true conservative default. Used before the first layers flush makes the index
@@ -3586,17 +3591,25 @@ impl StaticModePresence {
     /// costs at most one redundant scan; a false negative would be a correctness bug and is
     /// impossible in the all-true state.
     pub fn all_present() -> Self {
-        StaticModePresence([true; StaticModeKind::COUNT])
+        StaticModePresence([u64::MAX; STATIC_MODE_PRESENCE_WORDS])
     }
 
     /// Marks `kind` as present.
     pub fn insert(&mut self, kind: StaticModeKind) {
-        self.0[kind as usize] = true;
+        let (word, bit) = Self::slot(kind);
+        self.0[word] |= bit;
     }
 
     /// Returns whether any functioning static of `kind` is currently indexed as present.
     pub fn contains(&self, kind: StaticModeKind) -> bool {
-        self.0[kind as usize]
+        let (word, bit) = Self::slot(kind);
+        self.0[word] & bit != 0
+    }
+
+    fn slot(kind: StaticModeKind) -> (usize, u64) {
+        let index = kind as usize;
+        let bits = u64::BITS as usize;
+        (index / bits, 1u64 << (index % bits))
     }
 }
 
@@ -3793,6 +3806,7 @@ impl Hash for StaticMode {
             // These are never used as HashMap keys (handled by is_data_carrying_static).
             StaticMode::ModifyCost { .. }
             | StaticMode::ImposeAdditionalCost { .. }
+            | StaticMode::GrantSpellAdditionalCost { .. }
             | StaticMode::CantPayCost { .. }
             | StaticMode::CantSacrifice { .. }
             | StaticMode::DefilerCostReduction { .. }
@@ -3874,6 +3888,7 @@ impl StaticMode {
             | StaticMode::AlternativeKeywordCost { .. }
             | StaticMode::ModifyCost { .. }
             | StaticMode::ImposeAdditionalCost { .. }
+            | StaticMode::GrantSpellAdditionalCost { .. }
             | StaticMode::ReduceAbilityCost { .. }
             | StaticMode::ReduceActionCost { .. }
             | StaticMode::ModifyActivationLimit { .. }
@@ -4066,6 +4081,7 @@ impl fmt::Display for StaticMode {
                 AdditionalCostTaxAction::Cast => write!(f, "ImposeAdditionalCastCost"),
                 AdditionalCostTaxAction::CommanderTax => write!(f, "CommanderTaxCost"),
             },
+            StaticMode::GrantSpellAdditionalCost { .. } => write!(f, "GrantSpellAdditionalCost"),
             StaticMode::ReduceAbilityCost {
                 mode,
                 keyword,

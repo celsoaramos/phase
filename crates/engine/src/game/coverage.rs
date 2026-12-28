@@ -145,6 +145,11 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             | StaticMode::AdditionalLandDrop { .. }
             | StaticMode::ModifyCost { .. }
             | StaticMode::ImposeAdditionalCost { .. }
+            // CR 601.2b + CR 614.1c: runtime enforcement is
+            // `casting_costs::effective_granted_additional_cost_instances`
+            // (offered while casting) and the entry-counter seed in
+            // `stack.rs` (applied as the paid spell enters).
+            | StaticMode::GrantSpellAdditionalCost { .. }
             | StaticMode::DefilerCostReduction { .. }
             | StaticMode::CantPayCost { .. }
             // CR 701.21a: CantSacrifice carries `who` + the per-permanent
@@ -15759,6 +15764,10 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                         && effective_lower.contains("from the command zone")
                 }
             },
+            StaticMode::GrantSpellAdditionalCost { .. } => {
+                effective_lower.contains("as an additional cost to cast")
+                    && effective_lower.contains("spells")
+            }
             StaticMode::CantBeCountered => effective_lower.contains("can't be countered"),
             StaticMode::CantBeCopied => effective_lower.contains("can't be copied"),
             // CR 113.6e + CR 601.2c: "you can't choose … as this spell's target".
