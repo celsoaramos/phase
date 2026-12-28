@@ -15738,10 +15738,11 @@ fn parse_connive_replacement_with_provenance(
 /// turned face up (no stack-response window), and the subject is always the
 /// permanent itself. Scoped to effects that resolve against the permanent itself
 /// (`SelfRef`): the self-counter class — Hooded Hydra "put five +1/+1 counters on
-/// it", Bubble Smuggler "put four +1/+1 counters on it". Forms that need an
-/// external target choice during the turn-up (Gift of Doom "you may attach it to
-/// a creature") are gapped by `turn_face_up_effect_is_self_resolving` rather than
-/// mis-resolved. `norm_lower` has self-references normalized to `~`.
+/// it", Bubble Smuggler "put four +1/+1 counters on it" — and the self-attach to a
+/// described host chosen at resolution (Gift of Doom "you may attach it to a
+/// creature", CR 303.4k). Forms that need an external TARGET during the turn-up
+/// are gapped by `turn_face_up_effect_is_self_resolving` rather than mis-resolved.
+/// `norm_lower` has self-references normalized to `~`.
 fn parse_turned_face_up_replacement_with_provenance(
     norm_lower: &str,
     text: &str,
@@ -15760,43 +15761,90 @@ fn parse_turned_face_up_replacement_with_provenance(
     }
 
     // CR 708.11: the effect applies AS the permanent is turned face up — there is
-    // no point at which the controller can use the targeting system. Only effects
-    // that resolve against the permanent itself (`SelfRef`, e.g. Hooded Hydra's
-    // "put five +1/+1 counters on it") can be faithfully modeled at this seam.
-    // Effects that need an external target choice (Gift of Doom's "you may attach
-    // it to a creature") would require a turn-up-time choice the apply path does
-    // not provide; gap them rather than silently mis-resolve the host.
+    // no point at which the controller can use the targeting system. Effects that
+    // resolve against the permanent itself (`SelfRef`, e.g. Hooded Hydra's "put
+    // five +1/+1 counters on it") and the self-attach whose host is a choice made
+    // while it resolves (Gift of Doom, CR 303.4k) are modeled at this seam; an
+    // effect that needs an external target is gapped rather than mis-resolved.
     let lowered =
         super::oracle_effect::parse_effect_chain_with_provenance(effect_text, AbilityKind::Spell);
-    let execute = lowered.value;
+    let mut execute = lowered.value;
+    bind_turned_up_attachment_anaphor(&mut execute);
     if !turn_face_up_effect_is_self_resolving(&execute) {
         return None;
     }
+
+    // CR 614.1e: "you may attach it …" is a replacement its controller may apply
+    // or not — the "you may" belongs to the replacement, so it is an optional
+    // replacement (accept runs the execute, decline leaves the turn-up alone)
+    // rather than an optional effect nested inside the turn-up.
+    let mode = if std::mem::take(&mut execute.optional) {
+        ReplacementMode::Optional { decline: None }
+    } else {
+        ReplacementMode::Mandatory
+    };
 
     Some(Lowered {
         value: ReplacementDefinition::new(ReplacementEvent::TurnFaceUp)
             .valid_card(TargetFilter::SelfRef)
             .execute(execute)
+            .mode(mode)
             .description(text.to_string()),
         history: lowered.history,
     })
 }
 
-/// CR 708.11: True when every effect in an "As ~ is turned face up" chain resolves
-/// against the permanent itself (`SelfRef`) or needs no target at all, so it can
-/// be applied during the turn-up with no targeting window. An effect whose target
-/// is an external filter (a creature/permanent/player chosen at resolution) needs
-/// a choice the replacement-apply path does not model and must be gapped.
+/// CR 708.11: True when every effect in an "As ~ is turned face up" chain can be
+/// applied during the turn-up with no targeting window: it resolves against the
+/// permanent itself (`SelfRef`), needs no target at all, or attaches the permanent
+/// to a host chosen while the effect resolves (see
+/// [`turn_face_up_attaches_self_to_described_host`]). An effect that targets an
+/// external object needs a targeting window the turn-up does not have and must be
+/// gapped.
 fn turn_face_up_effect_is_self_resolving(ability: &AbilityDefinition) -> bool {
     let mut current = Some(ability);
     while let Some(def) = current {
         match def.effect.target_filter() {
             None | Some(TargetFilter::SelfRef) => {}
+            Some(_) if turn_face_up_attaches_self_to_described_host(def) => {}
             Some(_) => return false,
         }
         current = def.sub_ability.as_deref();
     }
     true
+}
+
+/// CR 708.11 + CR 608.2c: an "As ~ is turned face up" replacement has no parent
+/// target, so the "it" of "attach it to a creature" — which `parse_effect_chain`
+/// leaves as the `ParentTarget` placeholder — is the permanent being turned face
+/// up. Bind it to `SelfRef`, the anaphor the turned-face-up applier binds to that
+/// permanent (the same rewrite `normalize_self_put_counter_chain` makes for "put
+/// … counters on it").
+fn bind_turned_up_attachment_anaphor(ability: &mut AbilityDefinition) {
+    let mut current = Some(ability);
+    while let Some(def) = current {
+        if let Effect::Attach { attachment, .. } = def.effect.as_mut() {
+            if matches!(attachment, TargetFilter::ParentTarget) {
+                *attachment = TargetFilter::SelfRef;
+            }
+        }
+        current = def.sub_ability.as_deref_mut();
+    }
+}
+
+/// CR 303.4k + CR 115.1d: "attach it to a creature" names a DESCRIBED host, not a
+/// target. The Aura's controller chooses it while the effect resolves
+/// (`TargetChoiceTiming::Resolution`), checking the Aura as it exists face up, so
+/// the choice needs no targeting window and can be made while the permanent is
+/// turned face up (Gift of Doom).
+fn turn_face_up_attaches_self_to_described_host(def: &AbilityDefinition) -> bool {
+    matches!(
+        &*def.effect,
+        Effect::Attach {
+            attachment: TargetFilter::SelfRef,
+            ..
+        }
+    ) && def.target_choice_timing == TargetChoiceTiming::Resolution
 }
 
 /// CR 614.1c: the "As [this permanent] enters[ the battlefield], " template.
@@ -22938,20 +22986,41 @@ mod tests {
     }
 
     #[test]
-    fn turned_face_up_replacement_gaps_external_target_choice() {
-        // CR 708.11: an "As ~ is turned face up" effect applies during the
-        // turn-up with no targeting window. Gift of Doom's "you may attach it to a
-        // creature" needs an external host choice that cannot be made there, so it
-        // must NOT be modeled as a TurnFaceUp replacement (gapped honestly rather
-        // than mis-resolving the host) — only the self-resolving `SelfRef` class is.
+    fn turned_face_up_replacement_models_self_attach_and_gaps_external_targets() {
+        // CR 708.11 + CR 303.4k: Gift of Doom's "you may attach it to a creature"
+        // names a host chosen while the effect resolves (no targeting window), so
+        // it is an optional TurnFaceUp replacement attaching the permanent itself.
         let def = parse_replacement_line(
             "As this permanent is turned face up, you may attach it to a creature.",
             "Gift of Doom",
+        )
+        .expect("self-attach turned-face-up replacement parses");
+        assert_eq!(def.event, ReplacementEvent::TurnFaceUp);
+        assert!(matches!(
+            def.mode,
+            ReplacementMode::Optional { decline: None }
+        ));
+        let execute = def.execute.as_deref().expect("execute");
+        assert!(matches!(
+            &*execute.effect,
+            Effect::Attach {
+                attachment: TargetFilter::SelfRef,
+                ..
+            }
+        ));
+        assert_eq!(execute.target_choice_timing, TargetChoiceTiming::Resolution);
+
+        // An effect that TARGETS an external object needs a targeting window the
+        // turn-up does not have, so it stays gapped.
+        let targeted = parse_replacement_line(
+            "As this creature is turned face up, destroy target creature.",
+            "Secret Creature",
         );
         assert!(
-            !def.as_ref()
+            !targeted
+                .as_ref()
                 .is_some_and(|d| d.event == ReplacementEvent::TurnFaceUp),
-            "attach-to-external-creature must be gapped, got {def:?}"
+            "an externally targeted effect must be gapped, got {targeted:?}"
         );
     }
 

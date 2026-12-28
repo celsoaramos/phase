@@ -40472,3 +40472,133 @@ fn octomancer_gifts_an_octopus_and_copies_it_at_the_end_step() {
 fn octomancer_without_the_promise_creates_nothing() {
     assert_eq!(octomancer(false), ([0, 0, 0], [0, 0, 0]));
 }
+
+// ---------------------------------------------------------------------------
+// Gift of Doom — "As this Aura is turned face up, you may attach it to a
+// creature." (CR 614.1e + CR 708.11 + CR 303.4k)
+// ---------------------------------------------------------------------------
+
+const GIFT_OF_DOOM: &str = "Enchant creature\nEnchanted creature has deathtouch and indestructible.\nMorph—Sacrifice another creature. (You may cast this card face down as a 2/2 creature for {3}. Turn it face up any time for its morph cost.)\nAs this Aura is turned face up, you may attach it to a creature.";
+
+/// P0 conjura Gift of Doom virado para baixo e o vira para cima sacrificando
+/// Doomed Bear. P0 também tem Ally Bear; P1 tem Veiled Beast (hexproof).
+/// `accept` responde ao "you may"; `pick_opponents` escolhe a Veiled Beast em
+/// vez da Ally Bear. Devolve (a lista oferecida, zona do Gift, a quem está
+/// preso, Ally Bear tem deathtouch e indestrutível).
+fn gift_of_doom_flip(
+    accept: bool,
+    pick_opponents: bool,
+) -> (Vec<ObjectId>, Zone, Option<ObjectId>, bool) {
+    use engine::types::ability::EffectKind;
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let fodder = s.add_creature(P0, "Doomed Bear", 2, 2).id();
+    let ally = s.add_creature(P0, "Ally Bear", 2, 2).id();
+    let beast = s
+        .add_creature_from_oracle(P1, "Veiled Beast", 3, 3, "Hexproof")
+        .id();
+    let gift = s
+        .add_enchantment_to_hand_from_oracle(P0, "Gift of Doom", "")
+        .with_subtypes(vec!["Aura"])
+        .from_oracle_text_with_keywords(&["Enchant", "Morph"], GIFT_OF_DOOM)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![engine::types::mana::ManaCostShard::Black],
+            generic: 4,
+        })
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 3]);
+    let card_id = runner.state().objects[&gift].card_id;
+    runner
+        .act(GameAction::PlayFaceDown {
+            object_id: gift,
+            card_id,
+        })
+        .expect("conjura virado para baixo por {3}");
+    resolve_stack(&mut runner);
+    assert!(
+        runner.state().objects[&gift].face_down,
+        "entrou virado para baixo"
+    );
+    runner
+        .act(GameAction::TurnFaceUp {
+            object_id: gift,
+            x: 0,
+        })
+        .expect("vira para cima pelo custo de metamorfose");
+    let host = if pick_opponents { beast } else { ally };
+    let mut offered = Vec::new();
+    for _ in 0..24 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::PayCost { .. } => GameAction::SelectCards {
+                cards: vec![fodder],
+            },
+            WaitingFor::ReplacementChoice { .. } => GameAction::ChooseReplacement {
+                index: usize::from(!accept),
+            },
+            WaitingFor::EffectZoneChoice {
+                cards,
+                effect_kind: EffectKind::Attach,
+                ..
+            } => {
+                offered = cards;
+                GameAction::SelectCards { cards: vec![host] }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("pergunta inesperada: {other:?}"),
+        };
+        runner.act(action).expect("resposta aceita");
+    }
+    let st = runner.state();
+    let obj = &st.objects[&gift];
+    let ally_obj = &st.objects[&ally];
+    offered.sort();
+    (
+        offered,
+        obj.zone,
+        obj.attached_to.and_then(|a| a.as_object()),
+        ally_obj.has_keyword(&Keyword::Deathtouch)
+            && ally_obj.has_keyword(&Keyword::Indestructible),
+    )
+}
+
+/// CR 708.11 + CR 303.4k: as Gift of Doom is turned face up its controller may
+/// attach it to a creature; the choice offers every creature the Aura could
+/// enchant face up (not Gift of Doom itself) and the host gains its abilities.
+#[test]
+fn gift_of_doom_attaches_itself_as_it_is_turned_face_up() {
+    let (offered, zone, attached, granted) = gift_of_doom_flip(true, false);
+    assert_eq!(
+        offered.len(),
+        2,
+        "Ally Bear and Veiled Beast are offered: {offered:?}"
+    );
+    assert_eq!(zone, Zone::Battlefield);
+    assert!(attached.is_some(), "Gift of Doom is attached");
+    assert!(
+        granted,
+        "enchanted creature has deathtouch and indestructible"
+    );
+}
+
+/// CR 303.4k + CR 115.1d: the host is chosen, not targeted, so an opponent's
+/// hexproof creature is a legal choice.
+#[test]
+fn gift_of_doom_may_choose_a_hexproof_creature() {
+    let (_, zone, attached, granted) = gift_of_doom_flip(true, true);
+    assert_eq!(zone, Zone::Battlefield);
+    assert!(attached.is_some());
+    assert!(!granted, "Ally Bear is not the enchanted creature");
+}
+
+/// CR 704.5m: declining leaves the Aura unattached, so it is put into its
+/// owner's graveyard.
+#[test]
+fn gift_of_doom_declined_goes_to_the_graveyard() {
+    let (offered, zone, attached, _) = gift_of_doom_flip(false, false);
+    assert!(offered.is_empty(), "no host was offered");
+    assert_eq!(zone, Zone::Graveyard);
+    assert_eq!(attached, None);
+}
