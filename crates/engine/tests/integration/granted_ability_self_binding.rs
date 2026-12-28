@@ -715,26 +715,56 @@ Exile target artifact or creature.\n[\u{2212}8]: Exile all graveyards. Add {R}{R
 
 /// Exported faces whose quoted granted body names the card where the masker refuses it, so
 /// that name would read the host.
-const REFUSED_CORPUS: &[(&str, &str, &[&str], &[&str])] = &[
-    (
-        MEANDERED_TOWERSHELL,
-        "Meandered Towershell",
-        &["Enchantment"],
-        &["Aura"],
-    ),
-    (
-        RAZOR_BOOMERANG,
-        "Razor Boomerang",
-        &["Artifact"],
-        &["Equipment"],
-    ),
-    (
-        TORALFS_HAMMER,
-        "Toralf's Hammer",
-        &["Artifact"],
-        &["Equipment"],
-    ),
-];
+const REFUSED_CORPUS: &[(&str, &str, &[&str], &[&str])] = &[(
+    MEANDERED_TOWERSHELL,
+    "Meandered Towershell",
+    &["Enchantment"],
+    &["Aura"],
+)];
+
+/// CR 201.5a + CR 120.3: "Unattach <granter>: It deals …" names the granter as the
+/// damage source (the rulings of Razor Boomerang and Toralf's Hammer), so the grant
+/// lowers with `DamageSource::GrantingObject` and the return names the granter too.
+#[test]
+fn unattach_granter_it_deals_binds_the_granter_as_damage_source() {
+    use engine::types::ability::DamageSource;
+    for (oracle, name) in [
+        (RAZOR_BOOMERANG, "Razor Boomerang"),
+        (TORALFS_HAMMER, "Toralf's Hammer"),
+    ] {
+        let (types, subtypes) = equipment_types();
+        let parsed = parse_oracle_text(oracle, name, &[], &types, &subtypes);
+        assert!(granter_residuals(&parsed).is_empty(), "{name}: {parsed:#?}");
+        let granted = parsed
+            .statics
+            .iter()
+            .flat_map(|s| &s.modifications)
+            .find_map(|m| match m {
+                ContinuousModification::GrantAbility { definition } => Some(definition),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{name} grants an ability"));
+        assert!(
+            matches!(
+                &*granted.effect,
+                Effect::DealDamage {
+                    damage_source: Some(DamageSource::GrantingObject),
+                    ..
+                }
+            ),
+            "{name}: {granted:#?}"
+        );
+        assert!(matches!(
+            granted.sub_ability.as_deref().map(|sub| &*sub.effect),
+            Some(Effect::Bounce {
+                target: TargetFilter::GrantingObject { .. },
+                ..
+            })
+        ));
+        let json = serde_json::to_string(&parsed).expect("ParsedAbilities serializes");
+        assert!(!json.contains(PLACEHOLDER), "{name}");
+    }
+}
 
 /// CR 201.5a: no raw U+E0004 may survive into ANY string reachable from
 /// `ParsedAbilities`' four top-level vectors through the render net's descend
@@ -7042,19 +7072,34 @@ mod toggo_rock {
         assert_resolved(out.final_waiting_for(), state.stack.is_empty());
     }
 
-    /// CR 201.5a: "Unattach Rock: It …" leaves "it" open between the Rock and the
-    /// host (the Razor Boomerang shape), so the granter masker refuses the body; the
-    /// token clause does not lower (honest red).
+    /// CR 201.5a: "Unattach Rock: It fights …" leaves "it" open between the Rock and
+    /// the host, so the granter masker refuses the body; the token clause does not
+    /// lower (honest red). ("It deals" binds the Rock as the damage source, the Razor
+    /// Boomerang ruling, and is covered separately.)
     #[test]
     fn token_body_refused_granter_name_does_not_lower() {
         let refused = TOGGO.replace(
-            "{1}, {T}, Sacrifice Rock: This creature",
-            "{T}, Unattach Rock: It",
+            "{1}, {T}, Sacrifice Rock: This creature deals 2 damage to any target",
+            "{T}, Unattach Rock: It fights target creature",
         );
         let parsed = parse_creator(&refused, "Foo Smith");
         assert!(!trigger_lowers_token(&parsed), "{parsed:#?}");
         let json = serde_json::to_string(&parsed).expect("ParsedAbilities serializes");
         assert!(json.contains("\"type\":\"Unimplemented\""), "{json}");
+
+        // CR 201.5a + CR 120.3: "Unattach Rock: It deals …" makes the Rock the
+        // damage source, so that body lowers.
+        let bound = TOGGO.replace(
+            "{1}, {T}, Sacrifice Rock: This creature",
+            "{T}, Unattach Rock: It",
+        );
+        let parsed = parse_creator(&bound, "Foo Smith");
+        assert!(trigger_lowers_token(&parsed), "{parsed:#?}");
+        let json = serde_json::to_string(&parsed).expect("ParsedAbilities serializes");
+        assert!(
+            json.contains("\"damage_source\":\"GrantingObject\""),
+            "{json}"
+        );
 
         // CR 701.3d + CR 201.5a: "Unattach Rock" names the granting Equipment, so
         // the same frame lowers with an unattach-from-granter cost.

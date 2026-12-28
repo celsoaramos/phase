@@ -10549,3 +10549,151 @@ fn forgers_foundry_face_has_no_coverage_gap() {
     let gaps = gaps_with_subtypes("Forger's Foundry", &[], &["Artifact"], &[], FORGERS_FOUNDRY);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Toralf's Hammer
+// ---------------------------------------------------------------------------
+
+const TORALFS_HAMMER: &str = "Equipped creature has \"{1}{R}, {T}, Unattach Toralf's Hammer: It deals 3 damage to any target. Return Toralf's Hammer to its owner's hand.\"\nEquipped creature gets +3/+0 as long as it's legendary.\nEquip {1}{R}";
+
+const RAZOR_BOOMERANG: &str = "Equipped creature has \"{T}, Unattach Razor Boomerang: It deals 1 damage to any target. Return Razor Boomerang to its owner's hand.\"\nEquip {2}";
+
+/// Three players. P0's Bear (legendary or not) carries Toralf's Hammer and has
+/// {1}{R} floating.
+fn toralfs_hammer_table(legendary: bool) -> (GameRunner, ObjectId, ObjectId) {
+    granter_equipment_table(
+        "Toralf's Hammer",
+        TORALFS_HAMMER,
+        ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 1,
+        },
+        legendary,
+    )
+}
+
+/// Three players. P0's Bear carries the named Equipment (whose granted body
+/// unattaches it) and has {R} plus {C} floating.
+fn granter_equipment_table(
+    name: &str,
+    oracle: &str,
+    cost: ManaCost,
+    legendary: bool,
+) -> (GameRunner, ObjectId, ObjectId) {
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut sc = GameScenario::new_n_player(3, 106);
+    sc.at_phase(Phase::PreCombatMain);
+    let hammer = {
+        let mut b = sc.add_artifact_from_oracle(P0, name, oracle);
+        b.with_subtypes(vec!["Equipment"]).with_mana_cost(cost);
+        b.id()
+    };
+    let bear = {
+        let mut b = sc.add_creature(P0, "Hammer Bearer", 2, 2);
+        if legendary {
+            b.as_legendary();
+        }
+        b.id()
+    };
+    sc.with_mana_pool(
+        P0,
+        vec![
+            ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![]),
+            ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]),
+        ],
+    );
+    let mut runner = sc.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), hammer, bear);
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&bear)
+        .unwrap()
+        .summoning_sick = false;
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    (runner, hammer, bear)
+}
+
+/// CR 201.5a + CR 120.3 + CR 701.3d: the granted ability unattaches the Hammer
+/// as a cost; the Hammer (not the creature) deals the 3 damage and then returns
+/// to its owner's hand.
+#[test]
+fn toralfs_hammer_deals_its_damage_and_returns_to_hand() {
+    use engine::types::ability::Effect;
+    use engine::types::events::GameEvent;
+    let (mut runner, hammer, bear) = toralfs_hammer_table(false);
+    let index = runner.state().objects[&bear]
+        .abilities
+        .iter()
+        .position(|a| matches!(*a.effect, Effect::DealDamage { .. }))
+        .expect("the Bearer has the Hammer's ability");
+    let out = runner
+        .activate(bear, index)
+        .target_player(P1)
+        .pay_with(&[hammer])
+        .resolve();
+    assert_eq!(life_of(&runner, 1), 17);
+    assert!(
+        out.events().iter().any(|e| matches!(
+            e,
+            GameEvent::DamageDealt { source_id, .. } if *source_id == hammer
+        )),
+        "the Hammer is the source of the damage"
+    );
+    assert_eq!(runner.state().objects[&hammer].zone, Zone::Hand);
+    assert!(runner.state().objects[&bear].tapped);
+    assert_eq!(life_of(&runner, 2), 20, "the other opponent is untouched");
+}
+
+/// CR 201.5a + CR 120.3 + CR 701.3d: Razor Boomerang, the same shape: the
+/// Boomerang deals 1 damage and comes back to hand.
+#[test]
+fn razor_boomerang_deals_its_damage_and_returns_to_hand() {
+    use engine::types::ability::Effect;
+    use engine::types::events::GameEvent;
+    let (mut runner, boomerang, bear) = granter_equipment_table(
+        "Razor Boomerang",
+        RAZOR_BOOMERANG,
+        ManaCost::generic(1),
+        false,
+    );
+    let index = runner.state().objects[&bear]
+        .abilities
+        .iter()
+        .position(|a| matches!(*a.effect, Effect::DealDamage { .. }))
+        .expect("the Bearer has the Boomerang's ability");
+    let out = runner
+        .activate(bear, index)
+        .target_player(engine::types::player::PlayerId(2))
+        .pay_with(&[boomerang])
+        .resolve();
+    assert_eq!(life_of(&runner, 2), 19);
+    assert_eq!(life_of(&runner, 1), 20);
+    assert!(out.events().iter().any(|e| matches!(
+        e,
+        GameEvent::DamageDealt { source_id, .. } if *source_id == boomerang
+    )));
+    assert_eq!(runner.state().objects[&boomerang].zone, Zone::Hand);
+}
+
+/// CR 613.4c: +3/+0 only while the equipped creature is legendary (control:
+/// the non-legendary Bearer stays 2/2).
+#[test]
+fn toralfs_hammer_pumps_only_a_legendary_creature() {
+    let (runner, _, legend) = toralfs_hammer_table(true);
+    assert_eq!(pt(&runner, legend), (Some(5), Some(2)));
+    let (runner, _, plain) = toralfs_hammer_table(false);
+    assert_eq!(pt(&runner, plain), (Some(2), Some(2)));
+}
+
+#[test]
+fn toralfs_hammer_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Toralf's Hammer",
+        &["Equip"],
+        &["Artifact"],
+        &["Equipment"],
+        TORALFS_HAMMER,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

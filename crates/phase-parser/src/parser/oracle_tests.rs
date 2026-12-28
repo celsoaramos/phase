@@ -40626,11 +40626,12 @@ fn any_number_reveal_filter_reads_or_stays_a_gap() {
 }
 
 /// CR 201.5a: the two-layer IR facade lowers a refused quoted granter name to the same
-/// unsupported residual as the production pipeline.
+/// unsupported residual as the production pipeline. ("It fights" after a cost naming
+/// the granter stays refused; "It deals" binds the granter as the damage source.)
 #[test]
 fn ir_facade_demotes_a_refused_granter_name() {
     let mut ir = parse_oracle_ir(
-        "Equipped creature has \"{T}, Unattach Razor Boomerang: It deals 1 damage to any target. Return Razor Boomerang to its owner's hand.\"\nEquip {2}",
+        "Equipped creature has \"{T}, Unattach Razor Boomerang: It fights target creature. Return Razor Boomerang to its owner's hand.\"\nEquip {2}",
         "Razor Boomerang",
         &[],
         &["Artifact".to_string()],
