@@ -73990,12 +73990,22 @@ fn parse_effect_chain_ir_body(
             );
         if continues_seeded_subject
             || leading_subject_application.as_ref().is_some_and(|app| {
+                // CR 608.2c + CR 303.4: a subject that names the parent
+                // target's controller outright ("enchanted permanent's
+                // controller sacrifices …, then that player loses 1 life",
+                // Strangling Grasp) is no anaphor of its own (`None`), so it is
+                // the nearest antecedent of the next "that player"/"they" —
+                // as "its controller" is. A chunk that just consumed the armed
+                // scope reads its subject from it, introducing no new referent,
+                // so it never re-arms (Gix's later "that player").
                 app.affected == TargetFilter::ParentTargetController
                     && (app.is_optional
                         || matches!(
                             app.player_anaphor,
                             Some(nom_target::PlayerAnaphor::ItsController)
-                        ))
+                        )
+                        || (app.player_anaphor.is_none()
+                            && !seeded_parent_target_controller_this_chunk))
             })
         {
             chain_parent_target_controller_scope = Some(ControllerRef::ParentTargetController);

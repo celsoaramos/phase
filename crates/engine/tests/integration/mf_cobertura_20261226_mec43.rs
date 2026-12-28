@@ -10074,3 +10074,160 @@ fn gideon_battle_forged_face_has_no_coverage_gap() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+const STRANGLING_GRASP: &str = "Enchant creature or planeswalker an opponent controls\nAt the beginning of your upkeep, enchanted permanent's controller sacrifices a nonland permanent of their choice, then that player loses 1 life.";
+
+/// Strangling Grasp (the Aura face of Vengeful Strangler), with MTGJSON's
+/// empty `keywords` for that face. Three players: the scenario sits in P0's
+/// end step, so P1's upkeep is next; P1 controls the Aura. `host_p2` puts it
+/// on P2's creature (P2 also controls an artifact); otherwise it is on P1's
+/// own creature. Returns the runner, the host, P2's artifact and P0's bear.
+fn strangling_grasp_upkeep(host_p2: bool) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    use engine::game::effects::attach::attach_to;
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 101);
+    sc.at_phase(Phase::End);
+    let grasp = {
+        let mut b = sc.add_enchantment_from_oracle(P1, "Strangling Grasp", "");
+        b.with_subtypes(vec!["Aura"]);
+        b.from_oracle_text(STRANGLING_GRASP);
+        b.id()
+    };
+    let p2_bear = sc.add_creature(PlayerId(2), "Bear Two", 2, 2).id();
+    let p2_relic = sc
+        .add_artifact_from_oracle(PlayerId(2), "Plain Relic", "")
+        .id();
+    let p1_bear = sc.add_creature(P1, "Bear One", 2, 2).id();
+    let p0_bear = sc.add_creature(P0, "Bear Zero", 2, 2).id();
+    for p in 0..3 {
+        for i in 0..3 {
+            sc.add_card_to_library_top(PlayerId(p), &format!("Card {p}-{i}"));
+        }
+    }
+    let mut runner = sc.build();
+    let host = if host_p2 { p2_bear } else { p1_bear };
+    attach_to(runner.state_mut(), grasp, host);
+    runner.advance_to_upkeep();
+    assert_eq!(runner.state().active_player, P1, "reach guard: P1's upkeep");
+    for _ in 0..8 {
+        let waiting = runner.state().waiting_for.clone();
+        match waiting {
+            engine::types::game_state::WaitingFor::Priority { .. } => {
+                if runner.state().stack.is_empty() {
+                    break;
+                }
+                runner.resolve_top();
+            }
+            // CR 701.21a: the sacrificing player chooses; P2 keeps the bear.
+            engine::types::game_state::WaitingFor::EffectZoneChoice { player, cards, .. } => {
+                assert_eq!(
+                    player,
+                    PlayerId(2),
+                    "the enchanted permanent's controller chooses"
+                );
+                assert!(cards.contains(&p2_relic) && !cards.contains(&p1_bear));
+                runner
+                    .act(engine::types::actions::GameAction::SelectCards {
+                        cards: vec![p2_relic],
+                    })
+                    .expect("choose the relic");
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    (runner, host, p2_relic, p0_bear)
+}
+
+/// CR 702.5a + CR 603.2 + CR 701.21a: the enchant line is read without the
+/// MTGJSON keyword; at its controller's upkeep the enchanted creature's
+/// controller (P2) sacrifices a nonland permanent and that player loses 1
+/// life, while the Aura's controller and the third player are untouched.
+#[test]
+fn strangling_grasp_makes_the_enchanted_permanents_controller_pay() {
+    let (runner, host, relic, p0_bear) = strangling_grasp_upkeep(true);
+    let on_battlefield = |id: ObjectId| runner.state().objects[&id].zone == Zone::Battlefield;
+    assert!(
+        !on_battlefield(relic),
+        "P2 sacrificed the chosen nonland permanent"
+    );
+    assert!(on_battlefield(host));
+    assert_eq!(life_of(&runner, 2), 19, "that player (P2) loses 1 life");
+    assert_eq!(
+        life_of(&runner, 1),
+        20,
+        "the Aura's controller loses nothing"
+    );
+    assert_eq!(life_of(&runner, 0), 20);
+    assert!(on_battlefield(p0_bear));
+}
+
+/// Control, CR 303.4a + CR 704.5m: attached to its own controller's creature
+/// the Aura is illegally attached and goes to the graveyard, so its upkeep
+/// trigger never asks anyone to sacrifice or lose life.
+#[test]
+fn strangling_grasp_on_its_controllers_own_creature_falls_off() {
+    let (runner, host, relic, p0_bear) = strangling_grasp_upkeep(false);
+    let on_battlefield = |id: ObjectId| runner.state().objects[&id].zone == Zone::Battlefield;
+    assert!(on_battlefield(host) && on_battlefield(relic) && on_battlefield(p0_bear));
+    assert_eq!(
+        (
+            life_of(&runner, 0),
+            life_of(&runner, 1),
+            life_of(&runner, 2)
+        ),
+        (20, 20, 20)
+    );
+    let grasp_zone = runner
+        .state()
+        .objects
+        .values()
+        .find(|o| o.name == "Strangling Grasp")
+        .map(|o| o.zone);
+    assert_eq!(grasp_zone, Some(Zone::Graveyard));
+}
+
+/// CR 303.4a: Enchant restricts the Aura to an opponent's creature or
+/// planeswalker.
+#[test]
+fn strangling_grasp_enchants_only_an_opponents_creature_or_planeswalker() {
+    let parsed = engine::parser::parse_oracle_text(
+        STRANGLING_GRASP,
+        "Strangling Grasp",
+        &[],
+        &["Enchantment".to_string()],
+        &["Aura".to_string()],
+    );
+    let enchant: Vec<_> = parsed
+        .extracted_keywords
+        .iter()
+        .filter(|k| matches!(k, Keyword::Enchant(_)))
+        .collect();
+    assert_eq!(enchant.len(), 1, "{:?}", parsed.extracted_keywords);
+    let Keyword::Enchant(engine::types::ability::TargetFilter::Or { filters }) = enchant[0] else {
+        panic!("expected a two-leg enchant filter: {enchant:?}");
+    };
+    assert_eq!(filters.len(), 2);
+    for leg in filters {
+        let engine::types::ability::TargetFilter::Typed(typed) = leg else {
+            panic!("typed leg expected");
+        };
+        assert_eq!(
+            typed.controller,
+            Some(engine::types::ability::ControllerRef::Opponent)
+        );
+    }
+}
+
+#[test]
+fn strangling_grasp_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Strangling Grasp",
+            &[],
+            &["Enchantment"],
+            &["Aura"],
+            STRANGLING_GRASP
+        ),
+        Vec::<String>::new()
+    );
+}

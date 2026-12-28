@@ -128515,3 +128515,32 @@ fn force_attack_window_during_its_controllers_next_turn() {
     );
     assert!(def.sub_ability.is_none(), "{def:#?}");
 }
+
+/// CR 608.2c + CR 303.4b: "enchanted permanent's controller" names the
+/// enchanted permanent's controller outright, so the next clause's "that
+/// player" is that same player — not the upkeep's triggering player
+/// (Strangling Grasp).
+#[test]
+fn that_player_after_an_enchanted_permanents_controller_subject_is_that_controller() {
+    use crate::parser::oracle_trigger::parse_trigger_line;
+    let def = parse_trigger_line(
+        "At the beginning of your upkeep, enchanted permanent's controller sacrifices a nonland permanent of their choice, then that player loses 1 life.",
+        "Strangling Grasp",
+    );
+    let execute = def.execute.expect("upkeep execute");
+    let Effect::Sacrifice { target, .. } = execute.effect.as_ref() else {
+        panic!("expected a sacrifice, got {execute:#?}");
+    };
+    let TargetFilter::Typed(sacrificed) = target else {
+        panic!("typed sacrifice filter expected: {target:?}");
+    };
+    assert_eq!(
+        sacrificed.controller,
+        Some(ControllerRef::ParentTargetController)
+    );
+    let then = execute.sub_ability.as_ref().expect("the life-loss clause");
+    let Effect::LoseLife { target, .. } = then.effect.as_ref() else {
+        panic!("expected a life loss, got {then:#?}");
+    };
+    assert_eq!(*target, Some(TargetFilter::ParentTargetController));
+}

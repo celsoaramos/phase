@@ -74,6 +74,16 @@ fn aura(scenario: &mut GameScenario, owner: PlayerId, name: &str) -> ObjectId {
         .id()
 }
 
+/// CR 303.4 + CR 704.5m: an Aura whose enchant ability admits the land it is
+/// attached to, so the land host is legal and only the instruction under test
+/// can move it.
+fn land_aura(scenario: &mut GameScenario, owner: PlayerId, name: &str) -> ObjectId {
+    scenario
+        .add_enchantment_from_oracle(owner, name, "Enchant land")
+        .with_subtypes(vec!["Aura"])
+        .id()
+}
+
 fn free_spell(scenario: &mut GameScenario, name: &str, instant: bool, oracle: &str) -> ObjectId {
     scenario
         .add_spell_to_hand_from_oracle(P0, name, instant, oracle)
@@ -581,8 +591,8 @@ fn r10_street_sweeper_destroys_auras_attached_to_the_targeted_land() {
         .id();
     let chosen_land = scenario.add_land_from_oracle(P1, "Chosen Land", "").id();
     let other_land = scenario.add_land_from_oracle(P1, "Other Land", "").id();
-    let on_chosen = aura(&mut scenario, P1, "Aura on Chosen Land");
-    let on_other = aura(&mut scenario, P1, "Aura on Other Land");
+    let on_chosen = land_aura(&mut scenario, P1, "Aura on Chosen Land");
+    let on_other = land_aura(&mut scenario, P1, "Aura on Other Land");
     let mut runner = scenario.build();
     attach_at(&mut runner, on_chosen, chosen_land);
     attach_at(&mut runner, on_other, other_land);
@@ -914,7 +924,7 @@ fn r17_end_hostilities_destroys_creatures_and_their_attachments() {
     let creature = scenario.add_creature(P1, "Creature", 2, 7).id();
     let land = scenario.add_land_from_oracle(P1, "Land", "").id();
     let on_creature = aura(&mut scenario, P1, "Aura on Creature");
-    let on_land = aura(&mut scenario, P1, "Aura on Land");
+    let on_land = land_aura(&mut scenario, P1, "Aura on Land");
     // CR 704.5n: an Equipment whose host leaves the battlefield stays on the
     // battlefield, so it can only reach the graveyard through the modelled
     // "all permanents attached to creatures" leg. The Aura is a secondary

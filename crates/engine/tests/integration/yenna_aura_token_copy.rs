@@ -1492,6 +1492,12 @@ fn chosen_player_host_resume_survives_the_color_exception() {
     let mut runner = scenario.build();
     {
         let source = runner.state_mut().objects.get_mut(&aura).unwrap();
+        // CR 702.5a: the printed "Enchant creature" line is read as Fylgja's
+        // enchant ability; the override replaces it rather than adding a
+        // second enchant restriction beside the player-scoped one.
+        let printed = |k: &Keyword| matches!(k, Keyword::Enchant(f) if *f != TargetFilter::Player);
+        source.keywords.retain(|k| !printed(k));
+        source.base_keywords.retain(|k| !printed(k));
         source.attached_to = Some(AttachTarget::Player(P0));
         source.base_color = vec![ManaColor::White];
         source.color = vec![ManaColor::White];
