@@ -119,6 +119,7 @@ mod mf_flags_1226d;
 mod mf_flags_1226e;
 mod mf_flags_1227;
 mod mf_flags_1227c;
+mod mf_flags_1227d;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -1796,6 +1797,11 @@ fn reject_futile_target(ctx: &PolicyContext<'_>, target: &TargetRef) -> Option<G
     }
     // 27/12/2026 (flag 3d54d9de): the same for Skullclamp, while another host gains.
     if mf_flags_1227c::reject_target(ctx, target) {
+        return Some(GateDecision::Reject);
+    }
+    // 27/12/2026 (flag bbde4f0d): the weakest creature named as the source of a one-sided
+    // fight while another legal source kills something worth more.
+    if mf_flags_1227d::reject_source(ctx, target) {
         return Some(GateDecision::Reject);
     }
     // 09/12/2026 (flag 2e46b33e): a copied pure creature boon retargeted onto
