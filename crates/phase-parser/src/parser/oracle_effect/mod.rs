@@ -13376,6 +13376,28 @@ fn inline_choice_split(lower: &str) -> Option<(&str, &str)> {
     }
 }
 
+/// CR 608.2d: the second option of a mass-effect choice that states its verb once
+/// ("destroy all lands or all creatures", "destroy all green creatures or all
+/// white creatures"), with that verb restored. `None` when the second option is
+/// not a bare "all <objects>" or the first is not "<verb> all <objects>".
+fn with_shared_mass_verb(before: &str, after: &str, right: &str) -> Option<String> {
+    tag::<_, _, OracleError<'_>>("all ")
+        .parse(after.trim_start())
+        .ok()?;
+    let (_, (verb, _)) = (
+        alt((
+            tag::<_, _, OracleError<'_>>("destroy "),
+            tag("exile "),
+            tag("untap "),
+            tag("tap "),
+        )),
+        tag("all "),
+    )
+        .parse(before.trim_start())
+        .ok()?;
+    Some(format!("{verb}{right}"))
+}
+
 /// CR 608.2d: Detect inline binary-choice imperatives of the form
 /// "A or B" where both A and B parse independently as supported effects.
 /// Emits `Effect::ChooseOneOf { branches: [A, B] }` so the second branch is
@@ -13573,6 +13595,10 @@ fn try_parse_choose_one_of_inline(
 
     let left_orig = tp.original[..split_index].trim();
     let right_orig = tp.original[after_offset..].trim();
+    // CR 608.2d: "destroy all lands or all creatures" (Catastrophe) states the verb
+    // once for both options.
+    let shared_verb_right = with_shared_mass_verb(before_lower, after_lower, right_orig);
+    let right_orig = shared_verb_right.as_deref().unwrap_or(right_orig);
 
     // Both halves must be non-empty and look like imperatives. The left half
     // must not end with a subject marker that would make the "or" coordinate

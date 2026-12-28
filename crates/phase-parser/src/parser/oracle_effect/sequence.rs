@@ -7137,20 +7137,37 @@ pub(super) fn effect_wraps_destroy_like(effect: &Effect) -> bool {
         Effect::CreateDelayedTrigger { effect: inner, .. } => {
             effect_wraps_destroy_like(&inner.effect)
         }
+        // "Destroy all green creatures or all white creatures. They can't be
+        // regenerated." (Reign of Terror): the rider reads whichever is chosen.
+        Effect::ChooseOneOf { branches, .. } => {
+            !branches.is_empty()
+                && branches
+                    .iter()
+                    .all(|branch| effect_wraps_destroy_like(&branch.effect))
+        }
         _ => false,
     }
 }
 
-/// Mutable counterpart to `effect_wraps_destroy_like` — the effect to patch
-/// when a "can't be regenerated" rider binds to the `DestroyLike` role,
-/// unwrapping the same `CreateDelayedTrigger` wrapper.
-pub(super) fn destroy_like_effect_mut(effect: &mut Effect) -> Option<&mut Effect> {
+/// CR 701.19c: applies a "can't be regenerated" rider to every destroy
+/// instruction `effect_wraps_destroy_like` finds, through the same wrappers.
+pub(super) fn mark_destroy_like_cant_regenerate(effect: &mut Effect) {
     match effect {
-        Effect::Destroy { .. } | Effect::DestroyAll { .. } => Some(effect),
-        Effect::CreateDelayedTrigger { effect: inner, .. } => {
-            destroy_like_effect_mut(&mut inner.effect)
+        Effect::Destroy {
+            cant_regenerate, ..
         }
-        _ => None,
+        | Effect::DestroyAll {
+            cant_regenerate, ..
+        } => *cant_regenerate = true,
+        Effect::CreateDelayedTrigger { effect: inner, .. } => {
+            mark_destroy_like_cant_regenerate(&mut inner.effect)
+        }
+        Effect::ChooseOneOf { branches, .. } => {
+            for branch in branches {
+                mark_destroy_like_cant_regenerate(&mut branch.effect);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -8054,22 +8071,10 @@ pub(super) fn apply_clause_continuation(
                 }
             };
             for bound_index in bound {
-                let def = &mut defs[bound_index];
                 // CR 608.2c: the DestroyLike antecedent may be nested inside a
-                // CreateDelayedTrigger wrapper (Merieke Ri Berit), so descend
-                // through it via destroy_like_effect_mut rather than matching
-                // def.effect directly — the registry now includes wrapped nodes.
-                match destroy_like_effect_mut(&mut def.effect) {
-                    Some(Effect::Destroy {
-                        cant_regenerate, ..
-                    })
-                    | Some(Effect::DestroyAll {
-                        cant_regenerate, ..
-                    }) => {
-                        *cant_regenerate = true;
-                    }
-                    _ => unreachable!(),
-                }
+                // CreateDelayedTrigger wrapper (Merieke Ri Berit) or an "A or B"
+                // choice (Reign of Terror), so descend through it.
+                mark_destroy_like_cant_regenerate(&mut defs[bound_index].effect);
             }
         }
         ContinuationAst::EndEffectCost { cost } => {
@@ -13672,7 +13677,10 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         // Ordered after the CopySpell arm (whose guard fails for a destroy-wrapping
         // trigger), so a CreateDelayedTrigger that wraps a Destroy falls through to
         // here rather than being intercepted.
-        Effect::Destroy { .. } | Effect::DestroyAll { .. } | Effect::CreateDelayedTrigger { .. }
+        Effect::Destroy { .. }
+        | Effect::DestroyAll { .. }
+        | Effect::CreateDelayedTrigger { .. }
+        | Effect::ChooseOneOf { .. }
             if effect_wraps_destroy_like(previous_effect)
                 && (nom_primitives::scan_contains(&lower, "can't be regenerated")
                     || nom_primitives::scan_contains(&lower, "can\u{2019}t be regenerated")
