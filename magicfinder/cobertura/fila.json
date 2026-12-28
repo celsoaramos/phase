@@ -327,10 +327,10 @@
   },
   {
    "carta": "Three Dog, Galaxy News DJ",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 14,
-   "motivo": "\"quando sacrificar uma Aura assim, crie para cada outra criatura atacante uma cópia daquela Aura anexada a ela\": falta a referência à Aura sacrificada no gatilho reflexivo",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "lido e jogado: \"for each other attacking creature, create a token that's a copy of that Aura attached to that creature\" cria uma cópia da Aura sacrificada presa a cada outra criatura atacante; teste de motor com caso de controle.",
+   "branch": "card/mf-cobertura-20261228-cel57"
   },
   {
    "carta": "Back for Seconds",
@@ -1217,7 +1217,7 @@
    "carta": "Tezzeret, Betrayer of Flesh",
    "estado": "bloqueada",
    "grupo": 153,
-   "motivo": "a redução \"a primeira habilidade ativada de um artefato que você ativa a cada turno custa {2} a menos\" também vale para habilidades de mana (ruling da carta), e o caminho das habilidades de mana não aplica redução de custo: o upstream recusa a linha de propósito até esse caminho cobrar ativações",
+   "motivo": "a redução \"a primeira habilidade ativada de um artefato que você ativa a cada turno custa {2} a menos\" também vale para habilidades de mana (ruling da carta), e o caminho das habilidades de mana não aplica redução de custo: o upstream recusa a linha de propósito até esse caminho cobrar ativações — reavaliada em 28/12 (faixa B) e pulada como peça inviável nesta rodada: exigiria registrar as ativações de habilidade de mana no histórico do turno (hoje excluídas de propósito) e aplicar redução de custo no pagamento automático de mana, que hoje lê o custo impresso em 17 pontos (planejador, IA e fontes de mana) e teria de escolher a ordem das ativações para o desconto",
    "branch": "card/mf-cobertura-20261222-cel27"
   },
   {
@@ -1603,10 +1603,10 @@
   },
   {
    "carta": "Explosion of Riches",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 207,
-   "motivo": "o gatilho atrasado \"a card is drawn this way\" vira modo desconhecido; a compra opcional por cada oponente não tem gancho ligado à compra feita por este efeito",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "lido e jogado: \"Whenever a card is drawn this way\" é um gatilho reflexivo que vale só durante a resolução e dispara uma vez por card comprado (o seu e o de cada oponente que aceitar comprar); testes de motor com 4 jogadores e caso de controle.",
+   "branch": "card/mf-cobertura-20261228-cel57"
   },
   {
    "carta": "Perilous Predicament",
@@ -1693,10 +1693,10 @@
   },
   {
    "carta": "Vesuvan Shapeshifter",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 220,
-   "motivo": "virar cópia ao entrar ou ao ser virada para cima, até ser virada para baixo de novo: o motor não tem cópia com duração ligada à face",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "lido e jogado: a cópia ao entrar ou ao ser virada para cima dura até ela ser virada para baixo de novo (gatilho de virar para baixo e duração até esse evento); teste de motor com caso de controle.",
+   "branch": "card/mf-cobertura-20261228-cel57"
   },
   {
    "carta": "Council of the Absolute",
@@ -1735,10 +1735,10 @@
   },
   {
    "carta": "Gift of Doom",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 227,
-   "motivo": "\"ao ser virada para cima, você pode anexá-la a uma criatura\": o motor não anexa uma Aura ao virar a face",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "lido e jogado: \"As ~ is turned face up, you may attach it to a creature\" anexa a Aura ao ser virada para cima, à escolha do controlador; teste de motor gift_of_doom com caso de controle.",
+   "branch": "card/mf-cobertura-20261228-cel57"
   },
   {
    "carta": "Averna, the Chaos Bloom",
@@ -2300,10 +2300,10 @@
   },
   {
    "carta": "Exterminator Magmarch",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 308,
-   "motivo": "mesma forma da Beamsplitter, mais \"another opponent\" (outro oponente que não o dono do alvo original) na condição e na escolha.",
-   "branch": "card/mf-cobertura-20261224-cel46"
+   "motivo": "lido e jogado: \"another opponent\" é um oponente diferente do controlador do alvo original; com uma permanente desse outro oponente que a mágica poderia mirar, você escolhe uma e a cópia a mira; testes de motor com 3 jogadores e caso de controle (só o oponente do alvo tem permanentes: sem cópia).",
+   "branch": "card/mf-cobertura-20261228-cel57"
   },
   {
    "carta": "Matoc, Lavamancer",
@@ -2405,10 +2405,10 @@
   },
   {
    "carta": "Beamsplitter Mage",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 324,
-   "motivo": "ainda faltam três coisas: (1) no gatilho de conjurar, o \"other creatures\" do intervening-if vira OtherThanTriggerObject (o objeto do gatilho é a mágica), então a própria Beamsplitter contaria e a condição seria sempre verdadeira; (2) \"choose one of those creatures\" vira ChooseFromZone(Exile) em vez de uma escolha no campo com o mesmo filtro \"que essa mágica poderia mirar\"; (3) \"The copy targets the chosen creature\" pede RetargetTo{ParentTarget}, resolvido pela escolha. Só 2 cartas na classe (com Exterminator Magmarch).",
-   "branch": "card/mf-cobertura-20261224-cel46"
+   "motivo": "lido e jogado: com outra criatura sua que a mágica poderia mirar, você escolhe uma e a cópia a mira; testes de motor com caso de controle (sem outra criatura, e mágica que mira o aliado não dispara).",
+   "branch": "card/mf-cobertura-20261228-cel57"
   },
   {
    "carta": "Undercellar Sweep",
@@ -2912,10 +2912,10 @@
   },
   {
    "carta": "Cairn Wanderer",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 413,
-   "motivo": "o motor já lê as habilidades fixas da lista (voar, medo, iniciativa, golpe duplo, toque mortífero, ímpeto, vínculo com a vida, alcance, atropelar, manto, vigilância), mas \"landwalk\" e \"protection\" são famílias: a criatura ganha cada travessia e cada proteção específica que uma carta de criatura no cemitério tenha. Falta uma modificação contínua que copie essas instâncias das cartas no cemitério.",
-   "branch": "card/mf-cobertura-20261224-cel37"
+   "motivo": "lido e jogado: além das habilidades fixas da lista, cada landwalk e cada proteção que um card de criatura tiver num cemitério passa para a Cairn Wanderer (habilidade concedida por família de palavra-chave, camada 6); testes de motor com Swampwalk emprestado e caso de controle.",
+   "branch": "card/mf-cobertura-20261228-cel57"
   },
   {
    "carta": "Aradesh, the Founder",
@@ -3002,10 +3002,10 @@
   },
   {
    "carta": "Nuka-Nuke Launcher",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 426,
-   "motivo": "o trecho \"until the end of defending player's next turn, that player gets two rad counters…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "lido e jogado: \"until the end of defending player's next turn, that player gets two rad counters\" vira gatilho atrasado ligado ao jogador defensor do ataque; teste de motor com 3 jogadores e caso de controle.",
+   "branch": "card/mf-cobertura-20261228-cel57"
   },
   {
    "carta": "Chronomantic Escape",
