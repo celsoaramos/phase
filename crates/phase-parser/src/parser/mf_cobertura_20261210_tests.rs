@@ -5211,7 +5211,10 @@ fn ashnod_reads_permanents_sacrificed_to_activate_it() {
         Some(TriggerCondition::And {
             conditions: vec![
                 TriggerCondition::ActivatedAbilityIsNonMana,
-                TriggerCondition::PermanentsSacrificedToActivateAtLeast { minimum: 1 },
+                TriggerCondition::PaidToActivateAtLeast {
+                    payment: crate::types::ability::ActivationPayment::PermanentsSacrificed,
+                    minimum: 1,
+                },
             ],
         }),
         "{trigger:#?}"

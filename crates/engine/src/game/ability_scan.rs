@@ -4019,7 +4019,8 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
         },
         // CR 700.2: reads the triggering-spell object (same event axis as
         // EventContextSourceCostX and TimesCostPaidThisResolution).
-        QuantityRef::EventContextSourceModesChosen => Axes {
+        QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. } => Axes {
             event: true,
             sibling: SiblingReads::None,
             projected: false,
@@ -5997,8 +5998,7 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
         }
         TriggerCondition::CastVariantPaidPersistent { variant: _ } => Axes::NONE,
         TriggerCondition::ActivatedAbilityIsNonMana => Axes::NONE,
-        TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum: _ }
-        | TriggerCondition::PermanentsSacrificedToActivateAtLeast { minimum: _ } => Axes {
+        TriggerCondition::PaidToActivateAtLeast { .. } => Axes {
             event: true,
             sibling: SiblingReads::None,
             projected: false,
@@ -11031,7 +11031,10 @@ mod tests {
 
     #[test]
     fn loyalty_event_count_is_event_read_not_projected_live_resource() {
-        let event_count = TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum: 2 };
+        let event_count = TriggerCondition::PaidToActivateAtLeast {
+            payment: crate::types::ability::ActivationPayment::LoyaltyCountersRemoved,
+            minimum: 2,
+        };
         let event_axes = scan_trigger_condition(&event_count, ScanMode::LoopFirewall);
         assert!(event_axes.event);
         assert!(!event_axes.projected);

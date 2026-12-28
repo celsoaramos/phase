@@ -74,7 +74,7 @@ use crate::types::ability::{
     TargetFilter, TargetSelectionMode, ThisWayCause, TokenAttackDestination, TypeFilter,
     TypedFilter, ZoneChoiceCandidateSource, ZoneOwner, ZoneRef,
 };
-use crate::types::ability::{ChoiceRepetition, DistributedZoneChoice};
+use crate::types::ability::{ActivationPayment, ChoiceRepetition, DistributedZoneChoice};
 use crate::types::ability::{SharedQuality, SharedQualityRelation};
 use crate::types::card_type::CoreType;
 use crate::types::phase::{Phase, PhaseGroup, TurnSegment};
@@ -17777,11 +17777,10 @@ fn parse_pay_life_amount(rest: &str) -> Option<QuantityExpr> {
     // LifeGained trigger), read at resolution through the shared
     // `EventContextAmount` cascade. FULL-CONSUMPTION (an optional trailing
     // period only): a rider the cost grammar cannot read makes the whole cost
-    // decline, so Verrak, Warped Sengir's "pay that much life again" stays
-    // honestly `Unimplemented` — its repeat-payment adverb plus the "if life
-    // was paid to activate it" condition need their own feature (issue
-    // #11295) — instead of silently dropping "again" and flipping green with
-    // a mis-bound amount.
+    // decline rather than silently dropping it. Verrak, Warped Sengir's "pay
+    // that much life again" is read before this point, by
+    // `pay_life_paid_to_activate_again`, only when the trigger's "if life was
+    // paid to activate it" binds "that much" to the activation's payment.
     if let Ok((tail, _)) = tag::<_, _, OracleError<'_>>("that much life").parse(rest) {
         if terminated(opt(tag::<_, _, OracleError<'_>>(".")), eof)
             .parse(tail.trim())
@@ -17998,6 +17997,29 @@ fn parse_pay_mana_for_each(
     Some((AbilityCost::Mana { cost }, scale))
 }
 
+/// CR 602.2b + CR 119.4 + CR 603.4: "pay that much life [again]" in the body of
+/// a trigger whose intervening-if is "if life was paid to activate it" (Verrak,
+/// Warped Sengir): "that much" is the life the triggering activation's own cost
+/// paid, and "again" repeats that payment. The binding comes from the trigger's
+/// condition (`ParseContext::quantity_ref`); without it the phrase declines here
+/// and falls through to the generic event-amount reading.
+fn pay_life_paid_to_activate_again(rest: &str, ctx: &ParseContext) -> Option<QuantityExpr> {
+    let qty @ QuantityRef::EventContextActivationPayment {
+        payment: ActivationPayment::LifePaid,
+    } = ctx.quantity_ref.clone()?
+    else {
+        return None;
+    };
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("that much life"),
+        opt(tag(" again")),
+        opt(tag(".")),
+    ))
+    .parse(rest.trim_end())
+    .ok()?;
+    Some(QuantityExpr::Ref { qty })
+}
+
 pub(crate) fn parse_pay_residue_cost(rest: &str, rest_orig: &str) -> Option<PayResidueCost> {
     if let Some(cost) = parse_mana_and_life_payment(rest_orig) {
         return Some(PayResidueCost { cost, scale: None });
@@ -18133,6 +18155,12 @@ pub(super) fn parse_cost_resource_ast(
         nom_on_lower(text, lower, |input| value((), tag("pay ")).parse(input))
     {
         let rest = &lower[lower.len() - rest_orig.len()..];
+        if let Some(amount) = pay_life_paid_to_activate_again(rest, ctx) {
+            return Some(CostResourceImperativeAst::Pay {
+                cost: AbilityCost::PayLife { amount },
+                scale: None,
+            });
+        }
         // CR 118.1 + CR 608.2c: "pay {1} for each artifact they control"
         // (Overencumbered) — the printed mana cost is paid once per counted
         // object. The count goes through the shared context-aware "for each"

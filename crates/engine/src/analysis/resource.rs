@@ -27863,6 +27863,7 @@ mod tests {
                         activation_cost: BoundActivationCost::Unknown,
                         loyalty_counters_removed: None,
                         permanents_sacrificed: None,
+                        life_paid: None,
                     }),
                     description: None,
                     source_name: String::new(),

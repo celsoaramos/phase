@@ -35822,6 +35822,17 @@ declare_game_state! {
     #[serde(serialize_with = "crate::types::deterministic_serde::hash_map")]
     pub abilities_activated_this_turn_by_player:
         Box<HashMap<PlayerId, im::Vector<AbilityActivationRecord>>>,
+    /// CR 602.2b + CR 119.4 + CR 107.4f: life paid so far for the cost of the
+    /// non-mana activation now being announced and paid: a life cost, 2 life
+    /// for each Phyrexian symbol paid with life, and colored mana a permission
+    /// lets the player pay with life. Armed (`Some(0)`) when the activation is
+    /// announced, credited by the activation-cost life payment as each payment
+    /// is made, across every action of a paused payment, and taken onto the
+    /// activation when it is placed on the stack. A mana ability's own life
+    /// payment goes through its own entry point (CR 605.3b) and is never
+    /// credited. `None` outside such a payment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activation_life_paid: Option<u32>,
     /// CR 601.2a: Tracks once-per-turn `PlayFromExile` permission sources
     /// consumed this turn. Keyed by the granting source's ObjectId.
     /// CR 400.7: a source's entry also ends when that source leaves the
@@ -47522,6 +47533,7 @@ impl GameState {
             hand_cast_free_permissions_used: HashSet::new(),
             alt_cost_grant_permissions_used: HashSet::new(),
             abilities_activated_this_turn_by_player: Box::default(),
+            activation_life_paid: None,
             exile_play_permissions_used: HashSet::new(),
             exile_play_single_use_consumed: HashSet::new(),
             exile_cast_card_type_budgets: BTreeMap::new(),
@@ -51912,6 +51924,7 @@ impl GameState {
             hand_cast_free_permissions_used: _,
             alt_cost_grant_permissions_used: _,
             abilities_activated_this_turn_by_player: _,
+            activation_life_paid: _,
             exile_play_permissions_used: _,
             exile_play_single_use_consumed: _,
             exile_cast_card_type_budgets: _,
@@ -53603,6 +53616,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         hand_cast_free_permissions_used: _,
         alt_cost_grant_permissions_used: _,
         abilities_activated_this_turn_by_player: _,
+        activation_life_paid: _,
         exile_play_permissions_used: _,
         exile_play_single_use_consumed: _,
         exile_cast_card_type_budgets: _,
@@ -54354,6 +54368,7 @@ impl PartialEq for GameState {
             && self.alt_cost_grant_permissions_used == other.alt_cost_grant_permissions_used
             && self.abilities_activated_this_turn_by_player
                 == other.abilities_activated_this_turn_by_player
+            && self.activation_life_paid == other.activation_life_paid
             && self.exile_play_permissions_used == other.exile_play_permissions_used
             && self.exile_play_single_use_consumed == other.exile_play_single_use_consumed
             && self.exile_cast_card_type_budgets == other.exile_cast_card_type_budgets
@@ -72243,6 +72258,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                     activation_cost: BoundActivationCost::Unknown,
                     loyalty_counters_removed: None,
                     permanents_sacrificed: None,
+                    life_paid: None,
                 }),
                 description: None,
                 source_name: String::new(),

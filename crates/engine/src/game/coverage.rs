@@ -2660,6 +2660,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::EventContextSourceModesChosen => {
             "modes chosen for the triggering spell".into()
         }
+        QuantityRef::EventContextActivationPayment { payment } => {
+            format!("{payment:?} to activate the triggering ability")
+        }
         QuantityRef::ColorsInCommandersColorIdentity => {
             "# of colors in commander's color identity".into()
         }
@@ -5985,11 +5988,8 @@ fn fmt_trigger_condition(
         TC::CastVariantPaid { .. } => "cast variant was paid".into(),
         TC::CastVariantPaidPersistent { .. } => "cast variant was paid (persistent)".into(),
         TC::ActivatedAbilityIsNonMana => "activated ability is not a mana ability".into(),
-        TC::LoyaltyCountersRemovedAtLeast { minimum } => {
-            format!("loyalty counters removed ≥ {minimum}")
-        }
-        TC::PermanentsSacrificedToActivateAtLeast { minimum } => {
-            format!("permanents sacrificed to activate it ≥ {minimum}")
+        TC::PaidToActivateAtLeast { payment, minimum } => {
+            format!("{payment:?} to activate it ≥ {minimum}")
         }
         TC::DealtDamageBySourceThisTurn => "dealt damage by source this turn".into(),
         TC::DealtDamageThisTurnBySource { source } => {
@@ -13190,8 +13190,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::CastVariantPaid { .. }
         | TriggerCondition::CastVariantPaidPersistent { .. }
         | TriggerCondition::ActivatedAbilityIsNonMana
-        | TriggerCondition::LoyaltyCountersRemovedAtLeast { .. }
-        | TriggerCondition::PermanentsSacrificedToActivateAtLeast { .. }
+        | TriggerCondition::PaidToActivateAtLeast { .. }
         | TriggerCondition::DealtDamageBySourceThisTurn
         | TriggerCondition::DealtDamageThisTurnBySource { .. }
         | TriggerCondition::FirstTimeObjectTappedThisTurn
@@ -13395,6 +13394,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::EnteredThisTurn { .. }
         | QuantityRef::SacrificedThisTurn { .. }
@@ -14156,6 +14156,9 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::ManaSpentToCast { .. } => ("ManaSpentToCast", Handled),
         QuantityRef::EventContextSourceCostX => ("EventContextSourceCostX", Handled),
         QuantityRef::EventContextSourceModesChosen => ("EventContextSourceModesChosen", Handled),
+        QuantityRef::EventContextActivationPayment { .. } => {
+            ("EventContextActivationPayment", Handled)
+        }
         QuantityRef::ColorsInCommandersColorIdentity => {
             ("ColorsInCommandersColorIdentity", Handled)
         }

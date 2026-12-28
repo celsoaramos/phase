@@ -4494,6 +4494,7 @@ mod tests {
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
             permanents_sacrificed: None,
+            life_paid: None,
         };
         let keyword = |source_id| GameEvent::KeywordAbilityActivated {
             ability_tag: AbilityTag::Equip,
@@ -4520,6 +4521,7 @@ mod tests {
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
             permanents_sacrificed: None,
+            life_paid: None,
         };
         assert_eq!(lines(&[mana]), 0);
     }

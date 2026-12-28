@@ -38324,6 +38324,9 @@ fn activate_with_cost_carrier(
     // captured now, before any cost is paid. Target settlement adds the
     // committed targets on every target-first route. CR 602.2a: provenance too.
     record_activation_announcement(state, player, source_id, ability_index, &mut resolved);
+    // CR 602.2b + CR 119.4: arm the tally of the life this activation's own
+    // cost pays, across every action of its payment.
+    state.activation_life_paid = Some(0);
     // The record retains the definition's original cost. A resumed proposal's
     // fold base may already be a selected OneOf branch, a different domain.
     // CR 602.2b + CR 601.2b/c: an X announcement can determine how many
@@ -39395,6 +39398,8 @@ pub(crate) fn record_activated_ability_placed(
         announced_zone,
         events,
     );
+    // CR 602.2b: the payment is complete; the tally belongs to the event now.
+    state.activation_life_paid = None;
     // CR 602.2b + CR 601.2h + CR 601.2i: Publish after payment at engine stack
     // placement. CR 702.29c + CR 702.29e + CR 702.29f: The discard cost of
     // either cycling or typecycling makes this the activator's cycled card.
@@ -40665,6 +40670,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn

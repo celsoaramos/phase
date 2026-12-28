@@ -28336,7 +28336,10 @@ fn way_of_the_mind_sculptor_parses_loyalty_removal_intervening_if() {
     assert_eq!(way.mode, TriggerMode::LoyaltyAbilityActivated);
     assert_eq!(
         way.condition,
-        Some(TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum: 2 })
+        Some(TriggerCondition::PaidToActivateAtLeast {
+            payment: ActivationPayment::LoyaltyCountersRemoved,
+            minimum: 2,
+        })
     );
     let body = way.execute.as_ref().expect("draw body");
     assert!(matches!(
@@ -28399,7 +28402,10 @@ fn loyalty_removal_threshold_requires_the_complete_loyalty_clause() {
         "Whenever you activate a loyalty ability, if you removed 4 or more loyalty counters to activate it, draw a card.",
         "Way of the Mind Sculptor",
     );
-    let expected = Some(TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum: 4 });
+    let expected = Some(TriggerCondition::PaidToActivateAtLeast {
+        payment: ActivationPayment::LoyaltyCountersRemoved,
+        minimum: 4,
+    });
     assert_eq!(digits.condition, expected);
     let at_least = parse_trigger_line(
         "Whenever you activate a loyalty ability, if you removed at least four loyalty counters to activate it, draw a card.",
@@ -28433,7 +28439,7 @@ fn loyalty_removal_threshold_requires_the_complete_loyalty_clause() {
         let parsed = parse_trigger_line(malformed, "Way of the Mind Sculptor");
         assert_eq!(parsed.mode, TriggerMode::LoyaltyAbilityActivated);
         assert!(
-            !matches!(parsed.condition, Some(TriggerCondition::LoyaltyCountersRemovedAtLeast { .. })),
+            !matches!(parsed.condition, Some(TriggerCondition::PaidToActivateAtLeast { .. })),
             "malformed or neighboring counter clause must not become the loyalty predicate: {malformed}"
         );
     }
@@ -28698,6 +28704,58 @@ fn exterminator_magmarch_counts_permanents_of_another_opponent() {
             relation: PlayerRelation::Opponent,
         }),
     }));
+}
+
+/// CR 602.2b + CR 119.4 + CR 603.4: Verrak, Warped Sengir — "if life was paid to
+/// activate it" reads the activation's own life payment, and "that much life
+/// again" pays that same amount before the ability is copied.
+#[test]
+fn verrak_repays_the_life_paid_to_activate_and_copies_the_ability() {
+    let def = parse_trigger_line(
+        "Whenever you activate an ability that isn't a mana ability, if life was paid to activate it, you may pay that much life again. If you do, copy that ability. You may choose new targets for the copy.",
+        "Verrak, Warped Sengir",
+    );
+    assert_eq!(def.mode, TriggerMode::AbilityActivated);
+    assert_eq!(
+        def.condition,
+        Some(TriggerCondition::And {
+            conditions: vec![
+                TriggerCondition::ActivatedAbilityIsNonMana,
+                TriggerCondition::PaidToActivateAtLeast {
+                    payment: ActivationPayment::LifePaid,
+                    minimum: 1,
+                },
+            ],
+        })
+    );
+    let execute = def.execute.expect("the trigger has an effect");
+    assert!(execute.optional);
+    assert!(
+        matches!(
+            &*execute.effect,
+            Effect::PayCost {
+                cost: AbilityCost::PayLife {
+                    amount: QuantityExpr::Ref {
+                        qty: QuantityRef::EventContextActivationPayment {
+                            payment: ActivationPayment::LifePaid,
+                        },
+                    },
+                },
+                scale: None,
+                ..
+            }
+        ),
+        "{:?}",
+        execute.effect
+    );
+    let copy = execute.sub_ability.expect("the copy follows the payment");
+    assert!(matches!(
+        *copy.effect,
+        Effect::CopySpell {
+            retarget: CopyRetargetPermission::MayChooseNewTargets,
+            ..
+        }
+    ));
 }
 
 /// CR 603.2 + CR 603.3: Thousand-Year Storm's copy count is anchored to the
@@ -51141,15 +51199,16 @@ fn trigger_niv_mizzet_ghost_counsel_pay_that_much_life_shape() {
     assert_no_unimplemented(execute);
 }
 
-// Issue #11295: Verrak, Warped Sengir's "pay that much life again" must stay
-// honestly Unimplemented until the paid-life condition + activation paid-life
-// binding land — the event-bound pay-life arm is full-consumption and declines
-// the "again" rider rather than dropping it.
+// Issue #11295: "pay that much life again" binds only to the life the
+// activation paid ("if life was paid to activate it", Verrak, Warped Sengir —
+// `verrak_repays_the_life_paid_to_activate_and_copies_the_ability`). Without
+// that condition there is no earlier life payment for "again" to repeat, and
+// the full-consumption pay-life arm declines the rider rather than dropping it.
 #[test]
-fn trigger_verrak_pay_that_much_life_again_stays_unimplemented() {
+fn pay_that_much_life_again_without_a_life_paid_condition_stays_unimplemented() {
     let def = parse_trigger_line(
-        "Whenever you activate an ability that isn't a mana ability, if life was paid to activate it, you may pay that much life again. If you do, copy that ability. You may choose new targets for the copy.",
-        "Verrak, Warped Sengir",
+        "Whenever you activate an ability that isn't a mana ability, you may pay that much life again. If you do, copy that ability. You may choose new targets for the copy.",
+        "Test Card",
     );
     // Positive reach-guard: the trigger routed and the copy continuation built,
     // so the pay clause below is genuinely reached, not skipped upstream.

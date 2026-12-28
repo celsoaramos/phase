@@ -91,8 +91,8 @@ use crate::types::ability::Designation;
 use crate::types::ability::ManaProduction;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
-    indicated_action_commit, optional_addressee_is_always_controller, CardPlayMode,
-    CastFromZoneDriver, IndicatedActionCommit,
+    indicated_action_commit, optional_addressee_is_always_controller, ActivationPayment,
+    CardPlayMode, CastFromZoneDriver, IndicatedActionCommit,
 };
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, AbilityKind, AbilityTag,
@@ -2862,6 +2862,17 @@ pub(crate) fn parse_trigger_line_with_index_ir(
     // until then.
     if parse_completed_scry_bottom_condition(&cond_lower).is_some() {
         effect_ctx.quantity_ref = Some(QuantityRef::TriggeringScryBottomCount);
+    }
+    // CR 602.2b + CR 603.4: "if life was paid to activate it" names the life the
+    // triggering activation's own cost paid, the referent of the body's "that
+    // much life" (Verrak, Warped Sengir: "you may pay that much life again").
+    if if_condition
+        .as_ref()
+        .is_some_and(condition_reads_life_paid_to_activate)
+    {
+        effect_ctx.quantity_ref = Some(QuantityRef::EventContextActivationPayment {
+            payment: ActivationPayment::LifePaid,
+        });
     }
     // CR 603.2 + CR 608.2c: the event's actor player ("a player casts …"),
     // which anchors "another target player" without rebinding "that player".
@@ -11159,7 +11170,10 @@ fn extract_if_condition_with_card_name(
                 verify(parse_ge_threshold, |minimum| *minimum > 0),
                 (tag("loyalty counters to activate it"), peek(tag(", "))),
             ),
-            |minimum| TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum },
+            |minimum| TriggerCondition::PaidToActivateAtLeast {
+                payment: ActivationPayment::LoyaltyCountersRemoved,
+                minimum,
+            },
         ),
         map(
             delimited(
@@ -11171,7 +11185,24 @@ fn extract_if_condition_with_card_name(
                     peek(tag(", ")),
                 ),
             ),
-            |minimum| TriggerCondition::PermanentsSacrificedToActivateAtLeast { minimum },
+            |minimum| TriggerCondition::PaidToActivateAtLeast {
+                payment: ActivationPayment::PermanentsSacrificed,
+                minimum,
+            },
+        ),
+        // CR 602.2b + CR 119.4 + CR 603.4: "if life was paid to activate it"
+        // reads the life the same activation's own cost paid (Verrak, Warped
+        // Sengir).
+        value(
+            TriggerCondition::PaidToActivateAtLeast {
+                payment: ActivationPayment::LifePaid,
+                minimum: 1,
+            },
+            (
+                alt((tag("if life was paid"), tag("if you paid life"))),
+                tag(" to activate it"),
+                peek(tag(", ")),
+            ),
         ),
     ))
     .parse(&lower[leading_if_start..]);
@@ -28521,6 +28552,21 @@ fn try_parse_player_action_trigger(lower: &str) -> Option<(TriggerMode, TriggerD
 /// keyword-action axes. This deliberately recognizes no card name or complete
 /// Oracle sentence, so it can share the condition's quantity provenance with the
 /// effect parser without creating a literal-text dispatch.
+/// CR 603.4: whether an intervening-if reads the life paid to activate the
+/// triggering ability, alone or as a conjunct.
+fn condition_reads_life_paid_to_activate(condition: &TriggerCondition) -> bool {
+    match condition {
+        TriggerCondition::PaidToActivateAtLeast {
+            payment: ActivationPayment::LifePaid,
+            ..
+        } => true,
+        TriggerCondition::And { conditions } => {
+            conditions.iter().any(condition_reads_life_paid_to_activate)
+        }
+        _ => false,
+    }
+}
+
 fn parse_completed_scry_bottom_condition(input: &str) -> Option<(Comparator, u32)> {
     let trigger_prefix = (
         alt((

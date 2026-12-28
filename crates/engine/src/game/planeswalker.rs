@@ -342,6 +342,9 @@ pub fn handle_activate_loyalty_with_payment_mode(
         ability_index,
         &mut resolved,
     );
+    // CR 602.2b + CR 119.4: arm the tally of the life this activation's own
+    // cost pays, across every action of its payment.
+    state.activation_life_paid = Some(0);
 
     // CR 602.2b + CR 601.2c: Targets are announced before costs are paid.
     // If this ability requires targets, prompt for selection first.

@@ -41390,3 +41390,151 @@ fn beamsplitter_mage_needs_another_creature_and_to_be_the_only_target() {
     assert_eq!(beamsplitter_mage(false, true), (5, 0));
     assert_eq!(beamsplitter_mage(true, false), (2, 4));
 }
+
+// ---------------------------------------------------------------------------
+// Verrak, Warped Sengir — "Whenever you activate an ability that isn't a mana
+// ability, if life was paid to activate it, you may pay that much life again.
+// If you do, copy that ability. You may choose new targets for the copy."
+// (CR 602.2b + CR 119.4 + CR 107.4f + CR 603.4 + CR 605.3b + CR 707.10)
+// ---------------------------------------------------------------------------
+
+const VERRAK_WARPED_SENGIR: &str = "Flying, deathtouch, lifelink\nWhenever you activate an ability that isn't a mana ability, if life was paid to activate it, you may pay that much life again. If you do, copy that ability. You may choose new targets for the copy.";
+const GREED: &str = "{B}, Pay 2 life: Draw a card.";
+const MANA_CONFLUENCE: &str = "{T}, Pay 1 life: Add one mana of any color.";
+const MOLTENSTEEL_DRAGON: &str = "({R/P} can be paid with either {R} or 2 life.)\nFlying\n{R/P}: This creature gets +1/+0 until end of turn.";
+
+/// Mesa de 2 com Verrak em campo (palavras-chave dos dados reais).
+fn verrak_board() -> GameScenario {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    {
+        let mut b = s.add_creature(P0, "Verrak, Warped Sengir", 2, 2);
+        b.with_subtypes(vec!["Vampire"])
+            .from_oracle_text_with_keywords(
+                &["Deathtouch", "Flying", "Lifelink"],
+                VERRAK_WARPED_SENGIR,
+            );
+    }
+    for i in 0..6 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    s
+}
+
+/// P0 ativa `ability_index` de `source`, paga a mana automaticamente (preto
+/// quando a fonte pergunta a cor), anuncia cada símbolo phyrexiano como
+/// `phyrexian`, aceita pagar de novo e deixa a pilha esvaziar. Devolve quantas
+/// vezes Verrak perguntou.
+fn verrak_activate(
+    runner: &mut GameRunner,
+    source: ObjectId,
+    ability_index: usize,
+    phyrexian: engine::types::game_state::ShardChoice,
+) -> usize {
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa");
+    let mut offers = 0;
+    for _ in 0..40 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => return offers,
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                GameAction::PassPriority
+            }
+            WaitingFor::PhyrexianPayment { shards, .. } => GameAction::SubmitPhyrexianChoices {
+                choices: vec![phyrexian; shards.len()],
+            },
+            WaitingFor::ChooseManaColor { .. } => GameAction::ChooseManaColor {
+                choice: engine::types::game_state::ManaChoice::SingleColor(ManaType::Black),
+                count: 1,
+            },
+            WaitingFor::OptionalEffectChoice { .. } => {
+                offers += 1;
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            other => panic!("pedido inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    panic!("a pilha não esvaziou");
+}
+
+/// CR 119.4 + CR 603.4: Greed paga 2 de vida; Verrak paga mais 2 e copia, e P0
+/// compra duas cartas.
+#[test]
+fn verrak_copies_an_ability_whose_cost_paid_life() {
+    let mut s = verrak_board();
+    let greed = s.add_enchantment_from_oracle(P0, "Greed", GREED).id();
+    s.add_basic_land(P0, engine::types::mana::ManaColor::Black);
+    let mut runner = s.build();
+    let hand = hand_size(&runner, P0);
+    let pay = engine::types::game_state::ShardChoice::PayLife;
+    assert_eq!(verrak_activate(&mut runner, greed, 0, pay), 1);
+    assert_eq!(life(&runner, P0), 16, "2 do custo e 2 de novo");
+    assert_eq!(hand_size(&runner, P0), hand + 2, "a original e a cópia");
+}
+
+/// CR 605.3b: a vida que Mana Confluence paga é custo da habilidade de mana
+/// dela; Verrak paga de novo só os 2 do custo de Greed.
+#[test]
+fn verrak_repays_only_the_life_of_the_activations_own_cost() {
+    let mut s = verrak_board();
+    let greed = s.add_enchantment_from_oracle(P0, "Greed", GREED).id();
+    s.add_land_from_oracle(P0, "Mana Confluence", MANA_CONFLUENCE);
+    let mut runner = s.build();
+    let hand = hand_size(&runner, P0);
+    let pay = engine::types::game_state::ShardChoice::PayLife;
+    assert_eq!(verrak_activate(&mut runner, greed, 0, pay), 1);
+    assert_eq!(
+        life(&runner, P0),
+        15,
+        "1 da Confluence, 2 do custo e 2 de novo"
+    );
+    assert_eq!(hand_size(&runner, P0), hand + 2);
+}
+
+/// CR 107.4f: o {R/P} pago com 2 de vida é vida paga para ativar; a cópia dá
+/// mais +1/+0.
+#[test]
+fn verrak_copies_a_phyrexian_symbol_paid_with_life() {
+    let mut s = verrak_board();
+    let dragon = {
+        let mut b = s.add_creature(P0, "Moltensteel Dragon", 4, 4);
+        b.as_artifact()
+            .with_subtypes(vec!["Phyrexian", "Dragon"])
+            .from_oracle_text_with_keywords(&["Flying"], MOLTENSTEEL_DRAGON);
+        b.id()
+    };
+    let mut runner = s.build();
+    let pay = engine::types::game_state::ShardChoice::PayLife;
+    let index = runner.state().objects[&dragon].abilities.len() - 1;
+    assert_eq!(verrak_activate(&mut runner, dragon, index, pay), 1);
+    assert_eq!(life(&runner, P0), 16);
+    assert_eq!(runner.state().objects[&dragon].power, Some(6));
+}
+
+/// CR 603.4: com o {R/P} pago com mana, nenhuma vida foi paga e Verrak nem
+/// dispara.
+#[test]
+fn verrak_ignores_an_ability_paid_without_life() {
+    let mut s = verrak_board();
+    let dragon = {
+        let mut b = s.add_creature(P0, "Moltensteel Dragon", 4, 4);
+        b.as_artifact()
+            .with_subtypes(vec!["Phyrexian", "Dragon"])
+            .from_oracle_text_with_keywords(&["Flying"], MOLTENSTEEL_DRAGON);
+        b.id()
+    };
+    s.add_basic_land(P0, engine::types::mana::ManaColor::Red);
+    let mut runner = s.build();
+    let mana = engine::types::game_state::ShardChoice::PayMana;
+    let index = runner.state().objects[&dragon].abilities.len() - 1;
+    assert_eq!(verrak_activate(&mut runner, dragon, index, mana), 0);
+    assert_eq!(life(&runner, P0), 20);
+    assert_eq!(runner.state().objects[&dragon].power, Some(5));
+}

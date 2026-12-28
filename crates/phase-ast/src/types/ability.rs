@@ -12052,6 +12052,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -13003,6 +13004,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -15795,7 +15797,8 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::BendTypesThisTurn
         | QuantityRef::TurnsTaken
         | QuantityRef::EventContextSourceCostX
-        | QuantityRef::EventContextSourceModesChosen => false,
+        | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. } => false,
     }
 }
 
@@ -17354,6 +17357,11 @@ pub enum QuantityRef {
     /// choose up to X, where X is the number of times you chose a mode for that
     /// spell" (Riku of Many Paths).
     EventContextSourceModesChosen,
+    /// CR 602.2b + CR 603.4: how much of `payment` the triggering activation's
+    /// own cost paid, read from that activation's `AbilityActivated` event
+    /// ("you may pay that much life again" — Verrak, Warped Sengir). 0 when no
+    /// activation event is in scope or its tally is unknown.
+    EventContextActivationPayment { payment: ActivationPayment },
     /// CR 117.1: Number of spells cast in `window` by players in `scope`,
     /// optionally filtered by spell characteristics. `None` = all spells.
     ///
@@ -18018,6 +18026,7 @@ impl QuantityRef {
             | QuantityRef::AttachmentsOnLeavingObject { .. }
             | QuantityRef::EventContextSourceCostX
             | QuantityRef::EventContextSourceModesChosen
+            | QuantityRef::EventContextActivationPayment { .. }
             | QuantityRef::SpellsCast { .. }
             | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
             | QuantityRef::EnteredThisTurn { .. }
@@ -18198,6 +18207,7 @@ impl QuantityRef {
             | QuantityRef::AttachmentsOnLeavingObject { .. }
             | QuantityRef::EventContextSourceCostX
             | QuantityRef::EventContextSourceModesChosen
+            | QuantityRef::EventContextActivationPayment { .. }
             | QuantityRef::CrimesCommittedThisTurn
             | QuantityRef::RingTemptCount
             | QuantityRef::EnergyPaidOrLostThisTurn
@@ -18330,6 +18340,7 @@ impl QuantityRef {
             | QuantityRef::AttachmentsOnLeavingObject { .. }
             | QuantityRef::EventContextSourceCostX
             | QuantityRef::EventContextSourceModesChosen
+            | QuantityRef::EventContextActivationPayment { .. }
             | QuantityRef::SpellsCast { .. }
             | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
             | QuantityRef::EnteredThisTurn { .. }
@@ -19395,6 +19406,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::EventContextAmount | QuantityRef::EventContextSourceCostX
         | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceModesChosen | QuantityRef::CrimesCommittedThisTurn
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
         | QuantityRef::ControllerEnergy
@@ -34140,6 +34152,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -47349,15 +47362,16 @@ pub enum TriggerCondition {
     /// CR 605.1a + CR 603.4: Event qualifier for "that isn't a mana ability"
     /// on activated-ability trigger events.
     ActivatedAbilityIsNonMana,
-    /// CR 606.4 + CR 603.4: "if you removed N or more loyalty counters to activate it".
-    /// Reads the actual loyalty-only removal from that activation's event snapshot.
-    LoyaltyCountersRemovedAtLeast { minimum: u32 },
-    /// CR 602.2b + CR 701.21a + CR 603.4: "if one or more permanents were
-    /// sacrificed to activate it". Reads how many permanents the activation's own
-    /// cost sacrificed, from that activation's event snapshot. A permanent
-    /// sacrificed to pay a mana ability's cost while paying for the activation is
-    /// that mana ability's payment, not this one's (CR 605.3b), so it never counts.
-    PermanentsSacrificedToActivateAtLeast { minimum: u32 },
+    /// CR 602.2b + CR 603.4: "if you removed N or more loyalty counters to
+    /// activate it" / "if one or more permanents were sacrificed to activate it"
+    /// / "if life was paid to activate it". Reads how much of `payment` the
+    /// activation's own cost paid, from that activation's event snapshot. What a
+    /// mana ability activated while paying for the activation paid is that mana
+    /// ability's payment, not this one's (CR 605.3b), so it never counts.
+    PaidToActivateAtLeast {
+        payment: ActivationPayment,
+        minimum: u32,
+    },
 
     /// CR 700.4 + CR 120.1: "a creature dealt damage by ~ this turn dies" — death trigger
     /// gated on the dying creature having been dealt damage by the trigger source this turn.
@@ -47878,6 +47892,19 @@ impl CoAttackerScope {
     }
 }
 
+/// CR 602.2b: a resource an activated ability's own cost paid, as the
+/// activation's event records it ("… to activate it").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ActivationPayment {
+    /// CR 606.4: loyalty counters removed to activate a loyalty ability.
+    LoyaltyCountersRemoved,
+    /// CR 701.21a: permanents sacrificed.
+    PermanentsSacrificed,
+    /// CR 119.4 + CR 107.4f: life paid, including the 2 life paid for each
+    /// Phyrexian mana symbol paid with life.
+    LifePaid,
+}
+
 /// CR 603.4: what must resolve before a leaf is answerable at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TriggerConditionAnchor<'a> {
@@ -47891,11 +47918,9 @@ pub enum TriggerConditionAnchor<'a> {
     PlayerPair(&'a PlayerScope, &'a PlayerScope),
     /// CR 607.1c + CR 113.2c: the exact trigger occurrence the leaf is linked to.
     OwnTriggerDefinition,
-    /// CR 603.4: the exact loyalty activation event and its completed payment result.
-    LoyaltyActivationEvent,
-    /// CR 602.2b + CR 603.4: the exact activation event and the count of
-    /// permanents its completed payment sacrificed.
-    SacrificeActivationEvent,
+    /// CR 602.2b + CR 603.4: the exact activation event and the tally of
+    /// `ActivationPayment` its completed payment recorded.
+    ActivationPaymentEvent(ActivationPayment),
     /// CR 506.6 + CR 508.1b + CR 603.4: a same-attack-target co-attacker leaf
     /// requires active combat AND a resolvable `AttackTarget` for the excluded
     /// attacking creature; without both, the leaf is unanswerable (never false),
@@ -47966,8 +47991,7 @@ impl TriggerCondition {
             | TriggerCondition::CastVariantPaid { .. }
             | TriggerCondition::CastVariantPaidPersistent { .. }
             | TriggerCondition::ActivatedAbilityIsNonMana
-            | TriggerCondition::LoyaltyCountersRemovedAtLeast { .. }
-            | TriggerCondition::PermanentsSacrificedToActivateAtLeast { .. }
+            | TriggerCondition::PaidToActivateAtLeast { .. }
             | TriggerCondition::DealtDamageBySourceThisTurn
             | TriggerCondition::DealtDamageThisTurnBySource { .. }
             | TriggerCondition::FirstTimeObjectTappedThisTurn
@@ -48088,11 +48112,8 @@ impl TriggerCondition {
             TriggerCondition::AddedManaWithThisAbilityThisTurn => {
                 Some(TriggerConditionAnchor::OwnTriggerDefinition)
             }
-            TriggerCondition::LoyaltyCountersRemovedAtLeast { .. } => {
-                Some(TriggerConditionAnchor::LoyaltyActivationEvent)
-            }
-            TriggerCondition::PermanentsSacrificedToActivateAtLeast { .. } => {
-                Some(TriggerConditionAnchor::SacrificeActivationEvent)
+            TriggerCondition::PaidToActivateAtLeast { payment, .. } => {
+                Some(TriggerConditionAnchor::ActivationPaymentEvent(*payment))
             }
             TriggerCondition::MinCoAttackers {
                 scope: CoAttackerScope::SameAttackTarget,
