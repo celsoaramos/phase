@@ -1054,6 +1054,17 @@ pub(crate) fn candidate_player_scalar_with_state(
             };
             Some(crate::game::arithmetic::usize_to_i32_saturating(len))
         }
+        // CR 701.38b: votes the candidate received in the latest player vote
+        // ("Each player who received no votes ..." — Círdan the Shipwright).
+        QuantityRef::VotesReceived { .. } => {
+            Some(crate::game::arithmetic::usize_to_i32_saturating(
+                state
+                    .last_vote_ballots
+                    .iter()
+                    .filter(|(_, named)| vote::ballot_names_player(*named, candidate.id))
+                    .count(),
+            ))
+        }
         // CR 701.9a: cards the candidate discarded this turn, read from the
         // per-player discard ledger ("each player who discarded a card this turn").
         QuantityRef::CardsDiscardedThisTurn { .. } => {

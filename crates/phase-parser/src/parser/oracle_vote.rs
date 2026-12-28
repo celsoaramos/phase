@@ -741,7 +741,9 @@ fn parse_player_vote_block(
         let (sentence, rest) = read_sentence(walk);
         if !sentence.is_empty() {
             sentences.push(
-                parse_votes_received_per_player_sentence(sentence, kind).unwrap_or_else(|| {
+                parse_votes_received_per_player_sentence(sentence, kind)
+                    .or_else(|| parse_vote_recipient_subject_sentence(sentence, kind))
+                    .unwrap_or_else(|| {
                         parse_effect_chain_with_context_and_provenance(
                             sentence,
                             kind,
@@ -799,6 +801,46 @@ fn parse_votes_received_per_player_sentence(
         qty: QuantityRef::VotesReceived {
             player: crate::types::ability::PlayerScope::ScopedPlayer,
         },
+    });
+    Some(parsed)
+}
+
+/// CR 701.38b + CR 608.2c: "Each player who received no votes <predicate>"
+/// (Círdan the Shipwright) — the predicate is performed by each player whose
+/// tally in the vote is zero, as "each player <predicate>" would be by every
+/// player.
+fn parse_vote_recipient_subject_sentence(
+    sentence: &str,
+    kind: AbilityKind,
+) -> Option<Lowered<AbilityDefinition>> {
+    let (predicate, ()) = value(
+        (),
+        (
+            tag_no_case::<_, _, OracleError<'_>>("each player who received "),
+            alt((tag_no_case("no votes"), tag_no_case("no vote"))),
+            tag(" "),
+        ),
+    )
+    .parse(sentence)
+    .ok()?;
+    // The shared "each player <predicate>" grammar owns the predicate (who
+    // acts, "their hand", "may"); only the population narrows.
+    let each_player = format!("each player {predicate}");
+    let mut parsed = parse_effect_chain_with_context_and_provenance(
+        &each_player,
+        kind,
+        &mut ParseContext::default(),
+    );
+    if parsed.value.player_scope != Some(PlayerFilter::All) {
+        return None;
+    }
+    parsed.value.player_scope = Some(PlayerFilter::PlayerAttribute {
+        relation: crate::types::ability::PlayerRelation::All,
+        attr: Box::new(QuantityRef::VotesReceived {
+            player: crate::types::ability::PlayerScope::ScopedPlayer,
+        }),
+        comparator: crate::types::ability::Comparator::EQ,
+        value: Box::new(QuantityExpr::Fixed { value: 0 }),
     });
     Some(parsed)
 }
@@ -3055,6 +3097,56 @@ mod tests {
         assert_eq!(
             draw.sub_link,
             crate::types::ability::SubAbilityLink::SequentialSibling
+        );
+    }
+
+    /// CR 701.38b: "votes for a player" admits the voter; "each player draws a
+    /// card for each vote they received" counts each player's own votes; and
+    /// "each player who received no votes" narrows the population to the
+    /// players with none.
+    #[test]
+    fn player_vote_for_any_player_feeds_per_player_counts_and_populations() {
+        let def = parse_vote_block(
+            "each player secretly votes for a player, then those votes are revealed. Each \
+             player draws a card for each vote they received. Each player who received no \
+             votes may put a permanent card from their hand onto the battlefield.",
+            AbilityKind::Spell,
+        )
+        .expect("player vote parses");
+        assert!(matches!(
+            *def.effect,
+            Effect::Vote {
+                subject: VoteSubject::Players {
+                    eligibility: VotePlayerEligibility::AnyPlayer
+                },
+                ..
+            }
+        ));
+        let draw = def.sub_ability.as_deref().expect("draw sentence");
+        assert_eq!(draw.player_scope, Some(PlayerFilter::All));
+        let Effect::Draw { ref count, .. } = *draw.effect else {
+            panic!("expected Draw, got {:?}", draw.effect);
+        };
+        assert_eq!(
+            *count,
+            QuantityExpr::Ref {
+                qty: QuantityRef::VotesReceived {
+                    player: crate::types::ability::PlayerScope::ScopedPlayer
+                }
+            }
+        );
+        let put = draw.sub_ability.as_deref().expect("put sentence");
+        assert!(put.optional);
+        assert_eq!(
+            put.player_scope,
+            Some(PlayerFilter::PlayerAttribute {
+                relation: crate::types::ability::PlayerRelation::All,
+                attr: Box::new(QuantityRef::VotesReceived {
+                    player: crate::types::ability::PlayerScope::ScopedPlayer
+                }),
+                comparator: crate::types::ability::Comparator::EQ,
+                value: Box::new(QuantityExpr::Fixed { value: 0 }),
+            })
         );
     }
 

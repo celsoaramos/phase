@@ -251,6 +251,12 @@ const MOB_VERDICT: &str = "Secret council — Each player secretly votes for ano
 those votes are revealed. For each vote an opponent received, Mob Verdict deals 2 damage to that \
 player and each creature that player controls. For each vote you received, draw a card.";
 
+/// Círdan the Shipwright {3}{G}{U}, verbatim Scryfall Oracle text.
+const CIRDAN: &str = "Vigilance\nSecret council — Whenever Círdan enters or attacks, each player \
+secretly votes for a player, then those votes are revealed. Each player draws a card for each \
+vote they received. Each player who received no votes may put a permanent card from their hand \
+onto the battlefield.";
+
 /// The players a vote prompt offered and the voter it was shown to.
 type Offers = Vec<(PlayerId, Vec<String>)>;
 
@@ -446,5 +452,89 @@ fn mob_verdict_refuses_a_vote_for_yourself() {
             })
             .is_err(),
         "P0 cannot vote for itself"
+    );
+}
+
+/// After Círdan's trigger: each player's hand size and whether each player's
+/// permanent card is now on the battlefield.
+#[derive(Debug, PartialEq, Eq)]
+struct Shipwright {
+    hands: [usize; 3],
+    put_onto_battlefield: [bool; 3],
+    offered_to: Vec<PlayerId>,
+}
+
+/// Three players; each holds one permanent card ("Keep") and has a five-card
+/// library. P0 casts Círdan, its enters trigger runs, and the votes go
+/// `ballots` in turn order from P0; every "may put" offer is accepted.
+fn cast_cirdan(ballots: &[&str]) -> (Offers, Shipwright) {
+    let mut sc = GameScenario::new_n_player(3, 28);
+    sc.at_phase(Phase::PreCombatMain);
+    let cirdan = sc
+        .add_creature_to_hand(P0, "Círdan the Shipwright", 4, 5)
+        .from_oracle_text_with_keywords(&["Vigilance"], CIRDAN)
+        .id();
+    let keeps = [P0, P1, P2].map(|p| sc.add_creature_to_hand(p, "Keep", 1, 1).id());
+    for p in [P0, P1, P2] {
+        sc.with_library_top(p, &["Lib A", "Lib B", "Lib C", "Lib D", "Lib E"]);
+    }
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&cirdan].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: cirdan,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    let Session {
+        offers, accepted, ..
+    } = play_votes(&mut runner, ballots);
+    let state = runner.state();
+    let result = Shipwright {
+        hands: [0, 1, 2].map(|i| state.players[i].hand.len()),
+        put_onto_battlefield: keeps
+            .map(|id| state.objects[&id].zone == engine::types::zones::Zone::Battlefield),
+        offered_to: accepted,
+    };
+    (offers, result)
+}
+
+#[test]
+fn cirdan_draws_per_vote_received_and_lets_each_unvoted_player_put_a_permanent() {
+    // P0 → P1, P1 → P1 (a player may vote for themselves), P2 → P0: P1 got
+    // two votes, P0 one, P2 none.
+    let (offers, result) = cast_cirdan(&["player 2", "player 2", "player 1"]);
+    let everyone = options(&["player 1", "player 2", "player 3"]);
+    assert_eq!(offers.len(), 3);
+    assert_eq!(
+        offers[0],
+        (P0, everyone.clone()),
+        "any player can be voted for"
+    );
+    assert_eq!(offers[1].1.len(), 3, "P1 is offered itself too");
+    assert_eq!(
+        result,
+        Shipwright {
+            // P0: Keep + 1 draw; P1: Keep + 2 draws; P2 put its Keep down.
+            hands: [2, 3, 0],
+            put_onto_battlefield: [false, false, true],
+            offered_to: vec![P2],
+        }
+    );
+}
+
+#[test]
+fn cirdan_with_every_vote_on_you_lets_both_opponents_put_a_permanent() {
+    let (_, result) = cast_cirdan(&["player 1", "player 1", "player 1"]);
+    assert_eq!(
+        result,
+        Shipwright {
+            hands: [4, 0, 0],
+            put_onto_battlefield: [false, true, true],
+            offered_to: vec![P1, P2],
+        }
     );
 }
