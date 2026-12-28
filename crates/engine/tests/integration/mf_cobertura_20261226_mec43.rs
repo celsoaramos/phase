@@ -8302,3 +8302,54 @@ fn aminatous_augury_has_no_coverage_gaps() {
     )
     .is_empty());
 }
+
+const HENZIE: &str = "Each creature spell you cast with mana value 4 or greater has blitz. The blitz cost is equal to its mana cost. (You may choose to cast that spell for its blitz cost. If you do, it gains haste and \"When this creature dies, draw a card.\" Sacrifice it at the beginning of the next end step.)\nBlitz costs you pay cost {1} less for each time you've cast your commander from the command zone this game.";
+
+/// Casts a {6} creature under Henzie "Toolbox" Torre, whose controller has cast
+/// their commander from the command zone twice, and returns the mana left of {6}.
+fn henzie_cast_leaves(decision: engine::types::actions::AlternativeCastDecision) -> u32 {
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let henzie = sc
+        .add_creature_from_oracle(P0, "Henzie \"Toolbox\" Torre", 3, 3, HENZIE)
+        .id();
+    let spell = sc
+        .add_spell_to_hand(P0, "Six Drop", false)
+        .as_creature()
+        .with_mana_cost(ManaCost::generic(6))
+        .id();
+    sc.with_mana_pool(
+        P0,
+        (0..6)
+            .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = sc.build();
+    runner.state_mut().commander_cast_count.insert(henzie, 2);
+    runner.state_mut().commander_cast_owners.insert(henzie, P0);
+    let outcome = runner.cast(spell).alternative_cast(decision).resolve();
+    assert_eq!(outcome.zone_of(spell), Zone::Battlefield);
+    outcome.mana_pool_total(P0)
+}
+
+/// CR 601.2f + CR 118.9: Henzie's blitz costs are {1} less per command-zone cast
+/// of its controller's commander; the printed cost of the same spell is not.
+#[test]
+fn henzie_blitz_costs_shrink_per_commander_cast() {
+    use engine::types::actions::AlternativeCastDecision;
+    assert_eq!(henzie_cast_leaves(AlternativeCastDecision::Alternative), 2);
+    assert_eq!(henzie_cast_leaves(AlternativeCastDecision::Normal), 0);
+}
+
+#[test]
+fn henzie_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Henzie \"Toolbox\" Torre",
+        &[],
+        &["Creature"],
+        &["Devil", "Rogue"],
+        HENZIE,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

@@ -4655,6 +4655,10 @@ pub(crate) fn parse_static_line_inner(
     if let Some(def) = super::cost_mod::parse_commander_cost_modification(&text, &lower) {
         return Some(def);
     }
+    // CR 601.2f + CR 118.9: "Blitz costs you pay cost {N} less …".
+    if let Some(def) = super::cost_mod::parse_alternative_cost_keyword_modification(&text, &lower) {
+        return Some(def);
+    }
 
     // --- "must be blocked [by <quality>] if able" (CR 509.1c) ---
     if nom_primitives::scan_contains(tp.lower, "must be blocked") {

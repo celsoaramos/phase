@@ -7,6 +7,7 @@ use super::support::*;
 use crate::parser::oracle_nom::error::oracle_err;
 use crate::types::ability::{CastTimingPermission, PlayerScope};
 use crate::types::event_kinds::PlayerActionKind;
+use crate::types::game_state_kinds::CastingVariant;
 use crate::types::mana::{ManaCost, ManaCostShard};
 use nom::combinator::{success, verify};
 
@@ -1152,6 +1153,80 @@ pub(crate) fn parse_cast_by_paying_life_alt_cost(text: &str) -> Option<StaticDef
     }
 
     Some(def)
+}
+
+/// CR 118.9 + CR 601.2b: an alternative cost named by its keyword whose payment
+/// commits the cast to one `CastingVariant` ("blitz costs", "flashback costs").
+/// Only keywords whose cast is a single unit variant appear here.
+fn parse_alternative_cost_casting_variant(input: &str) -> OracleResult<'_, CastingVariant> {
+    alt((
+        value(CastingVariant::Blitz, tag("blitz")),
+        value(CastingVariant::Dash, tag("dash")),
+        value(CastingVariant::Evoke, tag("evoke")),
+        value(CastingVariant::Emerge, tag("emerge")),
+        value(CastingVariant::Escape, tag("escape")),
+        value(CastingVariant::Flashback, tag("flashback")),
+        value(CastingVariant::Harmonize, tag("harmonize")),
+        value(CastingVariant::Spectacle, tag("spectacle")),
+        value(CastingVariant::Warp, tag("warp")),
+    ))
+    .parse(input)
+}
+
+/// CR 601.2f + CR 118.9: "<alternative cost keyword> costs you pay cost {N}
+/// less/more [for each <quantity>]" (Henzie "Toolbox" Torre: "Blitz costs you
+/// pay cost {1} less for each time you've cast your commander from the command
+/// zone this game"). The cost a player pays is the cost of a spell they cast,
+/// so this is a `ModifyCost` over every spell its controller casts, applying
+/// only while that cast pays the named alternative cost
+/// (`StaticCondition::CastingAsVariant`).
+#[inline(never)]
+pub(crate) fn parse_alternative_cost_keyword_modification(
+    text: &str,
+    lower: &str,
+) -> Option<StaticDefinition> {
+    let (rest, (variant, _, amount, mode)) = (
+        parse_alternative_cost_casting_variant,
+        tag::<_, _, OracleError<'_>>(" costs you pay cost "),
+        nom_primitives::parse_mana_cost,
+        alt((
+            value(CostModifyMode::Reduce, tag(" less")),
+            value(CostModifyMode::Raise, tag(" more")),
+        )),
+    )
+        .parse(lower.trim())
+        .ok()?;
+    let (rest, per) = opt(preceded(
+        tag::<_, _, OracleError<'_>>(" for each "),
+        take_until("."),
+    ))
+    .parse(rest)
+    .ok()?;
+    let (_, _) = (opt(tag::<_, _, OracleError<'_>>(".")), eof)
+        .parse(rest)
+        .ok()?;
+    let dynamic_count = match per {
+        None => None,
+        Some(clause) => Some(crate::parser::oracle_quantity::parse_for_each_clause(
+            clause,
+        )?),
+    };
+    Some(
+        StaticDefinition::new(StaticMode::ModifyCost {
+            mode,
+            amount,
+            spell_filter: None,
+            dynamic_count,
+            reach: CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
+        })
+        // CR 601.2f: "costs you pay" — spells the source's controller casts.
+        .affected(TargetFilter::Typed(
+            TypedFilter::card().controller(ControllerRef::You),
+        ))
+        .condition(StaticCondition::CastingAsVariant { variant })
+        .description(text.to_string()),
+    )
 }
 
 /// CR 601.2f + CR 903.3d: "<commander subject> cost(s) {N} less/more to cast
