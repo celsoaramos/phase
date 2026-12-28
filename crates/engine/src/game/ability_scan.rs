@@ -1400,9 +1400,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             target,
             grant_extra_turn_after: _,
             window: _,
+            controller,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
+            acc = acc.or(scan_target_filter(controller, target_ctx, mode));
             acc
         }
         Effect::Attach {

@@ -36020,6 +36020,7 @@ fn is_mana_ability_classifier_authoritative() {
             target: TargetFilter::Player,
             grant_extra_turn_after: false,
             window: crate::types::ability::ControlWindow::NextTurn,
+            controller: crate::types::ability::TargetFilter::Controller,
         },
     )
     .cost(crate::types::ability::AbilityCost::Tap);

@@ -5149,8 +5149,12 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             target,
             grant_extra_turn_after,
             window,
+            controller,
         } => {
             d.push(("player".into(), fmt_target(target)));
+            if !matches!(controller, TargetFilter::Controller) {
+                d.push(("controller".into(), fmt_target(controller)));
+            }
             if *grant_extra_turn_after {
                 d.push(("extra turn after".into(), "yes".into()));
             }

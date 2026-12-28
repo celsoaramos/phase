@@ -28076,6 +28076,16 @@ pub enum Effect {
         /// existing card-data/fixture (Mindslaver et al.) deserializes unchanged.
         #[serde(default)]
         window: ControlWindow,
+        /// CR 723.1 + CR 723.5: the player who gains control of `target`. The
+        /// ability's controller by default ("you control target player"); a
+        /// declared player slot when the text names another player as the
+        /// controller ("the first player controls the second player", Cruel
+        /// Entertainment).
+        #[serde(
+            default = "default_target_filter_controller",
+            skip_serializing_if = "target_filter_is_controller"
+        )]
+        controller: TargetFilter,
     },
     Attach {
         #[serde(
@@ -35096,6 +35106,10 @@ fn is_target_filter_parent_target(filter: &TargetFilter) -> bool {
 
 fn is_target_filter_parent_target_owner(filter: &TargetFilter) -> bool {
     matches!(filter, TargetFilter::ParentTargetOwner)
+}
+
+fn target_filter_is_controller(filter: &TargetFilter) -> bool {
+    matches!(filter, TargetFilter::Controller)
 }
 
 fn target_filter_is_self_ref(filter: &TargetFilter) -> bool {

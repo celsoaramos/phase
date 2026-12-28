@@ -4540,6 +4540,7 @@ pub(super) fn lower_targeted_action_ast(ast: TargetedImperativeAst) -> Effect {
             target,
             grant_extra_turn_after,
             window,
+            controller: TargetFilter::Controller,
         },
         TargetedImperativeAst::Earthbend {
             target,
@@ -10087,7 +10088,30 @@ fn try_parse_two_targets(rest: &str, ctx: &mut ParseContext) -> Option<ChooseImp
         &target_a,
         TargetFilter::Typed(tf) if tf.controller == Some(ControllerRef::Opponent)
     );
-    let (target_b, rem_b) = if target_a_is_opponent {
+    // CR 115.3 + CR 601.2c: "target player and another target player" — the
+    // second slot is a player other than the one already chosen, never the
+    // any-target "another target" shape.
+    let another_player_after_player = target_a
+        .is_player_scope()
+        .then(|| {
+            nom_on_lower(target_b_text, &target_b_text.to_ascii_lowercase(), |i| {
+                value(
+                    (),
+                    terminated(
+                        tag::<_, _, E>("another target player"),
+                        not(satisfy(|c: char| c.is_alphanumeric())),
+                    ),
+                )
+                .parse(i)
+            })
+        })
+        .flatten();
+    let (target_b, rem_b) = if let Some((_, rest)) = another_player_after_player {
+        (
+            crate::parser::oracle_target::another_target_player_filter(),
+            rest,
+        )
+    } else if target_a_is_opponent {
         ctx.with_player_scope(ControllerRef::TargetOpponent, |ctx| {
             parse_target_with_ctx(target_b_text, ctx)
         })
@@ -29042,6 +29066,7 @@ mod tests {
                 target,
                 grant_extra_turn_after,
                 window,
+                ..
             } => {
                 assert!(matches!(target, TargetFilter::Player));
                 assert!(!grant_extra_turn_after);
@@ -29073,6 +29098,7 @@ mod tests {
                 target,
                 grant_extra_turn_after,
                 window,
+                ..
             } => {
                 assert_eq!(
                     target,
@@ -29106,6 +29132,7 @@ mod tests {
                 target,
                 grant_extra_turn_after,
                 window,
+                ..
             } => {
                 assert_eq!(
                     target,

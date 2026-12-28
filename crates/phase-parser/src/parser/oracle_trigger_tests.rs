@@ -35057,6 +35057,7 @@ fn cast_trigger_lowers_to_control_next_turn_effect() {
             target,
             grant_extra_turn_after,
             window: _,
+            ..
         } => {
             assert!(*grant_extra_turn_after);
             assert_eq!(

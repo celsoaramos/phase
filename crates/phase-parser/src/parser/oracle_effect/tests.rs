@@ -128476,3 +128476,75 @@ fn owner_chosen_counted_look_binds_from_among_them_to_the_shown_cards() {
         .iter()
         .any(|prop| matches!(prop, FilterProp::InTrackedSet { .. })));
 }
+
+/// CR 723.1 + CR 723.5 + CR 115.3: numbered player slots control each other's
+/// next turns. The second slot is a player other than the first, and each
+/// control effect names its controller and controlled player by slot, in
+/// either order — so the generic block reads any pairing the text prints.
+#[test]
+fn numbered_players_control_each_others_next_turns_by_slot() {
+    let def = parse_effect_chain(
+        "Choose target player and another target player. The first player controls the second \
+         player during the second player's next turn, and the second player controls the first \
+         player during the first player's next turn.",
+        AbilityKind::Spell,
+    );
+    assert_eq!(
+        *def.effect,
+        Effect::TargetOnly {
+            target: TargetFilter::Player
+        }
+    );
+    let second = def.sub_ability.as_deref().expect("second slot");
+    assert_eq!(
+        *second.effect,
+        Effect::TargetOnly {
+            target: crate::parser::oracle_target::another_target_player_filter()
+        }
+    );
+    let control = |controller: usize, controlled: usize| Effect::ControlNextTurn {
+        target: TargetFilter::ParentTargetSlot { index: controlled },
+        grant_extra_turn_after: false,
+        window: ControlWindow::NextTurn,
+        controller: TargetFilter::ParentTargetSlot { index: controller },
+    };
+    let first_control = second.sub_ability.as_deref().expect("first control");
+    assert_eq!(*first_control.effect, control(0, 1));
+    let second_control = first_control
+        .sub_ability
+        .as_deref()
+        .expect("second control");
+    assert_eq!(*second_control.effect, control(1, 0));
+
+    // One sentence alone, in the other order.
+    let def = parse_effect_chain(
+        "Choose target player and another target player. The second player controls the first \
+         player during the first player's next turn.",
+        AbilityKind::Spell,
+    );
+    let control_only = def
+        .sub_ability
+        .as_deref()
+        .and_then(|second| second.sub_ability.as_deref())
+        .expect("control");
+    assert_eq!(*control_only.effect, control(1, 0));
+    assert!(control_only.sub_ability.is_none());
+}
+
+/// The possessive must name the controlled player: "during the first player's
+/// next turn" after "controls the second player" is not a CR 723.1 control
+/// window, so the block declines.
+#[test]
+fn numbered_player_control_declines_a_mismatched_turn_owner() {
+    let def = parse_effect_chain(
+        "Choose target player and another target player. The first player controls the second \
+         player during the first player's next turn.",
+        AbilityKind::Spell,
+    );
+    let tail = def
+        .sub_ability
+        .as_deref()
+        .and_then(|second| second.sub_ability.as_deref())
+        .expect("tail clause");
+    assert!(!matches!(*tail.effect, Effect::ControlNextTurn { .. }));
+}

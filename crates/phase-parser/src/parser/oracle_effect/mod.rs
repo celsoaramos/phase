@@ -17939,6 +17939,9 @@ fn parse_effect_clause_inner_with_damage_context(
             }
         }
     }
+    if let Some(clause) = try_parse_numbered_player_control(&lower, ctx) {
+        return clause;
+    }
     if counter_unless_payment_is_unsupported(text) {
         return parsed_unless_payment_unsupported_clause(text);
     }
@@ -29075,6 +29078,80 @@ fn try_parse_for_each_effect(text: &str, ctx: &mut ParseContext) -> Option<Parse
     None
 }
 
+/// CR 608.2c: "the first player" / "the second player" — the declared player
+/// slot of a two-player-target head ("Choose target player and another target
+/// player"), by its printed order.
+fn parse_numbered_player_slot(input: &str) -> OracleResult<'_, usize> {
+    preceded(
+        tag("the "),
+        terminated(
+            alt((value(0, tag("first")), value(1, tag("second")))),
+            tag(" player"),
+        ),
+    )
+    .parse(input)
+}
+
+/// CR 723.1: "<player> controls <player> during <player>'s next turn" with
+/// numbered player slots, as `(controller slot, controlled slot)`. The
+/// possessive must name the controlled player: the effect applies to that
+/// player's next turn.
+fn parse_numbered_player_control_sentence(input: &str) -> OracleResult<'_, (usize, usize)> {
+    let (input, controller) = parse_numbered_player_slot(input)?;
+    let (input, _) = tag(" controls ").parse(input)?;
+    let (input, controlled) = parse_numbered_player_slot(input)?;
+    let (input, _) = tag(" during ").parse(input)?;
+    let (input, turn_owner) = parse_numbered_player_slot(input)?;
+    let (input, _) = tag("'s next turn").parse(input)?;
+    if turn_owner != controlled {
+        return Err(oracle_err(input));
+    }
+    Ok((input, (controller, controlled)))
+}
+
+/// CR 723.1 + CR 723.5 + CR 608.2c: numbered players controlling each other's
+/// next turns ("The first player controls the second player during the second
+/// player's next turn, and the second player controls the first player during
+/// the first player's next turn", Cruel Entertainment). Each sentence schedules
+/// one control effect whose controller and controlled player are read from the
+/// head's declared player slots. Declines unless the chain declared exactly
+/// two player slots.
+#[inline(never)]
+fn try_parse_numbered_player_control(
+    lower: &str,
+    ctx: &ParseContext,
+) -> Option<ParsedEffectClause> {
+    if ctx.declared_target_slots.len() != 2
+        || !ctx.declared_target_slots.iter().all(|slot| {
+            slot.is_player_scope() || *slot == super::oracle_target::another_target_player_filter()
+        })
+    {
+        return None;
+    }
+    let (_, (first, second)) = all_consuming(terminated(
+        pair(
+            parse_numbered_player_control_sentence,
+            opt(preceded(
+                (opt(tag(",")), tag(" and ")),
+                parse_numbered_player_control_sentence,
+            )),
+        ),
+        opt(tag(".")),
+    ))
+    .parse(lower)
+    .ok()?;
+    let control = |(controller, controlled): (usize, usize)| Effect::ControlNextTurn {
+        target: TargetFilter::ParentTargetSlot { index: controlled },
+        grant_extra_turn_after: false,
+        window: ControlWindow::NextTurn,
+        controller: TargetFilter::ParentTargetSlot { index: controller },
+    };
+    let mut clause = parsed_clause(control(first));
+    clause.sub_ability =
+        second.map(|second| Box::new(AbilityDefinition::new(AbilityKind::Spell, control(second))));
+    Some(clause)
+}
+
 /// CR 115.3 + CR 115.4 + CR 601.2c: "Draw a card for each creature target player
 /// controls, then draw a card for each creature another target player controls"
 /// (Biomantic Mastery). "Another target player" is a second target that must
@@ -29115,18 +29192,7 @@ fn try_parse_draw_for_each_another_target_player(
     Some(parsed_for_each_quantity_effect(
         effect,
         None,
-        // A bare untyped "other than earlier targets" is the CR 115.4 any-target
-        // shape; the player leg keeps this slot to players.
-        Some(TargetFilter::And {
-            filters: vec![
-                TargetFilter::PlayerMatching {
-                    player: Box::new(PlayerFilter::All),
-                },
-                TargetFilter::Typed(
-                    TypedFilter::default().properties(vec![FilterProp::OtherThanEarlierTargets]),
-                ),
-            ],
-        }),
+        Some(crate::parser::oracle_target::another_target_player_filter()),
         ctx,
     ))
 }

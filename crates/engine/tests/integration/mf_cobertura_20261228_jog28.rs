@@ -752,3 +752,131 @@ fn trial_of_a_time_lord_innocent_returns_the_exiled_cards_when_the_saga_goes() {
         }
     );
 }
+
+// ---------------------------------------------------------------------------
+// Cruel Entertainment
+// ---------------------------------------------------------------------------
+
+const CRUEL_ENTERTAINMENT: &str = "Choose target player and another target player. The first \
+player controls the second player during the second player's next turn, and the second player \
+controls the first player during the first player's next turn.";
+
+/// What casting Cruel Entertainment offered and scheduled.
+#[derive(Debug, PartialEq, Eq)]
+struct CruelEntertainment {
+    /// The legal targets of the first and of the second player slot.
+    offers: Vec<Vec<TargetRef>>,
+    /// Who made the active player's decisions on each of the next three
+    /// turns: `(active player, decision controller)`.
+    turns: Vec<(PlayerId, Option<PlayerId>)>,
+}
+
+/// Three players; P1 has a creature on the battlefield. P0 casts Cruel
+/// Entertainment choosing `first` and then `second` (announcing each slot
+/// through the target prompt), it resolves, and the game moves through the
+/// next three turns.
+fn play_cruel_entertainment(first: PlayerId, second: PlayerId) -> CruelEntertainment {
+    let mut sc = GameScenario::new_n_player(3, 28);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = {
+        let mut builder =
+            sc.add_spell_to_hand_from_oracle(P0, "Cruel Entertainment", false, CRUEL_ENTERTAINMENT);
+        builder.with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Black],
+            generic: 0,
+        });
+        builder.id()
+    };
+    let creature = sc.add_creature(P1, "Bystander", 2, 2).id();
+    let mut runner = sc.build();
+    runner.state_mut().players[0].mana_pool.add(ManaUnit::new(
+        ManaType::Black,
+        ObjectId(0),
+        false,
+        vec![],
+    ));
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    let mut offers = Vec::new();
+    for pick in [first, second] {
+        let WaitingFor::TargetSelection { selection, .. } = runner.state().waiting_for.clone()
+        else {
+            panic!(
+                "expected a target prompt, got {:?}",
+                runner.state().waiting_for
+            );
+        };
+        let legal = selection.current_legal_targets;
+        assert!(
+            !legal.contains(&TargetRef::Object(creature)),
+            "a creature is never a legal player target"
+        );
+        offers.push(legal);
+        act(
+            &mut runner,
+            GameAction::ChooseTarget {
+                target: Some(TargetRef::Player(pick)),
+            },
+        );
+    }
+    runner.advance_until_stack_empty();
+    assert!(
+        runner.state().players[0].graveyard.contains(&spell),
+        "the spell resolved"
+    );
+    let mut turns = Vec::new();
+    for _ in 0..3 {
+        let mut events = Vec::new();
+        engine::game::turns::start_next_turn(runner.state_mut(), &mut events);
+        turns.push((
+            runner.state().active_player,
+            runner.state().turn_decision_controller,
+        ));
+    }
+    CruelEntertainment { offers, turns }
+}
+
+/// CR 723.1 + CR 723.5: each chosen player controls the other during the
+/// other's next turn; the third player's turn is untouched. CR 115.3: the
+/// second slot offers every player but the first one chosen.
+#[test]
+fn cruel_entertainment_makes_two_other_players_control_each_others_turns() {
+    let played = play_cruel_entertainment(P1, P2);
+    assert_eq!(
+        played,
+        CruelEntertainment {
+            offers: vec![
+                vec![
+                    TargetRef::Player(P0),
+                    TargetRef::Player(P1),
+                    TargetRef::Player(P2)
+                ],
+                vec![TargetRef::Player(P0), TargetRef::Player(P2)],
+            ],
+            turns: vec![(P1, Some(P2)), (P2, Some(P1)), (P0, None)],
+        }
+    );
+}
+
+/// Control case: the caster as the first player. P0 controls P1's next turn
+/// and P1 controls P0's next turn, while P2 keeps their own turn.
+#[test]
+fn cruel_entertainment_with_its_caster_swaps_turns_with_the_other_player() {
+    let played = play_cruel_entertainment(P0, P1);
+    assert_eq!(
+        played.offers[1],
+        vec![TargetRef::Player(P1), TargetRef::Player(P2)]
+    );
+    assert_eq!(
+        played.turns,
+        vec![(P1, Some(P0)), (P2, None), (P0, Some(P1))]
+    );
+}
