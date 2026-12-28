@@ -12893,11 +12893,15 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
     /// A card the parser drops ENTIRELY must still be audited — the most dangerous
     /// false green there is.
     ///
-    /// Chorus of the Conclave lowers to a completely empty `ParsedAbilities`: no
-    /// ability, no static, no additional cost, not even an `Effect::Unimplemented` to
-    /// declare the gap. It produces no items, so a unit-iterating audit has nothing to
-    /// iterate and says nothing at all — going silent at exactly the moment the parser
-    /// failed hardest. The card-wide audit correctly reported its swallowed clauses.
+    /// Chorus of the Conclave once lowered to a completely empty `ParsedAbilities`;
+    /// it now parses to `StaticMode::GrantSpellAdditionalCost`. The fixture keeps
+    /// its shape but adds a trailing "and with haste", which that static's
+    /// whole-sentence grammar does not accept: the line still declines as this card's own additional cost and produces no
+    /// ability, no static, no additional cost, not even an `Effect::Unimplemented`
+    /// to declare the gap. It produces no items, so a unit-iterating audit has
+    /// nothing to iterate and says nothing at all — going silent at exactly the
+    /// moment the parser failed hardest. The card-wide audit must report its
+    /// swallowed clauses.
     ///
     /// With no item claiming any text, nothing represents anything, so every semantic
     /// the text raises is swallowed. That is what must be reported.
@@ -12910,8 +12914,9 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         let parsed = parse_oracle_text(
             "Forestwalk (This creature can't be blocked as long as defending player controls a Forest.)\n\
              As an additional cost to cast creature spells, you may pay any amount of mana. \
-             If you do, that creature enters with that many additional +1/+1 counters on it.",
-            "Chorus of the Conclave",
+             If you do, that creature enters with that many additional +1/+1 counters on it \
+             and with haste.",
+            "Test Life Chorus",
             &["Forestwalk".to_string()],
             &["Creature".to_string()],
             &["Centaur".to_string()],
@@ -12920,7 +12925,7 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             parsed.abilities.is_empty()
                 && parsed.statics.is_empty()
                 && parsed.additional_cost.is_none(),
-            "premise: this card still parses to nothing; if that changed, re-point this test"
+            "premise: this card still parses to nothing; if that changed, re-point this test: {:?} {:?} {:?}", parsed.abilities, parsed.statics, parsed.additional_cost
         );
         assert!(
             has_swallowed_detector(&parsed, "Optional_YouMay"),
