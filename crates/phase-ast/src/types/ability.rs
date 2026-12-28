@@ -45720,6 +45720,12 @@ pub enum AbilityCondition {
         )]
         subject: ObjectScope,
     },
+    /// CR 106.1a + CR 106.12a + CR 608.2c: "If that creature shares a color with the mana
+    /// that land produced" — true when the object `subject` names has at least one color of
+    /// the mana that the triggering "is tapped for mana" event produced (C.A.M.P.). Colorless
+    /// mana has no color (CR 106.1b), so it shares a color with nothing. Reads the resolving
+    /// trigger's tapped-for-mana event, and is false outside one.
+    SharesColorWithTriggeringMana { subject: TargetFilter },
     /// CR 608.2c + CR 601.2c + CR 115.6: Guard reflexive object riders
     /// against an absent antecedent, including a declined optional target.
     /// Referent selection follows the resolver's chain and event-context rules.
@@ -46023,6 +46029,7 @@ impl AbilityCondition {
             | AbilityCondition::RevealedHasCardType { .. }
             | AbilityCondition::ObjectsShareQuality { .. }
             | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+            | AbilityCondition::SharesColorWithTriggeringMana { .. }
             | AbilityCondition::CastVariantPaid { .. }
             | AbilityCondition::CastVariantPaidInstead { .. }
             | AbilityCondition::ControlsCommander { .. }
@@ -46074,6 +46081,7 @@ impl AbilityCondition {
                 subject, reference, ..
             } => filter_grammar_any(subject, visit) || filter_grammar_any(reference, visit),
             AbilityCondition::TargetSharesNameWithOtherExiledThisWay { target: filter }
+            | AbilityCondition::SharesColorWithTriggeringMana { subject: filter }
             | AbilityCondition::DiscardedCardMatchesFilter { filter }
             | AbilityCondition::TargetMatchesFilter { filter, .. }
             | AbilityCondition::TriggeringSpellTargetsFilter { filter }
@@ -46274,6 +46282,7 @@ impl AbilityCondition {
             | AbilityCondition::RevealedHasCardType { .. }
             | AbilityCondition::ObjectsShareQuality { .. }
             | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+            | AbilityCondition::SharesColorWithTriggeringMana { .. }
             | AbilityCondition::CastVariantPaid { .. }
             | AbilityCondition::CastVariantPaidInstead { .. }
             | AbilityCondition::QuantityCheck { .. }
@@ -46360,6 +46369,7 @@ impl AbilityCondition {
             | AbilityCondition::RevealedHasCardType { .. }
             | AbilityCondition::ObjectsShareQuality { .. }
             | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+            | AbilityCondition::SharesColorWithTriggeringMana { .. }
             | AbilityCondition::CastVariantPaid { .. }
             | AbilityCondition::CastVariantPaidInstead { .. }
             | AbilityCondition::QuantityCheck { .. }
@@ -46522,6 +46532,7 @@ impl AbilityCondition {
             | AbilityCondition::RevealedHasCardType { .. }
             | AbilityCondition::ObjectsShareQuality { .. }
             | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+            | AbilityCondition::SharesColorWithTriggeringMana { .. }
             | AbilityCondition::CastVariantPaid { .. }
             | AbilityCondition::CastVariantPaidInstead { .. }
             | AbilityCondition::QuantityCheck { .. }
@@ -46601,6 +46612,7 @@ impl AbilityCondition {
             | AbilityCondition::RevealedHasCardType { .. }
             | AbilityCondition::ObjectsShareQuality { .. }
             | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+            | AbilityCondition::SharesColorWithTriggeringMana { .. }
             | AbilityCondition::QuantityCheck { .. }
             | AbilityCondition::QuantityQuality { .. }
             | AbilityCondition::PreviousEffectAmount { .. }

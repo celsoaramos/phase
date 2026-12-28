@@ -4676,6 +4676,23 @@ fn scan_ability_condition(x: &AbilityCondition, mode: ScanMode) -> Axes<'_> {
             ));
             acc
         }
+        // CR 106.12a: reads the triggering "tapped for mana" event's mana.
+        AbilityCondition::SharesColorWithTriggeringMana { subject } => {
+            let mut acc = Axes {
+                event: true,
+                sibling: SiblingReads::None,
+                projected: false,
+                source_counters: false,
+                history: HistoryReads::NONE,
+                that_player: false,
+            };
+            acc = acc.or(scan_target_filter(
+                subject,
+                FilterReadContext::SnapshotOrEvent,
+                mode,
+            ));
+            acc
+        }
         AbilityCondition::SourceEnteredThisTurn => Axes {
             event: false,
             sibling: SiblingReads::None,

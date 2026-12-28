@@ -8484,3 +8484,94 @@ fn rowan_kenrith_has_no_coverage_gaps() {
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
+// ---------------------------------------------------------------------------
+// C.A.M.P. — "Whenever fortified land is tapped for mana, put a +1/+1 counter on
+// target creature you control. If that creature shares a color with the mana that
+// land produced, create a Junk token." (CR 106.1a + CR 106.12a + CR 608.2c)
+// ---------------------------------------------------------------------------
+
+const CAMP: &str = "Whenever fortified land is tapped for mana, put a +1/+1 counter on target creature you control. If that creature shares a color with the mana that land produced, create a Junk token. (It's an artifact with \"{T}, Sacrifice this token: Exile the top card of your library. You may play that card this turn. Activate only as a sorcery.\")\nFortify {3} ({3}: Attach to target land you control. Fortify only as a sorcery.)";
+
+/// P0 has a `land` fortified by C.A.M.P. and one creature of `colors`. P0 taps the land for
+/// mana and the trigger resolves on the creature. Returns the creature's +1/+1 counters and
+/// the number of Junk tokens P0 controls.
+fn camp_tap(land_name: &str, colors: Vec<ManaColor>) -> (u32, usize) {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let db = crate::support::shared_card_db().expect("card database");
+    let land = scenario.add_real_card(P0, land_name, Zone::Battlefield, db);
+    let camp = scenario.add_artifact_from_oracle(P0, "C.A.M.P.", CAMP).id();
+    let creature = scenario
+        .add_creature(P0, "Scout", 1, 1)
+        .with_color(colors)
+        .id();
+    let mut runner = scenario.build();
+    {
+        let obj = runner.state_mut().objects.get_mut(&camp).unwrap();
+        obj.card_types.subtypes.push("Fortification".to_string());
+        obj.base_card_types = obj.card_types.clone();
+    }
+    engine::game::effects::attach::attach_to(runner.state_mut(), camp, land);
+    let tap = engine::game::mana_sources::activatable_mana_actions_for_player(runner.state(), P0)
+        .into_iter()
+        .find(|action| match action {
+            GameAction::TapLandForMana { selection }
+            | GameAction::ActivateManaSource { selection } => selection.source.object_id == land,
+            _ => false,
+        })
+        .expect("the fortified land taps for mana");
+    runner.act(tap).expect("tap the fortified land");
+    for _ in 0..8 {
+        match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(creature)),
+                    })
+                    .expect("target the creature");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.pass_both_players();
+            }
+            _ => break,
+        }
+    }
+    let junk = runner
+        .state()
+        .objects
+        .values()
+        .filter(|obj| {
+            obj.zone == Zone::Battlefield
+                && obj.is_token
+                && obj.controller == P0
+                && obj.name == "Junk"
+        })
+        .count();
+    (plus_counters(&runner, creature), junk)
+}
+
+#[test]
+fn camp_makes_junk_only_when_the_creature_shares_the_mana_color() {
+    // A Forest makes green mana: a green creature shares it.
+    assert_eq!(camp_tap("Forest", vec![ManaColor::Green]), (1, 1));
+    // Control: a red creature gets the counter and no Junk.
+    assert_eq!(camp_tap("Forest", vec![ManaColor::Red]), (1, 0));
+    // Control: colorless mana shares a color with nothing (CR 106.1b).
+    assert_eq!(camp_tap("Wastes", vec![ManaColor::Green]), (1, 0));
+}
+
+#[test]
+fn camp_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "C.A.M.P.",
+        &["Fortify"],
+        &["Artifact"],
+        &["Fortification"],
+        CAMP,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}

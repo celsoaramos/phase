@@ -8835,6 +8835,7 @@ pub(super) fn reads_cast_time_snapshot(condition: &AbilityCondition) -> bool {
         | AbilityCondition::RevealedHasCardType { .. }
         | AbilityCondition::ObjectsShareQuality { .. }
         | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+        | AbilityCondition::SharesColorWithTriggeringMana { .. }
         | AbilityCondition::CastVariantPaid { .. }
         | AbilityCondition::CastVariantPaidInstead { .. }
         | AbilityCondition::QuantityCheck { .. }
@@ -11524,6 +11525,7 @@ pub fn ability_condition_to_static_condition(ac: &AbilityCondition) -> Option<St
         | AbilityCondition::RevealedHasCardType { .. }
         | AbilityCondition::ObjectsShareQuality { .. }
         | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+        | AbilityCondition::SharesColorWithTriggeringMana { .. }
         | AbilityCondition::PreviousEffectAmount { .. }
         | AbilityCondition::TargetHasKeywordInstead { .. }
         | AbilityCondition::TargetMatchesFilter { .. }
@@ -12343,6 +12345,10 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
     }
 
     if let Some(condition) = parse_coin_flip_tally_condition(lower.as_str()) {
+        return Some(condition);
+    }
+
+    if let Some(condition) = parse_shares_color_with_triggering_mana_condition(lower.as_str()) {
         return Some(condition);
     }
 
@@ -14084,6 +14090,28 @@ fn parse_effect_discard_instant_or_sorcery_condition(lower: &str) -> Option<Abil
 /// `previous_effect_amount_from_events`). Covers Deck of Many Things' "If the
 /// result is 0 or less, discard your hand" and the analogous "is N or
 /// less/more" phrasings used by every dice-table rider in the corpus.
+/// CR 106.1a + CR 106.12a + CR 608.2c: "that creature shares a color with the mana that land
+/// produced" (C.A.M.P.) — the object the preceding instruction acted on is compared with the
+/// mana the triggering "is tapped for mana" event produced.
+fn parse_shares_color_with_triggering_mana_condition(lower: &str) -> Option<AbilityCondition> {
+    all_consuming((
+        alt((
+            tag::<_, _, OracleError<'_>>("that creature"),
+            tag("that permanent"),
+            tag("it"),
+        )),
+        tag(" shares a color with the mana "),
+        alt((tag("that land"), tag("that permanent"), tag("it"))),
+        tag(" produced"),
+        opt(tag(".")),
+    ))
+    .parse(lower)
+    .ok()?;
+    Some(AbilityCondition::SharesColorWithTriggeringMana {
+        subject: TargetFilter::ParentTarget,
+    })
+}
+
 /// CR 608.2c + CR 201.2: "if it shares a [quality] with [reference]" — compare
 /// whether two anaphoric object references share at least one value of the named
 /// quality at resolution time (Amareth: "If it shares a card type with that

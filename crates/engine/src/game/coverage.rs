@@ -5720,6 +5720,9 @@ fn fmt_ability_condition(cond: &AbilityCondition) -> String {
         AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. } => {
             "target shares a name with another exiled this way".into()
         }
+        AbilityCondition::SharesColorWithTriggeringMana { .. } => {
+            "it shares a color with the mana that land produced".into()
+        }
         AbilityCondition::SourceEnteredThisTurn => "source entered this turn".into(),
         AbilityCondition::CastVariantPaid { .. } => "cast variant was paid".into(),
         AbilityCondition::CastVariantPaidInstead { .. } => "cast variant was paid (instead)".into(),
@@ -13030,6 +13033,7 @@ fn extract_ability_condition_features(
         | AbilityCondition::RevealedHasCardType { .. }
         | AbilityCondition::ObjectsShareQuality { .. }
         | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+        | AbilityCondition::SharesColorWithTriggeringMana { .. }
         | AbilityCondition::SourceEnteredThisTurn
         | AbilityCondition::CastVariantPaid { .. }
         | AbilityCondition::CastVariantPaidInstead { .. }
@@ -13484,6 +13488,9 @@ fn condition_feature(cond: &AbilityCondition) -> (&'static str, FeatureSupport) 
         AbilityCondition::ObjectsShareQuality { .. } => ("ObjectsShareQuality", Handled),
         AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. } => {
             ("TargetSharesNameWithOtherExiledThisWay", Handled)
+        }
+        AbilityCondition::SharesColorWithTriggeringMana { .. } => {
+            ("SharesColorWithTriggeringMana", Handled)
         }
         AbilityCondition::SourceEnteredThisTurn => ("SourceEnteredThisTurn", Handled),
         AbilityCondition::CastVariantPaid { .. } => ("CastVariantPaid", Handled),
