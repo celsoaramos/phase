@@ -7342,6 +7342,9 @@ fn parse_battlefield_object_choice_core(
     rest_lower: &str,
     ctx: &mut ParseContext,
 ) -> Option<(TargetFilter, u32, Option<u32>, CardSelectionMode)> {
+    if let Some(pool) = intervening_if_counted_pool_choice(rest, rest_lower, ctx) {
+        return Some((pool, 1, Some(1), CardSelectionMode::Chosen));
+    }
     let (min, max, after_lower, count_word) =
         if let Ok((after, _)) = tag::<_, _, OracleError<'_>>("any number of ").parse(rest_lower) {
             (0u32, None, after, CountWord::Plain)
@@ -7367,6 +7370,53 @@ fn parse_battlefield_object_choice_core(
             return None;
         };
     parse_battlefield_object_choice_noun(rest, after_lower, min, max, count_word, ctx)
+}
+
+/// CR 603.4 + CR 608.2c: "one of those <objects>" / "one of them" after an
+/// intervening-if that counted those objects ("if you control one or more other
+/// creatures that spell could target, choose one of those creatures" —
+/// Beamsplitter Mage, Exterminator Magmarch): the choice is among the objects
+/// the condition counted, so it reads the condition's own filter. The noun must
+/// name the kind of object the pool holds.
+fn intervening_if_counted_pool_choice(
+    rest: &str,
+    rest_lower: &str,
+    ctx: &ParseContext,
+) -> Option<TargetFilter> {
+    let pool = match ctx.plural_object_pronoun_ref.as_ref()? {
+        pool @ TargetFilter::Typed(_) => pool,
+        _ => return None,
+    };
+    let (after, _) = tag::<_, _, OracleError<'_>>("one of ")
+        .parse(rest_lower)
+        .ok()?;
+    if all_consuming(terminated(
+        tag::<_, _, OracleError<'_>>("them"),
+        opt(tag(".")),
+    ))
+    .parse(after)
+    .is_ok()
+    {
+        return Some(pool.clone());
+    }
+    let (noun, _) = tag::<_, _, OracleError<'_>>("those ").parse(after).ok()?;
+    let noun_orig = &rest[rest.len() - noun.len()..];
+    let (named, remainder) = parse_target(noun_orig.trim_end_matches('.'));
+    let TargetFilter::Typed(named) = named else {
+        return None;
+    };
+    let TargetFilter::Typed(typed) = pool else {
+        return None;
+    };
+    // "those permanents" may name the pool's "nonland permanents" by its head
+    // noun alone: every type the noun names must be one the pool requires.
+    (remainder.trim().is_empty()
+        && !named.type_filters.is_empty()
+        && named
+            .type_filters
+            .iter()
+            .all(|type_filter| typed.type_filters.contains(type_filter)))
+    .then(|| pool.clone())
 }
 
 /// The object-noun half of [`parse_battlefield_object_choice_core`]: the class
@@ -7541,6 +7591,18 @@ pub(super) fn is_standalone_object_choice_clause(fragment: &str) -> bool {
         return false;
     };
     let rest_lower = &lower[lower.len() - rest.len()..];
+    // CR 608.2c: "choose one of those <objects>" / "one of them" reads its pool
+    // from the trigger's intervening-if, which this context-free check cannot
+    // see; the head being a tracked-set choice already proves the binding.
+    if (
+        tag::<_, _, OracleError<'_>>("one of "),
+        alt((tag("those "), tag("them"))),
+    )
+        .parse(rest_lower)
+        .is_ok()
+    {
+        return true;
+    }
     let mut throwaway = ParseContext::default();
     parse_battlefield_object_choice_core(rest, rest_lower, &mut throwaway).is_some()
 }

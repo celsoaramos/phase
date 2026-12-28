@@ -28627,6 +28627,79 @@ fn trigger_zada_full_oracle_copies_for_each_legal_creature_target() {
     }
 }
 
+/// CR 603.4 + CR 608.2c + CR 707.10e: the intervening-if counts the objects
+/// that spell could target, "choose one of those <objects>" picks among exactly
+/// that count's objects, and the copy targets the remembered pick.
+fn assert_choose_counted_object_then_copy_at_it(def: &TriggerDefinition) -> TypedFilter {
+    let Some(TriggerCondition::QuantityComparison {
+        lhs:
+            QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount { filter: counted },
+            },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    }) = def.condition.as_ref()
+    else {
+        panic!(
+            "expected a presence count intervening-if, got {:?}",
+            def.condition
+        );
+    };
+    let TargetFilter::Typed(counted_typed) = counted else {
+        panic!("expected a typed count filter, got {counted:?}");
+    };
+    assert!(counted_typed
+        .properties
+        .contains(&FilterProp::CouldBeTargetedByTriggeringSpell));
+    let effects = trigger_chain_effects(def);
+    let [Effect::ChooseObjectsIntoTrackedSet {
+        chooser: TargetFilter::Controller,
+        filter: chosen_from,
+        min: 1,
+        max: Some(1),
+        ..
+    }, Effect::RememberCard { .. }, Effect::CopySpell {
+        target: TargetFilter::TriggeringSource,
+        retarget:
+            CopyRetargetPermission::RetargetTo {
+                target: TargetFilter::ChosenCard,
+            },
+        ..
+    }] = effects.as_slice()
+    else {
+        panic!("expected choose -> remember -> copy at the chosen object, got {effects:?}");
+    };
+    assert_eq!(chosen_from, counted);
+    counted_typed.clone()
+}
+
+#[test]
+fn beamsplitter_mage_chooses_another_creature_that_spell_could_target() {
+    let def = parse_trigger_line(
+        "Whenever you cast an instant or sorcery spell that targets only this creature, if you control one or more other creatures that spell could target, choose one of those creatures. Copy that spell. The copy targets the chosen creature.",
+        "Beamsplitter Mage",
+    );
+    let counted = assert_choose_counted_object_then_copy_at_it(&def);
+    assert_eq!(counted.controller, Some(ControllerRef::You));
+    assert!(counted.properties.contains(&FilterProp::Another));
+}
+
+#[test]
+fn exterminator_magmarch_counts_permanents_of_another_opponent() {
+    let def = parse_trigger_line(
+        "Whenever you cast an instant or sorcery spell that targets only a single nonland permanent an opponent controls, if another opponent controls one or more nonland permanents that spell could target, choose one of those permanents. Copy that spell. The copy targets the chosen permanent.",
+        "Exterminator Magmarch",
+    );
+    let counted = assert_choose_counted_object_then_copy_at_it(&def);
+    assert_eq!(counted.controller, None);
+    assert!(counted.properties.contains(&FilterProp::ControllerMatches {
+        player: Box::new(PlayerFilter::AllExcept {
+            exclude: Box::new(PlayerFilter::TriggeringSpellTargetController),
+            relation: PlayerRelation::Opponent,
+        }),
+    }));
+}
+
 /// CR 603.2 + CR 603.3: Thousand-Year Storm's copy count is anchored to the
 /// triggering spell's cast record, so responses cannot be included later.
 #[test]

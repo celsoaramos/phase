@@ -21871,6 +21871,7 @@ pub(crate) fn player_filter_binding_diverges(player: &PlayerFilter, reader: Bind
         // thread-local fallback, so they match nobody at fire time.
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked => true,
@@ -25804,6 +25805,7 @@ fn evaluate_trigger_condition_with_source(
             // Set-valued / action-result / no-turn-binding variants: no natural
             // "whose turn" semantic. Fail-closed.
             PlayerFilter::DefendingPlayer
+            | PlayerFilter::TriggeringSpellTargetController
             | PlayerFilter::OpponentLostLife
             | PlayerFilter::OpponentGainedLife
             | PlayerFilter::HasLostTheGame

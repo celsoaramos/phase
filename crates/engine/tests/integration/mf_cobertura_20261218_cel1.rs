@@ -41277,3 +41277,116 @@ fn explosion_of_riches_with_no_other_draws_deals_five() {
     assert_eq!(life, 20);
     assert!(!lingering);
 }
+
+const EXTERMINATOR_MAGMARCH: &str = "Whenever you cast an instant or sorcery spell that targets only a single nonland permanent an opponent controls, if another opponent controls one or more nonland permanents that spell could target, choose one of those permanents. Copy that spell. The copy targets the chosen permanent.\n{1}{B}: Regenerate this creature.";
+const BEAMSPLITTER_MAGE: &str = "Whenever you cast an instant or sorcery spell that targets only this creature, if you control one or more other creatures that spell could target, choose one of those creatures. Copy that spell. The copy targets the chosen creature.";
+
+/// Passa a prioridade até a pilha esvaziar; qualquer outra espera (escolha de
+/// permanente, ordem de gatilhos) é respondida com a primeira ação legal.
+fn resolve_stack_choosing_first(runner: &mut GameRunner) {
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    panic!("a pilha não esvaziou");
+}
+
+/// Mesa de 3: P0 tem o Exterminator Magmarch e conjura Murder na criatura de
+/// P1. A segunda criatura é de P2 (outro oponente) ou do próprio P1.
+/// Devolve se a vítima e a segunda criatura continuam no campo de batalha.
+fn exterminator_magmarch(second_is_another_opponents: bool) -> (bool, bool) {
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature(P0, "Exterminator Magmarch", 5, 3)
+        .from_oracle_text_with_keywords(&["Regenerate"], EXTERMINATOR_MAGMARCH);
+    let victim = s.add_creature(P1, "Vítima", 2, 2).id();
+    let second_owner = if second_is_another_opponents {
+        PlayerId(2)
+    } else {
+        P1
+    };
+    let second = s.add_creature(second_owner, "Segunda", 2, 2).id();
+    let murder = s
+        .add_spell_to_hand_from_oracle(P0, "Murder", true, "Destroy target creature.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    cast_with_target(&mut runner, murder, TargetRef::Object(victim)).expect("conjura Murder");
+    resolve_stack_choosing_first(&mut runner);
+    let st = runner.state();
+    (
+        st.battlefield.contains(&victim),
+        st.battlefield.contains(&second),
+    )
+}
+
+/// CR 603.4 + CR 707.10e: a criatura de P2, outro oponente, pode ser alvo do
+/// Murder; a cópia a destrói junto com a vítima de P1.
+#[test]
+fn exterminator_magmarch_copies_at_another_opponents_permanent() {
+    assert_eq!(exterminator_magmarch(true), (false, false));
+}
+
+/// CR 603.4: se só o oponente do alvo original tem permanentes, a condição é
+/// falsa e não há cópia: a segunda criatura de P1 fica.
+#[test]
+fn exterminator_magmarch_ignores_the_targeted_opponents_other_permanents() {
+    assert_eq!(exterminator_magmarch(false), (false, true));
+}
+
+/// P0 tem a Beamsplitter Mage (e um aliado 1/1, se `with_ally`) e conjura
+/// Giant Growth mirando `target_mage` (a Maga) ou o aliado. Devolve o poder
+/// da Maga e o do aliado.
+fn beamsplitter_mage(with_ally: bool, target_mage: bool) -> (i32, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let mage = s
+        .add_creature_from_oracle(P0, "Beamsplitter Mage", 2, 2, BEAMSPLITTER_MAGE)
+        .id();
+    let ally = with_ally.then(|| s.add_creature(P0, "Aliado", 1, 1).id());
+    let growth = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Giant Growth",
+            true,
+            "Target creature gets +3/+3 until end of turn.",
+        )
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let target = if target_mage {
+        mage
+    } else {
+        ally.expect("aliado")
+    };
+    cast_with_target(&mut runner, growth, TargetRef::Object(target)).expect("conjura");
+    resolve_stack_choosing_first(&mut runner);
+    let st = runner.state();
+    let power = |id: ObjectId| st.objects[&id].power.unwrap_or(0);
+    (power(mage), ally.map_or(0, power))
+}
+
+/// CR 603.4 + CR 707.10e: mirando só a Maga, a cópia mira o aliado.
+#[test]
+fn beamsplitter_mage_copies_the_spell_at_another_creature() {
+    assert_eq!(beamsplitter_mage(true, true), (5, 4));
+}
+
+/// CR 603.4: sem outra criatura que a mágica possa mirar, não há cópia; e uma
+/// mágica que mira o aliado não dispara a Maga.
+#[test]
+fn beamsplitter_mage_needs_another_creature_and_to_be_the_only_target() {
+    assert_eq!(beamsplitter_mage(false, true), (5, 0));
+    assert_eq!(beamsplitter_mage(true, false), (2, 4));
+}

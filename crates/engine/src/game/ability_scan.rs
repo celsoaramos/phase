@@ -7244,7 +7244,8 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
         // Engine classification: the twin of `TargetFilter::TriggeringSourceController`
         // (same axes). It reads the event object's controller, not the "that
         // player" of a per-player instance, so `that_player` stays false.
-        PlayerFilter::TriggeringSourceController => Axes {
+        PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController => Axes {
             event: true,
             sibling: SiblingReads::None,
             projected: false,

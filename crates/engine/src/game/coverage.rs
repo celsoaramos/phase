@@ -2896,6 +2896,9 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
         // Must render distinctly from the triggering player and from the
         // parent target's controller: each names a different player.
         PlayerFilter::TriggeringSourceController => "the triggering object's controller",
+        PlayerFilter::TriggeringSpellTargetController => {
+            "the controller of the triggering spell's target"
+        }
         PlayerFilter::OpponentOtherThanTriggering => "each other opponent",
         PlayerFilter::OpponentOfTriggeringPlayer => "each of that player's opponents",
         PlayerFilter::OpponentOfTriggeringPlayerNotAttacked => {
@@ -14218,6 +14221,10 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
         // CR 608.2h: resolved by `matches_player_scope` through
         // `targeting::event_referent_controller`.
         PlayerFilter::TriggeringSourceController => ("TriggeringSourceController", Handled),
+        // CR 115.1: resolved by `matches_player_scope` from the triggering spell's targets.
+        PlayerFilter::TriggeringSpellTargetController => {
+            ("TriggeringSpellTargetController", Handled)
+        }
         PlayerFilter::OpponentOtherThanTriggering => ("OpponentOtherThanTriggering", Handled),
         PlayerFilter::OpponentOfTriggeringPlayer => ("OpponentOfTriggeringPlayer", Handled),
         // CR 506.2 + CR 508.6: count-only filter resolved by `resolve_player_count`

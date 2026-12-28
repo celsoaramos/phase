@@ -11548,6 +11548,7 @@ pub fn player_filter_contains(filter: &PlayerFilter, leaf: &dyn Fn(&TargetFilter
         | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -11889,6 +11890,7 @@ pub fn player_filter_grammar_any(
         | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -12712,6 +12714,7 @@ pub fn rewrite_player_filter_props<C>(
         | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -15489,6 +15492,7 @@ fn player_filter_has_unsupported_selected_ref(player: &PlayerFilter) -> bool {
         | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -18925,6 +18929,14 @@ pub enum PlayerFilter {
     /// Not `TriggeringPlayer`, which names the event's player (a zone change's
     /// arrival snapshot, a damage event's damaged player).
     TriggeringSourceController,
+    /// CR 115.1 + CR 603.2: the controller of each object the triggering spell
+    /// targets — the opponent "an opponent controls" names in "whenever you
+    /// cast a spell that targets only a single nonland permanent an opponent
+    /// controls", so that a later "another opponent" (Exterminator Magmarch)
+    /// is an opponent other than this one. Read live from the spell on the
+    /// stack named by `state.current_trigger_event`; names nobody outside a
+    /// spell-cast trigger.
+    TriggeringSpellTargetController,
     /// CR 120.3 + CR 603.2c: Each opponent other than the player identified by
     /// `state.current_trigger_event`. Used by "each other opponent" phrasing on
     /// damage triggers — the triggering opponent has already received the source's
@@ -34065,6 +34077,7 @@ fn quantity_ref_recipient_read_with(
             | PlayerFilter::SourceChosenPlayers { .. }
             | PlayerFilter::TriggeringPlayer
             | PlayerFilter::TriggeringSourceController
+            | PlayerFilter::TriggeringSpellTargetController
             | PlayerFilter::OpponentOtherThanTriggering
             | PlayerFilter::OpponentOfTriggeringPlayer
             | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked

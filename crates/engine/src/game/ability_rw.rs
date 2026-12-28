@@ -2564,6 +2564,7 @@ fn legacy_player_filter(x: &PlayerFilter) -> bool {
         // Not one of the frozen retained D5 tags: the event-object controller
         // follows its target-axis twin `TargetFilter::TriggeringSourceController`.
         PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::OpponentOtherThanTriggering
@@ -8687,7 +8688,8 @@ fn rw_player_filter(x: &PlayerFilter) -> RwProfile {
         // target-axis twin `TargetFilter::TriggeringSourceController`: a non-D5
         // event ref plus the per-member bit `member_bound_target_filter` gives it
         // (an event-context referent bound per trigger instance).
-        PlayerFilter::TriggeringSourceController => {
+        PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController => {
             let mut p = reads_event_live();
             p.bind_per_member();
             p
