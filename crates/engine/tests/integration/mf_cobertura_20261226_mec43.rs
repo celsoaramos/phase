@@ -11049,3 +11049,112 @@ fn roiling_horror_face_has_no_coverage_gap() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Fiery Bombardment — "Chroma — {2}, Sacrifice a creature: This enchantment
+// deals damage to any target equal to the number of red mana symbols in the
+// sacrificed creature's mana cost."
+// ---------------------------------------------------------------------------
+
+const FIERY_BOMBARDMENT: &str = "Chroma — {2}, Sacrifice a creature: This enchantment deals damage to any target equal to the number of red mana symbols in the sacrificed creature's mana cost.";
+
+/// P0 sacrifices a creature with the given mana cost to Fiery Bombardment,
+/// aiming at P1 (three players); returns P1's life afterwards.
+fn fiery_bombardment_hits_p1_for(cost: ManaCost) -> i32 {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, PayCostKind, WaitingFor};
+
+    let mut sc = GameScenario::new_n_player(3, 7);
+    sc.at_phase(Phase::PreCombatMain);
+    let bombardment = sc
+        .add_enchantment_from_oracle(P0, "Fiery Bombardment", FIERY_BOMBARDMENT)
+        .id();
+    let fodder = sc
+        .add_creature(P0, "Fodder", 2, 2)
+        .with_mana_cost(cost)
+        .id();
+    sc.add_basic_land(P0, ManaColor::Red);
+    sc.add_basic_land(P0, ManaColor::Red);
+    let mut runner = sc.build();
+    let before = life_of(&runner, 1);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: bombardment,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Fiery Bombardment activates");
+    let mut sacrificed = false;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::PayCost {
+                kind: PayCostKind::Sacrifice,
+                ..
+            } => {
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![fodder],
+                    })
+                    .expect("the creature is sacrificed");
+                sacrificed = true;
+            }
+            WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::SelectTargets {
+                        targets: vec![TargetRef::Player(P1)],
+                    })
+                    .expect("P1 is targeted");
+            }
+            _ => {
+                runner.advance_until_stack_empty();
+                if runner.state().stack.is_empty()
+                    && matches!(runner.state().waiting_for, WaitingFor::Priority { .. })
+                {
+                    break;
+                }
+            }
+        }
+    }
+    assert!(sacrificed, "the sacrifice cost was paid");
+    assert_eq!(runner.state().objects[&fodder].zone, Zone::Graveyard);
+    before - life_of(&runner, 1)
+}
+
+/// CR 107.4 + CR 202.1 + CR 608.2k: {1}{R}{R} has two red symbols — 2 damage;
+/// the hybrid {R/W} also contributes to red.
+#[test]
+fn fiery_bombardment_counts_the_sacrificed_creatures_red_symbols() {
+    let cost = ManaCost::Cost {
+        shards: vec![ManaCostShard::Red, ManaCostShard::Red],
+        generic: 1,
+    };
+    assert_eq!(fiery_bombardment_hits_p1_for(cost), 2);
+    let hybrid = ManaCost::Cost {
+        shards: vec![ManaCostShard::Red, ManaCostShard::RedWhite],
+        generic: 0,
+    };
+    assert_eq!(fiery_bombardment_hits_p1_for(hybrid), 2);
+}
+
+/// Control: a creature with no red symbol deals no damage.
+#[test]
+fn fiery_bombardment_deals_nothing_for_a_creature_without_red() {
+    let cost = ManaCost::Cost {
+        shards: vec![ManaCostShard::Green, ManaCostShard::Green],
+        generic: 2,
+    };
+    assert_eq!(fiery_bombardment_hits_p1_for(cost), 0);
+}
+
+#[test]
+fn fiery_bombardment_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Fiery Bombardment",
+        &[],
+        &["Enchantment"],
+        &[],
+        FIERY_BOMBARDMENT,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

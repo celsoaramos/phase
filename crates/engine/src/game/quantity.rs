@@ -10418,9 +10418,62 @@ fn resolve_mana_symbols_in_mana_cost(
             .map(|object| object.mana_cost.count_colored_pips(color))
             .unwrap_or(0);
     }
+    if scope == ObjectScope::CostPaidObject {
+        return cost_paid_object_mana_cost(state, ability)
+            .map(|cost| cost.count_colored_pips(color))
+            .unwrap_or_else(|| {
+                // CR 608.2k: with no cost or effect referent, the object named
+                // by the trigger condition answers, as the mana-value read does.
+                resolve_mana_symbols_in_mana_cost(
+                    state,
+                    ObjectScope::EventSource,
+                    color,
+                    ctx,
+                    targets,
+                    ability,
+                )
+            });
+    }
     object_for_scope(state, scope, ctx, targets)
         .map(|obj| obj.mana_cost.count_colored_pips(color))
         .unwrap_or(0)
+}
+
+/// CR 608.2k + CR 608.2h + CR 400.7: the mana cost of the object this
+/// ability's cost (else an earlier instruction) referred to. An object still in
+/// place answers live; one that left the battlefield answers from the exact
+/// departure record of the bound incarnation, which keeps its layered mana
+/// cost (CR 202.1 + CR 707.2); any other moved object answers from the card
+/// at that id, whose mana cost a zone change does not alter.
+fn cost_paid_object_mana_cost(
+    state: &GameState,
+    ability: Option<&ResolvedAbility>,
+) -> Option<ManaCost> {
+    let snapshot = ability.and_then(|a| {
+        a.cost_paid_object
+            .as_ref()
+            .or(a.effect_context_object.as_ref())
+    })?;
+    if snapshot.is_current(state) {
+        return state
+            .objects
+            .get(&snapshot.object_id)
+            .map(|object| object.mana_cost.clone());
+    }
+    let identity = crate::types::identifiers::ObjectIncarnationRef::of(
+        snapshot.object_id,
+        snapshot.incarnation,
+    );
+    if let Some(context) =
+        crate::types::game_state::exact_battlefield_departure_row(state, identity)
+            .and_then(|row| row.trigger_source_context.as_ref())
+    {
+        return Some(context.mana_cost.clone());
+    }
+    state
+        .objects
+        .get(&snapshot.object_id)
+        .map(|object| object.mana_cost.clone())
 }
 
 /// CR 208.3 + CR 608.2h + CR 400.7: Resolve a per-object scalar (power, toughness)
