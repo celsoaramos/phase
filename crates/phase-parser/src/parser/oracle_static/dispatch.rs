@@ -4815,6 +4815,11 @@ pub(crate) fn parse_static_line_inner(
     if let Some(def) = parse_extra_blockers_static(&text) {
         return Some(def);
     }
+    // CR 302.6 + CR 702.10b: "<subject> can attack as though it had haste
+    // [unless <condition>]" (Chaos Lord).
+    if let Some(def) = parse_haste_attack_static(&text) {
+        return Some(def);
+    }
     if let Some((body, condition_text)) = split_trailing_gate_condition_with_body(&tp) {
         if let Some(mut def) = parse_extra_blockers_static(body) {
             // CR 118.12a: same fail-closed acceptance bar as the `CantPlayLand`

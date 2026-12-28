@@ -717,7 +717,7 @@ fn parse_state_presence_conditions(input: &str) -> OracleResult<'_, StaticCondit
 fn parse_control_presence_conditions(input: &str) -> OracleResult<'_, StaticCondition> {
     alt((
         // CR 107.1 + CR 603.4: MUST precede every production below that reads the type phrase with the infallible parse_type_phrase_folding (compound/named/you-control-a): those accept "a prime number of lands" as an empty-filter presence with an unconsumed tail, and alt stops at the first Ok.
-        parse_control_count_quality,
+        alt((parse_control_count_quality, parse_count_is_quality)),
         parse_source_counter_count_quality,
         // CR 201.2: Named-control clauses MUST precede the generic compound
         // control combinator so " and " between named cards binds to the
@@ -7177,6 +7177,29 @@ fn parse_control_count_quality(input: &str) -> OracleResult<'_, StaticCondition>
     let filter = inject_controller(filter, ctrl);
     Ok((
         type_rest,
+        StaticCondition::QuantityQuality {
+            quantity: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount { filter },
+            },
+            quality,
+        },
+    ))
+}
+
+/// CR 107.1 + CR 603.4: "the number of <type phrase> is <even | odd | prime>"
+/// (Chaos Lord: "if the number of permanents is even") → `QuantityQuality` over
+/// the object count. The subject names no controller, so every matching object
+/// counts, whoever controls it. The type-phrase reader is infallible, so a
+/// phrase that consumes nothing is refused.
+fn parse_count_is_quality(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = tag("the number of ").parse(input)?;
+    let (type_rest, filter) = parse_type_phrase_nonempty(rest)?;
+    if type_rest.len() == rest.len() {
+        return Err(oracle_err(rest));
+    }
+    let (rest, quality) = preceded(tag(" is "), parse_number_quality).parse(type_rest)?;
+    Ok((
+        rest,
         StaticCondition::QuantityQuality {
             quantity: QuantityExpr::Ref {
                 qty: QuantityRef::ObjectCount { filter },
@@ -29024,6 +29047,36 @@ mod tests {
                 rhs: QuantityExpr::Fixed { value: 3 },
             }
         );
+    }
+
+    /// CR 107.1: "the number of <type> is <even|odd|prime>" counts every
+    /// matching object regardless of controller (Chaos Lord).
+    #[test]
+    fn count_is_quality_reads_an_uncontrolled_object_count() {
+        let (rest, cond) = parse_inner_condition("the number of permanents is even")
+            .expect("the parity count must parse");
+        assert_eq!(rest, "");
+        let StaticCondition::QuantityQuality {
+            quantity:
+                QuantityExpr::Ref {
+                    qty: QuantityRef::ObjectCount { filter },
+                },
+            quality,
+        } = cond
+        else {
+            panic!("expected a count quality, got {cond:?}");
+        };
+        assert_eq!(quality, NumberQuality::Parity(Parity::Even));
+        let TargetFilter::Typed(tf) = filter else {
+            panic!("expected a typed filter, got {filter:?}");
+        };
+        assert_eq!(tf.controller, None);
+        assert!(parse_inner_condition("the number of creatures is odd").is_ok());
+        // No quality word: not this production.
+        assert!(!matches!(
+            parse_inner_condition("the number of permanents is seven"),
+            Ok((_, StaticCondition::QuantityQuality { .. }))
+        ));
     }
 
     /// Group B — sibling non-regression: the three incumbent metrics keep their

@@ -841,6 +841,63 @@ pub(crate) fn parse_extra_blockers_static(text: &str) -> Option<StaticDefinition
     ))
 }
 
+/// CR 302.6 + CR 702.10b: "<subject> can attack as though it had haste
+/// [unless <condition>]" (Chaos Lord: "This creature can attack as though it
+/// had haste unless it entered this turn"). Haste is the keyword that lifts the
+/// CR 302.6 attack restriction, so the grant is `AddKeyword(Haste)`; a trailing
+/// "unless" gate becomes the negated condition and the line fails closed when
+/// the condition is not typed (CR 611.3a).
+pub(crate) fn parse_haste_attack_static(text: &str) -> Option<StaticDefinition> {
+    let lower = text.to_lowercase();
+    let (before, (), rest) = nom_primitives::scan_preceded(&lower, |i| {
+        value(
+            (),
+            tag::<_, _, OracleError<'_>>("can attack as though it had haste"),
+        )
+        .parse(i)
+    })?;
+    let rest = rest.trim_end();
+    let rest = rest.strip_suffix('.').unwrap_or(rest);
+    let subject_len = before.trim_end().len();
+    let subject = text[..subject_len].trim();
+    if subject.is_empty() {
+        return None;
+    }
+    let affected = parse_rule_static_subject_filter(subject)?;
+    let gate = if rest.is_empty() {
+        None
+    } else {
+        let (condition_text, _) = tag::<_, _, OracleError<'_>>(" unless ").parse(rest).ok()?;
+        // The gate's "it" is the line's own subject; for a self-subject bind it
+        // to `~` so the condition authority reads the source ("unless it entered
+        // this turn" → `SourceEnteredThisTurn`).
+        let bound = match (
+            &affected,
+            tag::<_, _, OracleError<'_>>("it ").parse(condition_text),
+        ) {
+            (TargetFilter::SelfRef, Ok((after_it, _))) => format!("~ {after_it}"),
+            _ => condition_text.to_string(),
+        };
+        Some(StaticCondition::Not {
+            condition: Box::new(parse_static_condition(&bound)?),
+        })
+    };
+    let mut def = StaticDefinition::continuous()
+        .affected(affected)
+        .modifications(vec![ContinuousModification::AddKeyword {
+            keyword: Keyword::Haste,
+        }])
+        .description(text.to_string());
+    if let Some(condition) = gate {
+        def.condition = Some(accept_enforceable_condition(&def.mode, condition)?);
+    }
+    Some(def)
+}
+
+pub(crate) fn is_haste_attack_static_candidate(lower: &str) -> bool {
+    parse_haste_attack_static(lower).is_some()
+}
+
 pub(crate) fn is_extra_blockers_static_candidate(lower: &str) -> bool {
     parse_extra_blockers_static(lower).is_some()
 }

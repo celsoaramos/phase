@@ -10717,3 +10717,114 @@ fn henge_walker_face_has_no_coverage_gap() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Chaos Lord — "First strike / At the beginning of your upkeep, target opponent
+// gains control of this creature if the number of permanents is even. / This
+// creature can attack as though it had haste unless it entered this turn."
+// ---------------------------------------------------------------------------
+
+const CHAOS_LORD: &str = "First strike\nAt the beginning of your upkeep, target opponent gains control of this creature if the number of permanents is even.\nThis creature can attack as though it had haste unless it entered this turn.";
+
+/// Three players; P0 controls Chaos Lord and `extra` other permanents, then the
+/// game advances into P0's upkeep, choosing P2 as the target opponent.
+/// Returns Chaos Lord's controller once the trigger has resolved.
+fn chaos_lord_upkeep_controller(extra: usize) -> engine::types::player::PlayerId {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 7);
+    sc.at_phase(Phase::Untap);
+    let lord = sc
+        .add_creature_from_oracle(P0, "Chaos Lord", 7, 7, CHAOS_LORD)
+        .id();
+    for i in 0..extra {
+        sc.add_creature(P1, &format!("Bystander {i}"), 1, 1);
+    }
+    let mut runner = sc.build();
+    runner.advance_to_upkeep();
+    for _ in 0..20 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::TriggerTargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Player(p2)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("answer");
+    }
+    assert_eq!(runner.state().phase, Phase::Upkeep);
+    runner.state().objects[&lord].controller
+}
+
+/// CR 107.1 + CR 603.2: two permanents (Chaos Lord and one bystander) is an
+/// even number, so the chosen opponent gains control of Chaos Lord.
+#[test]
+fn chaos_lord_changes_control_when_the_permanent_count_is_even() {
+    assert_eq!(
+        chaos_lord_upkeep_controller(1),
+        engine::types::player::PlayerId(2)
+    );
+}
+
+/// Control: three permanents is odd, so Chaos Lord stays with P0.
+#[test]
+fn chaos_lord_stays_when_the_permanent_count_is_odd() {
+    assert_eq!(chaos_lord_upkeep_controller(2), P0);
+}
+
+/// P0's precombat main with Chaos Lord under P0's control, summoning-sick.
+/// `entered_now` decides whether it also entered the battlefield this turn
+/// (otherwise P0 only gained control of it this turn). Returns whether the
+/// attack on P1 is accepted.
+fn chaos_lord_can_attack(entered_now: bool) -> bool {
+    use engine::game::combat::AttackTarget;
+    let mut sc = GameScenario::new_n_player(3, 7);
+    sc.at_phase(Phase::PreCombatMain);
+    let mut builder = sc.add_creature_from_oracle(P0, "Chaos Lord", 7, 7, CHAOS_LORD);
+    builder.with_summoning_sickness();
+    let lord = builder.id();
+    let mut runner = sc.build();
+    if !entered_now {
+        // CR 302.6: it came under P0's control this turn, but entered on an
+        // earlier turn.
+        let turn = runner.state().turn_number;
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&lord)
+            .expect("lord")
+            .entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(lord, AttackTarget::Player(P1))])
+        .is_ok()
+}
+
+/// CR 302.6 + CR 702.10b: a Chaos Lord P0 gained control of this turn, but that
+/// entered earlier, can attack as though it had haste.
+#[test]
+fn chaos_lord_attacks_the_turn_control_of_it_changes() {
+    assert!(chaos_lord_can_attack(false));
+}
+
+/// Control: a Chaos Lord that entered this turn has no haste and can't attack.
+#[test]
+fn chaos_lord_cannot_attack_the_turn_it_entered() {
+    assert!(!chaos_lord_can_attack(true));
+}
+
+#[test]
+fn chaos_lord_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Chaos Lord",
+        &["First strike"],
+        &["Creature"],
+        &["Human"],
+        CHAOS_LORD,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

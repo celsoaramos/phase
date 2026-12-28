@@ -49311,3 +49311,35 @@ fn counter_linked_permission_without_exile_evidence_declines() {
     let text = "You may play lands and cast noncreature spells from among cards you own that have fetch counters on them.";
     assert!(try_parse_counter_linked_exile_play_permission(text, &text.to_lowercase()).is_none());
 }
+
+/// CR 302.6 + CR 702.10b: Chaos Lord's "can attack as though it had haste
+/// unless it entered this turn" grants haste gated on NOT having entered this
+/// turn; the bare form (Instill Energy's enchanted-creature line) is ungated.
+#[test]
+fn haste_attack_static_carries_its_unless_gate() {
+    let def = super::evasion::parse_haste_attack_static(
+        "~ can attack as though it had haste unless it entered this turn.",
+    )
+    .expect("the gated haste line must parse");
+    assert_eq!(def.affected, Some(TargetFilter::SelfRef));
+    assert_eq!(
+        def.modifications,
+        vec![ContinuousModification::AddKeyword {
+            keyword: Keyword::Haste,
+        }]
+    );
+    assert_eq!(
+        def.condition,
+        Some(StaticCondition::Not {
+            condition: Box::new(StaticCondition::SourceEnteredThisTurn),
+        })
+    );
+    let bare = super::evasion::parse_haste_attack_static("~ can attack as though it had haste.")
+        .expect("the bare haste line must parse");
+    assert_eq!(bare.condition, None);
+    // An untyped gate fails closed rather than granting haste unconditionally.
+    assert!(super::evasion::parse_haste_attack_static(
+        "~ can attack as though it had haste unless a random unrecognized condition."
+    )
+    .is_none());
+}
