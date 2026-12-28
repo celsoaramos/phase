@@ -922,10 +922,10 @@
   },
   {
    "carta": "Octomancer",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 105,
-   "motivo": "o Gift an Octopus precisa de um parâmetro de família de ficha no tipo de presente (hoje só há fichas fixas de Comida/Peixe etc.), e isso muda o protocolo e o cliente.",
-   "branch": "card/mf-cobertura-20261220-cel15"
+   "motivo": "lido e jogado: Gift an Octopus dá ao oponente escolhido uma ficha 8/8 azul de Polvo quando entra, e na etapa final o Octomancer copia essa ficha que entrou neste turno; testes com 3 jogadores octomancer_gifts_an_octopus_and_copies_it_at_the_end_step e octomancer_without_the_promise_creates_nothing",
+   "branch": "card/mf-cobertura-20261228-cel56"
   },
   {
    "carta": "Ebony Fly",
@@ -1048,10 +1048,10 @@
   },
   {
    "carta": "Abstract Performance",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 124,
-   "motivo": "pilha virada para baixo e pilha virada para cima, escolha de pilha pelo oponente e conjurar da outra pilha: o motor não tem pilhas de exílio separadas (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "lido e jogado: um oponente escolhe uma das pilhas (virada para baixo ou para cima), que vai para o cemitério; você olha a outra, pode conjurar uma mágica dela sem pagar e o resto vai para a mão; testes abstract_performance_lets_you_look_at_and_cast_from_the_face_down_pile e abstract_performance_opponent_bins_the_face_down_pile",
+   "branch": "card/mf-cobertura-20261228-cel56"
   },
   {
    "carta": "Monitor Monitor",
@@ -2597,10 +2597,10 @@
   },
   {
    "carta": "Revivify",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 358,
-   "motivo": "três peças: (1) o modificador do dado (\"and add the number of creature cards in your graveyard that were put there from the battlefield this turn\") usa a gramática estreita de quantidade e recusa a oração relativa, então o cabeçalho inteiro cai; (2) \"those cards\" da linha 15+ não tem antecedente: as cartas contadas pelo modificador não são publicadas como conjunto, e a linha procura num conjunto vazio; (3) \"Return those cards from your graveyard to the battlefield\" vira escolha de UMA carta na resolução (conjunto rastreado cruzado com a zona) em vez de mover o conjunto inteiro",
-   "branch": "card/mf-cobertura-20261224-jog16"
+   "motivo": "lido e jogado: o d20 soma as criaturas que morreram neste turno; resultado baixo devolve esses cards à mão, alto ao campo de batalha; testes revivify_adds_this_turns_dead_creatures_to_the_roll, revivify_low_roll_returns_this_turns_dead_creatures_to_hand e revivify_high_roll_returns_those_cards_to_the_battlefield",
+   "branch": "card/mf-cobertura-20261228-cel56"
   },
   {
    "carta": "Wild Shape",
@@ -3510,10 +3510,10 @@
   },
   {
    "carta": "Inniaz, the Gale Force",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 5,
-   "motivo": "\"each player gains control of a nonland permanent ... controlled by the player to their right\" é troca de controle distribuída por jogador (lacuna fan_out_control_boundary), sem representação (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261218-cel1"
+   "motivo": "lido e jogado: com três ou mais voadores seus atacando, você escolhe, para cada jogador, uma permanente não terreno do jogador à direita dele, e ele ganha o controle dela, sem prazo; testes com 3 jogadores inniaz_hands_each_choice_to_the_player_on_its_controllers_left, inniaz_control_changes_last_indefinitely, inniaz_needs_three_attacking_flyers e inniaz_skips_a_player_who_left_the_game",
+   "branch": "card/mf-cobertura-20261228-cel56"
   },
   {
    "carta": "Sigarda's Splendor",
@@ -3632,9 +3632,9 @@
   },
   {
    "carta": "Berserker's Frenzy",
-   "estado": "bloqueada",
-   "motivo": "o ignore impresso na instrução (\"roll two d20 and ignore the lower roll\") agora é lido pelo motor; segue bloqueada pelo resultado 15–20, \"you choose which creatures block and how\": um jogador controlar a declaração de bloqueio de outro não é modelado (a declaração de bloqueadores pertence sempre ao jogador defensor). (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-mec5",
+   "estado": "corrigida",
+   "motivo": "lido e jogado: rola dois d20, ignora o menor e aplica a linha do maior; só pode ser conjurada antes dos bloqueios; testes berserkers_frenzy_keeps_the_higher_roll_and_applies_its_row e berserkers_frenzy_cant_be_cast_after_blockers_are_declared",
+   "branch": "card/mf-cobertura-20261228-cel56",
    "grupo": 55
   },
   {
@@ -6545,10 +6545,10 @@
   },
   {
    "carta": "Furygale Flocking",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 30,
-   "motivo": "duas peças: (1) \"that attack that opponent this turn if able\" é cortado da lista de palavras-chave da ficha e nenhuma ficha leva a obrigação de atacar (CR 508.1d) — só o Encore a põe, dentro do seu resolvedor próprio; (2) \"for each opponent, create two …\" fica como repetição sem jogador por volta, então \"that opponent\" não tem referente; o lote por oponente (destino EachPlayer) só aceita uma ficha por oponente e destino de entrada atacando, e aqui as fichas não entram atacando",
-   "branch": "card/mf-cobertura-20261224-jog17"
+   "motivo": "lido e jogado: para cada oponente, as fichas criadas naquela repetição atacam esse oponente; teste de motor com 3 jogadores furygale_flocking_tokens_attack_the_opponent_they_were_created_for",
+   "branch": "card/mf-cobertura-20261228-cel56"
   },
   {
    "carta": "Isperia the Inscrutable",
@@ -7594,8 +7594,9 @@
   },
   {
    "carta": "Sower of Discord",
-   "estado": "bloqueada",
-   "motivo": "'choose two players' (o motor guarda um jogador escolhido) e 'the other chosen player' no gatilho de dano pedem par de jogadores escolhidos e a referência relativa ao outro (lacuna confirmada no parser atual)"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: dois jogadores escolhidos ao entrar; o dano a um deles faz o outro perder essa vida; testes com 3 jogadores sower_of_discord_mirrors_damage_to_the_other_chosen_player, sower_of_discord_ignores_the_unchosen_player_and_permanents e sower_of_discord_after_a_chosen_player_leaves",
+   "branch": "card/mf-cobertura-20261228-cel56"
   },
   {
    "carta": "Cover of Darkness",
@@ -7633,8 +7634,9 @@
   },
   {
    "carta": "The Ur-Sphinx",
-   "estado": "bloqueada",
-   "motivo": "'For each player, you may cast a card that player milled this way without paying its mana cost' pede escolher UMA carta entre as moídas de CADA jogador (iteração por jogador com 'that player' ligado à parte dele no conjunto moído); o motor não tem essa partição por jogador (lacuna confirmada no parser atual)"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: cada jogador moe tantos cards quantas Esfinges suas atacaram e, para cada jogador, você pode conjurar no máximo um card que esse jogador moeu desta vez; testes com 3 jogadores the_ur_sphinx_casts_at_most_one_card_each_player_milled, the_ur_sphinx_mills_one_per_attacking_sphinx e the_ur_sphinx_declined_casts_nothing",
+   "branch": "card/mf-cobertura-20261228-cel56"
   },
   {
    "carta": "Shredder, Shadow Master",
@@ -7871,8 +7873,9 @@
   },
   {
    "carta": "Chaos Dragon",
-   "estado": "bloqueada",
-   "motivo": "'each player rolls a d20. If one or more opponents had the highest result, this creature can't attack those players or planeswalkers they control this combat' pede rolagem por jogador comparada entre todos e uma proibição de ataque contra os jogadores apontados por esse resultado; o motor não tem nenhuma das duas peças (lacuna confirmada no parser atual)"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: cada jogador rola um d20 no ataque e o dragão não pode atacar os oponentes com o maior resultado (empate incluído); teste de motor com 3 jogadores chaos_dragon_cant_attack_the_opponents_with_the_highest_roll",
+   "branch": "card/mf-cobertura-20261228-cel56"
   },
   {
    "carta": "Pippin, Guard of the Citadel",
@@ -9380,9 +9383,9 @@
   },
   {
    "carta": "Overseer of Vault 76",
-   "estado": "bloqueada",
-   "motivo": "\"remove three quest counters from among permanents you control\" exige remover exatamente três marcadores distribuídos entre vários permanentes; o motor só tem a remoção distribuída \"até N\" (sem mínimo), e o leitor hoje lê como remoção de um único permanente qualquer",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: remove exatamente três marcadores de missão de entre as suas permanentes, na resolução, para o bônus; testes overseer_of_vault_76_removes_three_from_among_and_pumps, overseer_of_vault_76_cannot_remove_with_fewer_than_three, overseer_of_vault_76_declined_does_nothing, overseer_of_vault_76_removal_is_exactly_three e overseer_of_vault_76_counts_small_creatures_entering",
+   "branch": "card/mf-cobertura-20261228-cel56"
   },
   {
    "carta": "Loxodon Peacekeeper",
@@ -9731,9 +9734,9 @@
   },
   {
    "carta": "Havoc Eater",
-   "estado": "bloqueada",
-   "motivo": "\"for each opponent, goad up to one target creature that opponent controls. Put X +1/+1 counters on this creature, where X is the total power of creatures goaded this way\": o alvo por oponente perde o \"that opponent controls\" (controlador nulo) e o X \"total power of creatures goaded this way\" não tem ligação",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: para cada oponente, provoca até uma criatura alvo desse oponente e cresce pelo poder delas; testes com 3 jogadores havoc_eater_goads_one_creature_per_opponent_and_grows_by_their_power e havoc_eater_takes_at_most_one_creature_from_each_opponent",
+   "branch": "card/mf-cobertura-20261228-cel56"
   },
   {
    "carta": "Kamiz, Obscura Oculus",
@@ -10087,9 +10090,9 @@
   },
   {
    "carta": "Bitter Feud",
-   "estado": "bloqueada",
-   "motivo": "\"As this enchantment enters, choose two players\": o motor guarda um jogador escolhido; dois jogadores escolhidos e o dano em dobro entre eles não existem",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: dois jogadores escolhidos ao entrar; o dano de fontes de um deles ao outro (e às permanentes dele) é dobrado, o resto não; testes com 3 jogadores bitter_feud_doubles_damage_between_the_two_chosen_players, bitter_feud_leaves_other_damage_alone e bitter_feud_does_nothing_after_a_chosen_player_leaves",
+   "branch": "card/mf-cobertura-20261228-cel56"
   },
   {
    "carta": "Thromok the Insatiable",
@@ -11324,9 +11327,9 @@
   },
   {
    "carta": "Widespread Panic",
-   "estado": "bloqueada",
-   "motivo": "\"Whenever a spell or ability causes its controller to shuffle their library\": o evento de embaralhar não traz a mágica ou habilidade que o causou, então não dá para exigir que quem embaralha seja o controlador dela",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o embaralhamento registra a mágica ou habilidade que o causou; só dispara quando quem embaralha controla essa causa, e esse jogador põe um card da mão no topo; testes com 3 jogadores widespread_panic_triggers_only_for_the_cause_controllers_shuffle e widespread_panic_triggers_for_its_own_controller",
+   "branch": "card/mf-cobertura-20261228-cel56"
   },
   {
    "carta": "Time to Reflect",
