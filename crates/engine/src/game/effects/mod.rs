@@ -4110,6 +4110,11 @@ fn drain_active_repeat_for(state: &mut GameState, events: &mut Vec<GameEvent>) {
                 iteration,
                 total_iterations,
             );
+            bind_connive_sibling_to_all_members(
+                &mut sibling_tail_deferred,
+                iteration,
+                &tracked_members,
+            );
             // CR 608.2c: a gated token repetition's following instruction runs
             // once, after the repetition, never inside a repetition.
             if created_tokens.is_some()
@@ -4500,10 +4505,24 @@ fn open_member_order_choice(
             choices.push(member);
         }
     }
+    // CR 701.50c: the first player in APNAP order who controls one of the
+    // remaining connivers chooses among their own. The members are already in
+    // APNAP order of controller (`order_connivers_by_apnap`), so that player
+    // controls the member at `iteration`.
+    let ordering_conniver = connives_each_member_in_turn(ability)
+        .then(|| tracked_members.get(iteration))
+        .flatten()
+        .and_then(|member| conniver_controller(state, *member));
+    if let Some(controller) = ordering_conniver {
+        choices.retain(|member| conniver_controller(state, *member) == Some(controller));
+    }
     if choices.len() < 2 {
         return false;
     }
     let player = match purpose {
+        MemberOrderPurpose::InstructionLoop if ordering_conniver.is_some() => {
+            ordering_conniver.expect("checked")
+        }
         MemberOrderPurpose::SpellCopies => {
             let mut bound = ability.clone();
             rebind_member_driven_parent_target(&mut bound, choices[0]);
@@ -4520,6 +4539,39 @@ fn open_member_order_choice(
         purpose,
     };
     true
+}
+
+/// CR 701.50c: a member-driven loop whose repeated instruction is a connive
+/// makes several permanents connive "at the same time", which the rule turns
+/// into one connive at a time in a chosen order.
+fn connives_each_member_in_turn(ability: &ResolvedAbility) -> bool {
+    matches!(ability.effect, Effect::Connive { .. })
+}
+
+/// CR 701.50b + CR 701.50c: who controls (or last controlled) a conniver.
+fn conniver_controller(state: &GameState, member: ObjectId) -> Option<PlayerId> {
+    state
+        .objects
+        .get(&member)
+        .map(|object| object.controller)
+        .or_else(|| {
+            state
+                .lki_cache
+                .get(&member)
+                .map(|snapshot| snapshot.controller)
+        })
+}
+
+/// CR 701.50c: arrange the connivers in APNAP order of their controllers,
+/// keeping each controller's own members in the order they were announced.
+fn order_connivers_by_apnap(state: &GameState, mut members: Vec<ObjectId>) -> Vec<ObjectId> {
+    let order = crate::game::players::apnap_order(state);
+    members.sort_by_key(|member| {
+        conniver_controller(state, *member)
+            .and_then(|controller| order.iter().position(|p| *p == controller))
+            .unwrap_or(usize::MAX)
+    });
+    members
 }
 
 /// CR 608.2f: the process a member-driven loop repeats is read from its head
@@ -7558,6 +7610,19 @@ pub(crate) fn should_propagate_parent_targets(
         && !(matches!(ability.effect, Effect::DamageEachPlayer { .. })
             && sub.target_choice_timing == TargetChoiceTiming::Resolution)
         && !mass_selection_names_grant_referent(ability, sub)
+        && !reads_objects_chosen_by_parent(ability, sub)
+}
+
+/// CR 608.2c: after "choose any number of them", the next instruction names
+/// the chosen objects, published as the chain's tracked set — not the targets
+/// the choice was made among. Inheriting those targets would make the action
+/// apply to every one of them whatever was chosen.
+fn reads_objects_chosen_by_parent(parent: &ResolvedAbility, sub: &ResolvedAbility) -> bool {
+    matches!(parent.effect, Effect::ChooseObjectsIntoTrackedSet { .. })
+        && matches!(
+            sub.effect.target_filter(),
+            Some(TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. })
+        )
 }
 
 // CR 608.2c: a mass tap/untap instruction that announced no target of its own is the
@@ -7871,6 +7936,10 @@ fn waits_for_resolution_choice(waiting_for: &WaitingFor) -> bool {
             // CR 608.2c: riders run after the choice.
             | WaitingFor::EmpowerJaceChoice { .. }
             | WaitingFor::MemberOrderChoice { .. }
+            // CR 701.50a: a connive is complete only once its controller has
+            // discarded and the counter is placed; the next instruction
+            // follows the discard.
+            | WaitingFor::ConniveDiscard { .. }
     )
 }
 
@@ -23390,7 +23459,7 @@ fn strip_sibling_tail_before_last_member(
     iteration: usize,
     total_iterations: usize,
 ) {
-    if ability.unless_pay.is_some()
+    if (ability.unless_pay.is_some() || connives_each_member_in_turn(ability))
         && iteration + 1 < total_iterations
         && ability
             .sub_ability
@@ -23398,6 +23467,31 @@ fn strip_sibling_tail_before_last_member(
             .is_some_and(|sub| sub.sub_link == SubAbilityLink::SequentialSibling)
     {
         ability.sub_ability = None;
+    }
+}
+
+/// CR 608.2c + CR 701.50c: the instruction after "each of them connive" ("You
+/// may have any number of them phase out" — Change of Plans) follows the last
+/// connive and names every conniver, not the one the last repetition bound.
+/// Runs on the last repetition only (`strip_sibling_tail_before_last_member`
+/// removed it from the others), handing it the whole member group.
+fn bind_connive_sibling_to_all_members(
+    ability: &mut ResolvedAbility,
+    iteration: usize,
+    members: &[ObjectId],
+) {
+    if !connives_each_member_in_turn(ability) || iteration + 1 != members.len() {
+        return;
+    }
+    if let Some(sibling) = ability
+        .sub_ability
+        .as_deref_mut()
+        .filter(|sub| sub.sub_link == SubAbilityLink::SequentialSibling)
+    {
+        sibling.targets.clear();
+        for member in members {
+            sibling.push_target(TargetRef::Object(*member));
+        }
     }
 }
 
@@ -34648,6 +34742,13 @@ fn resolve_chain_body(
                 }
                 Some(_) | None => effective,
             };
+            // CR 701.50c: connivers are taken in APNAP order of their
+            // controllers; each player orders their own.
+            let iter_tracked_members = if member_driven && connives_each_member_in_turn(effective) {
+                order_connivers_by_apnap(state, iter_tracked_members)
+            } else {
+                iter_tracked_members
+            };
 
             // CR 122.1 + CR 608.2c: A `repeat_for: DistinctCounterKindsAmong`
             // loop iterates once per distinct counter kind on filter-matched
@@ -34794,7 +34895,11 @@ fn resolve_chain_body(
                     || ((member_driven || kind_driven) && effective.unless_pay.is_some()));
             // CR 608.2f: the controller orders per-member unless payments
             // such as Sword-Point Diplomacy one member at a time.
-            let order_fixed = has_tracked_set_unless_member_loop(effective).then_some(0);
+            // CR 701.50c: so do connivers — the instruction is one connive per
+            // member, and which member connives next is chosen.
+            let order_fixed = (has_tracked_set_unless_member_loop(effective)
+                || (member_driven && connives_each_member_in_turn(effective)))
+            .then_some(0);
             // CR 608.2c + CR 603.7c: a counted repeat of a token instruction is one
             // instruction. When a following instruction reads its created referent
             // ("the tokens", "them", "those tokens"), that referent is every token its
@@ -34922,6 +35027,11 @@ fn resolve_chain_body(
                             &mut full_chain_iteration,
                             iteration,
                             iterations,
+                        );
+                        bind_connive_sibling_to_all_members(
+                            &mut full_chain_iteration,
+                            iteration,
+                            &iter_tracked_members,
                         );
                     }
                     full_chain_iteration.copy_count_status =

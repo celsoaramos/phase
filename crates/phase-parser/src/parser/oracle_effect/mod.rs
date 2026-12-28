@@ -44352,6 +44352,42 @@ fn try_parse_counted_own_destroy(text: &str, ctx: &mut ParseContext) -> Option<P
     Some(clause)
 }
 
+/// CR 107.1c + CR 608.2d: the subject "any number of them" — the earlier
+/// instruction's targets, of which the controller chooses any number as this
+/// instruction applies (`subject.rs` marks it as the parent-target anaphor with
+/// an unbounded count from zero and no target slot of its own).
+fn subject_chooses_among_parent_targets(subject: &SubjectPhraseAst) -> bool {
+    subject.target.is_none()
+        && subject.affected == Some(TargetFilter::ParentTarget)
+        && subject.multi_target == Some(MultiTargetSpec::unlimited(0))
+}
+
+/// CR 107.1c + CR 608.2d: "any number of them phase out" — as the instruction
+/// applies, the controller chooses zero or more of the earlier instruction's
+/// targets, and the action applies to the chosen objects alone. The choice
+/// publishes the chosen objects as the chain's tracked set, which the action
+/// reads in place of the whole parent-target group.
+fn choose_among_parent_targets_then(mut action: ParsedEffectClause) -> ParsedEffectClause {
+    rewrite_parent_targets_to_tracked_set(&mut action.effect, false);
+    let (action, history) = ability_definition_from_clause(AbilityKind::Spell, action);
+    let mut clause = parsed_clause(Effect::ChooseObjectsIntoTrackedSet {
+        chooser: TargetFilter::Controller,
+        filter: TargetFilter::ParentTarget,
+        min: 0,
+        max: None,
+        cardinality: Some(ObjectSelectionCardinality::AnyNumber),
+        eligibility: None,
+        constraint: None,
+    });
+    clause.sub_ability = Some(Box::new(action));
+    carry_nested_clause_history(
+        &mut clause.history,
+        history,
+        crate::parser::oracle_ir::history_provenance::InstructionStep::SubAbility,
+    );
+    clause
+}
+
 /// CR 115.10a: a sentence opening "Each <permanents> …" acts on every one of them.
 /// "Each of X target creatures …" names targets (CR 115.1a) and is not one.
 fn names_each_of_a_population(clause: &str) -> bool {
@@ -44375,6 +44411,22 @@ fn lower_subject_predicate_ast_body(
     seeded: Option<&ControllerRef>,
     damage_context: DamageTargetContext,
 ) -> ParsedEffectClause {
+    if subject_chooses_among_parent_targets(&subject) {
+        let mut chosen = subject;
+        chosen.multi_target = None;
+        // CR 107.1c: "you may have any number of them …" offers no decision
+        // beyond the count, since choosing zero declines.
+        chosen.is_optional = false;
+        let action = lower_subject_predicate_ast_body(
+            chosen,
+            predicate,
+            ctx,
+            original_clause,
+            seeded,
+            damage_context,
+        );
+        return choose_among_parent_targets_then(action);
+    }
     // CR 115.1d: Propagate multi_target from the subject phrase (e.g., "any number of
     // target creatures", "up to two target artifacts") into the lowered clause so the
     // targeting system creates the correct number of target slots at cast time.

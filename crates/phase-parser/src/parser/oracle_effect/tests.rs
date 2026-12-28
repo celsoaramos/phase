@@ -40862,6 +40862,100 @@ fn strip_exact_target_prefix_uppercase_x_keeps_original_remainder() {
     );
 }
 
+/// CR 115.1a + CR 701.50c: "Each of X target creatures you control connive"
+/// announces exactly X targets (the distributive "each of" keeps the filter)
+/// and connives them one at a time: a `TargetOnly` head carries the
+/// announcement and the connive iterates the announced targets. The same
+/// iteration applies to "Each of them connives" after a separate announcement,
+/// while a single target keeps its plain connive.
+#[test]
+fn several_announced_targets_connive_one_at_a_time() {
+    let each_of_x = parse_effect_chain(
+        "Each of X target creatures you control connive.",
+        AbilityKind::Spell,
+    );
+    let Effect::TargetOnly { target } = &*each_of_x.effect else {
+        panic!("announcement head, got {:?}", each_of_x.effect);
+    };
+    let TargetFilter::Typed(typed) = target else {
+        panic!("typed target, got {target:?}");
+    };
+    assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
+    assert_eq!(typed.controller, Some(ControllerRef::You));
+    assert_eq!(
+        each_of_x.multi_target,
+        Some(MultiTargetSpec::exact(QuantityExpr::Ref {
+            qty: QuantityRef::Variable {
+                name: "X".to_string()
+            }
+        }))
+    );
+    let per_target_loop = Some(QuantityExpr::Ref {
+        qty: QuantityRef::ObjectCount {
+            filter: TargetFilter::ParentTarget,
+        },
+    });
+    let connive = each_of_x.sub_ability.as_deref().expect("connive");
+    assert!(matches!(
+        &*connive.effect,
+        Effect::Connive {
+            target: TargetFilter::ParentTarget,
+            ..
+        }
+    ));
+    assert_eq!(connive.repeat_for, per_target_loop);
+
+    let each_of_them = parse_effect_chain(
+        "Choose two target creatures you control. Each of them connives.",
+        AbilityKind::Spell,
+    );
+    let connive = each_of_them.sub_ability.as_deref().expect("connive");
+    assert!(matches!(&*connive.effect, Effect::Connive { .. }));
+    assert_eq!(connive.repeat_for, per_target_loop);
+
+    let single = parse_effect_chain("Target creature you control connives.", AbilityKind::Spell);
+    assert!(matches!(&*single.effect, Effect::Connive { .. }));
+    assert_eq!(single.repeat_for, None);
+}
+
+/// CR 107.1c + CR 608.2d: "You may have any number of them phase out" chooses,
+/// as it resolves, any number of the earlier instruction's targets, and phases
+/// out the chosen objects (the choice's tracked set), not every target.
+#[test]
+fn any_number_of_them_chooses_among_the_targets_before_acting() {
+    let def = parse_effect_chain(
+        "Tap two target creatures. You may have any number of them phase out.",
+        AbilityKind::Spell,
+    );
+    let choice = def.sub_ability.as_deref().expect("choice");
+    assert!(
+        matches!(
+            &*choice.effect,
+            Effect::ChooseObjectsIntoTrackedSet {
+                chooser: TargetFilter::Controller,
+                filter: TargetFilter::ParentTarget,
+                min: 0,
+                max: None,
+                cardinality: Some(ObjectSelectionCardinality::AnyNumber),
+                ..
+            }
+        ),
+        "got {:?}",
+        choice.effect
+    );
+    let action = choice.sub_ability.as_deref().expect("phase out");
+    assert!(
+        matches!(
+            &*action.effect,
+            Effect::PhaseOut {
+                target: TargetFilter::TrackedSet { .. }
+            }
+        ),
+        "got {:?}",
+        action.effect
+    );
+}
+
 #[test]
 fn strip_exact_target_prefix_no_match() {
     assert!(strip_exact_target_prefix("target creature").is_none());

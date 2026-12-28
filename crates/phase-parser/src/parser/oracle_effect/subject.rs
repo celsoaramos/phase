@@ -4548,7 +4548,13 @@ fn parse_subject_application_for(
             return Some(application);
         }
     }
-    if let Some((count, target_text)) = super::strip_exact_target_prefix(lower.as_str()) {
+    // CR 115.1a + CR 601.2c: "each of X target creatures you control connive"
+    // (Change of Plans) announces exactly X targets; the distributive "each of"
+    // only says the verb applies to every one of them, as the bare count does.
+    let exact_count_input = opt(tag::<_, _, OracleError<'_>>("each of "))
+        .parse(lower.as_str())
+        .map_or(lower.as_str(), |(rest, _)| rest);
+    if let Some((count, target_text)) = super::strip_exact_target_prefix(exact_count_input) {
         let consumed = lower.len() - target_text.len();
         let target_text = &subject[consumed..];
         let (filter, _) = parse_target_with_ctx(target_text, ctx);
@@ -4564,6 +4570,22 @@ fn parse_subject_application_for(
     // "other target …" / "another target …" so `parse_target_with_ctx` adds
     // `FilterProp::Another` for the "other" forms (Guardian of Faith: "any
     // number of other target creatures you control").
+    // CR 107.1c + CR 608.2d: "[you may have] any number of them phase out"
+    // (Change of Plans) names a subset of the earlier instruction's targets that
+    // the controller chooses as the effect applies. The anaphor binds the parent
+    // targets and the unbounded count marks the resolution-time choice;
+    // `lower_subject_predicate_ast_body` turns that pair into the choice and the
+    // action on the chosen objects.
+    if let Ok((_, ())) = preceded(
+        tag::<_, _, OracleError<'_>>("any number of "),
+        value((), alt((terminated(tag("them"), eof), tag("those ")))),
+    )
+    .parse(lower.as_str())
+    {
+        let mut application = subject_filter_application(TargetFilter::ParentTarget, false)?;
+        application.multi_target = Some(MultiTargetSpec::unlimited(0));
+        return Some(application);
+    }
     if tag::<_, _, OracleError<'_>>("any number of ")
         .parse(lower.as_str())
         .is_ok()
