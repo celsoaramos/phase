@@ -10231,3 +10231,191 @@ fn strangling_grasp_face_has_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+const SPATIAL_BINDING: &str =
+    "Pay 1 life: Until your next upkeep, target permanent can't phase out.";
+const ERTAIS_FAMILIAR: &str = "Phasing (This phases in or out before you untap during each of your untap steps. While it's phased out, it's treated as though it doesn't exist.)\nWhen this creature phases out or leaves the battlefield, mill three cards.\n{U}: Until your next upkeep, this creature can't phase out.";
+
+/// Three players; P0 holds Spatial Binding, P1 has two creatures with
+/// phasing. When `bind` is set, P0 binds the first one in its main phase.
+fn spatial_binding_table(bind: bool) -> (GameRunner, ObjectId, ObjectId) {
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 103);
+    sc.at_phase(Phase::PreCombatMain);
+    let binding = sc
+        .add_enchantment_from_oracle(P0, "Spatial Binding", SPATIAL_BINDING)
+        .id();
+    let bound = {
+        let mut b = sc.add_creature(P1, "Bound Imp", 1, 1);
+        b.with_keyword(Keyword::Phasing);
+        b.id()
+    };
+    let free = {
+        let mut b = sc.add_creature(P1, "Free Imp", 1, 1);
+        b.with_keyword(Keyword::Phasing);
+        b.id()
+    };
+    for p in 0..3 {
+        for i in 0..6 {
+            sc.add_card_to_library_top(PlayerId(p), &format!("Card {p}-{i}"));
+        }
+    }
+    let mut runner = sc.build();
+    if bind {
+        runner.activate(binding, 0).target_object(bound).resolve();
+        assert_eq!(life_of(&runner, 0), 19, "P0 paid 1 life");
+    }
+    (runner, bound, free)
+}
+
+/// CR 702.26a + CR 101.2: the bound creature stays phased in through its
+/// controller's untap step while the other phasing creature phases out; the
+/// lock lasts until P0's next upkeep, so at P1's following untap step it
+/// phases out normally.
+#[test]
+fn spatial_binding_keeps_the_target_from_phasing_out_until_your_next_upkeep() {
+    let (mut runner, bound, free) = spatial_binding_table(true);
+    advance_to_upkeep_of(&mut runner, P1);
+    assert!(
+        runner.state().objects[&bound].is_phased_in(),
+        "the bound creature can't phase out"
+    );
+    assert!(
+        runner.state().objects[&free].is_phased_out(),
+        "the unbound one phases out as usual"
+    );
+    // P2's turn, then P0's upkeep ends the lock; P1's next untap step phases
+    // the formerly bound creature out (and the free one back in).
+    advance_to_upkeep_of(&mut runner, P0);
+    advance_to_upkeep_of(&mut runner, P1);
+    assert!(
+        runner.state().objects[&bound].is_phased_out(),
+        "after P0's upkeep the lock is gone"
+    );
+    assert!(runner.state().objects[&free].is_phased_in());
+}
+
+/// Control: without the activation both creatures phase out at P1's untap step.
+#[test]
+fn spatial_binding_unused_lets_both_creatures_phase_out() {
+    let (mut runner, bound, free) = spatial_binding_table(false);
+    advance_to_upkeep_of(&mut runner, P1);
+    assert!(runner.state().objects[&bound].is_phased_out());
+    assert!(runner.state().objects[&free].is_phased_out());
+    assert_eq!(life_of(&runner, 0), 20);
+}
+
+/// Three players; P0 controls Ertai's Familiar with {U} floating.
+fn ertais_familiar_table(lock: bool) -> (GameRunner, ObjectId) {
+    use engine::types::mana::{ManaType, ManaUnit};
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 104);
+    sc.at_phase(Phase::PreCombatMain);
+    let familiar = {
+        let mut b = sc.add_creature(P0, "Ertai's Familiar", 2, 2);
+        b.from_oracle_text_with_keywords(&["Mill", "Phasing"], ERTAIS_FAMILIAR);
+        b.id()
+    };
+    for p in 0..3 {
+        for i in 0..8 {
+            sc.add_card_to_library_top(PlayerId(p), &format!("Card {p}-{i}"));
+        }
+    }
+    sc.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![])],
+    );
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&familiar)
+        .unwrap()
+        .summoning_sick = false;
+    if lock {
+        runner.activate(familiar, 0).resolve();
+    }
+    (runner, familiar)
+}
+
+/// Advance turn by turn until `seat`'s upkeep (CR 503), at most two rounds.
+fn advance_to_upkeep_of(runner: &mut GameRunner, seat: engine::types::player::PlayerId) {
+    for _ in 0..48 {
+        if matches!(
+            runner.state().waiting_for,
+            engine::types::game_state::WaitingFor::DeclareAttackers { .. }
+        ) {
+            runner.declare_attackers(&[]).expect("no attack");
+        }
+        if runner.state().phase == Phase::Upkeep {
+            runner.advance_to_phase(Phase::Draw);
+        }
+        runner.advance_to_upkeep();
+        if runner.state().active_player == seat && runner.state().phase == Phase::Upkeep {
+            return;
+        }
+    }
+    panic!(
+        "never reached {seat:?}'s upkeep: at {:?} of {:?}",
+        runner.state().phase,
+        runner.state().active_player
+    );
+}
+
+fn library_size(runner: &GameRunner, seat: usize) -> usize {
+    runner.state().players[seat].library.len()
+}
+
+/// CR 702.26a + CR 101.2: with the {U} lock the Familiar skips phasing out at
+/// P0's next untap step (which comes before P0's upkeep), so it mills nothing.
+#[test]
+fn ertais_familiar_lock_stops_it_phasing_out_at_your_next_untap_step() {
+    let (mut runner, familiar) = ertais_familiar_table(true);
+    let before = library_size(&runner, 0);
+    advance_to_upkeep_of(&mut runner, P0);
+    assert!(
+        runner.state().objects[&familiar].is_phased_in(),
+        "the Familiar can't phase out during P0's untap step"
+    );
+    assert_eq!(library_size(&runner, 0), before, "no phase-out, no mill");
+}
+
+/// Control: without the lock it phases out at P0's next untap step and its
+/// trigger mills three cards.
+#[test]
+fn ertais_familiar_without_the_lock_phases_out_and_mills_three() {
+    let (mut runner, familiar) = ertais_familiar_table(false);
+    let before = library_size(&runner, 0);
+    advance_to_upkeep_of(&mut runner, P0);
+    runner.advance_to_phase(Phase::Draw);
+    assert!(runner.state().objects[&familiar].is_phased_out());
+    assert_eq!(
+        library_size(&runner, 0),
+        before - 3 - 1,
+        "milled three, then drew one"
+    );
+}
+
+#[test]
+fn spatial_binding_and_ertais_familiar_faces_have_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Spatial Binding",
+            &[],
+            &["Enchantment"],
+            &[],
+            SPATIAL_BINDING
+        ),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        gaps_with_subtypes(
+            "Ertai's Familiar",
+            &["Mill", "Phasing"],
+            &["Creature"],
+            &["Illusion"],
+            ERTAIS_FAMILIAR
+        ),
+        Vec::<String>::new()
+    );
+}

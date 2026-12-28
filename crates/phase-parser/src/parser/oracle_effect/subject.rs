@@ -10001,12 +10001,14 @@ pub(crate) fn static_mode_needs_grant_propagation(mode: &StaticMode) -> bool {
             | StaticMode::CantBeBlockedBy { .. }
             | StaticMode::CantBeBlockedExceptBy { .. }
             | StaticMode::CantUntap
-            // CR 702.26a + CR 101.2: the phase-in lock is granted to the parent
-            // ability's chosen target ("It can't phase in …"), so it must
+            // CR 702.26a + CR 101.2: the phase-in / phase-out lock is granted to
+            // the parent ability's chosen target ("It can't phase in …", Spatial
+            // Binding's "target permanent can't phase out"), so it must
             // propagate onto that permanent's `static_definitions` as a
             // `SpecificObject` transient grant — without `AddStaticMode` the TCE
             // carries empty modifications and the phase-in gate never sees it.
             | StaticMode::CantPhaseIn
+            | StaticMode::CantPhaseOut
             | StaticMode::CantGainLife
             | StaticMode::CantLoseLife
             | StaticMode::CantLoseTheGame
@@ -10127,8 +10129,11 @@ fn parse_restriction_list_atom(input: &str) -> OracleResult<'_, Vec<StaticMode>>
         // can't phase in for as long as ~ remains tapped"). The negation prefix
         // and any trailing "for as long as …" duration are owned by the caller
         // (`parse_restriction_modes` / `strip_trailing_duration`); this atom
-        // matches only the bare verb phrase.
+        // matches only the bare verb phrase. "phase out" is the mirror lock
+        // (Spatial Binding, Ertai's Familiar: "Until your next upkeep, … can't
+        // phase out").
         value(vec![StaticMode::CantPhaseIn], tag("phase in")),
+        value(vec![StaticMode::CantPhaseOut], tag("phase out")),
     ))
     .parse(input)
 }
@@ -14647,6 +14652,17 @@ mod tests {
         assert_eq!(
             parse_restriction_modes("can't phase in"),
             Some(vec![StaticMode::CantPhaseIn])
+        );
+    }
+
+    /// CR 702.26a + CR 101.2: the mirror atom "can't phase out" (Spatial
+    /// Binding, Ertai's Familiar) lowers to `CantPhaseOut`, never to the
+    /// phase-in lock.
+    #[test]
+    fn parse_restriction_modes_phase_out_atom() {
+        assert_eq!(
+            parse_restriction_modes("can't phase out"),
+            Some(vec![StaticMode::CantPhaseOut])
         );
     }
 

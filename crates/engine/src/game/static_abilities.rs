@@ -201,6 +201,9 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
     // overrides the phase-in turn-based action. Runtime enforcement lives in
     // phasing.rs (untap-step TBA) and effects/phase_out.rs (explicit PhaseIn).
     registry.insert(StaticMode::CantPhaseIn, handle_rule_mod);
+    // CR 702.26a + CR 101.2: CantPhaseOut — the mirror lock; enforced by the
+    // single phase-out authority `phasing::phase_out_object`.
+    registry.insert(StaticMode::CantPhaseOut, handle_rule_mod);
     // CR 509.1c: MustBeBlocked is now a parameterized, data-carrying variant
     // (`by: Option<TargetFilter>`) — it cannot be an exact HashMap key, so it is
     // NOT registry-keyed (mirrors CantBeBlockedBy). Coverage support is via
@@ -1444,6 +1447,25 @@ pub(crate) fn transient_cant_be_targeted_prohibits(
 /// deliberately skips); (2) any filter-scoped transient grant; and (3) a printed
 /// static (parity with the `CantUntap` intrinsic path, future-proofing).
 pub(crate) fn object_has_active_cant_phase_in(state: &GameState, object_id: ObjectId) -> bool {
+    object_has_active_phasing_lock(state, object_id, StaticMode::CantPhaseIn)
+}
+
+/// CR 702.26a + CR 101.2: True iff `object_id` currently has an *active*
+/// `CantPhaseOut` restriction — Spatial Binding's "Until your next upkeep,
+/// target permanent can't phase out" (a `SpecificObject` transient grant) and
+/// Ertai's Familiar's self-lock. Same three classes as
+/// [`object_has_active_cant_phase_in`].
+pub(crate) fn object_has_active_cant_phase_out(state: &GameState, object_id: ObjectId) -> bool {
+    object_has_active_phasing_lock(state, object_id, StaticMode::CantPhaseOut)
+}
+
+/// CR 702.26a + CR 101.2 + CR 611.2b: the shared body of the two phasing locks.
+/// `mode` is `CantPhaseIn` or `CantPhaseOut`.
+fn object_has_active_phasing_lock(
+    state: &GameState,
+    object_id: ObjectId,
+    mode: StaticMode,
+) -> bool {
     // CR 611.2b + CR 611.3a: every gate of a resolution-created effect must
     // hold for it to apply; `transient_gate_conditions` is the authority over
     // which those are.
@@ -1458,9 +1480,7 @@ pub(crate) fn object_has_active_cant_phase_in(state: &GameState, object_id: Obje
             && tce.modifications.iter().any(|m| {
                 matches!(
                     m,
-                    ContinuousModification::AddStaticMode {
-                        mode: StaticMode::CantPhaseIn,
-                    }
+                    ContinuousModification::AddStaticMode { mode: granted } if *granted == mode
                 )
             })
             && condition_holds(tce)
@@ -1470,7 +1490,7 @@ pub(crate) fn object_has_active_cant_phase_in(state: &GameState, object_id: Obje
     }
 
     // (2) Filter-scoped transient grant (already condition-gated internally).
-    if transient_grants_static_mode_to_object(state, object_id, &StaticMode::CantPhaseIn) {
+    if transient_grants_static_mode_to_object(state, object_id, &mode) {
         return true;
     }
 
@@ -1481,7 +1501,7 @@ pub(crate) fn object_has_active_cant_phase_in(state: &GameState, object_id: Obje
     // filter is evaluated without the phased-out exclusion that
     // `check_static_ability`'s `matches_target_filter` choke point applies,
     // which would otherwise make this static unable to match its only subjects.
-    let mode = StaticMode::CantPhaseIn;
+    // A phase-out lock reads phased-in permanents, which the same filter matches.
     if !static_kind_present(state, mode.kind()) {
         return false;
     }

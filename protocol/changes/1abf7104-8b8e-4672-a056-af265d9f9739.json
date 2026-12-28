@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "StaticMode::CantPhaseOut is new (CR 702.26a + CR 101.2: Spatial Binding, Ertai's Familiar); an older engine cannot deserialize it in saved abilities or transient effects"
+}

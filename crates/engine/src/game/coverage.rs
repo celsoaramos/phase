@@ -15843,6 +15843,7 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             // CR 702.26a + CR 101.2: The Pandorica's "It can't phase in for as
             // long as ~ remains tapped".
             StaticMode::CantPhaseIn => effective_lower.contains("can't phase in"),
+            StaticMode::CantPhaseOut => effective_lower.contains("can't phase out"),
             StaticMode::CantAttack => effective_lower.contains("can't attack"),
             StaticMode::CantBlock => effective_lower.contains("can't block"),
             StaticMode::CantAttackOrBlock => effective_lower.contains("can't attack or block"),
