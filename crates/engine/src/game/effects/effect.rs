@@ -69,6 +69,7 @@ pub fn resolve(
         // the distribution to. Task #144 tracks the remaining work: that distribution
         // plus the CR 611.2a default flip to Duration::Permanent.
         let dur = super::lower_target_scoped_duration(
+            state,
             ability,
             ability
                 .duration

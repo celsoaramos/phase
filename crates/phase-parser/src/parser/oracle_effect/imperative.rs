@@ -25209,6 +25209,18 @@ fn parse_attack_if_able_window(input: &str) -> OracleResult<'_, Option<Duration>
         // behaviorally unchanged — pinned by
         // `silver_surfer_effective_duration_uses_enclosing_span`.
         value(Some(Duration::Permanent), tag("each combat if able")),
+        // CR 508.1d + CR 611.2a + CR 109.4: "during its controller's next turn
+        // if able" — the requirement holds through the end of the next turn of
+        // the affected creature's controller (Gideon, Battle-Forged); the
+        // resolver snapshots that player from the object target.
+        value(
+            Some(Duration::UntilEndOfNextTurnOf {
+                player: PlayerScope::ParentObjectTarget {
+                    possession: crate::types::ability::PossessionAxis::Controller,
+                },
+            }),
+            tag("during its controller's next turn if able"),
+        ),
         value(None, tag("if able")),
     ))
     .parse(input)

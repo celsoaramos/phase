@@ -12102,6 +12102,7 @@ fn instruction_outlives_declined_gate(
 /// target cannot be resolved is left untouched rather than guessed at — an
 /// unarmable expiry is a visible bug, a silently wrong player is not.
 pub(crate) fn lower_target_scoped_duration(
+    state: &GameState,
     ability: &ResolvedAbility,
     duration: Duration,
 ) -> Duration {
@@ -12111,7 +12112,27 @@ pub(crate) fn lower_target_scoped_duration(
             TargetRef::Object(_) => None,
         })
     };
+    // CR 109.4 + CR 108.3 + CR 608.2c: "during its controller's next turn" —
+    // the controller (or owner) of the ability's object target, snapshotted
+    // now because the target is gone once the effect outlives the ability
+    // (Gideon, Battle-Forged).
+    let parent_object_player = |possession: &crate::types::ability::PossessionAxis| match possession
+    {
+        crate::types::ability::PossessionAxis::Controller => {
+            crate::game::ability_utils::parent_target_controller(ability, state)
+        }
+        crate::types::ability::PossessionAxis::Owner => {
+            crate::game::ability_utils::parent_target_owner(ability, state)
+        }
+    };
     match duration {
+        Duration::UntilEndOfNextTurnOf {
+            player: PlayerScope::ParentObjectTarget { ref possession },
+        } => parent_object_player(possession).map_or(duration.clone(), |id| {
+            Duration::UntilEndOfNextTurnOf {
+                player: PlayerScope::SpecificPlayer { id },
+            }
+        }),
         Duration::UntilEndOfNextTurnOf {
             player: PlayerScope::Target,
         } => target_player().map_or(duration, |id| Duration::UntilEndOfNextTurnOf {

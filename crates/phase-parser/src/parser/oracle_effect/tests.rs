@@ -128486,3 +128486,32 @@ fn cant_cast_spells_or_activate_chains_an_activation_prohibition() {
         assert!(sub.sub_ability.is_none(), "{text}: {sub:#?}");
     }
 }
+
+/// CR 508.1d + CR 611.2a + CR 109.4: "target creature … attacks ~ during its
+/// controller's next turn if able" carries a window keyed to the targeted
+/// creature's controller, which the resolver snapshots (Gideon, Battle-Forged).
+#[test]
+fn force_attack_window_during_its_controllers_next_turn() {
+    let def = parse_effect_chain(
+        "Up to one target creature an opponent controls attacks ~ during its controller's next turn if able.",
+        AbilityKind::Activated,
+    );
+    let Effect::ForceAttack {
+        required_defender,
+        duration,
+        ..
+    } = def.effect.as_ref()
+    else {
+        panic!("expected a force-attack, got {def:#?}");
+    };
+    assert_eq!(*required_defender, TargetFilter::SelfRef);
+    assert_eq!(
+        *duration,
+        Duration::UntilEndOfNextTurnOf {
+            player: PlayerScope::ParentObjectTarget {
+                possession: crate::types::ability::PossessionAxis::Controller,
+            },
+        }
+    );
+    assert!(def.sub_ability.is_none(), "{def:#?}");
+}

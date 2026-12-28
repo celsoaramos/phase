@@ -9919,3 +9919,158 @@ fn revel_in_silence_face_has_no_coverage_gap() {
     let gaps = gaps_with_subtypes("Revel in Silence", &[], &["Instant"], &[], REVEL_IN_SILENCE);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// --- Gideon, Battle-Forged ---------------------------------------------------------
+
+const GIDEON_BATTLE_FORGED: &str = "+2: Up to one target creature an opponent controls attacks Gideon, Battle-Forged during its controller's next turn if able.\n+1: Until your next turn, target creature gains indestructible. Untap that creature.\n0: Until end of turn, Gideon, Battle-Forged becomes a 4/4 Human Soldier creature with indestructible that's still a planeswalker. Prevent all damage that would be dealt to him this turn.";
+
+/// Pass priority (declaring no attackers or blockers along the way) until
+/// `player` is asked to declare attackers on its own turn.
+fn advance_to_attacks_of(runner: &mut GameRunner, player: engine::types::player::PlayerId) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    for _ in 0..400 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::DeclareAttackers { player: p, .. } if *p == player => return,
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!(
+                "unexpected prompt: {other:?}; players {:?}",
+                runner
+                    .state()
+                    .players
+                    .iter()
+                    .map(|p| (p.id, p.life, p.library.len()))
+                    .collect::<Vec<_>>()
+            ),
+        };
+        runner.act(action).expect("advance the turn");
+    }
+    panic!("never reached the declare-attackers step of {player:?}");
+}
+
+fn must_attack_effects(runner: &GameRunner) -> usize {
+    use engine::types::ability::ContinuousModification;
+    use engine::types::statics::StaticMode;
+    runner
+        .state()
+        .transient_continuous_effects
+        .iter()
+        .filter(|ce| {
+            ce.modifications.iter().any(|m| {
+                matches!(
+                    m,
+                    ContinuousModification::AddStaticMode {
+                        mode: StaticMode::MustAttackDefender { .. }
+                    }
+                )
+            })
+        })
+        .count()
+}
+
+/// Gideon (P0) uses +2 on P2's creature (or on no creature). Returns the
+/// runner at P1's declare-attackers step plus Gideon, P1's and P2's creatures.
+fn gideon_plus_two(target_p2: bool) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 97);
+    sc.at_phase(Phase::PreCombatMain);
+    let gideon = sc
+        .add_planeswalker_from_oracle(
+            P0,
+            "Gideon, Battle-Forged",
+            "Gideon",
+            3,
+            GIDEON_BATTLE_FORGED,
+        )
+        .id();
+    let p1_bear = sc.add_creature(P1, "Bear One", 2, 2).id();
+    let p2_bear = sc.add_creature(PlayerId(2), "Bear Two", 2, 2).id();
+    for p in 0..3 {
+        for i in 0..4 {
+            sc.add_card_to_library_top(PlayerId(p), &format!("Card {p}-{i}"));
+        }
+    }
+    let mut runner = sc.build();
+    for id in [p1_bear, p2_bear] {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&id)
+            .unwrap()
+            .summoning_sick = false;
+    }
+    let targets: &[ObjectId] = if target_p2 { &[p2_bear] } else { &[] };
+    runner.activate(gideon, 0).target_objects(targets).resolve();
+    assert_eq!(runner.state().objects[&gideon].loyalty, Some(5));
+    advance_to_attacks_of(&mut runner, P1);
+    (runner, gideon, p1_bear, p2_bear)
+}
+
+fn declare_attacks(
+    runner: &mut GameRunner,
+    attacks: Vec<(ObjectId, engine::game::combat::AttackTarget)>,
+) -> bool {
+    runner
+        .act(engine::types::actions::GameAction::DeclareAttackers {
+            attacks,
+            bands: vec![],
+        })
+        .is_ok()
+}
+
+/// CR 508.1d + CR 611.2a + CR 109.4: Gideon's +2 makes the targeted creature
+/// attack Gideon during its controller's next turn: P1 (whose creature was
+/// not targeted) may skip attacking, while on P2's turn declaring no attack
+/// or attacking Gideon's controller breaks the requirement and attacking
+/// Gideon obeys it. The requirement ends with P2's turn.
+#[test]
+fn gideon_battle_forged_makes_the_target_attack_him_on_its_controllers_next_turn() {
+    use engine::game::combat::AttackTarget;
+    use engine::types::player::PlayerId;
+    let (mut runner, gideon, _p1_bear, p2_bear) = gideon_plus_two(true);
+    assert_eq!(must_attack_effects(&runner), 1);
+    assert!(declare_attacks(&mut runner, vec![]), "P1 is not bound");
+    advance_to_attacks_of(&mut runner, PlayerId(2));
+    assert!(!declare_attacks(&mut runner, vec![]));
+    assert!(!declare_attacks(
+        &mut runner,
+        vec![(p2_bear, AttackTarget::Player(P0))]
+    ));
+    assert!(declare_attacks(
+        &mut runner,
+        vec![(p2_bear, AttackTarget::Planeswalker(gideon))]
+    ));
+    // P0 has no creature, so the next declaration is P1's, a full turn later.
+    advance_to_attacks_of(&mut runner, P1);
+    assert_eq!(must_attack_effects(&runner), 0, "the window has ended");
+}
+
+/// Control: "up to one" — with no target, nothing is required of anyone.
+#[test]
+fn gideon_battle_forged_without_a_target_requires_nothing() {
+    use engine::types::player::PlayerId;
+    let (mut runner, ..) = gideon_plus_two(false);
+    assert_eq!(must_attack_effects(&runner), 0);
+    assert!(declare_attacks(&mut runner, vec![]));
+    advance_to_attacks_of(&mut runner, PlayerId(2));
+    assert!(declare_attacks(&mut runner, vec![]));
+}
+
+#[test]
+fn gideon_battle_forged_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Gideon, Battle-Forged",
+        &[],
+        &["Legendary", "Planeswalker"],
+        &["Gideon"],
+        GIDEON_BATTLE_FORGED,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
