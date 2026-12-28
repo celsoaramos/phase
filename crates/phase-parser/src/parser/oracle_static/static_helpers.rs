@@ -601,6 +601,61 @@ pub(crate) fn try_parse_commander_tax_life_replacement(
     )
 }
 
+/// CR 601.2b + CR 601.2f + CR 614.1c: a permanent granting an elective
+/// additional cost to the spells its controller casts, with the linked counter
+/// rider — Chorus of the Conclave: "As an additional cost to cast creature
+/// spells, you may pay any amount of mana. If you do, that creature enters with
+/// that many additional +1/+1 counters on it." Paying "any amount of mana" is
+/// paying {1} any number of times (one counter per payment), so the grant is a
+/// repeatable optional {1} instance; any mana pays a generic {1} (CR 107.4b).
+#[inline(never)]
+pub(crate) fn try_parse_granted_spell_additional_cost(
+    text: &str,
+    lower: &str,
+) -> Option<StaticDefinition> {
+    type VE<'a> = OracleError<'a>;
+    let (rest, _) = tag::<_, _, VE>("as an additional cost to cast ")
+        .parse(lower.trim())
+        .ok()?;
+    let (rest, type_text) = take_until::<_, _, VE>(" spells, you may pay any amount of mana")
+        .parse(rest)
+        .ok()?;
+    let (_, (_, _, _, _, counter_type, _, _, _)) = (
+        tag::<_, _, VE>(" spells, you may pay any amount of mana"),
+        tag(". if you do, that "),
+        alt((tag("creature"), tag("permanent"), tag("spell"))),
+        tag(" enters with that many additional "),
+        nom_primitives::parse_counter_type_typed,
+        tag(" counters on it"),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(rest)
+        .ok()?;
+    let (spell_filter, type_rest) = parse_type_phrase_folding(type_text);
+    if !type_rest.trim().is_empty() {
+        return None;
+    }
+    // CR 601.2a: only the static's controller casts the spells it grants the
+    // cost to ("you may pay").
+    let affected = apply_spell_keyword_subject_constraints(spell_filter, None, None, Vec::new());
+    Some(
+        StaticDefinition::new(StaticMode::GrantSpellAdditionalCost {
+            cost: Box::new(crate::types::ability::AdditionalCost::Optional {
+                cost: AbilityCost::Mana {
+                    cost: crate::types::mana::ManaCost::generic(1),
+                },
+                printed_additional_cost_ordinal: None,
+                repeatability: crate::types::ability::AdditionalCostRepeatability::Repeatable,
+            }),
+            entry_counter_per_payment: Some(counter_type),
+        })
+        .affected(affected)
+        .active_zones(vec![Zone::Battlefield])
+        .description(text.to_string()),
+    )
+}
+
 /// CR 115.1 + CR 601.2c + CR 601.2f: "for each target" (Hinata, Dawn-Crowned)
 /// and "for each <type phrase> it targets" (Battlefield Thaumaturge) count the
 /// distinct targets announced for the spell being cast, restricted to the type
@@ -669,6 +724,7 @@ fn parse_drawn_cards_spell_cost_modifier(lower: &str) -> Option<StaticDefinition
             spell_filter: Some(spell_filter),
             dynamic_count: None,
             reach: CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         })
         .affected(TargetFilter::Typed(TypedFilter::card())),
     )
@@ -1130,6 +1186,7 @@ pub(crate) fn try_parse_cost_modification(
         } else {
             CostReductionReach::SpillsToGeneric
         },
+        max_reduction: None,
     };
 
     // Build the affected filter for the static definition.

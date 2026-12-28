@@ -1044,6 +1044,7 @@ mod tests {
                     spell_filter: None,
                     dynamic_count: None,
                     reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                    max_reduction: None,
                 },
             }],
             "the quoted cost body must classify to a self ModifyCost AddStaticMode"

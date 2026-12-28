@@ -2741,6 +2741,7 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::AlternativeKeywordCost { .. }
         | StaticMode::ModifyCost { .. }
         | StaticMode::ImposeAdditionalCost { .. }
+        | StaticMode::GrantSpellAdditionalCost { .. }
         | StaticMode::ReduceAbilityCost { .. }
         | StaticMode::ReduceActionCost { .. }
         | StaticMode::ModifyActivationLimit { .. }

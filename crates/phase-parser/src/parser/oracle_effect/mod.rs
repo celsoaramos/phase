@@ -37877,6 +37877,60 @@ pub(crate) fn graveyard_permission_grant(
     }
 }
 
+/// CR 205.2a + CR 608.2c + CR 611.2a: "for each [nonland] card type, you may
+/// cast a spell of that type from among the exiled cards [without paying its
+/// mana cost]" (Aminatou's Augury) — a lingering grant over the pile whose
+/// casts must each take a distinct card type
+/// (`LingeringCastBudget::OnePerCardType`). Lands are never cast, so "nonland"
+/// names the same budget. The stated duration ("until end of turn") is stamped
+/// by the clause-duration seam, which keeps a lingering budget intact.
+#[inline(never)]
+pub(crate) fn try_parse_one_spell_per_card_type_cast(lower: &str) -> Option<Effect> {
+    type E<'a> = OracleError<'a>;
+    let (rest, (_, _, without_paying)) = (
+        (
+            tag::<_, _, E>("for each "),
+            opt(tag("nonland ")),
+            tag("card type, "),
+        ),
+        (
+            opt(tag("you may ")),
+            tag("cast a spell of that type from among "),
+            alt((
+                tag("the exiled cards"),
+                tag("those exiled cards"),
+                tag("those cards"),
+            )),
+        ),
+        opt(alt((
+            tag(" without paying its mana cost"),
+            tag(" without paying their mana costs"),
+        ))),
+    )
+        .parse(lower)
+        .ok()?;
+    let (rest, _) = opt(tag::<_, _, E>(".")).parse(rest).ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    Some(Effect::CastFromZone {
+        caster: TargetFilter::Controller,
+        target: TargetFilter::ExiledBySource,
+        without_paying_mana_cost: without_paying.is_some(),
+        mode: CardPlayMode::Cast,
+        cast_transformed: false,
+        alt_ability_cost: None,
+        constraint: None,
+        duration: None,
+        driver: CastFromZoneDriver::LingeringPermission {
+            budget: LingeringCastBudget::OnePerCardType,
+        },
+        mana_spend_permission: None,
+        additional_cost: None,
+        cast_cost_modifier: None,
+    })
+}
+
 /// CR 115.1a + CR 601.2a + CR 608.2g: Parse a per-opponent graveyard free
 /// cast target. The enclosing `for each opponent` fanout binds the paired
 /// player/object targets on the stack; this clause only provides the typed
@@ -51212,6 +51266,10 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
         return Some(effect);
     }
 
+    if let Some(effect) = try_parse_one_spell_per_card_type_cast(lower) {
+        return Some(effect);
+    }
+
     if let Some(effect) = try_parse_class_wide_graveyard_cast_grant(lower, ctx) {
         return Some(effect);
     }
@@ -62878,6 +62936,87 @@ pub(crate) fn parse_effect_chain_with_provenance(
     kind: AbilityKind,
 ) -> crate::parser::oracle_ir::history_provenance::Lowered<AbilityDefinition> {
     lower_ability_ir_with_provenance(&parse_ability_ir_standalone(text, kind))
+}
+
+/// nom combinator: "this effect doesn't affect <damage> that would be dealt
+/// by ", the exemption clause a prevention spell may add after its shield
+/// (Undergrowth). Returns whether the exemption names combat damage only.
+fn parse_prevention_exemption_head(input: &str) -> OracleResult<'_, PreventionScope> {
+    preceded(
+        (
+            tag("this effect "),
+            alt((tag("doesn't"), tag("does not"))),
+            tag(" affect "),
+        ),
+        terminated(
+            alt((
+                value(PreventionScope::CombatDamage, tag("combat damage")),
+                value(PreventionScope::AllDamage, tag("damage")),
+            )),
+            tag(" that would be dealt by "),
+        ),
+    )
+    .parse(input)
+}
+
+/// CR 615.1a + CR 608.2c: a prevention spell followed by an exemption for some
+/// sources — "Prevent all combat damage that would be dealt this turn. If this
+/// spell's additional cost was paid, this effect doesn't affect combat damage
+/// that would be dealt by red creatures." (Undergrowth). The exemption narrows
+/// the same shield: damage from the named sources is not prevented. When the
+/// exemption is gated on the spell's additional cost (CR 601.2b), the shield is
+/// built both ways and the gate chooses as the spell resolves.
+///
+/// Returns `None` unless the unit is exactly a single prevention instruction
+/// plus one exemption sentence whose damage class it covers, so every other
+/// line keeps its existing route.
+pub(crate) fn parse_prevention_with_exempt_sources(line: &str) -> Option<AbilityDefinition> {
+    let units = nom_primitives::split_sentence_units(line);
+    let [head, rider] = units.as_slice() else {
+        return None;
+    };
+    let (condition, exemption) = conditions::strip_additional_cost_conditional(rider);
+    let exemption_lower = exemption.trim().trim_end_matches('.').to_ascii_lowercase();
+    let (subject, exempt_scope) = parse_prevention_exemption_head(&exemption_lower).ok()?;
+    let exempt_sources =
+        crate::parser::oracle_replacement::parse_damage_source_subject_filter(subject.trim())?;
+
+    let shield = parse_effect_chain(head, AbilityKind::Spell);
+    if shield.sub_ability.is_some() || shield.condition.is_some() {
+        return None;
+    }
+    let mut exempted = shield.clone();
+    let Effect::PreventDamage {
+        scope,
+        damage_source_filter,
+        ..
+    } = exempted.effect.as_mut()
+    else {
+        return None;
+    };
+    // The exemption must stay within the shield's own damage class: an
+    // exemption for all damage on a combat-only shield, or the reverse, is
+    // not this shape.
+    if *scope != exempt_scope {
+        return None;
+    }
+    let not_exempt = TargetFilter::Not {
+        filter: Box::new(exempt_sources),
+    };
+    *damage_source_filter = Some(match damage_source_filter.take() {
+        None => not_exempt,
+        Some(existing) => TargetFilter::And {
+            filters: vec![existing, not_exempt],
+        },
+    });
+    Some(match condition {
+        None => exempted,
+        Some(condition) => {
+            exempted.condition = Some(condition);
+            exempted.else_ability = Some(Box::new(shield));
+            exempted
+        }
+    })
 }
 
 pub fn parse_effect_chain(text: &str, kind: AbilityKind) -> AbilityDefinition {
@@ -76161,7 +76300,12 @@ fn parse_resolution_unless_payer(input: &str) -> OracleResult<'_, TargetFilter> 
             // CR 118.12a: "unless any opponent pays ..." — every opponent of the
             // controller is polled in APNAP order; the first to pay prevents the
             // effect (Sword-Point Diplomacy).
-            value(TargetFilter::Opponent, tag("any opponent pays ")),
+            // CR 118.12a: "unless an opponent pays ..." — any one opponent may
+            // pay, so every opponent is polled the same way (Scarwood Bandits).
+            value(
+                TargetFilter::Opponent,
+                alt((tag("any opponent pays "), tag("an opponent pays "))),
+            ),
         )),
     )
     .parse(input)

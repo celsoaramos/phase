@@ -3141,6 +3141,7 @@ pub(crate) fn try_parse_cost_floor(text: &str, lower: &str) -> Option<StaticDefi
         // governs where an unmatched colored REDUCTION unit may go — never
         // engages here. Present only because the field is shared with Reduce.
         reach: CostReductionReach::SpillsToGeneric,
+        max_reduction: None,
     })
     .description(text.to_string());
 

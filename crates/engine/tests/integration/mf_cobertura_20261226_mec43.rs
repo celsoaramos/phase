@@ -7674,3 +7674,631 @@ fn rhystic_leading_unless_cards_have_no_coverage_gaps() {
         );
     }
 }
+
+const SCARWOOD_BANDITS: &str = "Forestwalk (This creature can't be blocked as long as defending player controls a Forest.)\n{2}{G}, {T}: Unless an opponent pays {2}, gain control of target artifact for as long as this creature remains on the battlefield.";
+
+/// Three players. P0 controls Scarwood Bandits and three Forests; P1 controls
+/// an artifact; P1 and P2 each control two Islands. P0 activates the Bandits at
+/// P1's artifact and each opponent answers with `pays(player)`. Returns who was
+/// asked, the artifact's controller after resolution, and its controller after
+/// the Bandits then leave the battlefield.
+fn scarwood_bandits(
+    pays: impl Fn(engine::types::player::PlayerId) -> bool,
+) -> (
+    Vec<engine::types::player::PlayerId>,
+    engine::types::player::PlayerId,
+    engine::types::player::PlayerId,
+) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let bandits = sc
+        .add_creature(P0, "Scarwood Bandits", 2, 2)
+        .from_oracle_text_with_keywords(&["Forestwalk"], SCARWOOD_BANDITS)
+        .id();
+    for _ in 0..3 {
+        sc.add_basic_land(P0, ManaColor::Green);
+    }
+    for player in [P1, p2] {
+        for _ in 0..2 {
+            sc.add_basic_land(player, ManaColor::Blue);
+        }
+    }
+    let relic = sc
+        .add_artifact_from_oracle(P1, "Brass Relic", "{T}: Add {C}.")
+        .id();
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&bandits)
+        .unwrap()
+        .summoning_sick = false;
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: bandits,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("activate the Bandits");
+    let mut asked = Vec::new();
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                targets: vec![TargetRef::Object(relic)],
+            },
+            WaitingFor::UnlessPayment { player, .. } => {
+                asked.push(*player);
+                GameAction::PayUnlessCost { pay: pays(*player) }
+            }
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    engine::game::layers::flush_layers(runner.state_mut());
+    let after_resolution = runner.state().objects[&relic].controller;
+    engine::game::zones::move_to_zone(
+        runner.state_mut(),
+        bandits,
+        Zone::Graveyard,
+        &mut Vec::new(),
+    );
+    engine::game::layers::flush_layers(runner.state_mut());
+    let after_leaving = runner.state().objects[&relic].controller;
+    (asked, after_resolution, after_leaving)
+}
+
+/// CR 118.12a + CR 611.2b: each opponent may pay; if none does, P0 controls the
+/// artifact until the Bandits leave the battlefield. One payment stops it.
+#[test]
+fn scarwood_bandits_steal_unless_an_opponent_pays() {
+    let p2 = engine::types::player::PlayerId(2);
+    assert_eq!(scarwood_bandits(|_| false), (vec![P1, p2], P0, P1));
+    assert_eq!(
+        scarwood_bandits(|player| player == p2),
+        (vec![P1, p2], P1, P1)
+    );
+}
+
+#[test]
+fn scarwood_bandits_has_no_coverage_gaps() {
+    assert!(gaps_with_subtypes(
+        "Scarwood Bandits",
+        &["Forestwalk"],
+        &["Creature"],
+        &["Human", "Rogue"],
+        SCARWOOD_BANDITS
+    )
+    .is_empty());
+}
+
+const MOONHOLD: &str = "Target player can't play lands this turn if {R} was spent to cast this spell and can't cast creature spells this turn if {W} was spent to cast this spell. (Do both if {R}{W} was spent.)";
+
+/// Three players. P0 casts Moonhold ({2}{R/W}) at P1, paying with exactly the
+/// given lands. Returns (P1 can't play lands, P1's flash creature is refused,
+/// P2 can't play lands).
+fn moonhold(lands: &[ManaColor]) -> (bool, bool, bool) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    for color in lands {
+        sc.add_basic_land(P0, *color);
+    }
+    let moonhold = sc
+        .add_spell_to_hand_from_oracle(P0, "Moonhold", false, MOONHOLD)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::RedWhite],
+            generic: 2,
+        })
+        .id();
+    let flash = sc
+        .add_creature_to_hand_from_oracle(P1, "Quick Bear", 2, 2, "Flash")
+        .with_keyword(Keyword::Flash)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&moonhold].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: moonhold,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("cast Moonhold");
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                targets: vec![TargetRef::Player(P1)],
+            },
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    engine::game::layers::flush_layers(runner.state_mut());
+    let lands_locked = |player| {
+        engine::game::static_abilities::player_has_static_other(
+            runner.state(),
+            player,
+            "CantPlayLand",
+        )
+    };
+    let (p1_lands, p2_lands) = (lands_locked(P1), lands_locked(p2));
+    runner
+        .act(GameAction::PassPriority)
+        .expect("P0 passes to P1");
+    let flash_card = runner.state().objects[&flash].card_id;
+    let creature_refused = runner
+        .act(GameAction::CastSpell {
+            object_id: flash,
+            card_id: flash_card,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .is_err();
+    (p1_lands, creature_refused, p2_lands)
+}
+
+/// CR 601.2h + CR 608.2c: each restriction reads its own color of mana spent;
+/// both apply when both colors were spent, and only the target is restricted.
+#[test]
+fn moonhold_restricts_by_the_colors_spent() {
+    use ManaColor::{Blue, Red, White};
+    assert_eq!(moonhold(&[Red, Blue, Blue]), (true, false, false));
+    assert_eq!(moonhold(&[White, Blue, Blue]), (false, true, false));
+    assert_eq!(moonhold(&[Red, White, Blue]), (true, true, false));
+}
+
+#[test]
+fn moonhold_has_no_coverage_gaps() {
+    assert!(gaps_with_subtypes("Moonhold", &[], &["Instant"], &[], MOONHOLD).is_empty());
+}
+
+const UNDERGROWTH: &str = "As an additional cost to cast this spell, you may pay {2}{R}.\nPrevent all combat damage that would be dealt this turn. If this spell's additional cost was paid, this effect doesn't affect combat damage that would be dealt by red creatures.";
+
+/// Three players. P0 controls a red 3/3 and a green 2/2 plus four lands; P0
+/// casts Undergrowth ({G}), paying the {2}{R} additional cost when `kicked`,
+/// then both creatures attack P1 unblocked. Returns P1's life after combat.
+fn undergrowth(kicked: bool) -> i32 {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let red = sc
+        .add_creature(P0, "Red Brute", 3, 3)
+        .with_color(vec![ManaColor::Red])
+        .id();
+    let green = sc
+        .add_creature(P0, "Green Bear", 2, 2)
+        .with_color(vec![ManaColor::Green])
+        .id();
+    sc.add_basic_land(P0, ManaColor::Green);
+    for _ in 0..3 {
+        sc.add_basic_land(P0, ManaColor::Red);
+    }
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Undergrowth", true, UNDERGROWTH)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 0,
+        })
+        .id();
+    let mut runner = sc.build();
+    for id in [red, green] {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&id)
+            .unwrap()
+            .summoning_sick = false;
+    }
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("cast Undergrowth");
+    for _ in 0..20 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::OptionalCostChoice { .. } => GameAction::DecideOptionalCost {
+                index: if kicked { 0 } else { 1 },
+            },
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (red, AttackTarget::Player(P1)),
+            (green, AttackTarget::Player(P1)),
+        ])
+        .expect("attack declared");
+    for _ in 0..40 {
+        let state = runner.state();
+        if state.phase == Phase::PostCombatMain && state.stack.is_empty() {
+            break;
+        }
+        let action = match &state.waiting_for {
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt in combat: {other:?}"),
+        };
+        runner.act(action).expect("answer");
+    }
+    runner.life(P1)
+}
+
+/// CR 615.1a + CR 601.2b: unpaid, every attacker's combat damage is
+/// prevented; paid, the red creature's damage gets through and the green
+/// creature's is still prevented.
+#[test]
+fn undergrowth_exempts_red_creatures_only_when_kicked() {
+    assert_eq!(undergrowth(false), 20);
+    assert_eq!(undergrowth(true), 17);
+}
+
+#[test]
+fn undergrowth_has_no_coverage_gaps() {
+    assert!(gaps_with_subtypes("Undergrowth", &[], &["Instant"], &[], UNDERGROWTH).is_empty());
+}
+
+const VALIANT_CHANGELING: &str = "This spell costs {1} less to cast for each creature type among creatures you control. This effect can't reduce the amount of mana this spell costs by more than {5}.\nChangeling (This card is every creature type.)\nDouble strike";
+const SPHERE_OF_RESISTANCE: &str = "Spells cost {1} more to cast.";
+
+/// Three players. P1 controls three Spheres of Resistance, so Valiant
+/// Changeling ({3}{W}{W}) costs {6}{W}{W} before its own reduction. P0
+/// controls six Plains and `ally` (a changeling, or a two-type creature), and
+/// casts Valiant Changeling. Returns how many Plains stay untapped, or `None`
+/// if the spell could not be cast.
+fn valiant_changeling(ally_is_changeling: bool) -> Option<usize> {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    if ally_is_changeling {
+        sc.add_creature(P0, "Shapeshifter Ally", 1, 1)
+            .from_oracle_text_with_keywords(
+                &["Changeling"],
+                "Changeling (This card is every creature type.)",
+            );
+    } else {
+        sc.add_creature(P0, "Elf Warrior", 1, 1)
+            .with_subtypes(vec!["Elf", "Warrior"]);
+    }
+    for i in 0..3 {
+        sc.add_artifact_from_oracle(
+            P1,
+            &format!("Sphere of Resistance {i}"),
+            SPHERE_OF_RESISTANCE,
+        );
+    }
+    let plains: Vec<ObjectId> = (0..6)
+        .map(|_| sc.add_basic_land(P0, ManaColor::White))
+        .collect();
+    let spell = sc
+        .add_creature_to_hand_from_oracle(P0, "Valiant Changeling", 3, 3, VALIANT_CHANGELING)
+        .from_oracle_text_with_keywords(&["Changeling", "Double strike"], VALIANT_CHANGELING)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White, ManaCostShard::White],
+            generic: 3,
+        })
+        .id();
+    let mut runner = sc.build();
+    // CR 205.3m + CR 702.73a: the game's creature-type list (loaded from the
+    // card database in a real game) is what a changeling is every type of.
+    runner.state_mut().all_creature_types = [
+        "Elf",
+        "Warrior",
+        "Human",
+        "Wizard",
+        "Goblin",
+        "Soldier",
+        "Cleric",
+        "Shapeshifter",
+    ]
+    .map(String::from)
+    .to_vec();
+    engine::game::layers::flush_layers(runner.state_mut());
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .ok()?;
+    for _ in 0..20 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).ok()?;
+    }
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Battlefield);
+    Some(
+        plains
+            .iter()
+            .filter(|id| !runner.state().objects[id].tapped)
+            .count(),
+    )
+}
+
+/// CR 601.2f + CR 118.7a: a changeling ally gives every creature type, but the
+/// reduction stops at {5}: {6}{W}{W} → {1}{W}{W}, three of six Plains tapped.
+/// Control: two creature types reduce by {2}, so the {4}{W}{W} total taps all six.
+#[test]
+fn valiant_changeling_reduction_stops_at_five() {
+    assert_eq!(valiant_changeling(true), Some(3));
+    assert_eq!(valiant_changeling(false), Some(0));
+}
+
+#[test]
+fn valiant_changeling_has_no_coverage_gaps() {
+    assert!(gaps_with_subtypes(
+        "Valiant Changeling",
+        &["Changeling", "Double strike"],
+        &["Creature"],
+        &["Shapeshifter"],
+        VALIANT_CHANGELING
+    )
+    .is_empty());
+}
+
+// ── Chorus of the Conclave ─────────────────────────────────────────────────
+// CR 601.2b + CR 601.2f + CR 614.1c: "As an additional cost to cast creature
+// spells, you may pay any amount of mana. If you do, that creature enters with
+// that many additional +1/+1 counters on it." Paying N extra mana is paying
+// {1} N times; the creature enters with N counters.
+
+const CHORUS_OF_THE_CONCLAVE: &str = "Forestwalk (This creature can't be blocked as long as defending player controls a Forest.)\nAs an additional cost to cast creature spells, you may pay any amount of mana. If you do, that creature enters with that many additional +1/+1 counters on it.";
+
+/// Casts Grizzly Bears with five Forests while `chorus_controller` controls
+/// Chorus of the Conclave, paying the granted cost `payments` times when it is
+/// offered. Returns (whether the cost was offered, +1/+1 counters on the
+/// Bears, untapped Forests).
+fn chorus_of_the_conclave(
+    chorus_controller: engine::types::player::PlayerId,
+    payments: u32,
+) -> (bool, u32, usize) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 48);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature(chorus_controller, "Chorus of the Conclave", 3, 8)
+        .from_oracle_text_with_keywords(&["Forestwalk"], CHORUS_OF_THE_CONCLAVE);
+    let forests: Vec<ObjectId> = (0..5)
+        .map(|_| sc.add_basic_land(P0, ManaColor::Green))
+        .collect();
+    let bears = sc
+        .add_creature_to_hand_from_oracle(P0, "Grizzly Bears", 2, 2, "")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        })
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&bears].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: bears,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("Grizzly Bears can be cast");
+    let mut offered = false;
+    let mut paid = 0;
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::OptionalCostChoice { .. } => {
+                offered = true;
+                let pay = paid < payments;
+                paid += u32::from(pay);
+                GameAction::DecideOptionalCost {
+                    index: if pay { 0 } else { 1 },
+                }
+            }
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("the cast proceeds");
+    }
+    let bears_obj = &runner.state().objects[&bears];
+    assert_eq!(bears_obj.zone, Zone::Battlefield);
+    (
+        offered,
+        bears_obj
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+        forests
+            .iter()
+            .filter(|id| !runner.state().objects[id].tapped)
+            .count(),
+    )
+}
+
+#[test]
+fn chorus_of_the_conclave_mana_paid_becomes_counters() {
+    // Three extra mana: {1}{G} + {3} taps all five Forests, three counters.
+    assert_eq!(chorus_of_the_conclave(P0, 3), (true, 3, 0));
+    // Control: declining pays only {1}{G} and adds no counter.
+    assert_eq!(chorus_of_the_conclave(P0, 0), (true, 0, 3));
+    // CR 601.2a: an opponent's Chorus grants nothing to this player's spells.
+    assert_eq!(chorus_of_the_conclave(P1, 3), (false, 0, 3));
+}
+
+#[test]
+fn chorus_of_the_conclave_has_no_coverage_gaps() {
+    assert!(gaps_with_subtypes(
+        "Chorus of the Conclave",
+        &["Forestwalk"],
+        &["Creature"],
+        &["Dryad"],
+        CHORUS_OF_THE_CONCLAVE
+    )
+    .is_empty());
+}
+
+const AMINATOUS_AUGURY: &str = "Exile the top eight cards of your library. You may put a land card from among them onto the battlefield. Until end of turn, for each nonland card type, you may cast a spell of that type from among the exiled cards without paying its mana cost.";
+
+/// Drives the runner through every prompt until P0 holds priority on an empty
+/// stack, accepting each optional choice and picking the first offered card.
+fn settle_with_first_choices(runner: &mut GameRunner) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                GameAction::PassPriority
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .find(|action| !matches!(action, GameAction::Concede { .. }))
+                .expect("the prompt offers an action"),
+        };
+        runner.act(action).expect("the game proceeds");
+    }
+    panic!("the game did not settle");
+}
+
+fn castable(runner: &GameRunner, object: ObjectId) -> bool {
+    engine::ai_support::legal_actions(runner.state())
+        .iter()
+        .any(|action| matches!(
+            action,
+            engine::types::actions::GameAction::CastSpell { object_id, .. } if *object_id == object
+        ))
+}
+
+fn cast_free(runner: &mut GameRunner, object: ObjectId) {
+    let card_id = runner.state().objects[&object].card_id;
+    runner
+        .act(engine::types::actions::GameAction::CastSpell {
+            object_id: object,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("the exiled card can be cast");
+    settle_with_first_choices(runner);
+    assert_eq!(runner.state().objects[&object].zone, Zone::Battlefield);
+}
+
+/// CR 205.2a + CR 608.2c: Aminatou's Augury lets its caster cast one spell of
+/// each card type from the exiled cards for free. An artifact creature counts
+/// as either type, so after it and a creature are cast a second creature has
+/// no type left, while an instant and a sorcery still do.
+#[test]
+fn aminatous_augury_casts_one_spell_per_card_type() {
+    let mut sc = GameScenario::new_n_player(2, 48);
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..7 {
+        sc.add_basic_land(P0, ManaColor::Blue);
+    }
+    let augury = sc
+        .add_spell_to_hand_from_oracle(P0, "Aminatou's Augury", false, AMINATOUS_AUGURY)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 6,
+        })
+        .id();
+    // Staged bottom-up: the last card added is the top of the library.
+    sc.add_land_to_library_top(P0, "Island");
+    let island_b = sc.add_land_to_library_top(P0, "Island").id();
+    let island_a = sc.add_land_to_library_top(P0, "Island").id();
+    let sorcery = sc.add_spell_to_library_top(P0, "Divination", false).id();
+    let instant = sc.add_spell_to_library_top(P0, "Opt", true).id();
+    let giant = sc.add_creature_to_library_top(P0, "Hill Giant", 3, 3).id();
+    let bears = sc
+        .add_creature_to_library_top(P0, "Grizzly Bears", 2, 2)
+        .id();
+    let ornithopter = sc
+        .add_creature_to_library_top(P0, "Ornithopter", 0, 2)
+        .as_artifact_creature()
+        .id();
+    let forest = sc.add_land_to_library_top(P0, "Forest").id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&augury].card_id;
+    runner
+        .act(engine::types::actions::GameAction::CastSpell {
+            object_id: augury,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("Aminatou's Augury can be cast");
+    settle_with_first_choices(&mut runner);
+
+    // CR 608.2d: "a land card" puts exactly one of the exiled lands onto the
+    // battlefield; the other permanents stay exiled.
+    let lands_entered = [forest, island_a, island_b]
+        .iter()
+        .filter(|land| runner.state().objects[*land].zone == Zone::Battlefield)
+        .count();
+    assert_eq!(
+        lands_entered, 1,
+        "exactly one land card is put onto the battlefield"
+    );
+    for card in [ornithopter, bears, giant, instant, sorcery] {
+        assert_eq!(runner.state().objects[&card].zone, Zone::Exile);
+        assert!(
+            castable(&runner, card),
+            "every nonland card starts castable"
+        );
+    }
+
+    cast_free(&mut runner, ornithopter);
+    assert!(castable(&runner, bears), "a creature slot is still open");
+    cast_free(&mut runner, bears);
+    assert!(
+        !castable(&runner, giant),
+        "artifact and creature are both taken: no type is left for Hill Giant"
+    );
+    assert!(castable(&runner, instant), "the instant type is still open");
+    assert!(castable(&runner, sorcery), "the sorcery type is still open");
+}
+
+#[test]
+fn aminatous_augury_has_no_coverage_gaps() {
+    assert!(gaps_with_subtypes(
+        "Aminatou's Augury",
+        &[],
+        &["Sorcery"],
+        &[],
+        AMINATOUS_AUGURY
+    )
+    .is_empty());
+}

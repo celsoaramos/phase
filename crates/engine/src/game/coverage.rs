@@ -145,6 +145,11 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             | StaticMode::AdditionalLandDrop { .. }
             | StaticMode::ModifyCost { .. }
             | StaticMode::ImposeAdditionalCost { .. }
+            // CR 601.2b + CR 614.1c: runtime enforcement is
+            // `casting_costs::effective_granted_additional_cost_instances`
+            // (offered while casting) and the entry-counter seed in
+            // `stack.rs` (applied as the paid spell enters).
+            | StaticMode::GrantSpellAdditionalCost { .. }
             | StaticMode::DefilerCostReduction { .. }
             | StaticMode::CantPayCost { .. }
             // CR 701.21a: CantSacrifice carries `who` + the per-permanent
@@ -4594,6 +4599,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 CastFromZoneDriver::LingeringPermission {
                     budget: LingeringCastBudget::SharedSingleCast,
                 } => d.push(("cast budget".into(), "shared single cast".into())),
+                CastFromZoneDriver::LingeringPermission {
+                    budget: LingeringCastBudget::OnePerCardType,
+                } => d.push(("cast budget".into(), "one per card type".into())),
                 CastFromZoneDriver::LingeringPermission {
                     budget: LingeringCastBudget::PerObject,
                 }
@@ -9907,8 +9915,10 @@ impl PileCastRoutes {
         match effect {
             Effect::CastFromZone { target, driver, .. } if target.references_exiled_by_source() => {
                 match driver {
+                    // CR 205.2a: a per-card-type budget is a shared budget too.
                     CastFromZoneDriver::LingeringPermission {
-                        budget: LingeringCastBudget::SharedSingleCast,
+                        budget:
+                            LingeringCastBudget::SharedSingleCast | LingeringCastBudget::OnePerCardType,
                     } => self.shared_budget_casts += 1,
                     CastFromZoneDriver::LingeringPermission {
                         budget: LingeringCastBudget::PerObject,
@@ -15809,6 +15819,10 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                         && effective_lower.contains("from the command zone")
                 }
             },
+            StaticMode::GrantSpellAdditionalCost { .. } => {
+                effective_lower.contains("as an additional cost to cast")
+                    && effective_lower.contains("spells")
+            }
             StaticMode::CantBeCountered => effective_lower.contains("can't be countered"),
             StaticMode::CantBeCopied => effective_lower.contains("can't be copied"),
             // CR 113.6e + CR 601.2c: "you can't choose … as this spell's target".
@@ -19910,6 +19924,7 @@ mod tests {
             dynamic_count: Some(QuantityRef::SharedCardTypes {
                 source: CardTypeSetSource::ExiledBySource,
             }),
+            max_reduction: None,
         });
         let with_object_count = StaticDefinition::new(StaticMode::ModifyCost {
             mode: CostModifyMode::Reduce,
@@ -19919,6 +19934,7 @@ mod tests {
             dynamic_count: Some(QuantityRef::ObjectCount {
                 filter: TargetFilter::Typed(TypedFilter::card()),
             }),
+            max_reduction: None,
         });
         let no_dynamic_count = StaticDefinition::new(StaticMode::ModifyCost {
             mode: CostModifyMode::Reduce,
@@ -19926,6 +19942,7 @@ mod tests {
             spell_filter: None,
             reach: CostReductionReach::SpillsToGeneric,
             dynamic_count: None,
+            max_reduction: None,
         });
         // CR 601.2f + CR 118.7: the ability-cost sibling carries the same axis.
         let reduce_ability = StaticDefinition::new(StaticMode::ReduceAbilityCost {

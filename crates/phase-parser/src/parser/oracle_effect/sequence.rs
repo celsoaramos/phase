@@ -3230,6 +3230,12 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
                                             remainder_trimmed,
                                         )
                                     })
+                                    .or_else(|| {
+                                        player_restriction_conjunct_prepend(
+                                            before_and,
+                                            remainder_trimmed,
+                                        )
+                                    })
                             {
                                 push_clause_chunk(
                                     &mut chunks,
@@ -6323,6 +6329,49 @@ fn untap_restriction_conjunct_prepend(before_and: &str, remainder_trimmed: &str)
         return None;
     }
     continuous_grant_subject_prepend(before_and)
+}
+
+/// nom combinator: the negated modal of a restriction predicate ("can't ",
+/// "cannot "), in either apostrophe form.
+fn parse_cant_modal(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        alt((
+            tag::<_, _, OracleError<'_>>("can't "),
+            tag("can\u{2019}t "),
+            tag("cannot "),
+        )),
+    )
+    .parse(input)
+}
+
+/// CR 608.2c: "<target player> can't <A> [this turn] [if …] and can't <B> …"
+/// (Moonhold) is two restrictions on one player, each with its own gate. The
+/// second conjunct has no subject of its own and is not verb-headed, so the
+/// bare-and logic keeps the sentence whole and its two restrictions fuse into
+/// one unreadable clause. Split here and restate the player as the anaphor
+/// "that player", which names the same targeted player in the second clause,
+/// exactly as the two-sentence wording does.
+#[inline(never)]
+fn player_restriction_conjunct_prepend(
+    before_and: &str,
+    remainder_trimmed: &str,
+) -> Option<String> {
+    type E<'a> = OracleError<'a>;
+    let before_lower = before_and.trim().to_ascii_lowercase();
+    (
+        alt((
+            tag::<_, _, E>("target player "),
+            tag("target opponent "),
+            tag("that player "),
+        )),
+        parse_cant_modal,
+    )
+        .parse(before_lower.as_str())
+        .ok()?;
+    let remainder_lower = remainder_trimmed.to_ascii_lowercase();
+    parse_cant_modal(remainder_lower.as_str()).ok()?;
+    Some("that player ".to_string())
 }
 
 /// CR 508.4 + CR 611.2a: "<it | that creature | they | …> enter(s) tapped and

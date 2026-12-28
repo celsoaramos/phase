@@ -1211,6 +1211,7 @@ pub(crate) fn parse_commander_cost_modification(
             spell_filter: Some(spell_filter),
             dynamic_count,
             reach: CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         })
         // CR 903.3d: "your commander" is a commander its owner — the source's
         // controller — casts.

@@ -83,6 +83,7 @@ fn conspiracy_card_face(name: &str, hidden_agenda: bool) -> CardFace {
                 spell_filter: Some(TargetFilter::HasChosenName),
                 dynamic_count: None,
                 reach: CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             })
             .affected(TargetFilter::Typed(
                 TypedFilter::card().controller(ControllerRef::You),

@@ -1560,6 +1560,13 @@ pub enum StaticMode {
             skip_serializing_if = "CostReductionReach::is_spills_to_generic"
         )]
         reach: CostReductionReach,
+        /// CR 601.2f + CR 118.7a: the most generic mana this modifier may remove
+        /// — "This effect can't reduce the amount of mana this spell costs by
+        /// more than {5}" (Valiant Changeling). Bounds the reduction's total
+        /// (`amount` × `dynamic_count`), not the spell's final cost. Only
+        /// meaningful for `Reduce`; `None` is uncapped.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_reduction: Option<u32>,
     },
     /// CR 601.2f + CR 118.8: Imposes an additional non-mana cost on spells or
     /// spells matching `spell_filter`. Distinct from [`StaticMode::ModifyCost`],
@@ -1570,6 +1577,25 @@ pub enum StaticMode {
         cost: super::ability::AbilityCost,
         spell_filter: Option<TargetFilter>,
         action: AdditionalCostTaxAction,
+    },
+    /// CR 601.2b + CR 601.2f: Grants each spell matching the definition's
+    /// `affected` filter an additional cost its caster may choose to pay while
+    /// casting it — Chorus of the Conclave: "As an additional cost to cast
+    /// creature spells, you may pay any amount of mana." Distinct from
+    /// [`StaticMode::ImposeAdditionalCost`], a mandatory tax folded into the
+    /// total cost: this grant is an elective instance in the cast's CR 601.2b
+    /// announcement queue, naming this permanent as its grant source. The
+    /// spell filter lives in `affected`, as for [`StaticMode::CastWithKeyword`].
+    GrantSpellAdditionalCost {
+        /// Boxed: `StaticMode` rides inline in game state moved by value, and
+        /// an `AdditionalCost` would widen every static mode.
+        cost: Box<super::ability::AdditionalCost>,
+        /// CR 614.1c + CR 122.6: the linked "If you do, that creature enters
+        /// with that many additional [counter] counters on it" — one counter of
+        /// this type per payment. Fixed by the payment and carried on the spell,
+        /// so it holds even if this permanent leaves before the spell resolves.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entry_counter_per_payment: Option<super::counter::CounterType>,
     },
     /// CR 601.2f + CR 118.7: Modifies the generic mana cost of activated abilities
     /// matching a keyword type, in the direction given by `mode`.
@@ -3024,6 +3050,7 @@ pub enum StaticModeKind {
     AlternativeKeywordCost,
     ModifyCost,
     ImposeAdditionalCost,
+    GrantSpellAdditionalCost,
     ReduceAbilityCost,
     ReduceActionCost,
     ModifyActivationLimit,
@@ -3231,6 +3258,7 @@ impl StaticMode {
             StaticMode::AlternativeKeywordCost { .. } => StaticModeKind::AlternativeKeywordCost,
             StaticMode::ModifyCost { .. } => StaticModeKind::ModifyCost,
             StaticMode::ImposeAdditionalCost { .. } => StaticModeKind::ImposeAdditionalCost,
+            StaticMode::GrantSpellAdditionalCost { .. } => StaticModeKind::GrantSpellAdditionalCost,
             StaticMode::ReduceAbilityCost { .. } => StaticModeKind::ReduceAbilityCost,
             StaticMode::ReduceActionCost { .. } => StaticModeKind::ReduceActionCost,
             StaticMode::ModifyActivationLimit { .. } => StaticModeKind::ModifyActivationLimit,
@@ -3429,6 +3457,7 @@ impl StaticMode {
             | StaticMode::AlternativeKeywordCost { .. }
             | StaticMode::ModifyCost { .. }
             | StaticMode::ImposeAdditionalCost { .. }
+            | StaticMode::GrantSpellAdditionalCost { .. }
             | StaticMode::ReduceAbilityCost { .. }
             | StaticMode::ReduceActionCost { .. }
             | StaticMode::ModifyActivationLimit { .. }
@@ -3541,15 +3570,19 @@ impl StaticMode {
 
 /// O(1) presence index over [`StaticModeKind`] discriminants, populated as a byproduct of the
 /// layers pipeline. Answers "does any functioning static of kind K exist?" without an
-/// O(battlefield) scan. Backed by a fixed-size `bool` array indexed by `kind as usize`.
+/// O(battlefield) scan. Backed by a fixed-size bit set indexed by `kind as usize`: it rides
+/// inline in `GameState`, which is moved by value, so one bit per kind (not one byte) keeps a
+/// new kind from widening that frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StaticModePresence([bool; StaticModeKind::COUNT]);
+pub struct StaticModePresence([u64; STATIC_MODE_PRESENCE_WORDS]);
+
+const STATIC_MODE_PRESENCE_WORDS: usize = StaticModeKind::COUNT.div_ceil(u64::BITS as usize);
 
 impl StaticModePresence {
     /// All-false. Only used inside the layers-pipeline refresh fold, which rebuilds the index
     /// wholesale from the same iterator its consumers would scan.
     pub fn empty() -> Self {
-        StaticModePresence([false; StaticModeKind::COUNT])
+        StaticModePresence([0; STATIC_MODE_PRESENCE_WORDS])
     }
 
     /// All-true conservative default. Used before the first layers flush makes the index
@@ -3558,17 +3591,25 @@ impl StaticModePresence {
     /// costs at most one redundant scan; a false negative would be a correctness bug and is
     /// impossible in the all-true state.
     pub fn all_present() -> Self {
-        StaticModePresence([true; StaticModeKind::COUNT])
+        StaticModePresence([u64::MAX; STATIC_MODE_PRESENCE_WORDS])
     }
 
     /// Marks `kind` as present.
     pub fn insert(&mut self, kind: StaticModeKind) {
-        self.0[kind as usize] = true;
+        let (word, bit) = Self::slot(kind);
+        self.0[word] |= bit;
     }
 
     /// Returns whether any functioning static of `kind` is currently indexed as present.
     pub fn contains(&self, kind: StaticModeKind) -> bool {
-        self.0[kind as usize]
+        let (word, bit) = Self::slot(kind);
+        self.0[word] & bit != 0
+    }
+
+    fn slot(kind: StaticModeKind) -> (usize, u64) {
+        let index = kind as usize;
+        let bits = u64::BITS as usize;
+        (index / bits, 1u64 << (index % bits))
     }
 }
 
@@ -3765,6 +3806,7 @@ impl Hash for StaticMode {
             // These are never used as HashMap keys (handled by is_data_carrying_static).
             StaticMode::ModifyCost { .. }
             | StaticMode::ImposeAdditionalCost { .. }
+            | StaticMode::GrantSpellAdditionalCost { .. }
             | StaticMode::CantPayCost { .. }
             | StaticMode::CantSacrifice { .. }
             | StaticMode::DefilerCostReduction { .. }
@@ -3846,6 +3888,7 @@ impl StaticMode {
             | StaticMode::AlternativeKeywordCost { .. }
             | StaticMode::ModifyCost { .. }
             | StaticMode::ImposeAdditionalCost { .. }
+            | StaticMode::GrantSpellAdditionalCost { .. }
             | StaticMode::ReduceAbilityCost { .. }
             | StaticMode::ReduceActionCost { .. }
             | StaticMode::ModifyActivationLimit { .. }
@@ -4038,6 +4081,7 @@ impl fmt::Display for StaticMode {
                 AdditionalCostTaxAction::Cast => write!(f, "ImposeAdditionalCastCost"),
                 AdditionalCostTaxAction::CommanderTax => write!(f, "CommanderTaxCost"),
             },
+            StaticMode::GrantSpellAdditionalCost { .. } => write!(f, "GrantSpellAdditionalCost"),
             StaticMode::ReduceAbilityCost {
                 mode,
                 keyword,
@@ -4607,6 +4651,7 @@ impl FromStr for StaticMode {
                 spell_filter: None,
                 dynamic_count: None,
                 reach: CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             },
             s if s.starts_with("ReduceAbilityCost(") => {
                 // Parse "ReduceAbilityCost([+|-]keyword,amount[,minimum_mana])".
@@ -4737,6 +4782,7 @@ impl FromStr for StaticMode {
                 spell_filter: None,
                 dynamic_count: None,
                 reach: CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             },
             // CR 601.2f: Cost-floor static (Trinisphere class). Legacy unit-string
             // defaults to a zero floor — meaningful instances are constructed via
@@ -4747,6 +4793,7 @@ impl FromStr for StaticMode {
                 spell_filter: None,
                 dynamic_count: None,
                 reach: CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             },
             "CantPayCost" => StaticMode::CantPayCost {
                 who: ProhibitionScope::AllPlayers,
@@ -5558,6 +5605,7 @@ fn deserialize_legacy_cost_modify_string(s: &str) -> Option<StaticMode> {
         spell_filter: None,
         dynamic_count: None,
         reach: CostReductionReach::SpillsToGeneric,
+        max_reduction: None,
     })
 }
 
@@ -5602,6 +5650,7 @@ fn deserialize_legacy_modify_cost_object(
                 spell_filter: payload.spell_filter,
                 dynamic_count: payload.dynamic_count,
                 reach: payload.reach,
+                max_reduction: None,
             }
         }),
     )
@@ -6654,6 +6703,7 @@ mod tests {
                     spell_filter: None,
                     dynamic_count: None,
                     reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                    max_reduction: None,
                 }
             );
         }
@@ -6731,6 +6781,7 @@ mod tests {
                     spell_filter: None,
                     dynamic_count: None,
                     reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+                    max_reduction: None,
                 }
             );
         }

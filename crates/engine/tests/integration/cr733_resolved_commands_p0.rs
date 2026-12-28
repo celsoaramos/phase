@@ -62,6 +62,28 @@ fn authority_matrix() -> Value {
             "classification": "out_of_reachable_closure",
             "reason": "Serde-skipped presentation counter written only by the action boundary (advance_priority_window), the concession departure, takeback, the between-games carry and the payment-recovery shadow hydration; no ability-cost, mana-ability or replacement-resolution writer."
         }));
+    // The compressed P0 snapshot also predates the per-grant card-type budget of
+    // a "one spell of each card type" exile-cast grant (Aminatou's Augury). Like
+    // its sibling `exile_play_single_use_consumed`, it is keyed by the grant's
+    // single-use group: the grant's resolution registers the group, a cast
+    // through it records that spell's card types, and the end-of-turn prune
+    // retires the group with its permissions.
+    matrix["fields"]
+        .as_array_mut()
+        .expect("CR733 authority matrix must contain a fields array")
+        .push(serde_json::json!({
+            "field": "exile_cast_card_type_budgets",
+            "classification": "proposed_authority",
+            "authority_status": "proposed_p2_seam",
+            "owning_module": "crates/engine/src/game/continuous_effects.rs (P2, new)",
+            "final_authority": "crate::game::continuous_effects::apply_resolved_modifier_edit (P2, new)",
+            "command_family": "Continuous/replacement/delayed effect",
+            "command_scopes": [{
+                "family": "Continuous/replacement/delayed effect",
+                "scope": "exact modifier/restriction registration or retirement by its reserved identity."
+            }],
+            "composition_policy": "keyed registry edit; preserve independent modifiers and never replace a registry container."
+        }));
     // The compressed P0 snapshot also predates the per-player record of the
     // creatures that attacked during that player's last turn. Like its sibling
     // `attacked_defenders_last_turn`, it is written only by the cleanup snapshot

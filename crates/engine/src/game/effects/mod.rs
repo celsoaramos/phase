@@ -165,8 +165,8 @@ pub mod exchange_control;
 // `intensify.rs`, so `intensify.rs` stays implementation-only).
 pub mod cloak;
 pub mod exchange_life;
-pub mod exchange_stat;
 pub mod exchange_life_totals;
+pub mod exchange_stat;
 pub mod exile_face_down_pile;
 pub mod exile_from_top_until;
 pub mod exile_top;
@@ -14864,6 +14864,7 @@ fn static_mode_reads_filter_population(
         StaticMode::ImposeAdditionalCost {
             cost, spell_filter, ..
         } => has_cost(cost) || spell_filter.as_ref().is_some_and(has_filter),
+        StaticMode::GrantSpellAdditionalCost { cost, .. } => cost.ability_costs().any(has_cost),
         StaticMode::ReduceAbilityCost {
             dynamic_count,
             activator,
@@ -20209,11 +20210,22 @@ fn bind_parent_player_targets_for_tracked_set_grantee(
     );
 }
 
+/// Whether `effect` reads the chain's tracked set itself, so a producer's
+/// results must not be forwarded to it as targets.
+///
+/// CR 608.2c + CR 608.2d: "put a land card from among them onto the
+/// battlefield" after an exile of the top cards (Aminatou's Augury) is a
+/// choice of one member matching the filter, made as the instruction
+/// resolves. Forwarding every exiled card as a target would move them all,
+/// whatever their type.
 fn effect_uses_implicit_tracked_set_targets(effect: &Effect) -> bool {
     grant_reads_published_set_only(effect)
         || matches!(
             effect,
-            Effect::GrantCastingPermission {
+            Effect::ChangeZone {
+                target: TargetFilter::TrackedSetFiltered { .. },
+                ..
+            } | Effect::GrantCastingPermission {
                 target: TargetFilter::TrackedSet { .. },
                 ..
             } | Effect::CastCopyOfCard {
@@ -69565,6 +69577,7 @@ mod tests {
                         spell_filter: Some(filter),
                         dynamic_count: None,
                         reach: CostReductionReach::SpillsToGeneric,
+                        max_reduction: None,
                     })
                 })),
             ),

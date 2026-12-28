@@ -9399,6 +9399,7 @@ fn scan_resolved_continuous_static(
             mode: _,
             amount: _,
             reach: _,
+            max_reduction: _,
         } => {
             let mut acc = Axes::NONE;
             if let Some(filter) = spell_filter {
@@ -9598,6 +9599,11 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         StaticMode::ImposeAdditionalCost {
             cost, spell_filter, ..
         } => scan_ability_cost(cost, mode).or(census_opt(spell_filter, mode)),
+        StaticMode::GrantSpellAdditionalCost { cost, .. } => {
+            cost.ability_costs().fold(Axes::NONE, |axes, cost| {
+                axes.or(scan_ability_cost(cost, mode))
+            })
+        }
         StaticMode::ReduceAbilityCost {
             dynamic_count,
             activator,

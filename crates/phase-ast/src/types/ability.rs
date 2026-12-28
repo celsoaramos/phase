@@ -3301,6 +3301,15 @@ pub enum LingeringCastBudget {
     /// pile card's own cast-from-exile permission, so its printed cap stays
     /// unenforced.
     SharedSingleCast,
+    /// CR 205.2a + CR 608.2c: "for each [nonland] card type, you may cast a spell
+    /// of that type from among [them]" (Aminatou's Augury) — the grant's casts,
+    /// taken together, must admit an assignment of a distinct card type to each
+    /// spell. A spell with several card types is cast as one of them; the
+    /// engine keeps every assignment open rather than asking, so a later cast
+    /// is refused only when no choice of types made at the earlier casts could
+    /// have admitted it. Unlike `SharedSingleCast`, a free grant may carry it:
+    /// a cast under a pile card's own exile permission is not charged.
+    OnePerCardType,
 }
 
 /// CR 608.2g vs CR 118.9: Which casting *mechanism* an `Effect::CastFromZone`
@@ -3603,6 +3612,9 @@ impl CastFromZoneDriver {
                 let supported = match budget {
                     LingeringCastBudget::PerObject => bounds.is_unbounded(),
                     LingeringCastBudget::SharedSingleCast => bounds.is_exactly_one_cast(),
+                    // CR 205.2a: the printed "a spell of that type" is one cast
+                    // per card type, which is the bound this budget counts.
+                    LingeringCastBudget::OnePerCardType => bounds.is_exactly_one_cast(),
                 };
                 supported.then_some(Self::LingeringPermission { budget })
             }
@@ -24898,6 +24910,21 @@ pub enum AdditionalCost {
     Required(AbilityCost),
 }
 
+impl AdditionalCost {
+    /// Every payment this additional cost can ask for, in printed order: the
+    /// one optional or required cost, each kicker cost, or each alternative of
+    /// a choice (CR 601.2b).
+    pub fn ability_costs(&self) -> impl Iterator<Item = &AbilityCost> {
+        let costs: &[AbilityCost] = match self {
+            AdditionalCost::Optional { cost, .. } | AdditionalCost::Required(cost) => {
+                std::slice::from_ref(cost)
+            }
+            AdditionalCost::Kicker { costs, .. } | AdditionalCost::Choice(costs) => costs,
+        };
+        costs.iter()
+    }
+}
+
 /// CR 113.2c + CR 601.2b/f: Linked identity for one independently functioning
 /// additional-cost keyword instance. Cast-time copy triggers read their own
 /// Casualty/Replicate payments via CR 702.153b / CR 702.56b; ETB-linked
@@ -24926,6 +24953,11 @@ pub enum AdditionalCostOrigin {
     Gift,
     /// An additional cost declared by the spell's own rules text.
     Printed,
+    /// CR 601.2b: an additional cost a permanent's static ability grants the
+    /// spell (Chorus of the Conclave). The instance names that permanent in its
+    /// `grant_source`; a dedicated origin keeps the spell's own "if its
+    /// additional cost was paid" readers from counting this payment.
+    Granted,
     #[default]
     Other,
 }
@@ -50479,6 +50511,9 @@ pub struct BoardWideCostModifier<'a> {
     /// CR 118.7b/c/d: whether an unmatched colored/colorless reduction unit
     /// spills into generic mana. Only meaningful when `mode` is `Reduce`.
     pub reach: crate::types::statics::CostReductionReach,
+    /// CR 601.2f + CR 118.7a: the most generic mana this modifier may remove,
+    /// or `None` when uncapped. Only meaningful when `mode` is `Reduce`.
+    pub max_reduction: Option<u32>,
 }
 
 impl StaticDefinition {
@@ -50503,6 +50538,7 @@ impl StaticDefinition {
             spell_filter,
             dynamic_count,
             reach,
+            max_reduction,
         } = &self.mode
         else {
             return None;
@@ -50521,6 +50557,7 @@ impl StaticDefinition {
             caster_scope: cost_modifier_caster_scope(self.affected.as_ref()),
             condition: self.condition.as_ref(),
             reach: *reach,
+            max_reduction: *max_reduction,
         })
     }
 
