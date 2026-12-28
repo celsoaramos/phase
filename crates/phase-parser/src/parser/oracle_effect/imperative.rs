@@ -6987,6 +6987,33 @@ fn parse_choose_exile_rest_of_graveyard(
 /// kept and whose hand it is. Shared with the clause splitter, which keeps the
 /// "and discard the rest" tail on this head so the instruction reaches
 /// [`parse_choose_discard_rest_of_hand`] whole.
+/// CR 701.20a + CR 701.20e: "<player> chooses <count> cards from their hand"
+/// (Extract Brain: "Target opponent chooses X cards from their hand. Look at
+/// those cards.") — the hand's owner chooses which cards, and the controller
+/// looks at them. The only printed sentence of this shape is followed by
+/// "Look at those cards.", which the follow-up absorbs; the owner's choice of
+/// which cards to show is made by the engine's counted hand look.
+fn parse_choose_cards_from_hand_to_look(lower: &str) -> Option<HandRevealImperativeAst> {
+    let (_, (_, _, _, count, _, target, _)) = all_consuming((
+        tag::<_, _, OracleError<'_>>("choose"),
+        opt(tag("s")),
+        tag(" "),
+        nom_quantity::parse_quantity_expr_number,
+        tag(" cards from "),
+        parse_subject_hand_owner,
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    Some(HandRevealImperativeAst::LookAt {
+        target,
+        count: Some(count),
+        random: false,
+        card_filter: TargetFilter::None,
+        cardinality: ObjectSelectionCardinality::SINGLE,
+    })
+}
+
 pub(super) fn parse_choose_hand_keepers(
     input: &str,
 ) -> OracleResult<'_, (QuantityExpr, PlayerScope)> {
@@ -20299,6 +20326,10 @@ pub(super) fn parse_imperative_family_ast(
         "choose" | "secretly" => parse_choose_discard_rest_of_hand(text, lower)
             .map(|ast| ImperativeFamilyAst::Structured(ImperativeAst::Targeted(ast)))
             .or_else(|| parse_choose_combat_declaration(lower))
+            .or_else(|| {
+                parse_choose_cards_from_hand_to_look(lower)
+                    .map(|ast| ImperativeFamilyAst::Structured(ImperativeAst::HandReveal(ast)))
+            })
             .or_else(|| {
                 parse_choose_exile_rest_of_graveyard(text, lower).map(ImperativeFamilyAst::ZoneCounter)
             })

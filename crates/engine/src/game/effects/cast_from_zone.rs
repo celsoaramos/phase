@@ -307,7 +307,23 @@ fn compute_hand_pick_eligible(
     let Some(player) = state.players.iter().find(|p| p.id == hand_owner) else {
         return Vec::new();
     };
+    // CR 608.2c: "cast a spell from among them" after a counted look names the
+    // cards that look published (Extract Brain: the cards the opponent chose),
+    // wherever they are held — the set, not one player's hand, is the pool.
+    let set_bound = matches!(
+        target_filter,
+        TargetFilter::Typed(typed)
+            if typed
+                .properties
+                .iter()
+                .any(|prop| matches!(prop, crate::types::ability::FilterProp::InTrackedSet { .. }))
+    );
     let cards: Vec<ObjectId> = match source_zone {
+        Zone::Hand if set_bound => state
+            .players
+            .iter()
+            .flat_map(|player| player.hand.iter().copied())
+            .collect(),
         Zone::Hand => player.hand.iter().copied().collect(),
         Zone::Library => looked_at_controller_library_cards(state, ability.controller),
         _ => {
@@ -2753,6 +2769,12 @@ fn freeze_resolution_filter_prop(
     };
 
     match prop {
+        // CR 608.2c: "from among them" names the set the resolving ability
+        // published (Extract Brain's chosen cards); pin it, so the cast the pick
+        // starts — which opens chains of its own — still reads that set.
+        FilterProp::InTrackedSet { id } if id.0 == 0 => FilterProp::InTrackedSet {
+            id: crate::game::targeting::resolve_tracked_set_id(state).unwrap_or(id),
+        },
         FilterProp::Cmc { comparator, value } => FilterProp::Cmc {
             comparator,
             value: freeze_quantity(value, true),

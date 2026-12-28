@@ -27604,6 +27604,13 @@ pub enum WaitingFor {
         /// Its production resumes from this record once the selection is made.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pending_mana_ability: Option<Box<PendingManaAbility>>,
+        /// CR 701.20a + CR 608.2d: whether the selection is a choice among cards
+        /// already shown, or the hand owner's choice of which cards are shown.
+        #[serde(
+            default,
+            skip_serializing_if = "RevealChoiceRole::is_choose_among_shown"
+        )]
+        role: RevealChoiceRole,
     },
     /// Player is choosing card(s) from a filtered library search.
     SearchChoice {
@@ -40470,6 +40477,32 @@ impl<'de> Deserialize<'de> for GameState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct EndEffectGroupId(pub u64);
+
+/// CR 701.20a + CR 608.2d: what the selection of a `WaitingFor::RevealChoice`
+/// does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum RevealChoiceRole {
+    /// CR 608.2d: a choice among cards that were already revealed or looked
+    /// at (Thoughtseize's "You choose a nonland card from it").
+    #[default]
+    ChooseAmongShown,
+    /// CR 701.20a + CR 701.20e: "reveals three cards from their hand",
+    /// "chooses X cards from their hand. Look at those cards." — the hand's
+    /// owner chooses which cards are shown, and the selection is the reveal
+    /// (`Reveal`: to all players) or the look (`Look`: to `viewer`, the
+    /// instruction's controller). The chosen cards become the published set
+    /// the rest of the ability reads ("you choose one of them").
+    ShowSelection {
+        disclosure: crate::types::ability::CardDisclosure,
+        viewer: PlayerId,
+    },
+}
+
+impl RevealChoiceRole {
+    pub fn is_choose_among_shown(&self) -> bool {
+        matches!(self, Self::ChooseAmongShown)
+    }
+}
 
 /// CR 109.5 + CR 116.2c: a standing permission for the resolving ability's
 /// controller—the player meant by "you"—to end that effect by paying a cost as
@@ -54729,6 +54762,7 @@ mod option_point_tests {
             decline_runs_continuation: false,
             cardinality: crate::types::ability::ObjectSelectionCardinality::SINGLE,
             pending_mana_ability: None,
+            role: crate::types::game_state::RevealChoiceRole::ChooseAmongShown,
         }
     }
 

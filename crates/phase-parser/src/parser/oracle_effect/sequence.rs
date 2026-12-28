@@ -9235,6 +9235,7 @@ pub(super) fn apply_clause_continuation(
             }
         }
         ContinuationAst::SearchResultClauseHandled => {}
+        ContinuationAst::LookAtShownHandCardsRestated => {}
         ContinuationAst::TieBreakChoiceRestated => {}
         ContinuationAst::ExileSearchResultFaceDown => {
             if let Some(previous) = defs.last_mut() {
@@ -10674,6 +10675,7 @@ pub(super) fn continuation_absorbs_current(
         ContinuationAst::ChooseEachDescriptionFromReveal { .. } => true,
         ContinuationAst::SearchRevealResult => true,
         ContinuationAst::SearchResultClauseHandled => true,
+        ContinuationAst::LookAtShownHandCardsRestated => true,
         ContinuationAst::TieBreakChoiceRestated => true,
         ContinuationAst::ExileSearchResultFaceDown => true,
         ContinuationAst::PutChoiceRemainderOnBottom { .. } => true,
@@ -12904,6 +12906,23 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
     }
 
     match previous_effect {
+        // CR 701.20e: "Look at those cards." after "<player> chooses N cards
+        // from their hand" — the controller looks at exactly the chosen cards,
+        // which the counted look already does.
+        Effect::RevealHand {
+            count: Some(_),
+            reveal: false,
+            ..
+        } if all_consuming((
+            tag::<_, _, OracleError<'_>>("look at "),
+            alt((tag("those cards"), tag("them"))),
+            opt(tag(".")),
+        ))
+        .parse(lower.trim())
+        .is_ok() =>
+        {
+            Some(ContinuationAst::LookAtShownHandCardsRestated)
+        }
         Effect::ChooseAndSacrificeRest { .. } => parse_choose_and_sacrifice_rest_followup(&lower),
         Effect::SearchLibrary { split: Some(_), .. }
             if super::search::is_zone_pair_search_split_clause(&lower)
