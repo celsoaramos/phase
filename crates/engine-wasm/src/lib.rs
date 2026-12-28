@@ -14262,6 +14262,7 @@ mod ai_scoring_rng_bridge_tests {
             engine::game::library::resolve_and_apply_library_shuffle(
                 state,
                 PlayerId(0),
+                None,
                 &mut Vec::new(),
             )
             .expect("a scored worker must be able to shuffle");
@@ -14373,6 +14374,7 @@ mod ai_scoring_rng_bridge_tests {
             engine::game::library::resolve_and_apply_library_shuffle(
                 state,
                 PlayerId(0),
+                None,
                 &mut Vec::new(),
             )
             .expect("unreachable: the incoherent triple must panic before this");

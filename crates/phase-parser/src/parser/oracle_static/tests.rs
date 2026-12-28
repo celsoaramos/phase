@@ -48167,6 +48167,7 @@ fn spell_cost_pt_qualifiers_parse_complete_static_definitions() {
             )),
             dynamic_count: None,
             reach: CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         })
         .affected(TargetFilter::Typed(
             TypedFilter::card().controller(ControllerRef::You),

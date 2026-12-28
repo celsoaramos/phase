@@ -46110,3 +46110,300 @@ fn eladamri_reveals_a_card_from_hand_or_library_top() {
         put.condition
     );
 }
+
+/// CR 608.2d + CR 607.2d: "choose two players" as a permanent enters is two
+/// persisted player choices, the second distinct from the first; "the other
+/// chosen player" then names the pair relative to a damage source (Bitter
+/// Feud) or to the player a trigger named (Sower of Discord).
+#[test]
+fn chosen_player_pair_parses_for_both_readers() {
+    use crate::types::ability::{
+        ChoiceType, DamageModification, DamageTargetFilter, DamageTargetPlayerScope, PlayerFilter,
+        SourceExclusion,
+    };
+
+    let entry_choices = |def: &ReplacementDefinition| {
+        let mut choices = Vec::new();
+        let mut node = def.execute.as_deref();
+        while let Some(ability) = node {
+            if let Effect::Choose {
+                choice_type,
+                persist: true,
+                ..
+            } = &*ability.effect
+            {
+                choices.push(choice_type.clone());
+            }
+            node = ability.sub_ability.as_deref();
+        }
+        choices
+    };
+
+    let feud = parse_oracle_text(
+        "As this enchantment enters, choose two players.\nIf a source controlled by one of the chosen players would deal damage to the other chosen player or a permanent that player controls, that source deals double that damage to that player or permanent instead.",
+        "Bitter Feud",
+        &[],
+        &["Enchantment".to_string()],
+        &[],
+    );
+    assert_eq!(feud.replacements.len(), 2);
+    assert_eq!(
+        entry_choices(&feud.replacements[0]),
+        vec![
+            ChoiceType::player(),
+            ChoiceType::player_distinct_from_prior()
+        ]
+    );
+    let doubler = &feud.replacements[1];
+    assert_eq!(
+        doubler.damage_modification,
+        Some(DamageModification::Double)
+    );
+    assert_eq!(
+        doubler.damage_target_filter,
+        Some(DamageTargetFilter::PlayerOrPermanentsControlledBy {
+            player: DamageTargetPlayerScope::OtherSourceChosenPlayer,
+            permanent_type: None,
+            source_scope: SourceExclusion::Include,
+        })
+    );
+
+    let sower = parse_oracle_text(
+        "Flying\nAs this creature enters, choose two players.\nWhenever damage is dealt to one of the chosen players, the other chosen player also loses that much life.",
+        "Sower of Discord",
+        &["Flying".to_string()],
+        &["Creature".to_string()],
+        &["Demon".to_string()],
+    );
+    assert_eq!(
+        entry_choices(&sower.replacements[0]),
+        vec![
+            ChoiceType::player(),
+            ChoiceType::player_distinct_from_prior()
+        ]
+    );
+    let trigger = &sower.triggers[0];
+    assert_eq!(trigger.mode, TriggerMode::DamageReceived);
+    assert_eq!(trigger.valid_target, Some(TargetFilter::SourceChosenPlayer));
+    let execute = trigger.execute.as_deref().expect("trigger body");
+    assert!(matches!(
+        &*execute.effect,
+        Effect::LoseLife { target: None, .. }
+    ));
+    assert_eq!(
+        execute.player_scope,
+        Some(PlayerFilter::SourceChosenPlayers {
+            except: Some(Box::new(PlayerFilter::TriggeringPlayer)),
+        })
+    );
+}
+
+/// CR 608.2d: only a count of two or more players is a multi-player entry
+/// choice; "choose a player" keeps its single choice.
+#[test]
+fn single_player_entry_choice_is_unchanged() {
+    let parsed = parse_oracle_text(
+        "As this enchantment enters, choose a player.",
+        "Single Choice Fixture",
+        &[],
+        &["Enchantment".to_string()],
+        &[],
+    );
+    let execute = parsed.replacements[0]
+        .execute
+        .as_deref()
+        .expect("entry choice");
+    assert!(execute.sub_ability.is_none());
+}
+
+/// CR 101.4 + CR 613.1b: "each player gains control of a <type> of your choice
+/// controlled by the player to their right|left" is one choice by the
+/// controller per player, then one handoff of every chosen permanent to the
+/// player seated beside its controller on the other side.
+/// CR 706.2 + CR 706.3b + CR 608.2c: a d20 modifier counting a population with
+/// a history qualifier is read by the semantic quantity grammar, and a row's
+/// "those cards" names the concrete population the row above moves. When the
+/// row above is itself anaphoric (the cards were set aside before the roll),
+/// the row keeps its tracked-set reading.
+#[test]
+fn die_table_those_cards_names_the_row_above_population() {
+    let rows = |text: &str, name: &str| {
+        let parsed = parse_oracle_text(text, name, &[], &["Instant".to_string()], &[]);
+        parsed
+            .abilities
+            .iter()
+            .flat_map(|ability| {
+                std::iter::successors(Some(ability), |def| def.sub_ability.as_deref())
+            })
+            .find_map(|def| match &*def.effect {
+                Effect::RollDie {
+                    results, modifier, ..
+                } => Some((results.clone(), modifier.clone())),
+                _ => None,
+            })
+            .expect("a roll")
+    };
+    let (results, modifier) = rows(
+        "Roll a d20 and add the number of creature cards in your graveyard that were put there from the battlefield this turn.\n1\u{2014}14 | Return all creature cards in your graveyard that were put there from the battlefield this turn to your hand.\n15+ | Return those cards from your graveyard to the battlefield.",
+        "Revivify",
+    );
+    let Some(crate::types::ability::DieRollModifier::Add {
+        value:
+            QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount { filter: counted },
+            },
+    }) = modifier
+    else {
+        panic!("expected an object-count modifier, got {modifier:?}");
+    };
+    let Effect::ChangeZoneAll {
+        target: low_population,
+        destination: Zone::Hand,
+        ..
+    } = &*results[0].effect.effect
+    else {
+        panic!(
+            "expected a mass return to hand, got {:?}",
+            results[0].effect.effect
+        );
+    };
+    let Effect::ChangeZoneAll {
+        origin: Some(Zone::Graveyard),
+        destination: Zone::Battlefield,
+        target: high_population,
+        ..
+    } = &*results[1].effect.effect
+    else {
+        panic!(
+            "expected a mass return to the battlefield, got {:?}",
+            results[1].effect.effect
+        );
+    };
+    assert_eq!(high_population, low_population);
+    assert_eq!(&counted, low_population);
+    assert!(!high_population.references_tracked_set());
+
+    let (results, _) = rows(
+        "Choose up to two target permanent cards in your graveyard. Roll a d20 and add the total mana value of those cards.\n1\u{2014}14 | Return those cards to your hand.\n15+ | Return those cards to your hand. You gain life equal to their total mana value.",
+        "Song of Inspiration",
+    );
+    for row in &results {
+        let Effect::Bounce { target, .. } = &*row.effect.effect else {
+            panic!("expected the anaphoric return, got {:?}", row.effect.effect);
+        };
+        assert!(target.references_tracked_set(), "{target:?}");
+    }
+}
+
+/// CR 608.2g + CR 108.3: "for each player, you may cast a <type> that player
+/// <verb> this way without paying its mana cost" is a resolution-scoped
+/// free-cast window over the cards that action produced, with a per-owner
+/// share of one; the verb names the producing action.
+#[test]
+fn for_each_player_cast_this_way_is_a_per_owner_window() {
+    use crate::types::ability::{CastFromZoneDriver, ThisWayCause};
+    let window = |line: &str| {
+        let parsed = parse_oracle_text(
+            &format!("Each player mills two cards. {line}"),
+            "Probe",
+            &[],
+            &["Sorcery".to_string()],
+            &[],
+        );
+        let sub = parsed.abilities[0]
+            .sub_ability
+            .as_deref()
+            .expect("the cast clause");
+        (*sub.effect).clone()
+    };
+    for (line, cause) in [
+        (
+            "For each player, you may cast a card that player milled this way without paying its mana cost.",
+            ThisWayCause::Milled,
+        ),
+        (
+            "For each player, you may cast an instant card that player discarded this way without paying its mana cost.",
+            ThisWayCause::Discarded,
+        ),
+    ] {
+        let Effect::CastFromZone {
+            target:
+                TargetFilter::TrackedSetFiltered {
+                    caused_by: Some(caused_by),
+                    ..
+                },
+            without_paying_mana_cost: true,
+            driver: CastFromZoneDriver::ResolutionWindow { bounds },
+            ..
+        } = window(line)
+        else {
+            panic!("expected a per-owner window for {line}");
+        };
+        assert_eq!(caused_by, cause, "{line}");
+        assert_eq!(bounds.max_per_owner, Some(1), "{line}");
+        assert_eq!(bounds.max_casts, None, "{line}");
+    }
+    assert!(!matches!(
+        window("For each player, you may cast a card milled this way without paying its mana cost."),
+        Effect::CastFromZone {
+            driver: CastFromZoneDriver::ResolutionWindow { bounds },
+            ..
+        } if bounds.max_per_owner.is_some()
+    ));
+}
+
+#[test]
+fn each_player_gains_neighbor_permanent_parses_as_choice_then_handoff() {
+    use crate::types::ability::{NeighborAnchor, PerPlayerScope, SeatDirection, ZoneOwner};
+    use crate::types::identifiers::TrackedSetId;
+
+    let handoff = |line: &str| {
+        let parsed = parse_oracle_text(
+            &format!("Whenever three or more creatures you control with flying attack, {line}"),
+            "Inniaz, the Gale Force",
+            &[],
+            &["Creature".to_string()],
+            &["Djinn".to_string()],
+        );
+        let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+        let Effect::ChooseFromZone {
+            zone,
+            zone_owner,
+            filter,
+            ..
+        } = &*execute.effect
+        else {
+            panic!("expected ChooseFromZone, got {:?}", execute.effect);
+        };
+        assert_eq!(*zone, Zone::Battlefield);
+        assert_eq!(*zone_owner, ZoneOwner::Each(PerPlayerScope::AllPlayers));
+        assert!(filter.is_some());
+        assert!(execute.player_scope.is_none());
+        let sub = execute.sub_ability.as_deref().expect("handoff");
+        let Effect::GiveControl { target, recipient } = &*sub.effect else {
+            panic!("expected GiveControl, got {:?}", sub.effect);
+        };
+        assert_eq!(
+            *target,
+            TargetFilter::TrackedSet {
+                id: TrackedSetId(0)
+            }
+        );
+        recipient.clone()
+    };
+
+    for (side, direction) in [
+        ("right", SeatDirection::Left),
+        ("left", SeatDirection::Right),
+    ] {
+        assert_eq!(
+            handoff(&format!(
+                "each player gains control of a nonland permanent of your choice controlled by the player to their {side}."
+            )),
+            TargetFilter::Neighbor {
+                direction,
+                anchor: NeighborAnchor::HandedObjectController,
+            }
+        );
+    }
+}

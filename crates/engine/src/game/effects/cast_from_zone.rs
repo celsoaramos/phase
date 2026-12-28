@@ -1790,6 +1790,7 @@ fn resolve_as_caster(
                 graveyard_replacement: graveyard_destination,
                 enters_with_modifications,
                 face_policy,
+                per_owner: None,
             },
             events,
         );
@@ -2258,6 +2259,7 @@ fn resolve_cast_slot_group(
             graveyard_replacement,
             enters_with_modifications,
             face_policy,
+            per_owner: None,
         },
         events,
     )
@@ -2440,6 +2442,9 @@ fn open_resolution_cast_window(
             graveyard_replacement,
             enters_with_modifications,
             face_policy,
+            per_owner: bounds
+                .max_per_owner
+                .map(crate::types::ability::PerOwnerCastBudget::new),
         },
         events,
     )
@@ -3552,6 +3557,18 @@ fn record_lingering_permissions(
         } if !without_paying => {
             let group = crate::types::identifiers::TrackedSetId(state.next_tracked_set_id);
             state.next_tracked_set_id += 1;
+            Some(group)
+        }
+        // CR 205.2a + CR 608.2c: a per-card-type budget is safe on a free grant:
+        // a cast elected under a pile card's own exile permission is not charged
+        // (`selected_exile_alt_cost_permission_single_use_group`), and charging
+        // records the spell's types instead of stripping the pile.
+        crate::types::ability::CastFromZoneDriver::LingeringPermission {
+            budget: LingeringCastBudget::OnePerCardType,
+        } => {
+            let group = crate::types::identifiers::TrackedSetId(state.next_tracked_set_id);
+            state.next_tracked_set_id += 1;
+            state.exile_cast_card_type_budgets.insert(group, Vec::new());
             Some(group)
         }
         crate::types::ability::CastFromZoneDriver::LingeringPermission { .. }

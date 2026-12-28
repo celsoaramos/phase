@@ -62,8 +62,13 @@ fn trusted_json_at_priority(state: &GameState) -> (String, u128, u32) {
 /// untouched while giving the trusted checkpoint a nonzero saved cursor.
 fn advance_rng_with_public_library_shuffle(runner: &mut GameRunner) {
     let mut events = Vec::new();
-    engine::game::library::resolve_and_apply_library_shuffle(runner.state_mut(), P1, &mut events)
-        .expect("the public library-shuffle resolver accepts the scenario player");
+    engine::game::library::resolve_and_apply_library_shuffle(
+        runner.state_mut(),
+        P1,
+        None,
+        &mut events,
+    )
+    .expect("the public library-shuffle resolver accepts the scenario player");
     assert!(
         !events.is_empty(),
         "the real shuffle publishes its action event"

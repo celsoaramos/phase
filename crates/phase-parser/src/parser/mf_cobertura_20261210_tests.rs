@@ -4719,7 +4719,8 @@ fn opponent_caused_discard_of_any_card_is_a_cause_gated_trigger() {
     assert!(matches!(
         trigger.constraint,
         Some(TriggerConstraint::EventSourceControlledBy {
-            controller: crate::types::ability::ControllerRef::Opponent
+            controller: crate::types::ability::ControllerRef::Opponent,
+            ..
         })
     ));
     let self_ref = parse(

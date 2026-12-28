@@ -17401,6 +17401,9 @@ pub(super) fn build_effective_additional_cost_queue(
     additional_cost_queue.extend(effective_gift_additional_cost_instances(
         state, player, object_id,
     ));
+    additional_cost_queue.extend(effective_granted_additional_cost_instances(
+        state, player, object_id,
+    ));
     // CR 702.78a: Conspire (printed or granted) is an optional additional cost.
     additional_cost_queue.extend(
         effective_conspire_additional_cost(state, player, object_id)
@@ -17408,6 +17411,30 @@ pub(super) fn build_effective_additional_cost_queue(
     );
     additional_cost_queue.extend(printed_linked_additional_cost_instance(state, object_id));
     additional_cost_queue
+}
+
+/// CR 601.2b + CR 611.3b: one queued instance per functioning static that
+/// grants this spell an elective additional cost (Chorus of the Conclave),
+/// naming the permanent that generates it and carrying the cost's linked
+/// per-payment entry counter onto the payment record.
+pub(super) fn effective_granted_additional_cost_instances(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+) -> Vec<AdditionalCostInstance> {
+    super::casting::granted_spell_additional_costs(state, player, object_id)
+        .into_iter()
+        .enumerate()
+        .map(|(ordinal, (source, cost, entry_counter))| {
+            AdditionalCostInstance::new_with_ordinal(
+                AdditionalCostOrigin::Granted,
+                u32::try_from(ordinal).unwrap_or(u32::MAX),
+                cost,
+            )
+            .with_grant_source(Some(source))
+            .with_entry_counter_per_payment(entry_counter)
+        })
+        .collect()
 }
 
 pub(super) fn effective_casualty_additional_cost(
@@ -19610,6 +19637,13 @@ fn finalize_cast_with_phyrexian_choices_inner(
             player,
             budget_permission_index,
         );
+    // CR 205.2a: the card types a per-card-type budget charges, read while the
+    // card is still where it was cast from.
+    let cast_group_card_types = state
+        .objects
+        .get(&object_id)
+        .map(super::casting::card_type_budget_types)
+        .unwrap_or_default();
 
     // CR 400.7h + CR 614.1a: the stack move can drop the elected permission.
     // Capture its rider from the origin object and attach it to the spell only
@@ -20097,8 +20131,9 @@ fn finalize_cast_with_phyrexian_choices_inner(
     // every other card still in the tracked set so the remaining exiled cards
     // can no longer be cast (Chandra, Hope's Beacon +1: "an instant or sorcery
     // spell" — one total).
+    // CR 205.2a: a per-card-type budget instead records this spell's types.
     if let Some(group) = single_use_play_group.or(single_use_alt_cost_group) {
-        super::casting::consume_single_use_play_from_exile(state, group);
+        super::casting::charge_exile_cast_group(state, group, cast_group_card_types);
     }
 
     // CR 611.2f: Snapshot the spell's effective keywords NOW, while the spell is
@@ -20492,6 +20527,7 @@ fn handle_resolution_cast_success(
             graveyard_replacement,
             enters_with_modifications,
             member_pool,
+            mut per_owner,
         } => {
             // CR 608.2c: only a bound the card actually prints counts down.
             // `None` is the unbounded "any number of spells" form and stays
@@ -20504,6 +20540,13 @@ fn handle_resolution_cast_success(
             if casts_left == Some(0) {
                 return None;
             }
+            // CR 608.2c + CR 108.3: this cast spends one share of its owner's.
+            if let (Some(budget), Some(owner)) = (
+                per_owner.as_mut(),
+                state.objects.get(&cast_object).map(|obj| obj.owner),
+            ) {
+                budget.spend(owner);
+            }
             let request = super::effects::free_cast_from_zones::free_cast_window_resolution_request(
                 controller,
                 casts_left,
@@ -20513,6 +20556,7 @@ fn handle_resolution_cast_success(
                 graveyard_replacement.clone(),
                 enters_with_modifications.clone(),
                 member_pool.clone(),
+                per_owner.clone(),
             );
             let mut candidates = crate::game::effects::free_cast_from_zones::eligible_candidates(
                 state,
@@ -20527,6 +20571,11 @@ fn handle_resolution_cast_success(
             // CR 608.2g: Finalize runs before the chosen card is removed from
             // its origin zone; it cannot be offered again while already cast.
             candidates.retain(|&id| id != cast_object);
+            crate::game::effects::free_cast_from_zones::retain_owner_shares(
+                state,
+                &mut candidates,
+                per_owner.as_ref(),
+            );
             if candidates.is_empty() {
                 return None;
             }
@@ -20541,6 +20590,7 @@ fn handle_resolution_cast_success(
                     graveyard_replacement,
                     enters_with_modifications,
                     member_pool,
+                    per_owner,
                 },
             }))
         }
@@ -38939,6 +38989,7 @@ its replicate cost was paid.)\nDraw a card.";
                 destination: None,
             }),
             reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         })
         .affected(TargetFilter::SelfRef)
         .condition(StaticCondition::And {

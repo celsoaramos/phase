@@ -383,7 +383,7 @@ fn spelljack_on_an_adventure_instant_exiles_stamps_and_grants_the_play_permissio
 /// scenario runner answers the `ScryChoice` by keeping the card on top (a
 /// harness convention — CR 701.22a leaves the split to the player), so the
 /// evidence is the scry EVENT, not a pending choice: a
-/// `PlayerPerformedAction { Scry, look_count: 1 }` for P0 in the resolution's
+/// `PlayerPerformedAction { Scry, look_count: 1, source_id: None }` for P0 in the resolution's
 /// events. On `main` no such event is emitted.
 #[test]
 fn no_escape_scries_after_exiling_the_countered_spell() {

@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "RemoveCountersChoice gains min_total: an exact 'remove N counters from among' removal requires each member prompt to supply what the remaining members cannot; an old client could submit too few and stall"
+}

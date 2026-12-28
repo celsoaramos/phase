@@ -1467,6 +1467,7 @@ fn complete_pending_life_total_assignment(
                 look_count: None,
                 scry_bottom_count: None,
                 scry_top_count: None,
+                source_id: None,
             });
         }
     }

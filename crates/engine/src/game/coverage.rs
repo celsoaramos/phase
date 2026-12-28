@@ -38,15 +38,15 @@ use crate::types::ability::{
     CounterSourceRider, DamageSource, DelayedTriggerCondition, DelayedTriggerLifetime,
     DieRollModifier, DoublePTMode, Duration, EachDamageRecipient, Effect, EffectOutcomeSignal,
     EffectScope, FilterProp, ForEachCategoryAction, GameRestriction, LetterQuery, LibraryPosition,
-    LibraryShuffleMode, ManaProduction, NameStickerSet, NumberQuality, ObjectProperty, ObjectScope,
-    ObjectSelectionCardinality, ObjectSelectionEligibility, Parity, ParsedCondition,
-    PerpetualModification, PlayerFilter, PlayerRelation, PlayerScope, ProhibitedActivity,
-    ProtectionSourceRead, PtStat, PtValue, PtValueScope, QuantityExpr, QuantityRef,
-    ReplacementCondition, ReplacementDefinition, ReplacementMode, SeatDirection, SharedQuality,
-    SharedQualityRelation, SourceExclusion, SpeedDelta, SpellCastingOption, SpellCastingOptionKind,
-    SpellStackToGraveyardReplacement, StackAbilityKind, StaticCondition, StaticDefinition,
-    TapStateChange, TargetFilter, TriggerCondition, TriggerDefinition, TypeFilter, TypedFilter,
-    ZoneRef,
+    LibraryShuffleMode, ManaProduction, NameStickerSet, NeighborAnchor, NumberQuality,
+    ObjectProperty, ObjectScope, ObjectSelectionCardinality, ObjectSelectionEligibility, Parity,
+    ParsedCondition, PerpetualModification, PlayerFilter, PlayerRelation, PlayerScope,
+    ProhibitedActivity, ProtectionSourceRead, PtStat, PtValue, PtValueScope, QuantityExpr,
+    QuantityRef, ReplacementCondition, ReplacementDefinition, ReplacementMode, SeatDirection,
+    SharedQuality, SharedQualityRelation, SourceExclusion, SpeedDelta, SpellCastingOption,
+    SpellCastingOptionKind, SpellStackToGraveyardReplacement, StackAbilityKind, StaticCondition,
+    StaticDefinition, TapStateChange, TargetFilter, TriggerCondition, TriggerDefinition,
+    TypeFilter, TypedFilter, ZoneRef,
 };
 use crate::types::ability::{CastFromZoneDriver, LingeringCastBudget};
 use crate::types::ability_visit::{ability_tree_any, visit_direct_effect_ability_payloads};
@@ -145,6 +145,11 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             | StaticMode::AdditionalLandDrop { .. }
             | StaticMode::ModifyCost { .. }
             | StaticMode::ImposeAdditionalCost { .. }
+            // CR 601.2b + CR 614.1c: runtime enforcement is
+            // `casting_costs::effective_granted_additional_cost_instances`
+            // (offered while casting) and the entry-counter seed in
+            // `stack.rs` (applied as the paid spell enters).
+            | StaticMode::GrantSpellAdditionalCost { .. }
             | StaticMode::DefilerCostReduction { .. }
             | StaticMode::CantPayCost { .. }
             // CR 701.21a: CantSacrifice carries `who` + the per-permanent
@@ -962,9 +967,19 @@ fn fmt_target(filter: &TargetFilter) -> String {
         TargetFilter::PlayerMatching { player } => {
             format!("player matching {}", fmt_player_filter(player))
         }
-        TargetFilter::Neighbor { direction } => match direction {
+        TargetFilter::Neighbor {
+            direction,
+            anchor: NeighborAnchor::Controller,
+        } => match direction {
             SeatDirection::Left => "player to your left".into(),
             SeatDirection::Right => "player to your right".into(),
+        },
+        TargetFilter::Neighbor {
+            direction,
+            anchor: NeighborAnchor::HandedObjectController,
+        } => match direction {
+            SeatDirection::Left => "player to the left of each object's controller".into(),
+            SeatDirection::Right => "player to the right of each object's controller".into(),
         },
         TargetFilter::TrackedSet { id } => format!("tracked set #{}", id.0),
         TargetFilter::TrackedSetFiltered { id, filter, .. } => {
@@ -2847,6 +2862,22 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 .join(" and ");
         }
         PlayerFilter::HighestSpeed => "each player with the highest speed",
+        PlayerFilter::DieRollRankThisWay { relation, function } => {
+            let who = match relation {
+                PlayerRelation::Controller => "you",
+                PlayerRelation::Opponent => "each opponent",
+                PlayerRelation::All => "each player",
+                PlayerRelation::AttackedByTriggeringPlayer => "each player being attacked",
+                PlayerRelation::Defending => "each defending player",
+            };
+            let rank = match function {
+                AggregateFunction::Max => "highest",
+                AggregateFunction::Min => "lowest",
+                AggregateFunction::Sum => "summed",
+                AggregateFunction::DistinctCardTypes => "distinct-card-type",
+            };
+            return format!("{who} with the {rank} die result this way");
+        }
         PlayerFilter::ZoneChangedThisWay => "each player who changed a card this way",
         // CR 608.2c: the player scope and the action kind both select — "each
         // opponent who discarded this way" is not "you who sacrificed this way".
@@ -2862,6 +2893,15 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
         }
         PlayerFilter::OwnersOfCardsExiledBySource => "owners of cards exiled with source",
         PlayerFilter::SourceOwner => "the source's owner",
+        PlayerFilter::SourceChosenPlayers { except: None } => "the chosen players",
+        PlayerFilter::SourceChosenPlayers {
+            except: Some(except),
+        } => {
+            return format!(
+                "the chosen players other than {}",
+                fmt_player_filter(except)
+            );
+        }
         PlayerFilter::TriggeringPlayer => "the triggering player",
         // Must render distinctly from the triggering player and from the
         // parent target's controller: each names a different player.
@@ -4576,6 +4616,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                     budget: LingeringCastBudget::SharedSingleCast,
                 } => d.push(("cast budget".into(), "shared single cast".into())),
                 CastFromZoneDriver::LingeringPermission {
+                    budget: LingeringCastBudget::OnePerCardType,
+                } => d.push(("cast budget".into(), "one per card type".into())),
+                CastFromZoneDriver::LingeringPermission {
                     budget: LingeringCastBudget::PerObject,
                 }
                 | CastFromZoneDriver::DuringResolution
@@ -6221,9 +6264,18 @@ fn fmt_trigger_constraint(c: &crate::types::ability::TriggerConstraint) -> Strin
         TC::AtClassLevel { level } => format!("at class level {level}"),
         TC::MaxTimesPerTurn { max } => format!("first {max} times each turn"),
         TC::OncePerOpponentPerTurn => "once per opponent per turn".into(),
-        TC::EventSourceControlledBy { controller } => {
-            format!("event source controlled by {}", fmt_controller(controller))
-        }
+        TC::EventSourceControlledBy {
+            controller,
+            perspective,
+        } => match perspective {
+            crate::types::ability::EventSourcePerspective::TriggerController => {
+                format!("event source controlled by {}", fmt_controller(controller))
+            }
+            crate::types::ability::EventSourcePerspective::EventPlayer => format!(
+                "event source controlled by {} (as the event's player)",
+                fmt_controller(controller)
+            ),
+        },
     }
 }
 
@@ -9886,8 +9938,10 @@ impl PileCastRoutes {
         match effect {
             Effect::CastFromZone { target, driver, .. } if target.references_exiled_by_source() => {
                 match driver {
+                    // CR 205.2a: a per-card-type budget is a shared budget too.
                     CastFromZoneDriver::LingeringPermission {
-                        budget: LingeringCastBudget::SharedSingleCast,
+                        budget:
+                            LingeringCastBudget::SharedSingleCast | LingeringCastBudget::OnePerCardType,
                     } => self.shared_budget_casts += 1,
                     CastFromZoneDriver::LingeringPermission {
                         budget: LingeringCastBudget::PerObject,
@@ -11381,7 +11435,14 @@ fn effective_oracle_lines_for_card(oracle_text: &str, card_name: &str) -> Vec<Ef
         // Check if this line contains a modal header ("choose one —", "choose two.", etc.)
         // Handles standalone headers, triggered modals ("when enters, choose one —"),
         // activated modals ("{cost}: choose one —"), and period-terminated ("choose three.")
-        if is_modal_header_line(&lower) {
+        // CR 706.3a: an outcome row of a roll's table is folded below, even when
+        // its result reads like a modal header ("1—14 | Choose any number of
+        // creatures." — Berserker's Frenzy chooses objects, not modes).
+        let is_table_row = !effective.is_empty()
+            && (is_attraction_line(&lower)
+                || is_level_effect_line(&lower)
+                || is_em_dash_die_result_row_line(stripped));
+        if is_modal_header_line(&lower) && !is_table_row {
             effective.push(EffectiveOracleLine {
                 index,
                 text: stripped.to_owned(),
@@ -11409,11 +11470,7 @@ fn effective_oracle_lines_for_card(oracle_text: &str, card_name: &str) -> Vec<Ef
         // fully parsed roll is not counted as N+1 lines against 1 root. The
         // `!effective.is_empty()` guard keeps a row that opens a card (no header to
         // belong to) countable.
-        if !effective.is_empty()
-            && (is_attraction_line(&lower)
-                || is_level_effect_line(&lower)
-                || is_em_dash_die_result_row_line(stripped))
-        {
+        if is_table_row {
             continue;
         }
 
@@ -14169,6 +14226,8 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
             ("OpponentAttackingEnchantedPlayer", Handled)
         }
         PlayerFilter::HighestSpeed => ("HighestSpeed", Handled),
+        // CR 706.2: resolved by `players::has_die_roll_rank_this_way`.
+        PlayerFilter::DieRollRankThisWay { .. } => ("DieRollRankThisWay", Handled),
         // CR 109.4: the ability's controller alone. Resolved by
         // `speed_effects::players_for_filter` and `matches_player_scope`.
         PlayerFilter::Controller => ("Controller", Handled),
@@ -14176,6 +14235,7 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
         PlayerFilter::PerformedActionThisWay { .. } => ("PerformedActionThisWay", Handled),
         PlayerFilter::OwnersOfCardsExiledBySource => ("OwnersOfCardsExiledBySource", Handled),
         PlayerFilter::SourceOwner => ("SourceOwner", Handled),
+        PlayerFilter::SourceChosenPlayers { .. } => ("SourceChosenPlayers", Handled),
         PlayerFilter::TriggeringPlayer => ("TriggeringPlayer", Handled),
         // CR 608.2h: resolved by `matches_player_scope` through
         // `targeting::event_referent_controller`.
@@ -15785,6 +15845,10 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                         && effective_lower.contains("from the command zone")
                 }
             },
+            StaticMode::GrantSpellAdditionalCost { .. } => {
+                effective_lower.contains("as an additional cost to cast")
+                    && effective_lower.contains("spells")
+            }
             StaticMode::CantBeCountered => effective_lower.contains("can't be countered"),
             StaticMode::CantBeCopied => effective_lower.contains("can't be copied"),
             // CR 113.6e + CR 601.2c: "you can't choose … as this spell's target".
@@ -17884,15 +17948,10 @@ mod tests {
     /// trigger on their changes.
     #[test]
     fn printed_scoped_producers_off_the_allowlist_are_unsupported() {
+        // Inniaz, the Gale Force left this list: its handoff now parses as one
+        // per-player choice by the controller followed by a single `GiveControl`
+        // to each object's seat neighbor, with no player-scoped fan-out.
         for (name, types, text) in [
-            (
-                "Inniaz, the Gale Force",
-                "Creature",
-                "Flying\n{2}{W/U}: Attacking creatures with flying get +1/+1 until end of turn. \
-                 ({W/U} can be paid with either {W} or {U}.)\nWhenever three or more creatures \
-                 you control with flying attack, each player gains control of a nonland \
-                 permanent of your choice controlled by the player to their right.",
-            ),
             (
                 "Aminatou, the Fateshifter",
                 "Planeswalker",
@@ -19891,6 +19950,7 @@ mod tests {
             dynamic_count: Some(QuantityRef::SharedCardTypes {
                 source: CardTypeSetSource::ExiledBySource,
             }),
+            max_reduction: None,
         });
         let with_object_count = StaticDefinition::new(StaticMode::ModifyCost {
             mode: CostModifyMode::Reduce,
@@ -19900,6 +19960,7 @@ mod tests {
             dynamic_count: Some(QuantityRef::ObjectCount {
                 filter: TargetFilter::Typed(TypedFilter::card()),
             }),
+            max_reduction: None,
         });
         let no_dynamic_count = StaticDefinition::new(StaticMode::ModifyCost {
             mode: CostModifyMode::Reduce,
@@ -19907,6 +19968,7 @@ mod tests {
             spell_filter: None,
             reach: CostReductionReach::SpillsToGeneric,
             dynamic_count: None,
+            max_reduction: None,
         });
         // CR 601.2f + CR 118.7: the ability-cost sibling carries the same axis.
         let reduce_ability = StaticDefinition::new(StaticMode::ReduceAbilityCost {
@@ -24198,6 +24260,19 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         assert!(
             missing.is_empty(),
             "outcome rows are covered by the ability their header produced: {missing:?}"
+        );
+    }
+
+    /// CR 706.3a: a row whose result opens with "Choose any number of …" is
+    /// still a row of the table, not a modal header (Berserker's Frenzy).
+    #[test]
+    fn an_outcome_row_that_chooses_objects_folds_into_its_header() {
+        assert_eq!(
+            effective_oracle_lines(
+                "Roll two d20 and ignore the lower roll.\n1\u{2014}14 | Choose any number of creatures. They block this turn if able.\n15\u{2014}20 | You choose which creatures block this turn and how those creatures block."
+            )
+            .len(),
+            1
         );
     }
 

@@ -1,7 +1,8 @@
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::types::ability::{
     ChoiceAssignmentSide, ContinuousModification, Duration, Effect, EffectError, EffectKind,
-    ObjectPlayerAssignment, ResolvedAbility, TargetFilter, TargetRef,
+    NeighborAnchor, ObjectPlayerAssignment, ResolvedAbility, SeatDirection, TargetFilter,
+    TargetRef,
 };
 use crate::types::events::{
     ControlChangeEvidence, ControlChangeInstructionCapture, ControlChangeObservation, GameEvent,
@@ -605,6 +606,12 @@ enum ControlRecipient<'a> {
     /// CR 608.2c + CR 608.2d: each object goes to the player this ability chose
     /// for it ("… gains control of the permanent for which they were chosen").
     PerObject(&'a [ObjectPlayerAssignment]),
+    /// CR 102.1 + CR 613.1b: each object goes to the player seated in
+    /// `direction` from its controller. Fixed into [`Self::Assigned`] over the
+    /// handed objects before any of them changes hands.
+    NeighborOfController(SeatDirection),
+    /// Each object's recipient, fixed before the first change.
+    Assigned(Vec<ObjectPlayerAssignment>),
 }
 
 impl ControlRecipient<'_> {
@@ -613,13 +620,38 @@ impl ControlRecipient<'_> {
     /// that object doesn't change control and no effect is installed for it,
     /// while the other entries still apply.
     fn for_object(&self, state: &GameState, object: ObjectId) -> Option<PlayerId> {
-        match self {
-            Self::Single(player) => Some(*player),
-            Self::PerObject(entries) => entries
+        let assigned = |entries: &[ObjectPlayerAssignment]| {
+            entries
                 .iter()
                 .find(|entry| entry.object == object)
                 .map(|entry| entry.player)
-                .filter(|player| crate::game::players::is_alive(state, *player)),
+                .filter(|player| crate::game::players::is_alive(state, *player))
+        };
+        match self {
+            Self::Single(player) => Some(*player),
+            Self::PerObject(entries) => assigned(entries),
+            Self::Assigned(entries) => assigned(entries),
+            Self::NeighborOfController(direction) => state
+                .objects
+                .get(&object)
+                .map(|obj| crate::game::players::neighbor(state, obj.controller, *direction)),
+        }
+    }
+
+    /// CR 613.1b + CR 608.2e: the instruction hands every object at once, so a
+    /// recipient read from an object's controller is read before any change.
+    fn fixed_for(self, state: &GameState, objects: &[ObjectId]) -> Self {
+        match self {
+            Self::NeighborOfController(_) => Self::Assigned(
+                objects
+                    .iter()
+                    .filter_map(|&object| {
+                        self.for_object(state, object)
+                            .map(|player| ObjectPlayerAssignment { object, player })
+                    })
+                    .collect(),
+            ),
+            other => other,
         }
     }
 }
@@ -643,6 +675,15 @@ fn give_control_recipient<'a>(
         return Ok(ControlRecipient::PerObject(
             &ability.context.object_player_assignment,
         ));
+    }
+    // CR 102.1 + CR 110.2: "… controlled by the player to their right" — each
+    // handed object goes to the neighbor of its own controller.
+    if let TargetFilter::Neighbor {
+        direction,
+        anchor: NeighborAnchor::HandedObjectController,
+    } = recipient
+    {
+        return Ok(ControlRecipient::NeighborOfController(*direction));
     }
 
     // CR 110.2 + CR 613.3: The recipient is the player target when one is
@@ -687,6 +728,7 @@ pub fn resolve_give(
     let (boundary, object_ids) = instruction_boundary(state, ability, |state| {
         give_control_object_targets(state, ability, target)
     });
+    let recipient = recipient.fixed_for(state, &object_ids);
 
     // CR 608.2e + CR 608.2f: one application processes every handed object;
     // each change applies in layer 2 (CR 613.1b) and lasts as stated, else
@@ -804,6 +846,15 @@ pub(crate) fn give_control_object_targets(
         return chosen_objects;
     }
 
+    // CR 608.2c: "the chosen permanents" names the objects this resolution's
+    // earlier choices published as its tracked set (Inniaz, the Gale Force).
+    if matches!(
+        filter,
+        TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. }
+    ) {
+        return crate::game::targeting::resolved_object_ids_for_filter(state, ability, filter);
+    }
+
     crate::game::targeting::resolved_targets(ability, filter, state)
         .into_iter()
         .filter_map(|target| match target {
@@ -866,12 +917,19 @@ fn unique_recipient_from_filter(
     // living seating-neighbor (CR 101.4 / CR 103.1). `game::players::neighbor`
     // already skips eliminated players, so this returns one player and bypasses
     // the generic ambiguity loop below.
-    if let TargetFilter::Neighbor { direction } = filter {
-        return Ok(crate::game::players::neighbor(
-            state,
-            source_controller,
-            *direction,
-        ));
+    if let TargetFilter::Neighbor { direction, anchor } = filter {
+        return match anchor {
+            NeighborAnchor::Controller => Ok(crate::game::players::neighbor(
+                state,
+                source_controller,
+                *direction,
+            )),
+            // A per-object recipient is answered by `give_control_recipient`;
+            // there is no single player to name here.
+            NeighborAnchor::HandedObjectController => Err(EffectError::MissingParam(
+                "GiveControl per-object neighbor recipient".to_string(),
+            )),
+        };
     }
 
     // CR 603.7c + CR 608.2c: Event-context player anaphors on triggered
@@ -1562,9 +1620,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::GiveControl {
                 target: TargetFilter::SelfRef,
-                recipient: TargetFilter::Neighbor {
-                    direction: SeatDirection::Right,
-                },
+                recipient: TargetFilter::neighbor(SeatDirection::Right),
             },
             vec![TargetRef::Object(artifact)],
             artifact,
@@ -1786,9 +1842,7 @@ mod tests {
         let give_control = ResolvedAbility::new(
             Effect::GiveControl {
                 target: TargetFilter::SelfRef,
-                recipient: TargetFilter::Neighbor {
-                    direction: SeatDirection::Right,
-                },
+                recipient: TargetFilter::neighbor(SeatDirection::Right),
             },
             vec![TargetRef::Object(purse)],
             purse,
@@ -1941,9 +1995,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::GiveControl {
                 target: TargetFilter::SelfRef,
-                recipient: TargetFilter::Neighbor {
-                    direction: SeatDirection::Right,
-                },
+                recipient: TargetFilter::neighbor(SeatDirection::Right),
             },
             vec![TargetRef::Object(artifact)],
             artifact,
@@ -2229,9 +2281,7 @@ then lose that much life.";
         let ability = ResolvedAbility::new(
             Effect::GiveControl {
                 target: TargetFilter::SelfRef,
-                recipient: TargetFilter::Neighbor {
-                    direction: SeatDirection::Right,
-                },
+                recipient: TargetFilter::neighbor(SeatDirection::Right),
             },
             vec![],
             artifact,
@@ -2293,12 +2343,7 @@ then lose that much life.";
             );
         };
         assert_eq!(target, &TargetFilter::SelfRef);
-        assert_eq!(
-            recipient,
-            &TargetFilter::Neighbor {
-                direction: SeatDirection::Right
-            }
-        );
+        assert_eq!(recipient, &TargetFilter::neighbor(SeatDirection::Right));
     }
 
     // ── The per-object handoff: `GiveControl` over this ability's own

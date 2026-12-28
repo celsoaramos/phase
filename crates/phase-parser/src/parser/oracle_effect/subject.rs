@@ -14670,12 +14670,7 @@ mod tests {
         let mut ctx = ParseContext::default();
         let app = parse_subject_application("the player to your right", &mut ctx)
             .expect("seating-neighbor subject should parse");
-        assert_eq!(
-            app.affected,
-            TargetFilter::Neighbor {
-                direction: SeatDirection::Right
-            }
-        );
+        assert_eq!(app.affected, TargetFilter::neighbor(SeatDirection::Right));
         assert!(
             app.target.is_none(),
             "neighbor recipient is computed, not a chosen target slot"

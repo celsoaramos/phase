@@ -7312,6 +7312,7 @@ mod tests {
                 window: TurnWindow::ThisTurn,
             }),
             reach: engine::types::statics::CostReductionReach::SpillsToGeneric,
+            max_reduction: None,
         })
         .affected(TargetFilter::SelfRef);
         modifier.active_zones = engine::types::zones::self_spell_cost_mod_active_zones();

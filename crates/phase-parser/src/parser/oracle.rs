@@ -3242,6 +3242,9 @@ fn player_filter_uses_filter_prop(
             target_filter_uses_filter_prop(filter, pred)
         }
         PlayerFilter::AllExcept { exclude, .. } => player_filter_uses_filter_prop(exclude, pred),
+        PlayerFilter::SourceChosenPlayers { except } => except
+            .as_deref()
+            .is_some_and(|except| player_filter_uses_filter_prop(except, pred)),
         PlayerFilter::AnyOf { filters } => filters
             .iter()
             .any(|f| player_filter_uses_filter_prop(f, pred)),
@@ -3256,6 +3259,7 @@ fn player_filter_uses_filter_prop(
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
@@ -3984,7 +3988,8 @@ fn coordinated_exile_play_effect(effect: &Effect) -> Option<Effect> {
                 // "play lands and cast spells" conjunct, which has no budget channel.
                 // Exhaustiveness guard: the typed linked-exile pile does not reach this fold.
                 CastFromZoneDriver::LingeringPermission {
-                    budget: LingeringCastBudget::SharedSingleCast,
+                    budget:
+                        LingeringCastBudget::SharedSingleCast | LingeringCastBudget::OnePerCardType,
                 } => false,
                 CastFromZoneDriver::DuringResolution => false,
             };
@@ -8881,9 +8886,18 @@ fn parse_normalized_oracle_ir(
         // CR 207.2c + CR 207.2d: a leading ability word or flavor word
         // ("Fallen Warrior —") has no rules meaning; `additional_cost_line_text`
         // reads the cost after it, and the Defiler exclusion applies to that text.
+        //
+        // CR 601.2b: a cost granted to OTHER spells ("As an additional cost to
+        // cast creature spells, you may ..." — Chorus of the Conclave) is a
+        // static ability of this permanent, not a cost of this card; it falls
+        // through to the static dispatcher.
         if let Some((cost_text, cost_text_lower)) = additional_cost_line_text(&line)
             .map(|text| (text, text.to_lowercase()))
             .filter(|(_, text_lower)| !is_defiler_cost_pattern(text_lower))
+            .filter(|(text, text_lower)| {
+                super::oracle_static::try_parse_granted_spell_additional_cost(text, text_lower)
+                    .is_none()
+            })
         {
             let (cost_line, trailing_reduction) =
                 split_additional_cost_trailing_spell_reduction(cost_text, &cost_text_lower);
@@ -10822,6 +10836,18 @@ fn parse_normalized_oracle_ir(
         // standalone replacement line (Nexus of Fate), a windowed installer
         // (Yawgmoth's Will), a durational lead (Plagiarize) — keep every route
         // below.
+        // CR 615.1a + CR 608.2c: a prevention instruction followed by an
+        // exemption for some sources (Undergrowth) is one spell ability whose
+        // shield excludes those sources. The head is prevention-shaped, so the
+        // replacement routes below would claim the whole unit and lose the
+        // exemption.
+        if is_spell {
+            if let Some(def) = super::oracle_effect::parse_prevention_with_exempt_sources(&line) {
+                emitter.ability_at(item_line, def.description(line.clone()));
+                i += 1;
+                continue;
+            }
+        }
         let is_spell_instruction_with_replacement_rider =
             is_spell && is_instruction_led_replacement_rider(&lower);
         if !is_spell_instruction_with_replacement_rider

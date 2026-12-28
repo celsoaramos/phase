@@ -2551,6 +2551,9 @@ fn legacy_player_filter(x: &PlayerFilter) -> bool {
             exclude,
             relation: _,
         } => legacy_player_filter(exclude),
+        PlayerFilter::SourceChosenPlayers { except } => {
+            except.as_deref().is_some_and(legacy_player_filter)
+        }
         PlayerFilter::AnyOf { filters } => filters.iter().any(legacy_player_filter),
         // The damage-source narrowing is a nested object population.
         PlayerFilter::OpponentDealtDamage { source, .. } => {
@@ -2583,6 +2586,7 @@ fn legacy_player_filter(x: &PlayerFilter) -> bool {
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
@@ -8723,6 +8727,15 @@ fn rw_player_filter(x: &PlayerFilter) -> RwProfile {
             exclude,
             relation: _,
         } => rw_player_filter(exclude),
+        // CR 607.2d: the source's linked chosen players are a per-source
+        // referent, like the owners of its exiled cards.
+        PlayerFilter::SourceChosenPlayers { except } => {
+            let mut p = member_bound_read();
+            if let Some(except) = except.as_deref() {
+                p.merge(rw_player_filter(except));
+            }
+            p
+        }
         PlayerFilter::AnyOf { filters } => {
             let mut p = RwProfile::empty();
             for f in filters {
@@ -8761,6 +8774,7 @@ fn rw_player_filter(x: &PlayerFilter) -> RwProfile {
         | PlayerFilter::HasLostTheGame
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::VotedFor { .. }

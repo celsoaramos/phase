@@ -2922,6 +2922,7 @@ mod tests {
                 look_count: Some(3),
                 scry_bottom_count: Some(2),
                 scry_top_count: Some(1),
+                source_id: None,
             }],
             &state,
             &state,
@@ -2964,6 +2965,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         let scry = GameEvent::PlayerPerformedAction {
             player_id: PlayerId(0),
@@ -2971,6 +2973,7 @@ mod tests {
             look_count: Some(1),
             scry_bottom_count: Some(0),
             scry_top_count: Some(1),
+            source_id: None,
         };
         assert!(should_exclude_event(&choice_time));
         assert!(!should_exclude_event(&scry));
@@ -3111,6 +3114,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         let draw_entries = resolve_log_entries(&[draw_event], &state, &state);
         assert!(
@@ -3127,6 +3131,7 @@ mod tests {
             look_count: Some(1),
             scry_bottom_count: Some(0),
             scry_top_count: Some(1),
+            source_id: None,
         };
         let scry_entries = resolve_log_entries(&[scry_event], &state, &state);
         assert_eq!(

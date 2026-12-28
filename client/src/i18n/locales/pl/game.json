@@ -2263,6 +2263,7 @@
         "treasure": "Skarb",
         "food": "Pożywienie",
         "tappedFish": "zakręconą Rybę",
+        "octopus": "Ośmiornicę",
         "extraTurn": "dodatkową turę"
       }
     }
@@ -2848,7 +2849,8 @@
   "counterRemoval": {
     "title": "Remove {{counter}} counters",
     "subtitle": "{{source}} has {{count}} available. Remaining: {{remaining}}",
-    "removeLabel": "Remove"
+    "removeLabel": "Remove",
+    "minimum": "Remove at least {{min}}."
   },
   "coinFlip": {
     "keep": {

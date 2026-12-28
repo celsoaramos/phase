@@ -462,6 +462,7 @@ fn detect_replacement(
     // with" marker, mirroring the identical technique the sibling Condition_If
     // detector already uses for this exact carrier shape.
     if enters_with_counter_carrier_is_only_enters_with_marker(cleaned, evidence)
+        || granted_cost_entry_counter_is_whole_unit(cleaned, evidence)
         || library_entry_counter_carrier_is_only_enters_with_marker(cleaned, evidence)
         || next_spell_entry_counter_carrier_is_only_enters_with_marker(cleaned, evidence)
     {
@@ -1806,6 +1807,9 @@ fn static_mode_is_optional_permission(mode: &StaticMode) -> bool {
             // opt-in substitution — "you may" is the permission itself
             // (New Perspectives, Heart of Kiran, Gavi Nest Warden).
             | StaticMode::AlternativeKeywordCost { .. }
+            // CR 601.2b: "As an additional cost to cast creature spells, you may
+            // pay ..." (Chorus of the Conclave) — the granted cost is elective.
+            | StaticMode::GrantSpellAdditionalCost { .. }
             // CR 107.4f: "For each {C} in a cost, you may pay 2 life rather than
             // pay that mana." K'rrik class — per-payment substitution is opt-in.
             | StaticMode::PayLifeAsColoredMana { .. }
@@ -4630,6 +4634,35 @@ fn detect_dynamic_qty(
     {
         return;
     }
+    // CR 205.2a + CR 608.2c: "for each nonland card type, you may cast a spell
+    // of that type from among the exiled cards" (Aminatou's Augury) bounds the
+    // grant's casts one per card type; its carrier is the cast's
+    // `LingeringCastBudget::OnePerCardType`, not a `QuantityExpr`. Each marker's
+    // own sentence must be that grant.
+    if markers == ["for each "]
+        && cleaned
+            .match_indices("for each ") // allow-noncombinator: swallow detector marker scan on classified text
+            .all(|(idx, _)| {
+                let sentence = cleaned[idx..].split('.').next().unwrap_or_default();
+                crate::parser::oracle_effect::try_parse_one_spell_per_card_type_cast(
+                    &sentence.to_lowercase(),
+                )
+                .is_some()
+            })
+        && evidence.any_effect(|e| {
+            matches!(
+                e,
+                Effect::CastFromZone {
+                    driver: crate::types::ability::CastFromZoneDriver::LingeringPermission {
+                        budget: crate::types::ability::LingeringCastBudget::OnePerCardType,
+                    },
+                    ..
+                }
+            )
+        })
+    {
+        return;
+    }
     // CR 406.3a + CR 611.2a: "For each card exiled this way, the player who
     // exiled it may play it" (Vulcan Mind-Meld) distributes one grant per
     // exiled card; its carrier is the per-object `PermissionGrantee::ObjectExiler`
@@ -5794,6 +5827,24 @@ fn conditional_enter_counters_if_is_only_if_marker(
     !has_other_if
 }
 
+/// CR 601.2b + CR 614.1c: the unit is exactly one granted-cost static whose
+/// linked "If you do, that creature enters with that many additional ...
+/// counters" rider is folded onto the static as its per-payment entry counter
+/// (Chorus of the Conclave). The static's parser consumes the whole sentence
+/// pair to its end, so a unit it accepts holds no other "if" or "enters with"
+/// clause that could hide behind this carrier.
+fn granted_cost_entry_counter_is_whole_unit(unit: &str, evidence: &UnitEvidence) -> bool {
+    evidence.any_static_mode(|mode| {
+        matches!(
+            mode,
+            StaticMode::GrantSpellAdditionalCost {
+                entry_counter_per_payment: Some(_),
+                ..
+            }
+        )
+    }) && super::oracle_static::try_parse_granted_spell_additional_cost(unit, unit).is_some()
+}
+
 /// CR 614.1c: a cast-permission static with an
 /// `enters_with_counter` rider represents "if you cast a spell this way, that
 /// permanent enters with a counter". Suppress only that represented sentence;
@@ -6622,6 +6673,12 @@ fn detect_condition_if(
         return;
     }
     if enters_with_finality_this_way_is_only_if_marker(&stripped, evidence) {
+        return;
+    }
+    // CR 601.2b + CR 614.1c: "If you do, that creature enters with that many
+    // additional +1/+1 counters on it" is the per-payment entry counter folded
+    // onto the granted-cost static (Chorus of the Conclave).
+    if granted_cost_entry_counter_is_whole_unit(&stripped, evidence) {
         return;
     }
     // CR 106.6 + CR 608.2c: the leading "If this/that mana is spent …" of an
@@ -12919,11 +12976,15 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
     /// A card the parser drops ENTIRELY must still be audited — the most dangerous
     /// false green there is.
     ///
-    /// Chorus of the Conclave lowers to a completely empty `ParsedAbilities`: no
-    /// ability, no static, no additional cost, not even an `Effect::Unimplemented` to
-    /// declare the gap. It produces no items, so a unit-iterating audit has nothing to
-    /// iterate and says nothing at all — going silent at exactly the moment the parser
-    /// failed hardest. The card-wide audit correctly reported its swallowed clauses.
+    /// Chorus of the Conclave once lowered to a completely empty `ParsedAbilities`;
+    /// it now parses to `StaticMode::GrantSpellAdditionalCost`. The fixture keeps
+    /// its shape but adds a trailing "and with haste", which that static's
+    /// whole-sentence grammar does not accept: the line still declines as this card's own additional cost and produces no
+    /// ability, no static, no additional cost, not even an `Effect::Unimplemented`
+    /// to declare the gap. It produces no items, so a unit-iterating audit has
+    /// nothing to iterate and says nothing at all — going silent at exactly the
+    /// moment the parser failed hardest. The card-wide audit must report its
+    /// swallowed clauses.
     ///
     /// With no item claiming any text, nothing represents anything, so every semantic
     /// the text raises is swallowed. That is what must be reported.
@@ -12936,8 +12997,9 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         let parsed = parse_oracle_text(
             "Forestwalk (This creature can't be blocked as long as defending player controls a Forest.)\n\
              As an additional cost to cast creature spells, you may pay any amount of mana. \
-             If you do, that creature enters with that many additional +1/+1 counters on it.",
-            "Chorus of the Conclave",
+             If you do, that creature enters with that many additional +1/+1 counters on it \
+             and with haste.",
+            "Test Life Chorus",
             &["Forestwalk".to_string()],
             &["Creature".to_string()],
             &["Centaur".to_string()],
@@ -12946,7 +13008,7 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             parsed.abilities.is_empty()
                 && parsed.statics.is_empty()
                 && parsed.additional_cost.is_none(),
-            "premise: this card still parses to nothing; if that changed, re-point this test"
+            "premise: this card still parses to nothing; if that changed, re-point this test: {:?} {:?} {:?}", parsed.abilities, parsed.statics, parsed.additional_cost
         );
         assert!(
             has_swallowed_detector(&parsed, "Optional_YouMay"),

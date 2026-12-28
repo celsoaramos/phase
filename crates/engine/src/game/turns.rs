@@ -4772,6 +4772,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::AlternativeKeywordCost { .. }
         | StaticMode::ModifyCost { .. }
         | StaticMode::ImposeAdditionalCost { .. }
+        | StaticMode::GrantSpellAdditionalCost { .. }
         | StaticMode::ReduceAbilityCost { .. }
         | StaticMode::ReduceActionCost { .. }
         | StaticMode::ModifyActivationLimit { .. }

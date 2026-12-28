@@ -21839,6 +21839,11 @@ fn count_scope_binding_diverges(scope: &crate::types::ability::CountScope) -> bo
 pub(crate) fn player_filter_binding_diverges(player: &PlayerFilter, reader: BindingReader) -> bool {
     match player {
         PlayerFilter::AllExcept { exclude, .. } => player_filter_binding_diverges(exclude, reader),
+        // CR 607.2d: the source's persisted choice reads the same for every
+        // reader; only the exception can diverge.
+        PlayerFilter::SourceChosenPlayers { except } => except
+            .as_deref()
+            .is_some_and(|except| player_filter_binding_diverges(except, reader)),
         PlayerFilter::AnyOf { filters } => filters
             .iter()
             .any(|filter| player_filter_binding_diverges(filter, reader)),
@@ -21933,6 +21938,7 @@ pub(crate) fn player_filter_binding_diverges(player: &PlayerFilter, reader: Bind
         | PlayerFilter::HighestSpeed
         // CR 102.1: the active player is global game state.
         | PlayerFilter::ActivePlayer
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::OpponentAttackingEnchantedPlayer => false,
@@ -24017,24 +24023,43 @@ fn check_trigger_constraint_with_ref(
             super::players::is_turn_player(state, controller)
                 && matches!(state.phase, Phase::PreCombatMain | Phase::PostCombatMain)
         }
-        // CR 109.5 + CR 603.2: Fires only when the triggering discard or
-        // destruction was caused by a spell/ability controlled by `ctrl_ref` relative to the trigger's
-        // controller (mirrors the replacement-side `EventSourceControlledBy`).
+        // CR 109.5 + CR 603.2: Fires only when the triggering discard,
+        // destruction or shuffle was caused by a spell/ability controlled by
+        // `ctrl_ref` relative to `perspective`'s player: the trigger's
+        // controller (mirrors the replacement-side `EventSourceControlledBy`)
+        // or the player who performed the event.
         TriggerConstraint::EventSourceControlledBy {
             controller: ctrl_ref,
+            perspective,
         } => {
             // CR 701.8a: a destroy event carries the destroying spell or
-            // ability's source the same way (Karmic Justice).
-            let event_source = match event {
+            // ability's source the same way (Karmic Justice); CR 701.24a: a
+            // library shuffle carries the instructing spell or ability.
+            let (event_source, event_player) = match event {
                 Some(GameEvent::Discarded {
                     source_id: Some(source_id),
+                    player_id,
                     ..
                 })
-                | Some(GameEvent::CreatureDestroyed {
+                | Some(GameEvent::PlayerPerformedAction {
+                    source_id: Some(source_id),
+                    player_id,
+                    ..
+                }) => (*source_id, Some(*player_id)),
+                Some(GameEvent::CreatureDestroyed {
                     source_id: Some(source_id),
                     ..
-                }) => *source_id,
+                }) => (*source_id, None),
                 _ => return false,
+            };
+            let controller = match perspective {
+                crate::types::ability::EventSourcePerspective::TriggerController => controller,
+                crate::types::ability::EventSourcePerspective::EventPlayer => {
+                    let Some(event_player) = event_player else {
+                        return false;
+                    };
+                    event_player
+                }
             };
             let Some(event_source_controller) = state
                 .objects
@@ -25776,7 +25801,9 @@ fn evaluate_trigger_condition_with_source(
             // of player sets is likewise set-valued.
             | PlayerFilter::AllExcept { .. }
             | PlayerFilter::AnyOf { .. }
+            | PlayerFilter::SourceChosenPlayers { .. }
             | PlayerFilter::HighestSpeed
+            | PlayerFilter::DieRollRankThisWay { .. }
             | PlayerFilter::ZoneChangedThisWay
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::VotedFor { .. }
@@ -30908,6 +30935,7 @@ pub mod tests {
         let mut def = make_trigger(TriggerMode::Discarded);
         def.constraint = Some(TriggerConstraint::EventSourceControlledBy {
             controller: ControllerRef::Opponent,
+            perspective: Default::default(),
         });
 
         let opp = GameEvent::Discarded {
@@ -30938,6 +30966,59 @@ pub mod tests {
         assert!(
             !check_trigger_constraint(&state, &def, source, 0, PlayerId(0), &no_cause),
             "a discard with no recorded cause must NOT satisfy the constraint"
+        );
+    }
+
+    /// CR 109.5 + CR 603.2: with the `EventPlayer` perspective the relation is
+    /// read from the player who performed the event, not the trigger's
+    /// controller: "a spell or ability causes its controller to shuffle"
+    /// holds only when the shuffler controls the cause.
+    #[test]
+    fn event_source_controlled_by_event_player_reads_the_shuffler() {
+        use crate::types::ability::{ControllerRef, EventSourcePerspective, TriggerConstraint};
+        use crate::types::events::PlayerActionKind;
+        let mut state = setup();
+        let source = make_creature(&mut state, PlayerId(0), "Widespread Panic", 0, 0);
+        let p1_cause = make_creature(&mut state, PlayerId(1), "P1's Spell", 0, 0);
+
+        let mut def = make_trigger(TriggerMode::Shuffled);
+        def.constraint = Some(TriggerConstraint::EventSourceControlledBy {
+            controller: ControllerRef::You,
+            perspective: EventSourcePerspective::EventPlayer,
+        });
+        let shuffle = |player: u8, source_id: Option<ObjectId>| GameEvent::PlayerPerformedAction {
+            player_id: PlayerId(player),
+            action: PlayerActionKind::ShuffledLibrary,
+            look_count: None,
+            scry_bottom_count: None,
+            scry_top_count: None,
+            source_id,
+        };
+        assert!(
+            check_trigger_constraint(
+                &state,
+                &def,
+                source,
+                0,
+                PlayerId(0),
+                &shuffle(1, Some(p1_cause))
+            ),
+            "P1 shuffling through P1's own spell satisfies it, whoever controls the trigger"
+        );
+        assert!(
+            !check_trigger_constraint(
+                &state,
+                &def,
+                source,
+                0,
+                PlayerId(0),
+                &shuffle(2, Some(p1_cause))
+            ),
+            "P2 shuffling through P1's spell does not"
+        );
+        assert!(
+            !check_trigger_constraint(&state, &def, source, 0, PlayerId(0), &shuffle(1, None)),
+            "a shuffle with no recorded cause does not"
         );
     }
 
@@ -54706,6 +54787,7 @@ pub mod tests {
                     count: 1,
                     objects_paid: 0,
                     grant_source: None,
+                    entry_counter_per_payment: None,
                 },
             );
         }

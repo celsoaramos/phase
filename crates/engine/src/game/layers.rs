@@ -992,6 +992,9 @@ pub fn prune_end_of_turn_casting_permissions(state: &mut GameState) {
     state
         .exile_play_single_use_consumed
         .retain(|group| live_single_use_groups.contains(group));
+    state
+        .exile_cast_card_type_budgets
+        .retain(|group, _| live_single_use_groups.contains(group));
 }
 
 /// CR 500.4 + CR 611.2a: the opening untap prunes casting permissions that
@@ -5086,6 +5089,7 @@ fn filter_node_reads_zone(node: FilterGrammarNode<'_>, zone: Zone) -> bool {
             PlayerFilter::OpponentDealtDamage { .. }
             | PlayerFilter::AllExcept { .. }
             | PlayerFilter::AnyOf { .. }
+            | PlayerFilter::SourceChosenPlayers { .. }
             | PlayerFilter::TrackedSetPossessor { .. }
             | PlayerFilter::Controller
             | PlayerFilter::SourceOwner
@@ -5099,6 +5103,7 @@ fn filter_node_reads_zone(node: FilterGrammarNode<'_>, zone: Zone) -> bool {
             | PlayerFilter::OpponentAttackingEnchantedPlayer
             | PlayerFilter::All
             | PlayerFilter::HighestSpeed
+            | PlayerFilter::DieRollRankThisWay { .. }
             | PlayerFilter::ZoneChangedThisWay
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::OwnersOfCardsExiledBySource
@@ -5859,6 +5864,9 @@ fn player_filter_reads_life(pf: &PlayerFilter) -> bool {
             .is_some_and(target_filter_reads_life_total),
         // CR 608.2c: self-composing exclusion anchor — recurse on the exclude.
         PlayerFilter::AllExcept { exclude, .. } => player_filter_reads_life(exclude),
+        PlayerFilter::SourceChosenPlayers { except } => {
+            except.as_deref().is_some_and(player_filter_reads_life)
+        }
         // CR 102.1 + CR 608.2c: the union reads what any member reads.
         PlayerFilter::AnyOf { filters } => filters.iter().any(player_filter_reads_life),
         // CR 109.4 + CR 109.5: controls-count routes its object `filter` and its
@@ -5886,6 +5894,7 @@ fn player_filter_reads_life(pf: &PlayerFilter) -> bool {
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
@@ -12982,6 +12991,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::AlternativeKeywordCost { .. }
         | StaticMode::ModifyCost { .. }
         | StaticMode::ImposeAdditionalCost { .. }
+        | StaticMode::GrantSpellAdditionalCost { .. }
         | StaticMode::ReduceAbilityCost { .. }
         | StaticMode::ReduceActionCost { .. }
         | StaticMode::ModifyActivationLimit { .. }
@@ -28497,7 +28507,12 @@ mod tests {
         assert!(has_flying(&state, vampire), "black top → Flying granted");
 
         let mut events = vec![];
-        crate::game::effects::change_zone::shuffle_library(&mut state, PlayerId(0), &mut events);
+        crate::game::effects::change_zone::shuffle_library(
+            &mut state,
+            PlayerId(0),
+            None,
+            &mut events,
+        );
         // The shuffle alone must force a recompute — a stale clean cache would
         // otherwise survive the reorder.
         assert!(

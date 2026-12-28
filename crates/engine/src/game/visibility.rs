@@ -3867,6 +3867,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
                 ref graveyard_replacement,
                 ref enters_with_modifications,
                 ref member_pool,
+                ref per_owner,
             },
     } = state.waiting_for
     {
@@ -3891,6 +3892,9 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
                     // public-zone cards, but the redaction is uniform — the
                     // opponent-facing view never needs the pool.
                     member_pool: member_pool.iter().map(|_| ObjectId(0)).collect(),
+                    // CR 400.2: the share names only the owners of cards
+                    // already cast — public once they went to the stack.
+                    per_owner: per_owner.clone(),
                 },
             };
         }
@@ -9268,6 +9272,7 @@ mod tests {
                     counter_type: None,
                     available: Vec::new(),
                     max_total: None,
+                    min_total: 0,
                     pending_effect: effect(),
                     among: None,
                 }),
@@ -14851,6 +14856,7 @@ mod tests {
                     duration: None,
                 },
                 member_pool: vec![hand_candidate],
+                per_owner: None,
             },
         };
 
@@ -16555,6 +16561,7 @@ mod tests {
         crate::game::effects::change_zone::shuffle_library(
             &mut state,
             PlayerId(1),
+            None,
             &mut shuffle_events,
         );
         assert_eq!(
@@ -16565,6 +16572,7 @@ mod tests {
                 look_count: None,
                 scry_bottom_count: None,
                 scry_top_count: None,
+                source_id: None,
             }]
         );
         assert_ne!(

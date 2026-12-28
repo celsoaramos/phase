@@ -1465,6 +1465,7 @@ fn build_prompt_input(
         }
         WaitingFor::DeclareAttackers {
             player: _,
+            declaring_for: _,
             valid_attacker_ids,
             valid_attack_targets,
             valid_attack_targets_by_attacker,
@@ -9715,6 +9716,7 @@ mod tests {
                 spell_filter: None,
                 dynamic_count: None,
                 reach: CostReductionReach::ColoredManaOnly,
+                max_reduction: None,
             }));
         let spell = scenario
             .add_creature_to_hand(P0, "Rigo, Streetwise Mentor", 2, 2)

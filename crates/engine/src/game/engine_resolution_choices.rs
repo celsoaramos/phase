@@ -4043,6 +4043,7 @@ pub(super) fn handle_resolution_choice(
                 look_count: Some(all_cards.len() as u32),
                 scry_bottom_count: Some(bottom_cards.len() as u32),
                 scry_top_count: Some(all_cards.len() as u32 - bottom_cards.len() as u32),
+                source_id: None,
             });
             // CR 701.22a + CR 701.22d: the scry is complete only once the choice is
             // made; it is published here, outside any chain window, so record it here.
@@ -5170,6 +5171,7 @@ pub(super) fn handle_resolution_choice(
                         graveyard_replacement,
                         enters_with_modifications,
                         member_pool,
+                        per_owner,
                     },
             },
             GameAction::FreeCastWindowChoice { selection },
@@ -5220,6 +5222,7 @@ pub(super) fn handle_resolution_choice(
                 graveyard_replacement,
                 enters_with_modifications,
                 member_pool,
+                per_owner,
             };
             // CR 701.18b + CR 305.1: under a Play policy a land card that has no
             // face to elect is played as a land as this ability resolves
@@ -6621,6 +6624,13 @@ pub(super) fn handle_resolution_choice(
                         EngineError::InvalidAction(format!("unchosen pile sub-effect: {e:?}"))
                     })?;
                 }
+                effects::separate_piles::publish_other_pile(
+                    state,
+                    source_id,
+                    pile_source,
+                    unchosen_pile_effect.as_deref(),
+                    &decided,
+                );
                 let active = state.active_player;
                 return Ok(ResolutionChoiceOutcome::WaitingFor(
                     finish_with_continuation(state, active, events),
@@ -6645,13 +6655,20 @@ pub(super) fn handle_resolution_choice(
                     state,
                     source_id,
                     unchosen_def,
-                    &[(current, pile)],
+                    &[(current.clone(), pile)],
                     events,
                 )
                 .map_err(|e| {
                     EngineError::InvalidAction(format!("unchosen pile sub-effect: {e:?}"))
                 })?;
             }
+            effects::separate_piles::publish_other_pile(
+                state,
+                source_id,
+                pile_source,
+                unchosen_pile_effect.as_deref(),
+                &[(current, pile)],
+            );
             if let Some(next) = pending.pop_front() {
                 state.waiting_for = WaitingFor::SeparatePilesChoice {
                     player,
@@ -12711,6 +12728,7 @@ pub(crate) fn abort_resolution_cast(
             graveyard_replacement,
             enters_with_modifications,
             member_pool,
+            per_owner,
         } => {
             // No spell was committed, so neither the cast count nor the mana
             // value budget changes. Recompute through the exact Free request
@@ -12725,6 +12743,7 @@ pub(crate) fn abort_resolution_cast(
                 graveyard_replacement,
                 enters_with_modifications,
                 member_pool,
+                per_owner,
             };
             match window.reoffer(state) {
                 Some(offer) => {
@@ -12831,6 +12850,7 @@ pub(crate) fn complete_resolution_land_face_choice(
             graveyard_replacement,
             enters_with_modifications,
             member_pool,
+            per_owner,
         } => Some(FreeCastWindowResume {
             controller: *controller,
             remaining_casts: *remaining_casts,
@@ -12840,6 +12860,7 @@ pub(crate) fn complete_resolution_land_face_choice(
             graveyard_replacement: graveyard_replacement.clone(),
             enters_with_modifications: enters_with_modifications.clone(),
             member_pool: member_pool.clone(),
+            per_owner: per_owner.clone(),
         }),
         crate::types::ability::ResolutionCastSuccessAction::BottomMisses
         | crate::types::ability::ResolutionCastSuccessAction::RippleOfferRemaining { .. } => None,
@@ -13101,6 +13122,7 @@ struct FreeCastWindowResume {
     graveyard_replacement: Option<crate::types::ability::SpellStackToGraveyardReplacement>,
     enters_with_modifications: crate::types::ability::PendingEntersModifications,
     member_pool: Vec<ObjectId>,
+    per_owner: Option<crate::types::ability::PerOwnerCastBudget>,
 }
 
 impl FreeCastWindowResume {
@@ -13114,18 +13136,24 @@ impl FreeCastWindowResume {
             self.graveyard_replacement.clone(),
             self.enters_with_modifications.clone(),
             self.member_pool.clone(),
+            self.per_owner.clone(),
         )
     }
 
     /// The window's offer over the candidates still eligible now, or `None`
     /// when none remain.
     fn reoffer(self, state: &GameState) -> Option<WaitingFor> {
-        let candidates = effects::free_cast_from_zones::eligible_candidates(
+        let mut candidates = effects::free_cast_from_zones::eligible_candidates(
             state,
             &self.zones,
             self.remaining_mv_budget,
             &self.member_pool,
             &self.resolution_request(),
+        );
+        effects::free_cast_from_zones::retain_owner_shares(
+            state,
+            &mut candidates,
+            self.per_owner.as_ref(),
         );
         if candidates.is_empty() {
             return None;
@@ -13141,6 +13169,7 @@ impl FreeCastWindowResume {
                 graveyard_replacement: self.graveyard_replacement,
                 enters_with_modifications: self.enters_with_modifications,
                 member_pool: self.member_pool,
+                per_owner: self.per_owner,
             },
         })
     }
@@ -13158,6 +13187,12 @@ impl FreeCastWindowResume {
             self.graveyard_replacement.is_none() && self.enters_with_modifications.is_empty(),
             "a Play window never carries a per-cast rider"
         );
+        // CR 608.2c + CR 108.3: a per-owner share is printed only on a "cast"
+        // window ("you may cast a card that player milled this way").
+        debug_assert!(
+            self.per_owner.is_none(),
+            "a Play window never carries a per-owner share"
+        );
         let effect = Effect::CastFromZone {
             target: self.face_policy.filter.clone(),
             without_paying_mana_cost: true,
@@ -13171,6 +13206,7 @@ impl FreeCastWindowResume {
                     pool: crate::types::ability::ResolutionCastPool::CurrentResolution,
                     max_casts: self.remaining_casts,
                     max_total_mv: self.remaining_mv_budget,
+                    max_per_owner: None,
                 },
             },
             mana_spend_permission: None,
@@ -14301,6 +14337,7 @@ pub(crate) fn run_batch_completion(
                             state,
                             &search_keys,
                             placement,
+                            Some(source_id),
                             events,
                         )
                         .expect("scoped library search shuffle and placement must resolve");
@@ -16133,6 +16170,7 @@ mod tests {
                 graveyard_replacement: None,
                 enters_with_modifications: Default::default(),
                 member_pool: Vec::new(),
+                per_owner: None,
             },
         };
         let outcome = handle_resolution_choice(
@@ -16229,6 +16267,7 @@ mod tests {
                     duration: None,
                 },
                 member_pool: candidates,
+                per_owner: None,
             },
         }
     }

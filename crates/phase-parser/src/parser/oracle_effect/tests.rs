@@ -83419,6 +83419,7 @@ fn a_normal_cost_spell_from_linked_exile_under_a_duration_shares_one_budget() {
             pool: crate::types::ability::ResolutionCastPool::SourceLinked,
             max_casts: Some(1),
             max_total_mv: None,
+            max_per_owner: None,
         },
     };
     let jeleva = parse_oracle_text(
@@ -83481,6 +83482,7 @@ fn free_single_cast_from_cards_exiled_with_self_resolves_now() {
             pool: crate::types::ability::ResolutionCastPool::SourceLinked,
             max_casts: Some(1),
             max_total_mv: None,
+            max_per_owner: None,
         },
     };
     for text in [
@@ -84593,6 +84595,9 @@ fn player_filter_has_chosen_color(pf: &PlayerFilter) -> bool {
             source.as_deref().is_some_and(filter_has_chosen_color)
         }
         PlayerFilter::AllExcept { exclude, .. } => player_filter_has_chosen_color(exclude),
+        PlayerFilter::SourceChosenPlayers { except } => except
+            .as_deref()
+            .is_some_and(player_filter_has_chosen_color),
         PlayerFilter::AnyOf { filters } => filters.iter().any(player_filter_has_chosen_color),
         PlayerFilter::ControlsCount { filter, .. } => filter_has_chosen_color(filter),
         PlayerFilter::TrackedSetPossessor { filter, .. } => filter_has_chosen_color(filter),
@@ -84607,6 +84612,7 @@ fn player_filter_has_chosen_color(pf: &PlayerFilter) -> bool {
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
@@ -128480,6 +128486,245 @@ fn and_if_chained_target_conditions_form_one_guard() {
     };
     assert_eq!(typed.controller, Some(ControllerRef::SourceChosenPlayer));
     assert!(typed.properties.is_empty());
+}
+
+/// CR 706.2 + CR 608.2c + CR 508.1c: "if one or more <players> had the
+/// <highest|lowest> result, ~ can't attack those players …" runs the attack
+/// prohibition once for each player tied for that result, protecting the
+/// iterated player for the stated duration.
+#[test]
+fn die_roll_rank_condition_scopes_a_self_attack_prohibition() {
+    use crate::types::triggers::AttackTargetFilter;
+    for (text, relation, function, defended, expiry) in [
+        (
+            "Each player rolls a d20. If one or more opponents had the highest result, ~ can't attack those players or planeswalkers they control this combat.",
+            PlayerRelation::Opponent,
+            AggregateFunction::Max,
+            AttackTargetFilter::PlayerOrPlaneswalker,
+            RestrictionExpiry::EndOfCombat,
+        ),
+        (
+            "Each player rolls a d6. If one or more players had the lowest result, ~ can't attack those players this turn.",
+            PlayerRelation::All,
+            AggregateFunction::Min,
+            AttackTargetFilter::Player,
+            RestrictionExpiry::EndOfTurn,
+        ),
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        assert!(!chain_has_unimplemented(&def), "{text}: {def:?}");
+        assert_eq!(def.player_scope, Some(PlayerFilter::All), "{text}");
+        let sub = def.sub_ability.as_deref().expect("the conditional instruction");
+        assert_eq!(
+            sub.player_scope,
+            Some(PlayerFilter::DieRollRankThisWay { relation, function }),
+            "{text}"
+        );
+        assert_eq!(
+            *sub.effect,
+            Effect::AddRestriction {
+                restriction: GameRestriction::ProhibitActivity {
+                    source: ObjectId(0),
+                    affected_players: RestrictionPlayerScope::AllPlayers,
+                    expiry,
+                    activity: ProhibitedActivity::Attack {
+                        defended,
+                        protected_player: None,
+                        protected_scope: Some(RestrictionPlayerScope::ScopedPlayer),
+                        attackers: Some(TargetFilter::SelfRef),
+                    },
+                },
+            },
+            "{text}"
+        );
+    }
+}
+
+/// A rank condition followed by an instruction this grammar does not own is
+/// left to the general chain parser.
+#[test]
+fn die_roll_rank_condition_needs_a_scoped_attack_prohibition() {
+    assert!(super::die_roll_rank_conditional_clause(
+        "If one or more opponents had the highest result, draw a card."
+    )
+    .is_none());
+}
+
+/// CR 700.3 + CR 406.3 + CR 608.2d: exiles "in a face-down pile" and "in a
+/// face-up pile" record their facing, and "An opponent chooses one of those
+/// piles. Put that pile into your <zone>." chooses between them with no
+/// partition step; "Look at the cards in the other pile." is a look at the
+/// cards still exiled by the source.
+#[test]
+fn faced_exile_piles_feed_an_opponent_pile_choice() {
+    use crate::types::ability::CardDisclosure;
+    let def = parse_effect_chain(
+        "Exile the top four cards of your library in a face-down pile, then exile the top four cards of your library in a face-up pile. An opponent chooses one of those piles. Put that pile into your graveyard. Look at the cards in the other pile. You may cast a spell from among them without paying its mana cost. Put the rest into your hand.",
+        AbilityKind::Spell,
+    );
+    assert!(!chain_has_unimplemented(&def), "{def:?}");
+    let mut effects = Vec::new();
+    let mut node = Some(&def);
+    while let Some(d) = node {
+        effects.push((*d.effect).clone());
+        node = d.sub_ability.as_deref();
+    }
+    assert!(
+        matches!(
+            effects[0],
+            Effect::ExileTop {
+                face_down: true,
+                ..
+            }
+        ),
+        "{:?}",
+        effects[0]
+    );
+    assert!(
+        matches!(
+            effects[1],
+            Effect::ExileTop {
+                face_down: false,
+                ..
+            }
+        ),
+        "{:?}",
+        effects[1]
+    );
+    let Effect::SeparateIntoPiles {
+        chooser,
+        chosen_pile_effect,
+        pile_source,
+        unchosen_pile_effect,
+        ..
+    } = &effects[2]
+    else {
+        panic!("pile choice: {:?}", effects[2]);
+    };
+    assert_eq!(*pile_source, PileSource::ExiledThisWayByFacing);
+    assert!(matches!(chooser, PlayerScope::Opponent { .. }));
+    assert!(matches!(
+        *chosen_pile_effect.effect,
+        Effect::ChangeZone {
+            destination: Zone::Graveyard,
+            ..
+        }
+    ));
+    assert!(
+        unchosen_pile_effect.is_none(),
+        "the other pile stays for the next instructions"
+    );
+    assert_eq!(
+        effects[3],
+        Effect::Reveal {
+            target: TargetFilter::ExiledBySource,
+            disclosure: CardDisclosure::Look,
+        }
+    );
+    assert!(
+        matches!(effects[4], Effect::CastFromZone { .. }),
+        "{:?}",
+        effects[4]
+    );
+    assert!(matches!(
+        effects[5],
+        Effect::ChangeZoneAll {
+            destination: Zone::Hand,
+            ..
+        }
+    ));
+}
+
+/// Without an earlier exile into a face-down pile, "one of those piles" has no
+/// faced piles to choose between and the grammar declines.
+#[test]
+fn faced_pile_choice_needs_a_faced_exile_before_it() {
+    let def = parse_effect_chain(
+        "Exile the top four cards of your library. An opponent chooses one of those piles. Put that pile into your graveyard.",
+        AbilityKind::Spell,
+    );
+    let mut node = Some(&def);
+    while let Some(d) = node {
+        assert!(
+            !matches!(*d.effect, Effect::SeparateIntoPiles { .. }),
+            "{def:?}"
+        );
+        node = d.sub_ability.as_deref();
+    }
+}
+
+/// CR 508.1d + CR 608.2c: "For each <players>, [you] create <tokens> that
+/// attack(s) that <player|opponent> <window> if able" repeats once per counted
+/// player; each repetition's tokens must attack that repetition's player.
+#[test]
+fn per_player_tokens_attack_the_iterated_player() {
+    use crate::types::ability::EffectScope;
+    for (text, population, window) in [
+        (
+            "For each opponent, create two 3/3 blue and red Elemental creature tokens with flying that attack that opponent this turn if able. They gain haste until end of turn.",
+            PlayerFilter::Opponent,
+            Duration::UntilEndOfTurn,
+        ),
+        (
+            "For each opponent, you create a 3/3 black Dalek artifact creature token with menace that attacks that opponent this turn if able.",
+            PlayerFilter::Opponent,
+            Duration::UntilEndOfTurn,
+        ),
+        // CR 611.2a: "each combat" states no end, so the requirement lasts as
+        // long as the token does.
+        (
+            "For each opponent, create a 3/3 black Horror creature token that attacks that player each combat if able.",
+            PlayerFilter::Opponent,
+            Duration::Permanent,
+        ),
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        assert!(!chain_has_unimplemented(&def), "{text}: {def:?}");
+        assert!(matches!(*def.effect, Effect::Token { .. }), "{text}");
+        assert_eq!(
+            def.repeat_for,
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::PlayerCount { filter: population },
+            }),
+            "{text}"
+        );
+        let requirement = def.sub_ability.as_deref().expect("attack requirement");
+        assert_eq!(requirement.sub_link, SubAbilityLink::ContinuationStep);
+        assert_eq!(
+            *requirement.effect,
+            Effect::ForceAttack {
+                target: TargetFilter::LastCreated,
+                required_defender: TargetFilter::ScopedPlayer,
+                duration: window,
+                scope: EffectScope::Single,
+            },
+            "{text}"
+        );
+    }
+}
+
+/// Without a "for each <players>" iteration there is no repetition player for
+/// "that opponent" to name, so the relative clause is not read as one.
+#[test]
+fn token_attack_requirement_needs_a_player_iteration() {
+    let def = parse_effect_chain(
+        "Create two 3/3 blue and red Elemental creature tokens with flying that attack that opponent this turn if able.",
+        AbilityKind::Spell,
+    );
+    let mut node = Some(&def);
+    while let Some(d) = node {
+        assert!(
+            !matches!(
+                *d.effect,
+                Effect::ForceAttack {
+                    required_defender: TargetFilter::ScopedPlayer,
+                    ..
+                }
+            ),
+            "{def:?}"
+        );
+        node = d.sub_ability.as_deref();
+    }
 }
 
 /// CR 701.20a + CR 701.20e + CR 608.2c: "Target opponent chooses X cards from

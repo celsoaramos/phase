@@ -4500,6 +4500,7 @@ mod duration_distribution_tests_7923 {
                 pool: ResolutionCastPool::CurrentResolution,
                 max_casts: Some(1),
                 max_total_mv: None,
+                max_per_owner: None,
             },
         };
         let unevaluable = Some(Duration::ForAsLongAs {

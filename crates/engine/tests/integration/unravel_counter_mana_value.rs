@@ -85,6 +85,7 @@ fn counter_with_unravel(reduce_target_cost: bool) -> (bool, i64) {
                 spell_filter: None,
                 dynamic_count: None,
                 reach: engine::types::statics::CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             }));
     }
 

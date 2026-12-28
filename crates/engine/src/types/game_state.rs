@@ -2411,6 +2411,14 @@ impl std::ops::Deref for SettledDiscardReceipt {
     }
 }
 
+/// CR 706.2 + CR 706.4: one surviving die result and the player who rolled
+/// it, during the current top-level resolution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayerDieResult {
+    pub player: PlayerId,
+    pub result: i32,
+}
+
 /// CR 400.7: Snapshot of an object's properties at the time of a zone change,
 /// enabling data-driven filtered counting at resolution time and event-time
 /// trigger-filter evaluation (CR 603.10) after the object has moved zones.
@@ -4904,6 +4912,12 @@ pub struct PendingRepeatIteration {
     /// the loop is not counter-kind-driven.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub iterated_counter_kinds: Vec<crate::types::counter::CounterType>,
+    /// CR 608.2c + CR 109.5: the players of a "for each <players>" loop whose
+    /// repeated instruction names the iterated player, snapshotted at loop
+    /// entry; each resumed iteration binds `iterated_players[iteration]` as
+    /// its scoped player. Empty when the loop is not player-driven.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub iterated_players: Vec<PlayerId>,
     pub next_iteration: usize,
     pub total_iterations: usize,
     /// CR 608.2f + CR 405.3: set on a loop whose iterations pause for player
@@ -9359,6 +9373,11 @@ pub struct CounterRemovalAmong {
     /// `None` is "any number" (CR 107.1c).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remaining_cap: Option<u32>,
+    /// CR 608.2d + CR 609.3: the counters that must still be removed in total
+    /// before the current prompt — an exact "remove N counters from among"
+    /// removal (Overseer of Vault 76). Zero for the "up to" forms.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub required: u32,
 }
 
 /// A removal awaiting its replacement-pipeline result. The pre-removal count
@@ -19158,6 +19177,11 @@ pub enum CastOfferKind {
         /// the unrestricted behavior.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         member_pool: Vec<ObjectId>,
+        /// CR 608.2c + CR 108.3: the window's per-owner share as spent so far
+        /// ("for each player, you may cast a card that player milled this
+        /// way", The Ur-Sphinx); `None` when the clause bounds no owner's share.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        per_owner: Option<crate::types::ability::PerOwnerCastBudget>,
         /// CR 608.2c + CR 611.2a: the cast-permission gains-modifications rider
         /// ("If you cast a [quality] spell this way, it gains …", Strago and
         /// Relm) snapshotted from the converting `CastFromZone` ability. Every
@@ -29822,6 +29846,12 @@ pub enum WaitingFor {
         /// (CR 107.1c). Engine-computed so no client derives the limit.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_total: Option<u32>,
+        /// CR 608.2d + CR 609.3: the fewest counters, in total, the controller
+        /// must remove here — nonzero only for one member of an exact "remove N
+        /// counters from among" removal, where the members still to be offered
+        /// can't make up the rest. Engine-computed so no client derives it.
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
+        min_total: u32,
         pending_effect: Box<ResolvedAbility>,
         /// CR 608.2d: set when this prompt is one member of a removal chosen
         /// "from among" a population; carries the members still to offer, the
@@ -35875,6 +35905,15 @@ declare_game_state! {
     #[serde(default)]
     #[serde(serialize_with = "crate::types::deterministic_serde::hash_set")]
     pub exile_play_single_use_consumed: HashSet<TrackedSetId>,
+    /// CR 205.2a + CR 608.2c: the per-card-type cast budgets
+    /// (`LingeringCastBudget::OnePerCardType` — Aminatou's Augury), keyed by the
+    /// `ExileWithAltCost::single_use_group` the grant stamped on its cards. A key's
+    /// presence marks the group as a per-type budget (it is written, empty, when
+    /// the grant resolves); its value lists the card types of each spell already
+    /// cast under it. Pruned with `exile_play_single_use_consumed` once the grant
+    /// has no live permission left.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub exile_cast_card_type_budgets: BTreeMap<TrackedSetId, Vec<Vec<CoreType>>>,
     /// CR 601.2a + CR 113.6b: Tracks `OncePerTurn` `StaticMode::ExileCastPermission`
     /// sources that have already had a spell cast through them this turn
     /// (Maralen, Fae Ascendant — "Once each turn, you may cast …"). Keyed by
@@ -35945,9 +35984,11 @@ declare_game_state! {
     /// player, consuming the offer regardless of accept/decline so a second
     /// draw in the same resolution step queues its own prompt. Reset at turn
     /// start (stale offers from prior turns are never valid per CR 702.94a's
-    /// "first card drawn this turn" condition).
+    /// "first card drawn this turn" condition). Boxed to keep `GameState`'s
+    /// inline size under its stack budget (`game_state_size.rs`): it is filled
+    /// only between a first draw and its offer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pending_miracle_offers: Vec<MiracleOffer>,
+    pub pending_miracle_offers: Box<Vec<MiracleOffer>>,
     /// CR 701.20a + CR 121.1: optional first-draw reveal choices queued by the
     /// draw pipeline, flushed one at a time as
     /// `WaitingFor::FirstDrawRevealChoice` where priority would otherwise be
@@ -36869,6 +36910,18 @@ declare_game_state! {
     /// CR 608.2c: The settled discard instruction read by its later clauses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settled_discards_this_way: Option<Box<SettledDiscardReceipt>>,
+
+    /// CR 706.2 + CR 706.4 + CR 608.2c: every surviving die result of the
+    /// current top-level resolution, with the player who rolled it — what
+    /// "if one or more opponents had the highest result" (Chaos Dragon) and
+    /// "the player with the lowest result" read after "each player rolls".
+    /// Unlike `die_results_this_resolution` it is not restarted per roll
+    /// instruction, so it spans a `player_scope` fan-out. Reset where the
+    /// top-level chain starts, like `player_actions_this_way`. Boxed and
+    /// optional (8 B inline): populated only between a roll and the end of
+    /// its resolution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub die_rolls_this_way: Option<Box<Vec<PlayerDieResult>>>,
 
     /// CR 608.2c: Numeric result from the preceding effect in a sub_ability chain.
     /// Set after resolve_effect for effects producing a numeric result (life loss,
@@ -46938,6 +46991,21 @@ impl GameState {
             .push(result);
     }
 
+    /// CR 706.2 + CR 706.4: the surviving die results of this top-level
+    /// resolution, with their rollers (empty when none).
+    pub fn die_rolls_this_way(&self) -> &[PlayerDieResult] {
+        self.die_rolls_this_way
+            .as_deref()
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// CR 706.4: record one surviving die result and its roller.
+    pub(crate) fn record_die_roll_this_way(&mut self, player: PlayerId, result: i32) {
+        self.die_rolls_this_way
+            .get_or_insert_with(Box::default)
+            .push(PlayerDieResult { player, result });
+    }
+
     /// Start a fresh result list (a new roll, or the end of a resolution).
     pub(crate) fn clear_die_results(&mut self) {
         self.die_results_this_resolution = None;
@@ -47519,12 +47587,13 @@ impl GameState {
             abilities_activated_this_turn_by_player: Box::default(),
             exile_play_permissions_used: HashSet::new(),
             exile_play_single_use_consumed: HashSet::new(),
+            exile_cast_card_type_budgets: BTreeMap::new(),
             exile_cast_permissions_used: HashSet::new(),
             top_of_library_cast_permissions_used: HashSet::new(),
             cards_exiled_with_source_this_turn: HashMap::new(),
             first_card_drawn_this_turn: HashMap::new(),
             cards_drawn_this_turn: HashMap::new(),
-            pending_miracle_offers: Vec::new(),
+            pending_miracle_offers: Box::default(),
             pending_first_draw_reveal_offers: None,
             pending_paradigm_remaining_offers: None,
             spells_cast_this_game: HashMap::new(),
@@ -47652,6 +47721,7 @@ impl GameState {
             last_vote_ballots: im::Vector::new(),
             player_actions_this_way: HashSet::new(),
             settled_discards_this_way: None,
+            die_rolls_this_way: None,
             last_effect_amount: None,
             last_effect_excess_amount: None,
             die_result_this_resolution: None,
@@ -51907,6 +51977,7 @@ impl GameState {
             abilities_activated_this_turn_by_player: _,
             exile_play_permissions_used: _,
             exile_play_single_use_consumed: _,
+            exile_cast_card_type_budgets: _,
             exile_cast_permissions_used: _,
             top_of_library_cast_permissions_used: _,
             cards_exiled_with_source_this_turn: _,
@@ -52005,6 +52076,7 @@ impl GameState {
             last_vote_ballots: _,
             player_actions_this_way: _,
             settled_discards_this_way: _,
+            die_rolls_this_way: _,
             last_effect_amount: _,
             last_effect_excess_amount: _,
             die_result_this_resolution: _,
@@ -53596,6 +53668,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         abilities_activated_this_turn_by_player: _,
         exile_play_permissions_used: _,
         exile_play_single_use_consumed: _,
+        exile_cast_card_type_budgets: _,
         exile_cast_permissions_used: _,
         top_of_library_cast_permissions_used: _,
         cards_exiled_with_source_this_turn: _,
@@ -53706,6 +53779,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         last_vote_ballots: _,
         player_actions_this_way: _,
         settled_discards_this_way: _,
+        die_rolls_this_way: _,
         last_effect_amount: _,
         last_effect_excess_amount: _,
         die_result_this_resolution: _,
@@ -54345,6 +54419,7 @@ impl PartialEq for GameState {
                 == other.abilities_activated_this_turn_by_player
             && self.exile_play_permissions_used == other.exile_play_permissions_used
             && self.exile_play_single_use_consumed == other.exile_play_single_use_consumed
+            && self.exile_cast_card_type_budgets == other.exile_cast_card_type_budgets
             && self.exile_cast_permissions_used == other.exile_cast_permissions_used
             && self.cards_exiled_with_source_this_turn == other.cards_exiled_with_source_this_turn
             && self.first_card_drawn_this_turn == other.first_card_drawn_this_turn
@@ -54475,6 +54550,7 @@ impl PartialEq for GameState {
             && self.last_vote_ballots == other.last_vote_ballots
             && self.player_actions_this_way == other.player_actions_this_way
             && self.settled_discards_this_way == other.settled_discards_this_way
+            && self.die_rolls_this_way == other.die_rolls_this_way
             && self.last_effect_count == other.last_effect_count
             && self.last_effect_counts_by_player == other.last_effect_counts_by_player
             && self.current_trigger_match_count == other.current_trigger_match_count
@@ -54979,7 +55055,7 @@ mod loop_decision_profile_tests {
             );
         }
         let mut events = Vec::new();
-        shuffle_library(&mut state, PlayerId(0), &mut events);
+        shuffle_library(&mut state, PlayerId(0), None, &mut events);
         let sample = LoopDetectSample {
             normalized: state.normalize_for_loop(),
             live: state.clone(),
@@ -54996,7 +55072,7 @@ mod loop_decision_profile_tests {
             "reach: the shuffle drew before the window"
         );
         assert_eq!(read(&state), vec![]);
-        shuffle_library(&mut state, PlayerId(0), &mut events);
+        shuffle_library(&mut state, PlayerId(0), None, &mut events);
         assert_eq!(read(&state), vec![Random]);
     }
 
@@ -57397,6 +57473,7 @@ mod tests {
             graveyard_replacement: None,
             enters_with_modifications: Default::default(),
             member_pool: Vec::new(),
+            per_owner: None,
         };
         let window_value = serde_json::to_value(&window).unwrap();
         assert!(
@@ -57418,6 +57495,7 @@ mod tests {
             graveyard_replacement: None,
             enters_with_modifications: rider.clone(),
             member_pool: Vec::new(),
+            per_owner: None,
         };
         let ridden_window_value = serde_json::to_value(&ridden_window).unwrap();
         assert_eq!(
@@ -82440,6 +82518,7 @@ mod restored_exact_attack_authority_tests {
                     ability: node.clone(),
                     tracked_members: vec![],
                     iterated_counter_kinds: vec![],
+                    iterated_players: Vec::new(),
                     next_iteration: 0,
                     total_iterations: 1,
                     order_fixed: None,

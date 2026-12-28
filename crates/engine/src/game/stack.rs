@@ -1373,7 +1373,8 @@ fn finish_spell_stack_exit(
             .filter(|obj| obj.zone == Zone::Library)
             .map(|obj| obj.owner)
         {
-            effects::change_zone::shuffle_library(state, owner, events);
+            // CR 720.3d: the resolving Omen spell is what shuffles it in.
+            effects::change_zone::shuffle_library(state, owner, Some(spell_id), events);
         }
     }
 }
@@ -3383,6 +3384,25 @@ pub(super) fn finish_reverted_mutate_spell(
     );
 }
 
+/// CR 614.1c + CR 122.6: the entry counters an elective additional cost's
+/// payments promised, one counter of the instance's type per payment, grouped
+/// by counter type in first-payment order.
+fn paid_entry_counters(
+    payments: &[crate::types::ability::AdditionalCostInstancePayment],
+) -> Vec<(CounterType, u32)> {
+    let mut counters: Vec<(CounterType, u32)> = Vec::new();
+    for payment in payments {
+        let Some(counter_type) = payment.entry_counter_per_payment.as_deref() else {
+            continue;
+        };
+        match counters.iter_mut().find(|(kind, _)| kind == counter_type) {
+            Some((_, count)) => *count = count.saturating_add(payment.count),
+            None => counters.push((counter_type.clone(), payment.count)),
+        }
+    }
+    counters
+}
+
 fn finish_stack_resolution(
     state: &mut GameState,
     final_part: StackResolutionFinalPart,
@@ -3660,6 +3680,27 @@ fn finish_stack_resolution(
                     // answers the CR 112.2 by-default caster.
                     obj.cast_controller =
                         ability.context.cast_controller.or(Some(entry.controller));
+                }
+            }
+            // CR 614.1c + CR 122.6: an elective additional cost granted to this
+            // spell may promise counters for each payment ("If you do, that
+            // creature enters with that many additional +1/+1 counters on it" —
+            // Chorus of the Conclave). The promise was fixed by the payment
+            // record normalized onto the stack object above; seed it into the
+            // ZoneChange before the replacement pipeline so counter-modifying
+            // replacements (CR 614.1a) see it.
+            let paid_entry_counters = state
+                .objects
+                .get(&entry.id)
+                .map(|obj| paid_entry_counters(&obj.additional_cost_payments))
+                .unwrap_or_default();
+            if !paid_entry_counters.is_empty() {
+                if let crate::types::proposed_event::ProposedEvent::ZoneChange {
+                    enter_with_counters,
+                    ..
+                } = &mut proposed
+                {
+                    enter_with_counters.extend(paid_entry_counters);
                 }
             }
             match super::replacement::replace_event(state, proposed, events) {

@@ -679,6 +679,73 @@ fn try_parse_controller_separates_exiled(
     ))
 }
 
+/// CR 700.3 + CR 608.2d + CR 406.3: the pile choice after instructions that
+/// exiled cards "in a face-down pile" and "in a face-up pile" (Abstract
+/// Performance): "An opponent chooses one of those piles." + "Put that pile
+/// into your <zone>." The piles already exist, so there is no partition; the
+/// other pile stays in exile for the instructions that follow. The controller
+/// picks which opponent chooses (`PlayerScope::Opponent` in the chooser
+/// position). Both sentences must be whole.
+pub(crate) fn try_parse_faced_piles_choice(
+    choice: &str,
+    disposition: &str,
+    kind: AbilityKind,
+) -> Option<Effect> {
+    let res: nom::IResult<&str, (), OracleError<'_>> = value(
+        (),
+        (
+            tag_no_case("an opponent chooses one of those piles"),
+            opt(tag(".")),
+        ),
+    )
+    .parse(choice.trim());
+    let (rest, ()) = res.ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let res: nom::IResult<&str, (), OracleError<'_>> =
+        value((), tag_no_case("put that pile into your ")).parse(disposition.trim());
+    let (rest, ()) = res.ok()?;
+    let (rest, zone) = parse_zone_name(rest)?;
+    if !rest.trim_start_matches('.').trim().is_empty() {
+        return None;
+    }
+    Some(Effect::SeparateIntoPiles {
+        partition_subject: VoterScope::Controller,
+        object_filter: TargetFilter::Any,
+        chooser: PlayerScope::Opponent {
+            aggregate: AggregateFunction::Max,
+        },
+        chosen_pile_effect: Box::new(AbilityDefinition::new(kind, make_change_zone_effect(zone))),
+        pile_source: PileSource::ExiledThisWayByFacing,
+        unchosen_pile_effect: None,
+    })
+}
+
+/// CR 701.20e + CR 406.3 + CR 608.2c: "Look at the cards in the other pile."
+/// after a faced pile choice — the controller looks at the cards still exiled
+/// by this source (the other pile; the chosen one has left exile), which also
+/// lets them cast a face-down one (CR 406.3b).
+pub(crate) fn try_parse_look_at_other_pile(text: &str) -> Option<Effect> {
+    use crate::types::ability::CardDisclosure;
+    let res: nom::IResult<&str, (), OracleError<'_>> = value(
+        (),
+        (
+            tag_no_case("look at the cards in the other pile"),
+            opt(tag(".")),
+        ),
+    )
+    .parse(text.trim());
+    let (rest, ()) = res.ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    Some(Effect::Reveal {
+        target: TargetFilter::ExiledBySource,
+        disclosure: CardDisclosure::Look,
+    })
+}
+
 /// CR 700.3 + CR 608.2c: Parse the Boneyard Parley disposition:
 /// "Put all cards from the pile of your choice onto the battlefield under
 /// your control and the rest into their owners' graveyards."

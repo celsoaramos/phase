@@ -7059,6 +7059,16 @@ fn collect_matching_players(
                             source_id,
                         )
                     }
+                    // CR 706.2 + CR 608.2c: tied for the highest/lowest die result.
+                    PlayerFilter::DieRollRankThisWay { relation, function } => {
+                        crate::game::players::has_die_roll_rank_this_way(
+                            state,
+                            p.id,
+                            source_controller,
+                            relation,
+                            function,
+                        )
+                    }
                     PlayerFilter::HighestSpeed => {
                         let highest_speed = state
                             .players
@@ -7087,6 +7097,16 @@ fn collect_matching_players(
                     // CR 108.3: the owner of the ability's source.
                     PlayerFilter::SourceOwner => {
                         super::object_owner_with_lki(state, source_id) == Some(p.id)
+                    }
+                    // CR 607.2d: answered by the generic predicate authority.
+                    PlayerFilter::SourceChosenPlayers { .. } => {
+                        crate::game::effects::matches_player_scope(
+                            state,
+                            p.id,
+                            &player_filter,
+                            source_controller,
+                            source_id,
+                        )
                     }
                     PlayerFilter::TriggeringPlayer => state
                         .current_trigger_event
@@ -7530,6 +7550,16 @@ fn collect_each_player_damage<'a>(
                                 p.id,
                             )
                     }
+                    // CR 706.2 + CR 608.2c: tied for the highest/lowest die result.
+                    PlayerFilter::DieRollRankThisWay { relation, function } => {
+                        crate::game::players::has_die_roll_rank_this_way(
+                            state,
+                            p.id,
+                            ability.controller,
+                            *relation,
+                            *function,
+                        )
+                    }
                     PlayerFilter::HighestSpeed => {
                         let highest_speed = state
                             .players
@@ -7561,6 +7591,16 @@ fn collect_each_player_damage<'a>(
                     }
                     // CR 108.3: the owner of the ability's source.
                     PlayerFilter::SourceOwner => super::source_owner(state, ability) == Some(p.id),
+                    // CR 607.2d: answered by the generic predicate authority.
+                    PlayerFilter::SourceChosenPlayers { .. } => {
+                        crate::game::effects::matches_player_scope(
+                            state,
+                            p.id,
+                            &player_filter,
+                            ability.controller,
+                            ability.source_id,
+                        )
+                    }
                     PlayerFilter::TriggeringPlayer => state
                         .current_trigger_event
                         .as_ref()

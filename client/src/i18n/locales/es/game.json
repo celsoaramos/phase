@@ -2263,6 +2263,7 @@
         "treasure": "un Tesoro",
         "food": "un Alimento",
         "tappedFish": "un Pez girado",
+        "octopus": "un Pulpo",
         "extraTurn": "un turno adicional"
       }
     }
@@ -2848,7 +2849,8 @@
   "counterRemoval": {
     "title": "Remove {{counter}} counters",
     "subtitle": "{{source}} has {{count}} available. Remaining: {{remaining}}",
-    "removeLabel": "Remove"
+    "removeLabel": "Remove",
+    "minimum": "Remove at least {{min}}."
   },
   "coinFlip": {
     "keep": {

@@ -72,6 +72,7 @@ pub fn resolve(
         look_count: None,
         scry_bottom_count: None,
         scry_top_count: None,
+        source_id: None,
     });
 
     // CR 701.25a + CR 701.25d: with no cards to look at the surveil still

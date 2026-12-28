@@ -38,7 +38,9 @@ use super::super::oracle_util::{
 };
 use super::gap_diagnosis::clause_gap_unimplemented;
 use crate::parser::oracle_ir::ast::*;
-use crate::parser::oracle_ir::context::{HeadWindowProbe, ParseContext, PlayerAntecedents};
+use crate::parser::oracle_ir::context::{
+    HeadWindowProbe, ParseContext, PlayerAntecedents, RelativeOpponent,
+};
 use crate::parser::oracle_ir::diagnostic::OracleDiagnostic;
 use crate::parser::oracle_ir::effect_chain::{
     AcceptingPlayerBinding, ClauseIr, EffectChainIr, RepeatCount,
@@ -52,8 +54,8 @@ use crate::types::ability::{
     Comparator, ConjureSource, ContinuousEffectOnset, ContinuousModification, ControllerRef,
     CountBinding, DamageChannel, DamageSource, DelayedTriggerCondition, Duration, Effect,
     EffectScope, ExiledSpellRider, FilterProp, GameRestriction, LibraryInstructionActor,
-    LibraryPosition, LingeringCastBudget, MultiTargetSpec, NameStickerSet, ObjectProperty,
-    ObjectScope, PermissionGrantee, PlayerFilter, PlayerRelation, PreventionAmount,
+    LibraryPosition, LibraryShuffleMode, LingeringCastBudget, MultiTargetSpec, NameStickerSet,
+    ObjectProperty, ObjectScope, PermissionGrantee, PlayerFilter, PlayerRelation, PreventionAmount,
     PreventionScope, PropertyAggregate, PtValue, QuantityExpr, QuantityRef, RepeatForTiming,
     ResolutionCastPool, RestrictionPlayerScope, RestrictionScope, RoundingMode,
     SpellStackToGraveyardReplacement, StaticCondition, StaticDefinition, SubAbilityLink,
@@ -1755,6 +1757,7 @@ mod linked_exile_cleanup_tests {
                 pool,
                 max_casts: Some(1),
                 max_total_mv: None,
+                max_per_owner: None,
             },
         }
     }
@@ -5201,6 +5204,69 @@ pub(super) fn resolve_populated_unsuspect_anaphors(defs: &mut [AbilityDefinition
     }
 }
 
+/// CR 706.3b + CR 608.2c: In a results table, a row's "those cards" move
+/// ("15+ | Return those cards from your graveyard to the battlefield",
+/// Revivify) names the cards the row above names when that row moves a
+/// concrete population out of the same zone ("1—14 | Return all creature cards
+/// in your graveyard that were put there from the battlefield this turn to your
+/// hand"). The rows are alternatives, so no earlier instruction fills a tracked
+/// set for the anaphor; it becomes a mass move of that population. No-op when
+/// the row above is itself anaphoric (Song of Inspiration, Lae'zel's
+/// Acrobatics, Druid of the Emerald Grove: the cards were set aside before the
+/// roll) or when the row's move carries a rider a mass move can't express.
+pub(crate) fn rewrite_those_cards_from_antecedent(cur: &mut Effect, antecedent: &Effect) {
+    let Effect::ChangeZoneAll {
+        origin: Some(antecedent_origin),
+        target: population,
+        ..
+    } = antecedent
+    else {
+        return;
+    };
+    if population.references_tracked_set() {
+        return;
+    }
+    let Effect::ChangeZone {
+        actor,
+        origin: Some(origin),
+        destination,
+        target,
+        owner_library: false,
+        library_shuffle: LibraryShuffleMode::PerObject,
+        enter_transformed: false,
+        enters_under,
+        enter_tapped,
+        enters_attacking,
+        up_to: false,
+        enter_with_counters,
+        conditional_enter_with_counters,
+        face_down_profile,
+        enters_modified_if: None,
+    } = cur
+    else {
+        return;
+    };
+    if origin != antecedent_origin || !target.references_tracked_set() {
+        return;
+    }
+    *cur = Effect::ChangeZoneAll {
+        actor: actor.clone(),
+        origin: Some(*origin),
+        destination: *destination,
+        target: population.clone(),
+        enters_under: enters_under.clone(),
+        enter_tapped: *enter_tapped,
+        enters_attacking: *enters_attacking,
+        enter_with_counters: std::mem::take(enter_with_counters),
+        conditional_enter_with_counters: std::mem::take(conditional_enter_with_counters),
+        face_down_profile: face_down_profile.take(),
+        library_position: None,
+        library_shuffle: LibraryShuffleMode::PerObject,
+        random_order: false,
+        host_restriction: None,
+    };
+}
+
 /// CR 111.1 + CR 707.10: If `cur` is an `Unimplemented` "create N of those
 /// tokens" anaphor, rewrite it as a clone of the `antecedent` token-creation
 /// effect with count set to N; if it is "create that token and <token>", as the
@@ -7949,6 +8015,11 @@ fn parse_per_player_target_fanout_clause(
 ) -> Option<(ParsedEffectClause, ParseContext)> {
     let mut scoped_ctx = ctx.clone();
     scoped_ctx.relative_player_scope = Some(ControllerRef::TargetPlayer);
+    // CR 608.2c + CR 102.2: over the opponents, "that opponent" names the
+    // iteration's opponent — the seat each target is paired with.
+    if *population == PlayerFilter::Opponent {
+        scoped_ctx.relative_opponent_scope = Some(RelativeOpponent::FanoutOpponent);
+    }
     let clause =
         parse_per_player_target_fanout_body(text, population, &mut scoped_ctx, damage_context);
     is_per_player_target_fanout_clause(&clause, population).then_some((clause, scoped_ctx))
@@ -8790,6 +8861,16 @@ fn strip_each_player_subject_with_discard_antecedent(
                     tag("each player on your team "),
                 ),
                 value(PlayerFilter::All, tag("each player ")),
+                // CR 607.2d + CR 603.7c: "the other chosen player" — of the two
+                // players the source chose, the one the trigger did not name
+                // (Sower of Discord: "Whenever damage is dealt to one of the
+                // chosen players, the other chosen player also loses …").
+                value(
+                    PlayerFilter::SourceChosenPlayers {
+                        except: Some(Box::new(PlayerFilter::TriggeringPlayer)),
+                    },
+                    tag("the other chosen player "),
+                ),
                 value(PlayerFilter::Opponent, tag("for each opponent, you ")),
                 value(PlayerFilter::All, tag("for each player, you ")),
                 // CR 101.4 + CR 608.2c: comma-prefixed per-player imperative scope —
@@ -10040,10 +10121,12 @@ fn strip_performed_action_this_way_clause(
         | PlayerFilter::AllExcept { .. }
         | PlayerFilter::AnyOf { .. }
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner
+        | PlayerFilter::SourceChosenPlayers { .. }
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering

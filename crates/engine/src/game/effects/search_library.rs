@@ -950,6 +950,7 @@ pub fn resolve(
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         });
         state
             .players_who_searched_library_this_turn

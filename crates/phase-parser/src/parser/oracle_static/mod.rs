@@ -220,6 +220,7 @@ pub(crate) use static_helpers::apply_raw_parenthetical_cant_cast_gate;
 pub(crate) use static_helpers::parse_basic_land_type_plural;
 pub(crate) use static_helpers::parse_leading_turn_scope;
 pub(crate) use static_helpers::peel_compound_all_quantified_conjuncts;
+pub(crate) use static_helpers::try_parse_granted_spell_additional_cost;
 pub use static_helpers::unenforceable_gate_marker;
 pub(crate) use type_change::is_self_supertype_loss_static;
 pub(crate) use type_change::parse_additive_type_clause_modifications;

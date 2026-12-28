@@ -342,6 +342,7 @@ mod tests {
                 look_count: None,
                 scry_bottom_count: None,
                 scry_top_count: None,
+                source_id: None,
             },
         ];
 
@@ -414,6 +415,7 @@ mod tests {
                 look_count: None,
                 scry_bottom_count: None,
                 scry_top_count: None,
+                source_id: None,
             }],
         );
         assert!(acc.generic_triggers.is_empty());

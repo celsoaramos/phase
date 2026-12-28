@@ -8828,7 +8828,9 @@ pub(crate) fn apply_zone_delivery_tail(
     if to == Zone::Library && library_placement.is_none() {
         let owner = state.objects.get(&object_id).map(|o| o.owner);
         if let Some(owner) = owner {
-            shuffle_library(state, owner, events);
+            // CR 603.2 + CR 109.5: the move's causing spell or ability
+            // shuffles.
+            shuffle_library(state, owner, cause, events);
         }
     }
     // Track cards exiled by the source. Some linked exiles return when the

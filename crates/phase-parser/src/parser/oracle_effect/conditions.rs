@@ -18358,8 +18358,8 @@ mod tests {
     /// gift card is no resolved root and its suffix is an explicit gap. The
     /// engine keys on the MTGJSON gift keyword, and the keyword router cannot
     /// type every printed gift line, so the rows pass the MTGJSON keyword with
-    /// one printed line: Long River's Pull's (typed), Archival Whorl's "Gift a
-    /// Rhystic Study" and Octomancer's "Gift an Octopus" (both untyped); one
+    /// one printed line: Long River's Pull's and Octomancer's "Gift an Octopus"
+    /// (typed), Archival Whorl's "Gift a Rhystic Study" (untyped); one
     /// more row passes the typed line with no MTGJSON keyword (a multi-face
     /// card gets the sentinel instead), which only the printed-line read
     /// declines. Synthetic
@@ -18398,7 +18398,7 @@ mod tests {
                 "Gift an Octopus (You may promise an opponent a gift as you cast this spell. If \
                  you do, when it enters, they create an 8/8 blue Octopus creature token.)",
                 mtgjson_gift.clone(),
-                false,
+                true,
             ),
         ] {
             let lower = crate::parser::oracle_util::strip_reminder_text(gift)

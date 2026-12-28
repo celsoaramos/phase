@@ -3404,6 +3404,15 @@ enum EntryChooser {
     EachPlayer,
 }
 
+/// CR 608.2d: "<two or more> players" — the number of distinct players an
+/// as-enters choice picks.
+pub(crate) fn entry_player_choice_count(choose_object: &str) -> Option<u32> {
+    let (_, count) = all_consuming(terminated(nom_primitives::parse_number, tag(" players")))
+        .parse(first_sentence(choose_object).trim())
+        .ok()?;
+    (count >= 2).then_some(count)
+}
+
 fn parse_as_enters_choose(norm_lower: &str, original_text: &str) -> Option<ReplacementDefinition> {
     let has_phrase = |phrase: &'static str| {
         nom_primitives::scan_at_word_boundaries(norm_lower, |input| {
@@ -3490,17 +3499,6 @@ fn parse_as_enters_choose(norm_lower: &str, original_text: &str) -> Option<Repla
     // Purely ADDITIVE: the full phrase is still tried first and unchanged, so no
     // currently-succeeding parse takes a different path. Only a phrase that
     // would otherwise have been refused outright gets this second chance.
-    let choice_type = match parse_named_choice_object(choose_object.as_ref()) {
-        Some(choice_type) => choice_type,
-        None => {
-            // The choice's OWN SENTENCE via the shared helper — the same
-            // `first_sentence` the classifier retry uses, so both layers
-            // derive the identical object phrase.
-            let sentence = first_sentence(choose_object.as_ref()).trim();
-            parse_named_choice_object(sentence)?
-        }
-    };
-
     let own_choice = |choice_type| {
         AbilityDefinition::new(
             AbilityKind::Spell,
@@ -3512,13 +3510,42 @@ fn parse_as_enters_choose(norm_lower: &str, original_text: &str) -> Option<Repla
             },
         )
     };
-    let choose = match entry_chooser {
-        EntryChooser::AnOpponent => opponent_entry_choice(choice_type, selection),
-        EntryChooser::You => own_choice(choice_type),
-        // CR 101.4: each player chooses in turn, so the choice fans out over
-        // every player as its own chooser.
-        EntryChooser::EachPlayer => {
-            own_choice(choice_type).player_scope(crate::types::ability::PlayerFilter::All)
+    let choose = match (
+        entry_chooser,
+        entry_player_choice_count(choose_object.as_ref()),
+    ) {
+        // CR 608.2d + CR 608.2c: "choose two players" is that many player
+        // choices, each after the first distinct from the earlier ones; every
+        // pick persists on the entering permanent in order (Bitter Feud, Sower
+        // of Discord).
+        (EntryChooser::You, Some(count)) => {
+            let mut chain = own_choice(ChoiceType::player_distinct_from_prior());
+            for _ in 2..count {
+                chain = own_choice(ChoiceType::player_distinct_from_prior()).sub_ability(chain);
+            }
+            own_choice(ChoiceType::player()).sub_ability(chain)
+        }
+        (_, Some(_)) => return None,
+        (entry_chooser, None) => {
+            let choice_type = match parse_named_choice_object(choose_object.as_ref()) {
+                Some(choice_type) => choice_type,
+                None => {
+                    // The choice's OWN SENTENCE via the shared helper — the same
+                    // `first_sentence` the classifier retry uses, so both layers
+                    // derive the identical object phrase.
+                    let sentence = first_sentence(choose_object.as_ref()).trim();
+                    parse_named_choice_object(sentence)?
+                }
+            };
+            match entry_chooser {
+                EntryChooser::AnOpponent => opponent_entry_choice(choice_type, selection),
+                EntryChooser::You => own_choice(choice_type),
+                // CR 101.4: each player chooses in turn, so the choice fans out
+                // over every player as its own chooser.
+                EntryChooser::EachPlayer => {
+                    own_choice(choice_type).player_scope(crate::types::ability::PlayerFilter::All)
+                }
+            }
         }
     };
 
@@ -12098,6 +12125,7 @@ fn damage_target_filter_to_prevent_target(
             DamageTargetPlayerScope::Controller => Some(TargetFilter::Controller),
             DamageTargetPlayerScope::Opponent
             | DamageTargetPlayerScope::SourceChosenPlayer
+            | DamageTargetPlayerScope::OtherSourceChosenPlayer
             | DamageTargetPlayerScope::InstallTarget
             | DamageTargetPlayerScope::Specific(_) => None,
         },
@@ -14776,6 +14804,29 @@ fn parse_damage_target_phrase(
     input: &str,
 ) -> nom::IResult<&str, DamageTargetFilter, OracleError<'_>> {
     alt((
+        // CR 607.2d + CR 614.1a: "to the other chosen player or a permanent
+        // that player controls" — the chosen player the damage source's
+        // controller is not (Bitter Feud).
+        value(
+            DamageTargetFilter::PlayerOrPermanentsControlledBy {
+                player: DamageTargetPlayerScope::OtherSourceChosenPlayer,
+                permanent_type: None,
+                source_scope: SourceExclusion::Include,
+            },
+            preceded(
+                tag("to the other chosen player or a permanent "),
+                controller_phrase_among(&[
+                    ControllerPhrase::THEY_CONTROL,
+                    ControllerPhrase::THAT_PLAYER_CONTROLS,
+                ]),
+            ),
+        ),
+        value(
+            DamageTargetFilter::Player {
+                player: DamageTargetPlayerScope::OtherSourceChosenPlayer,
+            },
+            tag("to the other chosen player"),
+        ),
         value(
             damage_target_source_chosen_player_or_permanents(),
             preceded(

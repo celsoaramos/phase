@@ -348,6 +348,10 @@ pub struct PolicyPenalties {
     /// `UNTUNED_POLICY_PENALTY_FIELDS`.
     #[serde(default = "default_gift_extra_turn_penalty")]
     pub gift_extra_turn_penalty: f64,
+    /// CR 702.174i: penalty for gifting an opponent an 8/8 blue Octopus
+    /// creature token. Untuned — see `UNTUNED_POLICY_PENALTY_FIELDS`.
+    #[serde(default = "default_gift_octopus_penalty")]
+    pub gift_octopus_penalty: f64,
     /// Minimum creature value (from evaluate_creature) to justify gift removal.
     pub worthy_target_threshold: f64,
 
@@ -781,6 +785,7 @@ impl Default for PolicyPenalties {
             gift_food_penalty: -1.0,
             gift_fish_penalty: -0.5,
             gift_extra_turn_penalty: default_gift_extra_turn_penalty(),
+            gift_octopus_penalty: default_gift_octopus_penalty(),
             worthy_target_threshold: 3.0,
             overkill_base_penalty: -2.0,
             removal_quality_mismatch: -1.5,
@@ -1008,6 +1013,14 @@ fn default_wasted_cast_penalty() -> f64 {
 /// older `ai_tune` artifacts keep loading.
 fn default_gift_extra_turn_penalty() -> f64 {
     -7.0
+}
+/// An 8/8 creature is the largest object gift: worth more to the opponent
+/// than a card, short of the extra turn's whole turn, so it sits between the two
+/// and its pure-downside doubling (-12.0) stays inside the -15.0 band clamp.
+/// Shared by `Default` and `#[serde(default)]` so older `ai_tune` artifacts keep
+/// loading.
+fn default_gift_octopus_penalty() -> f64 {
+    -6.0
 }
 /// CR 104.3d. Shared by `Default` and `#[serde(default)]` so a tuning artifact
 /// written before this field existed still deserializes (`ai_tune` reads the
@@ -1297,6 +1310,12 @@ pub const UNTUNED_POLICY_PENALTY_FIELDS: &[(&str, &str)] = &[
          seeded at the largest value the downside policy's band admits without its \
          pure-downside doubling saturating, and awaiting a paired-seed ai-gate \
          calibration.",
+    ),
+    (
+        "gift_octopus_penalty",
+        "CR 702.174i Octopus gift downside — one shipped card (Octomancer); seeded \
+         between the card and extra-turn gifts inside the downside policy's band, \
+         awaiting a paired-seed ai-gate calibration.",
     ),
     (
         "devotion_pip_progress",

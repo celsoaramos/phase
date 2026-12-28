@@ -83,4 +83,25 @@ describe("MoveCountersDistributionModal in removal mode", () => {
       },
     });
   });
+
+  // CR 608.2d + CR 609.3: one member of an exact "remove N counters from
+  // among" removal must supply the engine-published floor before confirming.
+  it("holds the confirm until the engine's min_total is reached", () => {
+    const waitingFor = removal(3);
+    waitingFor.data.min_total = 2;
+    render(<MoveCountersDistributionModal waitingFor={waitingFor} />);
+
+    expect(screen.getByText(/Remove at least 2\./)).toBeInTheDocument();
+    fireEvent.click(plusButtons()[0]);
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
+
+    fireEvent.click(plusButtons()[0]);
+    const confirm = screen.getByRole("button", { name: "Confirm" });
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    expect(dispatchMock).toHaveBeenCalledWith({
+      type: "ChooseCountersToRemove",
+      data: { selections: [{ counter_type: "P1P1", count: 2 }] },
+    });
+  });
 });

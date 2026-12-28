@@ -15,8 +15,9 @@ use nom::Parser;
 
 use super::counter::{
     parse_counter_anaphor, remove_counter_exact_target_multi_target,
-    remove_counter_object_selection, try_parse_double_effect, try_parse_move_counters_from,
-    try_parse_multiply_pt_effect, try_parse_put_counter, try_parse_remove_counter,
+    remove_counter_object_selection, try_parse_double_effect, try_parse_exact_removal_from_among,
+    try_parse_move_counters_from, try_parse_multiply_pt_effect, try_parse_put_counter,
+    try_parse_remove_counter,
 };
 use super::lower::{
     parse_multi_target_count_expr, parse_where_x_quantity_expression_with_owner,
@@ -9255,6 +9256,144 @@ pub(super) fn parse_for_each_player_exile_controlled(
     Some(clause)
 }
 
+/// CR 101.4 + CR 102.1 + CR 613.1b: "each player gains control of a
+/// <type-phrase> of your choice controlled by the player to their right|left"
+/// (Inniaz, the Gale Force). The controller chooses one matching permanent from
+/// each player's battlefield (CR 608.2d — the per-player battlefield choice,
+/// accumulated into the chain's tracked set), then every chosen permanent
+/// changes hands at once (CR 608.2e) to the player that permanent's controller
+/// is seated beside: a permanent "controlled by the player to their right" goes
+/// to the player seated to its controller's left. With no stated duration the
+/// change lasts indefinitely (CR 611.2a).
+#[inline(never)]
+pub(super) fn parse_each_player_gains_neighbor_permanent(
+    lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    type E<'a> = OracleError<'a>;
+    let (_, (_, _, type_phrase, _, direction, _)) = (
+        tag::<_, _, E>("each player gains control of "),
+        alt((tag("a "), tag("an "))),
+        take_until(" of your choice controlled by "),
+        tag(" of your choice controlled by "),
+        crate::parser::oracle_target::parse_neighbor_seat_direction,
+        (opt(tag(".")), space0, eof),
+    )
+        .parse(lower.trim_end())
+        .ok()?;
+    let filter = super::search::parse_search_filter(type_phrase.trim(), ctx);
+    if matches!(filter, TargetFilter::Any) {
+        return None;
+    }
+    let choose = Effect::ChooseFromZone {
+        count: 1,
+        zone: Zone::Battlefield,
+        additional_zones: Vec::new(),
+        zone_owner: ZoneOwner::Each(PerPlayerScope::AllPlayers),
+        filter: Some(filter),
+        chooser: Chooser::Controller.into(),
+        candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Legacy,
+        reciprocal_role: None,
+        gather_role: None,
+        up_to: false,
+        selection: CardSelectionMode::Chosen,
+        constraint: None,
+    };
+    let handoff = Effect::GiveControl {
+        target: TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0),
+        },
+        recipient: TargetFilter::Neighbor {
+            direction: direction.opposite(),
+            anchor: crate::types::ability::NeighborAnchor::HandedObjectController,
+        },
+    };
+    let mut clause = parsed_clause(choose);
+    clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+        AbilityKind::Spell,
+        handoff,
+    )));
+    Some(clause)
+}
+
+/// CR 608.2c + CR 608.2g + CR 108.3: "for each player, you may cast a[n]
+/// `<type>` that player `<milled|exiled|discarded|sacrificed|destroyed>` this
+/// way without paying its mana cost" (The Ur-Sphinx). The cards the earlier
+/// instruction put away form this resolution's batch; the controller casts from
+/// it during resolution (CR 608.2g), one spell at a time, at most one card each
+/// player owns (CR 108.3: the player who milled a card is its owner), and may
+/// stop at any time. Lowers to a resolution-scoped free-cast window over the
+/// cards the named action produced (`TrackedSetFiltered` with that
+/// `ThisWayCause`) whose per-owner share is one.
+#[inline(never)]
+pub(super) fn parse_for_each_player_cast_this_way(
+    lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<Effect> {
+    type E<'a> = OracleError<'a>;
+    let (rest, _) = (
+        tag::<_, _, E>("for each player, you may cast "),
+        alt((tag("an "), tag("a "))),
+    )
+        .parse(lower)
+        .ok()?;
+    let (rest, type_phrase) = take_until::<_, _, E>(" that player ").parse(rest).ok()?;
+    let (_, (_, cause, _)) = (
+        tag::<_, _, E>(" that player "),
+        alt((
+            value(ThisWayCause::Milled, tag::<_, _, E>("milled")),
+            value(ThisWayCause::Exiled, tag("exiled")),
+            value(ThisWayCause::Discarded, tag("discarded")),
+            value(ThisWayCause::Sacrificed, tag("sacrificed")),
+            value(ThisWayCause::Destroyed, tag("destroyed")),
+        )),
+        (
+            tag(" this way without paying its mana cost"),
+            opt(tag(".")),
+            space0,
+            eof,
+        ),
+    )
+        .parse(rest.trim_end())
+        .ok()?;
+    let filter = match super::search::parse_search_filter(type_phrase.trim(), ctx) {
+        TargetFilter::Any => TargetFilter::Typed(TypedFilter::card()),
+        filter => filter,
+    };
+    Some(Effect::CastFromZone {
+        target: TargetFilter::TrackedSetFiltered {
+            id: crate::types::identifiers::TrackedSetId(0),
+            filter: Box::new(filter),
+            caused_by: Some(cause),
+        },
+        caster: TargetFilter::Controller,
+        without_paying_mana_cost: true,
+        mode: crate::types::ability::CardPlayMode::Cast,
+        cast_transformed: false,
+        alt_ability_cost: None,
+        constraint: None,
+        duration: None,
+        driver: crate::types::ability::CastFromZoneDriver::ResolutionWindow {
+            bounds: crate::types::ability::ResolutionCastWindow {
+                pool: crate::types::ability::ResolutionCastPool::CurrentResolution,
+                max_casts: None,
+                max_total_mv: None,
+                max_per_owner: Some(1),
+            },
+        },
+        mana_spend_permission: None,
+        additional_cost: None,
+        cast_cost_modifier: None,
+    })
+}
+
+/// Recognizer for [`parse_for_each_player_cast_this_way`], probed on a throwaway
+/// context: the `for each` repeat peels keep its per-owner population.
+pub(super) fn is_for_each_player_cast_this_way(lower: &str) -> bool {
+    let mut probe = ParseContext::default();
+    parse_for_each_player_cast_this_way(lower, &mut probe).is_some()
+}
+
 /// Recognizer for [`parse_for_each_player_exile_controlled`], probed on a
 /// throwaway context. The `for each` repeat peels consult it so the untargeted
 /// per-player choice keeps its population instead of becoming a repeat count
@@ -17280,6 +17419,25 @@ fn parse_exile_card_from_top_for_each_suffix(after_lib: &str) -> QuantityExpr {
 
 fn strip_exile_top_face_down(after_lib: &str) -> (&str, bool) {
     let trimmed = after_lib.trim_start();
+    // CR 700.3 + CR 406.3: "in a face-down pile" / "in a face-up pile" (and
+    // "in another … pile") — the facing of the pile these cards form. A later
+    // "one of those piles" reads the piles by that facing.
+    if let Ok((rest, face_down)) = preceded(
+        (
+            tag::<_, _, OracleError<'_>>("in "),
+            alt((tag("a "), tag("another "))),
+        ),
+        terminated(
+            alt((value(true, tag("face-down")), value(false, tag("face-up")))),
+            tag(" pile"),
+        ),
+    )
+    .parse(trimmed)
+    {
+        if matches!(rest.chars().next(), None | Some('.') | Some(',')) {
+            return (rest, face_down);
+        }
+    }
     if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("face down").parse(trimmed) {
         // Word-boundary check after the nom tag accepted: clause
         // terminators (EOF, '.', ',') or a separator (' ') keep us from
@@ -21100,6 +21258,16 @@ pub(super) fn parse_imperative_family_ast(
         "remove" => parse_remove_from_combat_ast(lower, ctx) // allow-noncombinator: pre-existing match dispatch, only threading ctx through
             .map(|(target, scope)| ImperativeFamilyAst::RemoveFromCombat(target, scope))
             .or_else(|| {
+                // CR 608.2d + CR 609.3: an exact "remove N counters from among
+                // <objects>" is the all-or-nothing removal paid at resolution.
+                try_parse_exact_removal_from_among(lower, ctx).map(|cost| {
+                    ImperativeFamilyAst::CostResource(CostResourceImperativeAst::Pay {
+                        cost,
+                        scale: None,
+                    })
+                })
+            })
+            .or_else(|| {
                 parse_zone_counter_family_ast(text, lower, ctx)
             }),
 
@@ -22409,6 +22577,11 @@ pub(crate) fn try_parse_roll_die_with_modifier(
     let value = nom_quantity::parse_quantity_ref_complete(modifier_text)
         .ok()
         .map(|(_, qty)| qty)
+        // CR 706.2: a modifier counting a typed population with a history
+        // qualifier ("the number of creature cards in your graveyard that were
+        // put there from the battlefield this turn", Revivify) goes through the
+        // semantic quantity authority, as the same phrase does after "equal to".
+        .or_else(|| crate::parser::oracle_quantity::parse_quantity_ref(modifier_text))
         .or_else(|| {
             let binding = bare_card?;
             let (rest, qty) =
@@ -25124,6 +25297,11 @@ pub(super) fn try_parse_attack_if_able(
     // in every card of this class, so index 0.
     let that_player_defender = match scope {
         Some(ControllerRef::TriggeringPlayer) => TargetFilter::TriggeringPlayer,
+        // CR 608.2c + CR 109.5: inside a "for each <players>" repetition the
+        // anaphor names the player that repetition is for (Furygale Flocking:
+        // "For each opponent, create … tokens … that attack that opponent this
+        // turn if able").
+        Some(ControllerRef::ScopedPlayer) => TargetFilter::ScopedPlayer,
         // An explicit chosen-player scope rides the shared anaphor
         // constructor, which preserves the scope's carried index (CR 608.2c:
         // the choose+attack resolve together, so the choice is read from
@@ -25147,7 +25325,6 @@ pub(super) fn try_parse_attack_if_able(
             ControllerRef::YourTeam
             | ControllerRef::You
             | ControllerRef::Opponent
-            | ControllerRef::ScopedPlayer
             | ControllerRef::TargetPlayer
             | ControllerRef::TargetOpponent
             | ControllerRef::ParentTargetController
@@ -25178,7 +25355,10 @@ pub(super) fn try_parse_attack_if_able(
             // is the single place that classifies which kind a filter denotes.
             alt((
                 value(TargetFilter::Controller, tag("you")),
-                value(that_player_defender, tag("that player")),
+                value(
+                    that_player_defender,
+                    alt((tag("that player"), tag("that opponent"))),
+                ),
                 // CR 108.3 + CR 508.1d: "its owner" names the owner of each
                 // affected object, resolved per member at install — "Each of
                 // them attacks its owner" (My Crushing Masterstroke), "Each
@@ -41521,9 +41701,7 @@ mod loyalty_symbol_effect_tests {
             TargetFilter::PlayerMatching {
                 player: Box::new(PlayerFilter::Controller),
             },
-            TargetFilter::Neighbor {
-                direction: crate::types::ability::SeatDirection::Left,
-            },
+            TargetFilter::neighbor(crate::types::ability::SeatDirection::Left),
             TargetFilter::ScopedPlayer,
             TargetFilter::TriggeringPlayer,
             TargetFilter::TriggeringSourceController,

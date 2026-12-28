@@ -7,11 +7,12 @@ use nom::sequence::{preceded, terminated};
 use nom::Parser;
 
 use crate::types::ability::{
-    ChosenCounterCountCondition, Comparator, CounterMoveSelection, CounterTransferMode,
-    DoublePTMode, DoubleTarget, Effect, EffectScope, EventCounterReproductionCount, FilterProp,
-    MultiTargetSpec, ObjectScope, QuantityExpr, QuantityRef, TargetFilter, XModification,
+    AbilityCost, ChosenCounterCountCondition, Comparator, CounterCostSelection,
+    CounterMoveSelection, CounterTransferMode, DoublePTMode, DoubleTarget, Effect, EffectScope,
+    EventCounterReproductionCount, FilterProp, MultiTargetSpec, ObjectScope, QuantityExpr,
+    QuantityRef, TargetFilter, XModification,
 };
-use crate::types::counter::{parse_counter_type, CounterType};
+use crate::types::counter::{parse_counter_type, CounterMatch, CounterType};
 use crate::types::mana::ManaColor;
 
 use super::super::oracle_ir::context::BareCardAggregateBinding;
@@ -1181,6 +1182,60 @@ pub(super) fn parse_counter_anaphor(input: &str) -> OracleResult<'_, ()> {
     .parse(input)
 }
 
+/// CR 608.2d + CR 609.3: "remove N [kind] counters from among <objects>" with
+/// an exact N (Overseer of Vault 76). The removal is all-or-nothing: the
+/// controller distributes exactly N among the members, and with fewer than N
+/// such counters there the instruction can't be performed. That is the
+/// existing "remove N counters from among" cost shape
+/// ([`AbilityCost::RemoveCounter`] with `AmongObjects`), paid while resolving
+/// — as `TapAggregate` lowers to a resolution-time `TapCreatures` payment — so
+/// a "When you do" rider follows whether the removal happened. Declines an
+/// "up to"/"any number of"/"all" count and anything that isn't a plain
+/// untargeted population the mass gate would enumerate.
+pub(super) fn try_parse_exact_removal_from_among(
+    lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<AbilityCost> {
+    type E<'a> = OracleError<'a>;
+    let (rest, _) = tag::<_, _, E>("remove ").parse(lower).ok()?;
+    if alt((tag::<_, _, E>("up to "), tag("any number of "), tag("all ")))
+        .parse(rest)
+        .is_ok()
+    {
+        return None;
+    }
+    let (count, rest) = parse_count_expr(rest).ok()??;
+    let QuantityExpr::Fixed { value: n } = count else {
+        return None;
+    };
+    let count = u32::try_from(n).ok().filter(|n| *n > 0)?;
+    let rest = rest.trim_start();
+    let (rest, counter_type) = match alt((tag::<_, _, E>("counters"), tag("counter"))).parse(rest) {
+        Ok((rest, _)) => (rest, CounterMatch::Any),
+        Err(_) => {
+            let (rest, kind) = nom_primitives::parse_counter_type_typed(rest).ok()?;
+            let (rest, _) = preceded(space1, alt((tag::<_, _, E>("counters"), tag("counter"))))
+                .parse(rest)
+                .ok()?;
+            (rest, CounterMatch::OfType(kind))
+        }
+    };
+    let (population_text, _) = tag::<_, _, E>(" from among ").parse(rest).ok()?;
+    let population_text = population_text.trim().trim_end_matches('.');
+    let (target, remainder) = resolve_counter_target_with_remainder(population_text, ctx);
+    let admissible = target.names_enumerable_population()
+        && !target.is_context_ref()
+        && !target.contains_source_attachment_host()
+        && !contains_target_word(population_text)
+        && remainder.trim().is_empty()
+        && population_names_at_most_one_zone(&target);
+    admissible.then_some(AbilityCost::RemoveCounter {
+        count,
+        counter_type,
+        target: Some(target),
+        selection: CounterCostSelection::AmongObjects,
+    })
+}
 pub(super) fn try_parse_remove_counter(lower: &str, ctx: &mut ParseContext) -> Option<Effect> {
     // "remove N {type} counter(s) from {target}" or "remove all counters from {target}"
     // CR 122.1: Counter type is optional — "remove all counters" removes every type.
@@ -2549,6 +2604,62 @@ mod tests {
 
     fn default_ctx() -> ParseContext {
         ParseContext::default()
+    }
+
+    /// CR 608.2d + CR 609.3: an exact "remove N [kind] counters from among
+    /// <objects>" is the all-or-nothing "from among" removal paid at
+    /// resolution; "up to", "all" and a targeted population stay with the
+    /// ordinary removal grammar.
+    #[test]
+    fn exact_removal_from_among_is_a_resolution_payment() {
+        let cost = try_parse_exact_removal_from_among(
+            "remove three quest counters from among permanents you control",
+            &mut default_ctx(),
+        )
+        .expect("exact from-among removal");
+        let AbilityCost::RemoveCounter {
+            count,
+            counter_type,
+            target: Some(TargetFilter::Typed(filter)),
+            selection: CounterCostSelection::AmongObjects,
+        } = cost
+        else {
+            panic!("expected an among RemoveCounter cost, got {cost:?}");
+        };
+        assert_eq!(count, 3);
+        assert_eq!(
+            counter_type,
+            CounterMatch::OfType(crate::types::counter::parse_counter_type("quest"))
+        );
+        assert_eq!(filter.type_filters, vec![TypeFilter::Permanent]);
+        assert_eq!(filter.controller, Some(ControllerRef::You));
+
+        let any_kind = try_parse_exact_removal_from_among(
+            "remove two counters from among creatures you control",
+            &mut default_ctx(),
+        )
+        .expect("any-kind from-among removal");
+        assert!(matches!(
+            any_kind,
+            AbilityCost::RemoveCounter {
+                count: 2,
+                counter_type: CounterMatch::Any,
+                ..
+            }
+        ));
+
+        for declined in [
+            "remove up to three quest counters from among permanents you control",
+            "remove all quest counters from among permanents you control",
+            "remove three quest counters from among target permanents",
+            "remove three quest counters from target permanent",
+            "remove x counters from among permanents you control",
+        ] {
+            assert!(
+                try_parse_exact_removal_from_among(declined, &mut default_ctx()).is_none(),
+                "{declined}"
+            );
+        }
     }
 
     /// CR 608.2c + CR 122.1: Aven Courier's destination and chosen-counter

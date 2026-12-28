@@ -15178,6 +15178,14 @@ pub(crate) fn is_for_each_player_exile_controlled(lower: &str) -> bool {
     imperative::is_for_each_player_exile_controlled(lower)
 }
 
+/// CR 608.2g + CR 108.3: Is this clause a per-owner free cast from a "this way"
+/// batch ("for each player, you may cast a card that player milled this way
+/// …")? The `for each` repeat peels keep its prefix, which is the per-owner
+/// share, not a repeat count.
+pub(crate) fn is_for_each_player_cast_this_way(lower: &str) -> bool {
+    imperative::is_for_each_player_cast_this_way(lower)
+}
+
 /// CR 701.34a + CR 122.1 + CR 608.2d: Is this clause a per-kind iteration over
 /// the counters on one declared target ("for each kind of counter on target
 /// permanent or player, give that permanent or player another counter of that
@@ -18604,6 +18612,12 @@ fn parse_effect_clause_inner_with_damage_context(
     // `Effect::unimplemented`.
     if let Some(clause) = imperative::parse_for_each_player_exile_controlled(tp.lower, ctx) {
         return clause;
+    }
+
+    // CR 608.2g + CR 108.3: "For each player, you may cast a card that player
+    // milled this way without paying its mana cost" (The Ur-Sphinx).
+    if let Some(effect) = imperative::parse_for_each_player_cast_this_way(tp.lower, ctx) {
+        return parsed_clause(effect);
     }
 
     // CR 101.4c + CR 404.1 + CR 608.2c: "exile a[n] <type> card [at random]
@@ -22952,6 +22966,9 @@ fn player_filter_reads_chain_local_result(filter: &PlayerFilter) -> bool {
         | PlayerFilter::TrackedSetPossessor { .. }
         | PlayerFilter::VotedFor { .. } => true,
         PlayerFilter::AllExcept { exclude, .. } => player_filter_reads_chain_local_result(exclude),
+        PlayerFilter::SourceChosenPlayers { except } => except
+            .as_deref()
+            .is_some_and(player_filter_reads_chain_local_result),
         PlayerFilter::AnyOf { filters } => {
             filters.iter().any(player_filter_reads_chain_local_result)
         }
@@ -22971,6 +22988,7 @@ fn player_filter_reads_chain_local_result(filter: &PlayerFilter) -> bool {
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
@@ -28753,6 +28771,28 @@ pub(crate) fn parse_catch_up_draw_ir(
         }),
         // CR 101.4: APNAP fan-out over every player.
         Some(PlayerFilter::All),
+        ctx.actor.clone(),
+        ctx.in_trigger,
+    ))
+}
+
+/// CR 101.4 + CR 613.1b: "each player gains control of a <type> of your choice
+/// controlled by the player to their right|left" (Inniaz, the Gale Force), read
+/// whole before the "each player" subject would fan the control change out per
+/// player: the controller makes every choice and every permanent changes hands
+/// at once (see [`imperative::parse_each_player_gains_neighbor_permanent`]).
+#[inline(never)]
+fn parse_each_player_gains_neighbor_permanent_ir(
+    text: &str,
+    kind: AbilityKind,
+    ctx: &mut ParseContext,
+) -> Option<EffectChainIr> {
+    let clause = imperative::parse_each_player_gains_neighbor_permanent(&text.to_lowercase(), ctx)?;
+    Some(EffectChainIr::single_clause(
+        text,
+        kind,
+        clause,
+        None,
         ctx.actor.clone(),
         ctx.in_trigger,
     ))
@@ -37994,6 +38034,60 @@ pub(crate) fn graveyard_permission_grant(
     }
 }
 
+/// CR 205.2a + CR 608.2c + CR 611.2a: "for each [nonland] card type, you may
+/// cast a spell of that type from among the exiled cards [without paying its
+/// mana cost]" (Aminatou's Augury) — a lingering grant over the pile whose
+/// casts must each take a distinct card type
+/// (`LingeringCastBudget::OnePerCardType`). Lands are never cast, so "nonland"
+/// names the same budget. The stated duration ("until end of turn") is stamped
+/// by the clause-duration seam, which keeps a lingering budget intact.
+#[inline(never)]
+pub(crate) fn try_parse_one_spell_per_card_type_cast(lower: &str) -> Option<Effect> {
+    type E<'a> = OracleError<'a>;
+    let (rest, (_, _, without_paying)) = (
+        (
+            tag::<_, _, E>("for each "),
+            opt(tag("nonland ")),
+            tag("card type, "),
+        ),
+        (
+            opt(tag("you may ")),
+            tag("cast a spell of that type from among "),
+            alt((
+                tag("the exiled cards"),
+                tag("those exiled cards"),
+                tag("those cards"),
+            )),
+        ),
+        opt(alt((
+            tag(" without paying its mana cost"),
+            tag(" without paying their mana costs"),
+        ))),
+    )
+        .parse(lower)
+        .ok()?;
+    let (rest, _) = opt(tag::<_, _, E>(".")).parse(rest).ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    Some(Effect::CastFromZone {
+        caster: TargetFilter::Controller,
+        target: TargetFilter::ExiledBySource,
+        without_paying_mana_cost: without_paying.is_some(),
+        mode: CardPlayMode::Cast,
+        cast_transformed: false,
+        alt_ability_cost: None,
+        constraint: None,
+        duration: None,
+        driver: CastFromZoneDriver::LingeringPermission {
+            budget: LingeringCastBudget::OnePerCardType,
+        },
+        mana_spend_permission: None,
+        additional_cost: None,
+        cast_cost_modifier: None,
+    })
+}
+
 /// CR 115.1a + CR 601.2a + CR 608.2g: Parse a per-opponent graveyard free
 /// cast target. The enclosing `for each opponent` fanout binds the paired
 /// player/object targets on the stack; this clause only provides the typed
@@ -45509,6 +45603,22 @@ fn lower_subject_predicate_ast_body(
                     ctx.pending_player_scope = Some(scope);
                 }
             }
+            // CR 608.2c + CR 109.4: "that player puts a card from their hand on
+            // top of their library" (Widespread Panic) — the instruction picks
+            // cards the scoped player owns ("their" binds `ScopedPlayer`) and
+            // has no player slot of its own, so the trigger event's player
+            // becomes the ability's player scope: that player both chooses and
+            // owns the card.
+            if affected == TargetFilter::TriggeringPlayer
+                && ctx.pending_player_scope.is_none()
+                && matches!(
+                    &clause.effect,
+                    Effect::PutAtLibraryPosition { target, .. }
+                        if target.uses_scoped_player_controller()
+                )
+            {
+                ctx.pending_player_scope = Some(PlayerFilter::TriggeringPlayer);
+            }
 
             // CR 701.16a + CR 608.2c + CR 400.7: only Investigate supports the
             // "for each ... this way" repetition grammar below. Incubate carries
@@ -49681,6 +49791,7 @@ fn from_among_batch_bounds(rest: &str) -> Option<ResolutionCastWindow> {
         pool: crate::types::ability::ResolutionCastPool::CurrentResolution,
         max_casts,
         max_total_mv: parse_from_among_total_mv_budget(head),
+        max_per_owner: None,
     })
 }
 
@@ -51368,6 +51479,10 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
         return Some(effect);
     }
 
+    if let Some(effect) = try_parse_one_spell_per_card_type_cast(lower) {
+        return Some(effect);
+    }
+
     if let Some(effect) = try_parse_class_wide_graveyard_cast_grant(lower, ctx) {
         return Some(effect);
     }
@@ -51664,6 +51779,7 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
                     },
                     max_casts: Some(1),
                     max_total_mv: None,
+                    max_per_owner: None,
                 },
             }
         } else if resolves_now {
@@ -62736,6 +62852,10 @@ fn attach_die_result_branches_to_roll_before_finalization(
                 &mut rest[0].effect.effect,
                 &above[row - 1].effect.effect,
             );
+            lower::rewrite_those_cards_from_antecedent(
+                &mut rest[0].effect.effect,
+                &above[row - 1].effect.effect,
+            );
         }
         super::oracle::refresh_die_row_exile_demand(def, false, false);
     }
@@ -63141,6 +63261,87 @@ pub(crate) fn parse_effect_chain_with_provenance(
     kind: AbilityKind,
 ) -> crate::parser::oracle_ir::history_provenance::Lowered<AbilityDefinition> {
     lower_ability_ir_with_provenance(&parse_ability_ir_standalone(text, kind))
+}
+
+/// nom combinator: "this effect doesn't affect <damage> that would be dealt
+/// by ", the exemption clause a prevention spell may add after its shield
+/// (Undergrowth). Returns whether the exemption names combat damage only.
+fn parse_prevention_exemption_head(input: &str) -> OracleResult<'_, PreventionScope> {
+    preceded(
+        (
+            tag("this effect "),
+            alt((tag("doesn't"), tag("does not"))),
+            tag(" affect "),
+        ),
+        terminated(
+            alt((
+                value(PreventionScope::CombatDamage, tag("combat damage")),
+                value(PreventionScope::AllDamage, tag("damage")),
+            )),
+            tag(" that would be dealt by "),
+        ),
+    )
+    .parse(input)
+}
+
+/// CR 615.1a + CR 608.2c: a prevention spell followed by an exemption for some
+/// sources — "Prevent all combat damage that would be dealt this turn. If this
+/// spell's additional cost was paid, this effect doesn't affect combat damage
+/// that would be dealt by red creatures." (Undergrowth). The exemption narrows
+/// the same shield: damage from the named sources is not prevented. When the
+/// exemption is gated on the spell's additional cost (CR 601.2b), the shield is
+/// built both ways and the gate chooses as the spell resolves.
+///
+/// Returns `None` unless the unit is exactly a single prevention instruction
+/// plus one exemption sentence whose damage class it covers, so every other
+/// line keeps its existing route.
+pub(crate) fn parse_prevention_with_exempt_sources(line: &str) -> Option<AbilityDefinition> {
+    let units = nom_primitives::split_sentence_units(line);
+    let [head, rider] = units.as_slice() else {
+        return None;
+    };
+    let (condition, exemption) = conditions::strip_additional_cost_conditional(rider);
+    let exemption_lower = exemption.trim().trim_end_matches('.').to_ascii_lowercase();
+    let (subject, exempt_scope) = parse_prevention_exemption_head(&exemption_lower).ok()?;
+    let exempt_sources =
+        crate::parser::oracle_replacement::parse_damage_source_subject_filter(subject.trim())?;
+
+    let shield = parse_effect_chain(head, AbilityKind::Spell);
+    if shield.sub_ability.is_some() || shield.condition.is_some() {
+        return None;
+    }
+    let mut exempted = shield.clone();
+    let Effect::PreventDamage {
+        scope,
+        damage_source_filter,
+        ..
+    } = exempted.effect.as_mut()
+    else {
+        return None;
+    };
+    // The exemption must stay within the shield's own damage class: an
+    // exemption for all damage on a combat-only shield, or the reverse, is
+    // not this shape.
+    if *scope != exempt_scope {
+        return None;
+    }
+    let not_exempt = TargetFilter::Not {
+        filter: Box::new(exempt_sources),
+    };
+    *damage_source_filter = Some(match damage_source_filter.take() {
+        None => not_exempt,
+        Some(existing) => TargetFilter::And {
+            filters: vec![existing, not_exempt],
+        },
+    });
+    Some(match condition {
+        None => exempted,
+        Some(condition) => {
+            exempted.condition = Some(condition);
+            exempted.else_ability = Some(Box::new(shield));
+            exempted
+        }
+    })
 }
 
 pub fn parse_effect_chain(text: &str, kind: AbilityKind) -> AbilityDefinition {
@@ -65816,6 +66017,202 @@ fn copy_for_each_other_could_target_clause(
     Some(Box::new(clause))
 }
 
+/// The clauses of a faced pile choice: the choice itself and, when the next
+/// sentence is "Look at the cards in the other pile.", that look permission.
+struct FacedPileChoice {
+    choice: Effect,
+    look: Option<Effect>,
+}
+
+/// CR 700.3 + CR 608.2d + CR 406.3: "An opponent chooses one of those piles.
+/// Put that pile into your <zone>." read across this chunk and the next, when
+/// an earlier chunk of the chain exiled cards "in a face-down pile" (the pile
+/// identity the choice reads). Boxed and kept out of
+/// `parse_effect_chain_ir_body`'s frame.
+#[inline(never)]
+fn faced_pile_choice_clauses(
+    chunks: &[ClauseChunk],
+    chunk_idx: usize,
+    normalized_text: &str,
+    kind: AbilityKind,
+) -> Option<Box<FacedPileChoice>> {
+    let disposition = chunks.get(chunk_idx + 1)?;
+    let forms_faced_pile = chunks[..chunk_idx].iter().any(|earlier| {
+        let lower = earlier.text.to_ascii_lowercase();
+        nom_primitives::scan_at_word_boundaries(&lower, |i| {
+            tag::<_, _, OracleError<'_>>("in a face-down pile").parse(i)
+        })
+        .is_some()
+    });
+    if !forms_faced_pile {
+        return None;
+    }
+    let choice = crate::parser::oracle_separate_piles::try_parse_faced_piles_choice(
+        normalized_text,
+        strip_leading_sequence_connector(&disposition.text),
+        kind,
+    )?;
+    let look = chunks.get(chunk_idx + 2).and_then(|next| {
+        crate::parser::oracle_separate_piles::try_parse_look_at_other_pile(
+            strip_leading_sequence_connector(&next.text),
+        )
+    });
+    Some(Box::new(FacedPileChoice { choice, look }))
+}
+
+/// CR 508.1d + CR 608.2c + CR 109.5: "For each <players>, [you] create
+/// <tokens> that attack(s) that <player|opponent> <window> if able." (Furygale
+/// Flocking, City of the Daleks). One repetition per counted player creates
+/// the tokens under the controller and binds them to attack that repetition's
+/// player: the requirement is a `ForceAttack` over the tokens just created,
+/// whose defender is the iterated player (`ScopedPlayer`). Returns the token
+/// clause carrying that requirement and the repeat count. Kept out of
+/// `parse_effect_chain_ir_body` (and boxed) so its locals do not grow that
+/// recursive function's frame.
+#[inline(never)]
+fn per_player_token_attack_requirement_clause(
+    text: &str,
+    ctx: &mut ParseContext,
+) -> Option<Box<(ParsedEffectClause, RepeatCount)>> {
+    let (repeat_for, difference, body) = lower::strip_for_each_prefix_with_difference(text);
+    let repeat_for = repeat_for?;
+    if difference.is_some()
+        || !matches!(
+            repeat_for.count(),
+            QuantityExpr::Ref {
+                qty: QuantityRef::PlayerCount { .. }
+            }
+        )
+    {
+        return None;
+    }
+    // CR 109.5: "for each opponent, you create …" — "you" is the creator.
+    let body = subject::strip_controller_subject_clause(&body).unwrap_or(body);
+    let lower = body.to_lowercase();
+    if tag::<_, _, OracleError<'_>>("create ")
+        .parse(lower.as_str())
+        .is_err()
+    {
+        return None;
+    }
+    let (head, (), requirement) = nom_primitives::scan_preceded(&lower, |i| {
+        value(
+            (),
+            (tag("that "), peek(alt((tag("attacks "), tag("attack "))))),
+        )
+        .parse(i)
+    })?;
+    let Some(ImperativeFamilyAst::ForceAttack {
+        duration,
+        required_defender: required_defender @ TargetFilter::ScopedPlayer,
+    }) = imperative::try_parse_attack_if_able(requirement, Some(&ControllerRef::ScopedPlayer))
+    else {
+        return None;
+    };
+    let mut clause = parse_effect_clause(body[..head.len()].trim_end(), ctx);
+    if !matches!(clause.effect, Effect::Token { .. }) || clause.sub_ability.is_some() {
+        return None;
+    }
+    // CR 508.1d + CR 611.2c: the requirement binds exactly the tokens this
+    // repetition created, so it is grafted on them, not on a population.
+    clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::ForceAttack {
+            target: TargetFilter::LastCreated,
+            required_defender,
+            duration: duration.unwrap_or(Duration::UntilEndOfTurn),
+            scope: EffectScope::Single,
+        },
+    )));
+    Some(Box::new((clause, repeat_for)))
+}
+
+/// CR 706.2 + CR 608.2c: "if one or more <opponents|players> had the
+/// <highest|lowest> result, <instruction about those players>" after an
+/// "each player rolls" instruction (Chaos Dragon). The condition names a set
+/// of players, so the instruction runs once for each of them (an empty set
+/// runs it for no one) and its "those players" is the iterated player.
+/// Returns the instruction and that iteration scope. Kept out of
+/// `parse_effect_chain_ir_body` (and boxed) so its locals do not grow that
+/// recursive function's frame.
+#[inline(never)]
+fn die_roll_rank_conditional_clause(text: &str) -> Option<Box<(ParsedEffectClause, PlayerFilter)>> {
+    let lower = text.to_lowercase();
+    let (scope, body) = nom_on_lower(text, &lower, |i| {
+        let (i, _) = tag("if one or more ").parse(i)?;
+        let (i, relation) = alt((
+            value(PlayerRelation::Opponent, tag("opponents")),
+            value(PlayerRelation::All, tag("players")),
+        ))
+        .parse(i)?;
+        let (i, _) = alt((tag(" had the "), tag(" rolled the "))).parse(i)?;
+        let (i, function) = alt((
+            value(AggregateFunction::Max, tag("highest")),
+            value(AggregateFunction::Min, tag("lowest")),
+        ))
+        .parse(i)?;
+        let (i, _) = (tag(" result"), opt(tag("s")), tag(", ")).parse(i)?;
+        Ok((i, PlayerFilter::DieRollRankThisWay { relation, function }))
+    })?;
+    let clause = scoped_player_attack_prohibition_clause(body)?;
+    Some(Box::new((clause, scope)))
+}
+
+/// CR 508.1c + CR 109.5: "<this creature> can't attack those players [or
+/// planeswalkers they control] this combat/turn" inside a per-player
+/// iteration — a temporary attack prohibition on the source creature whose
+/// protected player is the iterated player (`protected_scope: ScopedPlayer`,
+/// snapshotted when the restriction is created). It binds the creature, not
+/// a player, so it holds whoever controls it (`affected_players: AllPlayers`
+/// narrowed by `attackers: SelfRef`).
+fn scoped_player_attack_prohibition_clause(text: &str) -> Option<ParsedEffectClause> {
+    use crate::types::triggers::AttackTargetFilter;
+    let lower = text.to_lowercase();
+    let ((defended, expiry), rest) = nom_on_lower(text, &lower, |i| {
+        let (i, _) = crate::parser::oracle_nom::target::parse_self_reference(i)?;
+        let (i, _) = preceded(
+            (tag(" "), alt((tag("can't"), tag("cannot")))),
+            tag(" attack "),
+        )
+        .parse(i)?;
+        let (i, _) = alt((tag("those players"), tag("that player"), tag("them"))).parse(i)?;
+        let (i, defended) = opt(value(
+            AttackTargetFilter::PlayerOrPlaneswalker,
+            preceded(
+                tag(" or planeswalkers "),
+                alt((
+                    tag("they control"),
+                    tag("those players control"),
+                    tag("that player controls"),
+                )),
+            ),
+        ))
+        .parse(i)?;
+        let (i, expiry) = alt((
+            value(RestrictionExpiry::EndOfCombat, tag(" this combat")),
+            value(RestrictionExpiry::EndOfTurn, tag(" this turn")),
+        ))
+        .parse(i)?;
+        Ok((i, (defended.unwrap_or(AttackTargetFilter::Player), expiry)))
+    })?;
+    if !rest.trim_matches(['.', ' ']).is_empty() {
+        return None;
+    }
+    Some(parsed_clause(Effect::AddRestriction {
+        restriction: GameRestriction::ProhibitActivity {
+            source: ObjectId(0),
+            affected_players: RestrictionPlayerScope::AllPlayers,
+            expiry,
+            activity: ProhibitedActivity::Attack {
+                defended,
+                protected_player: None,
+                protected_scope: Some(RestrictionPlayerScope::ScopedPlayer),
+                attackers: Some(TargetFilter::SelfRef),
+            },
+        },
+    }))
+}
+
 fn parse_effect_chain_ir_body(
     text: &str,
     kind: AbilityKind,
@@ -65919,6 +66316,9 @@ fn parse_effect_chain_ir_body(
         return ir;
     }
     if let Some(ir) = parse_each_player_copy_chosen_ir(text, kind, ctx) {
+        return ir;
+    }
+    if let Some(ir) = parse_each_player_gains_neighbor_permanent_ir(text, kind, ctx) {
         return ir;
     }
     if let Some(ir) = parse_exile_top_each_library_with_collection_counter_ir(text, kind, ctx) {
@@ -66349,6 +66749,43 @@ fn parse_effect_chain_ir_body(
         if normalized_text.is_empty() {
             continue;
         }
+        // CR 508.1d + CR 608.2c: "for each opponent, create … tokens that
+        // attack that opponent this turn if able" repeats per opponent.
+        if let Some(per_player) = per_player_token_attack_requirement_clause(normalized_text, ctx)
+        {
+            let (clause, repeat_for) = *per_player;
+            builder
+                .clause(
+                    normalized_text,
+                    clause,
+                    chunk.boundary_after,
+                    ClauseDisposition::Emit {
+                        followup: None,
+                        intrinsic: None,
+                    },
+                )
+                .repeat_for(Some(repeat_for))
+                .push();
+            continue;
+        }
+        // CR 706.2 + CR 608.2c: "if one or more opponents had the highest
+        // result, ~ can't attack those players …" runs for each such player.
+        if let Some(scoped) = die_roll_rank_conditional_clause(normalized_text) {
+            let (clause, scope) = *scoped;
+            builder
+                .clause(
+                    normalized_text,
+                    clause,
+                    chunk.boundary_after,
+                    ClauseDisposition::Emit {
+                        followup: None,
+                        intrinsic: None,
+                    },
+                )
+                .player_scope(Some(scope))
+                .push();
+            continue;
+        }
         if let Some(clause) = chunk
             .leading_duration
             .as_ref()
@@ -66535,6 +66972,40 @@ fn parse_effect_chain_ir_body(
                     .push();
                 continue;
             }
+        }
+
+        // CR 700.3 + CR 608.2d: the choice between piles earlier instructions
+        // exiled face down and face up (Abstract Performance).
+        if let Some(faced) = faced_pile_choice_clauses(&chunks, chunk_idx, normalized_text, kind) {
+            let FacedPileChoice { choice, look } = *faced;
+            builder
+                .clause(
+                    normalized_text,
+                    parsed_clause(choice),
+                    chunks[chunk_idx + 1].boundary_after,
+                    ClauseDisposition::Emit {
+                        followup: None,
+                        intrinsic: None,
+                    },
+                )
+                .push();
+            swallowed_chunk_indices.push(chunk_idx + 1);
+            if let Some(look) = look {
+                let look_chunk = &chunks[chunk_idx + 2];
+                builder
+                    .clause(
+                        strip_leading_sequence_connector(&look_chunk.text).trim(),
+                        parsed_clause(look),
+                        look_chunk.boundary_after,
+                        ClauseDisposition::Emit {
+                            followup: None,
+                            intrinsic: None,
+                        },
+                    )
+                    .push();
+                swallowed_chunk_indices.push(chunk_idx + 2);
+            }
+            continue;
         }
 
         // CR 700.3 + CR 608.2c: Mid-chain pile-separation recognizer —
@@ -69093,6 +69564,7 @@ fn parse_effect_chain_ir_body(
             // the prefix would lose the population "that player" refers to.
             || is_for_each_opponent_choose_controlled(&text.to_lowercase())
             || is_for_each_player_exile_controlled(&text.to_lowercase())
+            || is_for_each_player_cast_this_way(&text.to_lowercase())
             // CR 608.2c: "for each card exiled this way, the player who
             // exiled it may play it" is one per-card grant.
             || is_object_exiler_play_grant(&text.to_lowercase())
@@ -76172,7 +76644,12 @@ fn parse_resolution_unless_payer(input: &str) -> OracleResult<'_, TargetFilter> 
             // CR 118.12a: "unless any opponent pays ..." — every opponent of the
             // controller is polled in APNAP order; the first to pay prevents the
             // effect (Sword-Point Diplomacy).
-            value(TargetFilter::Opponent, tag("any opponent pays ")),
+            // CR 118.12a: "unless an opponent pays ..." — any one opponent may
+            // pay, so every opponent is polled the same way (Scarwood Bandits).
+            value(
+                TargetFilter::Opponent,
+                alt((tag("any opponent pays "), tag("an opponent pays "))),
+            ),
         )),
     )
     .parse(input)

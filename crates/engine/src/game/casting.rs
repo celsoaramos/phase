@@ -3394,6 +3394,60 @@ fn static_spell_keyword_grants<'a>(
         .collect()
 }
 
+/// CR 601.2b + CR 611.3b: each functioning `GrantSpellAdditionalCost` static
+/// whose `affected` filter admits this spell, with the permanent generating it,
+/// the elective cost it grants, and that cost's per-payment entry counter
+/// (Chorus of the Conclave), in scan order.
+pub(super) fn granted_spell_additional_costs(
+    state: &GameState,
+    caster: PlayerId,
+    object_id: ObjectId,
+) -> Vec<(
+    ObjectId,
+    crate::types::ability::AdditionalCost,
+    Option<crate::types::counter::CounterType>,
+)> {
+    if !static_kind_present(state, StaticModeKind::GrantSpellAdditionalCost) {
+        return Vec::new();
+    }
+    let Some(spell_obj) = state.objects.get(&object_id) else {
+        return Vec::new();
+    };
+    let origin_zone = spell_cast_origin_zone(state, spell_obj);
+    super::functioning_abilities::game_active_statics(state)
+        .filter_map(|(source_obj, def)| {
+            let StaticMode::GrantSpellAdditionalCost {
+                cost,
+                entry_counter_per_payment,
+            } = &def.mode
+            else {
+                return None;
+            };
+            def.affected
+                .as_ref()
+                .is_none_or(|filter| {
+                    super::filter::spell_object_matches_filter_from_state_for(
+                        state,
+                        spell_obj,
+                        origin_zone,
+                        caster,
+                        filter,
+                        source_obj.id,
+                        &state.all_creature_types,
+                        false,
+                    )
+                })
+                .then(|| {
+                    (
+                        source_obj.id,
+                        (**cost).clone(),
+                        entry_counter_per_payment.clone(),
+                    )
+                })
+        })
+        .collect()
+}
+
 /// CR 601.2i + CR 611.3b: stamp the cast-time snapshot read by the SpellCast
 /// trigger seams: the spell's effective keyword instances, and which
 /// permanents' casualty grants still apply. Taken before the spell is recorded
@@ -5103,10 +5157,12 @@ pub(super) fn exile_alt_cost_permission_supports_cast(
         } => {
             // CR 608.2c + CR 611.2a: a spent shared budget no longer authorizes
             // another cast (the sweep in `consume_single_use_play_from_exile`
-            // strips the siblings; this is the gate for a stale copy).
+            // strips the siblings; this is the gate for a stale copy). A
+            // per-card-type budget admits the cast while the spells cast under
+            // it, this one included, can each take a distinct card type.
             single_use_group
                 .as_ref()
-                .is_none_or(|group| !state.exile_play_single_use_consumed.contains(group))
+                .is_none_or(|group| exile_cast_group_admits(state, *group, obj))
                 && exile_alt_cost_permission_grants_to_player(player, *granted_to)
                 && cast_permission_constraint_allows_cast(state, obj, constraint, resulting_mv)
         }
@@ -6154,6 +6210,95 @@ pub(crate) fn single_use_play_from_exile_group(
 /// independently and is itself zone-agnostic. Both are kept because a stale
 /// permission is visible to anything reading `casting_permissions` directly,
 /// including the AI's legal-action surface.
+/// CR 608.2c + CR 611.2a: whether a grant's shared cast group still admits a
+/// cast of `obj`. A single-cast group admits until it is spent; a per-card-type
+/// group (`LingeringCastBudget::OnePerCardType`) admits while the spells cast
+/// under it, together with `obj`, can each be assigned a distinct card type.
+fn exile_cast_group_admits(state: &GameState, group: TrackedSetId, obj: &GameObject) -> bool {
+    match state.exile_cast_card_type_budgets.get(&group) {
+        Some(spent) => card_type_budget_admits(spent, &card_type_budget_types(obj)),
+        None => !state.exile_play_single_use_consumed.contains(&group),
+    }
+}
+
+/// CR 205.2a: the card types a spell can be cast as under a per-card-type
+/// budget — every card type but land, which is never cast; the legacy tribal
+/// type is kindred (CR 308.3).
+pub(super) fn card_type_budget_types(obj: &GameObject) -> Vec<CoreType> {
+    let mut types: Vec<CoreType> = obj
+        .card_types
+        .core_types
+        .iter()
+        .filter(|core| **core != CoreType::Land)
+        .map(|core| match core {
+            CoreType::Tribal => CoreType::Kindred,
+            other => *other,
+        })
+        .collect();
+    types.sort();
+    types.dedup();
+    types
+}
+
+/// CR 205.2a + CR 608.2c: whether the spells already cast under a per-card-type
+/// budget, together with `candidate`, admit an assignment of a distinct card
+/// type to each spell. A spell with several card types is cast as one of them;
+/// keeping every assignment open is equivalent to the caster choosing the
+/// types that leave the most room, so a cast is refused only when no choice
+/// made at the earlier casts could have admitted it. Bipartite matching by
+/// augmenting paths (at most nine card types).
+pub(crate) fn card_type_budget_admits(spent: &[Vec<CoreType>], candidate: &[CoreType]) -> bool {
+    fn augment(
+        spell: usize,
+        spells: &[&[CoreType]],
+        owner: &mut Vec<(CoreType, usize)>,
+        visited: &mut Vec<CoreType>,
+    ) -> bool {
+        for &core in spells[spell] {
+            if visited.contains(&core) {
+                continue;
+            }
+            visited.push(core);
+            match owner.iter().position(|(owned, _)| *owned == core) {
+                None => {
+                    owner.push((core, spell));
+                    return true;
+                }
+                Some(slot) => {
+                    let holder = owner[slot].1;
+                    if augment(holder, spells, owner, visited) {
+                        owner[slot].1 = spell;
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+    let spells: Vec<&[CoreType]> = spent
+        .iter()
+        .map(Vec::as_slice)
+        .chain(std::iter::once(candidate))
+        .collect();
+    let mut owner = Vec::new();
+    (0..spells.len()).all(|spell| augment(spell, &spells, &mut owner, &mut Vec::new()))
+}
+
+/// CR 608.2c + CR 611.2a: charge a cast to the shared group of the grant that
+/// authorized it. A per-card-type group records the spell's card types
+/// (`card_types`, read before the spell left its zone); a single-cast group is
+/// spent and stripped from the rest of the pile.
+pub(crate) fn charge_exile_cast_group(
+    state: &mut GameState,
+    group: TrackedSetId,
+    card_types: Vec<CoreType>,
+) {
+    match state.exile_cast_card_type_budgets.get_mut(&group) {
+        Some(spent) => spent.push(card_types),
+        None => consume_single_use_play_from_exile(state, group),
+    }
+}
+
 pub(crate) fn consume_single_use_play_from_exile(state: &mut GameState, group: TrackedSetId) {
     state.exile_play_single_use_consumed.insert(group);
     let spent = |permission: &crate::types::ability::CastingPermission| {
@@ -15108,6 +15253,34 @@ pub(super) fn apply_post_x_cost_modifiers(
     }
 }
 
+/// CR 601.2f + CR 118.7a: bound one reduction so it removes at most
+/// `max_reduction` mana in total — "This effect can't reduce the amount of mana
+/// this spell costs by more than {5}" (Valiant Changeling). A generic reduction
+/// past the cap becomes a single reduction of exactly the cap; a reduction with
+/// mana symbols keeps only the whole units that fit.
+fn capped_reduction(
+    amount: &ManaCost,
+    multiplier: u32,
+    max_reduction: Option<u32>,
+) -> (ManaCost, u32) {
+    let Some(cap) = max_reduction else {
+        return (amount.clone(), multiplier);
+    };
+    match amount {
+        ManaCost::Cost { shards, generic } if shards.is_empty() => {
+            if generic.saturating_mul(multiplier) <= cap {
+                (amount.clone(), multiplier)
+            } else {
+                (ManaCost::generic(cap), 1)
+            }
+        }
+        _ => {
+            let unit = amount.mana_value().max(1);
+            (amount.clone(), multiplier.min(cap / unit))
+        }
+    }
+}
+
 /// CR 601.2f + CR 118.9d: Apply the full cost-modifier stack (commander tax,
 /// cost reductions, cost increases) to an arbitrary base mana cost. The base may
 /// be the spell's printed mana cost OR an alternative cost (warp/evoke/overload/
@@ -15781,21 +15954,22 @@ fn collect_self_spell_cost_modifiers(
             continue;
         }
 
-        let (amount, dynamic_count, is_raise, reach) = match &def.mode {
+        let (amount, dynamic_count, is_raise, reach, max_reduction) = match &def.mode {
             StaticMode::ModifyCost {
                 mode: CostModifyMode::Reduce,
                 amount,
                 dynamic_count,
                 reach,
+                max_reduction,
                 ..
-            } => (amount, dynamic_count, false, *reach),
+            } => (amount, dynamic_count, false, *reach, *max_reduction),
             StaticMode::ModifyCost {
                 mode: CostModifyMode::Raise,
                 amount,
                 dynamic_count,
                 reach,
                 ..
-            } => (amount, dynamic_count, true, *reach),
+            } => (amount, dynamic_count, true, *reach, None),
             _ => continue,
         };
 
@@ -15813,10 +15987,11 @@ fn collect_self_spell_cost_modifiers(
         } else {
             1
         };
+        let (amount, multiplier) = capped_reduction(amount, multiplier, max_reduction);
 
         collected.push(CostModification {
             is_raise,
-            amount: amount.clone(),
+            amount,
             multiplier,
             reach,
             // CR 601.2f: the spell reducing its own cost — provenance is the
@@ -16677,6 +16852,7 @@ fn collect_battlefield_cost_modifiers(
                 caster_scope: _,
                 condition: _,
                 reach,
+                max_reduction,
             } = modifier;
             let is_raise = matches!(mode, CostModifyMode::Raise);
 
@@ -16703,6 +16879,11 @@ fn collect_battlefield_cost_modifiers(
                 .max(0) as u32
             } else {
                 1
+            };
+            let (base_amount, multiplier) = if is_raise {
+                (base_amount, multiplier)
+            } else {
+                capped_reduction(&base_amount, multiplier, max_reduction)
             };
 
             // CR 601.2f: defer application so increases land before reductions.
@@ -16812,6 +16993,7 @@ fn collect_battlefield_cost_modifiers(
                     caster_scope: _,
                     condition: _,
                     reach,
+                    max_reduction,
                 } = modifier;
                 let is_raise = matches!(mode, CostModifyMode::Raise);
                 // The spell itself is the filter context, not the TCE source:
@@ -16849,6 +17031,11 @@ fn collect_battlefield_cost_modifiers(
                     .max(0) as u32
                 } else {
                     1
+                };
+                let (base_amount, multiplier) = if is_raise {
+                    (base_amount, multiplier)
+                } else {
+                    capped_reduction(&base_amount, multiplier, max_reduction)
                 };
                 collected.push(CostModification {
                     is_raise,
@@ -18733,24 +18920,29 @@ pub(crate) fn resolution_spell_face_admission(
     object_id: ObjectId,
     policy: &crate::types::ability::ResolutionCastFacePolicy,
 ) -> ResolutionSpellFaceLegality {
-    let [front, back] = map_prospective_spell_faces(state, object_id, |projected, object, zone| {
-        let context = super::filter::FilterContext::from_source_with_controller(
-            policy.source_id,
-            policy.controller,
-        );
-        super::filter::matches_target_filter_for_zone(
-            projected,
-            object_id,
-            zone,
-            &policy.filter,
-            &context,
-        ) && cast_permission_constraint_allows_cast(
-            projected,
-            object,
-            &policy.constraint,
-            Some(object.spell_mana_value()),
-        )
-    });
+    // CR 406.3a + CR 406.3b: a face-down exiled card is turned face up just
+    // before it is cast, and only a player allowed to look at it may cast it,
+    // so the projection reads the spell it becomes for that player.
+    let caster = Some(policy.controller);
+    let [front, back] =
+        map_prospective_spell_faces(state, object_id, caster, |projected, object, zone| {
+            let context = super::filter::FilterContext::from_source_with_controller(
+                policy.source_id,
+                policy.controller,
+            );
+            super::filter::matches_target_filter_for_zone(
+                projected,
+                object_id,
+                zone,
+                &policy.filter,
+                &context,
+            ) && cast_permission_constraint_allows_cast(
+                projected,
+                object,
+                &policy.constraint,
+                Some(object.spell_mana_value()),
+            )
+        });
     ResolutionSpellFaceLegality {
         front: front.unwrap_or(false),
         back: back.unwrap_or(false),
@@ -18766,10 +18958,12 @@ pub(crate) fn resolution_spell_face_mana_values(
     state: &GameState,
     object_id: ObjectId,
 ) -> Vec<u32> {
-    map_prospective_spell_faces(state, object_id, |_, object, _| object.spell_mana_value())
-        .into_iter()
-        .flatten()
-        .collect()
+    map_prospective_spell_faces(state, object_id, None, |_, object, _| {
+        object.spell_mana_value()
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// Run `read` on each prospective spell face of `object_id` (front, then the
@@ -18777,14 +18971,23 @@ pub(crate) fn resolution_spell_face_mana_values(
 /// clone with that face chosen. A face that isn't available, that is an
 /// aftermath half outside a graveyard (CR 702.127a), or that can't enter the
 /// cast path yields `None`.
+///
+/// `caster`: the player who would cast it. A card exiled face down that this
+/// player may look at is projected face up (CR 406.3a + CR 406.3b).
 fn map_prospective_spell_faces<T>(
     state: &GameState,
     object_id: ObjectId,
+    caster: Option<PlayerId>,
     mut read: impl FnMut(&GameState, &crate::game::game_object::GameObject, Zone) -> T,
 ) -> [Option<T>; 2] {
     let Some(original) = state.objects.get(&object_id) else {
         return [None, None];
     };
+    let turn_face_up = original.zone == Zone::Exile
+        && original.face_down
+        && caster.is_some_and(|player| {
+            crate::game::exile_links::look_link_admits(state, object_id, player)
+        });
     let may_choose_back = resolution_spell_face_choice_available(original);
     [false, true].map(|back_face| {
         if back_face && !may_choose_back {
@@ -18796,6 +18999,9 @@ fn map_prospective_spell_faces<T>(
                 .objects
                 .get_mut(&object_id)
                 .expect("projected object persists");
+            if turn_face_up {
+                object.face_down = false;
+            }
             if back_face {
                 simulate_chosen_split_spell_back_face(object);
             } else {
@@ -40568,6 +40774,9 @@ fn player_filter_reads_chosen_target(filter: &PlayerFilter, read: TargetRead) ->
         | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. } => true,
         PlayerFilter::AllExcept { exclude, .. } => player_filter_reads_chosen_target(exclude, read),
+        PlayerFilter::SourceChosenPlayers { except } => except
+            .as_deref()
+            .is_some_and(|except| player_filter_reads_chosen_target(except, read)),
         PlayerFilter::AnyOf { filters } => filters
             .iter()
             .any(|f| player_filter_reads_chosen_target(f, read)),
@@ -40596,6 +40805,7 @@ fn player_filter_reads_chosen_target(filter: &PlayerFilter, read: TargetRead) ->
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource

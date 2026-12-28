@@ -4189,6 +4189,7 @@ fn declined_search_paid_target_metrics_keep_the_actual_payment_subject() {
                 spell_filter: Some(TargetFilter::Typed(TypedFilter::creature())),
                 dynamic_count: None,
                 reach: CostReductionReach::SpillsToGeneric,
+                max_reduction: None,
             }));
         let target = scenario
             .add_creature_to_hand(P0, "Paid colored creature", 3, 3)

@@ -13,6 +13,7 @@ use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
 const P2: PlayerId = PlayerId(2);
+const P3: PlayerId = PlayerId(3);
 
 fn free() -> ManaCost {
     ManaCost::Cost {
@@ -38625,7 +38626,9 @@ fn cast_archangel(
     let mut asked = Vec::new();
     for _ in 0..40 {
         let action = match runner.state().waiting_for.clone() {
-            WaitingFor::NamedChoice { player, options, .. } => {
+            WaitingFor::NamedChoice {
+                player, options, ..
+            } => {
                 asked.push(player);
                 let label = choices
                     .iter()
@@ -38700,7 +38703,11 @@ fn archangel_of_strife_reads_only_the_choices_made_for_it() {
         .with_mana_cost(free())
         .id();
     let mut runner = s.build();
-    cast_archangel(&mut runner, first, &[(P0, "War"), (P1, "Peace"), (P2, "War")]);
+    cast_archangel(
+        &mut runner,
+        first,
+        &[(P0, "War"), (P1, "Peace"), (P2, "War")],
+    );
     cast_archangel(
         &mut runner,
         second,
@@ -38710,4 +38717,1758 @@ fn archangel_of_strife_reads_only_the_choices_made_for_it() {
     assert_eq!(power_and_toughness(&runner, bears[0]), (5, 5));
     assert_eq!(power_and_toughness(&runner, bears[1]), (2, 8));
     assert_eq!(power_and_toughness(&runner, bears[2]), (5, 5));
+}
+
+// ---------------------------------------------------------------------------
+// Chaos Dragon — "At the beginning of combat on your turn, each player rolls a
+// d20. If one or more opponents had the highest result, this creature can't
+// attack those players or planeswalkers they control this combat."
+// ---------------------------------------------------------------------------
+
+const CHAOS_DRAGON: &str = "Flying, haste\nThis creature attacks each combat if able.\nAt the beginning of combat on your turn, each player rolls a d20. If one or more opponents had the highest result, this creature can't attack those players or planeswalkers they control this combat.";
+
+/// Três jogadores, vez de P0, com a Chaos Dragon de P0 e um planeswalker de
+/// cada oponente. Passa até o pedido de declarar atacantes e devolve o runner,
+/// o dragão, os planeswalkers por dono e as rolagens (jogador, resultado).
+fn chaos_dragon_to_declare_attackers(
+    seed: u64,
+) -> (
+    GameRunner,
+    ObjectId,
+    Vec<(PlayerId, ObjectId)>,
+    Vec<(PlayerId, u8)>,
+) {
+    use engine::types::events::GameEvent;
+    const P2: PlayerId = PlayerId(2);
+    let mut s = GameScenario::new_n_player(3, seed);
+    s.at_phase(Phase::PreCombatMain);
+    let dragon = s
+        .add_creature_from_oracle(P0, "Chaos Dragon", 5, 5, CHAOS_DRAGON)
+        .with_subtypes(vec!["Dragon"])
+        .id();
+    let walkers = vec![
+        (
+            P1,
+            s.add_planeswalker_from_oracle(P1, "Walker of P1", "Jace", 5, "")
+                .id(),
+        ),
+        (
+            P2,
+            s.add_planeswalker_from_oracle(P2, "Walker of P2", "Chandra", 5, "")
+                .id(),
+        ),
+    ];
+    let mut runner = s.build();
+    let mut rolls = Vec::new();
+    for _ in 0..30 {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareAttackers { .. }
+        ) {
+            break;
+        }
+        let result = runner.act(GameAction::PassPriority).expect("passa");
+        rolls.extend(result.events.iter().filter_map(|event| match event {
+            GameEvent::DieRolled {
+                player_id,
+                sides: 20,
+                result: Some(result),
+                ..
+            } => Some((*player_id, *result)),
+            _ => None,
+        }));
+    }
+    (runner, dragon, walkers, rolls)
+}
+
+/// CR 706.2 + CR 508.1c: o dragão não pode atacar o oponente (nem os
+/// planeswalkers dele) que tirou o maior resultado, empatado ou não; se o maior
+/// foi só de P0, ataca quem quiser.
+#[test]
+fn chaos_dragon_cant_attack_the_opponents_with_the_highest_roll() {
+    use engine::game::combat::AttackTarget;
+    let mut saw_barred = false;
+    let mut saw_free = false;
+    for seed in 1..=40 {
+        let (runner, dragon, walkers, rolls) = chaos_dragon_to_declare_attackers(seed);
+        assert_eq!(
+            rolls.len(),
+            3,
+            "seed {seed}: cada jogador rola um d20: {rolls:?}"
+        );
+        let highest = rolls.iter().map(|(_, r)| *r).max().unwrap();
+        let barred: Vec<PlayerId> = rolls
+            .iter()
+            .filter(|(p, r)| *p != P0 && *r == highest)
+            .map(|(p, _)| *p)
+            .collect();
+        let WaitingFor::DeclareAttackers {
+            valid_attack_targets_by_attacker: Some(by_attacker),
+            ..
+        } = &runner.state().waiting_for
+        else {
+            panic!(
+                "seed {seed}: esperava declarar atacantes, veio {:?}",
+                runner.state().waiting_for
+            );
+        };
+        let targets = by_attacker.get(&dragon).cloned().unwrap_or_default();
+        for (player, walker) in &walkers {
+            let allowed = !barred.contains(player);
+            assert_eq!(
+                targets.contains(&AttackTarget::Player(*player)),
+                allowed,
+                "seed {seed}: rolagens {rolls:?}, alvos {targets:?}"
+            );
+            assert_eq!(
+                targets.contains(&AttackTarget::Planeswalker(*walker)),
+                allowed,
+                "seed {seed}: rolagens {rolls:?}, alvos {targets:?}"
+            );
+        }
+        if barred.is_empty() {
+            saw_free = true;
+        } else {
+            saw_barred = true;
+        }
+    }
+    assert!(saw_barred && saw_free, "as sementes cobrem os dois casos");
+}
+
+// ---------------------------------------------------------------------------
+// Abstract Performance — "Exile the top four cards of your library in a
+// face-down pile, then exile the top four cards of your library in a face-up
+// pile. An opponent chooses one of those piles. Put that pile into your
+// graveyard. Look at the cards in the other pile. You may cast a spell from
+// among them without paying its mana cost. Put the rest into your hand."
+// ---------------------------------------------------------------------------
+
+const ABSTRACT_PERFORMANCE: &str = "Exile the top four cards of your library in a face-down pile, then exile the top four cards of your library in a face-up pile. An opponent chooses one of those piles. Put that pile into your graveyard. Look at the cards in the other pile. You may cast a spell from among them without paying its mana cost. Put the rest into your hand.";
+
+/// Três jogadores; a biblioteca de P0 tem oito criaturas de valor de mana 3
+/// (as quatro do topo formam a pilha virada para baixo). P0 escolhe P2 para
+/// escolher a pilha; P2 escolhe `pile`. P0 conjura de graça a primeira carta
+/// oferecida. Devolve as cartas das pilhas (A = virada para baixo, B = para
+/// cima), o runner e quantas cartas a janela de conjuração ofereceu.
+fn abstract_performance(
+    pile: engine::types::game_state::PileSide,
+) -> (Vec<ObjectId>, Vec<ObjectId>, GameRunner, usize) {
+    use engine::types::game_state::CastOfferKind;
+    const P2: PlayerId = PlayerId(2);
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Abstract Performance", false)
+        .from_oracle_text(ABSTRACT_PERFORMANCE)
+        .with_mana_cost(free())
+        .id();
+    // `add_creature_to_library_top` empilha: a última criada fica no topo.
+    let mut library: Vec<ObjectId> = (0..8)
+        .map(|i| {
+            s.add_creature_to_library_top(P0, &format!("Urso {i}"), 2, 2)
+                .with_mana_cost(generic(3))
+                .id()
+        })
+        .collect();
+    library.reverse();
+    let (face_down, face_up) = (library[..4].to_vec(), library[4..].to_vec());
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura");
+    let mut offered = None;
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::SeparatePilesChooseOpponent {
+                player, candidates, ..
+            } => {
+                assert_eq!(*player, P0, "quem conjurou escolhe o oponente");
+                assert_eq!(candidates.len(), 2);
+                GameAction::ChoosePileOpponent { opponent: P2 }
+            }
+            WaitingFor::SeparatePilesChoice {
+                player, current, ..
+            } => {
+                assert_eq!(*player, P2, "o oponente escolhido escolhe a pilha");
+                assert_eq!(
+                    current.pile_a.iter().copied().collect::<Vec<_>>(),
+                    face_down
+                );
+                assert_eq!(current.pile_b.iter().copied().collect::<Vec<_>>(), face_up);
+                GameAction::ChoosePile { pile }
+            }
+            WaitingFor::CastOffer {
+                kind: CastOfferKind::FreeCastWindow { candidates, .. },
+                ..
+            } => {
+                offered.get_or_insert(candidates.len());
+                GameAction::FreeCastWindowChoice {
+                    selection: candidates.first().copied(),
+                }
+            }
+            other => panic!("pedido inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (face_down, face_up, runner, offered.unwrap_or(0))
+}
+
+fn zones_of(runner: &GameRunner, ids: &[ObjectId]) -> Vec<Zone> {
+    ids.iter()
+        .map(|id| runner.state().objects[id].zone)
+        .collect()
+}
+
+/// CR 700.3 + CR 608.2d: o oponente põe a pilha virada para baixo no
+/// cemitério; da pilha virada para cima P0 conjura uma carta de graça e as
+/// outras três vão para a mão.
+#[test]
+fn abstract_performance_opponent_bins_the_face_down_pile() {
+    use engine::types::game_state::PileSide;
+    let (face_down, face_up, runner, offered) = abstract_performance(PileSide::A);
+    assert_eq!(zones_of(&runner, &face_down), vec![Zone::Graveyard; 4]);
+    assert_eq!(offered, 4, "as quatro cartas da outra pilha são oferecidas");
+    let up = zones_of(&runner, &face_up);
+    assert_eq!(
+        up.iter().filter(|z| **z == Zone::Battlefield).count(),
+        1,
+        "{up:?}"
+    );
+    assert_eq!(up.iter().filter(|z| **z == Zone::Hand).count(), 3, "{up:?}");
+}
+
+/// CR 406.3 + CR 406.3b: se o oponente descarta a pilha virada para cima, P0
+/// olha a pilha virada para baixo, conjura uma delas e leva as outras.
+#[test]
+fn abstract_performance_lets_you_look_at_and_cast_from_the_face_down_pile() {
+    use engine::types::game_state::PileSide;
+    let (face_down, face_up, runner, offered) = abstract_performance(PileSide::B);
+    assert_eq!(zones_of(&runner, &face_up), vec![Zone::Graveyard; 4]);
+    assert_eq!(offered, 4);
+    let down = zones_of(&runner, &face_down);
+    assert_eq!(
+        down.iter().filter(|z| **z == Zone::Battlefield).count(),
+        1,
+        "{down:?}"
+    );
+    assert_eq!(
+        down.iter().filter(|z| **z == Zone::Hand).count(),
+        3,
+        "{down:?}"
+    );
+}
+
+// Berserker's Frenzy — "Cast this spell only before combat or during combat
+// before blockers are declared.\nRoll two d20 and ignore the lower roll.\n1—14 |
+// Choose any number of creatures. They block this turn if able.\n15—20 | You
+// choose which creatures block this turn and how those creatures block."
+const BERSERKERS_FRENZY: &str = "Cast this spell only before combat or during combat before blockers are declared.\nRoll two d20 and ignore the lower roll.\n1—14 | Choose any number of creatures. They block this turn if able.\n15—20 | You choose which creatures block this turn and how those creatures block.";
+
+struct FrenzyBoard {
+    runner: GameRunner,
+    raider: ObjectId,
+    guard_a: ObjectId,
+    guard_b: ObjectId,
+    kept: u8,
+}
+
+/// P0 casts Berserker's Frenzy in its precombat main phase (the window opens
+/// before combat), choosing only P1's Guard A on a 1–14, then attacks with its
+/// 3/3; the board stops at the blockers declaration.
+fn berserkers_frenzy_to_blockers(seed: u64) -> FrenzyBoard {
+    use engine::game::combat::AttackTarget;
+    use engine::types::events::GameEvent;
+    let mut s = GameScenario::new_n_player(2, seed);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Berserker's Frenzy", true)
+        .from_oracle_text(BERSERKERS_FRENZY)
+        .with_mana_cost(free())
+        .id();
+    let raider = s.add_creature(P0, "Raider", 3, 3).id();
+    let guard_a = s.add_creature(P1, "Guard A", 2, 2).id();
+    let guard_b = s.add_creature(P1, "Guard B", 2, 2).id();
+    let mut runner = s.build();
+    assert!(
+        try_cast(&mut runner, spell),
+        "seed {seed}: castable before combat"
+    );
+    let mut kept = Vec::new();
+    let mut ignored = Vec::new();
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => break,
+            WaitingFor::ChooseObjectsSelection { player, .. } => {
+                assert_eq!(*player, P0, "seed {seed}: the caster chooses");
+                GameAction::SelectTargets {
+                    targets: vec![TargetRef::Object(guard_a)],
+                }
+            }
+            // CR 706.6: tied rolls — the roller names the one to ignore.
+            WaitingFor::DieKeepChoice { player, .. } => {
+                assert_eq!(*player, P0, "seed {seed}: the roller breaks the tie");
+                GameAction::SelectDieRolls {
+                    ignore_indices: vec![0],
+                }
+            }
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![(raider, AttackTarget::Player(P1))],
+                bands: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("seed {seed}: unexpected prompt {other:?}"),
+        };
+        let result = runner.act(action).expect("action accepted");
+        for event in &result.events {
+            match event {
+                GameEvent::DieRolled {
+                    sides: 20,
+                    result: Some(result),
+                    ..
+                } => kept.push(*result),
+                GameEvent::DieRollIgnored {
+                    sides: 20, result, ..
+                } => ignored.push(*result),
+                _ => {}
+            }
+        }
+    }
+    // CR 706.6: the lower roll is ignored and never happened; the higher one
+    // is the result.
+    assert_eq!(
+        (kept.len(), ignored.len()),
+        (1, 1),
+        "seed {seed}: two d20, one ignored: {kept:?} {ignored:?}"
+    );
+    assert!(
+        kept[0] >= ignored[0],
+        "seed {seed}: the lower roll is ignored"
+    );
+    FrenzyBoard {
+        runner,
+        raider,
+        guard_a,
+        guard_b,
+        kept: kept[0],
+    }
+}
+
+/// CR 706.2 + CR 509.1c + CR 101.1 + CR 509.1a: the higher of two d20 decides.
+/// On 1–14 the chosen Guard A must block (a declaration without it is refused)
+/// and Guard B stays free; on 15–20 P0 declares P1's blocks.
+#[test]
+fn berserkers_frenzy_keeps_the_higher_roll_and_applies_its_row() {
+    let (mut saw_forced, mut saw_declared) = (false, false);
+    for seed in 1..=40 {
+        let mut board = berserkers_frenzy_to_blockers(seed);
+        let WaitingFor::DeclareBlockers {
+            player,
+            declaring_for,
+            ..
+        } = board.runner.state().waiting_for.clone()
+        else {
+            panic!("seed {seed}: blockers prompt expected");
+        };
+        if board.kept <= 14 {
+            saw_forced = true;
+            assert_eq!((player, declaring_for), (P1, None), "seed {seed}");
+            assert!(
+                board.runner.declare_blockers(&[]).is_err(),
+                "seed {seed}: Guard A must block if able"
+            );
+            board
+                .runner
+                .declare_blockers(&[(board.guard_a, board.raider)])
+                .expect("Guard A blocks, Guard B stays home");
+            let _ = board.guard_b;
+        } else {
+            saw_declared = true;
+            assert_eq!(
+                (player, declaring_for),
+                (P0, Some(P1)),
+                "seed {seed}: P0 declares P1's blocks"
+            );
+            board
+                .runner
+                .declare_blockers(&[(board.guard_b, board.raider)])
+                .expect("P0 declares P1's block");
+        }
+        if saw_forced && saw_declared {
+            return;
+        }
+    }
+    panic!("both rows seen: forced={saw_forced} declared={saw_declared}");
+}
+
+/// CR 601.3 + CR 506.1 + CR 509.1: the spell can't be cast once blockers are
+/// declared.
+#[test]
+fn berserkers_frenzy_cant_be_cast_after_blockers_are_declared() {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new_n_player(2, 3);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Berserker's Frenzy", true)
+        .from_oracle_text(BERSERKERS_FRENZY)
+        .with_mana_cost(free())
+        .id();
+    let raider = s.add_creature(P0, "Raider", 3, 3).id();
+    s.add_creature(P1, "Guard A", 2, 2);
+    let mut runner = s.build();
+    for _ in 0..20 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![(raider, AttackTarget::Player(P1))],
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("no blocks");
+                continue;
+            }
+            WaitingFor::Priority { .. } if runner.state().phase == Phase::DeclareBlockers => {
+                break;
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("action accepted");
+    }
+    assert_eq!(runner.state().phase, Phase::DeclareBlockers);
+    assert!(!try_cast(&mut runner, spell), "the window has closed");
+}
+
+// Furygale Flocking
+
+const FURYGALE_FLOCKING: &str = "This spell costs {1} less to cast for each instant and sorcery card in your graveyard.\nFor each opponent, create two 3/3 blue and red Elemental creature tokens with flying that attack that opponent this turn if able. They gain haste until end of turn.";
+
+/// Furygale Flocking cast for its full {8}{R}{R} in a three-player game,
+/// resolved, and advanced to the declare-attackers step. Returns the runner and
+/// the Elemental tokens in creation order.
+fn furygale_flocking_to_attacks() -> (GameRunner, Vec<ObjectId>) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Furygale Flocking", false)
+        .from_oracle_text(FURYGALE_FLOCKING)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red, ManaCostShard::Red],
+            generic: 8,
+        })
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Red; 10]);
+    assert!(try_cast(&mut runner, spell), "castable for {{8}}{{R}}{{R}}");
+    for _ in 0..20 {
+        match &runner.state().waiting_for {
+            WaitingFor::DeclareAttackers { .. } => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::DeclareAttackers { .. }
+    ));
+    let mut tokens: Vec<ObjectId> = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| runner.state().objects[id].name == "Elemental")
+        .collect();
+    tokens.sort();
+    (runner, tokens)
+}
+
+/// CR 508.1d + CR 608.2c: each opponent gets two 3/3 flying Elementals under
+/// the caster's control, with haste, and each pair must attack the opponent it
+/// was created for: attacking with every token at its own opponent is legal;
+/// swapping the pairs or holding the tokens back breaks the requirements.
+#[test]
+fn furygale_flocking_tokens_attack_the_opponent_they_were_created_for() {
+    use engine::game::combat::AttackTarget;
+    use engine::types::keywords::Keyword;
+    let (runner, tokens) = furygale_flocking_to_attacks();
+    assert_eq!(tokens.len(), 4, "two tokens for each of two opponents");
+    for id in &tokens {
+        let token = &runner.state().objects[id];
+        assert_eq!(token.controller, P0);
+        assert_eq!((token.power, token.toughness), (Some(3), Some(3)));
+        assert!(token.has_keyword(&Keyword::Flying));
+        assert!(token.has_keyword(&Keyword::Haste));
+    }
+    let declare = |pairs: [PlayerId; 2]| {
+        let mut runner = GameRunner::from_state(runner.state().clone());
+        let attacks = tokens
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (*id, AttackTarget::Player(pairs[i / 2])))
+            .collect();
+        runner
+            .act(GameAction::DeclareAttackers {
+                attacks,
+                bands: vec![],
+            })
+            .is_ok()
+    };
+    assert!(declare([P1, P2]), "each pair attacks its own opponent");
+    assert!(!declare([P2, P1]), "a pair can't attack the other opponent");
+    let mut held_back = GameRunner::from_state(runner.state().clone());
+    assert!(
+        held_back
+            .act(GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            })
+            .is_err(),
+        "the tokens must attack if able"
+    );
+}
+
+// Havoc Eater
+
+const HAVOC_EATER: &str = "Flying\nWhen this creature enters, for each opponent, goad up to one target creature that opponent controls. Put X +1/+1 counters on this creature, where X is the total power of creatures goaded this way.";
+
+struct HavocBoard {
+    runner: GameRunner,
+    eater: ObjectId,
+    ogre: ObjectId,
+    imp: ObjectId,
+    wolf: ObjectId,
+}
+
+/// Three players. P1 controls a 3/3 Ogre and a 1/1 Imp, P2 a 2/2 Wolf; P0 has
+/// Havoc Eater in hand, free to cast.
+fn havoc_eater_board() -> HavocBoard {
+    let mut s = GameScenario::new_n_player(3, 9);
+    s.at_phase(Phase::PreCombatMain);
+    let eater = s
+        .add_creature_to_hand(P0, "Havoc Eater", 3, 3)
+        .from_oracle_text_with_keywords(&["Flying", "Goad"], HAVOC_EATER)
+        .with_mana_cost(free())
+        .id();
+    let ogre = s.add_creature(P1, "Ogre", 3, 3).id();
+    let imp = s.add_creature(P1, "Imp", 1, 1).id();
+    let wolf = s.add_creature(P2, "Wolf", 2, 2).id();
+    HavocBoard {
+        runner: s.build(),
+        eater,
+        ogre,
+        imp,
+        wolf,
+    }
+}
+
+/// Casts Havoc Eater, answers its enter trigger's target prompts with `picks`
+/// (then declines further picks), and resolves everything. Returns whether
+/// every pick was accepted.
+fn havoc_eater_enters(board: &mut HavocBoard, picks: &[ObjectId]) -> bool {
+    let runner = &mut board.runner;
+    assert!(try_cast(runner, board.eater), "Havoc Eater is castable");
+    let mut queue = picks.to_vec();
+    queue.reverse();
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::TriggerTargetSelection { player, .. }
+            | WaitingFor::TargetSelection { player, .. } => {
+                assert_eq!(*player, P0, "Havoc Eater's controller chooses");
+                GameAction::ChooseTarget {
+                    target: queue.pop().map(TargetRef::Object),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        if runner.act(action).is_err() {
+            return false;
+        }
+    }
+    queue.is_empty()
+}
+
+/// CR 701.15a + CR 608.2c: one creature of each opponent is goaded by the
+/// caster, and X is their total power (3 + 2).
+#[test]
+fn havoc_eater_goads_one_creature_per_opponent_and_grows_by_their_power() {
+    let mut board = havoc_eater_board();
+    let (ogre, wolf, imp) = (board.ogre, board.wolf, board.imp);
+    assert!(havoc_eater_enters(&mut board, &[ogre, wolf]));
+    let state = board.runner.state();
+    for id in [ogre, wolf] {
+        assert!(state.objects[&id].goaded_by.contains(&P0), "{id:?} goaded");
+    }
+    assert!(
+        state.objects[&imp].goaded_by.is_empty(),
+        "the Imp was not chosen"
+    );
+    assert_eq!(p1p1(&board.runner, board.eater), 5);
+}
+
+/// CR 115.1 + CR 608.2c: "that opponent controls" pairs each target with its
+/// own opponent, so two creatures of the same opponent can't both be chosen.
+/// Choosing none goads nothing and puts no counters.
+#[test]
+fn havoc_eater_takes_at_most_one_creature_from_each_opponent() {
+    let mut board = havoc_eater_board();
+    let (ogre, imp) = (board.ogre, board.imp);
+    let both_accepted = havoc_eater_enters(&mut board, &[ogre, imp]);
+    let state = board.runner.state();
+    assert!(
+        !both_accepted
+            || !(state.objects[&ogre].goaded_by.contains(&P0)
+                && state.objects[&imp].goaded_by.contains(&P0)),
+        "two creatures of one opponent were goaded"
+    );
+
+    let mut none = havoc_eater_board();
+    assert!(havoc_eater_enters(&mut none, &[]));
+    assert_eq!(p1p1(&none.runner, none.eater), 0);
+}
+
+// ── Bitter Feud / Sower of Discord: the chosen pair of players ──────────
+
+const BITTER_FEUD: &str = "As this enchantment enters, choose two players.\n\
+If a source controlled by one of the chosen players would deal damage to the other chosen player or a permanent that player controls, that source deals double that damage to that player or permanent instead.";
+
+const SOWER_OF_DISCORD: &str = "Flying\n\
+As this creature enters, choose two players.\n\
+Whenever damage is dealt to one of the chosen players, the other chosen player also loses that much life.";
+
+/// Makes `player` the active player with priority in their main phase.
+fn feud_give_turn(runner: &mut GameRunner, player: PlayerId) {
+    let state = runner.state_mut();
+    state.active_player = player;
+    state.priority_player = player;
+    state.phase = Phase::PreCombatMain;
+    state.waiting_for = WaitingFor::Priority { player };
+}
+
+/// Passes priority until the stack is empty, answering each player choice of
+/// an entering permanent with the next of `picks`. Returns the options each
+/// choice offered.
+fn feud_resolve(runner: &mut GameRunner, picks: &[PlayerId]) -> Vec<Vec<String>> {
+    let mut queue = picks.to_vec();
+    queue.reverse();
+    let mut offered = Vec::new();
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::NamedChoice { options, .. } => {
+                offered.push(options.clone());
+                let pick = queue.pop().expect("a player choice was expected");
+                GameAction::ChooseOption {
+                    choice: pick.0.to_string(),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("the prompt answer is legal");
+    }
+    assert!(queue.is_empty(), "every pick was asked for");
+    offered
+}
+
+/// `caster` casts its Shock at `target` on its own turn and everything resolves.
+fn feud_shock(runner: &mut GameRunner, caster: PlayerId, shock: ObjectId, target: TargetRef) {
+    feud_give_turn(runner, caster);
+    cast_with_target(runner, shock, target).expect("Shock is castable");
+    feud_resolve(runner, &[]);
+}
+
+struct FeudBoard {
+    runner: GameRunner,
+    /// One Shock in each player's hand, indexed by player.
+    shocks: Vec<Vec<ObjectId>>,
+    /// A 1/9 creature for each player, indexed by player.
+    walls: Vec<ObjectId>,
+}
+
+/// Three players; P0 brings the pair-choosing permanent built by `add` and
+/// chooses P1 and P2, so P0 is the player outside the pair. Every player
+/// holds two free Shocks and controls a 1/9 creature.
+fn feud_board(add: impl FnOnce(&mut GameScenario) -> ObjectId) -> FeudBoard {
+    let mut s = GameScenario::new_n_player(3, 9);
+    s.at_phase(Phase::PreCombatMain);
+    let permanent = add(&mut s);
+    let mut shocks = Vec::new();
+    let mut walls = Vec::new();
+    for player in [P0, P1, P2] {
+        let mut mine = Vec::new();
+        for _ in 0..2 {
+            mine.push(
+                s.add_spell_to_hand_from_oracle(player, "Shock", true, SHOCK)
+                    .with_mana_cost(free())
+                    .id(),
+            );
+        }
+        shocks.push(mine);
+        walls.push(s.add_creature(player, "Wall", 1, 9).id());
+    }
+    let mut runner = s.build();
+    assert!(
+        try_cast(&mut runner, permanent),
+        "the permanent is castable"
+    );
+    let offered = feud_resolve(&mut runner, &[P1, P2]);
+    // CR 608.2d: the second choice is a different player from the first.
+    assert_eq!(offered.len(), 2, "two players are chosen");
+    assert!(offered[0].contains(&"1".to_string()));
+    assert!(
+        !offered[1].contains(&"1".to_string()),
+        "the first chosen player cannot be chosen again: {:?}",
+        offered[1]
+    );
+    FeudBoard {
+        runner,
+        shocks,
+        walls,
+    }
+}
+
+fn bitter_feud_board() -> FeudBoard {
+    feud_board(|s| {
+        s.add_enchantment_to_hand_from_oracle(P0, "Bitter Feud", BITTER_FEUD)
+            .with_mana_cost(free())
+            .id()
+    })
+}
+
+fn sower_board() -> FeudBoard {
+    feud_board(|s| {
+        s.add_creature_to_hand(P0, "Sower of Discord", 6, 6)
+            .from_oracle_text_with_keywords(&["Flying"], SOWER_OF_DISCORD)
+            .with_mana_cost(free())
+            .id()
+    })
+}
+
+impl FeudBoard {
+    fn shock(&mut self, caster: PlayerId, target: TargetRef) {
+        let shock = self.shocks[caster.0 as usize]
+            .pop()
+            .expect("the caster still holds a Shock");
+        feud_shock(&mut self.runner, caster, shock, target);
+    }
+
+    fn wall(&self, player: PlayerId) -> ObjectId {
+        self.walls[player.0 as usize]
+    }
+
+    fn lives(&self) -> [i32; 3] {
+        [P0, P1, P2].map(|p| life(&self.runner, p))
+    }
+}
+
+/// CR 614.1a + CR 607.2d: a source one chosen player controls deals double
+/// damage to the other chosen player and to that player's permanents, in both
+/// directions.
+#[test]
+fn bitter_feud_doubles_damage_between_the_two_chosen_players() {
+    let mut board = bitter_feud_board();
+    let start = board.lives();
+    board.shock(P1, TargetRef::Player(P2));
+    assert_eq!(board.lives(), [start[0], start[1], start[2] - 4]);
+    let wall = board.wall(P1);
+    board.shock(P2, TargetRef::Object(wall));
+    assert_eq!(board.runner.state().objects[&wall].damage_marked, 4);
+}
+
+/// CR 614.1a: damage the unchosen player deals or is dealt, and damage a
+/// chosen player's source deals to that same player's permanent, is not
+/// doubled.
+#[test]
+fn bitter_feud_leaves_other_damage_alone() {
+    let mut board = bitter_feud_board();
+    let start = board.lives();
+    board.shock(P0, TargetRef::Player(P1));
+    board.shock(P1, TargetRef::Player(P0));
+    assert_eq!(board.lives(), [start[0] - 2, start[1] - 2, start[2]]);
+    let wall = board.wall(P1);
+    board.shock(P1, TargetRef::Object(wall));
+    assert_eq!(board.runner.state().objects[&wall].damage_marked, 2);
+}
+
+/// CR 800.4a: once a chosen player has left the game there is no other
+/// chosen player, so the remaining chosen player's damage is never doubled.
+#[test]
+fn bitter_feud_does_nothing_after_a_chosen_player_leaves() {
+    let mut board = bitter_feud_board();
+    board
+        .runner
+        .act(GameAction::Concede { player_id: P2 })
+        .expect("P2 concedes");
+    let start = board.lives();
+    board.shock(P1, TargetRef::Player(P0));
+    let wall = board.wall(P0);
+    board.shock(P1, TargetRef::Object(wall));
+    assert_eq!(board.lives()[0], start[0] - 2);
+    assert_eq!(board.runner.state().objects[&wall].damage_marked, 2);
+}
+
+/// CR 607.2d + CR 120.3a: damage dealt to either chosen player makes the
+/// other one lose that much life, whoever dealt it.
+#[test]
+fn sower_of_discord_mirrors_damage_to_the_other_chosen_player() {
+    let mut board = sower_board();
+    let start = board.lives();
+    board.shock(P0, TargetRef::Player(P1));
+    assert_eq!(board.lives(), [start[0], start[1] - 2, start[2] - 2]);
+    board.shock(P1, TargetRef::Player(P2));
+    assert_eq!(board.lives(), [start[0], start[1] - 4, start[2] - 4]);
+}
+
+/// The unchosen player's damage and damage to a chosen player's permanent do
+/// not trigger Sower of Discord.
+#[test]
+fn sower_of_discord_ignores_the_unchosen_player_and_permanents() {
+    let mut board = sower_board();
+    let start = board.lives();
+    board.shock(P1, TargetRef::Player(P0));
+    assert_eq!(board.lives(), [start[0] - 2, start[1], start[2]]);
+    let wall = board.wall(P2);
+    board.shock(P0, TargetRef::Object(wall));
+    assert_eq!(board.lives(), [start[0] - 2, start[1], start[2]]);
+}
+
+/// CR 800.4a: after a chosen player leaves, damage to the remaining chosen
+/// player makes no one else lose life.
+#[test]
+fn sower_of_discord_after_a_chosen_player_leaves() {
+    let mut board = sower_board();
+    board
+        .runner
+        .act(GameAction::Concede { player_id: P2 })
+        .expect("P2 concedes");
+    let start = board.lives();
+    board.shock(P0, TargetRef::Player(P1));
+    assert_eq!(board.lives()[..2], [start[0], start[1] - 2]);
+}
+
+const INNIAZ: &str = "Flying\n{2}{W/U}: Attacking creatures with flying get +1/+1 until end of turn. ({W/U} can be paid with either {W} or {U}.)\nWhenever three or more creatures you control with flying attack, each player gains control of a nonland permanent of your choice controlled by the player to their right.";
+
+/// Inniaz, the Gale Force table: `players` seats, P0 controls Inniaz and
+/// `flyers - 1` other untapped non-sick flyers; every player also controls a
+/// land and a nonland "Presente" (P0's does not fly). The listed players
+/// concede before combat. P0 attacks P1 (P2 if P1 left) with Inniaz and the flyers, and every
+/// choice the trigger asks for is answered with the asked-for player's
+/// Presente. Returns the runner, each player's Presente and land, and the
+/// players who were asked.
+fn inniaz_attack(
+    players: u8,
+    flyers: usize,
+    leave: &[PlayerId],
+) -> (GameRunner, Vec<ObjectId>, Vec<ObjectId>, Vec<PlayerId>) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new_n_player(players, 11);
+    s.at_phase(Phase::PreCombatMain);
+    let inniaz = s
+        .add_creature_from_oracle(P0, "Inniaz, the Gale Force", 4, 4, INNIAZ)
+        .id();
+    let mut attackers = vec![inniaz];
+    for n in 1..flyers {
+        attackers.push(s.add_creature(P0, &format!("Ave {n}"), 1, 1).flying().id());
+    }
+    let mut gifts = Vec::new();
+    let mut lands = Vec::new();
+    for p in 0..players {
+        let player = PlayerId(p);
+        gifts.push(
+            s.add_creature(player, &format!("Presente de P{p}"), 2, 2)
+                .id(),
+        );
+        lands.push(s.add_land(player, &format!("Terreno de P{p}")).id());
+    }
+    let mut runner = s.build();
+    {
+        let turn = runner.state().turn_number;
+        for id in &attackers {
+            let obj = runner.state_mut().objects.get_mut(id).unwrap();
+            obj.summoning_sick = false;
+            obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+        }
+    }
+    for &player in leave {
+        runner
+            .act(GameAction::Concede { player_id: player })
+            .expect("concede");
+    }
+    runner.advance_to_combat();
+    let defender = if leave.contains(&P1) { P2 } else { P1 };
+    let pairs: Vec<_> = attackers
+        .iter()
+        .map(|&id| (id, AttackTarget::Player(defender)))
+        .collect();
+    runner.declare_attackers(&pairs).expect("ataque");
+    let mut asked = Vec::new();
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseFromZoneChoice { cards, .. } => {
+                asked.extend(runner.state().waiting_for.acting_player());
+                assert!(
+                    lands.iter().all(|land| !cards.contains(land)),
+                    "um terreno nunca é oferecido: {cards:?}"
+                );
+                let pick = cards
+                    .iter()
+                    .copied()
+                    .find(|id| gifts.contains(id))
+                    .expect("o Presente do jogador está entre as opções");
+                runner
+                    .act(GameAction::SelectCards { cards: vec![pick] })
+                    .expect("escolhe o Presente");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    (runner, gifts, lands, asked)
+}
+
+fn controller(runner: &GameRunner, id: ObjectId) -> PlayerId {
+    runner.state().objects[&id].controller
+}
+
+/// CR 101.4 + CR 613.1b: you choose one nonland permanent from each player's
+/// battlefield, and each one goes to the player seated to the left of the
+/// player who controlled it, so each player gains control of a permanent
+/// controlled by the player to their right.
+#[test]
+fn inniaz_hands_each_choice_to_the_player_on_its_controllers_left() {
+    let (runner, gifts, lands, asked) = inniaz_attack(3, 3, &[]);
+    assert_eq!(
+        asked,
+        vec![P0, P0, P0],
+        "o controlador faz todas as escolhas"
+    );
+    // Seats P0 → P1 → P2: P0's right is P2, P1's right is P0, P2's right is P1.
+    assert_eq!(controller(&runner, gifts[2]), P0);
+    assert_eq!(controller(&runner, gifts[0]), P1);
+    assert_eq!(controller(&runner, gifts[1]), P2);
+    for (p, &land) in lands.iter().enumerate() {
+        assert_eq!(controller(&runner, land), PlayerId(p as u8));
+    }
+}
+
+/// CR 611.2a: the control changes have no stated duration, so they outlast
+/// the turn.
+#[test]
+fn inniaz_control_changes_last_indefinitely() {
+    let (mut runner, gifts, _, _) = inniaz_attack(3, 3, &[]);
+    let turn = runner.state().turn_number;
+    for _ in 0..200 {
+        if runner.state().turn_number > turn {
+            break;
+        }
+        let action = engine::ai_support::legal_actions(runner.state())
+            .into_iter()
+            .find(|a| matches!(a, GameAction::PassPriority))
+            .or_else(|| {
+                engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+            })
+            .expect("há uma ação legal");
+        runner.act(action).expect("avança");
+    }
+    assert!(runner.state().turn_number > turn, "chegou ao próximo turno");
+    assert_eq!(controller(&runner, gifts[2]), P0);
+    assert_eq!(controller(&runner, gifts[0]), P1);
+    assert_eq!(controller(&runner, gifts[1]), P2);
+}
+
+/// CR 603.2: two attacking flyers don't satisfy "three or more", so nothing
+/// changes hands.
+#[test]
+fn inniaz_needs_three_attacking_flyers() {
+    let (runner, gifts, _, asked) = inniaz_attack(3, 2, &[]);
+    assert!(asked.is_empty());
+    for (p, &gift) in gifts.iter().enumerate() {
+        assert_eq!(controller(&runner, gift), PlayerId(p as u8));
+    }
+}
+
+/// CR 102.1 + CR 800.4a: a player who left the game has no seat, so the
+/// player to someone's right is the next living player that way.
+#[test]
+fn inniaz_skips_a_player_who_left_the_game() {
+    let (runner, gifts, _, asked) = inniaz_attack(4, 3, &[P1]);
+    assert_eq!(asked, vec![P0, P0, P0], "uma escolha por jogador vivo");
+    // Living seats P0 → P2 → P3: P0's right is P3, P2's right is P0, P3's
+    // right is P2.
+    assert_eq!(controller(&runner, gifts[3]), P0);
+    assert_eq!(controller(&runner, gifts[0]), P2);
+    assert_eq!(controller(&runner, gifts[2]), P3);
+}
+
+const OVERSEER_OF_VAULT_76: &str = "First Contact — Whenever Overseer of Vault 76 or another creature you control with power 3 or less enters, put a quest counter on Overseer of Vault 76.\nAt the beginning of combat on your turn, you may remove three quest counters from among permanents you control. When you do, put a +1/+1 counter on each creature you control and they gain vigilance until end of turn.";
+
+fn quest() -> engine::types::counter::CounterType {
+    engine::types::counter::parse_counter_type("quest")
+}
+
+/// Overseer of Vault 76 table: P0 controls Overseer (with `on_overseer`
+/// quest counters), a noncreature artifact "Relíquia" (with `on_relic`) and a
+/// vanilla 1/1 "Escudeiro". The game moves to P0's beginning of combat.
+fn overseer_board(on_overseer: u32, on_relic: u32) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let overseer = s
+        .add_creature_from_oracle(P0, "Overseer of Vault 76", 3, 3, OVERSEER_OF_VAULT_76)
+        .id();
+    let relic = s.add_creature(P0, "Relíquia", 0, 1).as_artifact().id();
+    let squire = s.add_creature(P0, "Escudeiro", 1, 1).id();
+    s.with_counter(overseer, quest(), on_overseer);
+    s.with_counter(relic, quest(), on_relic);
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    (runner, overseer, relic, squire)
+}
+
+/// One removal prompt as the engine offered it: the member, the fewest and
+/// the most counters it allowed.
+#[derive(Debug, PartialEq)]
+struct RemovalPrompt {
+    source: ObjectId,
+    min: u32,
+    max: Option<u32>,
+}
+
+/// Runs the combat trigger to rest: the optional removal is `accept`ed or
+/// declined, and every removal prompt is answered with its most.
+fn overseer_resolve(runner: &mut GameRunner, accept: bool) -> Vec<RemovalPrompt> {
+    use engine::types::game_state::CounterRemoveChoice;
+    let mut prompts = Vec::new();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept })
+                    .expect("decide");
+            }
+            WaitingFor::RemoveCountersChoice {
+                source_id,
+                available,
+                max_total,
+                min_total,
+                ..
+            } => {
+                prompts.push(RemovalPrompt {
+                    source: source_id,
+                    min: min_total,
+                    max: max_total,
+                });
+                let take = max_total.expect("an exact removal is capped");
+                let (kind, _) = available[0].clone();
+                runner
+                    .act(GameAction::ChooseCountersToRemove {
+                        selections: vec![CounterRemoveChoice {
+                            counter_type: kind,
+                            count: take,
+                        }],
+                    })
+                    .expect("remove");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::DeclareAttackers { .. } => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    prompts
+}
+
+fn counters_of(
+    runner: &GameRunner,
+    id: ObjectId,
+    kind: &engine::types::counter::CounterType,
+) -> u32 {
+    runner.state().objects[&id]
+        .counters
+        .get(kind)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// CR 608.2d + CR 603.12: removing exactly three quest counters from among
+/// your permanents triggers the rider: each creature you control gets a +1/+1
+/// counter and vigilance until end of turn.
+#[test]
+fn overseer_of_vault_76_removes_three_from_among_and_pumps() {
+    use engine::types::counter::CounterType;
+    use engine::types::keywords::Keyword;
+    let (mut runner, overseer, relic, squire) = overseer_board(2, 1);
+    let prompts = overseer_resolve(&mut runner, true);
+    assert_eq!(
+        prompts,
+        vec![
+            RemovalPrompt {
+                source: overseer,
+                min: 2,
+                max: Some(2)
+            },
+            RemovalPrompt {
+                source: relic,
+                min: 1,
+                max: Some(1)
+            },
+        ]
+    );
+    assert_eq!(counters_of(&runner, overseer, &quest()), 0);
+    assert_eq!(counters_of(&runner, relic, &quest()), 0);
+    for creature in [overseer, squire] {
+        assert_eq!(counters_of(&runner, creature, &CounterType::Plus1Plus1), 1);
+        assert!(runner.state().objects[&creature].has_keyword(&Keyword::Vigilance));
+    }
+    assert_eq!(counters_of(&runner, relic, &CounterType::Plus1Plus1), 0);
+}
+
+/// CR 609.3: with only two quest counters among your permanents the removal
+/// can't be performed, so nothing is removed and the rider doesn't happen.
+#[test]
+fn overseer_of_vault_76_cannot_remove_with_fewer_than_three() {
+    use engine::types::counter::CounterType;
+    let (mut runner, overseer, relic, squire) = overseer_board(1, 1);
+    let prompts = overseer_resolve(&mut runner, true);
+    assert!(prompts.is_empty());
+    assert_eq!(counters_of(&runner, overseer, &quest()), 1);
+    assert_eq!(counters_of(&runner, relic, &quest()), 1);
+    for creature in [overseer, squire] {
+        assert_eq!(counters_of(&runner, creature, &CounterType::Plus1Plus1), 0);
+    }
+}
+
+/// CR 603.5 + CR 603.12: declining the optional removal leaves the counters
+/// and the creatures alone.
+#[test]
+fn overseer_of_vault_76_declined_does_nothing() {
+    use engine::types::counter::CounterType;
+    let (mut runner, overseer, _, squire) = overseer_board(3, 0);
+    let prompts = overseer_resolve(&mut runner, false);
+    assert!(prompts.is_empty());
+    assert_eq!(counters_of(&runner, overseer, &quest()), 3);
+    assert_eq!(counters_of(&runner, squire, &CounterType::Plus1Plus1), 0);
+}
+
+/// CR 608.2d: each member must supply what the members after it can't, and a
+/// removal is exactly three: with two on each permanent, the first may give
+/// one or two but not none, and one counter is left over.
+#[test]
+fn overseer_of_vault_76_removal_is_exactly_three() {
+    use engine::types::game_state::CounterRemoveChoice;
+    let (mut runner, overseer, relic, _) = overseer_board(2, 2);
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("accept");
+            }
+            WaitingFor::RemoveCountersChoice { .. } => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    let WaitingFor::RemoveCountersChoice {
+        source_id,
+        min_total,
+        max_total,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!("expected the removal prompt");
+    };
+    assert_eq!((source_id, min_total, max_total), (overseer, 1, Some(2)));
+    assert!(
+        runner
+            .act(GameAction::ChooseCountersToRemove { selections: vec![] })
+            .is_err(),
+        "the first member can't give none"
+    );
+    runner
+        .act(GameAction::ChooseCountersToRemove {
+            selections: vec![CounterRemoveChoice {
+                counter_type: quest(),
+                count: 1,
+            }],
+        })
+        .expect("one from Overseer");
+    let WaitingFor::RemoveCountersChoice {
+        source_id,
+        min_total,
+        max_total,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!("expected the second removal prompt");
+    };
+    assert_eq!((source_id, min_total, max_total), (relic, 2, Some(2)));
+    overseer_resolve(&mut runner, true);
+    assert_eq!(counters_of(&runner, overseer, &quest()), 1);
+    assert_eq!(counters_of(&runner, relic, &quest()), 0);
+}
+
+/// First Contact: Overseer itself or another creature you control with power
+/// 3 or less entering puts a quest counter on Overseer; a bigger one doesn't.
+#[test]
+fn overseer_of_vault_76_counts_small_creatures_entering() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let overseer = s
+        .add_creature_to_hand_from_oracle(P0, "Overseer of Vault 76", 3, 3, OVERSEER_OF_VAULT_76)
+        .with_mana_cost(free())
+        .id();
+    let small = s
+        .add_creature_to_hand(P0, "Pequeno", 2, 2)
+        .with_mana_cost(free())
+        .id();
+    let big = s
+        .add_creature_to_hand(P0, "Grande", 4, 4)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let settle = |runner: &mut GameRunner| {
+        for _ in 0..20 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => {
+                    runner.act(GameAction::PassPriority).expect("passa");
+                }
+                other => panic!("unexpected prompt {other:?}"),
+            }
+        }
+    };
+    assert!(try_cast(&mut runner, overseer));
+    settle(&mut runner);
+    assert_eq!(counters_of(&runner, overseer, &quest()), 1);
+    assert!(try_cast(&mut runner, small));
+    settle(&mut runner);
+    assert_eq!(counters_of(&runner, overseer, &quest()), 2);
+    assert!(try_cast(&mut runner, big));
+    settle(&mut runner);
+    assert_eq!(counters_of(&runner, overseer, &quest()), 2);
+}
+
+const REVIVIFY: &str = "Roll a d20 and add the number of creature cards in your graveyard that were put there from the battlefield this turn.\n1—14 | Return all creature cards in your graveyard that were put there from the battlefield this turn to your hand.\n15+ | Return those cards from your graveyard to the battlefield.";
+
+/// A resolved Revivify: P0's "Urso" and "Lince" and P1's "Raposa" died this
+/// turn to "Destroy all creatures."; P0 milled "Afogado" (a creature card,
+/// from the library) and has had "Antigo" in the graveyard since before this
+/// turn. `natural` and `result` are the die's natural and final results.
+struct RevivifyTable {
+    runner: GameRunner,
+    natural: u8,
+    result: u8,
+    urso: ObjectId,
+    lince: ObjectId,
+    raposa: ObjectId,
+    afogado: ObjectId,
+    antigo: ObjectId,
+}
+
+/// Builds the Revivify table with the game rng seeded by `seed` and resolves
+/// Revivify.
+fn revivify_table(seed: u64) -> RevivifyTable {
+    use engine::types::events::GameEvent;
+    use engine::types::game_state::GameRng;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let urso = s.add_creature(P0, "Urso", 2, 2).id();
+    let lince = s.add_creature(P0, "Lince", 2, 1).id();
+    let raposa = s.add_creature(P1, "Raposa", 1, 1).id();
+    let antigo = s.add_creature_to_graveyard(P0, "Antigo", 3, 3).id();
+    let afogado = s.add_creature_to_library_top(P0, "Afogado", 4, 4).id();
+    s.add_card_to_library_top(P0, "Ilha");
+    let wrath = s
+        .add_spell_to_hand_from_oracle(P0, "Ira", false, "Destroy all creatures.")
+        .with_mana_cost(free())
+        .id();
+    let mill = s
+        .add_spell_to_hand_from_oracle(P0, "Moinho", false, "Mill two cards.")
+        .with_mana_cost(free())
+        .id();
+    let revivify = s
+        .add_spell_to_hand_from_oracle(P0, "Revivify", true, REVIVIFY)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    runner
+        .cast(wrath)
+        .resolve()
+        .assert_zone(&[urso, lince, raposa], Zone::Graveyard);
+    runner
+        .cast(mill)
+        .resolve()
+        .assert_zone(&[afogado], Zone::Graveyard);
+    runner.state_mut().rng = GameRng::seed_from_u64(seed);
+    let outcome = runner.cast(revivify).resolve();
+    let (natural, result) = outcome
+        .events()
+        .iter()
+        .find_map(|event| match event {
+            GameEvent::DieRolled {
+                result: Some(result),
+                natural: Some(natural),
+                ..
+            } => Some((*natural, *result)),
+            _ => None,
+        })
+        .expect("Revivify rolls a d20");
+    RevivifyTable {
+        runner,
+        natural,
+        result,
+        urso,
+        lince,
+        raposa,
+        afogado,
+        antigo,
+    }
+}
+
+/// The first seeded Revivify whose final result lands in `range`.
+fn revivify_with_result(range: std::ops::RangeInclusive<u8>) -> RevivifyTable {
+    (0..200)
+        .map(revivify_table)
+        .find(|table| range.contains(&table.result))
+        .expect("some seed rolls into the range")
+}
+
+fn zone_of(runner: &GameRunner, id: ObjectId) -> Zone {
+    runner.state().objects[&id].zone
+}
+
+/// CR 706.2: the modifier counts the creature cards put into P0's graveyard
+/// from the battlefield this turn (not the opponent's creature, the milled
+/// card or the older one), so the final result is the natural roll plus two.
+#[test]
+fn revivify_adds_this_turns_dead_creatures_to_the_roll() {
+    for seed in 0..20 {
+        let table = revivify_table(seed);
+        assert_eq!(table.result, table.natural + 2, "seed {seed}");
+    }
+}
+
+/// CR 706.3a: a final result of 1–14 returns exactly those creature cards to
+/// P0's hand.
+#[test]
+fn revivify_low_roll_returns_this_turns_dead_creatures_to_hand() {
+    let table = revivify_with_result(3..=14);
+    let runner = &table.runner;
+    assert_eq!(zone_of(runner, table.urso), Zone::Hand);
+    assert_eq!(zone_of(runner, table.lince), Zone::Hand);
+    assert_eq!(zone_of(runner, table.raposa), Zone::Graveyard);
+    assert_eq!(zone_of(runner, table.afogado), Zone::Graveyard);
+    assert_eq!(zone_of(runner, table.antigo), Zone::Graveyard);
+}
+
+/// CR 706.3a + CR 706.3b: on 15 or more, "those cards" are the same creature
+/// cards, and they return to the battlefield; the other graveyard cards stay.
+#[test]
+fn revivify_high_roll_returns_those_cards_to_the_battlefield() {
+    let table = revivify_with_result(15..=22);
+    let runner = &table.runner;
+    for id in [table.urso, table.lince] {
+        assert_eq!(zone_of(runner, id), Zone::Battlefield);
+        assert_eq!(runner.state().objects[&id].controller, P0);
+    }
+    assert_eq!(zone_of(runner, table.raposa), Zone::Graveyard);
+    assert_eq!(zone_of(runner, table.afogado), Zone::Graveyard);
+    assert_eq!(zone_of(runner, table.antigo), Zone::Graveyard);
+}
+
+const THE_UR_SPHINX: &str = "Eminence — As long as The Ur-Sphinx is in the command zone or on the battlefield, other Sphinx spells you cast cost {1} less to cast.\nFlying\nWhenever one or more Sphinxes you control attack, each player mills that many cards. For each player, you may cast a card that player milled this way without paying its mana cost.";
+
+/// The Ur-Sphinx table at three seats. P0 attacks P1 with The Ur-Sphinx, plus
+/// `sphinxes` more Sphinxes and `others` non-Sphinx creatures, all flying.
+/// Each library holds, from the top: P0 "Ganho de P0" (gain 3) and a land;
+/// P1 "Vida de P1" (gain 5) and "Saque de P1" (draw a card); P2 "Criatura de
+/// P2" (a 2/2) and "Vida de P2" (gain 7); then one land each.
+struct UrSphinxTable {
+    runner: GameRunner,
+    ganho_p0: ObjectId,
+    terra_p0: ObjectId,
+    vida_p1: ObjectId,
+    saque_p1: ObjectId,
+    criatura_p2: ObjectId,
+    vida_p2: ObjectId,
+}
+
+fn ur_sphinx_table(sphinxes: usize, others: usize) -> UrSphinxTable {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new_n_player(3, 11);
+    s.at_phase(Phase::PreCombatMain);
+    let sphinx = s
+        .add_creature(P0, "The Ur-Sphinx", 10, 10)
+        .with_subtypes(vec!["Sphinx", "Avatar"])
+        .from_oracle_text_with_keywords(&["Eminence", "Flying", "Mill"], THE_UR_SPHINX)
+        .id();
+    let mut attackers = vec![sphinx];
+    for n in 0..sphinxes {
+        attackers.push(
+            s.add_creature(P0, &format!("Esfinge {n}"), 2, 2)
+                .with_subtypes(vec!["Sphinx"])
+                .flying()
+                .id(),
+        );
+    }
+    for n in 0..others {
+        attackers.push(s.add_creature(P0, &format!("Ave {n}"), 1, 1).flying().id());
+    }
+    // Library tops are pushed bottom first.
+    for p in 0..3 {
+        s.add_land_to_library_top(PlayerId(p), &format!("Fundo de P{p}"));
+    }
+    let terra_p0 = s.add_land_to_library_top(P0, "Terra de P0").id();
+    let ganho_p0 = s
+        .add_spell_to_library_top(P0, "Ganho de P0", false)
+        .from_oracle_text("You gain 3 life.")
+        .id();
+    let saque_p1 = s
+        .add_spell_to_library_top(P1, "Saque de P1", false)
+        .from_oracle_text("Draw a card.")
+        .id();
+    let vida_p1 = s
+        .add_spell_to_library_top(P1, "Vida de P1", false)
+        .from_oracle_text("You gain 5 life.")
+        .id();
+    let vida_p2 = s
+        .add_spell_to_library_top(P2, "Vida de P2", false)
+        .from_oracle_text("You gain 7 life.")
+        .id();
+    let criatura_p2 = s
+        .add_creature_to_library_top(P2, "Criatura de P2", 2, 2)
+        .id();
+    let mut runner = s.build();
+    {
+        let turn = runner.state().turn_number;
+        for id in &attackers {
+            let obj = runner.state_mut().objects.get_mut(id).unwrap();
+            obj.summoning_sick = false;
+            obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+        }
+    }
+    runner.advance_to_combat();
+    let pairs: Vec<_> = attackers
+        .iter()
+        .map(|&id| (id, AttackTarget::Player(P1)))
+        .collect();
+    runner.declare_attackers(&pairs).expect("ataque");
+    UrSphinxTable {
+        runner,
+        ganho_p0,
+        terra_p0,
+        vida_p1,
+        saque_p1,
+        criatura_p2,
+        vida_p2,
+    }
+}
+
+/// Passes priority until the attack trigger opens its free-cast window, and
+/// returns the offered candidates; `None` when the stack empties first.
+fn ur_sphinx_offer(runner: &mut GameRunner) -> Option<Vec<ObjectId>> {
+    use engine::types::game_state::CastOfferKind;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::CastOffer {
+                kind: CastOfferKind::FreeCastWindow { candidates, .. },
+                ..
+            } => return Some(candidates),
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return None,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    panic!("the window never opened");
+}
+
+fn ur_sphinx_cast(runner: &mut GameRunner, card: ObjectId) {
+    runner
+        .act(GameAction::FreeCastWindowChoice {
+            selection: Some(card),
+        })
+        .expect("casts the card");
+}
+
+/// CR 608.2g + CR 108.3: each player mills two (two Sphinxes attacked), and
+/// the controller may cast at most one card each player milled, for free:
+/// casting one of P1's cards takes P1's other card out of the offer, and the
+/// same for P2. A land is never offered.
+#[test]
+fn the_ur_sphinx_casts_at_most_one_card_each_player_milled() {
+    let mut table = ur_sphinx_table(1, 0);
+    let runner = &mut table.runner;
+    let offer = ur_sphinx_offer(runner).expect("the window opens");
+    let milled = [
+        table.ganho_p0,
+        table.vida_p1,
+        table.saque_p1,
+        table.criatura_p2,
+        table.vida_p2,
+    ];
+    for card in milled {
+        assert!(offer.contains(&card), "{card:?} is offered: {offer:?}");
+    }
+    assert!(!offer.contains(&table.terra_p0), "a land is never cast");
+    assert_eq!(zone_of(runner, table.terra_p0), Zone::Graveyard);
+
+    ur_sphinx_cast(runner, table.vida_p1);
+    let offer = ur_sphinx_offer(runner).expect("the window re-opens");
+    assert!(!offer.contains(&table.saque_p1), "P1's share is spent");
+    assert!(offer.contains(&table.criatura_p2));
+
+    ur_sphinx_cast(runner, table.criatura_p2);
+    let offer = ur_sphinx_offer(runner).expect("the window re-opens");
+    assert_eq!(offer, vec![table.ganho_p0], "only P0's card is left");
+
+    runner
+        .act(GameAction::FreeCastWindowChoice { selection: None })
+        .expect("stops casting");
+    let life_before = runner.state().players[0].life;
+    settle_stack(runner);
+    assert_eq!(runner.state().players[0].life, life_before + 5);
+    assert_eq!(zone_of(runner, table.criatura_p2), Zone::Battlefield);
+    assert_eq!(runner.state().objects[&table.criatura_p2].controller, P0);
+    assert_eq!(zone_of(runner, table.saque_p1), Zone::Graveyard);
+    assert_eq!(zone_of(runner, table.vida_p2), Zone::Graveyard);
+    assert_eq!(zone_of(runner, table.ganho_p0), Zone::Graveyard);
+}
+
+/// "That many" is the number of Sphinxes that attacked: The Ur-Sphinx alone
+/// with a non-Sphinx flyer mills one card from each library.
+#[test]
+fn the_ur_sphinx_mills_one_per_attacking_sphinx() {
+    let mut table = ur_sphinx_table(0, 1);
+    let runner = &mut table.runner;
+    let offer = ur_sphinx_offer(runner).expect("the window opens");
+    let mut offer = offer;
+    offer.sort();
+    let mut expected = vec![table.ganho_p0, table.vida_p1, table.criatura_p2];
+    expected.sort();
+    assert_eq!(offer, expected);
+    assert_eq!(zone_of(runner, table.saque_p1), Zone::Library);
+    assert_eq!(zone_of(runner, table.vida_p2), Zone::Library);
+    assert_eq!(zone_of(runner, table.terra_p0), Zone::Library);
+}
+
+/// CR 608.2g: the casts happen during resolution or not at all; declining
+/// leaves every milled card in its owner's graveyard.
+#[test]
+fn the_ur_sphinx_declined_casts_nothing() {
+    let mut table = ur_sphinx_table(1, 0);
+    let runner = &mut table.runner;
+    ur_sphinx_offer(runner).expect("the window opens");
+    runner
+        .act(GameAction::FreeCastWindowChoice { selection: None })
+        .expect("casts nothing");
+    settle_stack(runner);
+    for card in [
+        table.ganho_p0,
+        table.vida_p1,
+        table.saque_p1,
+        table.criatura_p2,
+        table.vida_p2,
+    ] {
+        assert_eq!(zone_of(runner, card), Zone::Graveyard);
+    }
+}
+
+const WIDESPREAD_PANIC: &str = "Whenever a spell or ability causes its controller to shuffle their library, that player puts a card from their hand on top of their library.";
+const MASS_SHUFFLE: &str = "Each player shuffles their library.";
+
+/// Widespread Panic (P0) at three seats; `caster` casts an instant that makes
+/// each player shuffle. Every player holds "Carta de P<n>" and keeps a library
+/// of three lands. Returns the runner, the actors of every prompt answered
+/// after the cast, and each player's "Carta" id.
+fn widespread_panic_mass_shuffle(caster: PlayerId) -> (GameRunner, Vec<PlayerId>, Vec<ObjectId>) {
+    let mut s = GameScenario::new_n_player(3, 11);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Widespread Panic", WIDESPREAD_PANIC);
+    let mut cartas = Vec::new();
+    for p in 0..3 {
+        let player = PlayerId(p);
+        for n in 0..3 {
+            s.add_land_to_library_top(player, &format!("Terra {n} de P{p}"));
+        }
+        cartas.push(
+            s.add_creature_to_hand(player, &format!("Carta de P{p}"), 1, 1)
+                .id(),
+        );
+    }
+    let spell = s
+        .add_spell_to_hand_from_oracle(caster, "Embaralhar", true, MASS_SHUFFLE)
+        .id();
+    let mut runner = s.build();
+    {
+        let state = runner.state_mut();
+        state.active_player = caster;
+        state.priority_player = caster;
+        state.waiting_for = WaitingFor::Priority { player: caster };
+    }
+    runner.cast(spell).resolve();
+    let mut actors = Vec::new();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                actors.extend(runner.state().waiting_for.acting_player());
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    (runner, actors, cartas)
+}
+
+fn library_top(runner: &GameRunner, player: PlayerId) -> Option<ObjectId> {
+    runner.state().library_of(player).iter().next().copied()
+}
+
+/// CR 109.5 + CR 603.2: P1's spell makes every player shuffle. Only P1's
+/// shuffle was caused by a spell its controller shuffled with, so only P1 —
+/// not Widespread Panic's controller — puts a card from hand on top of their
+/// library; P0's and P2's shuffles were caused by an opponent's spell.
+#[test]
+fn widespread_panic_triggers_only_for_the_cause_controllers_shuffle() {
+    let (runner, actors, cartas) = widespread_panic_mass_shuffle(P1);
+    assert_eq!(actors, vec![P1], "only P1 chooses");
+    assert_eq!(library_top(&runner, P1), Some(cartas[1]));
+    assert_eq!(zone_of(&runner, cartas[0]), Zone::Hand);
+    assert_eq!(zone_of(&runner, cartas[2]), Zone::Hand);
+    assert_eq!(runner.state().library_of(P0).len(), 3);
+    assert_eq!(runner.state().library_of(P2).len(), 3);
+}
+
+/// Widespread Panic's controller is a player like any other: its own spell
+/// triggers it for its own shuffle only.
+#[test]
+fn widespread_panic_triggers_for_its_own_controller() {
+    let (runner, actors, cartas) = widespread_panic_mass_shuffle(P0);
+    assert_eq!(actors, vec![P0], "only P0 chooses");
+    assert_eq!(library_top(&runner, P0), Some(cartas[0]));
+    assert_eq!(zone_of(&runner, cartas[1]), Zone::Hand);
+    assert_eq!(zone_of(&runner, cartas[2]), Zone::Hand);
+}
+
+const OCTOMANCER: &str = "Gift an Octopus (You may promise an opponent a gift as you cast this spell. If you do, when it enters, they create an 8/8 blue Octopus creature token.)\nAt the beginning of each end step, create a token that's a copy of target creature token that entered the battlefield this turn.";
+
+/// 8/8 blue Octopus creature tokens on the battlefield controlled by `player`.
+fn octopus_tokens(runner: &GameRunner, player: PlayerId) -> usize {
+    use engine::types::card_type::CoreType;
+    use engine::types::mana::ManaColor;
+    let st = runner.state();
+    st.battlefield
+        .iter()
+        .map(|id| &st.objects[id])
+        .filter(|o| {
+            o.is_token
+                && o.controller == player
+                && (o.power, o.toughness) == (Some(8), Some(8))
+                && o.color == vec![ManaColor::Blue]
+                && o.card_types.subtypes.iter().any(|t| t == "Octopus")
+                && o.card_types.core_types.contains(&CoreType::Creature)
+        })
+        .count()
+}
+
+/// P0 casts Octomancer (real text and keywords) at a three-player table,
+/// promising the gift to P2 (`promise`) or not, then plays to P0's end step and
+/// resolves its trigger. Returns the 8/8 Octopus tokens of (P0, P1, P2) after
+/// the gift and after the end step.
+fn octomancer(promise: bool) -> ([usize; 3], [usize; 3]) {
+    let mut s = GameScenario::new_n_player(3, 5);
+    s.at_phase(Phase::PreCombatMain);
+    let octomancer = s
+        .add_creature_to_hand(P0, "Octomancer", 3, 3)
+        .from_oracle_text_with_keywords(&["Gift"], OCTOMANCER)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    let counts = |runner: &GameRunner| [P0, P1, PlayerId(2)].map(|p| octopus_tokens(runner, p));
+    assert!(try_cast(&mut runner, octomancer), "conjura");
+    let mut after_gift = None;
+    for _ in 0..120 {
+        let st = runner.state();
+        if after_gift.is_none()
+            && st.stack.is_empty()
+            && zone_of(&runner, octomancer) == Zone::Battlefield
+        {
+            after_gift = Some(counts(&runner));
+        }
+        if st.phase == Phase::End
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+        {
+            break;
+        }
+        let action = match st.waiting_for.clone() {
+            WaitingFor::OptionalCostChoice { .. } => GameAction::DecideOptionalCost {
+                index: usize::from(!promise),
+            },
+            WaitingFor::ChooseGiftRecipient { candidates, .. } => {
+                assert_eq!(candidates, vec![P1, PlayerId(2)], "an opponent is chosen");
+                GameAction::ChooseGiftRecipient {
+                    opponent: PlayerId(2),
+                }
+            }
+            WaitingFor::DeclareAttackers { .. } => {
+                runner.declare_attackers(&[]).expect("sem ataques");
+                continue;
+            }
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                GameAction::PassPriority
+            }
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    assert_eq!(runner.state().phase, Phase::End, "chega à etapa final");
+    (after_gift.expect("Octomancer entrou"), counts(&runner))
+}
+
+/// CR 702.174i + CR 702.174b: the promised gift gives P2 an 8/8 blue Octopus
+/// when Octomancer enters; at the end step Octomancer copies that creature
+/// token, which entered this turn (CR 707.2), for its controller.
+#[test]
+fn octomancer_gifts_an_octopus_and_copies_it_at_the_end_step() {
+    assert_eq!(octomancer(true), ([0, 0, 1], [1, 0, 1]));
+}
+
+/// Controle: without the promise no token entered this turn, so the end step
+/// trigger has no target and creates nothing.
+#[test]
+fn octomancer_without_the_promise_creates_nothing() {
+    assert_eq!(octomancer(false), ([0, 0, 0], [0, 0, 0]));
 }
