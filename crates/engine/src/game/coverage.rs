@@ -176,6 +176,10 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // CR 701.20e + CR 401.5: Owner-parameterized look in the shared
             // identity projection (visibility.rs).
             | StaticMode::MayLookAtTopOfLibrary { .. }
+            // CR 607.2e: zone and property ride the mode, the noted objects ride
+            // `affected`. Runtime enforcement is
+            // restrictions.rs::note_object_put_into_zone.
+            | StaticMode::NoteAsPutInto { .. }
             // CR 702.170a grant + CR 702.170f permission: the two nullary
             // plot-from-library markers (Fblthp's L3 "has plot" grant and L4
             // "you may plot nonland cards" permission). The nonland scope is the
@@ -2211,6 +2215,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             }
         }
         QuantityRef::SelfManaValue => "self mana value".into(),
+        QuantityRef::NotedForSourceThisTurn { function } => {
+            format!("{function:?} of the numbers noted for it this turn")
+        }
         QuantityRef::TimesMutated => "times this creature has mutated".into(),
         QuantityRef::CrewHistoryCount { relation } => match relation {
             crate::types::ability::CrewRelation::CrewedSource => {
@@ -13363,6 +13370,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -13999,6 +14007,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ObjectScope::SpecificObject { .. } => ("SpecificObjectManaSymbolsInManaCost", Handled),
         },
         QuantityRef::SelfManaValue => ("SelfManaValue", Handled),
+        QuantityRef::NotedForSourceThisTurn { .. } => ("NotedForSourceThisTurn", Handled),
         QuantityRef::TimesMutated => ("TimesMutated", Handled),
         QuantityRef::CrewHistoryCount { .. } => ("CrewHistoryCount", Handled),
         QuantityRef::Devoured { .. } => ("Devoured", Handled),

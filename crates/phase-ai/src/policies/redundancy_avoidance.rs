@@ -1526,6 +1526,7 @@ fn quoted_static_mode_supports_redundancy(mode: &StaticMode) -> bool {
         | StaticMode::CantPhaseIn
         | StaticMode::CrewContribution { .. }
         | StaticMode::MayLookAtTopOfLibrary { .. }
+        | StaticMode::NoteAsPutInto { .. }
         | StaticMode::MayLookAtFaceDown
         | StaticMode::CantBeTurnedFaceUp
         | StaticMode::MayChooseNotToUntap

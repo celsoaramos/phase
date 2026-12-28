@@ -3115,6 +3115,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }

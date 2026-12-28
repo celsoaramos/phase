@@ -41538,3 +41538,192 @@ fn verrak_ignores_an_ability_paid_without_life() {
     assert_eq!(life(&runner, P0), 20);
     assert_eq!(runner.state().objects[&dragon].power, Some(5));
 }
+
+// ---------------------------------------------------------------------------
+// Bell Borca, Spectral Sergeant — "Note the mana value of each card as it's put
+// into exile. / Bell Borca's power is equal to the greatest number noted for it
+// this turn. / At the beginning of your upkeep, exile the top card of your
+// library. You may play that card this turn." (CR 604.1 + CR 607.2e +
+// CR 613.4a + CR 400.7 + CR 202.3e + CR 108.2)
+// ---------------------------------------------------------------------------
+
+const BELL_BORCA: &str = "Note the mana value of each card as it's put into exile.\nBell Borca's power is equal to the greatest number noted for it this turn.\nAt the beginning of your upkeep, exile the top card of your library. You may play that card this turn.";
+const SCAVENGING_OOZE: &str = "{G}: Exile target card from a graveyard. If it was a creature card, put a +1/+1 counter on this creature and you gain 1 life.";
+
+fn generic_cost(generic: u32) -> ManaCost {
+    ManaCost::Cost {
+        shards: vec![],
+        generic,
+    }
+}
+
+/// Bell Borca em campo (Spirit Soldier, poder definido pela própria linha).
+fn add_bell_borca(s: &mut GameScenario) -> ObjectId {
+    let mut b = s.add_creature(P0, "Bell Borca, Spectral Sergeant", 0, 5);
+    b.with_subtypes(vec!["Spirit", "Soldier"])
+        .from_oracle_text(BELL_BORCA);
+    b.id()
+}
+
+fn bell_power(runner: &mut GameRunner, id: ObjectId) -> i32 {
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    runner.state().objects[&id].power.unwrap_or_default()
+}
+
+/// P0 ativa o Scavenging Ooze mirando `card` no cemitério e deixa resolver.
+fn ooze_exiles(runner: &mut GameRunner, ooze: ObjectId, card: ObjectId) {
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: ooze,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa");
+    for _ in 0..20 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => return,
+            WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                targets: vec![TargetRef::Object(card)],
+            },
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                GameAction::PassPriority
+            }
+            other => panic!("pedido inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    panic!("a pilha não esvaziou");
+}
+
+/// Mesa com Bell Borca, Scavenging Ooze e duas Florestas; no cemitério de P1,
+/// um card de valor de mana 4 e outro de 2.
+fn bell_borca_board() -> (GameRunner, ObjectId, ObjectId, ObjectId, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bell = add_bell_borca(&mut s);
+    let ooze = s
+        .add_creature_from_oracle(P0, "Scavenging Ooze", 2, 2, SCAVENGING_OOZE)
+        .with_subtypes(vec!["Ooze"])
+        .id();
+    for _ in 0..2 {
+        s.add_basic_land(P0, engine::types::mana::ManaColor::Green);
+    }
+    let four = s
+        .add_creature_to_graveyard(P1, "Quatro", 4, 4)
+        .with_mana_cost(generic_cost(4))
+        .id();
+    let two = s
+        .add_creature_to_graveyard(P1, "Dois", 2, 2)
+        .with_mana_cost(generic_cost(2))
+        .id();
+    (s.build(), bell, ooze, four, two)
+}
+
+/// CR 607.2e + CR 613.4a: sem nada anotado o poder é 0; depois de exilar um
+/// card de valor 4 e outro de 2, o poder é o maior anotado.
+#[test]
+fn bell_borca_power_is_the_greatest_mana_value_noted_this_turn() {
+    let (mut runner, bell, ooze, four, two) = bell_borca_board();
+    assert_eq!(bell_power(&mut runner, bell), 0, "nada anotado ainda");
+    ooze_exiles(&mut runner, ooze, four);
+    assert_eq!(runner.state().objects[&four].zone, Zone::Exile);
+    assert_eq!(bell_power(&mut runner, bell), 4);
+    ooze_exiles(&mut runner, ooze, two);
+    assert_eq!(runner.state().objects[&two].zone, Zone::Exile);
+    assert_eq!(bell_power(&mut runner, bell), 4, "o maior número anotado");
+}
+
+/// CR 400.7 + CR 607.2e: o número anotado é deste turno e deste objeto — no
+/// turno seguinte ele não conta, e uma Bell Borca que sai e volta não guarda
+/// nada.
+#[test]
+fn bell_borca_notes_expire_with_the_turn_and_the_object() {
+    let (mut runner, bell, ooze, four, _) = bell_borca_board();
+    ooze_exiles(&mut runner, ooze, four);
+    assert_eq!(bell_power(&mut runner, bell), 4);
+    runner.state_mut().turn_number += 1;
+    assert_eq!(bell_power(&mut runner, bell), 0, "anotado em outro turno");
+    runner.state_mut().turn_number -= 1;
+    assert_eq!(bell_power(&mut runner, bell), 4);
+    engine::game::zones::move_to_zone(runner.state_mut(), bell, Zone::Hand, &mut Vec::new());
+    assert!(runner.state().objects[&bell].noted_values.is_empty());
+}
+
+/// CR 202.3e + CR 108.2: no exílio o X de um card vale 0; Bell Borca fora do
+/// campo não anota nada.
+#[test]
+fn bell_borca_reads_the_card_in_exile_and_only_from_the_battlefield() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bell = add_bell_borca(&mut s);
+    let ooze = s
+        .add_creature_from_oracle(P0, "Scavenging Ooze", 2, 2, SCAVENGING_OOZE)
+        .with_subtypes(vec!["Ooze"])
+        .id();
+    for _ in 0..2 {
+        s.add_basic_land(P0, engine::types::mana::ManaColor::Green);
+    }
+    let x_card = s
+        .add_creature_to_graveyard(P1, "Endless One", 0, 0)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![engine::types::mana::ManaCostShard::X],
+            generic: 1,
+        })
+        .id();
+    let other = s
+        .add_creature_to_graveyard(P1, "Cinco", 5, 5)
+        .with_mana_cost(generic_cost(5))
+        .id();
+    let mut runner = s.build();
+    ooze_exiles(&mut runner, ooze, x_card);
+    assert_eq!(
+        bell_power(&mut runner, bell),
+        1,
+        "{{X}}{{1}} no exílio vale 1"
+    );
+    engine::game::zones::move_to_zone(runner.state_mut(), bell, Zone::Hand, &mut Vec::new());
+    ooze_exiles(&mut runner, ooze, other);
+    assert!(
+        runner.state().objects[&bell].noted_values.is_empty(),
+        "fora do campo não anota"
+    );
+}
+
+/// CR 603.2 + CR 607.2e: o gatilho de manutenção exila o topo do grimório e o
+/// valor de mana desse card vira o poder de Bell Borca.
+#[test]
+fn bell_borca_upkeep_exile_sets_its_power() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::Untap);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    let top = s
+        .add_creature_to_library_top(P0, "Topo", 3, 3)
+        .with_mana_cost(generic_cost(3))
+        .id();
+    let bell = add_bell_borca(&mut s);
+    let mut runner = s.build();
+    runner.pass_both_players();
+    drive_preferring(&mut runner, top);
+    assert_eq!(runner.state().objects[&top].zone, Zone::Exile);
+    assert_eq!(bell_power(&mut runner, bell), 3);
+}
+
+/// CR 108.2: "card" names only objects represented by a card — a token with a
+/// mana value that is exiled is not noted.
+#[test]
+fn bell_borca_does_not_note_an_exiled_token() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bell = add_bell_borca(&mut s);
+    let token = s
+        .add_creature(P1, "Ficha Cara", 3, 3)
+        .with_mana_cost(generic_cost(3))
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().objects.get_mut(&token).unwrap().is_token = true;
+    engine::game::zones::move_to_zone(runner.state_mut(), token, Zone::Exile, &mut Vec::new());
+    assert!(runner.state().objects[&bell].noted_values.is_empty());
+    assert_eq!(bell_power(&mut runner, bell), 0);
+}

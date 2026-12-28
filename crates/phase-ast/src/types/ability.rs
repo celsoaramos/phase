@@ -12027,6 +12027,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
@@ -12979,6 +12980,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
@@ -15762,6 +15764,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -16937,6 +16940,13 @@ pub enum QuantityRef {
     /// 0 outside cost/trigger resolution, whereas this one is correct any time
     /// the resolver has a `source_id` (cost payment, ability resolution, etc.).
     SelfManaValue,
+    /// CR 607.2e + CR 400.7: the numbers noted for the source this turn by its
+    /// linked noting ability (`StaticMode::NoteAsPutInto`), reduced by
+    /// `function` — "the greatest number noted for it this turn" (Bell Borca,
+    /// Spectral Sergeant) is `Max`. 0 when nothing was noted for it this turn,
+    /// or when the source is not the battlefield object the numbers were noted
+    /// for.
+    NotedForSourceThisTurn { function: AggregateFunction },
     /// CR 702.140: The number of times the source permanent has mutated —
     /// "where X is the number of times this creature has mutated" (Auspicious
     /// Starrix, Archipelagore, Huntmaster Liger, Insatiable Hemophage). Read
@@ -17995,6 +18005,7 @@ impl QuantityRef {
             | QuantityRef::ObjectKeywordKindCount { .. }
             | QuantityRef::ManaSymbolsInManaCost { .. }
             | QuantityRef::SelfManaValue
+            | QuantityRef::NotedForSourceThisTurn { .. }
             | QuantityRef::TimesMutated
             | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::Devoured { .. }
@@ -18180,6 +18191,7 @@ impl QuantityRef {
             | QuantityRef::TargetControllerCounter { .. }
             | QuantityRef::Variable { .. }
             | QuantityRef::SelfManaValue
+            | QuantityRef::NotedForSourceThisTurn { .. }
             | QuantityRef::TimesMutated
             | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::TargetZoneCardCount { .. }
@@ -18309,6 +18321,7 @@ impl QuantityRef {
             | QuantityRef::ObjectKeywordKindCount { .. }
             | QuantityRef::ManaSymbolsInManaCost { .. }
             | QuantityRef::SelfManaValue
+            | QuantityRef::NotedForSourceThisTurn { .. }
             | QuantityRef::TimesMutated
             | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::Devoured { .. }
@@ -19361,6 +19374,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::TargetCount { .. }
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -34133,6 +34147,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }

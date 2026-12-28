@@ -2782,6 +2782,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -3200,6 +3201,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -3509,6 +3511,9 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::SelfManaValue => CharacteristicKinds::MANA_COST,
         // CR 730.2: the merge structure is not a characteristic.
         QuantityRef::TimesMutated => CharacteristicKinds::EMPTY,
+        // CR 607.2e: the noted numbers are a record on the source, not one of
+        // its characteristics.
+        QuantityRef::NotedForSourceThisTurn { .. } => CharacteristicKinds::EMPTY,
         QuantityRef::CrewHistoryCount { .. } => CharacteristicKinds::EMPTY,
         // CR 702.82b + CR 400.7: the devour records are sacrifice-time
         // snapshots, so no live characteristic is read.
@@ -3897,6 +3902,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -5259,7 +5265,11 @@ pub(crate) fn aggregate_property_over(
     reduce_property_values(values, function)
 }
 
-fn object_property_value(state: &GameState, id: ObjectId, property: ObjectProperty) -> Option<i32> {
+pub(crate) fn object_property_value(
+    state: &GameState,
+    id: ObjectId,
+    property: ObjectProperty,
+) -> Option<i32> {
     let live = state.objects.get(&id).and_then(|obj| match property {
         ObjectProperty::Power => obj.power,
         ObjectProperty::Toughness => obj.toughness,
@@ -5281,7 +5291,10 @@ fn object_property_value(state: &GameState, id: ObjectId, property: ObjectProper
     })
 }
 
-fn reduce_property_values(values: impl Iterator<Item = i32>, function: AggregateFunction) -> i32 {
+pub(crate) fn reduce_property_values(
+    values: impl Iterator<Item = i32>,
+    function: AggregateFunction,
+) -> i32 {
     match function {
         // `DistinctCardTypes` is answered by `aggregate_property_over` before any
         // per-object value is read; a bare value stream degrades to `Max`.
@@ -6765,6 +6778,21 @@ fn resolve_ref(
                 .or_else(|| {
                     source_lki_for_context(state, &ctx)
                         .map(|lki| u32_to_i32_saturating(lki.mana_value))
+                })
+                .unwrap_or(0)
+        }
+        // CR 607.2e: the numbers the source's linked noting ability noted for
+        // it this turn, reduced by `function`; with none noted the value is 0
+        // (Bell Borca, Spectral Sergeant's ruling).
+        QuantityRef::NotedForSourceThisTurn { function } => {
+            source_object_for_context(state, ctx.source, ctx.trigger_source.as_ref())
+                .map(|object| {
+                    let noted = object
+                        .noted_values
+                        .iter()
+                        .filter(|noted| noted.turn == state.turn_number)
+                        .map(|noted| noted.value);
+                    reduce_property_values(noted, *function)
                 })
                 .unwrap_or(0)
         }

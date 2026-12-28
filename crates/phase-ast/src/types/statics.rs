@@ -7,7 +7,7 @@ use strum::EnumCount;
 
 use super::ability::{
     AbilityCost, AbilityTag, CardPlayMode, CastTimingPermission, ControllerRef, CostCategory,
-    ManaSpendPermission, PlayerFilter, QuantityExpr, QuantityRef, TargetFilter,
+    ManaSpendPermission, ObjectProperty, PlayerFilter, QuantityExpr, QuantityRef, TargetFilter,
 };
 use super::event_kinds::ActivatedAbilityKind;
 use super::identifiers::ObjectIncarnationRef;
@@ -2605,6 +2605,19 @@ pub enum StaticMode {
     MayLookAtTopOfLibrary {
         library: ControllerRef,
     },
+    /// CR 604.1 + CR 607.2e + CR 400.7: "Note the [property] of each [card] as
+    /// it's put into [zone]" (Bell Borca, Spectral Sergeant). While the source
+    /// is on the battlefield with this ability functioning, each object matched
+    /// by `StaticDefinition::affected` that is put into `zone` has its
+    /// `property` — read as the object exists in `zone` — noted for the source.
+    /// The source's linked ability ("the greatest number noted for it this
+    /// turn") reads those notes through `QuantityRef::NotedForSourceThisTurn`.
+    /// The notes belong to that battlefield object: a new object (CR 400.7)
+    /// has none.
+    NoteAsPutInto {
+        zone: Zone,
+        property: ObjectProperty,
+    },
     /// CR 708.5: Static permission to look at face-down permanents the
     /// controller would otherwise not be allowed to see. The default rule lets
     /// you look only at face-down permanents you control; this static lifts that
@@ -3132,6 +3145,7 @@ pub enum StaticModeKind {
     CantPhaseIn,
     CrewContribution,
     MayLookAtTopOfLibrary,
+    NoteAsPutInto,
     MayLookAtFaceDown,
     CantBeTurnedFaceUp,
     MayChooseNotToUntap,
@@ -3349,6 +3363,7 @@ impl StaticMode {
             StaticMode::CantPhaseIn => StaticModeKind::CantPhaseIn,
             StaticMode::CrewContribution { .. } => StaticModeKind::CrewContribution,
             StaticMode::MayLookAtTopOfLibrary { .. } => StaticModeKind::MayLookAtTopOfLibrary,
+            StaticMode::NoteAsPutInto { .. } => StaticModeKind::NoteAsPutInto,
             StaticMode::MayLookAtFaceDown => StaticModeKind::MayLookAtFaceDown,
             StaticMode::CantBeTurnedFaceUp => StaticModeKind::CantBeTurnedFaceUp,
             StaticMode::MayChooseNotToUntap => StaticModeKind::MayChooseNotToUntap,
@@ -3524,6 +3539,7 @@ impl StaticMode {
             | StaticMode::CantPhaseIn
             | StaticMode::CrewContribution { .. }
             | StaticMode::MayLookAtTopOfLibrary { .. }
+            | StaticMode::NoteAsPutInto { .. }
             | StaticMode::MayLookAtFaceDown
             | StaticMode::CantBeTurnedFaceUp
             | StaticMode::MayChooseNotToUntap
@@ -3647,6 +3663,10 @@ impl Hash for StaticMode {
             StaticMode::CrewContribution { kind, actions } => {
                 kind.hash(state);
                 actions.hash(state);
+            }
+            StaticMode::NoteAsPutInto { zone, property } => {
+                zone.hash(state);
+                property.hash(state);
             }
             StaticMode::ExtraBlockers { count } => count.hash(state),
             StaticMode::MustBlockAttacker { attacker } => attacker.hash(state),
@@ -3955,6 +3975,7 @@ impl StaticMode {
             | StaticMode::CantPhaseIn
             | StaticMode::CrewContribution { .. }
             | StaticMode::MayLookAtTopOfLibrary { .. }
+            | StaticMode::NoteAsPutInto { .. }
             | StaticMode::MayLookAtFaceDown
             | StaticMode::CantBeTurnedFaceUp
             | StaticMode::MayChooseNotToUntap
@@ -4491,6 +4512,10 @@ impl fmt::Display for StaticMode {
             StaticMode::MayLookAtTopOfLibrary { library } => {
                 let payload = serde_json::to_string(library).map_err(|_| fmt::Error)?;
                 write!(f, "MayLookAtTopOfLibrary({payload})")
+            }
+            // Debug format, one-way (mirrors CrewContribution). No from_str reconstruction.
+            StaticMode::NoteAsPutInto { zone, property } => {
+                write!(f, "NoteAsPutInto({zone:?},{property:?})")
             }
             StaticMode::MayLookAtFaceDown => write!(f, "MayLookAtFaceDown"),
             StaticMode::CantBeTurnedFaceUp => write!(f, "CantBeTurnedFaceUp"),

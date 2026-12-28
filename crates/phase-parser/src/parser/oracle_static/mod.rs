@@ -173,6 +173,7 @@ pub(crate) use cost_mod::{
     parse_alternative_keyword_cost, parse_cast_spells_alternative_cost_multi,
     parse_collect_evidence_alt_cost, parse_spells_alternative_cost, ActivatedAbilityCostHead,
 };
+pub(crate) use dispatch::is_note_as_put_into_static;
 pub(crate) use evasion::{
     classify_block_exception, is_conditional_attack_requirement_static_candidate,
     is_extra_blockers_static_candidate, is_forced_block_static_candidate,

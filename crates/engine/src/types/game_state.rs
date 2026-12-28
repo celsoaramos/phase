@@ -53338,6 +53338,7 @@ pub(crate) fn object_content_eq(x: &GameObject, y: &GameObject) -> bool {
         // live battlefield/exile objects.
         && x.chosen_attributes == y.chosen_attributes // CR 205.2 remember/choose accumulator
         && x.goaded_by == y.goaded_by // CR 701.15c goad set
+        && x.noted_values == y.noted_values // CR 607.2e noted numbers
         && x.detained_by == y.detained_by // CR 701.35a detain set
         && x.casting_permissions == y.casting_permissions // CR 715.3d exile-grant Vec
         && x.exiled_by == y.exiled_by // CR 406.6 + CR 607.2b exiling player

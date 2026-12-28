@@ -6596,3 +6596,57 @@ fn as_many_times_as_you_choose_loops_its_own_sentence() {
     };
     assert_eq!(aggregate.source(), &CardTypeSetSource::ExiledBySource);
 }
+
+/// CR 604.1 + CR 607.2e + CR 108.2: Bell Borca, Spectral Sergeant — the noting
+/// static notes the mana value of each card (not token) put into exile, and
+/// its linked power CDA reads the greatest number noted for it this turn.
+#[test]
+fn bell_borca_notes_exiled_mana_values_and_reads_the_greatest() {
+    use crate::types::ability::{
+        AggregateFunction, FilterProp, ObjectProperty, QuantityRef, TypeFilter,
+    };
+    use crate::types::statics::StaticMode;
+    use crate::types::zones::Zone;
+    let bell = parse(
+        "Note the mana value of each card as it's put into exile.\nBell Borca's power is equal to the greatest number noted for it this turn.\nAt the beginning of your upkeep, exile the top card of your library. You may play that card this turn.",
+        "Bell Borca, Spectral Sergeant",
+        &[],
+        &["Legendary", "Creature"],
+        &["Spirit", "Soldier"],
+    );
+    assert!(
+        bell.abilities
+            .iter()
+            .all(|ability| !matches!(*ability.effect, Effect::Unimplemented { .. })),
+        "{:#?}",
+        bell.abilities
+    );
+    let note = bell
+        .statics
+        .iter()
+        .find(|def| matches!(def.mode, StaticMode::NoteAsPutInto { .. }))
+        .expect("the noting static");
+    assert_eq!(
+        note.mode,
+        StaticMode::NoteAsPutInto {
+            zone: Zone::Exile,
+            property: ObjectProperty::ManaValue,
+        }
+    );
+    let Some(TargetFilter::Typed(noted)) = &note.affected else {
+        panic!("the noted objects: {:?}", note.affected);
+    };
+    assert_eq!(noted.type_filters, vec![TypeFilter::Card]);
+    assert!(noted.properties.contains(&FilterProp::NonToken));
+    let reads_notes = format!("{:?}", bell.statics);
+    assert!(
+        reads_notes.contains(&format!(
+            "{:?}",
+            QuantityRef::NotedForSourceThisTurn {
+                function: AggregateFunction::Max,
+            }
+        )),
+        "{reads_notes}"
+    );
+    assert_eq!(bell.triggers.len(), 1);
+}

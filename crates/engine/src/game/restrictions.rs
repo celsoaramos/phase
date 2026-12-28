@@ -991,8 +991,76 @@ pub fn record_zone_change(
     if to_zone == Zone::Battlefield {
         record_battlefield_entry(state, object_id);
     }
+    note_object_put_into_zone(state, object_id, to_zone);
 
     turn_zone_change_index
+}
+
+/// CR 604.1 + CR 607.2e + CR 113.3d: "Note the [property] of each [card] as
+/// it's put into [zone]" (`StaticMode::NoteAsPutInto`). Each battlefield
+/// permanent whose noting ability functions as `object_id` arrives in
+/// `to_zone`, and whose `affected` filter matches it, notes the property of
+/// the object as it exists in that zone — Bell Borca's ruling reads the card
+/// in exile, where an `{X}` is 0 (CR 202.3e). A permanent that left the
+/// battlefield in the same move is no longer there to note it.
+fn note_object_put_into_zone(
+    state: &mut crate::types::game_state::GameState,
+    object_id: ObjectId,
+    to_zone: Zone,
+) {
+    use crate::game::functioning_abilities::{
+        any_functioning_static_mode, battlefield_statics_matching,
+    };
+    fn note_mode(mode: &StaticMode) -> Option<&StaticMode> {
+        matches!(mode, StaticMode::NoteAsPutInto { .. }).then_some(mode)
+    }
+    if !any_functioning_static_mode(state, |mode| note_mode(mode).is_some()) {
+        return;
+    }
+    if state
+        .objects
+        .get(&object_id)
+        .is_none_or(|object| object.zone != to_zone)
+    {
+        return;
+    }
+    let notes: Vec<(ObjectId, i32)> = battlefield_statics_matching(state, note_mode)
+        .filter_map(|(source, def, mode)| {
+            let StaticMode::NoteAsPutInto { zone, property } = mode else {
+                return None;
+            };
+            if *zone != to_zone || source.id == object_id {
+                return None;
+            }
+            let matches = def.affected.as_ref().is_none_or(|affected| {
+                crate::game::filter::matches_target_filter_for_zone(
+                    state,
+                    object_id,
+                    to_zone,
+                    affected,
+                    &crate::game::filter::FilterContext::from_source(state, source.id),
+                )
+            });
+            if !matches {
+                return None;
+            }
+            crate::game::quantity::object_property_value(state, object_id, *property)
+                .map(|value| (source.id, value))
+        })
+        .collect();
+    if notes.is_empty() {
+        return;
+    }
+    let turn = state.turn_number;
+    for (source, value) in notes {
+        if let Some(source) = state.objects.get_mut(&source) {
+            source
+                .noted_values
+                .push(crate::game::game_object::NotedValue { turn, value });
+        }
+    }
+    // CR 613.4a: a characteristic-defining power that reads the notes changes.
+    state.layers_dirty.mark_full();
 }
 
 /// CR 601.3: Verify casting restrictions are satisfied before allowing a spell to be cast.

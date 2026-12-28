@@ -3819,7 +3819,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_object_scope(scope));
             acc
         }
-        QuantityRef::SelfManaValue => Axes::NONE,
+        QuantityRef::SelfManaValue | QuantityRef::NotedForSourceThisTurn { .. } => Axes::NONE,
         QuantityRef::TimesMutated => Axes::NONE,
         QuantityRef::CrewHistoryCount { .. } | QuantityRef::Devoured { .. } => Axes::NONE,
         QuantityRef::PropertyAggregate(aggregate) => {
@@ -9643,6 +9643,8 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
             .or(cost_opt(alt_cost.as_ref(), mode))
             .or(scan_pending_enters(enters_modifications, mode)),
         StaticMode::MayLookAtTopOfLibrary { library } => scan_controller_ref(library),
+        // CR 607.2e: the mode itself names only a zone and a property.
+        StaticMode::NoteAsPutInto { .. } => Axes::NONE,
         StaticMode::ExileCastPermission { extra_cost, .. } => {
             cost_opt(extra_cost.as_ref().map(|extra| &extra.cost), mode)
         }
