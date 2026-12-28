@@ -13652,7 +13652,7 @@ mod tests {
             got, want,
             "census tag set drifted from the enumeration-derived mass-population set"
         );
-        assert_eq!(got.len(), 37, "exactly 37 mass-population census tags");
+        assert_eq!(got.len(), 38, "exactly 38 mass-population census tags");
     }
 
     /// With `SnapshotOrEvent` the DEFAULT, the obligation-(ii)-PROVEN census-role
