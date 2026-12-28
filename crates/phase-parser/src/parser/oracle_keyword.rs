@@ -2762,40 +2762,39 @@ pub(crate) fn parse_keyword_line_core(text: &str) -> Option<(Keyword, &str)> {
         }
     }
 
-    // CR 702.174g: "Gift an extra turn". The article is part of the printed form
-    // and this kind takes "an", so the "gift a " scan below never saw it: the
-    // outer keyword scan then fell back to the bare `Gift` form, which defaults
-    // to `Card`, and Perch Protection promised a card draw instead of a turn
-    // (#7286).
-    //
-    // A separate scan rather than an `alt` over both articles, because an
-    // unknown "gift an [something]" must keep falling THROUGH to the outer scan
-    // exactly as it does today. CR 702.174i's Octopus is the live case
-    // (Octomancer, #5975) and has no `GiftKind` yet; folding it into the block
-    // below would turn its silent-`Card` parse into no keyword at all, which is
-    // a different wrong answer, in a card this change has no business touching.
+    // CR 702.174a: "Gift a [something]". The article is part of the printed
+    // form: "an extra turn" (CR 702.174g, Perch Protection) and "an Octopus"
+    // (CR 702.174i, Octomancer) take "an", the rest take "a". Each article
+    // keeps its own scan: an unknown "gift an [something]" falls THROUGH to the
+    // outer scan, while an unknown "gift a [something]" stops here.
     if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("gift an ").parse(text) {
-        use crate::types::keywords::GiftKind;
-        if let Ok((remainder, _)) = terminated(
-            tag::<_, _, OracleError<'_>>("extra turn"),
+        use crate::types::keywords::{GiftKind, GiftTokenKind};
+        if let Ok((remainder, kind)) = terminated(
+            alt((
+                value(GiftKind::ExtraTurn, tag::<_, _, OracleError<'_>>("extra turn")),
+                value(GiftKind::Token(GiftTokenKind::Octopus), tag("octopus")),
+            )),
             not(alphanumeric1),
         )
         .parse(rest)
         {
-            return Some((Keyword::Gift(GiftKind::ExtraTurn), remainder));
+            return Some((Keyword::Gift(kind), remainder));
         }
     }
 
-    // Gift keyword: "gift a card", "gift a treasure", "gift a food", "gift a tapped fish"
+    // CR 702.174d / CR 702.174e / CR 702.174f / CR 702.174h: "gift a card",
+    // "gift a treasure", "gift a food", "gift a tapped fish".
     if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("gift a ").parse(text) {
-        use crate::types::keywords::GiftKind;
-        let kind = match rest.trim() {
-            "card" => GiftKind::Card,
-            "treasure" => GiftKind::Treasure,
-            "food" => GiftKind::Food,
-            "tapped fish" => GiftKind::TappedFish,
-            _ => return None,
-        };
+        use crate::types::keywords::{GiftKind, GiftTokenKind};
+        let kind = all_consuming(alt((
+            value(GiftKind::Card, tag::<_, _, OracleError<'_>>("card")),
+            value(GiftKind::Token(GiftTokenKind::Treasure), tag("treasure")),
+            value(GiftKind::Token(GiftTokenKind::Food), tag("food")),
+            value(GiftKind::Token(GiftTokenKind::TappedFish), tag("tapped fish")),
+        )))
+        .parse(rest.trim())
+        .ok()?
+        .1;
         return Some((Keyword::Gift(kind), ""));
     }
 
@@ -5598,30 +5597,30 @@ mod tests {
 
     #[test]
     fn parse_granted_keyword_fragment_gift_a_card() {
-        use crate::types::keywords::GiftKind;
+        use crate::types::keywords::{GiftKind, GiftTokenKind};
         let kw = parse_granted_keyword_fragment("gift a card").unwrap();
         assert_eq!(kw, Keyword::Gift(GiftKind::Card));
     }
 
     #[test]
     fn parse_granted_keyword_fragment_gift_a_treasure() {
-        use crate::types::keywords::GiftKind;
+        use crate::types::keywords::{GiftKind, GiftTokenKind};
         let kw = parse_granted_keyword_fragment("gift a treasure").unwrap();
-        assert_eq!(kw, Keyword::Gift(GiftKind::Treasure));
+        assert_eq!(kw, Keyword::Gift(GiftKind::Token(GiftTokenKind::Treasure)));
     }
 
     #[test]
     fn parse_granted_keyword_fragment_gift_a_food() {
-        use crate::types::keywords::GiftKind;
+        use crate::types::keywords::{GiftKind, GiftTokenKind};
         let kw = parse_granted_keyword_fragment("gift a food").unwrap();
-        assert_eq!(kw, Keyword::Gift(GiftKind::Food));
+        assert_eq!(kw, Keyword::Gift(GiftKind::Token(GiftTokenKind::Food)));
     }
 
     #[test]
     fn parse_granted_keyword_fragment_gift_a_tapped_fish() {
-        use crate::types::keywords::GiftKind;
+        use crate::types::keywords::{GiftKind, GiftTokenKind};
         let kw = parse_granted_keyword_fragment("gift a tapped fish").unwrap();
-        assert_eq!(kw, Keyword::Gift(GiftKind::TappedFish));
+        assert_eq!(kw, Keyword::Gift(GiftKind::Token(GiftTokenKind::TappedFish)));
     }
 
     /// CR 702.174g: the article is part of the printed form and this is the one
@@ -5630,7 +5629,7 @@ mod tests {
     /// Protection promised a card draw instead of a turn (#7286).
     #[test]
     fn parse_granted_keyword_fragment_gift_an_extra_turn() {
-        use crate::types::keywords::GiftKind;
+        use crate::types::keywords::{GiftKind, GiftTokenKind};
         let kw = parse_granted_keyword_fragment("gift an extra turn").unwrap();
         assert_eq!(kw, Keyword::Gift(GiftKind::ExtraTurn));
     }
@@ -5649,12 +5648,16 @@ mod tests {
         );
     }
 
-    /// The other "an" form, CR 702.174i's Octopus, has no `GiftKind` yet
-    /// (Octomancer, #5975). It must keep falling THROUGH the new scan to the
-    /// same answer it gave before, so this change touches exactly one card.
+    /// CR 702.174i: the other "an" form, "Gift an Octopus" (Octomancer), is the
+    /// Octopus token gift. An unknown "an" form still falls through.
     #[test]
-    fn parse_granted_keyword_fragment_gift_an_octopus_is_unchanged() {
-        assert_eq!(parse_granted_keyword_fragment("gift an octopus"), None);
+    fn parse_granted_keyword_fragment_gift_an_octopus() {
+        use crate::types::keywords::{GiftKind, GiftTokenKind};
+        assert_eq!(
+            parse_granted_keyword_fragment("gift an octopus"),
+            Some(Keyword::Gift(GiftKind::Token(GiftTokenKind::Octopus)))
+        );
+        assert_eq!(parse_granted_keyword_fragment("gift an owl"), None);
     }
 
     #[test]
@@ -5662,6 +5665,7 @@ mod tests {
         assert!(is_keyword_cost_line("gift a card"));
         assert!(is_keyword_cost_line("gift a treasure"));
         assert!(is_keyword_cost_line("gift a tapped fish"));
+        assert!(is_keyword_cost_line("gift an octopus"));
     }
 
     /// CR 702.183a: the Tiered header is a bare keyword line. It is consumed at

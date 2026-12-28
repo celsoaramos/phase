@@ -2287,6 +2287,7 @@
         "extraTurn": "一个额外回合",
         "food": "一个食品",
         "tappedFish": "一条已横置的鱼",
+        "octopus": "一只章鱼",
         "treasure": "一个珍宝"
       },
       "pay": "承诺{{gift}}",

@@ -40378,3 +40378,97 @@ fn widespread_panic_triggers_for_its_own_controller() {
     assert_eq!(zone_of(&runner, cartas[1]), Zone::Hand);
     assert_eq!(zone_of(&runner, cartas[2]), Zone::Hand);
 }
+
+const OCTOMANCER: &str = "Gift an Octopus (You may promise an opponent a gift as you cast this spell. If you do, when it enters, they create an 8/8 blue Octopus creature token.)\nAt the beginning of each end step, create a token that's a copy of target creature token that entered the battlefield this turn.";
+
+/// 8/8 blue Octopus creature tokens on the battlefield controlled by `player`.
+fn octopus_tokens(runner: &GameRunner, player: PlayerId) -> usize {
+    use engine::types::card_type::CoreType;
+    use engine::types::mana::ManaColor;
+    let st = runner.state();
+    st.battlefield
+        .iter()
+        .map(|id| &st.objects[id])
+        .filter(|o| {
+            o.is_token
+                && o.controller == player
+                && (o.power, o.toughness) == (Some(8), Some(8))
+                && o.color == vec![ManaColor::Blue]
+                && o.card_types.subtypes.iter().any(|t| t == "Octopus")
+                && o.card_types.core_types.contains(&CoreType::Creature)
+        })
+        .count()
+}
+
+/// P0 casts Octomancer (real text and keywords) at a three-player table,
+/// promising the gift to P2 (`promise`) or not, then plays to P0's end step and
+/// resolves its trigger. Returns the 8/8 Octopus tokens of (P0, P1, P2) after
+/// the gift and after the end step.
+fn octomancer(promise: bool) -> ([usize; 3], [usize; 3]) {
+    let mut s = GameScenario::new_n_player(3, 5);
+    s.at_phase(Phase::PreCombatMain);
+    let octomancer = s
+        .add_creature_to_hand(P0, "Octomancer", 3, 3)
+        .from_oracle_text_with_keywords(&["Gift"], OCTOMANCER)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    let counts = |runner: &GameRunner| [P0, P1, PlayerId(2)].map(|p| octopus_tokens(runner, p));
+    assert!(try_cast(&mut runner, octomancer), "conjura");
+    let mut after_gift = None;
+    for _ in 0..120 {
+        let st = runner.state();
+        if after_gift.is_none()
+            && st.stack.is_empty()
+            && zone_of(&runner, octomancer) == Zone::Battlefield
+        {
+            after_gift = Some(counts(&runner));
+        }
+        if st.phase == Phase::End
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+        {
+            break;
+        }
+        let action = match st.waiting_for.clone() {
+            WaitingFor::OptionalCostChoice { .. } => GameAction::DecideOptionalCost {
+                index: usize::from(!promise),
+            },
+            WaitingFor::ChooseGiftRecipient { candidates, .. } => {
+                assert_eq!(candidates, vec![P1, PlayerId(2)], "an opponent is chosen");
+                GameAction::ChooseGiftRecipient {
+                    opponent: PlayerId(2),
+                }
+            }
+            WaitingFor::DeclareAttackers { .. } => {
+                runner.declare_attackers(&[]).expect("sem ataques");
+                continue;
+            }
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                GameAction::PassPriority
+            }
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    assert_eq!(runner.state().phase, Phase::End, "chega à etapa final");
+    (after_gift.expect("Octomancer entrou"), counts(&runner))
+}
+
+/// CR 702.174i + CR 702.174b: the promised gift gives P2 an 8/8 blue Octopus
+/// when Octomancer enters; at the end step Octomancer copies that creature
+/// token, which entered this turn (CR 707.2), for its controller.
+#[test]
+fn octomancer_gifts_an_octopus_and_copies_it_at_the_end_step() {
+    assert_eq!(octomancer(true), ([0, 0, 1], [1, 0, 1]));
+}
+
+/// Controle: without the promise no token entered this turn, so the end step
+/// trigger has no target and creates nothing.
+#[test]
+fn octomancer_without_the_promise_creates_nothing() {
+    assert_eq!(octomancer(false), ([0, 0, 0], [0, 0, 0]));
+}

@@ -908,27 +908,71 @@ pub enum CompanionCondition {
     PermanentsHaveActivatedAbilities,
 }
 
-/// The type of gift promised by the Gift keyword.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type")]
+/// The type of gift promised by the Gift keyword (CR 702.174a).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "GiftKindWire", into = "GiftKindWire")]
 pub enum GiftKind {
-    /// Opponent draws a card.
+    /// CR 702.174e: "Gift a card" — the chosen player draws a card.
     Card,
-    /// Opponent creates a Treasure token.
-    Treasure,
-    /// Opponent creates a Food token.
-    Food,
-    /// Opponent creates a tapped 1/1 blue Fish creature token.
-    TappedFish,
+    /// CR 702.174d / CR 702.174f / CR 702.174h / CR 702.174i: the chosen player
+    /// creates the named predefined token.
+    Token(GiftTokenKind),
     /// CR 702.174g: "Gift an extra turn" means "The chosen player takes an extra
     /// turn after this one." The only promised gift that is not an object, which
-    /// is why it sits outside the token family rather than inside it.
-    ///
-    /// Perch Protection is the only shipped card in this class. CR 702.174i's
-    /// Octopus is still missing (#5975); it belongs to the token family
-    /// (Treasure / Food / tapped Fish), which is a parameterization those three
-    /// already want and this variant deliberately does not join.
+    /// is why it sits outside the token family.
     ExtraTurn,
+}
+
+/// The token a token gift creates for the chosen player (CR 702.174d/f/h/i).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GiftTokenKind {
+    /// CR 702.174h: a Treasure token.
+    Treasure,
+    /// CR 702.174d: a Food token.
+    Food,
+    /// CR 702.174f: a tapped 1/1 blue Fish creature token.
+    TappedFish,
+    /// CR 702.174i: an 8/8 blue Octopus creature token.
+    Octopus,
+}
+
+/// The serialized form of [`GiftKind`]: one flat `{"type": ...}` tag per gift,
+/// the shape card data and clients already read (`{"type": "TappedFish"}`).
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type")]
+enum GiftKindWire {
+    Card,
+    Treasure,
+    Food,
+    TappedFish,
+    Octopus,
+    ExtraTurn,
+}
+
+impl From<GiftKindWire> for GiftKind {
+    fn from(wire: GiftKindWire) -> Self {
+        match wire {
+            GiftKindWire::Card => GiftKind::Card,
+            GiftKindWire::Treasure => GiftKind::Token(GiftTokenKind::Treasure),
+            GiftKindWire::Food => GiftKind::Token(GiftTokenKind::Food),
+            GiftKindWire::TappedFish => GiftKind::Token(GiftTokenKind::TappedFish),
+            GiftKindWire::Octopus => GiftKind::Token(GiftTokenKind::Octopus),
+            GiftKindWire::ExtraTurn => GiftKind::ExtraTurn,
+        }
+    }
+}
+
+impl From<GiftKind> for GiftKindWire {
+    fn from(kind: GiftKind) -> Self {
+        match kind {
+            GiftKind::Card => GiftKindWire::Card,
+            GiftKind::Token(GiftTokenKind::Treasure) => GiftKindWire::Treasure,
+            GiftKind::Token(GiftTokenKind::Food) => GiftKindWire::Food,
+            GiftKind::Token(GiftTokenKind::TappedFish) => GiftKindWire::TappedFish,
+            GiftKind::Token(GiftTokenKind::Octopus) => GiftKindWire::Octopus,
+            GiftKind::ExtraTurn => GiftKindWire::ExtraTurn,
+        }
+    }
 }
 
 /// CR 702.11d: What a hexproof-from keyword protects against.
@@ -3954,9 +3998,10 @@ impl FromStr for Keyword {
             s if s.starts_with("gift:") => {
                 let kind = match &s["gift:".len()..] {
                     "card" => GiftKind::Card,
-                    "treasure" => GiftKind::Treasure,
-                    "food" => GiftKind::Food,
-                    "tappedfish" => GiftKind::TappedFish,
+                    "treasure" => GiftKind::Token(GiftTokenKind::Treasure),
+                    "food" => GiftKind::Token(GiftTokenKind::Food),
+                    "tappedfish" => GiftKind::Token(GiftTokenKind::TappedFish),
+                    "octopus" => GiftKind::Token(GiftTokenKind::Octopus),
                     _ => GiftKind::Card,
                 };
                 Ok(Keyword::Gift(kind))
@@ -5336,7 +5381,7 @@ pub mod test_helpers {
             Keyword::WebSlinging(mc("{2}{R}")),
             Keyword::Mobilize(QuantityExpr::Fixed { value: 3 }),
             // CR 702.174a: Longstalk Brawl promises a Fish, not a card.
-            Keyword::Gift(GiftKind::TappedFish),
+            Keyword::Gift(GiftKind::Token(GiftTokenKind::TappedFish)),
             // CR 701.57a: the broken arm said 0.
             Keyword::Discover(3),
             Keyword::Poisonous(3),
@@ -7032,7 +7077,10 @@ mod tests {
     fn tagged_keyword_payloads_deserialize_without_substitution() {
         let gift: Keyword = serde_json::from_str(r#"{"Gift":{"type":"TappedFish"}}"#)
             .expect("Gift payload deserializes");
-        assert_eq!(gift, Keyword::Gift(GiftKind::TappedFish));
+        assert_eq!(
+            gift,
+            Keyword::Gift(GiftKind::Token(GiftTokenKind::TappedFish))
+        );
 
         let discover: Keyword =
             serde_json::from_str(r#"{"Discover": 7}"#).expect("Discover payload deserializes");
@@ -7868,7 +7916,22 @@ mod tests {
 
         // CR 702.174a: Longstalk Brawl gifts a tapped Fish, not a card.
         let gift: Keyword = serde_json::from_str(r#"{"Gift": {"type": "TappedFish"}}"#).unwrap();
-        assert_eq!(gift, Keyword::Gift(GiftKind::TappedFish));
+        assert_eq!(
+            gift,
+            Keyword::Gift(GiftKind::Token(GiftTokenKind::TappedFish))
+        );
+
+        // CR 702.174i: Octomancer gifts an 8/8 Octopus; the token family keeps
+        // the flat tag on the wire in both directions.
+        let octopus: Keyword = serde_json::from_str(r#"{"Gift": {"type": "Octopus"}}"#).unwrap();
+        assert_eq!(
+            octopus,
+            Keyword::Gift(GiftKind::Token(GiftTokenKind::Octopus))
+        );
+        assert_eq!(
+            serde_json::to_value(GiftKind::Token(GiftTokenKind::Octopus)).unwrap(),
+            serde_json::json!({"type": "Octopus"})
+        );
 
         // CR 702.62a: Rift Bolt — Suspend 1—{R}. The count drove the time
         // counters and the cost is what `effective_suspend_cost` reads.
