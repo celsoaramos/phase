@@ -14228,6 +14228,7 @@ mod continuity_tests {
         use crate::game::perf_counters;
         use crate::game::scenario::{GameScenario, P0};
         use crate::types::mana::{ManaColor, ManaCost, ManaCostShard};
+        use crate::types::phase::Phase;
 
         let mut scenario = GameScenario::new();
         scenario.at_phase(Phase::PreCombatMain);
