@@ -16924,8 +16924,13 @@ fn detach_after_player_scope_local_chain(
         referent_introduced || effect_introduces_per_iteration_referent(&node.effect);
     // CR 608.2c: the owner-shuffle continuation introduces its revealed card
     // inside this iteration without a second explicit scope on "put it".
+    // An unscoped consumer that also names the iterated player ("Reveal the
+    // top card of your library. That player may pay life equal to that card's
+    // mana value" — Protection Racket's repeated process) is that player's
+    // step of the same iteration, not a once-after-all tail.
     let next_is_co_scoped_anaphoric_consumer = ((next.player_scope.as_ref() == Some(scope)
-        || (next.player_scope.is_none() && is_owner_library_shuffle_scope(scope)))
+        || (next.player_scope.is_none()
+            && (is_owner_library_shuffle_scope(scope) || node_references_scoped_player(&next))))
         && referent_in_scope
         && effect_consumes_parent_object_referent(&next.effect))
         || next_reads_this_seats_object_choice(node, &next, scope);
@@ -17796,6 +17801,12 @@ fn collect_effect_quantity_exprs<'a>(effect: &'a Effect, out: &mut Vec<&'a Quant
         | Effect::Renown { count: amount, .. }
         | Effect::Bolster { count: amount, .. }
         | Effect::Adapt { count: amount, .. } => out.push(amount),
+        // CR 119.4: "pay life equal to that card's mana value" reads its
+        // amount like any other instruction quantity.
+        Effect::PayCost {
+            cost: AbilityCost::PayLife { amount },
+            ..
+        } => out.push(amount),
         Effect::Sacrifice { count, .. } => out.extend(count.count_expr()),
         // Only `Exactly` carries a flip-count expression; `UntilLoss` carries none.
         Effect::FlipCoins { flips, .. } => out.extend(flips.count_expr()),

@@ -73905,8 +73905,8 @@ fn parse_minds_aglow_emits_player_scope_all_and_variable_x() {
 
 /// CR 101.4 + CR 608.2f: "Repeat the following process for each opponent
 /// in turn order. <body>" stamps `player_scope = Opponent` on the
-/// produced clause and leaves `starting_with` unset (APNAP from active
-/// player is the default iteration order). Protection Racket [NCC] is
+/// produced clause and carries "in turn order" as the typed anchor that
+/// starts the iteration with the active player. Protection Racket [NCC] is
 /// the prototype; the parser must handle the class, not the card.
 #[test]
 fn parse_repeat_for_each_opponent_in_turn_order_emits_player_scope_opponent() {
@@ -73915,7 +73915,12 @@ fn parse_repeat_for_each_opponent_in_turn_order_emits_player_scope_opponent() {
             AbilityKind::Spell,
         );
     assert_eq!(def.player_scope, Some(PlayerFilter::Opponent));
-    assert_eq!(def.starting_with, None);
+    assert_eq!(
+        def.starting_with,
+        Some(crate::types::ability::TurnOrderAnchor::Player(
+            ControllerRef::ActivePlayer
+        ))
+    );
 }
 
 /// CR 101.4 + CR 608.2f: "for each player" variant stamps
@@ -128616,4 +128621,40 @@ fn each_player_chooses_in_the_chosen_direction_and_gains_control() {
         AbilityKind::Spell,
     );
     assert!(!matches!(&*def.effect, Effect::EachPlayerCopyChosen { .. }));
+}
+
+/// CR 101.4 + CR 608.2c + CR 109.5: in a "repeat the following process for
+/// each opponent in turn order" process, "your library" stays the printed
+/// controller's, "that player" is the iterated opponent, and the order starts
+/// with the active player.
+#[test]
+fn repeated_player_process_binds_you_and_that_player() {
+    let def = parse_effect_chain(
+        "Repeat the following process for each opponent in turn order. Reveal the top card of \
+         your library. That player may pay life equal to that card's mana value. If they do, \
+         exile that card. Otherwise, put it into your hand.",
+        AbilityKind::Spell,
+    );
+    assert_eq!(def.player_scope, Some(PlayerFilter::Opponent));
+    assert_eq!(
+        def.starting_with,
+        Some(crate::types::ability::TurnOrderAnchor::Player(
+            ControllerRef::ActivePlayer
+        ))
+    );
+    assert!(matches!(
+        &*def.effect,
+        Effect::RevealTop {
+            player: TargetFilter::OriginalController,
+            ..
+        }
+    ));
+    let pay = def.sub_ability.as_deref().expect("the life payment");
+    assert!(matches!(
+        &*pay.effect,
+        Effect::PayCost {
+            payer: TargetFilter::ScopedPlayer,
+            ..
+        }
+    ));
 }

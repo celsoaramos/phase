@@ -26237,6 +26237,45 @@ fn flip_branch_has_gap(def: &AbilityDefinition) -> bool {
     false
 }
 
+/// CR 608.2c + CR 109.5: inside a "repeat the following process for each
+/// <player>" process the iterated player acts in turn while "you" stays the
+/// printed controller (Protection Racket: "Reveal the top card of your
+/// library. That player may pay life …"). The fan-out rebinds the acting
+/// controller to the iterated player, so the process's "your" is the original
+/// controller and its "that player" is the iterated player.
+fn bind_repeated_player_process_anaphors(
+    process: &mut [crate::parser::oracle_ir::effect_chain::ClauseIr],
+) {
+    for clause in process {
+        match &mut clause.parsed.effect {
+            Effect::RevealTop { player, .. } | Effect::Dig { player, .. }
+                if *player == TargetFilter::Controller =>
+            {
+                *player = TargetFilter::OriginalController;
+            }
+            // "That player may pay …": read without the process, the subject
+            // lowers to the triggering player (a trigger) or to the revealed
+            // card's controller (a spell); in the process it is the iterated
+            // player.
+            Effect::PayCost { payer, .. }
+                if matches!(
+                    payer,
+                    TargetFilter::TriggeringPlayer | TargetFilter::ParentTargetController
+                ) =>
+            {
+                *payer = TargetFilter::ScopedPlayer;
+            }
+            effect => {
+                if let Some(target) = effect.target_filter_mut() {
+                    if *target == TargetFilter::TriggeringPlayer {
+                        *target = TargetFilter::ScopedPlayer;
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// CR 608.2c + CR 109.5: bind a per-player coin branch's player references
 /// inside the fan-out: the "that player" recipient the event-context reader
 /// lowered to the triggering player names the player whose coin was flipped
@@ -65998,6 +66037,10 @@ fn parse_effect_chain_ir_body(
     // per-player iteration scope to the next clause. Sibling of
     // `pending_repeat_for` / `pending_starting_with`; identical lifecycle.
     let mut pending_player_scope: Option<PlayerFilter> = None;
+    // CR 608.2c: the index of the first clause of a "repeat the following
+    // process for each <player>" process, whose "that player" names the
+    // iterated player and whose "your" stays the printed controller.
+    let mut repeated_player_process_from: Option<usize> = None;
     // CR 608.2c + CR 107.1c: Chain-level "repeat this process" loop predicate.
     // A back-reference recognized as its own trailing sentence; applied to the
     // root `AbilityDefinition` during lowering.
@@ -67383,15 +67426,21 @@ fn parse_effect_chain_ir_body(
                 // CR 101.4: optional "in turn order" — with no explicit
                 // "starting with <player>" prefix, this is APNAP from the
                 // active player.
-                let (i, _) = opt(tag(" in turn order")).parse(i)?;
-                Ok((i, scope))
+                let (i, in_turn_order) = opt(tag(" in turn order")).parse(i)?;
+                Ok((i, (scope, in_turn_order.is_some())))
             })
             .parse(i)?;
             let (i, _) = opt(tag(".")).parse(i)?;
             Ok((i, player_scope))
         }) {
-            if let Some(scope) = player_scope_opt {
+            if let Some((scope, in_turn_order)) = player_scope_opt {
                 pending_player_scope = Some(scope);
+                // CR 101.4: "in turn order" starts the iteration with the
+                // active player, carried as the typed anchor.
+                if in_turn_order && pending_starting_with.is_none() {
+                    pending_starting_with =
+                        Some(TurnOrderAnchor::Player(ControllerRef::ActivePlayer));
+                }
             } else {
                 let (count, _) = strip_repeat_count_suffix(normalized_text);
                 pending_repeat_for = count;
@@ -69234,6 +69283,9 @@ fn parse_effect_chain_ir_body(
             }
         };
         let pending_player_scope_for_clause = pending_player_scope.take();
+        if pending_player_scope_for_clause.is_some() {
+            repeated_player_process_from = Some(builder.clauses().len());
+        }
         // CR 608.2c + CR 109.5: a ", then that player …" continuation of a
         // player-scoped instruction ("~'s owner draws a card, then that player
         // may put a land card …", Pendant of Prosperity) names the same scoped
@@ -73906,6 +73958,11 @@ fn parse_effect_chain_ir_body(
     // anywhere in the chain is seen.
     let repeats_a_process = builder.repeats_a_process();
     demote_unproven_reveal_this_way_gates(builder.clauses_mut(), repeats_a_process);
+    if let Some(from) = repeated_player_process_from {
+        if let Some(process) = builder.clauses_mut().get_mut(from..) {
+            bind_repeated_player_process_anaphors(process);
+        }
+    }
 
     // CR 113.10 + chunk-splitter normalization: Bronzehide Lion's "and it loses
     // all other abilities" was pre-split by

@@ -1180,3 +1180,118 @@ fn vault_11_with_no_votes_has_each_player_draw() {
     assert_eq!(played.survivors, options(&["Alpha", "Beta", "Gamma"]));
     assert_eq!(played.drawn, [1, 1, 1]);
 }
+
+// ---------------------------------------------------------------------------
+// Protection Racket
+// ---------------------------------------------------------------------------
+
+const PROTECTION_RACKET: &str = "At the beginning of your upkeep, repeat the following process \
+for each opponent in turn order. Reveal the top card of your library. That player may pay life \
+equal to that card's mana value. If they do, exile that card. Otherwise, put it into your hand.";
+
+/// What Protection Racket's upkeep trigger asked and did.
+#[derive(Debug, PartialEq, Eq)]
+struct Racket {
+    /// Who was asked to pay life, in order.
+    asked: Vec<PlayerId>,
+    /// Each player's life afterwards.
+    life: [i32; 3],
+    /// Where the two revealed cards ("Three Drop" on top, "Two Drop" under it) ended up.
+    zones: [Zone; 2],
+}
+
+/// Three players. P0 controls Protection Racket; the top of P0's library is
+/// "Three Drop" ({2}{B}), then "Two Drop" ({1}{B}). P0's upkeep triggers it;
+/// each opponent asked to pay answers from `pays`, in order.
+fn play_protection_racket(pays: &[bool]) -> Racket {
+    let mut sc = GameScenario::new_n_player(3, 28);
+    sc.at_phase(Phase::PreCombatMain);
+    for p in [P0, P1, P2] {
+        sc.with_library_top(p, &["Library Card"; 5]);
+    }
+    let two = {
+        let mut card = sc.add_spell_to_library_top(P0, "Two Drop", false);
+        card.with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Black],
+            generic: 1,
+        });
+        card.id()
+    };
+    let three = {
+        let mut card = sc.add_spell_to_library_top(P0, "Three Drop", false);
+        card.with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Black],
+            generic: 2,
+        });
+        card.id()
+    };
+    sc.add_enchantment_from_oracle(P0, "Protection Racket", PROTECTION_RACKET);
+    let mut runner = sc.build();
+    {
+        let state = runner.state_mut();
+        state.turn_number = 3;
+        state.active_player = P2;
+        state.phase = Phase::End;
+        state.priority_player = P2;
+        state.waiting_for = WaitingFor::Priority { player: P2 };
+    }
+    let mut pays = pays.iter();
+    let mut asked = Vec::new();
+    for _ in 0..300 {
+        let state = runner.state();
+        if state.turn_number == 4 && state.phase == Phase::Draw {
+            break;
+        }
+        let action = match state.waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                asked.push(player);
+                GameAction::DecideOptionalEffect {
+                    accept: *pays.next().expect("an answer for each opponent"),
+                }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(state)
+                .into_iter()
+                .next()
+                .expect("a legal answer"),
+        };
+        act(&mut runner, action);
+    }
+    assert!(pays.next().is_none(), "every opponent answered");
+    let state = runner.state();
+    Racket {
+        asked,
+        life: [P0, P1, P2].map(|p| state.players[p.0 as usize].life),
+        zones: [three, two].map(|id| state.objects[&id].zone),
+    }
+}
+
+/// CR 101.4 + CR 119.4: in turn order, P1 pays 3 life and exiles Three Drop,
+/// then P2 declines and Two Drop goes to P0's hand.
+#[test]
+fn protection_racket_each_opponent_pays_or_hands_over_the_revealed_card() {
+    let played = play_protection_racket(&[true, false]);
+    assert_eq!(
+        played,
+        Racket {
+            asked: vec![P1, P2],
+            life: [20, 17, 20],
+            zones: [Zone::Exile, Zone::Hand],
+        }
+    );
+}
+
+/// Control case: P1 declines (Three Drop goes to P0's hand), P2 pays 2 life
+/// and exiles Two Drop.
+#[test]
+fn protection_racket_declining_puts_the_card_into_its_controllers_hand() {
+    let played = play_protection_racket(&[false, true]);
+    assert_eq!(
+        played,
+        Racket {
+            asked: vec![P1, P2],
+            life: [20, 20, 18],
+            zones: [Zone::Hand, Zone::Exile],
+        }
+    );
+}

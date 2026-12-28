@@ -12553,8 +12553,8 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
     }
 
     #[test]
-    fn apnap_protection_racket_reports_turn_order_as_swallowed() {
-        use crate::types::ability::PlayerFilter;
+    fn apnap_protection_racket_carries_turn_order() {
+        use crate::types::ability::{ControllerRef, PlayerFilter, TurnOrderAnchor};
 
         let parsed = parse_named(
             "At the beginning of your upkeep, repeat the following process for each opponent in turn order. Reveal the top card of your library. That player may pay life equal to that card's mana value. If they do, exile that card. Otherwise, put it into your hand.",
@@ -12575,31 +12575,32 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             Some(PlayerFilter::Opponent),
             "repeat-for-each-opponent-in-turn-order must stamp player_scope = Opponent"
         );
-
-        // KNOWN GAP, pinned deliberately — and this test is why `APNAP` never fired once
-        // across 35,396 faces.
-        //
-        // The assertion directly above is the whole problem: `player_scope = Opponent` is
-        // the ONLY thing this card's "in turn order" clause leaves behind. That says WHO
-        // acts. It says nothing about the ORDER they act in, which is the sole subject of
-        // CR 101.4. The ordering fact is dropped.
-        //
-        // The old evidence check listed `"player_scope":` among its APNAP markers, so a
-        // card reading "...for each opponent IN TURN ORDER" parsed `player_scope` FROM THE
-        // VERY CLAUSE that raises the expectation, and the detector excused itself. The
-        // evidence was implied by the expectation — vacuous by construction — and this
-        // test asserted that vacuity was correct. It passed for exactly the reason the
-        // detector was broken.
-        //
-        // Typed evidence for CR 101.4 is `starting_with` (on `AbilityDefinition` or
-        // `Effect::Vote`), and this card has neither. Flip this when the turn-order
-        // iteration is given a typed ordering carrier; until then it is a tripwire.
+        // CR 101.4: `player_scope` says WHO acts; "in turn order" says in what
+        // ORDER, starting with the active player — carried as the typed anchor,
+        // which is the evidence the APNAP detector reads.
+        assert_eq!(
+            execute.starting_with,
+            Some(TurnOrderAnchor::Player(ControllerRef::ActivePlayer))
+        );
         assert!(
-            has_swallowed_detector(&parsed, "APNAP"),
-            "player_scope says WHO, not in what ORDER: the turn-order fact is swallowed. \
-             Warnings: {:?}",
+            !has_swallowed_detector(&parsed, "APNAP"),
+            "the turn order is carried. Warnings: {:?}",
             parsed.parse_warnings
         );
+    }
+
+    /// A per-player instruction with no printed order carries no anchor, so
+    /// a process that names "turn order" only through `player_scope` still
+    /// cannot excuse the APNAP detector.
+    #[test]
+    fn repeat_process_without_turn_order_carries_no_anchor() {
+        let parsed = parse_named(
+            "At the beginning of your upkeep, repeat the following process for each opponent. Reveal the top card of your library. That player may pay life equal to that card's mana value. If they do, exile that card. Otherwise, put it into your hand.",
+            "Protection Racket Variant",
+            &["Enchantment"],
+        );
+        let execute = parsed.triggers[0].execute.as_ref().expect("execute");
+        assert_eq!(execute.starting_with, None);
     }
 
     #[test]
@@ -18447,19 +18448,22 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
     /// card-wide suppression actually broke: a single unparseable line silenced every
     /// detector on the whole card (measured: 2,563 faces).
     ///
-    /// Line 0 is unsupported. Line 1 is Protection Racket's upkeep trigger, which
-    /// parses cleanly and drops its "in turn order" clause (CR 101.4). The audit must
-    /// still report line 1.
+    /// Line 0 is unsupported. Line 1 ("Creatures you control can't block this
+    /// turn.") parses cleanly into a static and drops its "this turn" duration.
+    /// The audit must still report line 1.
     ///
     /// REVERT DISCRIMINATOR: in `check_swallowed_clauses`, pass the card-wide `result`
     /// instead of the unit-scoped `scoped` to `any_ability_has_unimplemented` (i.e.
     /// restore the card-wide rule) and line 0's `Unimplemented` suppresses line 1 —
-    /// the `APNAP` assertion below goes red. Watched fail→pass.
+    /// the `Duration_ThisTurn` assertion below goes red.
+    ///
+    /// (Protection Racket's upkeep trigger served as line 1 until its "in turn
+    /// order" clause was carried as a typed turn-order anchor.)
     #[test]
     fn unsupported_unit_does_not_suppress_the_audit_of_a_sibling_unit() {
         let parsed = parse_named(
             "Whenever this enchantment untaps, chronoshift the aetheric weave.\n\
-             At the beginning of your upkeep, repeat the following process for each opponent in turn order. Reveal the top card of your library. That player may pay life equal to that card's mana value. If they do, exile that card. Otherwise, put it into your hand.",
+             Creatures you control can't block this turn.",
             "Synthetic Mixed-Support Card",
             &["Enchantment"],
         );
@@ -18482,37 +18486,15 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
         // REACH GUARD 2 (non-vacuity): the sibling must have REACHED expectation
         // comparison — it parsed, so its warning cannot be an artifact of its own failure.
         assert!(
-            parsed
-                .triggers
-                .iter()
-                .filter_map(|trigger| trigger.execute.as_ref())
-                .any(|execute| !def_tree_has_unimplemented(execute)),
-            "the Protection Racket upkeep trigger must parse without Unimplemented"
+            !parsed.statics.is_empty(),
+            "the can't-block line must parse into a static"
         );
 
         // THE CLAIM: the supported sibling is still audited even though line 0 is
         // unsupported. Card-wide suppression would silence exactly this.
         assert!(
-            has_swallowed_detector(&parsed, "APNAP"),
+            has_swallowed_detector(&parsed, "Duration_ThisTurn"),
             "the unsupported line 0 must NOT suppress the swallowed-clause audit of line 1"
-        );
-
-        // ...and the diagnostic is attributed to the line that raised it, not to line 0.
-        let apnap_line = parsed
-            .parse_warnings
-            .iter()
-            .find_map(|warning| match warning {
-                OracleDiagnostic::SwallowedClause {
-                    detector,
-                    line_index,
-                    ..
-                } if detector == "APNAP" => Some(*line_index),
-                _ => None,
-            })
-            .expect("APNAP diagnostic must exist");
-        assert_eq!(
-            apnap_line, 1,
-            "the swallowed clause belongs to line 1 (the trigger), not to the unsupported line 0"
         );
     }
 
