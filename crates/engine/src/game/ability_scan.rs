@@ -5335,7 +5335,7 @@ fn scan_target_filter(x: &TargetFilter, ctx: FilterReadContext, mode: ScanMode) 
         TargetFilter::StackSpell => Axes::NONE,
         TargetFilter::SpecificObject { id: _ } => Axes::NONE,
         TargetFilter::SpecificPlayer { id: _ } => Axes::NONE,
-        TargetFilter::Neighbor { direction: _ } => Axes::NONE,
+        TargetFilter::Neighbor { .. } => Axes::NONE,
         TargetFilter::ScopedPlayer => Axes::THAT_PLAYER,
         TargetFilter::AttachedTo => Axes::NONE,
         TargetFilter::LastCreated => Axes::NONE,
@@ -5850,8 +5850,9 @@ fn scan_trigger_constraint(x: &TriggerConstraint, mode: ScanMode) -> Axes<'_> {
         }
         // CR 109.5 + CR 603.2: the gate reads the triggering event's cause
         // relative to the trigger's controller — routed through the shared
-        // controller-ref classifier rather than assumed read-free.
-        TriggerConstraint::EventSourceControlledBy { controller } => {
+        // controller-ref classifier rather than assumed read-free. The
+        // perspective only picks which event participant anchors it.
+        TriggerConstraint::EventSourceControlledBy { controller, .. } => {
             scan_controller_ref(controller)
         }
         // A fire-count gate reads the ledger of the trigger's own firings; a CR 603.2h
@@ -7234,6 +7235,9 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_player_filter(exclude, mode));
             acc
         }
+        PlayerFilter::SourceChosenPlayers { except } => except
+            .as_deref()
+            .map_or(Axes::NONE, |except| scan_player_filter(except, mode)),
         PlayerFilter::AnyOf { filters } => filters
             .iter()
             .fold(Axes::NONE, |acc, f| acc.or(scan_player_filter(f, mode))),
@@ -7243,6 +7247,7 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
         | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { group: _ } => Axes::NONE,
         PlayerFilter::HighestSpeed => Axes::NONE,
+        PlayerFilter::DieRollRankThisWay { .. } => Axes::NONE,
         PlayerFilter::ZoneChangedThisWay => Axes::NONE,
         PlayerFilter::PerformedActionThisWay {
             relation: _,
@@ -7260,7 +7265,8 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
         // Engine classification: the twin of `TargetFilter::TriggeringSourceController`
         // (same axes). It reads the event object's controller, not the "that
         // player" of a per-player instance, so `that_player` stays false.
-        PlayerFilter::TriggeringSourceController => Axes {
+        PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController => Axes {
             event: true,
             sibling: SiblingReads::None,
             projected: false,
@@ -9272,7 +9278,8 @@ fn scan_continuous_modification(m: &ContinuousModification, mode: ScanMode) -> A
             cap: None,
             kind: _,
         }
-        | ContinuousModification::GrantAllTriggeredAbilitiesOf { source } => Axes::CONSERVATIVE.or(
+        | ContinuousModification::GrantAllTriggeredAbilitiesOf { source }
+        | ContinuousModification::GrantKeywordsOfKind { source, .. } => Axes::CONSERVATIVE.or(
             scan_target_filter(source, FilterReadContext::SnapshotOrEvent, mode),
         ),
         ContinuousModification::AddStaticMode { mode: static_mode } => {
@@ -14227,6 +14234,13 @@ mod tests {
                 false,
                 "bounded aggregate: distinct_colors_among_permanents returns <=5 colors, \
                  does not scale with board growth",
+            ),
+            (
+                "pay.rs",
+                false,
+                "bounded selection: the exact \"remove N counters from among <objects>\" \
+                 payment (CR 608.2d, Overseer of Vault 76) enumerates the population only \
+                 as candidates for the payer's N removals, not a per-object mass resolver",
             ),
             (
                 "perpetual.rs",

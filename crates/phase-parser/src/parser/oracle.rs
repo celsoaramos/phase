@@ -140,12 +140,13 @@ use super::oracle_replacement::parse_as_enters_one_shot_replacement;
 use super::oracle_replacement::{
     as_long_as_gate_is_unparsed, damage_prevention_fails_closed, enters_with_fails_closed,
     find_copy_verb_present, is_as_self_enters_frame, lower_as_enters_becomes_choice_modal,
-    lower_as_enters_or_face_up_counters, lower_replacement_ir,
-    parse_as_enters_discard_keyword_counters, parse_as_enters_one_shot_replacement_with_provenance,
-    parse_bidirectional_damage_prevention, parse_escape_entry_counter_override,
-    parse_oneshot_damage_replacement, parse_replacement_line, parse_replacement_line_ir,
-    parse_self_cast_trigger_with_entry_rider, parse_whenever_you_cast_enters_with_outcome,
-    parse_windowed_graveyard_redirect_install, CastEntersWithOutcome, EntersWithGap,
+    lower_as_enters_or_face_up_choose_copy, lower_as_enters_or_face_up_counters,
+    lower_replacement_ir, parse_as_enters_discard_keyword_counters,
+    parse_as_enters_one_shot_replacement_with_provenance, parse_bidirectional_damage_prevention,
+    parse_escape_entry_counter_override, parse_oneshot_damage_replacement, parse_replacement_line,
+    parse_replacement_line_ir, parse_self_cast_trigger_with_entry_rider,
+    parse_whenever_you_cast_enters_with_outcome, parse_windowed_graveyard_redirect_install,
+    CastEntersWithOutcome, EntersWithGap,
 };
 use super::oracle_saga::{is_saga_chapter, parse_saga_chapters};
 use super::oracle_spacecraft::parse_spacecraft_threshold_lines;
@@ -3295,6 +3296,9 @@ fn player_filter_uses_filter_prop(
             target_filter_uses_filter_prop(filter, pred)
         }
         PlayerFilter::AllExcept { exclude, .. } => player_filter_uses_filter_prop(exclude, pred),
+        PlayerFilter::SourceChosenPlayers { except } => except
+            .as_deref()
+            .is_some_and(|except| player_filter_uses_filter_prop(except, pred)),
         PlayerFilter::AnyOf { filters } => filters
             .iter()
             .any(|f| player_filter_uses_filter_prop(f, pred)),
@@ -3308,12 +3312,14 @@ fn player_filter_uses_filter_prop(
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -5194,6 +5200,14 @@ fn push_graveyard_keyword_same_is_true_tail(
     // an explicit `Unimplemented` residual so they remain a loud unsupported gap.
     let mut unqualified: Vec<String> = Vec::new();
     for keyword in &keywords {
+        // CR 702.14a + CR 702.16a: a family word ("landwalk", "protection")
+        // grants each keyword of that family a gating card has.
+        if let Some(family) = super::oracle_static::unqualified_keyword_family(keyword)
+            .and_then(|kind| super::oracle_static::keyword_family_grant(&template, kind))
+        {
+            statics.push(family);
+            continue;
+        }
         if let Keyword::Unknown(name) = keyword {
             unqualified.push(name.clone());
             continue;
@@ -10980,6 +10994,16 @@ fn parse_normalized_oracle_ir(
                 i += 1;
                 continue;
             }
+            // CR 614.1c + CR 708.11 + CR 707.2: the same dual sentence whose body
+            // chooses a copy source and becomes a copy of it (Vesuvan
+            // Shapeshifter): an enter-as-a-copy arm and a face-up arm.
+            if let Some(replacement_irs) = lower_as_enters_or_face_up_choose_copy(&line) {
+                for replacement_ir in replacement_irs {
+                    emitter.replacement_ir_at(item_line, replacement_ir);
+                }
+                i += 1;
+                continue;
+            }
             // CR 614.1a + CR 616.1: "Prevent all [combat] damage that would
             // be dealt to and dealt by <subject>" is an English ellipsis that
             // needs TWO independent `ReplacementDefinition`s (recipient half +
@@ -13727,6 +13751,7 @@ fn resolve_guards_in_continuous_mod(modification: &mut ContinuousModification) {
         | ContinuousModification::RemoveKeyword { .. }
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
@@ -14882,6 +14907,7 @@ fn demote_lifetimes_in_modification(modification: &mut ContinuousModification) {
         | ContinuousModification::RemoveKeyword { .. }
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
@@ -15618,6 +15644,7 @@ pub fn render_modification_descriptions(
         // description was simply false.
         ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::CopyValues { .. }
         | ContinuousModification::CopyChosen
         | ContinuousModification::SetName { .. }

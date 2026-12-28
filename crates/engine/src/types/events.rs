@@ -2396,6 +2396,13 @@ pub enum GameEvent {
         /// reconstructing it from hidden-zone data.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scry_top_count: Option<u32>,
+        /// CR 603.2 + CR 109.5: The spell or ability whose instruction the
+        /// player carried out, when one is known ("whenever a spell or ability
+        /// causes its controller to shuffle their library" — Widespread Panic).
+        /// Recorded for library shuffles; `None` when no spell or ability is
+        /// known to have caused the action.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_id: Option<ObjectId>,
     },
     /// Engine-authored diagnostic for top-card predicate
     /// guesses. This is intentionally a log/debug event rather than rules input:

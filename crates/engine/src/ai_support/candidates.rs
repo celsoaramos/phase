@@ -336,29 +336,35 @@ fn counter_removal_candidates(
     player: PlayerId,
     available: &[(crate::types::counter::CounterType, u32)],
     max_total: Option<u32>,
+    min_total: u32,
 ) -> Vec<CandidateAction> {
+    // CR 608.2d + CR 609.3: the fewest and the most this prompt allows.
+    let take_up_to = |budget: u32| -> Vec<CounterRemoveChoice> {
+        let mut budget = budget;
+        available
+            .iter()
+            .filter_map(|(counter_type, count)| {
+                let take = (*count).min(budget);
+                budget -= take;
+                (take > 0).then(|| CounterRemoveChoice {
+                    counter_type: counter_type.clone(),
+                    count: take,
+                })
+            })
+            .collect()
+    };
+    let fewest = take_up_to(min_total);
+    let most = take_up_to(max_total.unwrap_or(u32::MAX));
     let mut actions = vec![candidate(
-        GameAction::ChooseCountersToRemove { selections: vec![] },
+        GameAction::ChooseCountersToRemove {
+            selections: fewest.clone(),
+        },
         TacticalClass::Selection,
         Some(player),
     )];
-    let mut budget = max_total.unwrap_or(u32::MAX);
-    let remove_all: Vec<CounterRemoveChoice> = available
-        .iter()
-        .filter_map(|(counter_type, count)| {
-            let take = (*count).min(budget);
-            budget -= take;
-            (take > 0).then(|| CounterRemoveChoice {
-                counter_type: counter_type.clone(),
-                count: take,
-            })
-        })
-        .collect();
-    if !remove_all.is_empty() {
+    if !most.is_empty() && most != fewest {
         actions.push(candidate(
-            GameAction::ChooseCountersToRemove {
-                selections: remove_all,
-            },
+            GameAction::ChooseCountersToRemove { selections: most },
             TacticalClass::Selection,
             Some(player),
         ));
@@ -523,8 +529,9 @@ pub fn candidate_actions_exact(state: &GameState) -> Vec<CandidateAction> {
             player,
             available,
             max_total,
+            min_total,
             ..
-        } => counter_removal_candidates(*player, available, *max_total),
+        } => counter_removal_candidates(*player, available, *max_total, *min_total),
         // CR 603.3b: Trigger ordering enumeration. Full n! permutations explode
         // (8! = 40320) so cap at n <= 4 (24 perms); larger groups generate only
         // identity + reverse, which is enough variety for search lookahead to

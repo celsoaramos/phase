@@ -134,6 +134,18 @@ pub(crate) fn players_for_filter(
                 .map(|player| player.id)
                 .collect()
         }
+        // CR 706.2 + CR 608.2c: tied for the highest/lowest die result.
+        PlayerFilter::DieRollRankThisWay { relation, function } => state
+            .players
+            .iter()
+            .filter(|player| !player.is_eliminated)
+            .filter(|player| {
+                crate::game::players::has_die_roll_rank_this_way(
+                    state, player.id, controller, *relation, *function,
+                )
+            })
+            .map(|player| player.id)
+            .collect(),
         PlayerFilter::HighestSpeed => {
             let highest_speed = state
                 .players
@@ -176,6 +188,21 @@ pub(crate) fn players_for_filter(
             })
             .map(|player| player.id)
             .collect(),
+        // CR 607.2d + CR 608.2h: the players the source's linked choice named,
+        // less those `except` names. A chosen player who has left the game is
+        // no longer a player to act (CR 800.4a).
+        PlayerFilter::SourceChosenPlayers { except } => {
+            let excluded = except
+                .as_deref()
+                .map(|except| players_for_filter(state, except, ability))
+                .unwrap_or_default();
+            crate::game::game_object::source_chosen_players(state, source_id)
+                .into_iter()
+                .filter(|chosen| {
+                    !excluded.contains(chosen) && crate::game::players::is_alive(state, *chosen)
+                })
+                .collect()
+        }
         // CR 108.3: the owner of the ability's source.
         PlayerFilter::SourceOwner => super::object_owner_with_lki(state, source_id)
             .into_iter()
@@ -203,7 +230,8 @@ pub(crate) fn players_for_filter(
             .collect(),
         // CR 608.2k + CR 608.2h + CR 109.4: the trigger event object's controller.
         // Delegates to the single scope authority (`matches_player_scope`).
-        PlayerFilter::TriggeringSourceController => state
+        PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController => state
             .players
             .iter()
             .filter(|player| !player.is_eliminated)

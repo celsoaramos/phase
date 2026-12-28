@@ -2302,6 +2302,7 @@
         "treasure": "宝物1つ",
         "food": "食物1つ",
         "tappedFish": "タップ状態の魚1体",
+        "octopus": "タコ1体",
         "extraTurn": "追加ターン1つ"
       }
     }
@@ -2866,7 +2867,8 @@
   "counterRemoval": {
     "title": "{{counter}}カウンターを取り除く",
     "subtitle": "{{source}}には{{count}}個あります。残り：{{remaining}}",
-    "removeLabel": "取り除く"
+    "removeLabel": "取り除く",
+    "minimum": "少なくとも{{min}}個取り除いてください。"
   },
   "coinFlip": {
     "keep": {

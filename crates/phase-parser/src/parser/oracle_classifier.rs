@@ -1555,6 +1555,15 @@ fn is_as_enters_choose_pattern(lower: &str) -> bool {
             // different phrases again.
             try_parse_named_choice(i).is_some()
                 || try_parse_named_choice(first_sentence(i).trim()).is_some()
+                // CR 608.2d: "choose two players" (Bitter Feud) — the builder's
+                // multi-player entry choice.
+                || tag::<_, _, OracleError<'_>>("choose ")
+                    .parse(i)
+                    .ok()
+                    .and_then(|(rest, _)| {
+                        super::oracle_replacement::entry_player_choice_count(rest)
+                    })
+                    .is_some()
                 || excise_selection_qualifier(i).is_some_and(|excised| {
                     try_parse_named_choice(&excised).is_some()
                         || try_parse_named_choice(first_sentence(&excised).trim()).is_some()

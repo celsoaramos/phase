@@ -959,6 +959,7 @@ fn harsh_scrutiny_with_empty_library_completes_scry_without_a_prompt() {
                 look_count,
                 scry_bottom_count,
                 scry_top_count,
+                source_id: _,
             } => Some((*look_count, *scry_bottom_count, *scry_top_count)),
             _ => None,
         })

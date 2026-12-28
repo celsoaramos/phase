@@ -2708,7 +2708,12 @@ fn assert_manifold_hand_replacement(remainder_count: usize) {
         Zone::Library,
         &mut expected_events,
     );
-    engine::game::effects::change_zone::shuffle_library(&mut expected, P2, &mut expected_events);
+    engine::game::effects::change_zone::shuffle_library(
+        &mut expected,
+        P2,
+        None,
+        &mut expected_events,
+    );
     assert_eq!(state.library_of(P2), expected.library_of(P2));
     assert_eq!(state.rng.get_word_pos(), expected.rng.get_word_pos());
     for id in state.library_of(P2) {

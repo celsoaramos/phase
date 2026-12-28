@@ -2432,9 +2432,7 @@ fn parse_target_with_referent<'a>(
             // order proceeds to the left). Placed before the bare "the player"
             // arm so the longer phrase wins under longest-match-first dispatch.
             // Delegates to the single `parse_neighbor_seat_direction` authority.
-            map(parse_neighbor_seat_direction, |direction| {
-                TargetFilter::Neighbor { direction }
-            }),
+            map(parse_neighbor_seat_direction, TargetFilter::neighbor),
             value(TargetFilter::ParentTarget, tag("the player")),
             // CR 508.1 + CR 608.2c: "the creature that attacked" in an attack
             // trigger names the attacking creature the event bound, exactly as
@@ -13753,6 +13751,24 @@ pub(crate) fn parse_that_clause_suffix<'a>(
     let trimmed = text.trim_start();
     let leading_ws = text.len() - trimmed.len();
 
+    // CR 115.1 + CR 707.10d: "that [the] spell could target" narrows the
+    // noun to the objects the triggering spell could legally target
+    // ("if you control one or more other creatures that spell could target",
+    // Beamsplitter Mage).
+    if let Ok((rest, _)) = (
+        tag::<_, _, OracleError<'_>>("that "),
+        opt(tag("the ")),
+        alt((tag("spell"), tag("ability"))),
+        tag(" could target"),
+    )
+        .parse(trimmed)
+    {
+        return Some((
+            vec![FilterProp::CouldBeTargetedByTriggeringSpell],
+            text.len() - rest.len(),
+        ));
+    }
+
     // CR 509.1g + CR 608.2i: "that blocked or was blocked [by a <kind>] this
     // turn" (Heat Stroke, You Cannot Pass!, Time to Reflect).
     if let Some((prop, consumed)) = parse_block_partner_by_kind_clause(trimmed) {
@@ -16038,11 +16054,9 @@ fn that_players_zone_owner(text: &str, ctx: &ParseContext) -> Option<FilterProp>
     // CR 603.2c + CR 120.3: a batched "one or more … deal combat damage to a
     // player" head names the damaged player as the event player; it outranks
     // the generic target-player reading of the same damage phrase.
-    let batched_damaged_player = ctx.relative_opponent_scope.map(|scope| match scope {
-        crate::parser::oracle_ir::context::RelativeOpponent::TriggeringPlayer => {
-            ControllerRef::TriggeringPlayer
-        }
-    });
+    let batched_damaged_player = ctx
+        .relative_opponent_scope
+        .map(crate::parser::oracle_ir::context::RelativeOpponent::controller);
     let scope = batched_damaged_player
         .or_else(|| ctx.relative_player_scope.clone())
         .filter(|scope| {
@@ -31088,24 +31102,14 @@ mod tests {
     #[test]
     fn parse_target_player_to_your_right_is_neighbor_right() {
         let (f, rest) = parse_target("the player to your right");
-        assert_eq!(
-            f,
-            TargetFilter::Neighbor {
-                direction: SeatDirection::Right
-            }
-        );
+        assert_eq!(f, TargetFilter::neighbor(SeatDirection::Right));
         assert_eq!(rest, "");
     }
 
     #[test]
     fn parse_target_player_to_your_left_is_neighbor_left() {
         let (f, rest) = parse_target("the player to your left");
-        assert_eq!(
-            f,
-            TargetFilter::Neighbor {
-                direction: SeatDirection::Left
-            }
-        );
+        assert_eq!(f, TargetFilter::neighbor(SeatDirection::Left));
         assert_eq!(rest, "");
     }
 

@@ -33,7 +33,8 @@ use engine::types::ability::{
 use engine::types::keywords::{
     BestowCost, BlitzCost, BloodthirstValue, BuybackCost, CyclingCost, DisguiseCost, EchoCost,
     EmbalmCost, EmergeCost, EntwineCost, EscapeCost, EternalizeCost, EvokeCost, FlashbackCost,
-    GiftKind, HexproofFilter, Keyword, MorphCost, ProtectionTarget, ReplicateCost, WardCost,
+    GiftKind, GiftTokenKind, HexproofFilter, Keyword, MorphCost, ProtectionTarget, ReplicateCost,
+    WardCost,
 };
 use engine::types::mana::{ManaColor, ManaCost};
 
@@ -341,9 +342,10 @@ pub fn keyword_text(keyword: &Keyword) -> String {
         Keyword::Gift(gift) => with_detail(
             match gift {
                 GiftKind::Card => "a card",
-                GiftKind::Treasure => "a Treasure",
-                GiftKind::Food => "a Food",
-                GiftKind::TappedFish => "a tapped Fish",
+                GiftKind::Token(GiftTokenKind::Treasure) => "a Treasure",
+                GiftKind::Token(GiftTokenKind::Food) => "a Food",
+                GiftKind::Token(GiftTokenKind::TappedFish) => "a tapped Fish",
+                GiftKind::Token(GiftTokenKind::Octopus) => "an Octopus",
                 GiftKind::ExtraTurn => "an extra turn",
             }
             .to_string(),

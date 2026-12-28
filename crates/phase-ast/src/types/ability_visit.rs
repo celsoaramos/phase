@@ -558,6 +558,7 @@ where
         // not nested here.
         ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         // CR 707.2c (Metamorphic Alteration): inert parse-time copy marker — no
         // nested ability/effect carrier to walk (the copy grant is the runtime TCE).
         | ContinuousModification::CopyChosen

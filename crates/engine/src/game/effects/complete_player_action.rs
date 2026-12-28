@@ -45,6 +45,7 @@ pub(crate) fn resolve(
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         });
     }
 

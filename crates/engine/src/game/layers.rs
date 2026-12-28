@@ -5107,6 +5107,7 @@ fn filter_node_reads_zone(node: FilterGrammarNode<'_>, zone: Zone) -> bool {
             PlayerFilter::OpponentDealtDamage { .. }
             | PlayerFilter::AllExcept { .. }
             | PlayerFilter::AnyOf { .. }
+            | PlayerFilter::SourceChosenPlayers { .. }
             | PlayerFilter::TrackedSetPossessor { .. }
             | PlayerFilter::Controller
             | PlayerFilter::SourceOwner
@@ -5119,11 +5120,13 @@ fn filter_node_reads_zone(node: FilterGrammarNode<'_>, zone: Zone) -> bool {
             | PlayerFilter::OpponentAttackingEnchantedPlayer
             | PlayerFilter::All
             | PlayerFilter::HighestSpeed
+            | PlayerFilter::DieRollRankThisWay { .. }
             | PlayerFilter::ZoneChangedThisWay
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::OwnersOfCardsExiledBySource
             | PlayerFilter::TriggeringPlayer
             | PlayerFilter::TriggeringSourceController
+            | PlayerFilter::TriggeringSpellTargetController
             | PlayerFilter::OpponentOtherThanTriggering
             | PlayerFilter::OpponentOfTriggeringPlayer
             | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -5876,6 +5879,9 @@ fn player_filter_reads_life(pf: &PlayerFilter) -> bool {
             .is_some_and(target_filter_reads_life_total),
         // CR 608.2c: self-composing exclusion anchor — recurse on the exclude.
         PlayerFilter::AllExcept { exclude, .. } => player_filter_reads_life(exclude),
+        PlayerFilter::SourceChosenPlayers { except } => {
+            except.as_deref().is_some_and(player_filter_reads_life)
+        }
         // CR 102.1 + CR 608.2c: the union reads what any member reads.
         PlayerFilter::AnyOf { filters } => filters.iter().any(player_filter_reads_life),
         // CR 109.4 + CR 109.5: controls-count routes its object `filter` and its
@@ -5902,12 +5908,14 @@ fn player_filter_reads_life(pf: &PlayerFilter) -> bool {
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -6978,7 +6986,8 @@ fn live_characteristic_reads(
         // an entering object into a provider for an existing recipient.
         match &e.modification {
             ContinuousModification::GrantAllActivatedAbilitiesOf { source, .. }
-            | ContinuousModification::GrantAllTriggeredAbilitiesOf { source } => {
+            | ContinuousModification::GrantAllTriggeredAbilitiesOf { source }
+            | ContinuousModification::GrantKeywordsOfKind { source, .. } => {
                 global = global.union(target_filter_characteristic_reads(source));
             }
             // CR 611.3a + CR 109.5: the contributor population reads both
@@ -7430,6 +7439,7 @@ fn modification_characteristic_writes_at(
         | ContinuousModification::GrantAbility { .. }
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::GrantTrigger { .. }
         | ContinuousModification::GrantReplacement { .. }
         // CR 707.9a: retaining a printed ability through a copy still only
@@ -7549,7 +7559,8 @@ fn active_effects_force_incremental_escalation(
         // recipient on entry, even when that recipient's affected set cannot.
         // Test each live controller because "you" is bound at the recipient.
         if let ContinuousModification::GrantAllActivatedAbilitiesOf { source, .. }
-        | ContinuousModification::GrantAllTriggeredAbilitiesOf { source } = &e.modification
+        | ContinuousModification::GrantAllTriggeredAbilitiesOf { source }
+        | ContinuousModification::GrantKeywordsOfKind { source, .. } = &e.modification
         {
             let controllers: HashSet<_> =
                 state.objects.values().map(|obj| obj.controller).collect();
@@ -10423,6 +10434,107 @@ fn expand_granted_triggered_abilities(
     out
 }
 
+/// CR 613.1f + CR 702.14a + CR 702.16a: Keyword-family mirror of
+/// [`expand_granted_triggered_abilities`]. Expands a
+/// `GrantKeywordsOfKind { kind, source }` host modification into one
+/// `AddKeyword` effect per DISTINCT keyword of `kind` among the objects matching
+/// `source` (Cairn Wanderer: each landwalk and each protection that a creature
+/// card in a graveyard has). Providers are scanned across all zones in
+/// deterministic `ObjectId` order and their live `keywords` are read; the
+/// `source` filter resolves against the host with each recipient's controller,
+/// memoized per controller, and a recipient never donates to itself.
+fn expand_granted_keywords_of_kind(
+    state: &GameState,
+    host_source_id: ObjectId,
+    host_timestamp: u64,
+    affected_ids: &[ObjectId],
+    kind: crate::types::keywords::KeywordKind,
+    source: &TargetFilter,
+) -> ExpandedReferencedGrants {
+    let mut out = ExpandedReferencedGrants {
+        output: ReferencedGrantOutput::default(),
+        effects: Vec::new(),
+    };
+    let mut provider_ids: Vec<ObjectId> = state.objects.keys().copied().collect();
+    provider_ids.sort_unstable_by_key(|id| id.0);
+    let mut providers_by_controller: std::collections::HashMap<PlayerId, Vec<ObjectId>> =
+        std::collections::HashMap::new();
+    for &recipient_id in affected_ids {
+        out.output.recipients.push(recipient_id);
+        let recipient_controller = match state.objects.get(&recipient_id) {
+            Some(obj) => obj.controller,
+            None => continue,
+        };
+        let matching = providers_by_controller
+            .entry(recipient_controller)
+            .or_insert_with(|| {
+                let provider_ctx = crate::game::filter::FilterContext::from_source_with_controller(
+                    host_source_id,
+                    recipient_controller,
+                );
+                let pile = super::filter::scan_linked_pile(state, source, &provider_ctx);
+                let provider_ctx = provider_ctx.scoped_to(&pile);
+                provider_ids
+                    .iter()
+                    .copied()
+                    .filter(|&provider_id| {
+                        crate::game::filter::matches_target_filter(
+                            state,
+                            provider_id,
+                            source,
+                            &provider_ctx,
+                        )
+                    })
+                    .collect()
+            });
+        // CR 702.14e + CR 702.16: multiple instances of the same landwalk or
+        // protection are redundant, so each distinct keyword is granted once.
+        let mut granted: Vec<Keyword> = Vec::new();
+        for &provider_id in matching.iter() {
+            if provider_id == recipient_id {
+                continue;
+            }
+            let Some(provider) = state.objects.get(&provider_id) else {
+                continue;
+            };
+            out.output.providers.push((recipient_id, provider_id));
+            for keyword in provider.keywords.iter().filter(|kw| kw.kind() == kind) {
+                if granted.contains(keyword) {
+                    continue;
+                }
+                granted.push(keyword.clone());
+                let modification = ContinuousModification::AddKeyword {
+                    keyword: keyword.clone(),
+                };
+                out.output
+                    .grants
+                    .push((recipient_id, provider_id, modification.clone(), None));
+                out.effects.push(ActiveContinuousEffect {
+                    source_id: recipient_id,
+                    controller: recipient_controller,
+                    def_index: None,
+                    transient_id: None,
+                    trigger_producer_origin: None,
+                    expanded_trigger_provider: None,
+                    mod_index: granted.len() - 1,
+                    layer: Layer::Ability,
+                    timestamp: host_timestamp,
+                    modification,
+                    affected_filter: TargetFilter::SelfRef,
+                    condition: None,
+                    mode: StaticMode::Continuous,
+                    characteristic_defining: false,
+                    granter: None,
+                    bound_actor: None,
+                    protection_rider: None,
+                    fixed_affected_set: None,
+                });
+            }
+        }
+    }
+    out
+}
+
 /// Collect active transient effects, filtering out expired host-bound effects.
 /// CR 611.2 + CR 613.1: whether a stored transient continuous effect is still
 /// APPLYING, as opposed to merely still being stored.
@@ -12074,7 +12186,8 @@ impl ReferencedGrantSelectionCache {
             let reader = &pending[reader_index];
             let source = match &reader.modification {
                 ContinuousModification::GrantAllActivatedAbilitiesOf { source, .. }
-                | ContinuousModification::GrantAllTriggeredAbilitiesOf { source } => source,
+                | ContinuousModification::GrantAllTriggeredAbilitiesOf { source }
+                | ContinuousModification::GrantKeywordsOfKind { source, .. } => source,
                 _ => unreachable!("selection metadata is only requested for referenced grants"),
             };
             let parent = referenced_granted_static_parent(state, reader);
@@ -12173,7 +12286,8 @@ impl ReferencedGrantSelectionCache {
             let original_static_granter = data.original_static_granter;
             let source = match &reader.modification {
                 ContinuousModification::GrantAllActivatedAbilitiesOf { source, .. }
-                | ContinuousModification::GrantAllTriggeredAbilitiesOf { source } => source,
+                | ContinuousModification::GrantAllTriggeredAbilitiesOf { source }
+                | ContinuousModification::GrantKeywordsOfKind { source, .. } => source,
                 _ => unreachable!("reach is only requested for referenced grants"),
             };
             let candidate_ids = self.writer_candidates[writer_index].get_or_insert_with(|| {
@@ -12772,6 +12886,7 @@ fn depends_on(a: &ActiveContinuousEffect, b: &ActiveContinuousEffect, _state: &G
             | ContinuousModification::GrantAbility { .. }
             | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
             | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+            | ContinuousModification::GrantKeywordsOfKind { .. }
             | ContinuousModification::GrantTrigger { .. }
             | ContinuousModification::RemoveAllAbilities { .. }
             | ContinuousModification::AddStaticMode { .. }
@@ -13678,6 +13793,7 @@ fn is_referenced_grant_modification(modification: &ContinuousModification) -> bo
         modification,
         ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
             | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+            | ContinuousModification::GrantKeywordsOfKind { .. }
     )
 }
 
@@ -14273,6 +14389,16 @@ fn apply_continuous_effect_filtered(
                 affected_ids,
                 source,
                 trigger_origin(effect),
+            ))
+        }
+        ContinuousModification::GrantKeywordsOfKind { kind, source } => {
+            Some(expand_granted_keywords_of_kind(
+                state,
+                effect.source_id,
+                effect.timestamp,
+                affected_ids,
+                *kind,
+                source,
             ))
         }
         _ => None,
@@ -15182,6 +15308,8 @@ fn apply_continuous_effect_filtered(
             ContinuousModification::GrantAllActivatedAbilitiesOf { .. } => {}
             // CR 613.1f: Triggered-ability mirror of the activated expansion.
             ContinuousModification::GrantAllTriggeredAbilitiesOf { .. } => {}
+            // CR 613.1f: Keyword-family mirror, expanded into `AddKeyword` above.
+            ContinuousModification::GrantKeywordsOfKind { .. } => {}
             // CR 604.1: Push granted trigger to trigger_definitions so
             // the trigger's event matching and condition metadata is preserved.
             ContinuousModification::GrantTrigger { trigger } => {
@@ -15603,6 +15731,7 @@ pub(crate) fn apply_type_or_color_modification(
         | ContinuousModification::GrantAbility { .. }
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::GrantTrigger { .. }
         | ContinuousModification::GrantReplacement { .. }
         | ContinuousModification::RemoveAllAbilities { .. }
@@ -28515,7 +28644,12 @@ mod tests {
         assert!(has_flying(&state, vampire), "black top → Flying granted");
 
         let mut events = vec![];
-        crate::game::effects::change_zone::shuffle_library(&mut state, PlayerId(0), &mut events);
+        crate::game::effects::change_zone::shuffle_library(
+            &mut state,
+            PlayerId(0),
+            None,
+            &mut events,
+        );
         // The shuffle alone must force a recompute — a stale clean cache would
         // otherwise survive the reorder.
         assert!(

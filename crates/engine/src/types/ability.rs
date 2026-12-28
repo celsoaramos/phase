@@ -484,6 +484,7 @@ mod resolution_cast_face_policy_serde_tests {
             graveyard_replacement: None,
             enters_with_modifications: Default::default(),
             member_pool: vec![ObjectId(702)],
+            per_owner: None,
         }
     }
 
@@ -505,6 +506,7 @@ mod resolution_cast_face_policy_serde_tests {
                 graveyard_replacement: None,
                 enters_with_modifications: Default::default(),
                 member_pool: vec![ObjectId(702)],
+                per_owner: None,
             },
             delayed_trigger_receipts: Vec::new(),
             indicated_action: None,
@@ -574,6 +576,7 @@ mod resolution_cast_face_policy_serde_tests {
             graveyard_replacement: None,
             enters_with_modifications: rider.clone(),
             member_pool: vec![ObjectId(702)],
+            per_owner: None,
         };
         let encoded = serde_json::to_value(&ridden_window).unwrap();
         assert_eq!(
@@ -621,6 +624,7 @@ mod resolution_cast_face_policy_serde_tests {
             graveyard_replacement: None,
             enters_with_modifications: rider.clone(),
             member_pool: vec![ObjectId(702)],
+            per_owner: None,
         };
         let encoded_action = serde_json::to_value(&ridden_action).unwrap();
         assert_eq!(
@@ -640,6 +644,7 @@ mod resolution_cast_face_policy_serde_tests {
             graveyard_replacement: None,
             enters_with_modifications: Default::default(),
             member_pool: vec![ObjectId(702)],
+            per_owner: None,
         };
         let mut pre_fix_action = serde_json::to_value(&empty_action).unwrap();
         assert!(

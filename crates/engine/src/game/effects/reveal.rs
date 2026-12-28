@@ -39,7 +39,22 @@ pub fn resolve(
     // SelfRef short-circuit, chain target propagation in
     // `effects::mod.rs::resolve_ability_chain` would inherit the parent's
     // targets and reveal the wrong object).
-    let object_ids = crate::game::effects::resolved_effect_object_ids(state, ability, &target);
+    let mut object_ids = crate::game::effects::resolved_effect_object_ids(state, ability, &target);
+    // CR 607.2a + CR 406.6: "look at the cards exiled with ~" / "the cards in
+    // the other pile" — a bare linked-exile anaphor names every card this
+    // source exiled that is still in exile.
+    if object_ids.is_empty() && matches!(target, TargetFilter::ExiledBySource) {
+        object_ids = crate::game::players::linked_exile_cards_for_source(state, ability.source_id)
+            .iter()
+            .map(|entry| entry.exiled_id)
+            .filter(|id| {
+                state
+                    .objects
+                    .get(id)
+                    .is_some_and(|obj| obj.zone == crate::types::zones::Zone::Exile)
+            })
+            .collect();
+    }
 
     if !object_ids.is_empty() {
         let card_names: Vec<String> = object_ids
@@ -66,10 +81,36 @@ pub fn resolve(
             // recorded as that player's knowledge of this exact object, which is
             // what lets them see a face-down permanent another player controls
             // (CR 708.5 forbids it otherwise); nothing is published to the table.
-            CardDisclosure::Look => state.remember_card_identities(
-                crate::game::turn_control::decision_audience_for_player(state, ability.controller),
-                &object_ids,
-            ),
+            CardDisclosure::Look => {
+                state.remember_card_identities(
+                    crate::game::turn_control::decision_audience_for_player(
+                        state,
+                        ability.controller,
+                    ),
+                    &object_ids,
+                );
+                // CR 406.3: once a player is allowed to look at a card exiled
+                // face down, they may keep looking at it while it stays in
+                // exile — and, per CR 406.3b, cast it if a permission lets them
+                // cast from among those cards ("Look at the cards in the other
+                // pile. You may cast a spell from among them" — Abstract
+                // Performance). The look link is that standing permission.
+                for &id in &object_ids {
+                    if state.objects.get(&id).is_some_and(|obj| {
+                        obj.zone == crate::types::zones::Zone::Exile && obj.face_down
+                    }) {
+                        crate::game::exile_links::push_look_link(
+                            state,
+                            id,
+                            ability.source_id,
+                            crate::types::game_state::LookGrant::Player {
+                                player: ability.controller,
+                            },
+                            ability.controller,
+                        );
+                    }
+                }
+            }
         }
     }
 

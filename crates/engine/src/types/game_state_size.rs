@@ -294,6 +294,11 @@
 //! `pending_begin_game_abilities` (24 B → 8 B, filled only between the end of
 //! mulligans and the first turn).
 //!
+//! The per-roller die results of a resolution (`die_rolls_this_way`,
+//! `Option<Box<Vec<PlayerDieResult>>>`, 8 B inline, read by "had the highest
+//! result") came with boxing `pending_miracle_offers` (24 B → 8 B, filled only
+//! between a first draw and its miracle offer).
+//!
 //! When one of these fires, re-run the measurement above and change the number
 //! deliberately — do not widen a ceiling to make a build pass.
 //!

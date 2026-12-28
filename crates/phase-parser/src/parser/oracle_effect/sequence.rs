@@ -7488,6 +7488,10 @@ pub(super) fn copy_targets_clause_object(lower: &str) -> Option<TargetFilter> {
             // CR 707.10d: under a per-member loop, "that creature" is the
             // iteration's member (Feather, Radiant Arbiter).
             value(TargetFilter::ParentTarget, tag("that creature")),
+            // CR 607.2d + CR 707.10e: "the copy targets the chosen creature" —
+            // the permanent an earlier "choose one of those ..." picked
+            // (Beamsplitter Mage, Exterminator Magmarch).
+            crate::parser::oracle_nom::target::parse_chosen_object_reference,
         )),
         opt(tag(".")),
     ))

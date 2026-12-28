@@ -202,6 +202,7 @@ fn dynamic_power_value(modification: &ContinuousModification) -> Option<&Quantit
         | ContinuousModification::GrantAbility { .. }
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::GrantTrigger { .. }
         | ContinuousModification::GrantReplacement { .. }
         | ContinuousModification::RemoveAllAbilities { .. }
@@ -12825,6 +12826,7 @@ fn land_cards_exiled_grant_declines_mis_scoped_sets() {
                 m,
                 ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
                     | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+                    | ContinuousModification::GrantKeywordsOfKind { .. }
             )
         })
     };
@@ -41320,6 +41322,18 @@ fn rayami_exiled_keyword_grant_splits_into_conditional_per_keyword_statics() {
     );
 
     for s in &statics {
+        // CR 702.16a: "protection" grants each protection an exiled card has.
+        if let Some(ContinuousModification::GrantKeywordsOfKind {
+            kind,
+            source: TargetFilter::Typed(source),
+        }) = s.modifications.first()
+        {
+            assert_eq!(*kind, crate::types::keywords::KeywordKind::Protection);
+            assert!(source
+                .properties
+                .contains(&FilterProp::HasKeywordKind { value: *kind }));
+            continue;
+        }
         let Some(ContinuousModification::AddKeyword { keyword }) = s.modifications.first() else {
             panic!(
                 "each static grants exactly one keyword, got {:?}",
@@ -41401,6 +41415,22 @@ fn assert_source_exiled_per_keyword_grants(
         "expected one conditional grant per listed keyword, got {statics:?}"
     );
     for s in &statics {
+        // CR 702.14a + CR 702.16a: an unqualified family word ("protection",
+        // "landwalk") grants each keyword of the family an exiled card has.
+        if let Some(ContinuousModification::GrantKeywordsOfKind {
+            kind,
+            source: TargetFilter::And { filters },
+        }) = s.modifications.first()
+        {
+            assert_eq!(s.affected.as_ref(), Some(expected_subject));
+            assert!(filters.contains(&TargetFilter::ExiledBySource));
+            assert!(filters.iter().any(|f| matches!(
+                f,
+                TargetFilter::Typed(tf)
+                    if tf.properties.contains(&FilterProp::HasKeywordKind { value: *kind })
+            )));
+            continue;
+        }
         let Some(ContinuousModification::AddKeyword { keyword }) = s.modifications.first() else {
             panic!(
                 "each static grants exactly one keyword, got {:?}",
@@ -41462,6 +41492,16 @@ fn eater_of_virtue_source_exiled_grant_splits_per_keyword_to_equipped_creature()
         granted.contains(&Keyword::Vigilance),
         "grants vigilance: {granted:?}"
     );
+    // CR 702.16a: "protection" is the family grant, never an inert Unknown keyword.
+    let statics = super::shared::parse_static_line_multi(line);
+    assert!(statics.iter().any(|s| matches!(
+        s.modifications.as_slice(),
+        [ContinuousModification::GrantKeywordsOfKind {
+            kind: crate::types::keywords::KeywordKind::Protection,
+            ..
+        }]
+    )));
+    assert!(!granted.iter().any(|kw| matches!(kw, Keyword::Unknown(_))));
 }
 
 /// Urborg Scavengers — POSTFIX order, `~` subject. "~ has flying as long as a

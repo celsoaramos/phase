@@ -1790,6 +1790,7 @@ fn resolve_as_caster(
                 graveyard_replacement: graveyard_destination,
                 enters_with_modifications,
                 face_policy,
+                per_owner: None,
             },
             events,
         );
@@ -2258,6 +2259,7 @@ fn resolve_cast_slot_group(
             graveyard_replacement,
             enters_with_modifications,
             face_policy,
+            per_owner: None,
         },
         events,
     )
@@ -2440,6 +2442,9 @@ fn open_resolution_cast_window(
             graveyard_replacement,
             enters_with_modifications,
             face_policy,
+            per_owner: bounds
+                .max_per_owner
+                .map(crate::types::ability::PerOwnerCastBudget::new),
         },
         events,
     )

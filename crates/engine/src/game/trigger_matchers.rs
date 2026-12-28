@@ -203,6 +203,7 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         TriggerMode::Immediate | TriggerMode::Always => fires(match_always),
         TriggerMode::Explored => silent(match_explored),
         TriggerMode::TurnFaceUp => silent(match_turn_face_up),
+        TriggerMode::TurnFaceDown => silent(match_turn_face_down),
         TriggerMode::ManifestDread => silent(match_manifest_dread),
         TriggerMode::DayTimeChanges => silent(match_day_time_changes),
         TriggerMode::CommitCrime => silent(match_commit_crime),
@@ -509,6 +510,7 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
 
     // Promoted trigger matchers -- face-down mechanics
     r.insert(TriggerMode::TurnFaceUp, match_turn_face_up);
+    r.insert(TriggerMode::TurnFaceDown, match_turn_face_down);
     // CR 701.62: Manifest Dread actor-side trigger.
     r.insert(TriggerMode::ManifestDread, match_manifest_dread);
 
@@ -5343,6 +5345,22 @@ pub(super) fn match_turn_face_up(
         return player_matches_filter(vt, state, flipped_controller, source_context);
     }
     true
+}
+
+/// CR 701.27b + CR 708.2a: a face-up permanent was turned face down. The
+/// subject filter is read on the permanent ("this creature"); it is matched
+/// against the face-down object, which is the same object (CR 708.2a changes
+/// its characteristics, not its identity).
+pub(super) fn match_turn_face_down(
+    event: &GameEvent,
+    trigger: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    let GameEvent::TurnedFaceDown { object_id } = event else {
+        return false;
+    };
+    trigger.valid_card.is_none() || valid_card_matches(trigger, state, *object_id, source_context)
 }
 
 /// CR 701.62 + CR 701.62b: ManifestDread fires after a player finishes resolving
@@ -11387,6 +11405,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(match_player_action(
             &event,
@@ -11416,6 +11435,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(!match_player_action(
             &event,
@@ -11445,6 +11465,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(match_player_action(
             &event,
@@ -11474,6 +11495,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(match_player_action(
             &event,
@@ -11503,6 +11525,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(!match_player_action(
             &event,
@@ -11532,6 +11555,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(match_player_action(
             &event,
@@ -14959,6 +14983,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         let trigger = make_trigger(TriggerMode::Shuffled);
         assert!(match_shuffled(
@@ -14992,6 +15017,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(match_shuffled(
             &opp_event,
@@ -15007,6 +15033,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(!match_shuffled(
             &self_event,
@@ -20291,6 +20318,47 @@ mod tests {
             &test_trigger_source_context(&state, trigger_source),
             &state
         ));
+    }
+
+    /// CR 701.27b + CR 708.2a: a `TurnFaceDown` matcher reads `TurnedFaceDown`
+    /// for its subject ("this creature"), not another permanent turning, and
+    /// never a face-up event.
+    #[test]
+    fn match_turn_face_down_reads_its_subject() {
+        let mut state = setup();
+        let source = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(0),
+            "Shapeshifter".to_string(),
+            Zone::Battlefield,
+        );
+        let other = create_object(
+            &mut state,
+            CardId(2),
+            PlayerId(0),
+            "Other".to_string(),
+            Zone::Battlefield,
+        );
+        let mut trigger = make_trigger(TriggerMode::TurnFaceDown);
+        trigger.valid_card = Some(TargetFilter::SelfRef);
+        let context = test_trigger_source_context(&state, source);
+        let fires = |object_id| {
+            match_turn_face_down(
+                &GameEvent::TurnedFaceDown { object_id },
+                &trigger,
+                &context,
+                &state,
+            )
+        };
+        assert!(fires(source));
+        assert!(!fires(other));
+        let face_up = GameEvent::TurnedFaceUp {
+            object_id: source,
+            incarnation: None,
+            zone: Some(Zone::Battlefield),
+        };
+        assert!(!match_turn_face_down(&face_up, &trigger, &context, &state));
     }
 
     #[test]

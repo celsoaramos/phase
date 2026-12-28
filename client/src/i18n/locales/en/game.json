@@ -2302,6 +2302,7 @@
         "treasure": "a Treasure",
         "food": "a Food",
         "tappedFish": "a tapped Fish",
+        "octopus": "an Octopus",
         "extraTurn": "an extra turn"
       }
     }
@@ -2886,7 +2887,8 @@
   "counterRemoval": {
     "title": "Remove {{counter}} counters",
     "subtitle": "{{source}} has {{count}} available. Remaining: {{remaining}}",
-    "removeLabel": "Remove"
+    "removeLabel": "Remove",
+    "minimum": "Remove at least {{min}}."
   },
   "coinFlip": {
     "keep": {

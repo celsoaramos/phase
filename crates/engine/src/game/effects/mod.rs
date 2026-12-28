@@ -644,6 +644,12 @@ pub fn matches_player_scope(
                                 )
                             })
                     }
+                    // CR 706.2 + CR 608.2c: tied for the highest/lowest die result.
+                    PlayerFilter::DieRollRankThisWay { relation, function } => {
+                        crate::game::players::has_die_roll_rank_this_way(
+                            state, p.id, controller, *relation, *function,
+                        )
+                    }
                     PlayerFilter::HighestSpeed => {
                         let highest_speed = state
                             .players
@@ -678,6 +684,15 @@ pub fn matches_player_scope(
                     PlayerFilter::SourceOwner => {
                         object_owner_with_lki(state, source_id) == Some(p.id)
                     }
+                    // CR 607.2d + CR 608.2h: a player the source's linked
+                    // choice named, unless `except` names it too.
+                    PlayerFilter::SourceChosenPlayers { except } => {
+                        crate::game::game_object::source_chosen_players(state, source_id)
+                            .contains(&p.id)
+                            && !except.as_deref().is_some_and(|except| {
+                                matches_player_scope(state, p.id, except, controller, source_id)
+                            })
+                    }
                     // CR 603.7c: Match only the triggering player extracted from
                     // `state.current_trigger_event`. CR 603.2c: a batched trigger
                     // ("deal damage to your opponents") names every player in its
@@ -700,6 +715,13 @@ pub fn matches_player_scope(
                         .as_ref()
                         .and_then(|e| crate::game::targeting::event_referent_controller(state, e))
                         .is_some_and(|pid| pid == p.id),
+                    // CR 115.1 + CR 603.2: a controller of an object the
+                    // triggering spell targets; names nobody outside a spell
+                    // cast trigger.
+                    PlayerFilter::TriggeringSpellTargetController => {
+                        crate::game::targeting::triggering_spell_target_controllers(state)
+                            .contains(&p.id)
+                    }
                     // CR 120.3 + CR 603.2c: Each opponent other than the triggering opponent.
                     // Falls back to plain Opponent semantics when no trigger event is in scope.
                     PlayerFilter::OpponentOtherThanTriggering => {
@@ -3994,6 +4016,7 @@ fn drain_active_repeat_for(state: &mut GameState, events: &mut Vec<GameEvent>) {
             ability,
             tracked_members,
             iterated_counter_kinds,
+            iterated_players,
             next_iteration,
             total_iterations,
             order_fixed,
@@ -4040,6 +4063,7 @@ fn drain_active_repeat_for(state: &mut GameState, events: &mut Vec<GameEvent>) {
                         ability: ability.clone(),
                         tracked_members: tracked_members.clone(),
                         iterated_counter_kinds: iterated_counter_kinds.clone(),
+                        iterated_players: iterated_players.clone(),
                         next_iteration: iteration,
                         total_iterations,
                         order_fixed,
@@ -4059,12 +4083,20 @@ fn drain_active_repeat_for(state: &mut GameState, events: &mut Vec<GameEvent>) {
             // (DistinctCounterKindsAmong loop) applies to this iteration.
             let member = tracked_members.get(iteration).copied();
             let kind = iterated_counter_kinds.get(iteration).cloned();
+            let player_member = iterated_players.get(iteration).copied();
             // Every resumed occurrence follows one that completed.
             if member.is_none() && kind.is_none() {
                 settle_entries_before_repeat_occurrence(state, events, &ability);
             }
-            let iter_effective: &ResolvedAbility = if member.is_some() || kind.is_some() {
+            let iter_effective: &ResolvedAbility = if member.is_some()
+                || kind.is_some()
+                || player_member.is_some()
+            {
                 iter_ability = (*ability).clone();
+                // CR 608.2c + CR 109.5: the resumed repetition's player.
+                if let Some(player) = player_member {
+                    iter_ability.set_scoped_player_recursive(player);
+                }
                 if per_object {
                     // CR 608.2c: each repetition resolves the choice alone —
                     // the following instruction belongs to the end of the
@@ -4136,6 +4168,7 @@ fn drain_active_repeat_for(state: &mut GameState, events: &mut Vec<GameEvent>) {
                             ability: ability.clone(),
                             tracked_members: tracked_members.clone(),
                             iterated_counter_kinds: iterated_counter_kinds.clone(),
+                            iterated_players: iterated_players.clone(),
                             next_iteration: next,
                             total_iterations,
                             order_fixed,
@@ -7862,6 +7895,13 @@ fn waits_for_resolution_choice(waiting_for: &WaitingFor) -> bool {
             // CR 608.2c: riders run after the choice.
             | WaitingFor::EmpowerJaceChoice { .. }
             | WaitingFor::MemberOrderChoice { .. }
+            // CR 700.3 + CR 608.2c: the instructions after a pile choice
+            // ("Look at the cards in the other pile. You may cast a spell from
+            // among them…" — Abstract Performance) act on the piles as chosen,
+            // so they wait for the partition and the choice.
+            | WaitingFor::SeparatePilesChooseOpponent { .. }
+            | WaitingFor::SeparatePilesPartition { .. }
+            | WaitingFor::SeparatePilesChoice { .. }
     )
 }
 
@@ -15062,7 +15102,8 @@ fn continuous_modification_reads_filter_population(
             cap,
             kind: _,
         } => has_filter(source) || cap.as_ref().is_some_and(has_restriction),
-        ContinuousModification::GrantAllTriggeredAbilitiesOf { source } => has_filter(source),
+        ContinuousModification::GrantAllTriggeredAbilitiesOf { source }
+        | ContinuousModification::GrantKeywordsOfKind { source, .. } => has_filter(source),
         ContinuousModification::SetDynamicPower { value } => has_quantity(value),
         ContinuousModification::SetDynamicToughness { value } => has_quantity(value),
         ContinuousModification::SetPowerDynamic { value } => has_quantity(value),
@@ -16525,6 +16566,7 @@ fn scope_keeps_scoped_whole_hand_shuffle_local(scope: &PlayerFilter) -> bool {
         | PlayerFilter::DefendingPlayer
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -16543,6 +16585,7 @@ fn scope_keeps_scoped_whole_hand_shuffle_local(scope: &PlayerFilter) -> bool {
         | PlayerFilter::OpponentAttacked { .. }
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         // Resolution-local ledgers ("… this way") and linked-exile piles.
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
@@ -16550,6 +16593,7 @@ fn scope_keeps_scoped_whole_hand_shuffle_local(scope: &PlayerFilter) -> bool {
         | PlayerFilter::VotedFor { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner
+        | PlayerFilter::SourceChosenPlayers { .. }
         // Per-candidate board / scalar comparisons.
         | PlayerFilter::ControlsCount { .. }
         | PlayerFilter::PlayerAttribute { .. } => true,
@@ -20037,9 +20081,11 @@ fn player_filter_references_tracked_set(filter: &PlayerFilter) -> bool {
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -20061,6 +20107,9 @@ fn player_filter_references_tracked_set(filter: &PlayerFilter) -> bool {
         // CR 608.2c: PlayerAttribute carries a QuantityRef (attr) and a
         // QuantityExpr (value) that can reference the chain's tracked set.
         // Recurse into both.
+        PlayerFilter::SourceChosenPlayers { except } => except
+            .as_deref()
+            .is_some_and(player_filter_references_tracked_set),
         PlayerFilter::PlayerAttribute { attr, value, .. } => {
             quantity_ref_references_tracked_set(attr)
                 || quantity_expr_references_tracked_set(value)
@@ -20790,6 +20839,23 @@ fn affected_objects_from_events(
         // CR 701.15a: the creatures actually goaded.
         Effect::GoadAll { .. } if is_sole_chain_producer(state, ability) => {
             goad::goad_targets(state, ability)
+        }
+        // CR 701.15a + CR 608.2c: a targeted goad ("goad up to one target
+        // creature that opponent controls … the total power of creatures goaded
+        // this way") names its declared targets still on the battlefield. One
+        // the same player had already goaded is included: CR 701.15d adds no
+        // new requirement, but the creature is goaded by that player once the
+        // instruction completes. A target that left is not goaded (CR 701.15a).
+        Effect::Goad { .. } if is_sole_chain_producer(state, ability) => {
+            goad::goad_targets(state, ability)
+                .into_iter()
+                .filter(|id| {
+                    state
+                        .objects
+                        .get(id)
+                        .is_some_and(|obj| obj.zone == Zone::Battlefield)
+                })
+                .collect()
         }
         // CR 611.2c covers a controller change in the same sentence it covers a
         // characteristic change, so `GiveControl` publishes on the identical
@@ -23499,6 +23565,37 @@ fn target_occurrence_iteration_members(
     Some(members)
 }
 
+/// CR 608.2c + CR 109.5: the players of a "for each <players>, <instruction
+/// about that player>" repetition, in the order the count enumerates them.
+/// Applies only to a `PlayerCount` repeat with no `player_scope` (a scoped
+/// repeat binds its seats through the scope driver) whose repeated chain names
+/// the iterated player (`ScopedPlayer` — "that opponent"): Furygale Flocking's
+/// "For each opponent, create two … tokens … that attack that opponent this
+/// turn if able." Each repetition binds its player as the scoped player only;
+/// the instruction's actor stays the controller ("you" create the tokens).
+fn iterated_player_members(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    effective: &ResolvedAbility,
+) -> Option<Vec<PlayerId>> {
+    let Some(QuantityExpr::Ref {
+        qty: QuantityRef::PlayerCount { filter },
+    }) = &ability.repeat_for
+    else {
+        return None;
+    };
+    let names_iterated_player = std::iter::successors(Some(effective), |node| {
+        node.sub_ability.as_deref()
+    })
+    .any(node_references_scoped_player);
+    if ability.player_scope.is_some() || !names_iterated_player {
+        return None;
+    }
+    Some(crate::game::quantity::player_count_matching_ids_for_ability(
+        state, filter, effective,
+    ))
+}
+
 /// CR 608.2c: whether the repeated chain reads the iterated target — in its
 /// own effect or in a later step ("exile the top card of your library, then ~
 /// deals damage … to that permanent or player"). The member-driven loop
@@ -25414,6 +25511,7 @@ fn drive_repeat_for_outermost(
                         ability: Box::new(resume),
                         tracked_members: Vec::new(),
                         iterated_counter_kinds: Vec::new(),
+                        iterated_players: Vec::new(),
                         next_iteration,
                         total_iterations: base_iterations,
                         order_fixed: None,
@@ -31366,6 +31464,7 @@ fn reset_top_level_resolution_state(state: &mut GameState) {
     // players who acted in the current resolution.
     state.player_actions_this_way.clear();
     state.settled_discards_this_way = None;
+    state.die_rolls_this_way = None;
 }
 
 /// The per-resolution counters `resolve_ability_chain` keeps for a top-level
@@ -34494,6 +34593,9 @@ fn resolve_chain_body(
             if target_occurrence_members.is_some() {
                 member_driven = true;
             }
+            // CR 608.2c + CR 109.5: "for each opponent, <instruction about that
+            // opponent>" binds each repetition's player as the scoped player.
+            let iterated_players = iterated_player_members(state, ability, effective);
             let iter_tracked_members: Vec<ObjectId> = match &ability.repeat_for {
                 _ if target_occurrence_members.is_some() => Vec::new(),
                 // CR 707.10 + CR 608.2b + CR 608.2c: iterate the parent slot's legal
@@ -34705,6 +34807,9 @@ fn resolve_chain_body(
             // resolve to 0 and the loop to never execute (Torment of Hailfire bug).
             let base_iterations = if let Some(members) = &target_occurrence_members {
                 members.len()
+            } else if let Some(players) = &iterated_players {
+                // CR 608.2c: count and bindings come from one enumeration.
+                players.len()
             } else if member_driven {
                 iter_tracked_members.len()
             } else if kind_driven {
@@ -34763,6 +34868,7 @@ fn resolve_chain_body(
                         ability: Box::new(template),
                         tracked_members: iter_tracked_members.clone(),
                         iterated_counter_kinds: Vec::new(),
+                        iterated_players: Vec::new(),
                         next_iteration: 0,
                         total_iterations: iterations,
                         order_fixed: Some(0),
@@ -34859,6 +34965,7 @@ fn resolve_chain_body(
                             ability: Box::new(resume_ability),
                             tracked_members: iter_tracked_members.clone(),
                             iterated_counter_kinds: iterated_counter_kinds.clone(),
+                            iterated_players: iterated_players.clone().unwrap_or_default(),
                             next_iteration: iteration,
                             total_iterations: iterations,
                             order_fixed,
@@ -34891,12 +34998,22 @@ fn resolve_chain_body(
                     .and_then(|members| members.get(iteration));
                 let is_replacement_added_copy =
                     replacement_added_copy_start.is_some_and(|start| iteration >= start);
+                let player_member = iterated_players
+                    .as_ref()
+                    .and_then(|players| players.get(iteration))
+                    .copied();
                 let iter_effective: &ResolvedAbility = if member.is_some()
                     || target_member.is_some()
+                    || player_member.is_some()
                     || is_replacement_added_copy
                     || kind_driven
                 {
                     iter_ability = effective.clone();
+                    // CR 608.2c + CR 109.5: this repetition's player is "that
+                    // player"; the actor is unchanged.
+                    if let Some(player) = player_member {
+                        iter_ability.set_scoped_player_recursive(player);
+                    }
                     // A per-object choice names no parent target: its
                     // member keys the answer, not a target.
                     if let Some(member) = member.filter(|_| !per_object) {
@@ -35175,6 +35292,7 @@ fn resolve_chain_body(
                                 // counter kinds so each resumed iteration rebinds
                                 // its dynamic branch (empty for non-kind loops).
                                 iterated_counter_kinds: iterated_counter_kinds.clone(),
+                                iterated_players: iterated_players.clone().unwrap_or_default(),
                                 next_iteration,
                                 total_iterations: iterations,
                                 order_fixed,
@@ -41135,6 +41253,15 @@ fn scoped_player_matches_filter(
         PlayerFilter::Controller => candidate == controller,
         // CR 108.3: the owner of the ability's source.
         PlayerFilter::SourceOwner => source_owner(state, ability) == Some(candidate),
+        // CR 607.2d + CR 608.2h: a player the source's linked choice named,
+        // unless `except` names it too.
+        PlayerFilter::SourceChosenPlayers { except } => {
+            crate::game::game_object::source_chosen_players(state, ability.source_id)
+                .contains(&candidate)
+                && !except.as_deref().is_some_and(|except| {
+                    scoped_player_matches_filter(state, ability, candidate, except)
+                })
+        }
         // CR 102.2 / CR 102.3: "opponent" is a game-topology relation, not raw
         // player-ID inequality. In team multiplayer, a teammate is neither the
         // controller nor an opponent.
@@ -41198,10 +41325,12 @@ fn scoped_player_matches_filter(
         | PlayerFilter::OpponentAttacked { .. }
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
         | PlayerFilter::OpponentOfTriggeringPlayer
@@ -54441,6 +54570,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         });
         let ability = ResolvedAbility::new(
             Effect::Draw {
@@ -64418,6 +64548,7 @@ mod tests {
             ability: Box::new(template),
             tracked_members: vec![],
             iterated_counter_kinds: vec![],
+            iterated_players: Vec::new(),
             next_iteration: 1,
             total_iterations: 2,
             order_fixed: None,
@@ -64565,6 +64696,7 @@ mod tests {
             ability: Box::new(iter_ability),
             tracked_members: vec![],
             iterated_counter_kinds: vec![],
+            iterated_players: Vec::new(),
             next_iteration: 1,
             total_iterations: 3,
             order_fixed: None,
@@ -80406,6 +80538,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
 
         // Gate and action: stamped on the gated descendant.
@@ -82671,6 +82804,7 @@ mod entry_observation_settlement_tests {
             ability: Box::new(ability),
             tracked_members: Vec::new(),
             iterated_counter_kinds: Vec::new(),
+            iterated_players: Vec::new(),
             next_iteration: 1,
             total_iterations: 2,
             order_fixed: None,
@@ -84640,6 +84774,7 @@ mod resolution_progress_contract_tests {
             ability: Box::new(iteration),
             tracked_members: vec![],
             iterated_counter_kinds: vec![],
+            iterated_players: Vec::new(),
             next_iteration: 1,
             total_iterations: 3,
             order_fixed: None,

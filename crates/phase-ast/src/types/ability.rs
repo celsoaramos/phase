@@ -3409,6 +3409,43 @@ pub struct ResolutionCastWindow {
     /// this way; `None` when the clause states no total cap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_total_mv: Option<u32>,
+    /// CR 608.2c + CR 108.3: Most spells castable this way from among the cards
+    /// any one player owns — "for each player, you may cast a card that player
+    /// milled this way" (The Ur-Sphinx) is one per owner. `None` when the
+    /// clause bounds no owner's share.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_per_owner: Option<u8>,
+}
+
+/// CR 608.2c + CR 108.3: the per-owner share of a resolution-scoped free-cast
+/// window as it is spent: the printed bound (`ResolutionCastWindow::max_per_owner`)
+/// and the owners of the cards already cast through the window, one entry per
+/// cast. Carried by the window's offer and re-offer so every offer admits only
+/// cards whose owner still has a share left.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PerOwnerCastBudget {
+    pub max: u8,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spent: Vec<PlayerId>,
+}
+
+impl PerOwnerCastBudget {
+    pub fn new(max: u8) -> Self {
+        Self {
+            max,
+            spent: Vec::new(),
+        }
+    }
+
+    /// Whether a card `owner` owns may still be cast through the window.
+    pub fn admits(&self, owner: PlayerId) -> bool {
+        self.spent.iter().filter(|spent| **spent == owner).count() < usize::from(self.max)
+    }
+
+    /// Records one cast of a card `owner` owns.
+    pub fn spend(&mut self, owner: PlayerId) {
+        self.spent.push(owner);
+    }
 }
 
 /// CR 607.2a + CR 608.2c: the population a resolution-scoped cast window may
@@ -3436,6 +3473,7 @@ impl ResolutionCastWindow {
         pool: ResolutionCastPool::CurrentResolution,
         max_casts: None,
         max_total_mv: None,
+        max_per_owner: None,
     };
 
     /// CR 608.2c + CR 202.3: `true` when the clause printed no batch-wide bound
@@ -3447,9 +3485,10 @@ impl ResolutionCastWindow {
         let Self {
             max_casts,
             max_total_mv,
+            max_per_owner,
             ..
         } = self;
-        max_casts.is_none() && max_total_mv.is_none()
+        max_casts.is_none() && max_total_mv.is_none() && max_per_owner.is_none()
     }
 
     /// CR 608.2c: `true` when the clause printed a cap of exactly one cast and
@@ -3459,21 +3498,26 @@ impl ResolutionCastWindow {
         let Self {
             max_casts,
             max_total_mv,
+            max_per_owner,
             ..
         } = self;
-        *max_casts == Some(1) && max_total_mv.is_none()
+        *max_casts == Some(1) && max_total_mv.is_none() && max_per_owner.is_none()
     }
 
     /// A human-readable rendering of the printed bounds, used as the description
     /// of the honest gap node a refusing caller emits. Diagnostic only.
     pub fn describe_bound(&self) -> String {
-        match (self.max_casts, self.max_total_mv) {
+        let batch = match (self.max_casts, self.max_total_mv) {
             (Some(casts), Some(mv)) => {
                 format!("up to {casts} casts with total mana value {mv} or less")
             }
             (Some(casts), None) => format!("up to {casts} casts"),
             (None, Some(mv)) => format!("total mana value {mv} or less"),
             (None, None) => "no printed bound".to_string(),
+        };
+        match self.max_per_owner {
+            Some(share) => format!("{batch}, at most {share} per owner"),
+            None => batch,
         }
     }
 }
@@ -7075,6 +7119,11 @@ pub enum ResolutionCastSuccessAction {
         /// field).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         member_pool: Vec<super::identifiers::ObjectId>,
+        /// CR 608.2c + CR 108.3: the window's per-owner share as spent so far
+        /// ("for each player, you may cast a card that player milled this
+        /// way", The Ur-Sphinx); `None` when the clause bounds no owner's share.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        per_owner: Option<PerOwnerCastBudget>,
     },
 }
 
@@ -7402,7 +7451,9 @@ pub enum WheneverEventExpiry {
     /// backstop (it is not `UntilControllersNextTurn`).
     EndOfCombat,
     /// CR 603.7b + CR 603.7d: The trigger survives intervening turns and expires
-    /// at the specified boundary of the delayed trigger controller's next turn.
+    /// at the specified boundary of a player's next turn — the delayed trigger
+    /// controller's by default, or the player `turn_of` names ("until the end of
+    /// defending player's next turn" — Nuka-Nuke Launcher).
     /// `after` is the symbolic `AfterCreationTurn` at parse time, stamped to
     /// `After(creation_turn)` at delayed-trigger resolution (mirroring
     /// `AtNextPhaseForPlayer.gate`).
@@ -7410,11 +7461,45 @@ pub enum WheneverEventExpiry {
         after: TurnGate,
         #[serde(default, skip_serializing_if = "NextTurnExpiryBoundary::is_start")]
         ends: NextTurnExpiryBoundary,
+        #[serde(default, skip_serializing_if = "NextTurnOwner::is_controller")]
+        turn_of: NextTurnOwner,
     },
     /// CR 603.7b: the stated duration is the whole game — "when each opponent
     /// casts their first spell of the game" (Chancellor of the Annex) triggers
     /// once for each opponent, however many turns later, so no cleanup prunes it.
     ThisGame,
+    /// CR 603.12: a reflexive "whenever <event> this way" — the trigger fires
+    /// once for each matching event of the resolution that created it
+    /// ("Whenever a card is drawn this way" — Explosion of Riches) and ends when
+    /// that resolution's event batch closes, matched or not. Cleanup prunes it
+    /// as a backstop.
+    Reflexive,
+}
+
+/// CR 603.7b + CR 611.2a: whose next turn bounds an `UntilControllersNextTurn`
+/// expiry. Symbolic at parse time and concrete once the delayed trigger exists,
+/// like [`TurnGate`]'s `AfterCreationTurn` -> `After(turn)` split.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum NextTurnOwner {
+    /// "your next turn" — the delayed trigger's controller. DEFAULT; every
+    /// pre-existing card (Kang Dynasty, Season of the Bold) is this owner.
+    #[default]
+    Controller,
+    /// CR 508.5 + CR 508.5a: "defending player's next turn" — the one defending
+    /// player of the attack the creating ability refers to. Parse-time only:
+    /// `effects::delayed_trigger::resolve` binds it to `Player` at creation, and
+    /// creates no trigger when there is no such player.
+    DefendingPlayer,
+    /// The player bound at creation.
+    Player(PlayerId),
+}
+
+impl NextTurnOwner {
+    /// Serde skip-helper: `Controller` is the default and is omitted from JSON,
+    /// so every pre-existing serialized expiry stays byte-identical.
+    pub fn is_controller(&self) -> bool {
+        matches!(self, NextTurnOwner::Controller)
+    }
 }
 
 impl WheneverEventExpiry {
@@ -10537,13 +10622,15 @@ pub enum TargetFilter {
     PlayerMatching {
         player: Box<PlayerFilter>,
     },
-    /// CR 102.1 + CR 103.1: living player seated immediately to controller's
-    /// left/right; clockwise turn order, right = previous seat; resolved
-    /// against `state.seat_order`. The recipient is computed at the resolver
-    /// (`game::players::neighbor`), never selected as an interactive target
-    /// slot.
+    /// CR 102.1 + CR 103.1: living player seated immediately to the `anchor`
+    /// player's left/right; clockwise turn order, right = previous seat;
+    /// resolved against `state.seat_order`. The recipient is computed at the
+    /// resolver (`game::players::neighbor`), never selected as an interactive
+    /// target slot.
     Neighbor {
         direction: SeatDirection,
+        #[serde(default, skip_serializing_if = "NeighborAnchor::is_controller")]
+        anchor: NeighborAnchor,
     },
     /// CR 115.10 + CR 608.2c: The current player being affected by an
     /// "each player/opponent" instruction during resolution. This is not the
@@ -11453,6 +11540,9 @@ pub fn player_filter_contains(filter: &PlayerFilter, leaf: &dyn Fn(&TargetFilter
         // The excluded players are themselves a player filter, which can box
         // a `TargetFilter` of its own (e.g. `ControlsCount { filter }`).
         PlayerFilter::AllExcept { exclude, .. } => player_filter_contains(exclude, leaf),
+        PlayerFilter::SourceChosenPlayers { except } => except
+            .as_deref()
+            .is_some_and(|except| player_filter_contains(except, leaf)),
         // Leaves: no nested `TargetFilter`. `PlayerAttribute`'s `QuantityRef` /
         // `QuantityExpr` and `ControlsCount.count` are quantities, which the
         // scope rule on `filter_contains` assigns to the operand-closed twin.
@@ -11466,12 +11556,14 @@ pub fn player_filter_contains(filter: &PlayerFilter, leaf: &dyn Fn(&TargetFilter
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -11791,6 +11883,9 @@ pub fn player_filter_grammar_any(
         }
         PlayerFilter::TrackedSetPossessor { filter, .. } => filter_grammar_any(filter, visit),
         PlayerFilter::AllExcept { exclude, .. } => player_filter_grammar_any(exclude, visit),
+        PlayerFilter::SourceChosenPlayers { except } => except
+            .as_deref()
+            .is_some_and(|except| player_filter_grammar_any(except, visit)),
         PlayerFilter::AnyOf { filters } => {
             filters.iter().any(|f| player_filter_grammar_any(f, visit))
         }
@@ -11804,12 +11899,14 @@ pub fn player_filter_grammar_any(
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -12593,6 +12690,19 @@ pub fn rewrite_player_filter_props<C>(
             false,
             None,
         ),
+        PlayerFilter::SourceChosenPlayers { except } => {
+            if let Some(except) = except.as_deref_mut() {
+                rewrite_player_filter_props(
+                    except,
+                    rewrite_node,
+                    rewrite,
+                    post_property,
+                    complete,
+                    false,
+                    None,
+                );
+            }
+        }
         PlayerFilter::AnyOf { filters } => filters.iter_mut().for_each(|f| {
             rewrite_player_filter_props(
                 f,
@@ -12614,12 +12724,14 @@ pub fn rewrite_player_filter_props<C>(
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -14063,8 +14175,19 @@ fn effect_target_parent_ref_slots(effect: &Effect) -> Vec<&TargetFilter> {
         Effect::CopyTokenOf {
             target,
             source_filter: None,
+            attach_to,
             ..
-        } if target.is_context_ref() => slots.push(target),
+        } => {
+            // CR 707.2 + CR 303.4f: the copy source and the named host are both
+            // hidden slots, each surfaced iff it is a context ref ("a copy of
+            // that Aura attached to that creature").
+            if target.is_context_ref() {
+                slots.push(target);
+            }
+            if let Some(host) = attach_to.as_ref().filter(|host| host.is_context_ref()) {
+                slots.push(host);
+            }
+        }
         Effect::Token {
             attach_to,
             enters_blocking,
@@ -15362,6 +15485,9 @@ fn player_filter_has_unsupported_selected_ref(player: &PlayerFilter) -> bool {
             exclude,
             relation: _,
         } => player_filter_has_unsupported_selected_ref(exclude),
+        PlayerFilter::SourceChosenPlayers { except } => except
+            .as_deref()
+            .is_some_and(player_filter_has_unsupported_selected_ref),
         PlayerFilter::PlayerAttribute { attr, value, .. } => {
             quantity_ref_has_unsupported_selected_ref(attr)
                 || quantity_expr_has_unsupported_selected_ref(value)
@@ -15377,12 +15503,14 @@ fn player_filter_has_unsupported_selected_ref(player: &PlayerFilter) -> bool {
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -18446,6 +18574,36 @@ impl SeatDirection {
             _ => None,
         }
     }
+
+    /// CR 103.1: the other way around the table.
+    pub fn opposite(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+        }
+    }
+}
+
+/// CR 102.1 + CR 103.1: whose seat a [`TargetFilter::Neighbor`] is measured
+/// from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum NeighborAnchor {
+    /// The resolving ability's controller: "the player to your left".
+    #[default]
+    Controller,
+    /// CR 110.2 + CR 613.1b: as the recipient of a control change, the
+    /// controller of each handed object, measured before any of them changes
+    /// hands. "Each player gains control of a nonland permanent of your choice
+    /// controlled by the player to their right" hands every chosen permanent
+    /// to the player seated to its controller's left (Inniaz, the Gale Force).
+    HandedObjectController,
+}
+
+impl NeighborAnchor {
+    pub fn is_controller(&self) -> bool {
+        matches!(self, Self::Controller)
+    }
 }
 
 /// CR 102.1 + CR 103.1 + CR 707.2: In [`Effect::EachPlayerCopyChosen`], whose
@@ -18750,6 +18908,18 @@ pub enum PlayerFilter {
     },
     /// CR 702.179f: Each player whose speed is tied for the highest speed among players.
     HighestSpeed,
+    /// CR 706.2 + CR 608.2c: players matching `relation` whose die result this
+    /// resolution is tied for the `function` (`Max` "highest" / `Min`
+    /// "lowest") result among every die the resolution rolled — "if one or
+    /// more opponents had the highest result" (Chaos Dragon). Ranked over all
+    /// rollers, then narrowed by `relation`: an opponent tied with the
+    /// controller for highest still matches. A player who rolled several dice
+    /// ranks by their best (`Max`) or worst (`Min`) one. No roll this
+    /// resolution matches no one.
+    DieRollRankThisWay {
+        relation: PlayerRelation,
+        function: AggregateFunction,
+    },
     /// "each player who [verb]ed a card this way" — scoped to players who owned objects
     /// that changed zones in the preceding effect (tracked via `last_zone_changed_ids`).
     ZoneChangedThisWay,
@@ -18777,6 +18947,14 @@ pub enum PlayerFilter {
     /// Not `TriggeringPlayer`, which names the event's player (a zone change's
     /// arrival snapshot, a damage event's damaged player).
     TriggeringSourceController,
+    /// CR 115.1 + CR 603.2: the controller of each object the triggering spell
+    /// targets — the opponent "an opponent controls" names in "whenever you
+    /// cast a spell that targets only a single nonland permanent an opponent
+    /// controls", so that a later "another opponent" (Exterminator Magmarch)
+    /// is an opponent other than this one. Read live from the spell on the
+    /// stack named by `state.current_trigger_event`; names nobody outside a
+    /// spell-cast trigger.
+    TriggeringSpellTargetController,
     /// CR 120.3 + CR 603.2c: Each opponent other than the player identified by
     /// `state.current_trigger_event`. Used by "each other opponent" phrasing on
     /// damage triggers — the triggering opponent has already received the source's
@@ -18919,6 +19097,15 @@ pub enum PlayerFilter {
     /// other than this artifact's owner" (Crown of Doom). Read from the source
     /// live, else from its last known information (CR 608.2h).
     SourceOwner,
+    /// CR 607.2d: the players chosen for the source by its linked "choose two
+    /// players" ability, read from the source live, else from its last known
+    /// information (CR 608.2h). `except` drops the players it names: "the
+    /// other chosen player" is the chosen players except the one damage was
+    /// dealt to (Sower of Discord).
+    SourceChosenPlayers {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        except: Option<Box<PlayerFilter>>,
+    },
     /// CR 102.1 + CR 608.2c: the union of `filters`. A player is in the set iff
     /// some member names it, by that member's own semantics. The dual of
     /// `AllExcept`. Resolved by the ability-aware
@@ -33145,6 +33332,7 @@ fn immediate_modification_target_slot_filter(
         | ContinuousModification::GrantAbility { .. }
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::GrantTrigger { .. }
         | ContinuousModification::GrantReplacement { .. }
         | ContinuousModification::RemoveAllAbilities { .. }
@@ -33903,12 +34091,15 @@ fn quantity_ref_recipient_read_with(
             | PlayerFilter::All
             | PlayerFilter::AllExcept { .. }
             | PlayerFilter::HighestSpeed
+            | PlayerFilter::DieRollRankThisWay { .. }
             | PlayerFilter::ZoneChangedThisWay
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::OwnersOfCardsExiledBySource
             | PlayerFilter::SourceOwner
+            | PlayerFilter::SourceChosenPlayers { .. }
             | PlayerFilter::TriggeringPlayer
             | PlayerFilter::TriggeringSourceController
+            | PlayerFilter::TriggeringSpellTargetController
             | PlayerFilter::OpponentOtherThanTriggering
             | PlayerFilter::OpponentOfTriggeringPlayer
             | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -35306,6 +35497,12 @@ pub enum PileSource {
     /// (Boneyard Parley shape). The eligible set is derived from
     /// `linked_exile_cards_for_source` keyed on the ability's source.
     ExiledThisWay,
+    /// CR 700.3 + CR 406.3: Earlier instructions of the same resolution
+    /// already exiled the cards "in a face-down pile" and "in a face-up pile"
+    /// (Abstract Performance), so there is no partition step: pile A is the
+    /// face-down cards exiled this way and pile B the face-up ones. The
+    /// facing is what names each pile in the card's text.
+    ExiledThisWayByFacing,
 }
 
 /// Default pile source is Battlefield (backward-compatible with Make an Example).
@@ -35455,6 +35652,16 @@ pub enum ChosenGroupMemberMatcher<'a> {
     Or(&'a [TargetFilter]),
     Not(&'a TargetFilter),
     Shared(&'a TargetFilter),
+}
+
+impl TargetFilter {
+    /// CR 102.1 + CR 103.1: the player seated to the controller's left/right.
+    pub fn neighbor(direction: SeatDirection) -> Self {
+        Self::Neighbor {
+            direction,
+            anchor: NeighborAnchor::Controller,
+        }
+    }
 }
 
 impl TargetFilter {
@@ -48544,7 +48751,38 @@ pub enum TriggerConstraint {
     /// the trigger side — used by "when a spell or ability an opponent controls
     /// causes you to discard this card, …" (Guerrilla Tactics, Sand Golem). The
     /// event must carry the cause's source id (e.g. `GameEvent::Discarded.source_id`).
-    EventSourceControlledBy { controller: ControllerRef },
+    /// `perspective` names the player `controller` is read from: the trigger's
+    /// controller by default, or the player who performed the event ("a spell
+    /// or ability causes its controller to shuffle their library").
+    EventSourceControlledBy {
+        controller: ControllerRef,
+        #[serde(
+            default,
+            skip_serializing_if = "EventSourcePerspective::is_trigger_controller"
+        )]
+        perspective: EventSourcePerspective,
+    },
+}
+
+/// CR 109.5: whose point of view a [`TriggerConstraint::EventSourceControlledBy`]
+/// relation is read from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum EventSourcePerspective {
+    /// The trigger's controller ("a spell or ability an opponent controls causes
+    /// you to discard this card").
+    #[default]
+    TriggerController,
+    /// The player who performed the triggering event ("a spell or ability causes
+    /// its controller to shuffle their library": the cause's controller is the
+    /// shuffling player).
+    EventPlayer,
+}
+
+impl EventSourcePerspective {
+    /// `skip_serializing_if` predicate — the default perspective needs no JSON byte.
+    pub fn is_trigger_controller(&self) -> bool {
+        matches!(self, Self::TriggerController)
+    }
 }
 
 /// CR 607.2a: Qualifies the origin of a play by the ability that exiled the card.
@@ -50856,6 +51094,12 @@ pub enum DamageTargetPlayerScope {
     /// replacement source by a linked persisted choice, or a permanent that
     /// player controls for `PlayerOrPermanentsControlledBy`.
     SourceChosenPlayer,
+    /// CR 607.2d + CR 614.1a: "the other chosen player" of a source that chose
+    /// two players, relative to the damage source: the damage source is
+    /// controlled by one chosen player and the recipient is (or, for
+    /// `PlayerOrPermanentsControlledBy`, controls) a different chosen player
+    /// (Bitter Feud).
+    OtherSourceChosenPlayer,
     /// The player this replacement is installed on. Bound to `Specific` at install.
     InstallTarget,
     Specific(PlayerId),
@@ -52362,6 +52606,21 @@ pub enum ContinuousModification {
     GrantAllTriggeredAbilitiesOf {
         source: TargetFilter,
     },
+    /// CR 613.1f + CR 702.14a + CR 702.16a: Grant the affected object **every
+    /// keyword ability of `kind`** that an object matching `source` has — the
+    /// family words of a "the same is true for … landwalk, protection" list
+    /// (Cairn Wanderer, Death-Mask Duplicant, Eater of Virtue): a creature card
+    /// with swampwalk grants swampwalk, one with protection from red grants
+    /// protection from red. The keyword-store mirror of
+    /// `GrantAllActivatedAbilitiesOf` / `GrantAllTriggeredAbilitiesOf`: the set
+    /// is dynamic, so it is expanded in layer 6 into one `AddKeyword` per
+    /// distinct donated keyword. A separate sibling because keywords live in
+    /// their own store (`obj.keywords`) and are selected by family
+    /// (`KeywordKind`), not copied wholesale.
+    GrantKeywordsOfKind {
+        kind: crate::types::keywords::KeywordKind,
+        source: TargetFilter,
+    },
     /// CR 604.1: Grant a triggered ability to the affected object.
     /// Unlike GrantAbility (which pushes to obj.abilities), this pushes to
     /// obj.trigger_definitions so the trigger's event/condition metadata is
@@ -52795,10 +53054,25 @@ mod tests {
                 WheneverEventExpiry::UntilControllersNextTurn {
                     after: TurnGate::AfterCreationTurn,
                     ends,
+                    turn_of: NextTurnOwner::Controller,
                 }
             );
             assert_eq!(serde_json::to_value(expiry).unwrap(), json);
         }
+        let defending = WheneverEventExpiry::UntilControllersNextTurn {
+            after: TurnGate::AfterCreationTurn,
+            ends: NextTurnExpiryBoundary::End,
+            turn_of: NextTurnOwner::DefendingPlayer,
+        };
+        let json = serde_json::to_value(&defending).unwrap();
+        assert_eq!(
+            json["UntilControllersNextTurn"]["turn_of"],
+            "DefendingPlayer"
+        );
+        assert_eq!(
+            serde_json::from_value::<WheneverEventExpiry>(json).unwrap(),
+            defending
+        );
     }
 
     /// F1-T4: the exile-cost count wire contract — sentinels serialize as

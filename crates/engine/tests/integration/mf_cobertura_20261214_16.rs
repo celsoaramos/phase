@@ -279,12 +279,13 @@ fn cruelty_of_gix_chapter_one_discards_only_a_creature_or_planeswalker() {
 
 // ── Cartas bloqueadas nesta rodada ────────────────────────────────────────
 
-/// Chaos Dragon, Misleading Signpost and Wand of Wonder need engine pieces that
-/// do not exist (per-player dice with a per-defender attack ban; reselecting an
-/// attacker's target; a die table that sets X). They keep their gaps.
+/// Misleading Signpost and Wand of Wonder need engine pieces that do not exist
+/// (reselecting an attacker's target; a die table that sets X). They keep their
+/// gaps. Chaos Dragon's per-player dice with a per-defender attack ban now
+/// reads cleanly (played in mf_cobertura_20261218_cel1).
 #[test]
 fn blocked_cards_keep_their_gaps() {
-    assert!(!gaps_with_keywords(
+    assert!(gaps_with_keywords(
         "Chaos Dragon",
         &["Creature"],
         &["Flying", "Haste"],

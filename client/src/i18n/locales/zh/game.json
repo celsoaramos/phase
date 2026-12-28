@@ -1333,7 +1333,8 @@
   "counterRemoval": {
     "removeLabel": "移除",
     "subtitle": "{{source}}有{{count}}个可用。剩余：{{remaining}}",
-    "title": "移除{{counter}}指示物"
+    "title": "移除{{counter}}指示物",
+    "minimum": "至少移除{{min}}个。"
   },
   "counterTooltip": {
     "descriptions": {
@@ -2286,6 +2287,7 @@
         "extraTurn": "一个额外回合",
         "food": "一个食品",
         "tappedFish": "一条已横置的鱼",
+        "octopus": "一只章鱼",
         "treasure": "一个珍宝"
       },
       "pay": "承诺{{gift}}",

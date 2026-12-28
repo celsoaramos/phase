@@ -22,6 +22,27 @@ pub(crate) struct FreeCastWindowRequest {
     /// receives it exactly once. Empty for every window without a rider.
     pub(crate) enters_with_modifications: crate::types::ability::PendingEntersModifications,
     pub(crate) face_policy: crate::types::ability::ResolutionCastFacePolicy,
+    /// CR 608.2c + CR 108.3: the per-owner share, unspent; `None` when the
+    /// clause bounds no owner's share.
+    pub(crate) per_owner: Option<crate::types::ability::PerOwnerCastBudget>,
+}
+
+/// CR 608.2c + CR 108.3: keep only the candidates whose owner still has a
+/// share of a per-owner window left ("for each player, you may cast a card
+/// that player milled this way"). No-op for a window without a per-owner bound.
+pub(in crate::game) fn retain_owner_shares(
+    state: &GameState,
+    candidates: &mut Vec<ObjectId>,
+    per_owner: Option<&crate::types::ability::PerOwnerCastBudget>,
+) {
+    if let Some(budget) = per_owner {
+        candidates.retain(|id| {
+            state
+                .objects
+                .get(id)
+                .is_some_and(|obj| budget.admits(obj.owner))
+        });
+    }
 }
 
 /// Build the exact request for one free cast from a current window.
@@ -45,6 +66,7 @@ pub(in crate::game) fn free_cast_window_resolution_request(
     graveyard_replacement: Option<crate::types::ability::SpellStackToGraveyardReplacement>,
     enters_with_modifications: crate::types::ability::PendingEntersModifications,
     member_pool: Vec<ObjectId>,
+    per_owner: Option<crate::types::ability::PerOwnerCastBudget>,
 ) -> crate::game::casting::ResolutionCastRequest {
     let cleanup = crate::types::ability::ResolutionCastCleanup {
         source_id: face_policy.source_id,
@@ -62,6 +84,7 @@ pub(in crate::game) fn free_cast_window_resolution_request(
                 graveyard_replacement,
                 enters_with_modifications: enters_with_modifications.clone(),
                 member_pool,
+                per_owner,
             },
         delayed_trigger_receipts: Vec::new(),
         // CR 603.2h: a free-cast window is never a CR 603.2h indicated instruction:
@@ -147,6 +170,7 @@ pub fn resolve(
             // Only the `CastFromZone` conversions snapshot one.
             enters_with_modifications: Default::default(),
             face_policy,
+            per_owner: None,
         },
         events,
     )
@@ -168,6 +192,7 @@ pub(crate) fn resolve_with_face_policy(
         graveyard_replacement,
         enters_with_modifications,
         face_policy,
+        per_owner,
     } = request;
 
     // CR 603.3a: Resolve the acting player from the ability's controller (the
@@ -246,8 +271,11 @@ pub(crate) fn resolve_with_face_policy(
         graveyard_replacement.clone(),
         enters_with_modifications.clone(),
         member_pool.clone(),
+        per_owner.clone(),
     );
-    let candidates = eligible_candidates(state, &zones, max_total_mv, &member_pool, &cast_request);
+    let mut candidates =
+        eligible_candidates(state, &zones, max_total_mv, &member_pool, &cast_request);
+    retain_owner_shares(state, &mut candidates, per_owner.as_ref());
 
     events.push(GameEvent::EffectResolved {
         kind: EffectKind::FreeCastFromZones,
@@ -278,6 +306,7 @@ pub(crate) fn resolve_with_face_policy(
             zones,
             graveyard_replacement,
             member_pool,
+            per_owner,
             enters_with_modifications,
         },
     };
@@ -563,6 +592,7 @@ mod tests {
             None,
             Default::default(),
             member_pool.to_vec(),
+            None,
         );
         eligible_candidates(state, zones, max_total_mv, member_pool, &request)
     }
@@ -2146,6 +2176,7 @@ mod tests {
                 graveyard_replacement: None,
                 enters_with_modifications: rider.clone(),
                 face_policy: test_face_policy(instant_sorcery_filter(), source, PlayerId(0)),
+                per_owner: None,
             },
             &mut events,
         )
@@ -2224,6 +2255,7 @@ mod dandan_read_sweep_tests {
             None,
             Default::default(),
             Vec::new(),
+            None,
         );
 
         let candidates = eligible_candidates(&state, &[Zone::Graveyard], None, &[], &request);

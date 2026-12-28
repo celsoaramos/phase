@@ -112,7 +112,13 @@ pub fn resolve(
         // CR 701.24a: Keep the pre-existing EffectResolved → ShuffledLibrary
         // event order while the shared resolved-command authority owns the
         // semantic library permutation and entropy receipt.
-        crate::game::effects::change_zone::shuffle_library(state, target_player, events);
+        // CR 603.2 + CR 109.5: the resolving spell or ability shuffles.
+        crate::game::effects::change_zone::shuffle_library(
+            state,
+            target_player,
+            Some(ability.source_id),
+            events,
+        );
     }
 
     Ok(())

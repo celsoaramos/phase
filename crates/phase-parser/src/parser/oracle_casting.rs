@@ -1202,6 +1202,15 @@ fn parse_timing_restriction(
 ) -> nom::IResult<&str, CastingRestriction, OracleError<'_>> {
     use nom::sequence::preceded;
     alt((
+        // CR 506.1 + CR 509.1: "before combat or during combat before blockers
+        // are declared" (Berserker's Frenzy) is the union of the part of the turn
+        // before the combat phase and the combat steps before the named one —
+        // plainly "before <step>" of the turn's combat. No `DuringCombat` is
+        // emitted, so the window stays open before combat.
+        preceded(
+            (tag("before combat or during combat "), tag("before ")),
+            parse_before_phrase,
+        ),
         preceded(tag("during "), parse_during_phrase),
         preceded(tag("before "), parse_before_phrase),
         preceded(tag("after "), parse_after_phrase),
@@ -1357,6 +1366,28 @@ mod tests {
     use crate::types::keywords::Keyword;
     use crate::types::mana::{ManaColor, ManaCost};
     use crate::types::zones::Zone;
+
+    /// CR 506.1 + CR 509.1: "before combat or during combat before blockers are
+    /// declared" is one window, before the turn's declare blockers step; it does
+    /// not confine the spell to combat.
+    #[test]
+    fn before_combat_or_during_combat_before_a_step_is_one_window() {
+        assert_eq!(
+            parse_casting_restriction_line(
+                "Cast this spell only before combat or during combat before blockers are declared."
+            ),
+            Some(vec![CastingRestriction::BeforeBlockersDeclared])
+        );
+        assert_eq!(
+            parse_casting_restriction_line(
+                "Cast this spell only during combat before blockers are declared."
+            ),
+            Some(vec![
+                CastingRestriction::DuringCombat,
+                CastingRestriction::BeforeBlockersDeclared
+            ])
+        );
+    }
 
     #[test]
     fn conditional_self_payment_reads_the_full_condition_price_and_sentence() {

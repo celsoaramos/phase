@@ -612,7 +612,7 @@ fn v8_library_shuffle_acts_on_the_pile_and_replays() {
     let before = ids(state.library_of(P0));
 
     let mut events = Vec::new();
-    library::resolve_and_apply_library_shuffle(&mut state, P1, &mut events).expect("shuffle");
+    library::resolve_and_apply_library_shuffle(&mut state, P1, None, &mut events).expect("shuffle");
 
     let command = state
         .resolved_rules_journal
@@ -690,8 +690,13 @@ fn v9_library_boundary_by_either_seat_forgets_the_looked_at_pile() {
             );
         }
 
-        library::resolve_and_apply_library_shuffle(runner.state_mut(), shuffler, &mut Vec::new())
-            .expect("shuffle");
+        library::resolve_and_apply_library_shuffle(
+            runner.state_mut(),
+            shuffler,
+            None,
+            &mut Vec::new(),
+        )
+        .expect("shuffle");
 
         for id in &looked_at {
             assert!(
@@ -711,7 +716,7 @@ fn v9_standard_shuffle_keeps_the_other_players_library_knowledge() {
         assert!(runner.state().viewer_knows_card_identity(P0, *id), "reach");
     }
 
-    library::resolve_and_apply_library_shuffle(runner.state_mut(), P1, &mut Vec::new())
+    library::resolve_and_apply_library_shuffle(runner.state_mut(), P1, None, &mut Vec::new())
         .expect("shuffle");
 
     for id in &looked_at {

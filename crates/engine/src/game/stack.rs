@@ -1373,7 +1373,8 @@ fn finish_spell_stack_exit(
             .filter(|obj| obj.zone == Zone::Library)
             .map(|obj| obj.owner)
         {
-            effects::change_zone::shuffle_library(state, owner, events);
+            // CR 720.3d: the resolving Omen spell is what shuffles it in.
+            effects::change_zone::shuffle_library(state, owner, Some(spell_id), events);
         }
     }
 }

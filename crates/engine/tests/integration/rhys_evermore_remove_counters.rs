@@ -477,6 +477,7 @@ fn ai_enumerates_counter_removal_candidates_including_decline() {
         counter_type: None,
         available: vec![(CounterType::Plus1Plus1, 2)],
         max_total: None,
+        min_total: 0,
         pending_effect: Box::new(pending),
         among: None,
     };

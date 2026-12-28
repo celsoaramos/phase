@@ -38,15 +38,15 @@ use crate::types::ability::{
     CounterSourceRider, DamageSource, DelayedTriggerCondition, DelayedTriggerLifetime,
     DieRollModifier, DoublePTMode, Duration, EachDamageRecipient, Effect, EffectOutcomeSignal,
     EffectScope, FilterProp, ForEachCategoryAction, GameRestriction, LetterQuery, LibraryPosition,
-    LibraryShuffleMode, ManaProduction, NameStickerSet, NumberQuality, ObjectProperty, ObjectScope,
-    ObjectSelectionCardinality, ObjectSelectionEligibility, Parity, ParsedCondition,
-    PerpetualModification, PlayerFilter, PlayerRelation, PlayerScope, ProhibitedActivity,
-    ProtectionSourceRead, PtStat, PtValue, PtValueScope, QuantityExpr, QuantityRef,
-    ReplacementCondition, ReplacementDefinition, ReplacementMode, SeatDirection, SharedQuality,
-    SharedQualityRelation, SourceExclusion, SpeedDelta, SpellCastingOption, SpellCastingOptionKind,
-    SpellStackToGraveyardReplacement, StackAbilityKind, StaticCondition, StaticDefinition,
-    TapStateChange, TargetFilter, TriggerCondition, TriggerDefinition, TypeFilter, TypedFilter,
-    ZoneRef,
+    LibraryShuffleMode, ManaProduction, NameStickerSet, NeighborAnchor, NumberQuality,
+    ObjectProperty, ObjectScope, ObjectSelectionCardinality, ObjectSelectionEligibility, Parity,
+    ParsedCondition, PerpetualModification, PlayerFilter, PlayerRelation, PlayerScope,
+    ProhibitedActivity, ProtectionSourceRead, PtStat, PtValue, PtValueScope, QuantityExpr,
+    QuantityRef, ReplacementCondition, ReplacementDefinition, ReplacementMode, SeatDirection,
+    SharedQuality, SharedQualityRelation, SourceExclusion, SpeedDelta, SpellCastingOption,
+    SpellCastingOptionKind, SpellStackToGraveyardReplacement, StackAbilityKind, StaticCondition,
+    StaticDefinition, TapStateChange, TargetFilter, TriggerCondition, TriggerDefinition,
+    TypeFilter, TypedFilter, ZoneRef,
 };
 use crate::types::ability::{CastFromZoneDriver, LingeringCastBudget};
 use crate::types::ability_visit::{ability_tree_any, visit_direct_effect_ability_payloads};
@@ -967,9 +967,19 @@ fn fmt_target(filter: &TargetFilter) -> String {
         TargetFilter::PlayerMatching { player } => {
             format!("player matching {}", fmt_player_filter(player))
         }
-        TargetFilter::Neighbor { direction } => match direction {
+        TargetFilter::Neighbor {
+            direction,
+            anchor: NeighborAnchor::Controller,
+        } => match direction {
             SeatDirection::Left => "player to your left".into(),
             SeatDirection::Right => "player to your right".into(),
+        },
+        TargetFilter::Neighbor {
+            direction,
+            anchor: NeighborAnchor::HandedObjectController,
+        } => match direction {
+            SeatDirection::Left => "player to the left of each object's controller".into(),
+            SeatDirection::Right => "player to the right of each object's controller".into(),
         },
         TargetFilter::TrackedSet { id } => format!("tracked set #{}", id.0),
         TargetFilter::TrackedSetFiltered { id, filter, .. } => {
@@ -2845,6 +2855,22 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 .join(" and ");
         }
         PlayerFilter::HighestSpeed => "each player with the highest speed",
+        PlayerFilter::DieRollRankThisWay { relation, function } => {
+            let who = match relation {
+                PlayerRelation::Controller => "you",
+                PlayerRelation::Opponent => "each opponent",
+                PlayerRelation::All => "each player",
+                PlayerRelation::AttackedByTriggeringPlayer => "each player being attacked",
+                PlayerRelation::Defending => "each defending player",
+            };
+            let rank = match function {
+                AggregateFunction::Max => "highest",
+                AggregateFunction::Min => "lowest",
+                AggregateFunction::Sum => "summed",
+                AggregateFunction::DistinctCardTypes => "distinct-card-type",
+            };
+            return format!("{who} with the {rank} die result this way");
+        }
         PlayerFilter::ZoneChangedThisWay => "each player who changed a card this way",
         // CR 608.2c: the player scope and the action kind both select — "each
         // opponent who discarded this way" is not "you who sacrificed this way".
@@ -2860,10 +2886,22 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
         }
         PlayerFilter::OwnersOfCardsExiledBySource => "owners of cards exiled with source",
         PlayerFilter::SourceOwner => "the source's owner",
+        PlayerFilter::SourceChosenPlayers { except: None } => "the chosen players",
+        PlayerFilter::SourceChosenPlayers {
+            except: Some(except),
+        } => {
+            return format!(
+                "the chosen players other than {}",
+                fmt_player_filter(except)
+            );
+        }
         PlayerFilter::TriggeringPlayer => "the triggering player",
         // Must render distinctly from the triggering player and from the
         // parent target's controller: each names a different player.
         PlayerFilter::TriggeringSourceController => "the triggering object's controller",
+        PlayerFilter::TriggeringSpellTargetController => {
+            "the controller of the triggering spell's target"
+        }
         PlayerFilter::OpponentOtherThanTriggering => "each other opponent",
         PlayerFilter::OpponentOfTriggeringPlayer => "each of that player's opponents",
         PlayerFilter::OpponentOfTriggeringPlayerNotAttacked => {
@@ -6212,9 +6250,18 @@ fn fmt_trigger_constraint(c: &crate::types::ability::TriggerConstraint) -> Strin
         TC::AtClassLevel { level } => format!("at class level {level}"),
         TC::MaxTimesPerTurn { max } => format!("first {max} times each turn"),
         TC::OncePerOpponentPerTurn => "once per opponent per turn".into(),
-        TC::EventSourceControlledBy { controller } => {
-            format!("event source controlled by {}", fmt_controller(controller))
-        }
+        TC::EventSourceControlledBy {
+            controller,
+            perspective,
+        } => match perspective {
+            crate::types::ability::EventSourcePerspective::TriggerController => {
+                format!("event source controlled by {}", fmt_controller(controller))
+            }
+            crate::types::ability::EventSourcePerspective::EventPlayer => format!(
+                "event source controlled by {} (as the event's player)",
+                fmt_controller(controller)
+            ),
+        },
     }
 }
 
@@ -6506,6 +6553,9 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
         }
         ContinuousModification::GrantAllTriggeredAbilitiesOf { source } => {
             format!("grant all triggered abilities of {}", fmt_target(source))
+        }
+        ContinuousModification::GrantKeywordsOfKind { kind, source } => {
+            format!("grant each {kind:?} ability of {}", fmt_target(source))
         }
         ContinuousModification::GrantTrigger { .. } => "grant trigger".into(),
         ContinuousModification::GrantReplacement { .. } => "grant replacement".into(),
@@ -11374,7 +11424,14 @@ fn effective_oracle_lines_for_card(oracle_text: &str, card_name: &str) -> Vec<Ef
         // Check if this line contains a modal header ("choose one —", "choose two.", etc.)
         // Handles standalone headers, triggered modals ("when enters, choose one —"),
         // activated modals ("{cost}: choose one —"), and period-terminated ("choose three.")
-        if is_modal_header_line(&lower) {
+        // CR 706.3a: an outcome row of a roll's table is folded below, even when
+        // its result reads like a modal header ("1—14 | Choose any number of
+        // creatures." — Berserker's Frenzy chooses objects, not modes).
+        let is_table_row = !effective.is_empty()
+            && (is_attraction_line(&lower)
+                || is_level_effect_line(&lower)
+                || is_em_dash_die_result_row_line(stripped));
+        if is_modal_header_line(&lower) && !is_table_row {
             effective.push(EffectiveOracleLine {
                 index,
                 text: stripped.to_owned(),
@@ -11402,11 +11459,7 @@ fn effective_oracle_lines_for_card(oracle_text: &str, card_name: &str) -> Vec<Ef
         // fully parsed roll is not counted as N+1 lines against 1 root. The
         // `!effective.is_empty()` guard keeps a row that opens a card (no header to
         // belong to) countable.
-        if !effective.is_empty()
-            && (is_attraction_line(&lower)
-                || is_level_effect_line(&lower)
-                || is_em_dash_die_result_row_line(stripped))
-        {
+        if is_table_row {
             continue;
         }
 
@@ -14164,6 +14217,8 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
             ("OpponentAttackingEnchantedPlayer", Handled)
         }
         PlayerFilter::HighestSpeed => ("HighestSpeed", Handled),
+        // CR 706.2: resolved by `players::has_die_roll_rank_this_way`.
+        PlayerFilter::DieRollRankThisWay { .. } => ("DieRollRankThisWay", Handled),
         // CR 109.4: the ability's controller alone. Resolved by
         // `speed_effects::players_for_filter` and `matches_player_scope`.
         PlayerFilter::Controller => ("Controller", Handled),
@@ -14171,10 +14226,15 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
         PlayerFilter::PerformedActionThisWay { .. } => ("PerformedActionThisWay", Handled),
         PlayerFilter::OwnersOfCardsExiledBySource => ("OwnersOfCardsExiledBySource", Handled),
         PlayerFilter::SourceOwner => ("SourceOwner", Handled),
+        PlayerFilter::SourceChosenPlayers { .. } => ("SourceChosenPlayers", Handled),
         PlayerFilter::TriggeringPlayer => ("TriggeringPlayer", Handled),
         // CR 608.2h: resolved by `matches_player_scope` through
         // `targeting::event_referent_controller`.
         PlayerFilter::TriggeringSourceController => ("TriggeringSourceController", Handled),
+        // CR 115.1: resolved by `matches_player_scope` from the triggering spell's targets.
+        PlayerFilter::TriggeringSpellTargetController => {
+            ("TriggeringSpellTargetController", Handled)
+        }
         PlayerFilter::OpponentOtherThanTriggering => ("OpponentOtherThanTriggering", Handled),
         PlayerFilter::OpponentOfTriggeringPlayer => ("OpponentOfTriggeringPlayer", Handled),
         // CR 506.2 + CR 508.6: count-only filter resolved by `resolve_player_count`
@@ -17883,15 +17943,10 @@ mod tests {
     /// trigger on their changes.
     #[test]
     fn printed_scoped_producers_off_the_allowlist_are_unsupported() {
+        // Inniaz, the Gale Force left this list: its handoff now parses as one
+        // per-player choice by the controller followed by a single `GiveControl`
+        // to each object's seat neighbor, with no player-scoped fan-out.
         for (name, types, text) in [
-            (
-                "Inniaz, the Gale Force",
-                "Creature",
-                "Flying\n{2}{W/U}: Attacking creatures with flying get +1/+1 until end of turn. \
-                 ({W/U} can be paid with either {W} or {U}.)\nWhenever three or more creatures \
-                 you control with flying attack, each player gains control of a nonland \
-                 permanent of your choice controlled by the player to their right.",
-            ),
             (
                 "Aminatou, the Fateshifter",
                 "Planeswalker",
@@ -24200,6 +24255,19 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         assert!(
             missing.is_empty(),
             "outcome rows are covered by the ability their header produced: {missing:?}"
+        );
+    }
+
+    /// CR 706.3a: a row whose result opens with "Choose any number of …" is
+    /// still a row of the table, not a modal header (Berserker's Frenzy).
+    #[test]
+    fn an_outcome_row_that_chooses_objects_folds_into_its_header() {
+        assert_eq!(
+            effective_oracle_lines(
+                "Roll two d20 and ignore the lower roll.\n1\u{2014}14 | Choose any number of creatures. They block this turn if able.\n15\u{2014}20 | You choose which creatures block this turn and how those creatures block."
+            )
+            .len(),
+            1
         );
     }
 

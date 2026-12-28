@@ -19001,24 +19001,29 @@ pub(crate) fn resolution_spell_face_admission(
     object_id: ObjectId,
     policy: &crate::types::ability::ResolutionCastFacePolicy,
 ) -> ResolutionSpellFaceLegality {
-    let [front, back] = map_prospective_spell_faces(state, object_id, |projected, object, zone| {
-        let context = super::filter::FilterContext::from_source_with_controller(
-            policy.source_id,
-            policy.controller,
-        );
-        super::filter::matches_target_filter_for_zone(
-            projected,
-            object_id,
-            zone,
-            &policy.filter,
-            &context,
-        ) && cast_permission_constraint_allows_cast(
-            projected,
-            object,
-            &policy.constraint,
-            Some(object.spell_mana_value()),
-        )
-    });
+    // CR 406.3a + CR 406.3b: a face-down exiled card is turned face up just
+    // before it is cast, and only a player allowed to look at it may cast it,
+    // so the projection reads the spell it becomes for that player.
+    let caster = Some(policy.controller);
+    let [front, back] =
+        map_prospective_spell_faces(state, object_id, caster, |projected, object, zone| {
+            let context = super::filter::FilterContext::from_source_with_controller(
+                policy.source_id,
+                policy.controller,
+            );
+            super::filter::matches_target_filter_for_zone(
+                projected,
+                object_id,
+                zone,
+                &policy.filter,
+                &context,
+            ) && cast_permission_constraint_allows_cast(
+                projected,
+                object,
+                &policy.constraint,
+                Some(object.spell_mana_value()),
+            )
+        });
     ResolutionSpellFaceLegality {
         front: front.unwrap_or(false),
         back: back.unwrap_or(false),
@@ -19034,10 +19039,12 @@ pub(crate) fn resolution_spell_face_mana_values(
     state: &GameState,
     object_id: ObjectId,
 ) -> Vec<u32> {
-    map_prospective_spell_faces(state, object_id, |_, object, _| object.spell_mana_value())
-        .into_iter()
-        .flatten()
-        .collect()
+    map_prospective_spell_faces(state, object_id, None, |_, object, _| {
+        object.spell_mana_value()
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// Run `read` on each prospective spell face of `object_id` (front, then the
@@ -19045,14 +19052,23 @@ pub(crate) fn resolution_spell_face_mana_values(
 /// clone with that face chosen. A face that isn't available, that is an
 /// aftermath half outside a graveyard (CR 702.127a), or that can't enter the
 /// cast path yields `None`.
+///
+/// `caster`: the player who would cast it. A card exiled face down that this
+/// player may look at is projected face up (CR 406.3a + CR 406.3b).
 fn map_prospective_spell_faces<T>(
     state: &GameState,
     object_id: ObjectId,
+    caster: Option<PlayerId>,
     mut read: impl FnMut(&GameState, &crate::game::game_object::GameObject, Zone) -> T,
 ) -> [Option<T>; 2] {
     let Some(original) = state.objects.get(&object_id) else {
         return [None, None];
     };
+    let turn_face_up = original.zone == Zone::Exile
+        && original.face_down
+        && caster.is_some_and(|player| {
+            crate::game::exile_links::look_link_admits(state, object_id, player)
+        });
     let may_choose_back = resolution_spell_face_choice_available(original);
     [false, true].map(|back_face| {
         if back_face && !may_choose_back {
@@ -19064,6 +19080,9 @@ fn map_prospective_spell_faces<T>(
                 .objects
                 .get_mut(&object_id)
                 .expect("projected object persists");
+            if turn_face_up {
+                object.face_down = false;
+            }
             if back_face {
                 simulate_chosen_split_spell_back_face(object);
             } else {
@@ -26395,6 +26414,7 @@ fn transient_preserves_cast_offer_targets(
             | AddKeyword { .. }
             | GrantAllActivatedAbilitiesOf { .. }
             | GrantAllTriggeredAbilitiesOf { .. }
+            | GrantKeywordsOfKind { .. }
             | GrantTrigger { .. }
             | GrantReplacement { .. }
             | RemoveAllAbilities { .. }
@@ -40832,6 +40852,9 @@ fn player_filter_reads_chosen_target(filter: &PlayerFilter, read: TargetRead) ->
         | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. } => true,
         PlayerFilter::AllExcept { exclude, .. } => player_filter_reads_chosen_target(exclude, read),
+        PlayerFilter::SourceChosenPlayers { except } => except
+            .as_deref()
+            .is_some_and(|except| player_filter_reads_chosen_target(except, read)),
         PlayerFilter::AnyOf { filters } => filters
             .iter()
             .any(|f| player_filter_reads_chosen_target(f, read)),
@@ -40859,12 +40882,14 @@ fn player_filter_reads_chosen_target(filter: &PlayerFilter, read: TargetRead) ->
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked

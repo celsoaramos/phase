@@ -1144,6 +1144,10 @@ pub struct ResolvedLibraryShuffleCommand {
     pub pre_word_pos: u128,
     pub post_word_pos: u128,
     pub cause: RulesExecutionNodeRef,
+    /// CR 603.2 + CR 109.5: the spell or ability whose instruction shuffled
+    /// the library, carried into the replayed `ShuffledLibrary` event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<ObjectId>,
 }
 
 /// CR 613.7k: one retained sticker's renewal, in prior relative timestamp order.
@@ -4722,6 +4726,7 @@ mod tests {
             pre_word_pos: 7,
             post_word_pos: 7,
             cause,
+            source_id: None,
         };
         assert_eq!(validate_library_shuffle_receipt(&receipt), Ok(()));
         journal.record_library_shuffle(receipt.clone()).unwrap();
@@ -4782,6 +4787,7 @@ mod tests {
                 pre_word_pos: 7,
                 post_word_pos: 11,
                 cause,
+                source_id: None,
             })
             .unwrap();
         assert_eq!(

@@ -914,6 +914,44 @@ pub fn check_fizzle(original_targets: &[TargetRef], legal_targets: &[TargetRef])
     legal_targets.is_empty()
 }
 
+/// CR 603.4: the trigger event an intervening-if or a resolving trigger reads —
+/// the detection-time candidate while a trigger condition is being checked
+/// (`state.current_trigger_event` is not yet set then), else the event of the
+/// trigger now resolving.
+fn current_or_detection_trigger_event(state: &GameState) -> Option<GameEvent> {
+    crate::game::quantity::detection_trigger_event().or_else(|| state.current_trigger_event.clone())
+}
+
+/// CR 115.1 + CR 603.2: the controllers of the objects the spell that triggered
+/// the current `SpellCast` event targets — "an opponent controls" in "a spell
+/// that targets only a single nonland permanent an opponent controls", which a
+/// later "another opponent" excludes (Exterminator Magmarch). Empty outside a
+/// spell-cast trigger. A targeted object that left the battlefield answers with
+/// its last known controller.
+pub(crate) fn triggering_spell_target_controllers(state: &GameState) -> Vec<PlayerId> {
+    let Some(GameEvent::SpellCast { object_id, .. }) = current_or_detection_trigger_event(state)
+    else {
+        return Vec::new();
+    };
+    let Some(targets) = super::restrictions::triggering_spell_targets(state, object_id) else {
+        return Vec::new();
+    };
+    let mut controllers = Vec::new();
+    for target in targets {
+        let TargetRef::Object(id) = target else {
+            continue;
+        };
+        if let Some(controller) =
+            crate::game::ability_utils::last_known_permanent_controller(state, id)
+        {
+            if !controllers.contains(&controller) {
+                controllers.push(controller);
+            }
+        }
+    }
+    controllers
+}
+
 /// CR 115.1 + CR 707.10: True when `candidate_id` could be chosen as a target of
 /// the spell that triggered the current `SpellCast` event (Zada copy-count
 /// filter), or of the ability whose targeting triggered the current
@@ -922,13 +960,13 @@ pub(crate) fn object_could_be_targeted_by_triggering_spell(
     state: &GameState,
     candidate_id: ObjectId,
 ) -> bool {
-    let Some(event) = state.current_trigger_event.as_ref() else {
+    let Some(event) = current_or_detection_trigger_event(state) else {
         return false;
     };
-    let Some(spell_id) = extract_source_from_event(event) else {
+    let Some(spell_id) = extract_source_from_event(&event) else {
         return false;
     };
-    let spell_ability = match event {
+    let spell_ability = match &event {
         GameEvent::SpellCast { controller, .. } => {
             triggering_spell_resolved_ability(state, spell_id, *controller)
         }
@@ -9434,6 +9472,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         let result = extract_player_from_event(&event, &state);
         assert_eq!(result, Some(PlayerId(1)));

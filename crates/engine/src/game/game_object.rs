@@ -5324,6 +5324,34 @@ pub(crate) fn source_chosen_player(state: &GameState, source_id: ObjectId) -> Op
         })
 }
 
+/// CR 607.2d + CR 608.2h: every player chosen for `source_id` by its linked
+/// player choices, in choice order — from the live object, else from its last
+/// known information.
+pub(crate) fn source_chosen_players(state: &GameState, source_id: ObjectId) -> Vec<PlayerId> {
+    let players = |attrs: &[ChosenAttribute]| -> Vec<PlayerId> {
+        attrs
+            .iter()
+            .filter_map(|attr| match attr {
+                ChosenAttribute::Player(player) => Some(*player),
+                _ => None,
+            })
+            .collect()
+    };
+    let live = state
+        .objects
+        .get(&source_id)
+        .map(|obj| players(&obj.chosen_attributes))
+        .unwrap_or_default();
+    if !live.is_empty() {
+        return live;
+    }
+    state
+        .lki_cache
+        .get(&source_id)
+        .map(|lki| players(&lki.chosen_attributes))
+        .unwrap_or_default()
+}
+
 /// CR 613.1: rebuild a live replacement store from a characteristic baseline
 /// while carrying forward every still-live resolution-installed effect.
 ///

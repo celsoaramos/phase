@@ -1,9 +1,11 @@
 use crate::game::costs::{self, PaymentFailure, PaymentOutcome};
+use crate::game::filter::{matches_target_filter, FilterContext};
 use crate::game::quantity::resolve_quantity_with_targets;
 use crate::game::targeting::resolve_effect_player_ref;
 use crate::game::{casting, casting_costs};
 use crate::types::ability::{
-    is_pay_any_amount, pay_any_amount_floor, AbilityCost, Effect, QuantityExpr,
+    is_pay_any_amount, pay_any_amount_floor, AbilityCost, CounterCostSelection, Effect,
+    QuantityExpr,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
@@ -12,6 +14,7 @@ use crate::types::game_state::{
 use crate::types::identifiers::ObjectId;
 use crate::types::mana::{ManaCost, ManaCostShard};
 use crate::types::player::PlayerId;
+use crate::types::zones::Zone;
 
 use super::{EffectError, ResolvedAbility};
 
@@ -270,6 +273,39 @@ pub fn resolve(
                 source_id: ability.source_id,
                 pending_mana_ability: None,
             };
+        }
+        // CR 608.2d + CR 609.3: an exact "remove N counters from among <objects>"
+        // paid while resolving (Overseer of Vault 76). The members are the
+        // payer's view of the population; with fewer than N such counters among
+        // them nothing is removed and the payment fails, so a "When you do"
+        // rider doesn't follow. Otherwise the payer distributes exactly N.
+        AbilityCost::RemoveCounter {
+            count,
+            target: Some(population),
+            selection: CounterCostSelection::AmongObjects,
+            ..
+        } => {
+            let filter_ctx = FilterContext::from_ability(&payment_ability);
+            let sources: Vec<ObjectId> =
+                crate::game::targeting::zone_object_ids(state, Zone::Battlefield)
+                    .into_iter()
+                    .filter(|id| {
+                        state
+                            .objects
+                            .get(id)
+                            .is_some_and(|obj| !obj.is_phased_out_permanent())
+                            && matches_target_filter(state, *id, population, &filter_ctx)
+                    })
+                    .collect();
+            if !super::counters::begin_exact_counter_removal_among(
+                state,
+                Box::new(payment_ability),
+                sources,
+                *count,
+                events,
+            ) {
+                state.cost_payment_failed_flag = true;
+            }
         }
         // CR 119.4 + CR 118.3 + CR 119.8: "pay any amount of life" — suspend the
         // chain and surface a `PayAmountChoice` prompt (mirrors the energy "any

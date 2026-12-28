@@ -84,6 +84,7 @@ pub fn player_filter_references_tracked_set(filter: &PlayerFilter) -> bool {
         // published only when `next_sub_needs_tracked_set` reports a consumer.
         PlayerFilter::TrackedSetPossessor { .. } => true,
         PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::DeclaredPlayers { .. }
         | // Reads `last_zone_changed_ids` — a DIFFERENT ledger, unconditionally
         // recomputed after every effect and needing no publication gate.
@@ -104,6 +105,7 @@ pub fn player_filter_references_tracked_set(filter: &PlayerFilter) -> bool {
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
@@ -122,6 +124,9 @@ pub fn player_filter_references_tracked_set(filter: &PlayerFilter) -> bool {
         // The negation wrapper inherits its inner filter's consumption: an
         // "all except <tracked-set possessor>" scope still needs the set.
         PlayerFilter::AllExcept { exclude, .. } => player_filter_references_tracked_set(exclude),
+        PlayerFilter::SourceChosenPlayers { except } => except
+            .as_deref()
+            .is_some_and(player_filter_references_tracked_set),
         // The union needs the set when any member does.
         PlayerFilter::AnyOf { filters } => filters.iter().any(player_filter_references_tracked_set),
     }

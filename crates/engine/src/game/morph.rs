@@ -1269,7 +1269,16 @@ pub fn turn_face_up(
         object_id,
         applied: std::collections::HashSet::new(),
     };
-    let _ = crate::game::replacement::replace_event(state, proposed, events);
+    // CR 614.1e + CR 616.1: an optional "As ~ is turned face up, you may …"
+    // replacement (Gift of Doom), or an ordering among several, asks a player
+    // before it applies. Surface that choice; the turn-up itself is not
+    // prevented, and the choice's resume runs the replacement's actions.
+    if let crate::game::replacement::ReplacementResult::NeedsChoice(choice_player) =
+        crate::game::replacement::replace_event(state, proposed, events)
+    {
+        state.waiting_for =
+            crate::game::replacement::replacement_choice_waiting_for(choice_player, state);
+    }
 
     let incarnation = state.objects.get(&object_id).map(|obj| obj.incarnation);
     events.push(GameEvent::TurnedFaceUp {
@@ -2083,24 +2092,40 @@ mod tests {
     }
 
     #[test]
-    fn turn_face_up_gaps_attach_to_external_target() {
-        // CR 708.11: Gift of Doom's "As ~ is turned face up, you may attach it to
-        // a creature" needs an external host *choice* made during the turn-up,
-        // which the replacement-apply path does not model. It is gapped honestly
-        // (no TurnFaceUp replacement is produced) rather than silently attaching
-        // the Aura to the wrong object — only the self-resolving counter class is
-        // modeled here.
+    fn turn_face_up_models_self_attach_to_a_described_host() {
+        // CR 708.11 + CR 303.4k: Gift of Doom's "As ~ is turned face up, you may
+        // attach it to a creature" names a DESCRIBED host, chosen while the effect
+        // resolves, so it is modeled as a TurnFaceUp replacement whose Attach
+        // carries `TargetChoiceTiming::Resolution` (no targeting window needed).
         let attach = crate::parser::oracle_replacement::parse_replacement_line(
             "As this permanent is turned face up, you may attach it to a creature.",
             "Secret Creature",
-        );
+        )
+        .expect("self-attach turn-face-up replacement should parse");
+        assert_eq!(attach.event, crate::types::ReplacementEvent::TurnFaceUp);
         assert!(
-            !attach
-                .as_ref()
-                .is_some_and(|d| d.event == crate::types::ReplacementEvent::TurnFaceUp),
-            "attach-to-an-external-creature turn-face-up must not be modeled as a \
-             TurnFaceUp replacement (needs a turn-up-time choice)"
+            matches!(
+                attach.mode,
+                crate::types::ability::ReplacementMode::Optional { decline: None }
+            ),
+            "\"you may\" makes the replacement optional"
         );
+        let execute = attach.execute.as_deref().expect("execute");
+        assert!(
+            !execute.optional,
+            "the optionality lives on the replacement"
+        );
+        assert_eq!(
+            execute.target_choice_timing,
+            crate::types::ability::TargetChoiceTiming::Resolution
+        );
+        assert!(matches!(
+            &*execute.effect,
+            crate::types::ability::Effect::Attach {
+                attachment: crate::types::ability::TargetFilter::SelfRef,
+                ..
+            }
+        ));
 
         // The self-resolving counter class IS modeled.
         let counters = crate::parser::oracle_replacement::parse_replacement_line(

@@ -16641,7 +16641,10 @@ fn self_discard_trigger_heads_function_in_graveyard_and_exile() {
         (
             "Guerrilla Tactics",
             "When a spell or ability an opponent controls causes you to discard this card, it deals 4 damage to any target.",
-            Some(TriggerConstraint::EventSourceControlledBy { controller: ControllerRef::Opponent }),
+            Some(TriggerConstraint::EventSourceControlledBy {
+                controller: ControllerRef::Opponent,
+                perspective: Default::default(),
+            }),
         ),
         ("Titanbones, Towering Heart", "When you discard this card, you gain 3 life.", None),
     ] {
@@ -24276,7 +24279,8 @@ fn trigger_opponent_causes_you_to_discard_this_card() {
         def.constraint,
         Some(
             crate::types::ability::TriggerConstraint::EventSourceControlledBy {
-                controller: ControllerRef::Opponent
+                controller: ControllerRef::Opponent,
+                perspective: Default::default(),
             }
         )
     );
@@ -28621,6 +28625,79 @@ fn trigger_zada_full_oracle_copies_for_each_legal_creature_target() {
             panic!("expected Typed ObjectCount filter, got {filter:?}");
         }
     }
+}
+
+/// CR 603.4 + CR 608.2c + CR 707.10e: the intervening-if counts the objects
+/// that spell could target, "choose one of those <objects>" picks among exactly
+/// that count's objects, and the copy targets the remembered pick.
+fn assert_choose_counted_object_then_copy_at_it(def: &TriggerDefinition) -> TypedFilter {
+    let Some(TriggerCondition::QuantityComparison {
+        lhs:
+            QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount { filter: counted },
+            },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    }) = def.condition.as_ref()
+    else {
+        panic!(
+            "expected a presence count intervening-if, got {:?}",
+            def.condition
+        );
+    };
+    let TargetFilter::Typed(counted_typed) = counted else {
+        panic!("expected a typed count filter, got {counted:?}");
+    };
+    assert!(counted_typed
+        .properties
+        .contains(&FilterProp::CouldBeTargetedByTriggeringSpell));
+    let effects = trigger_chain_effects(def);
+    let [Effect::ChooseObjectsIntoTrackedSet {
+        chooser: TargetFilter::Controller,
+        filter: chosen_from,
+        min: 1,
+        max: Some(1),
+        ..
+    }, Effect::RememberCard { .. }, Effect::CopySpell {
+        target: TargetFilter::TriggeringSource,
+        retarget:
+            CopyRetargetPermission::RetargetTo {
+                target: TargetFilter::ChosenCard,
+            },
+        ..
+    }] = effects.as_slice()
+    else {
+        panic!("expected choose -> remember -> copy at the chosen object, got {effects:?}");
+    };
+    assert_eq!(chosen_from, counted);
+    counted_typed.clone()
+}
+
+#[test]
+fn beamsplitter_mage_chooses_another_creature_that_spell_could_target() {
+    let def = parse_trigger_line(
+        "Whenever you cast an instant or sorcery spell that targets only this creature, if you control one or more other creatures that spell could target, choose one of those creatures. Copy that spell. The copy targets the chosen creature.",
+        "Beamsplitter Mage",
+    );
+    let counted = assert_choose_counted_object_then_copy_at_it(&def);
+    assert_eq!(counted.controller, Some(ControllerRef::You));
+    assert!(counted.properties.contains(&FilterProp::Another));
+}
+
+#[test]
+fn exterminator_magmarch_counts_permanents_of_another_opponent() {
+    let def = parse_trigger_line(
+        "Whenever you cast an instant or sorcery spell that targets only a single nonland permanent an opponent controls, if another opponent controls one or more nonland permanents that spell could target, choose one of those permanents. Copy that spell. The copy targets the chosen permanent.",
+        "Exterminator Magmarch",
+    );
+    let counted = assert_choose_counted_object_then_copy_at_it(&def);
+    assert_eq!(counted.controller, None);
+    assert!(counted.properties.contains(&FilterProp::ControllerMatches {
+        player: Box::new(PlayerFilter::AllExcept {
+            exclude: Box::new(PlayerFilter::TriggeringSpellTargetController),
+            relation: PlayerRelation::Opponent,
+        }),
+    }));
 }
 
 /// CR 603.2 + CR 603.3: Thousand-Year Storm's copy count is anchored to the
@@ -54292,4 +54369,41 @@ fn attached_on_leaving_intervening_if_reads_the_attachment_snapshot() {
         "{:?}",
         attack.condition
     );
+}
+
+/// CR 109.5 + CR 603.2 + CR 701.24a: "a spell or ability causes its controller
+/// to shuffle their library" is the shuffle event of any player whose cause
+/// that player controls (`EventPlayer` perspective), and "that player" in the
+/// body is the shuffler: a card-choosing instruction over "their hand" takes the
+/// triggering player as its player scope. The unqualified "causes a player to
+/// shuffle" keeps no constraint.
+#[test]
+fn trigger_cause_controller_shuffle_scopes_that_player() {
+    use crate::types::ability::{EventSourcePerspective, PlayerFilter};
+    let def = parse_trigger_line(
+        "Whenever a spell or ability causes its controller to shuffle their library, that player puts a card from their hand on top of their library.",
+        "Widespread Panic",
+    );
+    assert_eq!(def.mode, TriggerMode::Shuffled);
+    assert_eq!(def.valid_target, Some(TargetFilter::Player));
+    assert_eq!(
+        def.constraint,
+        Some(TriggerConstraint::EventSourceControlledBy {
+            controller: ControllerRef::You,
+            perspective: EventSourcePerspective::EventPlayer,
+        })
+    );
+    let execute = def.execute.as_deref().expect("the body");
+    assert!(matches!(
+        &*execute.effect,
+        Effect::PutAtLibraryPosition { target, .. } if target.uses_scoped_player_controller()
+    ));
+    assert_eq!(execute.player_scope, Some(PlayerFilter::TriggeringPlayer));
+
+    let probe = parse_trigger_line(
+        "Whenever a spell or ability causes a player to shuffle their library, this artifact deals 2 damage to that player.",
+        "Psychogenic Probe",
+    );
+    assert_eq!(probe.mode, TriggerMode::Shuffled);
+    assert_eq!(probe.constraint, None);
 }

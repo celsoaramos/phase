@@ -390,6 +390,36 @@ pub fn performed_action_this_way(
     state.player_actions_this_way.contains(&(player, action))
 }
 
+/// CR 706.2 + CR 608.2c: whether `player` matches `relation` and holds a die
+/// result of this resolution tied for the `function` result among every die
+/// it rolled ("if one or more opponents had the highest result"). A player
+/// ranks by their best (`Max`) or worst (`Min`) die; `Max` and `Min` are the
+/// only rankings, and no roll this resolution matches no one.
+pub fn has_die_roll_rank_this_way(
+    state: &GameState,
+    player: PlayerId,
+    controller: PlayerId,
+    relation: PlayerRelation,
+    function: AggregateFunction,
+) -> bool {
+    let rolls = state.die_rolls_this_way();
+    let pick = |results: &mut dyn Iterator<Item = i32>| match function {
+        AggregateFunction::Max => results.max(),
+        AggregateFunction::Min => results.min(),
+        AggregateFunction::Sum | AggregateFunction::DistinctCardTypes => None,
+    };
+    let Some(rank) = pick(&mut rolls.iter().map(|roll| roll.result)) else {
+        return false;
+    };
+    let own = pick(
+        &mut rolls
+            .iter()
+            .filter(|roll| roll.player == player)
+            .map(|roll| roll.result),
+    );
+    own == Some(rank) && matches_relation(state, player, controller, relation)
+}
+
 /// CR 101.4: APNAP (Active Player, Non-Active Player) ordering.
 ///
 /// Returns living players in APNAP order, starting from the active player

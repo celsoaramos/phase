@@ -4889,11 +4889,13 @@ mod tests {
     /// with no other observable effect.
     #[test]
     fn effective_gift_kind_reports_each_promised_kind() {
+        use crate::types::keywords::GiftTokenKind;
         for kind in [
             GiftKind::Card,
-            GiftKind::Treasure,
-            GiftKind::Food,
-            GiftKind::TappedFish,
+            GiftKind::Token(GiftTokenKind::Treasure),
+            GiftKind::Token(GiftTokenKind::Food),
+            GiftKind::Token(GiftTokenKind::TappedFish),
+            GiftKind::Token(GiftTokenKind::Octopus),
             GiftKind::ExtraTurn,
         ] {
             let mut state = GameState::new_two_player(1);

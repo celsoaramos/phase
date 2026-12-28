@@ -13658,9 +13658,7 @@ mod attach_host_authority_tests {
                 id: TrackedSetId(0),
             },
             TargetFilter::PostReplacementDamageSource,
-            TargetFilter::Neighbor {
-                direction: SeatDirection::Left,
-            },
+            TargetFilter::neighbor(SeatDirection::Left),
             TargetFilter::SpecificPlayer { id: PlayerId(1) },
         ] {
             assert!(

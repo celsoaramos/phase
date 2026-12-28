@@ -6577,6 +6577,8 @@ pub(crate) fn parse_control_conditions(input: &str) -> OracleResult<'_, StaticCo
         parse_control_count_ge_subtype_disjunction,
         // "you control N or more [type]" → QuantityComparison(ObjectCount >= N)
         parse_control_count_ge,
+        // CR 102.2 + CR 115.1: "another opponent controls N or more [type]".
+        parse_another_opponent_control_count_ge,
         // "you control N or fewer [type]" → QuantityComparison(ObjectCount <= N)
         parse_control_count_le,
         // "you control exactly N [type]" → QuantityComparison(ObjectCount == N)
@@ -7255,6 +7257,45 @@ pub fn parse_control_count_ge(input: &str) -> OracleResult<'_, StaticCondition> 
         StaticCondition::QuantityComparison {
             lhs: QuantityExpr::Ref {
                 qty: QuantityRef::ObjectCount { filter },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: n as i32 },
+        },
+    ))
+}
+
+/// CR 102.2 + CR 115.1 + CR 603.4: "another opponent controls N or more
+/// [type]" in a spell-cast trigger's intervening-if (Exterminator Magmarch:
+/// "whenever you cast ... a spell that targets only a single nonland permanent
+/// an opponent controls, if another opponent controls one or more nonland
+/// permanents that spell could target"). "Another" sets aside the opponent the
+/// trigger already named — the controller of the triggering spell's target — so
+/// the counted objects are controlled by an opponent other than that player.
+fn parse_another_opponent_control_count_ge(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = tag("another opponent controls ").parse(input)?;
+    let (rest, n) = parse_ge_threshold(rest)?;
+    let (filter, remainder) = parse_type_phrase_folding(rest.trim_end_matches('.'));
+    let TargetFilter::Typed(mut typed) = filter else {
+        return Err(oracle_err(input));
+    };
+    if typed.controller.is_some() {
+        return Err(oracle_err(input));
+    }
+    typed.properties.push(FilterProp::ControllerMatches {
+        player: Box::new(PlayerFilter::AllExcept {
+            exclude: Box::new(PlayerFilter::TriggeringSpellTargetController),
+            relation: PlayerRelation::Opponent,
+        }),
+    });
+    let consumed = remainder.as_ptr() as usize - input.as_ptr() as usize;
+    Ok((
+        &input[consumed..],
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    // CR 109.4: only the battlefield has controllers.
+                    filter: inject_battlefield_presence(TargetFilter::Typed(typed)),
+                },
             },
             comparator: Comparator::GE,
             rhs: QuantityExpr::Fixed { value: n as i32 },

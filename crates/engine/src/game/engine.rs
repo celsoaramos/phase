@@ -20390,6 +20390,7 @@ fn apply_non_priority_pass_action(
                 source_id,
                 available,
                 max_total,
+                min_total,
                 pending_effect,
                 among,
                 ..
@@ -20407,6 +20408,7 @@ fn apply_non_priority_pass_action(
                     *source_id,
                     available,
                     *max_total,
+                    *min_total,
                     among.clone(),
                     pending_effect.clone(),
                 )

@@ -2584,13 +2584,13 @@ fn parse_tracked_set_noun(input: &str) -> OracleResult<'_, ()> {
 /// CR 608.2c: The participles that name the action which PUBLISHED the chain
 /// tracked set.
 ///
-/// This list is deliberately restricted to the causes the engine actually
-/// stamps (`ThisWayCause::{Exiled, Discarded, Sacrificed, Milled}`, stamped via
-/// `publish_tracked_set_with_causes`). "goaded" is **excluded on purpose**:
-/// `game/effects/goad.rs` publishes no tracked set, so binding "creatures
-/// goaded this way" (Havoc Eater) would aggregate over a stale or empty set and
-/// silently resolve to 0 — a well-typed lie. It stays an honest red until goad
-/// publishes its set.
+/// This list is deliberately restricted to the producers whose population the
+/// engine actually publishes as the chain tracked set: the causes it stamps
+/// (`ThisWayCause::{Exiled, Discarded, Sacrificed, Milled}`, via
+/// `publish_tracked_set_with_causes`) and goad, whose targets
+/// `affected_objects_from_events` publishes (CR 701.15a — Havoc Eater's
+/// "creatures goaded this way"). A participle whose producer publishes nothing
+/// would aggregate over a stale or empty set, so it stays out.
 fn parse_this_way_participle(input: &str) -> OracleResult<'_, ()> {
     value(
         (),
@@ -2599,6 +2599,7 @@ fn parse_this_way_participle(input: &str) -> OracleResult<'_, ()> {
             tag("discarded"),
             tag("sacrificed"),
             tag("milled"),
+            tag("goaded"),
         )),
     )
     .parse(input)
@@ -20099,10 +20100,9 @@ mod tests {
     /// axis is independent of the noun axis; only `exiled` was recognized, so
     /// `discarded` / `sacrificed` fell to honest reds.
     ///
-    /// Restricted to causes the engine actually STAMPS
-    /// (`ThisWayCause::{Exiled,Discarded,Sacrificed,Milled}`). "goaded" is
-    /// deliberately absent — `effects/goad.rs` publishes no tracked set, so
-    /// binding it would resolve against a stale/empty set (a lying-green).
+    /// Restricted to producers whose population the engine actually publishes
+    /// (`ThisWayCause::{Exiled,Discarded,Sacrificed,Milled}`, and goad's
+    /// targets).
     #[test]
     fn tracked_set_anaphor_participle_axis_binds() {
         // Ill-Timed Explosion (discarded), Sword of the Ages / Reign of the
