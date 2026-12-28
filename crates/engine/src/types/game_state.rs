@@ -35805,6 +35805,15 @@ declare_game_state! {
     #[serde(default)]
     #[serde(serialize_with = "crate::types::deterministic_serde::hash_set")]
     pub exile_play_single_use_consumed: HashSet<TrackedSetId>,
+    /// CR 205.2a + CR 608.2c: the per-card-type cast budgets
+    /// (`LingeringCastBudget::OnePerCardType` — Aminatou's Augury), keyed by the
+    /// `ExileWithAltCost::single_use_group` the grant stamped on its cards. A key's
+    /// presence marks the group as a per-type budget (it is written, empty, when
+    /// the grant resolves); its value lists the card types of each spell already
+    /// cast under it. Pruned with `exile_play_single_use_consumed` once the grant
+    /// has no live permission left.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub exile_cast_card_type_budgets: BTreeMap<TrackedSetId, Vec<Vec<CoreType>>>,
     /// CR 601.2a + CR 113.6b: Tracks `OncePerTurn` `StaticMode::ExileCastPermission`
     /// sources that have already had a spell cast through them this turn
     /// (Maralen, Fae Ascendant — "Once each turn, you may cast …"). Keyed by
@@ -47423,6 +47432,7 @@ impl GameState {
             abilities_activated_this_turn_by_player: Box::default(),
             exile_play_permissions_used: HashSet::new(),
             exile_play_single_use_consumed: HashSet::new(),
+            exile_cast_card_type_budgets: BTreeMap::new(),
             exile_cast_permissions_used: HashSet::new(),
             top_of_library_cast_permissions_used: HashSet::new(),
             cards_exiled_with_source_this_turn: HashMap::new(),
@@ -51811,6 +51821,7 @@ impl GameState {
             abilities_activated_this_turn_by_player: _,
             exile_play_permissions_used: _,
             exile_play_single_use_consumed: _,
+            exile_cast_card_type_budgets: _,
             exile_cast_permissions_used: _,
             top_of_library_cast_permissions_used: _,
             cards_exiled_with_source_this_turn: _,
@@ -53500,6 +53511,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         abilities_activated_this_turn_by_player: _,
         exile_play_permissions_used: _,
         exile_play_single_use_consumed: _,
+        exile_cast_card_type_budgets: _,
         exile_cast_permissions_used: _,
         top_of_library_cast_permissions_used: _,
         cards_exiled_with_source_this_turn: _,
@@ -54249,6 +54261,7 @@ impl PartialEq for GameState {
                 == other.abilities_activated_this_turn_by_player
             && self.exile_play_permissions_used == other.exile_play_permissions_used
             && self.exile_play_single_use_consumed == other.exile_play_single_use_consumed
+            && self.exile_cast_card_type_budgets == other.exile_cast_card_type_budgets
             && self.exile_cast_permissions_used == other.exile_cast_permissions_used
             && self.cards_exiled_with_source_this_turn == other.cards_exiled_with_source_this_turn
             && self.first_card_drawn_this_turn == other.first_card_drawn_this_turn

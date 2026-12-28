@@ -3981,7 +3981,8 @@ fn coordinated_exile_play_effect(effect: &Effect) -> Option<Effect> {
                 // "play lands and cast spells" conjunct, which has no budget channel.
                 // Exhaustiveness guard: the typed linked-exile pile does not reach this fold.
                 CastFromZoneDriver::LingeringPermission {
-                    budget: LingeringCastBudget::SharedSingleCast,
+                    budget:
+                        LingeringCastBudget::SharedSingleCast | LingeringCastBudget::OnePerCardType,
                 } => false,
                 CastFromZoneDriver::DuringResolution => false,
             };

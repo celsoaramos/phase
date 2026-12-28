@@ -4617,6 +4617,35 @@ fn detect_dynamic_qty(
     {
         return;
     }
+    // CR 205.2a + CR 608.2c: "for each nonland card type, you may cast a spell
+    // of that type from among the exiled cards" (Aminatou's Augury) bounds the
+    // grant's casts one per card type; its carrier is the cast's
+    // `LingeringCastBudget::OnePerCardType`, not a `QuantityExpr`. Each marker's
+    // own sentence must be that grant.
+    if markers == ["for each "]
+        && cleaned
+            .match_indices("for each ") // allow-noncombinator: swallow detector marker scan on classified text
+            .all(|(idx, _)| {
+                let sentence = cleaned[idx..].split('.').next().unwrap_or_default();
+                crate::parser::oracle_effect::try_parse_one_spell_per_card_type_cast(
+                    &sentence.to_lowercase(),
+                )
+                .is_some()
+            })
+        && evidence.any_effect(|e| {
+            matches!(
+                e,
+                Effect::CastFromZone {
+                    driver: crate::types::ability::CastFromZoneDriver::LingeringPermission {
+                        budget: crate::types::ability::LingeringCastBudget::OnePerCardType,
+                    },
+                    ..
+                }
+            )
+        })
+    {
+        return;
+    }
     // CR 406.3a + CR 611.2a: "For each card exiled this way, the player who
     // exiled it may play it" (Vulcan Mind-Meld) distributes one grant per
     // exiled card; its carrier is the per-object `PermissionGrantee::ObjectExiler`

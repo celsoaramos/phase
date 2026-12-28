@@ -992,6 +992,9 @@ pub fn prune_end_of_turn_casting_permissions(state: &mut GameState) {
     state
         .exile_play_single_use_consumed
         .retain(|group| live_single_use_groups.contains(group));
+    state
+        .exile_cast_card_type_budgets
+        .retain(|group, _| live_single_use_groups.contains(group));
 }
 
 /// CR 500.4 + CR 611.2a: the opening untap prunes casting permissions that

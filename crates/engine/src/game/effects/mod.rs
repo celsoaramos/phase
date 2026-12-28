@@ -20171,11 +20171,22 @@ fn bind_parent_player_targets_for_tracked_set_grantee(
     );
 }
 
+/// Whether `effect` reads the chain's tracked set itself, so a producer's
+/// results must not be forwarded to it as targets.
+///
+/// CR 608.2c + CR 608.2d: "put a land card from among them onto the
+/// battlefield" after an exile of the top cards (Aminatou's Augury) is a
+/// choice of one member matching the filter, made as the instruction
+/// resolves. Forwarding every exiled card as a target would move them all,
+/// whatever their type.
 fn effect_uses_implicit_tracked_set_targets(effect: &Effect) -> bool {
     grant_reads_published_set_only(effect)
         || matches!(
             effect,
-            Effect::GrantCastingPermission {
+            Effect::ChangeZone {
+                target: TargetFilter::TrackedSetFiltered { .. },
+                ..
+            } | Effect::GrantCastingPermission {
                 target: TargetFilter::TrackedSet { .. },
                 ..
             } | Effect::CastCopyOfCard {

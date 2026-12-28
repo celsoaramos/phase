@@ -3301,6 +3301,15 @@ pub enum LingeringCastBudget {
     /// pile card's own cast-from-exile permission, so its printed cap stays
     /// unenforced.
     SharedSingleCast,
+    /// CR 205.2a + CR 608.2c: "for each [nonland] card type, you may cast a spell
+    /// of that type from among [them]" (Aminatou's Augury) — the grant's casts,
+    /// taken together, must admit an assignment of a distinct card type to each
+    /// spell. A spell with several card types is cast as one of them; the
+    /// engine keeps every assignment open rather than asking, so a later cast
+    /// is refused only when no choice of types made at the earlier casts could
+    /// have admitted it. Unlike `SharedSingleCast`, a free grant may carry it:
+    /// a cast under a pile card's own exile permission is not charged.
+    OnePerCardType,
 }
 
 /// CR 608.2g vs CR 118.9: Which casting *mechanism* an `Effect::CastFromZone`
@@ -3559,6 +3568,9 @@ impl CastFromZoneDriver {
                 let supported = match budget {
                     LingeringCastBudget::PerObject => bounds.is_unbounded(),
                     LingeringCastBudget::SharedSingleCast => bounds.is_exactly_one_cast(),
+                    // CR 205.2a: the printed "a spell of that type" is one cast
+                    // per card type, which is the bound this budget counts.
+                    LingeringCastBudget::OnePerCardType => bounds.is_exactly_one_cast(),
                 };
                 supported.then_some(Self::LingeringPermission { budget })
             }

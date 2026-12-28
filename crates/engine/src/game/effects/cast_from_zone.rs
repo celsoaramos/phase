@@ -3532,6 +3532,18 @@ fn record_lingering_permissions(
             state.next_tracked_set_id += 1;
             Some(group)
         }
+        // CR 205.2a + CR 608.2c: a per-card-type budget is safe on a free grant:
+        // a cast elected under a pile card's own exile permission is not charged
+        // (`selected_exile_alt_cost_permission_single_use_group`), and charging
+        // records the spell's types instead of stripping the pile.
+        crate::types::ability::CastFromZoneDriver::LingeringPermission {
+            budget: LingeringCastBudget::OnePerCardType,
+        } => {
+            let group = crate::types::identifiers::TrackedSetId(state.next_tracked_set_id);
+            state.next_tracked_set_id += 1;
+            state.exile_cast_card_type_budgets.insert(group, Vec::new());
+            Some(group)
+        }
         crate::types::ability::CastFromZoneDriver::LingeringPermission { .. }
         | crate::types::ability::CastFromZoneDriver::DuringResolution
         | crate::types::ability::CastFromZoneDriver::ResolutionWindow { .. } => None,

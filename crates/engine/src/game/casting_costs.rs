@@ -19637,6 +19637,13 @@ fn finalize_cast_with_phyrexian_choices_inner(
             player,
             budget_permission_index,
         );
+    // CR 205.2a: the card types a per-card-type budget charges, read while the
+    // card is still where it was cast from.
+    let cast_group_card_types = state
+        .objects
+        .get(&object_id)
+        .map(super::casting::card_type_budget_types)
+        .unwrap_or_default();
 
     // CR 400.7h + CR 614.1a: the stack move can drop the elected permission.
     // Capture its rider from the origin object and attach it to the spell only
@@ -20124,8 +20131,9 @@ fn finalize_cast_with_phyrexian_choices_inner(
     // every other card still in the tracked set so the remaining exiled cards
     // can no longer be cast (Chandra, Hope's Beacon +1: "an instant or sorcery
     // spell" — one total).
+    // CR 205.2a: a per-card-type budget instead records this spell's types.
     if let Some(group) = single_use_play_group.or(single_use_alt_cost_group) {
-        super::casting::consume_single_use_play_from_exile(state, group);
+        super::casting::charge_exile_cast_group(state, group, cast_group_card_types);
     }
 
     // CR 611.2f: Snapshot the spell's effective keywords NOW, while the spell is

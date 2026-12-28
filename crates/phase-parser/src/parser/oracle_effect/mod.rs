@@ -37837,6 +37837,60 @@ pub(crate) fn graveyard_permission_grant(
     }
 }
 
+/// CR 205.2a + CR 608.2c + CR 611.2a: "for each [nonland] card type, you may
+/// cast a spell of that type from among the exiled cards [without paying its
+/// mana cost]" (Aminatou's Augury) — a lingering grant over the pile whose
+/// casts must each take a distinct card type
+/// (`LingeringCastBudget::OnePerCardType`). Lands are never cast, so "nonland"
+/// names the same budget. The stated duration ("until end of turn") is stamped
+/// by the clause-duration seam, which keeps a lingering budget intact.
+#[inline(never)]
+pub(crate) fn try_parse_one_spell_per_card_type_cast(lower: &str) -> Option<Effect> {
+    type E<'a> = OracleError<'a>;
+    let (rest, (_, _, without_paying)) = (
+        (
+            tag::<_, _, E>("for each "),
+            opt(tag("nonland ")),
+            tag("card type, "),
+        ),
+        (
+            opt(tag("you may ")),
+            tag("cast a spell of that type from among "),
+            alt((
+                tag("the exiled cards"),
+                tag("those exiled cards"),
+                tag("those cards"),
+            )),
+        ),
+        opt(alt((
+            tag(" without paying its mana cost"),
+            tag(" without paying their mana costs"),
+        ))),
+    )
+        .parse(lower)
+        .ok()?;
+    let (rest, _) = opt(tag::<_, _, E>(".")).parse(rest).ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    Some(Effect::CastFromZone {
+        caster: TargetFilter::Controller,
+        target: TargetFilter::ExiledBySource,
+        without_paying_mana_cost: without_paying.is_some(),
+        mode: CardPlayMode::Cast,
+        cast_transformed: false,
+        alt_ability_cost: None,
+        constraint: None,
+        duration: None,
+        driver: CastFromZoneDriver::LingeringPermission {
+            budget: LingeringCastBudget::OnePerCardType,
+        },
+        mana_spend_permission: None,
+        additional_cost: None,
+        cast_cost_modifier: None,
+    })
+}
+
 /// CR 115.1a + CR 601.2a + CR 608.2g: Parse a per-opponent graveyard free
 /// cast target. The enclosing `for each opponent` fanout binds the paired
 /// player/object targets on the stack; this clause only provides the typed
@@ -51152,6 +51206,10 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
         .unwrap_or(lower);
 
     if let Some(effect) = try_parse_per_opponent_graveyard_free_cast(lower) {
+        return Some(effect);
+    }
+
+    if let Some(effect) = try_parse_one_spell_per_card_type_cast(lower) {
         return Some(effect);
     }
 

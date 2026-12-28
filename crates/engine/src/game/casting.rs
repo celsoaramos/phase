@@ -5157,10 +5157,12 @@ pub(super) fn exile_alt_cost_permission_supports_cast(
         } => {
             // CR 608.2c + CR 611.2a: a spent shared budget no longer authorizes
             // another cast (the sweep in `consume_single_use_play_from_exile`
-            // strips the siblings; this is the gate for a stale copy).
+            // strips the siblings; this is the gate for a stale copy). A
+            // per-card-type budget admits the cast while the spells cast under
+            // it, this one included, can each take a distinct card type.
             single_use_group
                 .as_ref()
-                .is_none_or(|group| !state.exile_play_single_use_consumed.contains(group))
+                .is_none_or(|group| exile_cast_group_admits(state, *group, obj))
                 && exile_alt_cost_permission_grants_to_player(player, *granted_to)
                 && cast_permission_constraint_allows_cast(state, obj, constraint, resulting_mv)
         }
@@ -6208,6 +6210,95 @@ pub(crate) fn single_use_play_from_exile_group(
 /// independently and is itself zone-agnostic. Both are kept because a stale
 /// permission is visible to anything reading `casting_permissions` directly,
 /// including the AI's legal-action surface.
+/// CR 608.2c + CR 611.2a: whether a grant's shared cast group still admits a
+/// cast of `obj`. A single-cast group admits until it is spent; a per-card-type
+/// group (`LingeringCastBudget::OnePerCardType`) admits while the spells cast
+/// under it, together with `obj`, can each be assigned a distinct card type.
+fn exile_cast_group_admits(state: &GameState, group: TrackedSetId, obj: &GameObject) -> bool {
+    match state.exile_cast_card_type_budgets.get(&group) {
+        Some(spent) => card_type_budget_admits(spent, &card_type_budget_types(obj)),
+        None => !state.exile_play_single_use_consumed.contains(&group),
+    }
+}
+
+/// CR 205.2a: the card types a spell can be cast as under a per-card-type
+/// budget — every card type but land, which is never cast; the legacy tribal
+/// type is kindred (CR 308.3).
+pub(super) fn card_type_budget_types(obj: &GameObject) -> Vec<CoreType> {
+    let mut types: Vec<CoreType> = obj
+        .card_types
+        .core_types
+        .iter()
+        .filter(|core| **core != CoreType::Land)
+        .map(|core| match core {
+            CoreType::Tribal => CoreType::Kindred,
+            other => *other,
+        })
+        .collect();
+    types.sort();
+    types.dedup();
+    types
+}
+
+/// CR 205.2a + CR 608.2c: whether the spells already cast under a per-card-type
+/// budget, together with `candidate`, admit an assignment of a distinct card
+/// type to each spell. A spell with several card types is cast as one of them;
+/// keeping every assignment open is equivalent to the caster choosing the
+/// types that leave the most room, so a cast is refused only when no choice
+/// made at the earlier casts could have admitted it. Bipartite matching by
+/// augmenting paths (at most nine card types).
+pub(crate) fn card_type_budget_admits(spent: &[Vec<CoreType>], candidate: &[CoreType]) -> bool {
+    fn augment(
+        spell: usize,
+        spells: &[&[CoreType]],
+        owner: &mut Vec<(CoreType, usize)>,
+        visited: &mut Vec<CoreType>,
+    ) -> bool {
+        for &core in spells[spell] {
+            if visited.contains(&core) {
+                continue;
+            }
+            visited.push(core);
+            match owner.iter().position(|(owned, _)| *owned == core) {
+                None => {
+                    owner.push((core, spell));
+                    return true;
+                }
+                Some(slot) => {
+                    let holder = owner[slot].1;
+                    if augment(holder, spells, owner, visited) {
+                        owner[slot].1 = spell;
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+    let spells: Vec<&[CoreType]> = spent
+        .iter()
+        .map(Vec::as_slice)
+        .chain(std::iter::once(candidate))
+        .collect();
+    let mut owner = Vec::new();
+    (0..spells.len()).all(|spell| augment(spell, &spells, &mut owner, &mut Vec::new()))
+}
+
+/// CR 608.2c + CR 611.2a: charge a cast to the shared group of the grant that
+/// authorized it. A per-card-type group records the spell's card types
+/// (`card_types`, read before the spell left its zone); a single-cast group is
+/// spent and stripped from the rest of the pile.
+pub(crate) fn charge_exile_cast_group(
+    state: &mut GameState,
+    group: TrackedSetId,
+    card_types: Vec<CoreType>,
+) {
+    match state.exile_cast_card_type_budgets.get_mut(&group) {
+        Some(spent) => spent.push(card_types),
+        None => consume_single_use_play_from_exile(state, group),
+    }
+}
+
 pub(crate) fn consume_single_use_play_from_exile(state: &mut GameState, group: TrackedSetId) {
     state.exile_play_single_use_consumed.insert(group);
     let spent = |permission: &crate::types::ability::CastingPermission| {

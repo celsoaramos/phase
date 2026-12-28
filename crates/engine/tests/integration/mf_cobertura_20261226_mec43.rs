@@ -8167,3 +8167,138 @@ fn chorus_of_the_conclave_has_no_coverage_gaps() {
     )
     .is_empty());
 }
+
+const AMINATOUS_AUGURY: &str = "Exile the top eight cards of your library. You may put a land card from among them onto the battlefield. Until end of turn, for each nonland card type, you may cast a spell of that type from among the exiled cards without paying its mana cost.";
+
+/// Drives the runner through every prompt until P0 holds priority on an empty
+/// stack, accepting each optional choice and picking the first offered card.
+fn settle_with_first_choices(runner: &mut GameRunner) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                GameAction::PassPriority
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .find(|action| !matches!(action, GameAction::Concede { .. }))
+                .expect("the prompt offers an action"),
+        };
+        runner.act(action).expect("the game proceeds");
+    }
+    panic!("the game did not settle");
+}
+
+fn castable(runner: &GameRunner, object: ObjectId) -> bool {
+    engine::ai_support::legal_actions(runner.state())
+        .iter()
+        .any(|action| matches!(
+            action,
+            engine::types::actions::GameAction::CastSpell { object_id, .. } if *object_id == object
+        ))
+}
+
+fn cast_free(runner: &mut GameRunner, object: ObjectId) {
+    let card_id = runner.state().objects[&object].card_id;
+    runner
+        .act(engine::types::actions::GameAction::CastSpell {
+            object_id: object,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("the exiled card can be cast");
+    settle_with_first_choices(runner);
+    assert_eq!(runner.state().objects[&object].zone, Zone::Battlefield);
+}
+
+/// CR 205.2a + CR 608.2c: Aminatou's Augury lets its caster cast one spell of
+/// each card type from the exiled cards for free. An artifact creature counts
+/// as either type, so after it and a creature are cast a second creature has
+/// no type left, while an instant and a sorcery still do.
+#[test]
+fn aminatous_augury_casts_one_spell_per_card_type() {
+    let mut sc = GameScenario::new_n_player(2, 48);
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..7 {
+        sc.add_basic_land(P0, ManaColor::Blue);
+    }
+    let augury = sc
+        .add_spell_to_hand_from_oracle(P0, "Aminatou's Augury", false, AMINATOUS_AUGURY)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 6,
+        })
+        .id();
+    // Staged bottom-up: the last card added is the top of the library.
+    sc.add_land_to_library_top(P0, "Island");
+    let island_b = sc.add_land_to_library_top(P0, "Island").id();
+    let island_a = sc.add_land_to_library_top(P0, "Island").id();
+    let sorcery = sc.add_spell_to_library_top(P0, "Divination", false).id();
+    let instant = sc.add_spell_to_library_top(P0, "Opt", true).id();
+    let giant = sc.add_creature_to_library_top(P0, "Hill Giant", 3, 3).id();
+    let bears = sc
+        .add_creature_to_library_top(P0, "Grizzly Bears", 2, 2)
+        .id();
+    let ornithopter = sc
+        .add_creature_to_library_top(P0, "Ornithopter", 0, 2)
+        .as_artifact_creature()
+        .id();
+    let forest = sc.add_land_to_library_top(P0, "Forest").id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&augury].card_id;
+    runner
+        .act(engine::types::actions::GameAction::CastSpell {
+            object_id: augury,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("Aminatou's Augury can be cast");
+    settle_with_first_choices(&mut runner);
+
+    // CR 608.2d: "a land card" puts exactly one of the exiled lands onto the
+    // battlefield; the other permanents stay exiled.
+    let lands_entered = [forest, island_a, island_b]
+        .iter()
+        .filter(|land| runner.state().objects[*land].zone == Zone::Battlefield)
+        .count();
+    assert_eq!(
+        lands_entered, 1,
+        "exactly one land card is put onto the battlefield"
+    );
+    for card in [ornithopter, bears, giant, instant, sorcery] {
+        assert_eq!(runner.state().objects[&card].zone, Zone::Exile);
+        assert!(
+            castable(&runner, card),
+            "every nonland card starts castable"
+        );
+    }
+
+    cast_free(&mut runner, ornithopter);
+    assert!(castable(&runner, bears), "a creature slot is still open");
+    cast_free(&mut runner, bears);
+    assert!(
+        !castable(&runner, giant),
+        "artifact and creature are both taken: no type is left for Hill Giant"
+    );
+    assert!(castable(&runner, instant), "the instant type is still open");
+    assert!(castable(&runner, sorcery), "the sorcery type is still open");
+}
+
+#[test]
+fn aminatous_augury_has_no_coverage_gaps() {
+    assert!(gaps_with_subtypes(
+        "Aminatou's Augury",
+        &[],
+        &["Sorcery"],
+        &[],
+        AMINATOUS_AUGURY
+    )
+    .is_empty());
+}

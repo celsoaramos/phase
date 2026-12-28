@@ -4565,6 +4565,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                     budget: LingeringCastBudget::SharedSingleCast,
                 } => d.push(("cast budget".into(), "shared single cast".into())),
                 CastFromZoneDriver::LingeringPermission {
+                    budget: LingeringCastBudget::OnePerCardType,
+                } => d.push(("cast budget".into(), "one per card type".into())),
+                CastFromZoneDriver::LingeringPermission {
                     budget: LingeringCastBudget::PerObject,
                 }
                 | CastFromZoneDriver::DuringResolution
@@ -9868,8 +9871,10 @@ impl PileCastRoutes {
         match effect {
             Effect::CastFromZone { target, driver, .. } if target.references_exiled_by_source() => {
                 match driver {
+                    // CR 205.2a: a per-card-type budget is a shared budget too.
                     CastFromZoneDriver::LingeringPermission {
-                        budget: LingeringCastBudget::SharedSingleCast,
+                        budget:
+                            LingeringCastBudget::SharedSingleCast | LingeringCastBudget::OnePerCardType,
                     } => self.shared_budget_casts += 1,
                     CastFromZoneDriver::LingeringPermission {
                         budget: LingeringCastBudget::PerObject,
