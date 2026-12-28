@@ -10998,3 +10998,54 @@ fn public_enemy_face_has_no_coverage_gap() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Roiling Horror — "Roiling Horror's power and toughness are each equal to
+// your life total minus the life total of an opponent with the most life."
+// ---------------------------------------------------------------------------
+
+const ROILING_HORROR: &str = "Roiling Horror's power and toughness are each equal to your life total minus the life total of an opponent with the most life.\nSuspend X—{X}{B}{B}{B}. X can't be 0. (Rather than cast this card from your hand, you may pay {X}{B}{B}{B} and exile it with X time counters on it. At the beginning of your upkeep, remove a time counter. When the last is removed, you may cast it without paying its mana cost. It has haste.)\nWhenever a time counter is removed from this card while it's exiled, target player loses 1 life and you gain 1 life.";
+
+/// Three players at the given life totals; P0 controls Roiling Horror.
+fn roiling_horror_pt(p0: i32, p1: i32, p2: i32) -> (Option<i32>, Option<i32>) {
+    let mut sc = GameScenario::new_n_player(3, 7);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_life(P0, p0);
+    sc.with_life(P1, p1);
+    sc.with_life(engine::types::player::PlayerId(2), p2);
+    let horror = sc
+        .add_creature_from_oracle(P0, "Roiling Horror", 0, 0, ROILING_HORROR)
+        .id();
+    let mut runner = sc.build();
+    {
+        let st = runner.state_mut();
+        engine::game::layers::mark_layers_full(st);
+        engine::game::layers::flush_layers(st);
+    }
+    pt(&runner, horror)
+}
+
+/// CR 604.3 + CR 119.1: 20 minus the opponent with the most life (15), not
+/// the opponents' total.
+#[test]
+fn roiling_horror_subtracts_the_opponent_with_the_most_life() {
+    assert_eq!(roiling_horror_pt(20, 15, 12), (Some(5), Some(5)));
+}
+
+/// Control: with an opponent above P0 the difference goes negative.
+#[test]
+fn roiling_horror_goes_negative_behind_the_life_leader() {
+    assert_eq!(roiling_horror_pt(20, 12, 23), (Some(-3), Some(-3)));
+}
+
+#[test]
+fn roiling_horror_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Roiling Horror",
+        &["Suspend"],
+        &["Creature"],
+        &["Horror"],
+        ROILING_HORROR,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

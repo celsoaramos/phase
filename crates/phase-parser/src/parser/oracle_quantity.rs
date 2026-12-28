@@ -166,6 +166,48 @@ pub(crate) fn names_counter_kind_quantifier(lower: &str) -> bool {
 /// Life is CR 119 → routes to LifeTotal/PlayerScope, never the CR 208/202
 /// object-property Aggregate (hence placed before that block).
 fn parse_cross_player_life_extremum(input: &str) -> OracleResult<'_, QuantityRef> {
+    alt((
+        parse_cross_player_life_superlative,
+        parse_life_total_of_the_life_leader,
+    ))
+    .parse(input)
+}
+
+/// CR 119.1 + CR 102.1: "the life total of {an opponent|a player} with the
+/// {most|least|fewest} life" (Roiling Horror) — the same population extremum
+/// as "the highest life total among your opponents", worded through the
+/// player who holds it. Ties do not matter: every tied player has that life
+/// total.
+fn parse_life_total_of_the_life_leader(input: &str) -> OracleResult<'_, QuantityRef> {
+    #[derive(Clone, Copy)]
+    enum Population {
+        Opponents,
+        Players,
+    }
+    let (rest, _) = tag("the life total of ").parse(input)?;
+    let (rest, population) = alt((
+        value(Population::Opponents, tag("an opponent")),
+        value(Population::Players, tag("a player")),
+    ))
+    .parse(rest)?;
+    let (rest, _) = tag(" with the ").parse(rest)?;
+    let (rest, aggregate) = alt((
+        value(AggregateFunction::Max, tag("most")),
+        value(AggregateFunction::Min, alt((tag("least"), tag("fewest")))),
+    ))
+    .parse(rest)?;
+    let (rest, _) = tag(" life").parse(rest)?;
+    let player = match population {
+        Population::Opponents => PlayerScope::Opponent { aggregate },
+        Population::Players => PlayerScope::AllPlayers {
+            aggregate,
+            exclude: None,
+        },
+    };
+    Ok((rest, QuantityRef::LifeTotal { player }))
+}
+
+fn parse_cross_player_life_superlative(input: &str) -> OracleResult<'_, QuantityRef> {
     let (rest, _) = tag("the ").parse(input)?;
     let (rest, aggregate) = alt((
         value(AggregateFunction::Max, tag("highest")),
@@ -10706,6 +10748,40 @@ mod tests {
     }
 
     /// "highest … among your opponents" → Opponent{Max}.
+    /// CR 119.1: "the life total of an opponent with the most life" (Roiling
+    /// Horror) is the opponents' maximum; "a player with the least life" is
+    /// every player's minimum.
+    #[test]
+    fn life_total_of_the_life_leader_is_a_population_extremum() {
+        assert_eq!(
+            parse_cda_quantity("the life total of an opponent with the most life"),
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::LifeTotal {
+                    player: PlayerScope::Opponent {
+                        aggregate: AggregateFunction::Max,
+                    },
+                },
+            })
+        );
+        assert_eq!(
+            parse_cda_quantity("the life total of a player with the least life"),
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::LifeTotal {
+                    player: PlayerScope::AllPlayers {
+                        aggregate: AggregateFunction::Min,
+                        exclude: None,
+                    },
+                },
+            })
+        );
+        assert!(matches!(
+            parse_cda_quantity(
+                "your life total minus the life total of an opponent with the most life"
+            ),
+            Some(QuantityExpr::Sum { .. })
+        ));
+    }
+
     #[test]
     fn cda_quantity_highest_life_total_among_opponents() {
         let qty = parse_cda_quantity("the highest life total among your opponents").unwrap();
