@@ -18823,6 +18823,28 @@ fn parse_attack_destination_kind(input: &str) -> OracleResult<'_, EntryAttackDes
 pub(super) fn parse_become_attacking(
     lower: &str,
 ) -> Option<(TargetFilter, EntryAttackDestination, Option<PlayerFilter>)> {
+    // CR 508.4 + CR 506.2: "it's attacking that player" — the object the preceding
+    // instruction acted on attacks the player an attack trigger's body names, the
+    // defending player (Midnight Crusader Shuttle).
+    if let Ok((_, (target, destination))) = (
+        value(
+            TargetFilter::ParentTarget,
+            alt((tag::<_, _, OracleError<'_>>("it's"), tag("it is"))),
+        ),
+        value(
+            EntryAttackDestination::Player {
+                player: PlayerFilter::DefendingPlayer,
+            },
+            tag(" attacking that player"),
+        ),
+        opt(tag(".")),
+        eof,
+    )
+        .map(|(target, destination, _, _)| (target, destination))
+        .parse(lower.trim())
+    {
+        return Some((target, destination, None));
+    }
     let (_, (target, _, destination, attacked_by, _, _)) = (
         value(TargetFilter::SelfRef, tag::<_, _, OracleError<'_>>("~")),
         tag(" is attacking a "),

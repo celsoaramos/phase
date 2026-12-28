@@ -8575,3 +8575,127 @@ fn camp_has_no_coverage_gaps() {
     );
     assert!(gaps.is_empty(), "gaps: {gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Midnight Crusader Shuttle — "Whenever this Vehicle attacks, defending player faces a
+// villainous choice — That player sacrifices a creature of their choice, or you gain
+// control of a creature of your choice that player controls until end of turn. If you
+// gain control of a creature this way, tap it, and it's attacking that player."
+// (CR 701.55a + CR 613.1b + CR 508.4)
+// ---------------------------------------------------------------------------
+
+const MIDNIGHT_CRUSADER_SHUTTLE: &str = "Midnight Entity \u{2014} Whenever this Vehicle attacks, defending player faces a villainous choice \u{2014} That player sacrifices a creature of their choice, or you gain control of a creature of your choice that player controls until end of turn. If you gain control of a creature this way, tap it, and it's attacking that player.\nCrew 2";
+
+struct ShuttleOutcome {
+    bear_zone: Zone,
+    bear_controller: engine::types::player::PlayerId,
+    bear_tapped: bool,
+    bear_attacks: Option<engine::game::combat::AttackTarget>,
+}
+
+/// Three players. P0's Shuttle (crewed, so a creature) attacks P1, who controls a Bear;
+/// P2 controls an Elk. P1 picks the villainous branch `branch`. Returns what became of the
+/// Bear.
+fn shuttle_attack(branch: usize) -> ShuttleOutcome {
+    use engine::game::combat::AttackTarget;
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut scenario = GameScenario::new_n_player(3, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let shuttle = scenario
+        .add_creature_from_oracle(
+            P0,
+            "Midnight Crusader Shuttle",
+            3,
+            4,
+            MIDNIGHT_CRUSADER_SHUTTLE,
+        )
+        .id();
+    let bear = scenario.add_creature(P1, "Bear", 2, 2).id();
+    let _elk = scenario
+        .add_creature(engine::types::player::PlayerId(2), "Elk", 3, 3)
+        .id();
+    let mut runner = scenario.build();
+    {
+        let obj = runner.state_mut().objects.get_mut(&shuttle).unwrap();
+        obj.card_types.subtypes.push("Vehicle".to_string());
+        obj.base_card_types = obj.card_types.clone();
+    }
+    runner.advance_to_combat();
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![(shuttle, AttackTarget::Player(P1))],
+            bands: vec![],
+        })
+        .expect("the Shuttle attacks P1");
+    for _ in 0..20 {
+        match &runner.state().waiting_for {
+            WaitingFor::ChooseOneOfBranch { .. } => {
+                runner
+                    .act(GameAction::ChooseBranch { index: branch })
+                    .expect("P1 picks a branch");
+            }
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(bear)),
+                    })
+                    .expect("choose the Bear");
+            }
+            WaitingFor::EffectZoneChoice { .. } => {
+                runner
+                    .act(GameAction::SelectCards { cards: vec![bear] })
+                    .expect("choose the Bear");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => break,
+        }
+    }
+    let state = runner.state();
+    let obj = &state.objects[&bear];
+    ShuttleOutcome {
+        bear_zone: obj.zone,
+        bear_controller: obj.controller,
+        bear_tapped: obj.tapped,
+        bear_attacks: state.combat.as_ref().and_then(|combat| {
+            combat
+                .attackers
+                .iter()
+                .find(|info| info.object_id == bear)
+                .map(|info| info.attack_target)
+        }),
+    }
+}
+
+#[test]
+fn shuttle_steals_taps_and_sends_the_creature_at_its_owner() {
+    use engine::game::combat::AttackTarget;
+    let stolen = shuttle_attack(1);
+    assert_eq!(stolen.bear_zone, Zone::Battlefield);
+    assert_eq!(stolen.bear_controller, P0, "P0 gains control of the Bear");
+    assert!(stolen.bear_tapped, "the stolen Bear is tapped");
+    assert_eq!(
+        stolen.bear_attacks,
+        Some(AttackTarget::Player(P1)),
+        "the stolen Bear attacks the player who faced the choice"
+    );
+    // Control: P1 sacrifices instead; nothing is stolen and nothing new attacks.
+    let sacrificed = shuttle_attack(0);
+    assert_eq!(sacrificed.bear_zone, Zone::Graveyard);
+    assert_eq!(sacrificed.bear_attacks, None);
+}
+
+#[test]
+fn shuttle_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Midnight Crusader Shuttle",
+        &["Crew"],
+        &["Artifact"],
+        &["Vehicle"],
+        MIDNIGHT_CRUSADER_SHUTTLE,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}

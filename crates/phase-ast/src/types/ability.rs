@@ -26862,6 +26862,10 @@ pub enum EntryAttackDestination {
     Exact {
         target: crate::types::attack_target::AttackTarget,
     },
+    /// CR 508.4 + CR 506.3: the player the instruction names, never their
+    /// planeswalker or battle — "it's attacking that player" (Midnight Crusader
+    /// Shuttle), read relative to the ability as it resolves.
+    Player { player: PlayerFilter },
 }
 
 impl PermanentEntryMode {

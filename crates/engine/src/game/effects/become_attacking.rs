@@ -40,6 +40,7 @@ pub fn resolve(
         [creature] => {
             let candidates = legal_destinations(state, *creature, destination)
                 .into_iter()
+                .filter(|candidate| is_named_destination(state, ability, destination, *candidate))
                 .filter(|candidate| {
                     attacked_by.as_ref().is_none_or(|player| {
                         is_attacked_by_matching_player(state, ability, player, *candidate)
@@ -112,6 +113,24 @@ fn legal_destinations(
 /// CR 508.6: a player is attacking a destination when they control a creature
 /// attacking it. `player` names that player relative to the resolving ability
 /// ("that opponent" — the triggering player).
+/// CR 508.4 + CR 506.3: "it's attacking that player" — only the player the
+/// destination names, read relative to the resolving ability.
+fn is_named_destination(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    destination: &crate::types::ability::EntryAttackDestination,
+    candidate: AttackTarget,
+) -> bool {
+    match (destination, candidate) {
+        (
+            crate::types::ability::EntryAttackDestination::Player { player },
+            AttackTarget::Player(id),
+        ) => super::matches_player_scope(state, id, player, ability.controller, ability.source_id),
+        (crate::types::ability::EntryAttackDestination::Player { .. }, _) => false,
+        _ => true,
+    }
+}
+
 fn is_attacked_by_matching_player(
     state: &GameState,
     ability: &ResolvedAbility,

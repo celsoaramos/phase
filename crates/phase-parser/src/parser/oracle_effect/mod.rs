@@ -15646,8 +15646,7 @@ fn parse_effect_clause_with_damage_context_inner(
     // `Permanent` from a body parser yields to the explicit peeled duration.
     if duration_is_unset_sentinel(&clause.duration) {
         if let Some(duration) = peel_ctx.duration().cloned() {
-            spread_duration_over_exile_conjuncts(&mut clause, &duration);
-            clause = with_clause_duration(clause, duration);
+            clause = attach_trailing_clause_duration(clause, duration);
         }
     }
     // Condition: assign onto `clause.condition` when the inner parse
@@ -30883,6 +30882,22 @@ fn try_parse_put_counter_on_target_or_remove_one(
     })
 }
 
+/// CR 611.2a: attach a peeled trailing duration to its clause. In a binary choice
+/// ("[option A], or [option B] until end of turn", CR 701.55a) the duration modifies the
+/// instruction it ends, the last option, not the choice itself.
+fn attach_trailing_clause_duration(
+    mut clause: ParsedEffectClause,
+    duration: Duration,
+) -> ParsedEffectClause {
+    if let Effect::ChooseOneOf { branches, .. } = &mut clause.effect {
+        if let Some(last) = branches.last_mut().filter(|last| last.duration.is_none()) {
+            last.duration = Some(duration);
+            return clause;
+        }
+    }
+    spread_duration_over_exile_conjuncts(&mut clause, &duration);
+    with_clause_duration(clause, duration)
+}
 fn lower_imperative_clause(
     text: &str,
     ctx: &mut ParseContext,
@@ -31157,8 +31172,7 @@ fn lower_imperative_clause(
     // `OptionalEffectChoice` whose decline destroyed the grant.
     if clause.duration.is_none() {
         if let Some(duration) = duration {
-            spread_duration_over_exile_conjuncts(&mut clause, &duration);
-            clause = with_clause_duration(clause, duration);
+            clause = attach_trailing_clause_duration(clause, duration);
         }
     }
     // CR 611.2a + CR 608.2g: the trailing-duration seam of the shared cast-mechanism
@@ -40696,6 +40710,24 @@ fn effect_is_parent_target_carrier(effect: &Effect) -> bool {
 /// this does NOT assert that a *new* typed target was introduced; it merely checks that
 /// a ParentTarget referent is active and carrying forward (e.g. Code of Constraint's
 /// "tap that creature and it doesn't untap...").
+/// CR 613.1b + CR 608.2c: whether the nearest clause changes control of an object,
+/// directly or as one branch of a choice — the producer a "you gain control of …
+/// this way" gate reads.
+fn nearest_clause_gains_control(clauses: &[ClauseIr]) -> bool {
+    fn gains(effect: &Effect) -> bool {
+        match effect {
+            Effect::GainControl { .. } => true,
+            Effect::ChooseOneOf { branches, .. } => {
+                branches.iter().any(|branch| gains(&branch.effect))
+            }
+            _ => false,
+        }
+    }
+    clauses
+        .last()
+        .is_some_and(|prev| gains(&prev.parsed.effect))
+}
+
 fn chain_has_prior_parent_target_carrier(clauses: &[ClauseIr]) -> bool {
     nearest_ungated_clause(clauses)
         .is_some_and(|prev| effect_is_parent_target_carrier(&prev.parsed.effect))
@@ -68741,6 +68773,16 @@ fn parse_effect_chain_ir_body(
                 if let Some(counted) = conditions::source_counter_kind_counted_by(outer_condition) {
                     ctx.counter_anaphor_kind = Some(counted);
                 }
+                // CR 608.2c + CR 613.1b: "If you gain control of a creature this way,
+                // tap it, and it's attacking that player" — the gate names the object
+                // the control change acted on, so that object is every body
+                // pronoun's antecedent. Bound across this recursion only.
+                let enclosing_object_pronoun_ref = ctx.object_pronoun_ref.clone();
+                if conditions::is_gained_control_this_way_condition(outer_condition)
+                    && nearest_clause_gains_control(builder.clauses())
+                {
+                    ctx.object_pronoun_ref = Some(TargetFilter::ParentTarget);
+                }
                 let mut body_ir = parse_effect_chain_ir_with_damage_context(
                     &text,
                     kind,
@@ -68748,6 +68790,7 @@ fn parse_effect_chain_ir_body(
                     0,
                     Some(damage_context),
                 );
+                ctx.object_pronoun_ref = enclosing_object_pronoun_ref;
                 ctx.counter_anaphor_kind = enclosing_counter_anaphor_kind;
                 chain_declared_groups = ctx.next_declared_player_group;
                 // CR 608.2c + CR 614.6: an "instead" body is one replacement of the

@@ -6277,6 +6277,27 @@ fn parse_type_phrase_folding_unbound<'a>(
             break;
         }
     }
+    // CR 608.2d: "of your choice" before a controller suffix on an untargeted object
+    // choice ("gain control of a creature of your choice that player controls",
+    // Midnight Crusader Shuttle) names the controller as the chooser, which is already
+    // the default chooser. Elsewhere ("an unblocked creature of your choice would deal
+    // combat damage") the phrase stays for the caller that reads it.
+    if let Ok((rest, _)) = terminated(
+        tag::<_, _, OracleError<'_>>("of your choice"),
+        peek(alt((
+            tag(" that player controls"),
+            tag(" that opponent controls"),
+            tag(" defending player controls"),
+            tag(" target player controls"),
+            tag(" target opponent controls"),
+            tag(" an opponent controls"),
+            tag(" you control"),
+        ))),
+    )
+    .parse(lower[pos..].trim_start())
+    {
+        pos = lower.len() - rest.len();
+    }
 
     // CR 601.2c: the controller normally announces every target; this card text
     // overrides the announcer for THIS slot — "of an opponent's choice" (Volcanic

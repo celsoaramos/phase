@@ -12352,6 +12352,10 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
         return Some(condition);
     }
 
+    if let Some(condition) = parse_gained_control_this_way_condition(lower.as_str()) {
+        return Some(condition);
+    }
+
     if let Some(condition) = parse_objects_share_quality_condition(text, ctx) {
         return Some(condition);
     }
@@ -14082,14 +14086,47 @@ fn parse_effect_discard_instant_or_sorcery_condition(lower: &str) -> Option<Abil
     })
 }
 
-/// CR 706.2 + CR 608.2c: "If the result is N or less / N or more / N or
-/// greater / less than N / greater than N / equal to N / N" — a comparator on
-/// the *actual* result of the most recent die roll in this resolution. Maps
-/// to `AbilityCondition::PreviousEffectAmount`, which reads
-/// `state.last_effect_amount` (populated for `Effect::RollDie` by
-/// `previous_effect_amount_from_events`). Covers Deck of Many Things' "If the
-/// result is 0 or less, discard your hand" and the analogous "is N or
-/// less/more" phrasings used by every dice-table rider in the corpus.
+/// CR 608.2c + CR 613.1b: whether `condition` is the "you gain control of <object
+/// phrase> this way" gate [`parse_gained_control_this_way_condition`] produces.
+pub(super) fn is_gained_control_this_way_condition(condition: &AbilityCondition) -> bool {
+    matches!(
+        condition,
+        AbilityCondition::TargetMatchesFilter {
+            filter: TargetFilter::Typed(typed),
+            use_lki: false,
+            subject_slot: None,
+            subject: ObjectScope::Target,
+        } if typed.controller == Some(ControllerRef::You)
+    )
+}
+
+/// CR 608.2c + CR 613.1b: "you gain control of <object phrase> this way" — the object
+/// the preceding control-changing instruction acted on is now a matching object you control
+/// (Midnight Crusader Shuttle: "If you gain control of a creature this way, tap it").
+fn parse_gained_control_this_way_condition(lower: &str) -> Option<AbilityCondition> {
+    let (_, phrase) = all_consuming(delimited(
+        tag::<_, _, OracleError<'_>>("you gain control of "),
+        take_until(" this way"),
+        (tag(" this way"), opt(tag("."))),
+    ))
+    .parse(lower)
+    .ok()?;
+    let (filter, rest) = crate::parser::oracle_target::parse_target(phrase);
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let TargetFilter::Typed(mut typed) = filter else {
+        return None;
+    };
+    typed.controller = Some(ControllerRef::You);
+    Some(referent_condition(
+        TargetFilter::Typed(typed),
+        ReferentTense::Present,
+        ObjectScope::Target,
+        None,
+    ))
+}
+
 /// CR 106.1a + CR 106.12a + CR 608.2c: "that creature shares a color with the mana that land
 /// produced" (C.A.M.P.) — the object the preceding instruction acted on is compared with the
 /// mana the triggering "is tapped for mana" event produced.
@@ -14112,6 +14149,14 @@ fn parse_shares_color_with_triggering_mana_condition(lower: &str) -> Option<Abil
     })
 }
 
+/// CR 706.2 + CR 608.2c: "If the result is N or less / N or more / N or
+/// greater / less than N / greater than N / equal to N / N" — a comparator on
+/// the *actual* result of the most recent die roll in this resolution. Maps
+/// to `AbilityCondition::PreviousEffectAmount`, which reads
+/// `state.last_effect_amount` (populated for `Effect::RollDie` by
+/// `previous_effect_amount_from_events`). Covers Deck of Many Things' "If the
+/// result is 0 or less, discard your hand" and the analogous "is N or
+/// less/more" phrasings used by every dice-table rider in the corpus.
 /// CR 608.2c + CR 201.2: "if it shares a [quality] with [reference]" — compare
 /// whether two anaphoric object references share at least one value of the named
 /// quality at resolution time (Amareth: "If it shares a card type with that
