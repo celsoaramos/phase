@@ -19,7 +19,7 @@
 //!   `AbilityDefinition`. Failure to match returns `None`, leaving the caller
 //!   free to fall back to the standard chain parser.
 
-use crate::parser::oracle_nom::error::{OracleError, OracleResult};
+use crate::parser::oracle_nom::error::{oracle_err, OracleError, OracleResult};
 use crate::parser::oracle_nom::primitives::{
     parse_number, scan_at_word_boundaries, scan_preceded, scan_split_at_phrase,
 };
@@ -32,9 +32,10 @@ use nom::sequence::{delimited, terminated};
 use nom::Parser;
 
 use crate::types::ability::{
-    AbilityDefinition, AbilityKind, ChoiceType, ContinuousModification, ControllerRef, Duration,
-    Effect, PlayerFilter, QuantityExpr, QuantityRef, StaticDefinition, TargetFilter, TieResolution,
-    VotePlayerEligibility, VoteSubject, VoteTally, VoteVisibility, VoterScope,
+    AbilityCondition, AbilityDefinition, AbilityKind, ChoiceType, Comparator,
+    ContinuousModification, ControllerRef, Duration, Effect, PlayerFilter, QuantityExpr,
+    QuantityRef, StaticDefinition, TargetFilter, TieResolution, VotePlayerEligibility, VoteSubject,
+    VoteTally, VoteVisibility, VoterScope,
 };
 use crate::types::keywords::Keyword;
 use crate::types::zones::{EtbTapState, Zone};
@@ -178,6 +179,19 @@ fn parse_vote_block_body_ir(text: &str, kind: AbilityKind, ctx: &ParseContext) -
     // Decision, Coercive Portal, Magister of Worth, Tyrant's Choice, and the
     // Trial of a Time Lord IV chapter clause.
     if let Some(def) = parse_threshold_vote_clauses(
+        i,
+        &choices,
+        kind,
+        starting_with.clone(),
+        voter_scope,
+        visibility,
+    ) {
+        return Some(def.with_source(text).with_context(ctx));
+    }
+    // CR 701.38c + CR 608.2c: outcomes keyed on every chooser making the same
+    // choice (Prisoner's Dilemma: "If each opponent chose silence, … If each
+    // opponent chose snitch, … Otherwise, …").
+    if let Some(def) = parse_unanimous_choice_outcomes(
         i,
         &choices,
         kind,
@@ -428,6 +442,211 @@ pub(crate) fn parse_vote_block_with_provenance(
 ) -> Option<Lowered<AbilityDefinition>> {
     parse_vote_block_ir(text, kind, &ParseContext::default())
         .map(|vote| vote.into_ability_with_provenance(kind))
+}
+
+/// CR 701.38c + CR 608.2c: the outcome sentences of a choice whose result
+/// depends on whether every chooser chose the same option (Prisoner's
+/// Dilemma):
+///
+/// ```text
+/// If each opponent chose <x>, <effect-x>.
+/// If each opponent chose <y>, <effect-y>.
+/// Otherwise, <effect>.
+/// ```
+///
+/// The branches are exclusive and tried in order: a later sentence applies
+/// only when no earlier condition held, and "Otherwise" when none did. The
+/// choice itself carries no per-choice effect; the branches follow it.
+fn parse_unanimous_choice_outcomes(
+    input: &str,
+    choices: &[String],
+    kind: AbilityKind,
+    starting_with: ControllerRef,
+    voter_scope: VoterScope,
+    visibility: VoteVisibility,
+) -> Option<VoteIr> {
+    // "each of them" names the choosers themselves.
+    let choosers = match voter_scope {
+        VoterScope::EachOpponent => PlayerFilter::Opponent,
+        VoterScope::AllPlayers => PlayerFilter::All,
+        _ => return None,
+    };
+    let mut branches = Vec::new();
+    let mut otherwise = None;
+    let mut walk = input.trim_start();
+    while !walk.is_empty() {
+        let (sentence, rest) = read_sentence(walk);
+        walk = rest;
+        if otherwise.is_some() {
+            // Nothing follows "Otherwise" in this shape.
+            return None;
+        }
+        if let Some((choice, body)) = parse_each_chooser_chose(sentence, choices) {
+            let outcome = parse_choice_outcome_body(body, kind, &choosers, choices)?;
+            branches.push((every_chooser_chose(choice, choices.len()), outcome));
+        } else {
+            let (body, ()) = value((), tag_no_case::<_, _, OracleError<'_>>("otherwise, "))
+                .parse(sentence)
+                .ok()?;
+            otherwise = Some(parse_choice_outcome_body(body, kind, &choosers, choices)?);
+        }
+    }
+    let mut chain = otherwise;
+    for (condition, mut branch) in branches.into_iter().rev() {
+        branch.value.condition = Some(condition);
+        if let Some(else_branch) = chain.take() {
+            for mut record in else_branch.history {
+                record.prepend(InstructionStep::ElseAbility);
+                branch.history.push(record);
+            }
+            branch.value.else_ability = Some(Box::new(else_branch.value));
+        }
+        chain = Some(branch);
+    }
+    let following = chain?;
+    if following.value.condition.is_none() {
+        // A lone "Otherwise" is not this shape.
+        return None;
+    }
+    let per_choice_effect = choices
+        .iter()
+        .map(|_| Box::new(AbilityDefinition::new(kind, Effect::NoOp)))
+        .collect();
+    Some(
+        VoteIr::new(
+            Effect::Vote {
+                choices: choices.to_vec(),
+                per_choice_effect,
+                starting_with,
+                voter_scope,
+                tally_mode: VoteTally::PerVote,
+                subject: VoteSubject::Named,
+                visibility,
+            },
+            None,
+        )
+        .with_following(following),
+    )
+}
+
+/// "If each opponent chose <choice>, <body>" / "If each player chose …" —
+/// the index of the named choice and the body.
+fn parse_each_chooser_chose<'a>(sentence: &'a str, choices: &[String]) -> Option<(usize, &'a str)> {
+    let (after, ()) = value(
+        (),
+        (
+            tag_no_case::<_, _, OracleError<'_>>("if each "),
+            alt((tag_no_case("opponent"), tag_no_case("player"))),
+            tag_no_case(" chose "),
+        ),
+    )
+    .parse(sentence)
+    .ok()?;
+    choices.iter().enumerate().find_map(|(idx, choice)| {
+        let (body, ()) = value(
+            (),
+            (
+                tag_no_case::<_, _, OracleError<'_>>(choice.as_str()),
+                tag(", "),
+            ),
+        )
+        .parse(after)
+        .ok()?;
+        Some((idx, body))
+    })
+}
+
+/// CR 701.38c: every chooser chose `choice` exactly when no one chose any
+/// other option.
+fn every_chooser_chose(choice: usize, choice_count: usize) -> AbilityCondition {
+    let mut nobody_else: Vec<AbilityCondition> = (0..choice_count)
+        .filter(|&other| other != choice)
+        .map(|other| AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::VoteCount {
+                    choice_index: other as u32,
+                },
+            },
+            comparator: Comparator::EQ,
+            rhs: QuantityExpr::Fixed { value: 0 },
+        })
+        .collect();
+    if nobody_else.len() == 1 {
+        nobody_else.remove(0)
+    } else {
+        AbilityCondition::And {
+            conditions: nobody_else,
+        }
+    }
+}
+
+/// CR 120.3 + CR 701.38c: one outcome of a choice. Damage "to each of them"
+/// is dealt to each chooser; damage "to each opponent who chose <choice>" to
+/// each player who chose it. Any other body parses as written.
+fn parse_choice_outcome_body(
+    body: &str,
+    kind: AbilityKind,
+    choosers: &PlayerFilter,
+    choices: &[String],
+) -> Option<Lowered<AbilityDefinition>> {
+    let parse = |text: &str| {
+        parse_effect_chain_with_context_and_provenance(text, kind, &mut ParseContext::default())
+    };
+    if let Some((head, choice, tail)) = scan_preceded(body, |i| {
+        let (i, _) = tag_no_case::<_, _, OracleError<'_>>("who chose ").parse(i)?;
+        let choice = choices
+            .iter()
+            .position(|choice| {
+                tag_no_case::<_, _, OracleError<'_>>(choice.as_str())
+                    .parse(i)
+                    .is_ok()
+            })
+            .ok_or_else(|| oracle_err(i))?;
+        Ok((&i[choices[choice].len()..], choice))
+    }) {
+        if !tail.trim().is_empty() {
+            return None;
+        }
+        let mut parsed = parse(head.trim_end());
+        damage_each_player(
+            &mut parsed.value,
+            PlayerFilter::VotedFor {
+                choice_index: choice as u32,
+            },
+        )?;
+        return Some(parsed);
+    }
+    let mut parsed = parse(body);
+    if matches!(
+        &*parsed.value.effect,
+        Effect::DamageAll {
+            target: TargetFilter::ParentTarget,
+            ..
+        }
+    ) {
+        damage_each_player(&mut parsed.value, choosers.clone())?;
+    }
+    Some(parsed)
+}
+
+/// Make a damage instruction deal its damage to each player `players` names.
+fn damage_each_player(def: &mut AbilityDefinition, players: PlayerFilter) -> Option<()> {
+    match &mut *def.effect {
+        Effect::DamageEachPlayer { player_filter, .. } => *player_filter = players,
+        Effect::DamageAll {
+            amount,
+            damage_source,
+            ..
+        } => {
+            *def.effect = Effect::DamageEachPlayer {
+                amount: amount.clone(),
+                player_filter: players,
+                damage_source: damage_source.clone(),
+            };
+        }
+        _ => return None,
+    }
+    Some(())
 }
 
 /// CR 701.38a: Parse the Will-of-the-council threshold-clause body that
@@ -1336,6 +1555,10 @@ fn parse_each_player_votes_clause(input: &str) -> Option<ParsedVoteOpener<'_>> {
             tag_no_case("each player may vote for "),
         ),
         value(
+            (VoterScope::EachOpponent, VoteVisibility::Secret),
+            tag_no_case("each opponent secretly chooses "),
+        ),
+        value(
             (VoterScope::EachOpponent, VoteVisibility::Open),
             tag_no_case("each opponent chooses "),
         ),
@@ -1364,8 +1587,14 @@ fn parse_each_player_votes_clause(input: &str) -> Option<ParsedVoteOpener<'_>> {
     // marker. Open openers end the choice list at the sentence period.
     let (after, choice_text) = match visibility {
         VoteVisibility::Secret => {
+            // "votes … then those votes are revealed" / "chooses … then the
+            // choices are revealed" (Prisoner's Dilemma).
             let (before, _, after_reveal) = scan_preceded(rest, |i| {
-                tag_no_case::<_, _, OracleError<'_>>("then those votes are revealed").parse(i)
+                alt((
+                    tag_no_case::<_, _, OracleError<'_>>("then those votes are revealed"),
+                    tag_no_case("then the choices are revealed"),
+                ))
+                .parse(i)
             })?;
             // allow-noncombinator: structural list-tail trim on a pre-extracted clause
             let choice_text = before.trim().trim_end_matches(',').trim();
@@ -3147,6 +3376,64 @@ mod tests {
                 comparator: crate::types::ability::Comparator::EQ,
                 value: Box::new(QuantityExpr::Fixed { value: 0 }),
             })
+        );
+    }
+
+    /// CR 701.38c + CR 608.2c: "each opponent secretly chooses" is a secret
+    /// choice by the opponents; "If each opponent chose <x>" holds when no one
+    /// chose another option, the branches nest as if / else-if / otherwise,
+    /// "each of them" is each chooser and "each opponent who chose <x>" each
+    /// player who chose it.
+    #[test]
+    fn unanimous_choice_outcomes_nest_as_exclusive_branches() {
+        let def = parse_vote_block(
+            "Each opponent secretly chooses silence or snitch, then the choices are revealed. \
+             If each opponent chose silence, ~ deals 4 damage to each of them. If each \
+             opponent chose snitch, ~ deals 8 damage to each of them. Otherwise, ~ deals 12 \
+             damage to each opponent who chose silence.",
+            AbilityKind::Spell,
+        )
+        .expect("secret choice parses");
+        let Effect::Vote {
+            ref choices,
+            voter_scope,
+            visibility,
+            ..
+        } = *def.effect
+        else {
+            panic!("expected Vote, got {:?}", def.effect);
+        };
+        assert_eq!(choices, &["silence".to_string(), "snitch".to_string()]);
+        assert_eq!(voter_scope, VoterScope::EachOpponent);
+        assert_eq!(visibility, VoteVisibility::Secret);
+        let nobody_chose = |choice_index| {
+            Some(AbilityCondition::QuantityCheck {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::VoteCount { choice_index },
+                },
+                comparator: Comparator::EQ,
+                rhs: QuantityExpr::Fixed { value: 0 },
+            })
+        };
+        let damage = |node: &AbilityDefinition| match &*node.effect {
+            Effect::DamageEachPlayer {
+                amount: QuantityExpr::Fixed { value },
+                player_filter,
+                ..
+            } => (*value, player_filter.clone()),
+            other => panic!("expected DamageEachPlayer, got {other:?}"),
+        };
+        let silence = def.sub_ability.as_deref().expect("silence branch");
+        assert_eq!(silence.condition, nobody_chose(1));
+        assert_eq!(damage(silence), (4, PlayerFilter::Opponent));
+        let snitch = silence.else_ability.as_deref().expect("snitch branch");
+        assert_eq!(snitch.condition, nobody_chose(0));
+        assert_eq!(damage(snitch), (8, PlayerFilter::Opponent));
+        let otherwise = snitch.else_ability.as_deref().expect("otherwise branch");
+        assert_eq!(otherwise.condition, None);
+        assert_eq!(
+            damage(otherwise),
+            (12, PlayerFilter::VotedFor { choice_index: 0 })
         );
     }
 

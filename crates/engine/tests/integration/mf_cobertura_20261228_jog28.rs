@@ -538,3 +538,61 @@ fn cirdan_with_every_vote_on_you_lets_both_opponents_put_a_permanent() {
         }
     );
 }
+
+/// Prisoner's Dilemma {3}{R}{R}, verbatim Scryfall Oracle text.
+const PRISONERS_DILEMMA: &str = "Each opponent secretly chooses silence or snitch, then the \
+choices are revealed. If each opponent chose silence, Prisoner's Dilemma deals 4 damage to each \
+of them. If each opponent chose snitch, Prisoner's Dilemma deals 8 damage to each of them. \
+Otherwise, Prisoner's Dilemma deals 12 damage to each opponent who chose silence.\nFlashback \
+{5}{R}{R}";
+
+/// Four players: P0 casts Prisoner's Dilemma and P1, P2 and P3 choose
+/// `choices` in turn order. Returns who was asked and each player's life.
+fn cast_prisoners_dilemma(choices: &[&str]) -> (Vec<PlayerId>, [i32; 4]) {
+    let mut sc = GameScenario::new_n_player(4, 28);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Prisoner's Dilemma", false, PRISONERS_DILEMMA)
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    let session = play_votes(&mut runner, choices);
+    for (_, offered) in &session.offers {
+        assert_eq!(offered, &options(&["silence", "snitch"]));
+    }
+    let asked = session.offers.iter().map(|(player, _)| *player).collect();
+    let state = runner.state();
+    (asked, [0, 1, 2, 3].map(|i| state.players[i].life))
+}
+
+#[test]
+fn prisoners_dilemma_deals_4_to_each_opponent_when_all_stay_silent() {
+    let (asked, life) = cast_prisoners_dilemma(&["silence", "silence", "silence"]);
+    assert_eq!(
+        asked,
+        vec![P1, P2, PlayerId(3)],
+        "only the opponents choose"
+    );
+    assert_eq!(life, [20, 16, 16, 16]);
+}
+
+#[test]
+fn prisoners_dilemma_deals_8_to_each_opponent_when_all_snitch() {
+    let (_, life) = cast_prisoners_dilemma(&["snitch", "snitch", "snitch"]);
+    assert_eq!(life, [20, 12, 12, 12]);
+}
+
+#[test]
+fn prisoners_dilemma_deals_12_only_to_the_silent_when_the_choices_split() {
+    let (_, life) = cast_prisoners_dilemma(&["silence", "snitch", "silence"]);
+    assert_eq!(life, [20, 8, 20, 8], "the snitch takes nothing");
+}
