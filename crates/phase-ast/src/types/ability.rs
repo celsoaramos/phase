@@ -7463,6 +7463,12 @@ pub enum WheneverEventExpiry {
     /// casts their first spell of the game" (Chancellor of the Annex) triggers
     /// once for each opponent, however many turns later, so no cleanup prunes it.
     ThisGame,
+    /// CR 603.12: a reflexive "whenever <event> this way" — the trigger fires
+    /// once for each matching event of the resolution that created it
+    /// ("Whenever a card is drawn this way" — Explosion of Riches) and ends when
+    /// that resolution's event batch closes, matched or not. Cleanup prunes it
+    /// as a backstop.
+    Reflexive,
 }
 
 /// CR 603.7b + CR 611.2a: whose next turn bounds an `UntilControllersNextTurn`

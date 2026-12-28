@@ -22451,6 +22451,25 @@ pub(crate) fn recorded_battlefield_departure_pin(
     }
 }
 
+/// CR 603.12: whether `events` ends a multi-fire reflexive watcher's window —
+/// the batch that carries its creating resolution's `StackResolved`. A watcher
+/// exists only while that resolution runs, so the first `StackResolved` it
+/// sees is its own resolution's.
+fn reflexive_watch_closes(
+    condition: &crate::types::ability::DelayedTriggerCondition,
+    events: &[GameEvent],
+) -> bool {
+    matches!(
+        condition,
+        crate::types::ability::DelayedTriggerCondition::WheneverEvent {
+            expiry: crate::types::ability::WheneverEventExpiry::Reflexive,
+            ..
+        }
+    ) && events
+        .iter()
+        .any(|event| matches!(event, GameEvent::StackResolved { .. }))
+}
+
 /// CR 603.7b + CR 603.2c: the firings a duration-bearing ("this turn")
 /// `WheneverEvent` generator makes on one batch, through the same firing-group
 /// authority printed triggers use. Every admitted event is considered, not just
@@ -22689,6 +22708,14 @@ fn collect_matching_delayed_triggers_with(
             &active_suppress_triggers,
             immediately_before_suppressors,
         ) {
+            // CR 603.12: a multi-fire reflexive ("whenever <event> this way")
+            // watches its creating resolution, which can span several batches
+            // (one per player choice). It fires on this batch like any other
+            // watcher, and the batch carrying that resolution's
+            // `StackResolved` ends it, matched or not.
+            if reflexive_watch_closes(&delayed.condition, whenever_events) {
+                to_discard.push((idx, super::lifecycle::DelayedTerminalDisposition::Removed));
+            }
             // Only WhenNextEvent has an or_trigger, so the alternative is 0.
             for mut firing in firings {
                 if let Some(batch) = unclaimed {

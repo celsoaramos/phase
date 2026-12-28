@@ -41171,3 +41171,109 @@ fn cairn_block_refused(walker_in_graveyard: bool) -> bool {
     runner.declare_blockers(&[(blocker, cairn)]).is_err()
 }
 
+// ---------------------------------------------------------------------------
+// Explosion of Riches — cada carta comprada dessa forma dispara 5 de dano num
+// oponente sorteado.
+// ---------------------------------------------------------------------------
+
+const EXPLOSION_OF_RICHES: &str = "Draw a card, then each other player may draw a card. Whenever a card is drawn this way, Explosion of Riches deals 5 damage to target opponent chosen at random from among your opponents.";
+
+/// Quatro jogadores; P0 conjura o Explosion of Riches e cada outro jogador
+/// aceita ou recusa comprar conforme `accepts` (P1, P2, P3). Devolve o dano
+/// total sofrido pelos oponentes, a vida de P0, as cartas compradas por
+/// jogador, se sobrou algum gatilho atrasado e se o motor pediu para ordenar
+/// gatilhos simultâneos (só há o que ordenar com mais de um na pilha).
+fn explosion_of_riches(accepts: [bool; 3]) -> (i32, i32, [usize; 4], bool, bool) {
+    let mut s = GameScenario::new_n_player(4, 7);
+    s.at_phase(Phase::PreCombatMain);
+    for p in [P0, P1, P2, P3] {
+        for i in 0..3 {
+            s.add_card_to_library_top(p, &format!("Fundo {} {i}", p.0));
+        }
+    }
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Explosion of Riches", false, EXPLOSION_OF_RICHES)
+        .id();
+    let mut runner = s.build();
+    let hands_before: Vec<usize> = (0..4)
+        .map(|p| runner.state().players[p].hand.len())
+        .collect();
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::Red,
+            ManaType::Red,
+            ManaType::Red,
+            ManaType::Red,
+            ManaType::Red,
+            ManaType::Red,
+        ],
+    );
+    let _ = runner.cast(spell).commit();
+    let mut triggers_ordered = false;
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect {
+                        accept: accepts[player.0 as usize - 1],
+                    })
+                    .expect("decide comprar");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::OrderTriggers { .. } => {
+                triggers_ordered = true;
+                let order = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ordem legal");
+                runner.act(order).expect("ordena");
+            }
+            other => panic!("espera inesperada: {other:?}"),
+        }
+    }
+    let damage: i32 = (1..4).map(|p| 20 - runner.state().players[p].life).sum();
+    let mut drawn = [0usize; 4];
+    for (p, slot) in drawn.iter_mut().enumerate() {
+        let now = runner.state().players[p].hand.len();
+        // P0 perdeu da mão o próprio Explosion of Riches.
+        *slot = now + usize::from(p == 0) - hands_before[p];
+    }
+    (
+        damage,
+        runner.state().players[0].life,
+        drawn,
+        !runner.state().delayed_triggers.is_empty(),
+        triggers_ordered,
+    )
+}
+
+/// CR 603.12 + CR 121.1: P0 compra, P1 e P2 aceitam, P3 recusa — três cartas
+/// compradas dessa forma, três gatilhos de 5 de dano em oponentes sorteados
+/// (15 no total), nada em P0, e o gatilho não sobrevive à resolução.
+#[test]
+fn explosion_of_riches_deals_five_per_card_drawn_this_way() {
+    let (damage, life, drawn, lingering, ordered) = explosion_of_riches([true, true, false]);
+    assert!(
+        ordered,
+        "três habilidades disparadas separadas, postas na pilha"
+    );
+    assert_eq!(drawn, [1, 1, 1, 0]);
+    assert_eq!(damage, 15);
+    assert_eq!(life, 20);
+    assert!(!lingering, "o gatilho reflexivo acaba com a resolução");
+}
+
+/// CR 603.12: se ninguém mais compra, só a compra de P0 dispara (5 de dano).
+#[test]
+fn explosion_of_riches_with_no_other_draws_deals_five() {
+    let (damage, life, drawn, lingering, _) = explosion_of_riches([false, false, false]);
+    assert_eq!(drawn, [1, 0, 0, 0]);
+    assert_eq!(damage, 5);
+    assert_eq!(life, 20);
+    assert!(!lingering);
+}

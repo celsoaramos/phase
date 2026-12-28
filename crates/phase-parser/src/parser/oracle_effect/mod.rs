@@ -4343,6 +4343,24 @@ fn scan_tracked_set_reference(text: &str) -> bool {
 /// this way dies [this turn]" conditions by reusing the normal death-trigger
 /// condition that checks this turn's damage ledger against the delayed
 /// trigger's source.
+/// CR 603.12 + CR 121.1: a reflexive multi-fire watcher on the creating
+/// resolution's draws — "whenever a card is drawn this way" (Explosion of
+/// Riches). The passive subjectless draw names every player's draw, so the
+/// trigger carries no `valid_target`; the caller sets the
+/// `WheneverEventExpiry::Reflexive` window that scopes it to "this way".
+fn parse_reflexive_whenever_this_way_trigger(condition_text: &str) -> Option<TriggerDefinition> {
+    let (_, mode) = all_consuming(terminated(
+        value(
+            TriggerMode::Drawn,
+            tag::<_, _, OracleError<'_>>("a card is drawn"),
+        ),
+        tag(" this way"),
+    ))
+    .parse(condition_text)
+    .ok()?;
+    Some(TriggerDefinition::new(mode))
+}
+
 fn parse_dealt_damage_this_way_dies_trigger(
     condition_text: &str,
     ctx: &mut ParseContext,
@@ -5222,6 +5240,7 @@ fn try_parse_whenever_this_turn_from<'a>(
     // clause — the same `find_effect_boundary` authority printed triggers use,
     // so a comma inside the condition ("whenever a Kraken, Leviathan, Merfolk,
     // Octopus, or Serpent attacks" — Summon: Leviathan) is not the boundary.
+    let window_split_found = window_split.is_some();
     let (before, after) = match window_split {
         Some((before, after, is_combat)) => {
             // A leading stated duration already set its own expiry (or bailed);
@@ -5314,6 +5333,16 @@ fn try_parse_whenever_this_turn_from<'a>(
     } else {
         None
     };
+    // CR 603.12: "whenever <event> this way" watches only the creating
+    // resolution's events, once per matching event.
+    let reflexive_trigger = if window_split_found || leading.is_some() || leading_window {
+        None
+    } else {
+        parse_reflexive_whenever_this_way_trigger(condition_text)
+    };
+    if reflexive_trigger.is_some() {
+        expiry = WheneverEventExpiry::Reflexive;
+    }
     let (strict_body, mut trigger_def, effect_text) = match admission {
         Some((DelayedPlayerDamageAdmission::Admitted(trigger), body)) => (true, *trigger, body),
         Some((DelayedPlayerDamageAdmission::Unsupported, _)) => {
@@ -5327,7 +5356,10 @@ fn try_parse_whenever_this_turn_from<'a>(
         }
         None | Some((DelayedPlayerDamageAdmission::OutsideFamily, _)) => (
             false,
-            parse_dealt_damage_this_way_dies_trigger(condition_text, &mut inner_ctx)
+            reflexive_trigger
+                .or_else(|| {
+                    parse_dealt_damage_this_way_dies_trigger(condition_text, &mut inner_ctx)
+                })
                 .or_else(|| parse_fought_this_way_dies_trigger(condition_text, &mut inner_ctx))
                 .unwrap_or_else(|| {
                     let (_, trigger_def) = super::oracle_trigger::parse_trigger_condition(
@@ -62497,6 +62529,60 @@ fn normalize_graveyard_card_cast_permission_grant(def: &mut AbilityDefinition) {
     }
 }
 
+/// CR 603.12: a reflexive "whenever <event> this way" watcher that ends an
+/// ability's instructions triggers on every matching event the earlier
+/// instructions produced while the ability resolved (Explosion of Riches:
+/// "Whenever a card is drawn this way" counts each card drawn while it was
+/// resolving). Those events can close in separate batches — each player's
+/// "may draw" choice is its own action — so a watcher created at its printed
+/// position would miss them. It is installed before the first instruction
+/// instead; with nothing after it in the chain, it observes exactly the
+/// events of the instructions it refers to, and the engine ends it when the
+/// resolution's batch closes.
+fn hoist_terminal_reflexive_watcher(def: &mut AbilityDefinition) {
+    fn is_terminal_watcher(def: &AbilityDefinition) -> bool {
+        def.sub_ability.is_none()
+            && def.else_ability.is_none()
+            && def.condition.is_none()
+            && !def.optional
+            && def.sub_link == SubAbilityLink::SequentialSibling
+            && matches!(
+                &*def.effect,
+                Effect::CreateDelayedTrigger {
+                    condition: DelayedTriggerCondition::WheneverEvent {
+                        expiry: WheneverEventExpiry::Reflexive,
+                        ..
+                    },
+                    ..
+                }
+            )
+    }
+    if def.modal.is_some() || def.sub_ability.is_none() {
+        return;
+    }
+    let mut parent = &mut *def;
+    while parent
+        .sub_ability
+        .as_deref()
+        .is_some_and(|sub| sub.sub_ability.is_some())
+    {
+        parent = parent.sub_ability.as_deref_mut().expect("checked above");
+    }
+    if !parent
+        .sub_ability
+        .as_deref()
+        .is_some_and(is_terminal_watcher)
+    {
+        return;
+    }
+    let watcher = *parent.sub_ability.take().expect("checked above");
+    let mut first = std::mem::replace(def, watcher);
+    def.sub_link = first.sub_link;
+    def.description = first.description.take();
+    first.sub_link = SubAbilityLink::SequentialSibling;
+    def.sub_ability = Some(Box::new(first));
+}
+
 pub(crate) fn lower_ability_ir(ir: &AbilityIr) -> AbilityDefinition {
     lower_ability_ir_with_provenance(ir).value
 }
@@ -62512,6 +62598,7 @@ pub(crate) fn lower_ability_ir_with_provenance(
     );
     attach_die_result_branches_before_finalization(&mut def, &ir.die_results);
     finalize_effect_chain(&mut def);
+    hoist_terminal_reflexive_watcher(&mut def);
     // CR 601.2a + CR 113.6b: "<cards> in your graveyard gain 'You may cast this
     // card from your graveyard'" grants a GRAVEYARD permission; see the helper.
     normalize_graveyard_card_cast_permission_grant(&mut def);

@@ -128763,3 +128763,54 @@ fn for_each_host_copy_token_copies_the_tracked_object_onto_each_member() {
     );
     assert_eq!(member_copy.repeat_for, None);
 }
+
+/// CR 603.12 + CR 121.1: "Whenever a card is drawn this way" (Explosion of
+/// Riches) is a multi-fire reflexive watcher over every player's draws, scoped
+/// to the creating resolution (`WheneverEventExpiry::Reflexive`). Ending the
+/// chain, it is installed before the first instruction so draws delivered
+/// across each player's "may draw" choice still reach it. A "this turn"
+/// watcher keeps its printed position and turn-long expiry.
+#[test]
+fn whenever_drawn_this_way_is_a_reflexive_watcher_installed_first() {
+    let def = parse_effect_chain(
+        "Draw a card, then each other player may draw a card. Whenever a card is drawn this way, ~ deals 5 damage to target opponent chosen at random from among your opponents.",
+        AbilityKind::Spell,
+    );
+    let Effect::CreateDelayedTrigger {
+        condition: DelayedTriggerCondition::WheneverEvent { trigger, expiry },
+        ..
+    } = &*def.effect
+    else {
+        panic!("watcher first, got {:?}", def.effect);
+    };
+    assert_eq!(trigger.mode, TriggerMode::Drawn);
+    assert_eq!(trigger.valid_target, None, "every player's draws");
+    assert_eq!(*expiry, WheneverEventExpiry::Reflexive);
+    let first = def.sub_ability.as_deref().expect("the draws follow");
+    assert!(matches!(&*first.effect, Effect::Draw { .. }));
+    assert_eq!(first.sub_link, SubAbilityLink::SequentialSibling);
+    let others = first.sub_ability.as_deref().expect("each other player");
+    assert!(matches!(&*others.effect, Effect::Draw { .. }));
+    assert!(others.optional);
+    assert!(
+        others.sub_ability.is_none(),
+        "the watcher moved, not copied"
+    );
+
+    let control = parse_effect_chain(
+        "Draw a card. Whenever a creature dies this turn, you gain 1 life.",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(&*control.effect, Effect::Draw { .. }));
+    let Some(Effect::CreateDelayedTrigger {
+        condition: DelayedTriggerCondition::WheneverEvent { expiry, .. },
+        ..
+    }) = control.sub_ability.as_deref().map(|sub| &*sub.effect)
+    else {
+        panic!(
+            "this-turn watcher after the draw, got {:?}",
+            control.sub_ability
+        );
+    };
+    assert_eq!(*expiry, WheneverEventExpiry::EndOfTurn);
+}
