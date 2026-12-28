@@ -107996,13 +107996,12 @@ fn one_of_those_two_cards_is_bounded_only_as_a_free_immediate_cast() {
         ),
         "got {play:?}"
     );
-    for tail in ["You may cast one of those two cards."] {
-        let effect = cast_step(tail);
-        assert!(
-            matches!(&effect, Effect::Unimplemented { name, .. } if name == "bounded_batch_cast"),
-            "{tail}: got {effect:?}"
-        );
-    }
+    let tail = "You may cast one of those two cards.";
+    let effect = cast_step(tail);
+    assert!(
+        matches!(&effect, Effect::Unimplemented { name, .. } if name == "bounded_batch_cast"),
+        "{tail}: got {effect:?}"
+    );
     // A duration, leading or trailing, is split off before this parser runs
     // and is rejected by the existing duration seam instead.
     for tail in [

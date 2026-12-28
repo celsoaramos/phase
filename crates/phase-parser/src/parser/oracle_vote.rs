@@ -540,10 +540,8 @@ fn parse_unanimous_choice_outcomes(
         chain = Some(branch);
     }
     let following = chain?;
-    if following.value.condition.is_none() {
-        // A lone "Otherwise" is not this shape.
-        return None;
-    }
+    // A lone "Otherwise" is not this shape.
+    following.value.condition.as_ref()?;
     let per_choice_effect = choices
         .iter()
         .map(|_| Box::new(AbilityDefinition::new(kind, Effect::NoOp)))
@@ -704,7 +702,7 @@ fn damage_each_player(def: &mut AbilityDefinition, players: PlayerFilter) -> Opt
             *def.effect = Effect::DamageEachPlayer {
                 amount: amount.clone(),
                 player_filter: players,
-                damage_source: damage_source.clone(),
+                damage_source: *damage_source,
             };
         }
         _ => return None,
