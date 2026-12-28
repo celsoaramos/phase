@@ -2306,6 +2306,26 @@ fn prowl_damage_ledger_satisfied(state: &GameState, player: PlayerId, object_id:
         })
 }
 
+/// CR 702.35a + CR 613.1f: the madness a card has outside the battlefield —
+/// printed, or granted by a continuous effect (Falkenrath Gorger) — with a
+/// cost "equal to its mana cost" resolved against the card (CR 601.2f).
+fn effective_madness(state: &GameState, object_id: ObjectId) -> Option<Keyword> {
+    let own = state.objects.get(&object_id).and_then(|obj| {
+        obj.keywords
+            .iter()
+            .find(|keyword| keyword.kind() == KeywordKind::Madness)
+            .cloned()
+    });
+    own.or_else(|| {
+        crate::game::off_zone_characteristics::effective_off_zone_keyword(
+            state,
+            object_id,
+            KeywordKind::Madness,
+        )
+    })
+    .map(|keyword| super::keywords::resolve_self_cost_spell_keyword(state, object_id, &keyword))
+}
+
 /// CR 702.143a + CR 702.143d: the single authority for "any foretell cost it
 /// has" — reads the effective `Keyword::Foretell` cost of a card via
 /// `effective_off_zone_keywords`, which returns `obj.keywords` on the battlefield
@@ -4843,10 +4863,7 @@ pub(crate) fn castable_from_current_zone(
                     && oathbreaker_on_battlefield(state, player))
                 || (obj.zone == Zone::Exile
                     && matches!(variant_override, Some(CastingVariant::Madness))
-                    && obj
-                        .keywords
-                        .iter()
-                        .any(|k| matches!(k, crate::types::keywords::Keyword::Madness(_))))))
+                    && effective_madness(state, obj.id).is_some())))
         // CR 109.5 + CR 702.34 / CR 702.81 / CR 702.138 / CR 702.180: graveyard-cast
         // keywords and timed graveyard grants read "your graveyard" as the
         // container the caster reads, so this sits outside the owner block above.
@@ -13010,12 +13027,12 @@ fn prepare_spell_cast_announced_inner(
         None
     };
     let madness_cost = if casting_variant == CastingVariant::Madness {
-        obj.keywords.iter().find_map(|k| match k {
+        effective_madness(state, object_id).and_then(|k| match k {
             // CR 601.2g: the mana part replaces the mana cost (none at all is
             // {0}); a non-mana part is the residual `alternative_cost_residual`
             // charges (CR 601.2h).
             crate::types::keywords::Keyword::Madness(cost) => Some(
-                split_alt_cost_components(cost)
+                split_alt_cost_components(&cost)
                     .0
                     .unwrap_or_else(crate::types::mana::ManaCost::zero),
             ),
@@ -22568,11 +22585,7 @@ pub fn handle_cast_spell_as_madness_with_payment_mode(
             "CastSpellAsMadness requires an exiled card owned by the caster".to_string(),
         ));
     }
-    let has_madness = obj
-        .keywords
-        .iter()
-        .any(|k| matches!(k, crate::types::keywords::Keyword::Madness(_)));
-    if !has_madness {
+    if effective_madness(state, object_id).is_none() {
         return Err(EngineError::ActionNotAllowed(
             "Card no longer has madness".to_string(),
         ));

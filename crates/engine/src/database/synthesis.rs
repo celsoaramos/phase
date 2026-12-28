@@ -300,6 +300,14 @@ impl KeywordTriggerInstaller {
     pub fn triggers_for(keyword: &Keyword) -> Vec<TriggerDefinition> {
         match keyword {
             Keyword::Echo(cost) => vec![build_echo_trigger(cost.clone())],
+            // CR 702.35a: a granted madness brings its linked "exiled this way"
+            // trigger, which functions from exile; the discard-to-exile half is
+            // the virtual granted-madness replacement (`game::replacement`).
+            Keyword::Madness(cost) => vec![build_madness_trigger(
+                crate::game::casting::split_alt_cost_components(cost)
+                    .0
+                    .unwrap_or_else(ManaCost::zero),
+            )],
             // CR 702.24a: Cumulative upkeep — at the beginning of your upkeep,
             // put an age counter on this permanent, then sacrifice it unless
             // you pay its upkeep cost for each age counter on it.
@@ -3767,19 +3775,27 @@ pub fn synthesize_madness_intrinsics(face: &mut CardFace) {
             )
     });
     if !already_has_trigger {
-        let trigger = TriggerDefinition::new(TriggerMode::Discarded)
-            .valid_card(TargetFilter::SelfRef)
-            .trigger_zones(vec![Zone::Exile])
-            .execute(AbilityDefinition::new(
-                AbilityKind::Spell,
-                Effect::MadnessCast { cost },
-            ))
-            .description(
-                "CR 702.35a: When this card is exiled this way, its owner may cast it for its madness cost or put it into their graveyard."
-                    .to_string(),
-            );
-        face.triggers.push(trigger);
+        face.triggers.push(build_madness_trigger(cost));
     }
+}
+
+/// CR 702.35a: madness's linked triggered ability — "When this card is exiled
+/// this way, its owner may cast it by paying [cost] rather than paying its mana
+/// cost. If that player doesn't, they put this card into their graveyard."
+/// `cost` is the madness cost's mana part (CR 601.2g); shared by printed
+/// madness and a granted one (`KeywordTriggerInstaller`).
+fn build_madness_trigger(cost: ManaCost) -> TriggerDefinition {
+    TriggerDefinition::new(TriggerMode::Discarded)
+        .valid_card(TargetFilter::SelfRef)
+        .trigger_zones(vec![Zone::Exile])
+        .execute(AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::MadnessCast { cost },
+        ))
+        .description(
+            "CR 702.35a: When this card is exiled this way, its owner may cast it for its madness cost or put it into their graveyard."
+                .to_string(),
+        )
 }
 
 /// CR 702.52a: Dredge — "As long as you have at least N cards in your library,

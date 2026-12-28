@@ -152,6 +152,14 @@ const GRANTED_DREDGE_INDEX: u64 = u64::MAX - 9;
 /// the latched rider in `GameObject::cast_permission_enter_tapped` until it
 /// leaves the stack.
 const CAST_PERMISSION_ENTER_TAPPED_INDEX: u64 = u64::MAX - 11;
+/// CR 702.35a: Granted Madness — a virtual Discard replacement keyed on a hand
+/// card that has madness only through a runtime grant (Falkenrath Gorger's
+/// "Each Vampire creature card you own that isn't on the battlefield has
+/// madness"). Printed madness is an object-carried definition synthesized at
+/// database build (`database::synthesis::synthesize_madness_intrinsics`); a
+/// grant adds only the keyword, so this reserved id lets the CR 616 pipeline
+/// offer and apply the same "exile it instead" redirect.
+const GRANTED_MADNESS_INDEX: u64 = u64::MAX - 13;
 
 /// CR 109.4 + CR 108.4a: Cards outside the battlefield/stack have no
 /// controller; if an effect asks for a card's controller, use its owner
@@ -398,6 +406,103 @@ fn finality_counter_replacement_id(object_id: ObjectId) -> ReplacementId {
 
 fn is_finality_counter_replacement(rid: ReplacementId) -> bool {
     rid.index == FINALITY_COUNTER_INDEX
+}
+
+fn granted_madness_replacement_id(object_id: ObjectId) -> ReplacementId {
+    ReplacementId {
+        source: object_id,
+        index: GRANTED_MADNESS_INDEX,
+    }
+}
+
+fn is_granted_madness_replacement(rid: ReplacementId) -> bool {
+    rid.index == GRANTED_MADNESS_INDEX
+}
+
+/// CR 702.35a + CR 113.6b: whether a card in its owner's hand has madness only
+/// through a grant, so the virtual madness redirect is its own. A printed
+/// madness already carries the redirect as a definition of the card; the grant
+/// is then not offered a second time (its linked trigger is skipped the same
+/// way, `triggers::off_zone_keyword_trigger_candidates`).
+fn object_has_granted_madness(state: &GameState, object_id: ObjectId) -> bool {
+    let Some(obj) = state.objects.get(&object_id) else {
+        return false;
+    };
+    obj.zone == Zone::Hand
+        && !obj
+            .base_keywords
+            .iter()
+            .any(|keyword| keyword.kind() == crate::types::keywords::KeywordKind::Madness)
+        && crate::game::off_zone_characteristics::effective_off_zone_keyword(
+            state,
+            object_id,
+            crate::types::keywords::KeywordKind::Madness,
+        )
+        .is_some()
+}
+
+/// CR 702.35a + CR 701.9a: the granted madness redirect — the card is still
+/// discarded, but exiled instead of put into its owner's graveyard. Lowers the
+/// discard to its hand-to-exile move, as the discard applier lowers an
+/// ordinary discard to the hand-to-graveyard move.
+fn apply_granted_madness_replacement(
+    state: &GameState,
+    event: ProposedEvent,
+    rid: ReplacementId,
+    events: &mut Vec<GameEvent>,
+) -> ProposedEvent {
+    // Re-confirmed at application: a parked CR 616 choice can resume after the
+    // grant ended or the card left the hand.
+    let applies = matches!(
+        &event,
+        ProposedEvent::Discard { object_id, .. }
+            if *object_id == rid.source && object_has_granted_madness(state, *object_id)
+    );
+    if !applies {
+        return event;
+    }
+    let ProposedEvent::Discard {
+        object_id,
+        discard_frame,
+        mut applied,
+        ..
+    } = event
+    else {
+        return event;
+    };
+    applied.insert(AppliedReplacementKey::object(rid.source, rid.index));
+    events.push(GameEvent::ReplacementApplied {
+        source_id: rid.source,
+        event_type: ReplacementEvent::Discard.to_string(),
+    });
+    ProposedEvent::ZoneChange {
+        library_placement: None,
+        object_id,
+        from: Zone::Hand,
+        to: Zone::Exile,
+        cause: None,
+        attach_to: None,
+        enter_tapped: EtbTapState::Unspecified,
+        enters_attacking: false,
+        enter_with_counters: Vec::new(),
+        enter_with_grants: None,
+        controller_override: None,
+        enter_transformed: false,
+        face_down_profile: None,
+        with_entry_effect: None,
+        host_restriction: None,
+        co_entrants: None,
+        merged_departure: None,
+        face_down_in_exile: crate::types::ability::ExileConcealment::Public,
+        chain_referent: crate::types::zones::ChainReferentIntent::Silent,
+        enter_as_copy: None,
+        enter_with_choices: None,
+        discard_frame,
+        performed_by: None,
+        ownership_actor: crate::types::proposed_event::EntryOwnershipActor::NoPlayer,
+        library_shuffle: crate::types::ability::LibraryShuffleMode::PerObject,
+        applied,
+    }
 }
 
 fn commander_hand_or_library_return_replacement_id(object_id: ObjectId) -> ReplacementId {
@@ -2440,6 +2545,9 @@ fn replacement_choice_label_for_rid(state: &GameState, rid: ReplacementId) -> St
     }
     if is_finality_counter_replacement(rid) {
         return "Exile it instead".to_string();
+    }
+    if is_granted_madness_replacement(rid) {
+        return "Madness: exile it instead of putting it into your graveyard".to_string();
     }
     // CR 614.1d: the cast-this-way rider ("that artifact enters tapped").
     if is_cast_permission_enter_tapped_replacement(rid) {
@@ -12825,6 +12933,15 @@ fn find_applicable_replacements_for_batch(
         }
     }
 
+    // CR 702.35a: a discarded card with granted madness is exiled instead —
+    // the virtual counterpart of printed madness's object-carried redirect.
+    if let ProposedEvent::Discard { object_id, .. } = event {
+        let rid = granted_madness_replacement_id(*object_id);
+        if !event.already_applied(&rid) && object_has_granted_madness(state, *object_id) {
+            candidates.push(rid);
+        }
+    }
+
     // CR 702.89a: Umbra armor — a destroy of a permanent enchanted by an Umbra is
     // a candidate for the virtual umbra-armor replacement. Offered independently of
     // the shield-counter match above so a permanent carrying both a shield counter
@@ -14895,6 +15012,9 @@ fn rule_derived_candidate_executes(
     if is_granted_dredge_replacement(rid) {
         return Some(granted_dredge_value(state, rid.source).is_some());
     }
+    if is_granted_madness_replacement(rid) {
+        return Some(object_has_granted_madness(state, rid.source));
+    }
     if is_pending_combat_phase_skip_replacement(rid) {
         return Some(
             pending_combat_phase_skip_position(rid) < state.pending_combat_phase_skips.len(),
@@ -15005,6 +15125,12 @@ fn apply_single_replacement(
 
     if is_finality_counter_replacement(rid) {
         return apply_finality_counter_replacement(state, proposed, rid, events);
+    }
+
+    if is_granted_madness_replacement(rid) {
+        return Ok(apply_granted_madness_replacement(
+            state, proposed, rid, events,
+        ));
     }
 
     if is_umbra_armor_replacement(rid) {
@@ -17769,6 +17895,12 @@ fn candidate_materiality(
     // umbra armor, and stored ChangeZone (Rest in Peace) redirects. Two co-firing
     // zone redirects on one event force the CR 616.1e player ordering choice.
     if is_finality_counter_replacement(rid) {
+        return CandidateMateriality::Unconditional;
+    }
+
+    // CR 702.35a + CR 616.1: granted madness redirects the discard to exile —
+    // the same unconditional zone-redirect shape as printed madness.
+    if is_granted_madness_replacement(rid) {
         return CandidateMateriality::Unconditional;
     }
 

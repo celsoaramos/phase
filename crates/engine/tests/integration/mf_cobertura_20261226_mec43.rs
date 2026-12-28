@@ -9292,3 +9292,149 @@ fn kellan_joins_up_plots_the_exiled_card_not_itself() {
         .any(|p| matches!(p, CastingPermission::Plotted { .. })));
     assert!(st.objects[&kellan].casting_permissions.is_empty());
 }
+
+// --- Falkenrath Gorger -------------------------------------------------------------
+
+const FALKENRATH_GORGER: &str = "Each Vampire creature card you own that isn't on the battlefield has madness. The madness cost is equal to its mana cost. (If you discard a card with madness, discard it into exile. When you do, cast it for its madness cost or put it into your graveyard.)";
+
+/// P0 casts "Discard a card." and discards "Night Stalker" ({2}{R}), taking the
+/// madness offer whenever the engine lists it. Returns the card's final zone
+/// and the mana left in P0's pool.
+fn discard_with_gorger(gorger: bool, subtype: &str, red: usize) -> (Zone, u32) {
+    discard_with_gorger_printed(gorger, subtype, red, None)
+}
+
+fn discard_with_gorger_printed(
+    gorger: bool,
+    subtype: &str,
+    red: usize,
+    printed: Option<&str>,
+) -> (Zone, u32) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::mana::{ManaType, ManaUnit};
+
+    let mut sc = GameScenario::new_n_player(3, 73);
+    sc.at_phase(Phase::PreCombatMain);
+    if gorger {
+        sc.add_creature_from_oracle(P0, "Falkenrath Gorger", 2, 1, FALKENRATH_GORGER)
+            .with_subtypes(vec!["Vampire", "Berserker"]);
+    }
+    let stalker = {
+        let mut card = sc.add_creature_to_hand(P0, "Night Stalker", 3, 2);
+        if let Some(text) = printed {
+            card.from_oracle_text(text);
+        }
+        card.with_subtypes(vec![subtype])
+            .with_mana_cost(ManaCost::Cost {
+                generic: 2,
+                shards: vec![ManaCostShard::Red],
+            })
+            .id()
+    };
+    let discard = sc
+        .add_spell_to_hand_from_oracle(P0, "Discard Spell", false, "Discard a card.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    sc.with_mana_pool(
+        P0,
+        (0..red)
+            .map(|_| ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = sc.build();
+    runner.cast(discard).commit();
+    for _ in 0..40 {
+        let zone = runner.state().objects[&stalker].zone;
+        let settled = runner.state().stack.is_empty()
+            && matches!(runner.state().waiting_for, WaitingFor::Priority { .. });
+        if settled && matches!(zone, Zone::Battlefield | Zone::Graveyard) {
+            break;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        if let Some(cast) = actions
+            .iter()
+            .find(|a| matches!(a, GameAction::CastSpellAsMadness { .. }))
+            .cloned()
+        {
+            if runner.act(cast).is_ok() {
+                continue;
+            }
+        }
+        let next = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DiscardChoice { .. } => GameAction::SelectCards {
+                cards: vec![stalker],
+            },
+            _ => actions
+                .iter()
+                .find(|a| matches!(a, GameAction::DecideOptionalEffect { accept: false }))
+                .cloned()
+                .or_else(|| actions.first().cloned())
+                .expect("a legal answer to the prompt"),
+        };
+        runner.act(next).expect("answer the prompt");
+    }
+    (
+        runner.state().objects[&stalker].zone,
+        runner.state().players[0].mana_pool.total() as u32,
+    )
+}
+
+/// CR 702.35a: a Vampire card in hand has madness for its mana cost; the
+/// discard exiles it and the trigger lets P0 cast it for {2}{R}.
+#[test]
+fn falkenrath_gorger_lets_a_discarded_vampire_be_cast_for_madness() {
+    assert_eq!(
+        discard_with_gorger(true, "Vampire", 3),
+        (Zone::Battlefield, 0)
+    );
+}
+
+/// Control: a non-Vampire card gets no madness — it goes to the graveyard and
+/// the mana stays.
+#[test]
+fn falkenrath_gorger_does_not_grant_madness_to_other_creatures() {
+    assert_eq!(discard_with_gorger(true, "Bear", 3), (Zone::Graveyard, 3));
+}
+
+/// Control: without Falkenrath Gorger the Vampire has no madness.
+#[test]
+fn a_vampire_has_no_madness_without_falkenrath_gorger() {
+    assert_eq!(
+        discard_with_gorger(false, "Vampire", 3),
+        (Zone::Graveyard, 3)
+    );
+}
+
+/// Control: with too little mana for its mana cost the Vampire ends in the
+/// graveyard after the madness exile.
+#[test]
+fn falkenrath_gorger_madness_needs_the_full_mana_cost() {
+    assert_eq!(
+        discard_with_gorger(true, "Vampire", 2),
+        (Zone::Graveyard, 2)
+    );
+}
+
+/// A Vampire with its own madness keeps that cost: discarded beside Falkenrath
+/// Gorger it is exiled once and cast for its printed {R}.
+#[test]
+fn falkenrath_gorger_leaves_a_printed_madness_cost_available() {
+    assert_eq!(
+        discard_with_gorger_printed(true, "Vampire", 1, Some("Madness {R}")),
+        (Zone::Battlefield, 0)
+    );
+}
+
+#[test]
+fn falkenrath_gorger_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Falkenrath Gorger",
+        &[],
+        &["Creature"],
+        &["Vampire", "Berserker"],
+        FALKENRATH_GORGER,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

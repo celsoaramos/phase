@@ -3268,6 +3268,18 @@ fn off_zone_keyword_trigger_candidates(
                 contribution.keyword,
             ))
         })
+        // CR 702.35a: madness's trigger ("exiled this way") follows its own
+        // discard redirect. A card that prints madness exiles itself through
+        // its printed redirect, whose printed trigger is the linked one; the
+        // granted redirect is not offered (`replacement::object_has_granted_madness`),
+        // so neither is the granted trigger.
+        .filter(|(_, _, keyword)| {
+            keyword.kind() != crate::types::keywords::KeywordKind::Madness
+                || !obj
+                    .base_keywords
+                    .iter()
+                    .any(|base| base.kind() == keyword.kind())
+        })
         .flat_map(|(origin, keyword_output_index, keyword)| {
             KeywordTriggerInstaller::triggers_for(&keyword)
                 .into_iter()

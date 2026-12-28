@@ -262,6 +262,12 @@ fn parse_granted_self_cost_keyword(keyword_str: &str) -> Option<Keyword> {
         ("replicate", |cost| {
             Keyword::Replicate(crate::types::keywords::ReplicateCost::Mana(cost))
         }),
+        // CR 702.35a: Falkenrath Gorger — "... has madness. The madness cost is
+        // equal to its mana cost." Read from hand and exile through the
+        // off-zone keyword view, not as a spell keyword (see Pattern 2).
+        ("madness", |cost| {
+            Keyword::Madness(crate::types::ability::AbilityCost::Mana { cost })
+        }),
     ]
     .into_iter()
     .find_map(|(name, ctor)| {
@@ -503,13 +509,29 @@ pub(crate) fn parse_spells_have_keyword(tp: &TextPair<'_>, text: &str) -> Option
     // This grants flash to cards in non-battlefield zones. The subject-to-filter
     // grammar is shared with the land type-change compound handler (Dune
     // Chanter) via `parse_owned_off_battlefield_subject_filter`.
-    if nom_primitives::scan_contains(subject, "cards you own that aren't on the battlefield") {
+    if nom_primitives::scan_contains(subject, "cards you own that aren't on the battlefield")
+        || nom_primitives::scan_contains(subject, "card you own that isn't on the battlefield")
+    {
         let subject_original = &tp.original[..subject.len()];
         let affected = parse_owned_off_battlefield_subject_filter(subject_original)?;
-        let mut def = StaticDefinition::new(StaticMode::CastWithKeyword { keyword })
+        // CR 702.35a + CR 113.6b: madness functions from the hand (its discard
+        // redirect) and from exile (its trigger), never as a spell on the
+        // stack, so it is granted as a keyword the off-zone view reads
+        // (`effective_off_zone_keywords`), not as a cast-time spell keyword.
+        let mode = if keyword.kind() == crate::types::keywords::KeywordKind::Madness {
+            StaticMode::Continuous
+        } else {
+            StaticMode::CastWithKeyword {
+                keyword: keyword.clone(),
+            }
+        };
+        let mut def = StaticDefinition::new(mode)
             .affected(affected)
             .description(text.to_string())
             .active_zones(vec![Zone::Battlefield]);
+        if keyword.kind() == crate::types::keywords::KeywordKind::Madness {
+            def = def.modifications(vec![ContinuousModification::AddKeyword { keyword }]);
+        }
         if let Some(condition) = condition.clone() {
             def = def.condition(condition);
         }
