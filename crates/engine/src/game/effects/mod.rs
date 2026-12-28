@@ -8190,6 +8190,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -8847,6 +8848,7 @@ impl MovedObjectsSource {
             | Effect::ChooseDamageSource { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -9341,6 +9343,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -9929,6 +9932,7 @@ fn node_with_entry_modifications(
         | Effect::UnattachAll { .. }
         | Effect::Unimplemented { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::VentureInto { .. }
         | Effect::VentureIntoDungeon
         | Effect::Vote { .. }
@@ -11310,6 +11314,10 @@ fn prepare_declined_search_node_with_input<'a>(
                     scope: EffectScope::All,
                     target,
                 }
+                | Effect::Ungoad {
+                    scope: EffectScope::All,
+                    target,
+                }
                 | Effect::BecomePrepared {
                     scope: EffectScope::All,
                     target,
@@ -12514,6 +12522,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -13207,6 +13216,7 @@ fn effect_fields_read_filter_population(
         | Effect::Transform { target, .. }
         | Effect::Suspect { target, .. }
         | Effect::Unsuspect { target, .. }
+        | Effect::Ungoad { target, .. }
         | Effect::BecomePrepared { target, .. }
         | Effect::BecomeUnprepared { target, .. } => has_filter(target),
         Effect::PreventDamage {
@@ -18573,6 +18583,7 @@ fn resolve_legacy_effect(
         Effect::ChooseDamageSource { .. } => choose_damage_source::resolve(state, ability, events),
         Effect::Suspect { .. } => suspect::resolve(state, ability, events),
         Effect::Unsuspect { .. } => suspect::resolve_unsuspect(state, ability, events),
+        Effect::Ungoad { .. } => goad::resolve_ungoad(state, ability, events),
         Effect::Connive { .. } => connive::resolve(state, ability, events),
         Effect::PhaseOut { .. } => phase_out::resolve(state, ability, events),
         Effect::PhaseIn { .. } => phase_out::resolve_phase_in(state, ability, events),

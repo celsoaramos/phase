@@ -2718,6 +2718,7 @@ fn list_slot_verb(kind: EffectKind) -> EffectKind {
         | EffectKind::ChooseDamageSource
         | EffectKind::Suspect
         | EffectKind::Unsuspect
+        | EffectKind::Ungoad
         | EffectKind::Connive
         | EffectKind::PhaseOut
         | EffectKind::PhaseIn

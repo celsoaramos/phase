@@ -1157,12 +1157,13 @@ fn reflexive_survives_save_and_restore_at_the_producers_discard_choice() {
     assert_eq!(restored.state().objects[&opp].damage_marked, 3);
 }
 
-/// CR 603.12 + CR 603.3d (fail closed): printed class members the reflexive
-/// stack object cannot carry — Three Dog ("a copy of that Aura" has no copy
-/// source) and Saruman of Many Colors ("each opponent mills" resolves its gate
-/// once per opponent). Hans Eriksson, whose event is put onto the battlefield
-/// by a branch of the reveal, is carried now: its reflexive follows each
-/// branch (`mf_cobertura_20261218_cel1::hans_eriksson_*`).
+/// CR 603.12 + CR 603.3d (fail closed): a printed class member the reflexive
+/// stack object cannot carry — Saruman of Many Colors ("each opponent mills"
+/// resolves its gate once per opponent). Hans Eriksson, whose event is put onto
+/// the battlefield by a branch of the reveal, is carried now: its reflexive
+/// follows each branch (`mf_cobertura_20261218_cel1::hans_eriksson_*`). So is
+/// Three Dog, Galaxy News DJ: "a copy of that Aura" copies the sacrificed Aura
+/// (`mf_cobertura_20261218_cel1::three_dog_*`).
 #[test]
 fn reflexive_with_an_object_the_stack_cannot_carry_fails_closed() {
     /// Every node of the body, through both branches.
@@ -1176,9 +1177,6 @@ fn reflexive_with_an_object_the_stack_cannot_carry_fails_closed() {
         }
         out
     }
-    fn sacrifices(e: &Effect) -> bool {
-        matches!(e, Effect::Sacrifice { .. })
-    }
     fn mills(e: &Effect) -> bool {
         matches!(e, Effect::Mill { .. })
     }
@@ -1189,20 +1187,12 @@ fn reflexive_with_an_object_the_stack_cannot_carry_fails_closed() {
         &'static str,
         fn(&Effect) -> bool,
     );
-    let cases: [Case; 2] = [
-        (
-            "Three Dog, Galaxy News DJ",
-            "zone_change_reflexive_unbound_referent",
-            "Whenever you attack, you may pay {2} and sacrifice an Aura attached to Three Dog. When you sacrifice an Aura this way, for each other attacking creature you control, create a token that's a copy of that Aura attached to that creature.",
-            sacrifices,
-        ),
-        (
+    let cases: [Case; 1] = [(
             "Saruman of Many Colors",
             "zone_change_reflexive_event_source",
             "Whenever you cast your second spell each turn, each opponent mills two cards. When one or more cards are milled this way, exile target enchantment, instant, or sorcery card with equal or lesser mana value than that spell from an opponent's graveyard. Copy the exiled card. You may cast the copy without paying its mana cost.",
             mills,
-        ),
-    ];
+    )];
     for (name, expected_gap, text, producer) in cases {
         let parsed = parse_oracle_text(text, name, &[], &["Creature".to_string()], &[]);
         let body = parsed

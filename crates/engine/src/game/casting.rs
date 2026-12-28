@@ -39689,6 +39689,11 @@ pub fn handle_cancel_cast(
         state.spell_cast_reversal = None;
     }
     state.cancelled_casts.push(pending.object_id);
+    // CR 602.2b + CR 733.1: a backed-out activation takes its in-flight life
+    // tally with it; the next announcement arms a fresh one.
+    if pending.activation_ability_index.is_some() {
+        state.activation_life_paid = None;
+    }
 
     // CR 601.2 + CR 733.1: Backing out of a cast reverses every choice and
     // payment made during it ("the entire action is reversed"). A pre-cost

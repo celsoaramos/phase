@@ -1,9 +1,13 @@
 use crate::game::combat::goading_players_for_creature;
 use crate::game::filter::{matches_target_filter, FilterContext};
-use crate::types::ability::{Effect, EffectError, EffectKind, ResolvedAbility, TargetRef};
+use crate::types::ability::{
+    ContinuousModification, Effect, EffectError, EffectKind, ResolvedAbility, TargetFilter,
+    TargetRef,
+};
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;
 use crate::types::identifiers::ObjectId;
+use crate::types::statics::StaticMode;
 use crate::types::zones::Zone;
 
 /// CR 701.15a: Goad a creature — until the goading player's next turn, the creature
@@ -46,6 +50,67 @@ pub fn resolve(
         subject: None,
     });
 
+    Ok(())
+}
+
+/// CR 701.15a + CR 701.15b: end the goaded designation of each subject
+/// ("each creature you control is no longer goaded" — Serene Sleuth). Every
+/// player's goad from a resolved spell or ability ends (CR 701.15c: several
+/// players can goad one creature): the `goaded_by` marks and the live
+/// transient "is goaded" designations bound to that creature. A printed static
+/// that goads keeps applying (CR 611.3a: it isn't locked in), so it is left alone.
+pub fn resolve_ungoad(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let Effect::Ungoad { target, scope } = &ability.effect else {
+        return Err(EffectError::MissingParam("Ungoad".to_string()));
+    };
+    let subjects = super::suspect::scoped_designation_subjects(state, ability, target, *scope);
+    let mut changed = false;
+    let mut emptied = Vec::new();
+    for obj_id in subjects {
+        if let Some(obj) = state.objects.get_mut(&obj_id) {
+            if obj.zone == Zone::Battlefield && !obj.goaded_by.is_empty() {
+                obj.goaded_by.clear();
+                changed = true;
+            }
+        }
+        for effect in state.transient_continuous_effects.iter_mut() {
+            if !matches!(effect.affected, TargetFilter::SpecificObject { id } if id == obj_id) {
+                continue;
+            }
+            let before = effect.modifications.len();
+            effect.modifications.retain(|modification| {
+                !matches!(
+                    modification,
+                    ContinuousModification::AddStaticMode {
+                        mode: StaticMode::Goaded
+                    }
+                )
+            });
+            if effect.modifications.len() != before {
+                changed = true;
+                if effect.modifications.is_empty() {
+                    emptied.push(effect.id);
+                }
+            }
+        }
+    }
+    if !emptied.is_empty() {
+        state
+            .transient_continuous_effects
+            .retain(|effect| !emptied.contains(&effect.id));
+    }
+    if changed {
+        crate::game::layers::mark_layers_full(state);
+    }
+    events.push(GameEvent::EffectResolved {
+        kind: EffectKind::Ungoad,
+        source_id: ability.source_id,
+        subject: None,
+    });
     Ok(())
 }
 

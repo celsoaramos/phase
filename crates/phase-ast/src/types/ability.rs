@@ -13869,6 +13869,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -19644,6 +19645,7 @@ impl Effect {
             | Effect::ChooseDamageSource { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -19964,6 +19966,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -29681,6 +29684,19 @@ pub enum Effect {
         #[serde(default = "default_effect_scope_single")]
         scope: EffectScope,
     },
+    /// CR 701.15a + CR 701.15b: end the goaded designation ("each creature you
+    /// control is no longer goaded" — Serene Sleuth). Goaded is a designation
+    /// (CR 701.15b) a creature keeps until the goading player's next turn
+    /// (CR 701.15a); this clears every player's goad on each subject (CR 701.15c:
+    /// a creature can be goaded by several players). Idempotent on an ungoaded
+    /// creature. `scope` mirrors [`Effect::Unsuspect`]: `Single` reads the
+    /// announced/anaphoric target, `All` enumerates the battlefield population.
+    Ungoad {
+        #[serde(default = "default_target_filter_any")]
+        target: TargetFilter,
+        #[serde(default = "default_effect_scope_single")]
+        scope: EffectScope,
+    },
     /// CR 701.50a: Target creature connives (draw a card, then discard a card;
     /// if a nonland card is discarded, put a +1/+1 counter on it).
     /// CR 701.50d: "Connive N" draws N, discards N, counters per nonland.
@@ -37751,6 +37767,7 @@ impl Effect {
             | Effect::ChooseDamageSource { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -38012,6 +38029,7 @@ impl Effect {
             | Effect::ChooseDamageSource { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -38585,12 +38603,20 @@ impl Effect {
             | Effect::Unsuspect {
                 scope: EffectScope::Single,
                 target,
+            }
+            | Effect::Ungoad {
+                scope: EffectScope::Single,
+                target,
             } => Some(target),
             Effect::Suspect {
                 scope: EffectScope::All,
                 ..
             }
             | Effect::Unsuspect {
+                scope: EffectScope::All,
+                ..
+            }
+            | Effect::Ungoad {
                 scope: EffectScope::All,
                 ..
             }
@@ -39186,12 +39212,20 @@ impl Effect {
             | Effect::Unsuspect {
                 scope: EffectScope::Single,
                 target,
+            }
+            | Effect::Ungoad {
+                scope: EffectScope::Single,
+                target,
             } => Some(target),
             Effect::Suspect {
                 scope: EffectScope::All,
                 ..
             }
             | Effect::Unsuspect {
+                scope: EffectScope::All,
+                ..
+            }
+            | Effect::Ungoad {
                 scope: EffectScope::All,
                 ..
             }
@@ -40075,6 +40109,7 @@ impl Effect {
             | Effect::TurnFaceUp { .. }
             | Effect::UnattachAll { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::ReproduceEventCounters { .. }
             | Effect::GameIsDraw
             | Effect::WinTheGame { .. } => false,
@@ -40373,6 +40408,7 @@ impl Effect {
             | Effect::UnattachAll { .. }
             | Effect::Unimplemented { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::VentureInto { .. }
             | Effect::VentureIntoDungeon
             | Effect::GameIsDraw
@@ -41029,6 +41065,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::ChooseDamageSource { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
             | Effect::ForceBlock { .. }
@@ -41371,6 +41408,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::ChooseDamageSource { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -41681,6 +41719,7 @@ impl Effect {
             | Effect::TargetOnly { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -41963,6 +42002,7 @@ impl Effect {
             | Effect::TargetOnly { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -42208,6 +42248,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::ChooseDamageSource { .. } => "ChooseDamageSource",
         Effect::Suspect { .. } => "Suspect",
         Effect::Unsuspect { .. } => "Unsuspect",
+        Effect::Ungoad { .. } => "Ungoad",
         Effect::Connive { .. } => "Connive",
         Effect::PhaseOut { .. } => "PhaseOut",
         Effect::PhaseIn { .. } => "PhaseIn",
@@ -42477,6 +42518,7 @@ pub enum EffectKind {
     ChooseDamageSource,
     Suspect,
     Unsuspect,
+    Ungoad,
     Connive,
     PhaseOut,
     PhaseIn,
@@ -42770,6 +42812,7 @@ impl From<&Effect> for EffectKind {
             Effect::ChooseDamageSource { .. } => EffectKind::ChooseDamageSource,
             Effect::Suspect { .. } => EffectKind::Suspect,
             Effect::Unsuspect { .. } => EffectKind::Unsuspect,
+            Effect::Ungoad { .. } => EffectKind::Ungoad,
             Effect::Connive { .. } => EffectKind::Connive,
             Effect::PhaseOut { .. } => EffectKind::PhaseOut,
             Effect::PhaseIn { .. } => EffectKind::PhaseIn,

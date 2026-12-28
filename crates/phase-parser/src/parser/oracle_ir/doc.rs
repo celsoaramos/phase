@@ -1411,6 +1411,7 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
         Effect::ChooseDamageSource { .. } => {}
         Effect::Suspect { .. } => {}
         Effect::Unsuspect { .. } => {}
+        Effect::Ungoad { .. } => {}
         Effect::Connive { .. } => {}
         Effect::PhaseOut { .. } => {}
         Effect::PhaseIn { .. } => {}
