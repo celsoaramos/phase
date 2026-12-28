@@ -185,9 +185,9 @@ pub fn resolve(
             }
             let static_def = &static_def;
             // CR 611.2a: promote a fallback-duration replacement-only grant to
-            // Permanent (see `duration_from_fallback` above); every other def
-            // keeps the resolved `dur`. Mixed defs (a replacement grant alongside
-            // any other modification) are NOT promoted.
+            // Permanent (see `duration_from_fallback` above), and one that rewrites
+            // characteristics; every other def keeps the resolved `dur`. Mixed defs
+            // (a replacement grant alongside any other modification) are NOT promoted.
             let def_dur = if duration_from_fallback
                 && !static_def.modifications.is_empty()
                 && (static_def
@@ -204,7 +204,16 @@ pub fn resolve(
                     || static_def
                         .modifications
                         .iter()
-                        .all(grants_off_battlefield_zone_ability))
+                        .all(grants_off_battlefield_zone_ability)
+                    // CR 611.2a: rewriting what an object IS with no stated
+                    // duration ("loses all abilities and becomes a green Lizard
+                    // creature …" — Lizard, Connors's Curse; Oko, Thief of
+                    // Crowns; "gains all creature types" — Oko, Lorwyn Liege)
+                    // lasts indefinitely.
+                    || static_def
+                        .modifications
+                        .iter()
+                        .any(rewrites_characteristics))
             {
                 Duration::Permanent
             } else {
@@ -453,6 +462,21 @@ fn grants_off_battlefield_zone_ability(modification: &ContinuousModification) ->
                     if states_off_battlefield_zone(condition)
             )
         })
+}
+
+/// CR 611.2a: a modification that replaces what the object is — abilities,
+/// types, color, base power and toughness — rather than adding to it for a turn.
+fn rewrites_characteristics(modification: &ContinuousModification) -> bool {
+    matches!(
+        modification,
+        ContinuousModification::RemoveAllAbilities { .. }
+            | ContinuousModification::SetCardTypes { .. }
+            | ContinuousModification::RemoveAllSubtypes { .. }
+            | ContinuousModification::AddAllCreatureTypes
+            | ContinuousModification::SetColor { .. }
+            | ContinuousModification::SetPower { .. }
+            | ContinuousModification::SetToughness { .. }
+    )
 }
 
 /// CR 400.7: the incarnation a permanent-duration ability grant to a card in a
