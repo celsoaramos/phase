@@ -39330,3 +39330,223 @@ fn havoc_eater_takes_at_most_one_creature_from_each_opponent() {
     assert!(havoc_eater_enters(&mut none, &[]));
     assert_eq!(p1p1(&none.runner, none.eater), 0);
 }
+
+// ── Bitter Feud / Sower of Discord: the chosen pair of players ──────────
+
+const BITTER_FEUD: &str = "As this enchantment enters, choose two players.\n\
+If a source controlled by one of the chosen players would deal damage to the other chosen player or a permanent that player controls, that source deals double that damage to that player or permanent instead.";
+
+const SOWER_OF_DISCORD: &str = "Flying\n\
+As this creature enters, choose two players.\n\
+Whenever damage is dealt to one of the chosen players, the other chosen player also loses that much life.";
+
+/// Makes `player` the active player with priority in their main phase.
+fn feud_give_turn(runner: &mut GameRunner, player: PlayerId) {
+    let state = runner.state_mut();
+    state.active_player = player;
+    state.priority_player = player;
+    state.phase = Phase::PreCombatMain;
+    state.waiting_for = WaitingFor::Priority { player };
+}
+
+/// Passes priority until the stack is empty, answering each player choice of
+/// an entering permanent with the next of `picks`. Returns the options each
+/// choice offered.
+fn feud_resolve(runner: &mut GameRunner, picks: &[PlayerId]) -> Vec<Vec<String>> {
+    let mut queue = picks.to_vec();
+    queue.reverse();
+    let mut offered = Vec::new();
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::NamedChoice { options, .. } => {
+                offered.push(options.clone());
+                let pick = queue.pop().expect("a player choice was expected");
+                GameAction::ChooseOption {
+                    choice: pick.0.to_string(),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("the prompt answer is legal");
+    }
+    assert!(queue.is_empty(), "every pick was asked for");
+    offered
+}
+
+/// `caster` casts its Shock at `target` on its own turn and everything resolves.
+fn feud_shock(runner: &mut GameRunner, caster: PlayerId, shock: ObjectId, target: TargetRef) {
+    feud_give_turn(runner, caster);
+    cast_with_target(runner, shock, target).expect("Shock is castable");
+    feud_resolve(runner, &[]);
+}
+
+struct FeudBoard {
+    runner: GameRunner,
+    /// One Shock in each player's hand, indexed by player.
+    shocks: Vec<Vec<ObjectId>>,
+    /// A 1/9 creature for each player, indexed by player.
+    walls: Vec<ObjectId>,
+}
+
+/// Three players; P0 brings the pair-choosing permanent built by `add` and
+/// chooses P1 and P2, so P0 is the player outside the pair. Every player
+/// holds two free Shocks and controls a 1/9 creature.
+fn feud_board(add: impl FnOnce(&mut GameScenario) -> ObjectId) -> FeudBoard {
+    let mut s = GameScenario::new_n_player(3, 9);
+    s.at_phase(Phase::PreCombatMain);
+    let permanent = add(&mut s);
+    let mut shocks = Vec::new();
+    let mut walls = Vec::new();
+    for player in [P0, P1, P2] {
+        let mut mine = Vec::new();
+        for _ in 0..2 {
+            mine.push(
+                s.add_spell_to_hand_from_oracle(player, "Shock", true, SHOCK)
+                    .with_mana_cost(free())
+                    .id(),
+            );
+        }
+        shocks.push(mine);
+        walls.push(s.add_creature(player, "Wall", 1, 9).id());
+    }
+    let mut runner = s.build();
+    assert!(
+        try_cast(&mut runner, permanent),
+        "the permanent is castable"
+    );
+    let offered = feud_resolve(&mut runner, &[P1, P2]);
+    // CR 608.2d: the second choice is a different player from the first.
+    assert_eq!(offered.len(), 2, "two players are chosen");
+    assert!(offered[0].contains(&"1".to_string()));
+    assert!(
+        !offered[1].contains(&"1".to_string()),
+        "the first chosen player cannot be chosen again: {:?}",
+        offered[1]
+    );
+    FeudBoard {
+        runner,
+        shocks,
+        walls,
+    }
+}
+
+fn bitter_feud_board() -> FeudBoard {
+    feud_board(|s| {
+        s.add_enchantment_to_hand_from_oracle(P0, "Bitter Feud", BITTER_FEUD)
+            .with_mana_cost(free())
+            .id()
+    })
+}
+
+fn sower_board() -> FeudBoard {
+    feud_board(|s| {
+        s.add_creature_to_hand(P0, "Sower of Discord", 6, 6)
+            .from_oracle_text_with_keywords(&["Flying"], SOWER_OF_DISCORD)
+            .with_mana_cost(free())
+            .id()
+    })
+}
+
+impl FeudBoard {
+    fn shock(&mut self, caster: PlayerId, target: TargetRef) {
+        let shock = self.shocks[caster.0 as usize]
+            .pop()
+            .expect("the caster still holds a Shock");
+        feud_shock(&mut self.runner, caster, shock, target);
+    }
+
+    fn wall(&self, player: PlayerId) -> ObjectId {
+        self.walls[player.0 as usize]
+    }
+
+    fn lives(&self) -> [i32; 3] {
+        [P0, P1, P2].map(|p| life(&self.runner, p))
+    }
+}
+
+/// CR 614.1a + CR 607.2d: a source one chosen player controls deals double
+/// damage to the other chosen player and to that player's permanents, in both
+/// directions.
+#[test]
+fn bitter_feud_doubles_damage_between_the_two_chosen_players() {
+    let mut board = bitter_feud_board();
+    let start = board.lives();
+    board.shock(P1, TargetRef::Player(P2));
+    assert_eq!(board.lives(), [start[0], start[1], start[2] - 4]);
+    let wall = board.wall(P1);
+    board.shock(P2, TargetRef::Object(wall));
+    assert_eq!(board.runner.state().objects[&wall].damage_marked, 4);
+}
+
+/// CR 614.1a: damage the unchosen player deals or is dealt, and damage a
+/// chosen player's source deals to that same player's permanent, is not
+/// doubled.
+#[test]
+fn bitter_feud_leaves_other_damage_alone() {
+    let mut board = bitter_feud_board();
+    let start = board.lives();
+    board.shock(P0, TargetRef::Player(P1));
+    board.shock(P1, TargetRef::Player(P0));
+    assert_eq!(board.lives(), [start[0] - 2, start[1] - 2, start[2]]);
+    let wall = board.wall(P1);
+    board.shock(P1, TargetRef::Object(wall));
+    assert_eq!(board.runner.state().objects[&wall].damage_marked, 2);
+}
+
+/// CR 800.4a: once a chosen player has left the game there is no other
+/// chosen player, so the remaining chosen player's damage is never doubled.
+#[test]
+fn bitter_feud_does_nothing_after_a_chosen_player_leaves() {
+    let mut board = bitter_feud_board();
+    board
+        .runner
+        .act(GameAction::Concede { player_id: P2 })
+        .expect("P2 concedes");
+    let start = board.lives();
+    board.shock(P1, TargetRef::Player(P0));
+    let wall = board.wall(P0);
+    board.shock(P1, TargetRef::Object(wall));
+    assert_eq!(board.lives()[0], start[0] - 2);
+    assert_eq!(board.runner.state().objects[&wall].damage_marked, 2);
+}
+
+/// CR 607.2d + CR 120.3a: damage dealt to either chosen player makes the
+/// other one lose that much life, whoever dealt it.
+#[test]
+fn sower_of_discord_mirrors_damage_to_the_other_chosen_player() {
+    let mut board = sower_board();
+    let start = board.lives();
+    board.shock(P0, TargetRef::Player(P1));
+    assert_eq!(board.lives(), [start[0], start[1] - 2, start[2] - 2]);
+    board.shock(P1, TargetRef::Player(P2));
+    assert_eq!(board.lives(), [start[0], start[1] - 4, start[2] - 4]);
+}
+
+/// The unchosen player's damage and damage to a chosen player's permanent do
+/// not trigger Sower of Discord.
+#[test]
+fn sower_of_discord_ignores_the_unchosen_player_and_permanents() {
+    let mut board = sower_board();
+    let start = board.lives();
+    board.shock(P1, TargetRef::Player(P0));
+    assert_eq!(board.lives(), [start[0] - 2, start[1], start[2]]);
+    let wall = board.wall(P2);
+    board.shock(P0, TargetRef::Object(wall));
+    assert_eq!(board.lives(), [start[0] - 2, start[1], start[2]]);
+}
+
+/// CR 800.4a: after a chosen player leaves, damage to the remaining chosen
+/// player makes no one else lose life.
+#[test]
+fn sower_of_discord_after_a_chosen_player_leaves() {
+    let mut board = sower_board();
+    board
+        .runner
+        .act(GameAction::Concede { player_id: P2 })
+        .expect("P2 concedes");
+    let start = board.lives();
+    board.shock(P0, TargetRef::Player(P1));
+    assert_eq!(board.lives()[..2], [start[0], start[1] - 2]);
+}

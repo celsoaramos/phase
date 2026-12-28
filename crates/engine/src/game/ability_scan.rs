@@ -7213,6 +7213,9 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_player_filter(exclude, mode));
             acc
         }
+        PlayerFilter::SourceChosenPlayers { except } => except
+            .as_deref()
+            .map_or(Axes::NONE, |except| scan_player_filter(except, mode)),
         PlayerFilter::AnyOf { filters } => filters
             .iter()
             .fold(Axes::NONE, |acc, f| acc.or(scan_player_filter(f, mode))),

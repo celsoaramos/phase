@@ -22932,6 +22932,9 @@ fn player_filter_reads_chain_local_result(filter: &PlayerFilter) -> bool {
         | PlayerFilter::TrackedSetPossessor { .. }
         | PlayerFilter::VotedFor { .. } => true,
         PlayerFilter::AllExcept { exclude, .. } => player_filter_reads_chain_local_result(exclude),
+        PlayerFilter::SourceChosenPlayers { except } => except
+            .as_deref()
+            .is_some_and(player_filter_reads_chain_local_result),
         PlayerFilter::AnyOf { filters } => {
             filters.iter().any(player_filter_reads_chain_local_result)
         }

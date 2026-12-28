@@ -9328,17 +9328,12 @@ fn is_damage_prevention_replacement(
 fn matches_damage_target_filter(
     filter: &DamageTargetFilter,
     target: &TargetRef,
+    damage_source: ObjectId,
     repl_controller: PlayerId,
     repl_source: ObjectId,
     state: &GameState,
 ) -> bool {
-    fn player_scope_matches(
-        scope: &DamageTargetPlayerScope,
-        player: PlayerId,
-        repl_controller: PlayerId,
-        repl_source: ObjectId,
-        state: &GameState,
-    ) -> bool {
+    let player_scope_matches = |scope: &DamageTargetPlayerScope, player: PlayerId| -> bool {
         match scope {
             DamageTargetPlayerScope::Any => true,
             DamageTargetPlayerScope::Opponent => player != repl_controller,
@@ -9350,19 +9345,28 @@ fn matches_damage_target_filter(
                 crate::game::game_object::source_chosen_player(state, repl_source)
                     .is_some_and(|chosen| player == chosen)
             }
+            DamageTargetPlayerScope::OtherSourceChosenPlayer => {
+                // CR 607.2d + CR 614.1a: the damage source is controlled by one
+                // of the replacement source's chosen players and the recipient
+                // is the OTHER chosen player. A source no chosen player
+                // controls, or one controlled by the recipient itself, does
+                // not match.
+                let chosen = crate::game::game_object::source_chosen_players(state, repl_source);
+                let source_controller = state.objects.get(&damage_source).map(|o| o.controller);
+                chosen.contains(&player)
+                    && source_controller.is_some_and(|c| c != player && chosen.contains(&c))
+            }
             DamageTargetPlayerScope::InstallTarget => {
                 debug_assert!(false, "damage recipient should be bound at installation");
                 false
             }
             DamageTargetPlayerScope::Specific(specific) => player == *specific,
         }
-    }
+    };
 
     match filter {
         DamageTargetFilter::Player { player } => match target {
-            TargetRef::Player(pid) => {
-                player_scope_matches(player, *pid, repl_controller, repl_source, state)
-            }
+            TargetRef::Player(pid) => player_scope_matches(player, *pid),
             TargetRef::Object(_) => false,
         },
         DamageTargetFilter::PlayerOrPermanentsControlledBy {
@@ -9370,9 +9374,7 @@ fn matches_damage_target_filter(
             permanent_type,
             source_scope,
         } => match target {
-            TargetRef::Player(pid) => {
-                player_scope_matches(player, *pid, repl_controller, repl_source, state)
-            }
+            TargetRef::Player(pid) => player_scope_matches(player, *pid),
             // CR 614.1a: the permanent leg matches only permanents controlled by
             // the scoped player AND, when `permanent_type` is set, of that card
             // type (Comeuppance protects "planeswalkers you control", not every
@@ -9390,15 +9392,10 @@ fn matches_damage_target_filter(
             TargetRef::Object(oid) => {
                 (!source_scope.is_exclude() || *oid != repl_source)
                     && state.objects.get(oid).is_some_and(|obj| {
-                        player_scope_matches(
-                            player,
-                            obj.controller,
-                            repl_controller,
-                            repl_source,
-                            state,
-                        ) && permanent_type
-                            .as_ref()
-                            .is_none_or(|ct| obj.card_types.core_types.contains(ct))
+                        player_scope_matches(player, obj.controller)
+                            && permanent_type
+                                .as_ref()
+                                .is_none_or(|ct| obj.card_types.core_types.contains(ct))
                     })
             }
         },
@@ -11382,8 +11379,18 @@ fn object_replacement_candidate_applies_on_entry_board(
     }
     if let Some(ref tf) = repl_def.damage_target_filter {
         // CR 614.1a: damage-target filters restrict which recipient is replaced.
-        if let ProposedEvent::Damage { target, .. } = event {
-            if !matches_damage_target_filter(tf, target, replacement_player, obj.id, state) {
+        if let ProposedEvent::Damage {
+            source_id, target, ..
+        } = event
+        {
+            if !matches_damage_target_filter(
+                tf,
+                target,
+                *source_id,
+                replacement_player,
+                obj.id,
+                state,
+            ) {
                 return false;
             }
         }
@@ -12987,7 +12994,10 @@ fn find_applicable_replacements_for_batch(
                         }
                     }
                     if let Some(ref tf) = repl_def.damage_target_filter {
-                        if let ProposedEvent::Damage { target, .. } = event {
+                        if let ProposedEvent::Damage {
+                            source_id, target, ..
+                        } = event
+                        {
                             // CR 109.4 + CR 614.1a: `Controller`/`Opponent` target
                             // scopes resolve against the installing player anchored
                             // at install time (`source_controller`, computed above) —
@@ -12999,6 +13009,7 @@ fn find_applicable_replacements_for_batch(
                             if !matches_damage_target_filter(
                                 tf,
                                 target,
+                                *source_id,
                                 source_controller,
                                 source_host,
                                 state,

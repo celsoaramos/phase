@@ -3241,6 +3241,9 @@ fn player_filter_uses_filter_prop(
             target_filter_uses_filter_prop(filter, pred)
         }
         PlayerFilter::AllExcept { exclude, .. } => player_filter_uses_filter_prop(exclude, pred),
+        PlayerFilter::SourceChosenPlayers { except } => except
+            .as_deref()
+            .is_some_and(|except| player_filter_uses_filter_prop(except, pred)),
         PlayerFilter::AnyOf { filters } => filters
             .iter()
             .any(|f| player_filter_uses_filter_prop(f, pred)),

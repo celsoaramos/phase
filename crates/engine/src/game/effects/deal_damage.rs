@@ -7096,6 +7096,16 @@ fn collect_matching_players(
                     PlayerFilter::SourceOwner => {
                         super::object_owner_with_lki(state, source_id) == Some(p.id)
                     }
+                    // CR 607.2d: answered by the generic predicate authority.
+                    PlayerFilter::SourceChosenPlayers { .. } => {
+                        crate::game::effects::matches_player_scope(
+                            state,
+                            p.id,
+                            &player_filter,
+                            source_controller,
+                            source_id,
+                        )
+                    }
                     PlayerFilter::TriggeringPlayer => state
                         .current_trigger_event
                         .as_ref()
@@ -7564,6 +7574,16 @@ fn collect_each_player_damage<'a>(
                     }
                     // CR 108.3: the owner of the ability's source.
                     PlayerFilter::SourceOwner => super::source_owner(state, ability) == Some(p.id),
+                    // CR 607.2d: answered by the generic predicate authority.
+                    PlayerFilter::SourceChosenPlayers { .. } => {
+                        crate::game::effects::matches_player_scope(
+                            state,
+                            p.id,
+                            &player_filter,
+                            ability.controller,
+                            ability.source_id,
+                        )
+                    }
                     PlayerFilter::TriggeringPlayer => state
                         .current_trigger_event
                         .as_ref()

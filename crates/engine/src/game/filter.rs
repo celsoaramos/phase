@@ -3666,6 +3666,17 @@ fn player_filter_contains_input(
             false,
             None,
         ),
+        PlayerFilter::SourceChosenPlayers { except } => except.as_deref().is_some_and(|except| {
+            player_filter_contains_input(
+                except,
+                predicate,
+                raw_reference,
+                scalar_filter,
+                population_leaf,
+                false,
+                None,
+            )
+        }),
         PlayerFilter::AnyOf { filters } => filters.iter().any(|f| {
             player_filter_contains_input(
                 f,

@@ -2868,6 +2868,15 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
         }
         PlayerFilter::OwnersOfCardsExiledBySource => "owners of cards exiled with source",
         PlayerFilter::SourceOwner => "the source's owner",
+        PlayerFilter::SourceChosenPlayers { except: None } => "the chosen players",
+        PlayerFilter::SourceChosenPlayers {
+            except: Some(except),
+        } => {
+            return format!(
+                "the chosen players other than {}",
+                fmt_player_filter(except)
+            );
+        }
         PlayerFilter::TriggeringPlayer => "the triggering player",
         // Must render distinctly from the triggering player and from the
         // parent target's controller: each names a different player.
@@ -14172,6 +14181,7 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
         PlayerFilter::PerformedActionThisWay { .. } => ("PerformedActionThisWay", Handled),
         PlayerFilter::OwnersOfCardsExiledBySource => ("OwnersOfCardsExiledBySource", Handled),
         PlayerFilter::SourceOwner => ("SourceOwner", Handled),
+        PlayerFilter::SourceChosenPlayers { .. } => ("SourceChosenPlayers", Handled),
         PlayerFilter::TriggeringPlayer => ("TriggeringPlayer", Handled),
         // CR 608.2h: resolved by `matches_player_scope` through
         // `targeting::event_referent_controller`.

@@ -46100,3 +46100,108 @@ fn eladamri_reveals_a_card_from_hand_or_library_top() {
         put.condition
     );
 }
+
+/// CR 608.2d + CR 607.2d: "choose two players" as a permanent enters is two
+/// persisted player choices, the second distinct from the first; "the other
+/// chosen player" then names the pair relative to a damage source (Bitter
+/// Feud) or to the player a trigger named (Sower of Discord).
+#[test]
+fn chosen_player_pair_parses_for_both_readers() {
+    use crate::types::ability::{
+        ChoiceType, DamageModification, DamageTargetFilter, DamageTargetPlayerScope, PlayerFilter,
+        SourceExclusion,
+    };
+
+    let entry_choices = |def: &ReplacementDefinition| {
+        let mut choices = Vec::new();
+        let mut node = def.execute.as_deref();
+        while let Some(ability) = node {
+            if let Effect::Choose {
+                choice_type,
+                persist: true,
+                ..
+            } = &*ability.effect
+            {
+                choices.push(choice_type.clone());
+            }
+            node = ability.sub_ability.as_deref();
+        }
+        choices
+    };
+
+    let feud = parse_oracle_text(
+        "As this enchantment enters, choose two players.\nIf a source controlled by one of the chosen players would deal damage to the other chosen player or a permanent that player controls, that source deals double that damage to that player or permanent instead.",
+        "Bitter Feud",
+        &[],
+        &["Enchantment".to_string()],
+        &[],
+    );
+    assert_eq!(feud.replacements.len(), 2);
+    assert_eq!(
+        entry_choices(&feud.replacements[0]),
+        vec![
+            ChoiceType::player(),
+            ChoiceType::player_distinct_from_prior()
+        ]
+    );
+    let doubler = &feud.replacements[1];
+    assert_eq!(
+        doubler.damage_modification,
+        Some(DamageModification::Double)
+    );
+    assert_eq!(
+        doubler.damage_target_filter,
+        Some(DamageTargetFilter::PlayerOrPermanentsControlledBy {
+            player: DamageTargetPlayerScope::OtherSourceChosenPlayer,
+            permanent_type: None,
+            source_scope: SourceExclusion::Include,
+        })
+    );
+
+    let sower = parse_oracle_text(
+        "Flying\nAs this creature enters, choose two players.\nWhenever damage is dealt to one of the chosen players, the other chosen player also loses that much life.",
+        "Sower of Discord",
+        &["Flying".to_string()],
+        &["Creature".to_string()],
+        &["Demon".to_string()],
+    );
+    assert_eq!(
+        entry_choices(&sower.replacements[0]),
+        vec![
+            ChoiceType::player(),
+            ChoiceType::player_distinct_from_prior()
+        ]
+    );
+    let trigger = &sower.triggers[0];
+    assert_eq!(trigger.mode, TriggerMode::DamageReceived);
+    assert_eq!(trigger.valid_target, Some(TargetFilter::SourceChosenPlayer));
+    let execute = trigger.execute.as_deref().expect("trigger body");
+    assert!(matches!(
+        &*execute.effect,
+        Effect::LoseLife { target: None, .. }
+    ));
+    assert_eq!(
+        execute.player_scope,
+        Some(PlayerFilter::SourceChosenPlayers {
+            except: Some(Box::new(PlayerFilter::TriggeringPlayer)),
+        })
+    );
+}
+
+/// CR 608.2d: only a count of two or more players is a multi-player entry
+/// choice; "choose a player" keeps its single choice.
+#[test]
+fn single_player_entry_choice_is_unchanged() {
+    let parsed = parse_oracle_text(
+        "As this enchantment enters, choose a player.",
+        "Single Choice Fixture",
+        &[],
+        &["Enchantment".to_string()],
+        &[],
+    );
+    let execute = parsed.replacements[0]
+        .execute
+        .as_deref()
+        .expect("entry choice");
+    assert!(execute.sub_ability.is_none());
+}

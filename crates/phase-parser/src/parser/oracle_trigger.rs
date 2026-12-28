@@ -28153,6 +28153,16 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
                 preceded(tag("an opponent is dealt "), damage_kind_and_noun),
                 |kind| (opponent_player_filter(), kind),
             ),
+            // CR 607.2d + CR 120.3: "damage is dealt to one of the chosen
+            // players" — either player the source's linked choice named
+            // (Sower of Discord).
+            map(
+                terminated(
+                    damage_kind_and_noun,
+                    tag(" is dealt to one of the chosen players"),
+                ),
+                |kind| (TargetFilter::SourceChosenPlayer, kind),
+            ),
         )),
     ))
     .parse(lower)

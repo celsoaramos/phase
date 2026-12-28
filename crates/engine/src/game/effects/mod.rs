@@ -684,6 +684,15 @@ pub fn matches_player_scope(
                     PlayerFilter::SourceOwner => {
                         object_owner_with_lki(state, source_id) == Some(p.id)
                     }
+                    // CR 607.2d + CR 608.2h: a player the source's linked
+                    // choice named, unless `except` names it too.
+                    PlayerFilter::SourceChosenPlayers { except } => {
+                        crate::game::game_object::source_chosen_players(state, source_id)
+                            .contains(&p.id)
+                            && !except.as_deref().is_some_and(|except| {
+                                matches_player_scope(state, p.id, except, controller, source_id)
+                            })
+                    }
                     // CR 603.7c: Match only the triggering player extracted from
                     // `state.current_trigger_event`. CR 603.2c: a batched trigger
                     // ("deal damage to your opponents") names every player in its
@@ -16550,6 +16559,7 @@ fn scope_keeps_scoped_whole_hand_shuffle_local(scope: &PlayerFilter) -> bool {
         | PlayerFilter::VotedFor { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner
+        | PlayerFilter::SourceChosenPlayers { .. }
         // Per-candidate board / scalar comparisons.
         | PlayerFilter::ControlsCount { .. }
         | PlayerFilter::PlayerAttribute { .. } => true,
@@ -20062,6 +20072,9 @@ fn player_filter_references_tracked_set(filter: &PlayerFilter) -> bool {
         // CR 608.2c: PlayerAttribute carries a QuantityRef (attr) and a
         // QuantityExpr (value) that can reference the chain's tracked set.
         // Recurse into both.
+        PlayerFilter::SourceChosenPlayers { except } => except
+            .as_deref()
+            .is_some_and(player_filter_references_tracked_set),
         PlayerFilter::PlayerAttribute { attr, value, .. } => {
             quantity_ref_references_tracked_set(attr)
                 || quantity_expr_references_tracked_set(value)
@@ -41155,6 +41168,15 @@ fn scoped_player_matches_filter(
         PlayerFilter::Controller => candidate == controller,
         // CR 108.3: the owner of the ability's source.
         PlayerFilter::SourceOwner => source_owner(state, ability) == Some(candidate),
+        // CR 607.2d + CR 608.2h: a player the source's linked choice named,
+        // unless `except` names it too.
+        PlayerFilter::SourceChosenPlayers { except } => {
+            crate::game::game_object::source_chosen_players(state, ability.source_id)
+                .contains(&candidate)
+                && !except.as_deref().is_some_and(|except| {
+                    scoped_player_matches_filter(state, ability, candidate, except)
+                })
+        }
         // CR 102.2 / CR 102.3: "opponent" is a game-topology relation, not raw
         // player-ID inequality. In team multiplayer, a teammate is neither the
         // controller nor an opponent.

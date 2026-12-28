@@ -11426,6 +11426,9 @@ pub fn player_filter_contains(filter: &PlayerFilter, leaf: &dyn Fn(&TargetFilter
         // The excluded players are themselves a player filter, which can box
         // a `TargetFilter` of its own (e.g. `ControlsCount { filter }`).
         PlayerFilter::AllExcept { exclude, .. } => player_filter_contains(exclude, leaf),
+        PlayerFilter::SourceChosenPlayers { except } => except
+            .as_deref()
+            .is_some_and(|except| player_filter_contains(except, leaf)),
         // Leaves: no nested `TargetFilter`. `PlayerAttribute`'s `QuantityRef` /
         // `QuantityExpr` and `ControlsCount.count` are quantities, which the
         // scope rule on `filter_contains` assigns to the operand-closed twin.
@@ -11764,6 +11767,9 @@ pub fn player_filter_grammar_any(
         }
         PlayerFilter::TrackedSetPossessor { filter, .. } => filter_grammar_any(filter, visit),
         PlayerFilter::AllExcept { exclude, .. } => player_filter_grammar_any(exclude, visit),
+        PlayerFilter::SourceChosenPlayers { except } => except
+            .as_deref()
+            .is_some_and(|except| player_filter_grammar_any(except, visit)),
         PlayerFilter::AnyOf { filters } => {
             filters.iter().any(|f| player_filter_grammar_any(f, visit))
         }
@@ -12566,6 +12572,19 @@ pub fn rewrite_player_filter_props<C>(
             false,
             None,
         ),
+        PlayerFilter::SourceChosenPlayers { except } => {
+            if let Some(except) = except.as_deref_mut() {
+                rewrite_player_filter_props(
+                    except,
+                    rewrite_node,
+                    rewrite,
+                    post_property,
+                    complete,
+                    false,
+                    None,
+                );
+            }
+        }
         PlayerFilter::AnyOf { filters } => filters.iter_mut().for_each(|f| {
             rewrite_player_filter_props(
                 f,
@@ -15335,6 +15354,9 @@ fn player_filter_has_unsupported_selected_ref(player: &PlayerFilter) -> bool {
             exclude,
             relation: _,
         } => player_filter_has_unsupported_selected_ref(exclude),
+        PlayerFilter::SourceChosenPlayers { except } => except
+            .as_deref()
+            .is_some_and(player_filter_has_unsupported_selected_ref),
         PlayerFilter::PlayerAttribute { attr, value, .. } => {
             quantity_ref_has_unsupported_selected_ref(attr)
                 || quantity_expr_has_unsupported_selected_ref(value)
@@ -18905,6 +18927,15 @@ pub enum PlayerFilter {
     /// other than this artifact's owner" (Crown of Doom). Read from the source
     /// live, else from its last known information (CR 608.2h).
     SourceOwner,
+    /// CR 607.2d: the players chosen for the source by its linked "choose two
+    /// players" ability, read from the source live, else from its last known
+    /// information (CR 608.2h). `except` drops the players it names: "the
+    /// other chosen player" is the chosen players except the one damage was
+    /// dealt to (Sower of Discord).
+    SourceChosenPlayers {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        except: Option<Box<PlayerFilter>>,
+    },
     /// CR 102.1 + CR 608.2c: the union of `filters`. A player is in the set iff
     /// some member names it, by that member's own semantics. The dual of
     /// `AllExcept`. Resolved by the ability-aware
@@ -33870,6 +33901,7 @@ fn quantity_ref_recipient_read_with(
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::OwnersOfCardsExiledBySource
             | PlayerFilter::SourceOwner
+            | PlayerFilter::SourceChosenPlayers { .. }
             | PlayerFilter::TriggeringPlayer
             | PlayerFilter::TriggeringSourceController
             | PlayerFilter::OpponentOtherThanTriggering
@@ -50806,6 +50838,12 @@ pub enum DamageTargetPlayerScope {
     /// replacement source by a linked persisted choice, or a permanent that
     /// player controls for `PlayerOrPermanentsControlledBy`.
     SourceChosenPlayer,
+    /// CR 607.2d + CR 614.1a: "the other chosen player" of a source that chose
+    /// two players, relative to the damage source: the damage source is
+    /// controlled by one chosen player and the recipient is (or, for
+    /// `PlayerOrPermanentsControlledBy`, controls) a different chosen player
+    /// (Bitter Feud).
+    OtherSourceChosenPlayer,
     /// The player this replacement is installed on. Bound to `Specific` at install.
     InstallTarget,
     Specific(PlayerId),

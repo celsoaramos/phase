@@ -8765,6 +8765,16 @@ fn strip_each_player_subject_with_discard_antecedent(
                     tag("each player on your team "),
                 ),
                 value(PlayerFilter::All, tag("each player ")),
+                // CR 607.2d + CR 603.7c: "the other chosen player" — of the two
+                // players the source chose, the one the trigger did not name
+                // (Sower of Discord: "Whenever damage is dealt to one of the
+                // chosen players, the other chosen player also loses …").
+                value(
+                    PlayerFilter::SourceChosenPlayers {
+                        except: Some(Box::new(PlayerFilter::TriggeringPlayer)),
+                    },
+                    tag("the other chosen player "),
+                ),
                 value(PlayerFilter::Opponent, tag("for each opponent, you ")),
                 value(PlayerFilter::All, tag("for each player, you ")),
                 // CR 101.4 + CR 608.2c: comma-prefixed per-player imperative scope —
@@ -10019,6 +10029,7 @@ fn strip_performed_action_this_way_clause(
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner
+        | PlayerFilter::SourceChosenPlayers { .. }
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering
