@@ -15498,6 +15498,7 @@ mod tests {
             actor: engine::types::game_state::VoteActor::Delegated(controller),
             tally_mode: engine::types::ability::VoteTally::PerVote,
             candidate_objects: engine::im::Vector::new(),
+            candidate_players: None,
             outcome_template: None,
             visibility: engine::types::ability::VoteVisibility::Open,
             chain_root_targets: Vec::new(),
