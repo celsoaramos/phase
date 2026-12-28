@@ -10142,6 +10142,66 @@ fn spells_cast_from_zone_this_turn_line(tp: TextPair<'_>) -> Option<String> {
     ))
 }
 
+/// CR 611.2a + CR 702.85a: "spells you cast[ from <zone>] this
+/// turn have <keyword>" (Yidris, Maelstrom Wielder, via its "as you cast …,
+/// they gain …" rewrite) — the printed "spells you cast[ from <zone>] have
+/// <keyword>" static, installed as a player-scoped grant until end of turn, the
+/// shape the cast-time keyword collector reads off the transient list.
+#[inline(never)]
+fn try_parse_temporary_spell_keyword_grant(tp: TextPair<'_>) -> Option<ParsedEffectClause> {
+    let static_line = match spells_cast_from_zone_this_turn_line(tp) {
+        Some(line) => line,
+        None => {
+            let (rest, subject) = recognize(pair(
+                take_until::<_, _, OracleError<'_>>("spells you cast"),
+                tag("spells you cast"),
+            ))
+            .parse(tp.lower)
+            .ok()?;
+            let (after, _) = tag::<_, _, OracleError<'_>>(" this turn")
+                .parse(rest)
+                .ok()?;
+            let after_start = tp.original.len() - after.len();
+            format!(
+                "{}{}",
+                &tp.original[..subject.len()],
+                &tp.original[after_start..]
+            )
+        }
+    };
+    let static_line = static_line.as_str();
+    let static_def = super::oracle_static::parse_static_line(static_line)?;
+    if !matches!(static_def.mode, StaticMode::CastWithKeyword { .. }) {
+        return None;
+    }
+    Some(ParsedEffectClause {
+        history: Vec::new(),
+        damage_source_subject: None,
+        head_text: None,
+        optional_targeting: false,
+        unlowered_guard: None,
+        linked_exile_return: None,
+        effect: Effect::GenericEffect {
+            static_abilities: vec![StaticDefinition::continuous()
+                .affected(TargetFilter::Controller)
+                .modifications(vec![ContinuousModification::GrantStaticAbility {
+                    definition: Box::new(static_def.resolution_installed()),
+                }])],
+            duration: Some(Duration::UntilEndOfTurn),
+            target: None,
+            end_cost: None,
+        },
+        distribute: None,
+        multi_target: None,
+        duration: Some(Duration::UntilEndOfTurn),
+        sub_ability: None,
+        condition: None,
+        optional: false,
+        unless_pay: None,
+        entry_onset: ContinuousEffectOnset::WhenFollowed,
+    })
+}
+
 fn try_parse_temporary_spell_cost_modification(
     tp: TextPair<'_>,
     ctx: &ParseContext,
@@ -18787,6 +18847,12 @@ fn parse_effect_clause_inner_with_damage_context(
     // (Rowan/Will, Scion of …). Tried after the "next spell" handlers since
     // those are the more specific one-spell forms.
     if let Some(clause) = try_parse_temporary_spell_cost_modification(tp, ctx) {
+        return clause;
+    }
+
+    // CR 611.2a + CR 702.85a: "spells you cast[ from <zone>] this turn have
+    // <keyword>" — a turn-scoped grant of a cast-time spell keyword.
+    if let Some(clause) = try_parse_temporary_spell_keyword_grant(tp) {
         return clause;
     }
 
@@ -58814,6 +58880,31 @@ fn merge_token_quoted_grant_sentence(text: &str) -> Option<String> {
     ))
 }
 
+/// CR 611.2a + CR 702.85a: "as you cast <spells>[ from <zone>] this turn, they
+/// gain <keyword>" (Yidris, Maelstrom Wielder) is the turn-scoped spell grant
+/// "<spells> you cast[ from <zone>] this turn have <keyword>". Rewritten whole
+/// so the clause splitter does not cut it at its comma; the temporary spell-
+/// keyword grant then reads the active form.
+#[inline(never)]
+fn rewrite_as_you_cast_spells_they_gain(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let (rest, _) = tag::<_, _, OracleError<'_>>("as you cast ")
+        .parse(lower.as_str())
+        .ok()?;
+    let (rest, (qualifier, _)) = pair(take_until::<_, _, OracleError<'_>>("spells"), tag("spells"))
+        .parse(rest)
+        .ok()?;
+    let (rest, zone) = take_until::<_, _, OracleError<'_>>(" this turn, they gain ")
+        .parse(rest)
+        .ok()?;
+    let (keywords, _) = tag::<_, _, OracleError<'_>>(" this turn, they gain ")
+        .parse(rest)
+        .ok()?;
+    Some(format!(
+        "{qualifier}spells you cast{zone} this turn have {keywords}"
+    ))
+}
+
 /// CR 701.21a: "each <qualifier> creature is sacrificed by its controller"
 /// (Tide of War: "each blocking creature", "each blocked creature") is each
 /// controller sacrificing those creatures — the active form "each player
@@ -65779,6 +65870,8 @@ fn parse_effect_chain_ir_body(
     let text = chosen_attack.as_deref().unwrap_or(text);
     let passive_sacrifice = rewrite_each_creature_sacrificed_by_its_controller(text);
     let text = passive_sacrifice.as_deref().unwrap_or(text);
+    let as_you_cast_grant = rewrite_as_you_cast_spells_they_gain(text);
+    let text = as_you_cast_grant.as_deref().unwrap_or(text);
     let lower = text.to_ascii_lowercase();
     if let Some((effect, rest)) = nom_on_lower(text, &lower, |input| {
         imperative::parse_arrange_library_top(input, ctx)

@@ -9611,3 +9611,142 @@ fn haldan_face_has_no_coverage_gap() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// --- Yidris, Maelstrom Wielder -----------------------------------------------------
+
+const YIDRIS: &str = "Trample\nWhenever Yidris deals combat damage to a player, as you cast spells from your hand this turn, they gain cascade. (When you cast the spell, exile cards from the top of your library until you exile a nonland card that costs less. You may cast it without paying its mana cost. Put the exiled cards on the bottom in a random order.)";
+
+/// Cascade triggers on the stack.
+fn cascade_triggers(runner: &GameRunner) -> usize {
+    use engine::types::ability::Effect;
+    use engine::types::game_state::StackEntryKind;
+    runner
+        .state()
+        .stack
+        .iter()
+        .filter(|entry| {
+            matches!(&entry.kind, StackEntryKind::TriggeredAbility { ability, .. }
+                if matches!(ability.effect, Effect::Cascade))
+        })
+        .count()
+}
+
+/// P0's Yidris attacks P1 (or stays home); in the postcombat main P0 casts
+/// a three-mana sorcery from its hand, or a flashback sorcery from its
+/// graveyard. Returns the cascade triggers put on the stack by that cast.
+fn yidris_then_cast(attacks: bool, from_graveyard: bool) -> usize {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::mana::{ManaType, ManaUnit};
+
+    let mut sc = GameScenario::new_n_player(3, 83);
+    sc.at_phase(Phase::PreCombatMain);
+    let yidris = sc
+        .add_creature_from_oracle(P0, "Yidris, Maelstrom Wielder", 5, 5, YIDRIS)
+        .id();
+    let three = ManaCost::Cost {
+        generic: 2,
+        shards: vec![ManaCostShard::Black],
+    };
+    let spell = if from_graveyard {
+        sc.add_spell_to_graveyard(P0, "Deep Recall", false)
+            .with_mana_cost(three.clone())
+            .from_oracle_text("Draw a card.\nFlashback {2}{B}")
+            .id()
+    } else {
+        sc.add_spell_to_hand_from_oracle(P0, "Deep Recall", false, "Draw a card.")
+            .with_mana_cost(three.clone())
+            .id()
+    };
+    for i in 0..3 {
+        sc.add_card_to_library_top(P0, &format!("Filler {i}"));
+    }
+    sc.add_spell_to_library_top(P0, "Small Gain", false)
+        .from_oracle_text("You gain 2 life.")
+        .with_mana_cost(ManaCost::generic(1));
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&yidris)
+        .unwrap()
+        .summoning_sick = false;
+    runner.advance_to_combat();
+    let attacks_list = if attacks {
+        vec![(yidris, AttackTarget::Player(P1))]
+    } else {
+        vec![]
+    };
+    runner
+        .declare_attackers(&attacks_list)
+        .expect("declara os atacantes");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { player: P0 })
+        {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("responde");
+    }
+    assert_eq!(runner.state().phase, Phase::PostCombatMain);
+    assert_eq!(
+        runner.state().players[1].life,
+        if attacks { 15 } else { 20 }
+    );
+    {
+        let p0 = runner
+            .state_mut()
+            .players
+            .iter_mut()
+            .find(|p| p.id == P0)
+            .unwrap();
+        for _ in 0..3 {
+            p0.mana_pool
+                .add(ManaUnit::new(ManaType::Black, ObjectId(0), false, vec![]));
+        }
+    }
+    runner.cast(spell).commit();
+    cascade_triggers(&runner)
+}
+
+/// CR 702.85a + CR 611.2a: after Yidris deals combat damage, a spell P0 casts
+/// from its hand that turn has cascade — its cascade trigger goes on the stack.
+#[test]
+fn yidris_gives_cascade_to_spells_cast_from_hand_after_combat_damage() {
+    assert_eq!(yidris_then_cast(true, false), 1);
+}
+
+/// Control: if Yidris dealt no combat damage, the spell has no cascade.
+#[test]
+fn yidris_without_combat_damage_grants_no_cascade() {
+    assert_eq!(yidris_then_cast(false, false), 0);
+}
+
+/// Control: a spell cast from the graveyard (flashback) is not cast from the
+/// hand, so it gains no cascade.
+#[test]
+fn yidris_cascade_skips_spells_cast_from_the_graveyard() {
+    assert_eq!(yidris_then_cast(true, true), 0);
+}
+
+#[test]
+fn yidris_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Yidris, Maelstrom Wielder",
+        &["Trample"],
+        &["Legendary", "Creature"],
+        &["Ogre", "Wizard"],
+        YIDRIS,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

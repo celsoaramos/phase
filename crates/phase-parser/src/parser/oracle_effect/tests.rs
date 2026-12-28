@@ -128395,3 +128395,42 @@ fn owner_chosen_counted_look_binds_from_among_them_to_the_shown_cards() {
         .iter()
         .any(|prop| matches!(prop, FilterProp::InTrackedSet { .. })));
 }
+
+/// CR 611.2a + CR 702.85a: the turn-scoped spell-keyword grant — both the
+/// "as you cast <spells> this turn, they gain <keyword>" form (Yidris) and the
+/// active "<spells> you cast this turn have <keyword>" form install a
+/// player-scoped `CastWithKeyword` grant until end of turn, with no gap.
+#[test]
+fn temporary_spell_keyword_grant_installs_a_cast_with_keyword_grant() {
+    for text in [
+        "as you cast spells from your hand this turn, they gain cascade.",
+        "creature spells you cast this turn have cascade.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::GenericEffect {
+            static_abilities,
+            duration,
+            ..
+        } = def.effect.as_ref()
+        else {
+            panic!("{text}: expected a generic effect, got {def:#?}");
+        };
+        assert_eq!(*duration, Some(Duration::UntilEndOfTurn), "{text}");
+        let [grant] = static_abilities.as_slice() else {
+            panic!("{text}: one grant expected");
+        };
+        assert_eq!(grant.affected, Some(TargetFilter::Controller), "{text}");
+        assert!(
+            matches!(
+                grant.modifications.as_slice(),
+                [ContinuousModification::GrantStaticAbility { definition }]
+                    if matches!(
+                        definition.mode,
+                        StaticMode::CastWithKeyword { keyword: Keyword::Cascade }
+                    )
+            ),
+            "{text}: {grant:#?}"
+        );
+        assert!(def.sub_ability.is_none(), "{text}: {def:#?}");
+    }
+}
