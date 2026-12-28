@@ -29651,6 +29651,43 @@ fn parse_nth_draw_ordinal(after: &str) -> Option<(u32, Comparator, &str)> {
     }
 }
 
+/// The window an Nth-draw trigger counts in: the draws of the turn ("each
+/// turn", a `NthDrawThisTurn` constraint plus an optional turn restriction),
+/// or the first draw of the drawer's own draw step ("first card during each of
+/// your draw steps", Wiretapping).
+///
+/// CR 504.1 + CR 121.1: the draw-step window is the negation of the existing
+/// `ExceptFirstDrawInDrawStep` gate, which reads the event's `nth_in_step`
+/// on the active player's draw — so a card drawn earlier in the turn (an
+/// upkeep draw) does not displace the draw step's first draw.
+fn nth_draw_window(
+    n: u32,
+    comparator: Comparator,
+    rest: &str,
+) -> Option<(Option<TriggerConstraint>, Option<TriggerCondition>)> {
+    let draw_step_window = (
+        tag::<_, _, OracleError<'_>>("card during each of "),
+        alt((tag("your"), tag("their"))),
+        tag(" draw steps"),
+    )
+        .parse(rest.trim());
+    if let Ok((tail, _)) = draw_step_window {
+        return (n == 1 && comparator == Comparator::EQ && tail.trim().is_empty()).then(|| {
+            (
+                None,
+                Some(TriggerCondition::Not {
+                    condition: Box::new(TriggerCondition::ExceptFirstDrawInDrawStep),
+                }),
+            )
+        });
+    }
+    let timing = classify_nth_draw_timing(rest)?;
+    Some((
+        Some(TriggerConstraint::NthDrawThisTurn { n, comparator }),
+        timing_condition(timing),
+    ))
+}
+
 /// "you draw your <ordinal> card each turn"
 ///
 /// CR 121.2 + CR 603.2: The "you" subject restricts the trigger to the
@@ -29661,14 +29698,14 @@ fn try_parse_nth_draw_you(lower: &str) -> Option<(TriggerMode, TriggerDefinition
     let prefix = "you draw your ";
     let after = strip_after(lower, prefix)?;
     let (n, comparator, rest) = parse_nth_draw_ordinal(after)?;
-    let timing = classify_nth_draw_timing(rest)?;
+    let (constraint, condition) = nth_draw_window(n, comparator, rest)?;
     let mut def = make_base();
     def.mode = TriggerMode::Drawn;
     def.valid_target = Some(TargetFilter::Typed(
         TypedFilter::default().controller(ControllerRef::You),
     ));
-    def.constraint = Some(TriggerConstraint::NthDrawThisTurn { n, comparator });
-    def.condition = timing_condition(timing);
+    def.constraint = constraint;
+    def.condition = condition;
     Some((TriggerMode::Drawn, def))
 }
 
@@ -29677,14 +29714,14 @@ fn try_parse_nth_draw_opponent(lower: &str) -> Option<(TriggerMode, TriggerDefin
     let prefix = "an opponent draws their ";
     let after = strip_after(lower, prefix)?;
     let (n, comparator, rest) = parse_nth_draw_ordinal(after)?;
-    let timing = classify_nth_draw_timing(rest)?;
+    let (constraint, condition) = nth_draw_window(n, comparator, rest)?;
     let mut def = make_base();
     def.mode = TriggerMode::Drawn;
     def.valid_target = Some(TargetFilter::Typed(
         TypedFilter::default().controller(ControllerRef::Opponent),
     ));
-    def.constraint = Some(TriggerConstraint::NthDrawThisTurn { n, comparator });
-    def.condition = timing_condition(timing);
+    def.constraint = constraint;
+    def.condition = condition;
     Some((TriggerMode::Drawn, def))
 }
 
@@ -29694,11 +29731,11 @@ fn try_parse_nth_draw_any_player(lower: &str) -> Option<(TriggerMode, TriggerDef
     let prefix = "a player draws their ";
     let after = strip_after(lower, prefix)?;
     let (n, comparator, rest) = parse_nth_draw_ordinal(after)?;
-    let timing = classify_nth_draw_timing(rest)?;
+    let (constraint, condition) = nth_draw_window(n, comparator, rest)?;
     let mut def = make_base();
     def.mode = TriggerMode::Drawn;
-    def.constraint = Some(TriggerConstraint::NthDrawThisTurn { n, comparator });
-    def.condition = timing_condition(timing);
+    def.constraint = constraint;
+    def.condition = condition;
     Some((TriggerMode::Drawn, def))
 }
 

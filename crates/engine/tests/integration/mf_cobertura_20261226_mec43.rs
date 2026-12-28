@@ -10828,3 +10828,90 @@ fn chaos_lord_face_has_no_coverage_gap() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Wiretapping — "Hideaway 5 / Whenever you draw your first card during each of
+// your draw steps, draw a card. Then if you have nine or more cards in hand,
+// you may play the exiled card without paying its mana cost."
+// ---------------------------------------------------------------------------
+
+const WIRETAPPING: &str = "Hideaway 5 (When this enchantment enters, look at the top five cards of your library, exile one face down, then put the rest on the bottom in a random order.)\nWhenever you draw your first card during each of your draw steps, draw a card. Then if you have nine or more cards in hand, you may play the exiled card without paying its mana cost.";
+
+/// P0 controls Wiretapping with a face-down creature card hidden under it and
+/// `in_hand` cards in hand; the game runs from P0's upkeep through the draw
+/// step, accepting the free play. Returns (hand size, hidden card's zone).
+fn wiretapping_draw_step(in_hand: usize) -> (usize, Zone) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{ExileLink, ExileLinkKind, LookGrant, WaitingFor};
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::Upkeep);
+    sc.with_library_top(P0, &["Draw 1", "Draw 2", "Draw 3", "Draw 4"]);
+    sc.with_library_top(P1, &["Draw A", "Draw B"]);
+    let tap = sc
+        .add_enchantment_from_oracle(P0, "Wiretapping", WIRETAPPING)
+        .id();
+    let hidden = sc.add_creature_to_exile(P0, "Hidden Bear", 2, 2).id();
+    for i in 0..in_hand {
+        sc.add_card_to_hand(P0, &format!("Held {i}"));
+    }
+    let mut runner = sc.build();
+    let incarnation = runner.state().objects[&tap].incarnation;
+    let state = runner.state_mut();
+    state.objects.get_mut(&hidden).expect("hidden").face_down = true;
+    state.exile_links.push(ExileLink {
+        exiled_id: hidden,
+        source_id: tap,
+        kind: ExileLinkKind::HideawayLookable {
+            grant: LookGrant::SourceController,
+            lookers: std::collections::BTreeSet::from([P0]),
+            source_incarnation: incarnation,
+        },
+        supplier: None,
+    });
+    runner.advance_to_phase(Phase::Draw);
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("answer");
+    }
+    (
+        runner.state().players[0].hand.len(),
+        runner.state().objects[&hidden].zone,
+    )
+}
+
+/// CR 504.1 + CR 603.2: the draw step's draw triggers one extra draw (the
+/// trigger's own draw is not the step's first, so it does not trigger again);
+/// with nine cards in hand the hidden card is played for free (CR 702.75a).
+#[test]
+fn wiretapping_draws_and_plays_the_hidden_card_at_nine_cards() {
+    let (hand, zone) = wiretapping_draw_step(7);
+    assert_eq!(zone, Zone::Battlefield, "the hidden creature was played");
+    assert_eq!(hand, 9, "seven + the step's draw + the trigger's draw");
+}
+
+/// Control: with five cards after both draws there is no free play.
+#[test]
+fn wiretapping_below_nine_cards_keeps_the_card_hidden() {
+    let (hand, zone) = wiretapping_draw_step(3);
+    assert_eq!(hand, 5, "three + the step's draw + the trigger's draw");
+    assert_eq!(zone, Zone::Exile);
+}
+
+#[test]
+fn wiretapping_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Wiretapping",
+        &["Hideaway"],
+        &["Enchantment"],
+        &[],
+        WIRETAPPING,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
