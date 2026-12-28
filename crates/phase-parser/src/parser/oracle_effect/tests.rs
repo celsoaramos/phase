@@ -122838,6 +122838,52 @@ When this creature enters, for each player, destroy up to one nonbasic land that
     }
 }
 
+/// CR 608.2d + CR 115.10a: a bare choice by the scoped player ("the voter
+/// chooses a creature they control" — Elrond of the White Council) is made by
+/// that player while the ability resolves, into the set "each creature chosen
+/// this way" reads; a printed "target" keeps the announced-target reading.
+#[test]
+fn scoped_player_bare_choice_is_made_at_resolution_by_that_player() {
+    let def = parse_effect_chain(
+        "The voter chooses a creature they control. You gain control of each creature chosen \
+         this way.",
+        AbilityKind::Spell,
+    );
+    assert_eq!(
+        *def.effect,
+        Effect::ChooseObjectsIntoTrackedSet {
+            chooser: TargetFilter::ScopedPlayer,
+            filter: TargetFilter::Typed(TypedFilter::creature().controller(ControllerRef::You)),
+            min: 1,
+            max: Some(1),
+            cardinality: Some(crate::types::ability::ObjectSelectionCardinality::Exactly {
+                count: 1
+            }),
+            eligibility: None,
+            constraint: None,
+        }
+    );
+    let take = def.sub_ability.as_deref().expect("the control clause");
+    assert_eq!(
+        *take.effect,
+        Effect::GainControlAll {
+            target: TargetFilter::TrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0)
+            }
+        }
+    );
+
+    let targeted = parse_effect_chain(
+        "The voter chooses target creature they control.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        !matches!(*targeted.effect, Effect::ChooseObjectsIntoTrackedSet { .. }),
+        "a printed target is announced, not chosen on resolution: {:?}",
+        targeted.effect
+    );
+}
+
 /// CR 115.1 + CR 603.3d: an action whose unquantified "target" names one
 /// object of each player ("for each player, put a contested counter on target
 /// land that player controls" — Turf War) announces one required target per

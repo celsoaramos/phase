@@ -216,3 +216,164 @@ fn turf_war_does_nothing_when_the_damaged_player_has_no_contested_land() {
     assert!(war.choices.is_empty());
     assert_eq!(war.controllers, [P0, P1, P1, P2]);
 }
+
+/// Elrond of the White Council {3}{G}{U}, verbatim Scryfall Oracle text.
+const ELROND: &str = "Secret council — When Elrond enters, each player secretly votes for \
+fellowship or aid, then those votes are revealed. For each fellowship vote, the voter chooses a \
+creature they control. You gain control of each creature chosen this way, and they gain \"This \
+creature can't attack its owner.\" Then for each aid vote, put a +1/+1 counter on each creature \
+you control.";
+
+/// What Elrond's enters trigger did.
+#[derive(Debug, PartialEq)]
+struct Council {
+    /// Each "chooses a creature they control" prompt: the voter and its offer.
+    choices: Vec<(PlayerId, Vec<ObjectId>)>,
+    /// Who controls [Elrond, Guard, Wolf, Crow, Bull] afterwards.
+    controllers: [PlayerId; 5],
+    /// The +1/+1 counters on [Elrond, Guard, Wolf, Crow, Bull].
+    counters: [u32; 5],
+}
+
+/// Three players: P0 has a Guard, P1 a Wolf, P2 a Crow and a Bull (all with
+/// haste). P0 casts Elrond and the players vote `ballots` in turn order from
+/// P0; each fellowship voter picks its creature at `pick[seat]` among those
+/// offered. Returns the runner (in P0's precombat main) and the creatures.
+fn cast_elrond(ballots: [&str; 3], pick: [usize; 3]) -> (GameRunner, [ObjectId; 5], Council) {
+    let mut sc = GameScenario::new_n_player(3, 29);
+    sc.at_phase(Phase::PreCombatMain);
+    let elrond = sc
+        .add_creature_to_hand_from_oracle(P0, "Elrond of the White Council", 3, 3, ELROND)
+        .id();
+    let guard = sc.add_creature(P0, "Guard", 2, 2).haste().id();
+    let wolf = sc.add_creature(P1, "Wolf", 3, 3).haste().id();
+    let crow = sc.add_creature(P2, "Crow", 1, 1).haste().id();
+    let bull = sc.add_creature(P2, "Bull", 4, 4).haste().id();
+    let ids = [elrond, guard, wolf, crow, bull];
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&elrond].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: elrond,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    let mut ballots = ballots.iter();
+    let mut choices = Vec::new();
+    for _ in 0..64 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::VoteChoice { .. } => GameAction::ChooseOption {
+                choice: ballots.next().expect("a ballot per player").to_string(),
+            },
+            WaitingFor::ChooseObjectsSelection {
+                player, eligible, ..
+            } => {
+                // Sorted by id, so `pick` names the same creature whatever
+                // order the prompt lists them in.
+                let mut offered: Vec<ObjectId> = eligible
+                    .iter()
+                    .filter_map(|target| match target {
+                        TargetRef::Object(id) => Some(*id),
+                        TargetRef::Player(_) => None,
+                    })
+                    .collect();
+                offered.sort();
+                let chosen = offered[pick[player.0 as usize]];
+                choices.push((player, offered));
+                GameAction::SelectTargets {
+                    targets: vec![TargetRef::Object(chosen)],
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        act(&mut runner, action);
+    }
+    assert!(ballots.next().is_none(), "every player voted");
+    let state = runner.state();
+    let council = Council {
+        choices,
+        controllers: ids.map(|id| state.objects[&id].controller),
+        counters: ids.map(|id| {
+            state.objects[&id]
+                .counters
+                .get(&CounterType::Plus1Plus1)
+                .copied()
+                .unwrap_or(0)
+        }),
+    };
+    (runner, ids, council)
+}
+
+#[test]
+fn elrond_takes_each_fellowship_voters_choice_then_counts_the_aid_votes() {
+    // P0 aid, P1 fellowship (its Wolf), P2 fellowship (its Bull, not its Crow).
+    let (mut runner, [_, _, wolf, crow, bull], council) =
+        cast_elrond(["aid", "fellowship", "fellowship"], [0, 0, 1]);
+    assert_eq!(
+        council,
+        Council {
+            choices: vec![(P1, vec![wolf]), (P2, vec![crow, bull])],
+            controllers: [P0, P0, P0, P2, P0],
+            counters: [1, 1, 1, 0, 1],
+        },
+        "each fellowship voter picks one of its own creatures; P0 takes both, \
+         then the one aid vote puts a counter on each creature P0 now controls"
+    );
+    // "This creature can't attack its owner": the Wolf can attack P2 but not P1,
+    // and the Bull can attack P1 but not P2.
+    runner.advance_to_combat();
+    assert!(
+        runner
+            .declare_attackers(&[(wolf, AttackTarget::Player(P1))])
+            .is_err(),
+        "the Wolf can't attack its owner"
+    );
+    assert!(
+        runner
+            .declare_attackers(&[(bull, AttackTarget::Player(P2))])
+            .is_err(),
+        "the Bull can't attack its owner"
+    );
+    runner
+        .declare_attackers(&[
+            (wolf, AttackTarget::Player(P2)),
+            (bull, AttackTarget::Player(P1)),
+        ])
+        .expect("each stolen creature attacks the other opponent");
+}
+
+#[test]
+fn elrond_with_only_aid_votes_steals_nothing() {
+    let (_, _, council) = cast_elrond(["aid", "aid", "aid"], [0, 0, 0]);
+    assert_eq!(
+        council,
+        Council {
+            choices: vec![],
+            controllers: [P0, P0, P1, P2, P2],
+            counters: [3, 3, 0, 0, 0],
+        },
+        "no fellowship vote, no choice; three aid votes put three counters on \
+         each creature P0 controls"
+    );
+}
+
+#[test]
+fn elrond_lets_its_controller_vote_fellowship_for_its_own_creature() {
+    // P0 fellowship (its Guard), P1 aid, P2 fellowship (its Crow).
+    let (_, [elrond, guard, _, crow, bull], council) =
+        cast_elrond(["fellowship", "aid", "fellowship"], [1, 0, 0]);
+    assert_eq!(
+        council,
+        Council {
+            choices: vec![(P0, vec![elrond, guard]), (P2, vec![crow, bull])],
+            controllers: [P0, P0, P1, P0, P2],
+            counters: [1, 1, 0, 1, 0],
+        },
+        "P0 keeps its own Guard and takes P2's Crow; the aid vote counts after"
+    );
+}

@@ -44464,6 +44464,46 @@ fn declares_exactly_one_player(clause: &ClauseIr) -> bool {
 /// Extending the vocabulary is one `match` arm, and each arm below names the
 /// shipped card that exercises it — a subject shape with no printed card stays
 /// out rather than being admitted on symmetry.
+/// CR 608.2d + CR 115.10a: "<the scoped player> chooses a creature they
+/// control" with no "target" word (Elrond of the White Council's "For each
+/// fellowship vote, the voter chooses a creature they control") is a choice the
+/// scoped player makes while the ability resolves, not a target announced when
+/// it is put on the stack, where no ballot and so no voter exists yet. It lowers
+/// onto the resolution-time tracked-set choice with that player as the chooser,
+/// so "each creature chosen this way" reads the pick.
+fn scoped_player_bare_object_choice(
+    effect: &Effect,
+    predicate_lower: &str,
+    affected: &TargetFilter,
+) -> Option<Effect> {
+    if *affected != TargetFilter::ScopedPlayer {
+        return None;
+    }
+    let Effect::TargetOnly {
+        target: TargetFilter::Typed(object),
+    } = effect
+    else {
+        return None;
+    };
+    if object.type_filters.is_empty()
+        || nom_primitives::scan_contains(predicate_lower, "target ")
+        || alt((tag::<_, _, OracleError<'_>>("chooses "), tag("choose ")))
+            .parse(predicate_lower)
+            .is_err()
+    {
+        return None;
+    }
+    Some(Effect::ChooseObjectsIntoTrackedSet {
+        chooser: TargetFilter::ScopedPlayer,
+        filter: TargetFilter::Typed(object.clone()),
+        min: 1,
+        max: Some(1),
+        cardinality: Some(crate::types::ability::ObjectSelectionCardinality::Exactly { count: 1 }),
+        eligibility: None,
+        constraint: None,
+    })
+}
+
 fn target_announcer_from_subject(
     effect: &Effect,
     predicate_lower: &str,
@@ -45469,6 +45509,13 @@ fn lower_subject_predicate_ast_body(
                 target_announcer_from_subject(&clause.effect, &pred_lower, &affected)
             {
                 ctx.target_chooser = Some(chooser);
+            }
+            if clause.multi_target.is_none() {
+                if let Some(choice) =
+                    scoped_player_bare_object_choice(&clause.effect, &pred_lower, &affected)
+                {
+                    clause.effect = choice;
+                }
             }
             // CR 608.2c + CR 109.4 + CR 115.1: "target <filter>'s controller/owner
             // <verb>s it" (Arcum Dagsson, Mercy Killing). `parse_subject_application`
