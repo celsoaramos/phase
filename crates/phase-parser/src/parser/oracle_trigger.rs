@@ -27870,6 +27870,13 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
                 def.valid_target = Some(TargetFilter::Typed(
                     TypedFilter::default().controller(ControllerRef::Opponent),
                 ));
+            } else if scan_contains(who, "defending player") {
+                // CR 508.5 + CR 508.5a: "defending player" is the one defending
+                // player of the attack the ability refers to; a delayed trigger
+                // binds it to that player as it is created (Nuka-Nuke Launcher).
+                def.valid_target = Some(TargetFilter::PlayerMatching {
+                    player: Box::new(PlayerFilter::DefendingPlayer),
+                });
             } else if scan_contains(who, "enchanted player") {
                 // CR 303.4m + CR 702.5a: "enchanted player" refers to whatever
                 // player this Aura is attached to (CR 303.4m); Enchant player

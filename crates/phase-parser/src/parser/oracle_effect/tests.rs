@@ -62002,6 +62002,7 @@ fn until_end_of_next_turn_whenever_sets_the_trigger_end_boundary() {
                 expiry: WheneverEventExpiry::UntilControllersNextTurn {
                     after: TurnGate::AfterCreationTurn,
                     ends: NextTurnExpiryBoundary::End,
+                    ..
                 },
                 ..
             },
@@ -62009,6 +62010,81 @@ fn until_end_of_next_turn_whenever_sets_the_trigger_end_boundary() {
         }
     ));
     assert_eq!(def.duration, None);
+}
+
+/// CR 508.5 + CR 603.7b: a delayed trigger whose window is the defending
+/// player's next turn, written "<effect> whenever <event>" (Nuka-Nuke
+/// Launcher): the expiry names the defending player's turn, the event's "they"
+/// is that player, and the effect's "that player" is the caster.
+#[test]
+fn defending_players_next_turn_window_with_trailing_whenever() {
+    use crate::types::ability::{NextTurnExpiryBoundary, NextTurnOwner, TurnGate};
+
+    for (text, ends) in [
+        (
+            "Until the end of defending player's next turn, that player gets two rad counters whenever they cast a spell.",
+            NextTurnExpiryBoundary::End,
+        ),
+        (
+            "Until defending player\u{2019}s next turn, that player gets two rad counters whenever that player casts a spell.",
+            NextTurnExpiryBoundary::Start,
+        ),
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::CreateDelayedTrigger {
+            condition: DelayedTriggerCondition::WheneverEvent { trigger, expiry },
+            effect,
+            ..
+        } = def.effect.as_ref()
+        else {
+            panic!("{text}: expected a WheneverEvent delayed trigger, got {:?}", def.effect);
+        };
+        assert_eq!(
+            *expiry,
+            WheneverEventExpiry::UntilControllersNextTurn {
+                after: TurnGate::AfterCreationTurn,
+                ends,
+                turn_of: NextTurnOwner::DefendingPlayer,
+            },
+            "{text}"
+        );
+        assert_eq!(trigger.mode, TriggerMode::SpellCast, "{text}");
+        assert_eq!(
+            trigger.valid_target,
+            Some(TargetFilter::PlayerMatching {
+                player: Box::new(PlayerFilter::DefendingPlayer),
+            }),
+            "{text}"
+        );
+        assert!(
+            matches!(
+                effect.effect.as_ref(),
+                Effect::GivePlayerCounter {
+                    target: TargetFilter::TriggeringPlayer,
+                    ..
+                }
+            ),
+            "{text}: {:?}",
+            effect.effect
+        );
+        assert_eq!(def.duration, None, "{text}");
+    }
+}
+
+/// The trailing "whenever" order is read only behind a stated duration: a
+/// bare "<effect> whenever <event>" sentence stays out of the delayed-trigger
+/// path.
+#[test]
+fn trailing_whenever_without_a_stated_duration_is_not_a_delayed_trigger() {
+    let def = parse_effect_chain(
+        "You get two rad counters whenever you cast a spell.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        !matches!(def.effect.as_ref(), Effect::CreateDelayedTrigger { .. }),
+        "{:?}",
+        def.effect
+    );
 }
 
 #[test]

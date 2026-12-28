@@ -40602,3 +40602,165 @@ fn gift_of_doom_declined_goes_to_the_graveyard() {
     assert_eq!(zone, Zone::Graveyard);
     assert_eq!(attached, None);
 }
+
+// ---------------------------------------------------------------------------
+// Nuka-Nuke Launcher — gatilho atrasado que vigia o jogador defensor até o fim
+// do próximo turno dele.
+// ---------------------------------------------------------------------------
+
+const NUKA_NUKE_LAUNCHER: &str = "Equipped creature gets +3/+0 and has intimidate. (It can't be blocked except by artifact creatures and/or creatures that share a color with it.)\nWhenever equipped creature attacks, until the end of defending player's next turn, that player gets two rad counters whenever they cast a spell.\nEquip {3}";
+
+fn nuka_rad(runner: &GameRunner, player: PlayerId) -> u32 {
+    let kind = engine::types::player::PlayerCounterKind::Rad;
+    runner.state().players[player.0 as usize].player_counter(&kind)
+}
+
+/// Passa a prioridade até `who` tê-la na etapa `phase` do turno de `active`.
+fn pass_until_priority(runner: &mut GameRunner, active: PlayerId, phase: Phase, who: PlayerId) {
+    for _ in 0..400 {
+        let st = runner.state();
+        if st.active_player == active
+            && st.phase == phase
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { player } if player == who)
+        {
+            return;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::DeclareAttackers { .. } => {
+                runner.declare_attackers(&[]).expect("não ataca");
+            }
+            other => panic!("parada inesperada: {other:?}"),
+        }
+    }
+    panic!("não chegou à prioridade de {who:?} em {phase:?} do turno de {active:?}");
+}
+
+/// `who` conjura `spell` (instantâneo sem custo) e ele resolve.
+fn nuka_cast_and_resolve(runner: &mut GameRunner, spell: ObjectId) {
+    assert!(try_cast(runner, spell), "conjura");
+    for _ in 0..12 {
+        if runner.state().stack.is_empty() {
+            return;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    panic!("a pilha não esvaziou");
+}
+
+/// Três jogadores (P0, P1, P2, nessa ordem de turno). O urso de P0, equipado,
+/// ataca `defender`. Devolve o cenário com o gatilho de ataque resolvido e os
+/// instantâneos de P1 e P2 na mão.
+fn nuka_nuke_launcher(defender: PlayerId) -> (GameRunner, Vec<ObjectId>, ObjectId) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    let launcher = s
+        .add_artifact_from_oracle(P0, "Nuka-Nuke Launcher", "")
+        .with_subtypes(vec!["Equipment"])
+        .from_oracle_text_with_keywords(&["Equip"], NUKA_NUKE_LAUNCHER)
+        .id();
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    for player in [P0, P1, PlayerId(2)] {
+        for _ in 0..8 {
+            s.add_card_to_library_top(player, "Island");
+        }
+    }
+    let p1_spells = (0..3)
+        .map(|_| {
+            s.add_spell_to_hand_from_oracle(P1, "Pensamento", true, "Draw a card.")
+                .id()
+        })
+        .collect();
+    let p2_spell = s
+        .add_spell_to_hand_from_oracle(PlayerId(2), "Ideia", true, "Draw a card.")
+        .id();
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), launcher, bear);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bear, AttackTarget::Player(defender))])
+        .expect("ataca");
+    for _ in 0..8 {
+        if runner.state().stack.is_empty() {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    (runner, p1_spells, p2_spell)
+}
+
+/// CR 508.5 + CR 603.7b: o jogador defensor (P1) ganha dois marcadores de
+/// radiação por mágica que conjura, no turno do ataque e no próximo turno
+/// dele; a mágica de outro jogador (P2) não conta.
+#[test]
+fn nuka_nuke_launcher_irradiates_the_defending_player_through_their_next_turn() {
+    let (mut runner, p1_spells, p2_spell) = nuka_nuke_launcher(P1);
+    assert_eq!(
+        runner.state().delayed_triggers.len(),
+        1,
+        "gatilho atrasado criado"
+    );
+
+    pass_until_priority(&mut runner, P0, Phase::DeclareAttackers, P1);
+    nuka_cast_and_resolve(&mut runner, p1_spells[0]);
+    assert_eq!(nuka_rad(&runner, P1), 2, "P1 conjurou no turno do ataque");
+
+    pass_until_priority(&mut runner, P0, Phase::DeclareAttackers, PlayerId(2));
+    nuka_cast_and_resolve(&mut runner, p2_spell);
+    assert_eq!(
+        nuka_rad(&runner, PlayerId(2)),
+        0,
+        "P2 não é o jogador defensor"
+    );
+    assert_eq!(nuka_rad(&runner, P1), 2);
+
+    pass_until_priority(&mut runner, P1, Phase::Upkeep, P1);
+    nuka_cast_and_resolve(&mut runner, p1_spells[1]);
+    assert_eq!(
+        nuka_rad(&runner, P1),
+        4,
+        "P1 conjurou no próprio turno seguinte"
+    );
+
+    // CR 514.2: o prazo acaba no fim do turno de P1; no turno de P2 já não há
+    // gatilho, e a mágica de P1 não dá marcador.
+    pass_until_priority(&mut runner, PlayerId(2), Phase::Upkeep, P1);
+    assert!(
+        runner.state().delayed_triggers.is_empty(),
+        "expirou no fim do turno de P1"
+    );
+    let before = nuka_rad(&runner, P1);
+    nuka_cast_and_resolve(&mut runner, p1_spells[2]);
+    assert_eq!(nuka_rad(&runner, P1), before);
+}
+
+/// Controle: quem é atacado é P2; as mágicas de P1 não dão marcador, e o
+/// gatilho dura até o fim do turno de P2, não do turno de P1.
+#[test]
+fn nuka_nuke_launcher_watches_only_the_player_it_attacked() {
+    let (mut runner, p1_spells, p2_spell) = nuka_nuke_launcher(PlayerId(2));
+    pass_until_priority(&mut runner, P0, Phase::DeclareAttackers, P1);
+    nuka_cast_and_resolve(&mut runner, p1_spells[0]);
+    assert_eq!(nuka_rad(&runner, P1), 0, "P1 não é o jogador defensor");
+
+    pass_until_priority(&mut runner, P1, Phase::Upkeep, P1);
+    nuka_cast_and_resolve(&mut runner, p1_spells[1]);
+    assert_eq!(nuka_rad(&runner, P1), 0);
+    assert_eq!(
+        runner.state().delayed_triggers.len(),
+        1,
+        "o prazo é o turno de P2"
+    );
+
+    pass_until_priority(&mut runner, PlayerId(2), Phase::Upkeep, PlayerId(2));
+    nuka_cast_and_resolve(&mut runner, p2_spell);
+    assert_eq!(
+        nuka_rad(&runner, PlayerId(2)),
+        2,
+        "P2 conjurou no próprio turno seguinte"
+    );
+}

@@ -4738,7 +4738,132 @@ fn whenever_event_expiry_from_duration(duration: &Duration) -> Option<WheneverEv
     Some(WheneverEventExpiry::UntilControllersNextTurn {
         after: TurnGate::AfterCreationTurn,
         ends,
+        turn_of: crate::types::ability::NextTurnOwner::Controller,
     })
+}
+
+/// CR 603.7b: the leading stated duration of an inline delayed trigger, as its
+/// expiry, and the text after it. `Ok(None)`: no leading duration. `Err`: a
+/// leading duration that is not a delayed-trigger expiry, which the enclosing
+/// clause's own duration dispatch reads instead.
+fn strip_leading_whenever_event_expiry(
+    tp: TextPair<'_>,
+) -> Result<Option<(WheneverEventExpiry, &str)>, ()> {
+    if let Some((ends, rest)) = nom_on_lower(
+        tp.original,
+        tp.lower,
+        parse_defending_players_next_turn_window,
+    ) {
+        // CR 508.5 + CR 611.2a: the window is the defending player's next turn,
+        // fixed when the delayed trigger is created.
+        return Ok(Some((
+            WheneverEventExpiry::UntilControllersNextTurn {
+                after: TurnGate::AfterCreationTurn,
+                ends,
+                turn_of: crate::types::ability::NextTurnOwner::DefendingPlayer,
+            },
+            rest.trim(),
+        )));
+    }
+    match strip_leading_duration(tp.original) {
+        Some((duration, rest)) => whenever_event_expiry_from_duration(&duration)
+            .map(|expiry| Some((expiry, rest)))
+            .ok_or(()),
+        None => Ok(None),
+    }
+}
+
+/// "until [the end of ]defending player's next turn, " — a delayed trigger's
+/// window that ends with another player's turn (Nuka-Nuke Launcher). Read only
+/// as a delayed-trigger expiry: no continuous effect lasts for it in the corpus.
+fn parse_defending_players_next_turn_window(
+    input: &str,
+) -> OracleResult<'_, crate::types::ability::NextTurnExpiryBoundary> {
+    use crate::types::ability::NextTurnExpiryBoundary;
+
+    let (rest, ends) = preceded(
+        tag("until "),
+        alt((
+            value(NextTurnExpiryBoundary::End, tag("the end of ")),
+            value(NextTurnExpiryBoundary::Start, tag("")),
+        )),
+    )
+    .parse(input)?;
+    let (rest, _) = (
+        tag("defending player"),
+        alt((tag("\u{2019}s"), tag("'s"))),
+        tag(" next turn, "),
+    )
+        .parse(rest)?;
+    Ok((rest, ends))
+}
+
+/// CR 603.7b + CR 608.2c: "<effect> whenever <event>." rewritten as "Whenever
+/// <event>, <effect>." When the window is the defending player's turn, the
+/// event's pronoun subject ("they", "that player") is that player, the
+/// antecedent the effect's "that player" names too (Nuka-Nuke Launcher: "that
+/// player gets two rad counters whenever they cast a spell").
+fn reorder_trailing_whenever(tp: TextPair<'_>, expiry: &WheneverEventExpiry) -> Option<String> {
+    if tag::<_, _, OracleError<'_>>("whenever ")
+        .parse(tp.lower)
+        .is_ok()
+    {
+        return None;
+    }
+    let (head, (), _) =
+        nom_primitives::scan_preceded(tp.lower, |i| value((), tag("whenever ")).parse(i))?;
+    if head.is_empty() {
+        return None;
+    }
+    let (effect, rest) = tp.split_at(head.len());
+    let (_, condition) = rest.split_at("whenever ".len());
+    let condition = condition.original.trim_end().trim_end_matches('.');
+    let condition = match expiry {
+        WheneverEventExpiry::UntilControllersNextTurn {
+            turn_of: crate::types::ability::NextTurnOwner::DefendingPlayer,
+            ..
+        } => defending_player_subject(condition)?,
+        _ => condition.to_string(),
+    };
+    Some(format!(
+        "Whenever {condition}, {}.",
+        effect.original.trim_end()
+    ))
+}
+
+/// "they <verb> …" / "that player <verb>s …" → "defending player <verb>s …".
+fn defending_player_subject(condition: &str) -> Option<String> {
+    let lower = condition.to_lowercase();
+    let (rest, plural) = alt((
+        value(true, tag::<_, _, OracleError<'_>>("they ")),
+        value(false, tag("that player ")),
+    ))
+    .parse(lower.as_str())
+    .ok()?;
+    let (tail, verb) = nom::bytes::complete::take_till1::<_, _, OracleError<'_>>(|c| c == ' ')
+        .parse(rest)
+        .ok()?;
+    let verb = if plural {
+        third_person_singular(verb)
+    } else {
+        verb.to_string()
+    };
+    Some(format!("defending player {verb}{tail}"))
+}
+
+/// The third-person singular present of a verb ("cast" → "casts").
+fn third_person_singular(verb: &str) -> String {
+    if verb == "have" {
+        return "has".to_string();
+    }
+    let sibilant = ["s", "sh", "ch", "x", "z", "o"]
+        .iter()
+        .any(|ending| verb.ends_with(ending));
+    if sibilant {
+        format!("{verb}es")
+    } else {
+        format!("{verb}s")
+    }
 }
 
 /// Where an inline "whenever" clause without a "this turn"/"this combat" window
@@ -5003,17 +5128,26 @@ fn try_parse_whenever_this_turn_from<'a>(
     // which would otherwise apply the next-turn duration to the surrounding clause
     // (inert for the delayed trigger — it would keep the default `EndOfTurn` expiry
     // and be purged at the creating turn's cleanup, so Kang would never fire).
-    let leading = strip_leading_duration(tp.original);
-    let mut expiry = match &leading {
-        Some((duration, _)) => whenever_event_expiry_from_duration(duration)?,
-        None => WheneverEventExpiry::EndOfTurn,
-    };
+    let leading = strip_leading_whenever_event_expiry(tp).ok()?;
+    let mut expiry = leading
+        .as_ref()
+        .map_or(WheneverEventExpiry::EndOfTurn, |(expiry, _)| expiry.clone());
     // Working `TextPair`: the duration-stripped remainder when a leading duration
     // was intercepted, else the original. The lowercase remainder is owned here so
     // the rebuilt `TextPair` can borrow it for the rest of the function.
     let remainder_lower = leading.as_ref().map(|(_, rest)| rest.to_lowercase());
     let tp = match (&leading, &remainder_lower) {
         (Some((_, rest)), Some(lower)) => TextPair::new(rest, lower.as_str()),
+        _ => tp,
+    };
+    // CR 603.7b: "<effect> whenever <event>" after a stated duration is the same
+    // delayed trigger as "whenever <event>, <effect>"; read it in that order.
+    let reordered = leading
+        .as_ref()
+        .and_then(|_| reorder_trailing_whenever(tp, &expiry));
+    let reordered_lower = reordered.as_deref().map(str::to_lowercase);
+    let tp = match (&reordered, &reordered_lower) {
+        (Some(original), Some(lower)) => TextPair::new(original, lower.as_str()),
         _ => tp,
     };
 

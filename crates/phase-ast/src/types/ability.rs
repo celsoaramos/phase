@@ -7446,7 +7446,9 @@ pub enum WheneverEventExpiry {
     /// backstop (it is not `UntilControllersNextTurn`).
     EndOfCombat,
     /// CR 603.7b + CR 603.7d: The trigger survives intervening turns and expires
-    /// at the specified boundary of the delayed trigger controller's next turn.
+    /// at the specified boundary of a player's next turn — the delayed trigger
+    /// controller's by default, or the player `turn_of` names ("until the end of
+    /// defending player's next turn" — Nuka-Nuke Launcher).
     /// `after` is the symbolic `AfterCreationTurn` at parse time, stamped to
     /// `After(creation_turn)` at delayed-trigger resolution (mirroring
     /// `AtNextPhaseForPlayer.gate`).
@@ -7454,11 +7456,39 @@ pub enum WheneverEventExpiry {
         after: TurnGate,
         #[serde(default, skip_serializing_if = "NextTurnExpiryBoundary::is_start")]
         ends: NextTurnExpiryBoundary,
+        #[serde(default, skip_serializing_if = "NextTurnOwner::is_controller")]
+        turn_of: NextTurnOwner,
     },
     /// CR 603.7b: the stated duration is the whole game — "when each opponent
     /// casts their first spell of the game" (Chancellor of the Annex) triggers
     /// once for each opponent, however many turns later, so no cleanup prunes it.
     ThisGame,
+}
+
+/// CR 603.7b + CR 611.2a: whose next turn bounds an `UntilControllersNextTurn`
+/// expiry. Symbolic at parse time and concrete once the delayed trigger exists,
+/// like [`TurnGate`]'s `AfterCreationTurn` -> `After(turn)` split.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum NextTurnOwner {
+    /// "your next turn" — the delayed trigger's controller. DEFAULT; every
+    /// pre-existing card (Kang Dynasty, Season of the Bold) is this owner.
+    #[default]
+    Controller,
+    /// CR 508.5 + CR 508.5a: "defending player's next turn" — the one defending
+    /// player of the attack the creating ability refers to. Parse-time only:
+    /// `effects::delayed_trigger::resolve` binds it to `Player` at creation, and
+    /// creates no trigger when there is no such player.
+    DefendingPlayer,
+    /// The player bound at creation.
+    Player(PlayerId),
+}
+
+impl NextTurnOwner {
+    /// Serde skip-helper: `Controller` is the default and is omitted from JSON,
+    /// so every pre-existing serialized expiry stays byte-identical.
+    pub fn is_controller(&self) -> bool {
+        matches!(self, NextTurnOwner::Controller)
+    }
 }
 
 impl WheneverEventExpiry {
@@ -52942,10 +52972,25 @@ mod tests {
                 WheneverEventExpiry::UntilControllersNextTurn {
                     after: TurnGate::AfterCreationTurn,
                     ends,
+                    turn_of: NextTurnOwner::Controller,
                 }
             );
             assert_eq!(serde_json::to_value(expiry).unwrap(), json);
         }
+        let defending = WheneverEventExpiry::UntilControllersNextTurn {
+            after: TurnGate::AfterCreationTurn,
+            ends: NextTurnExpiryBoundary::End,
+            turn_of: NextTurnOwner::DefendingPlayer,
+        };
+        let json = serde_json::to_value(&defending).unwrap();
+        assert_eq!(
+            json["UntilControllersNextTurn"]["turn_of"],
+            "DefendingPlayer"
+        );
+        assert_eq!(
+            serde_json::from_value::<WheneverEventExpiry>(json).unwrap(),
+            defending
+        );
     }
 
     /// F1-T4: the exile-cost count wire contract — sentinels serialize as
