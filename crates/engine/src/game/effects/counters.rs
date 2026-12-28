@@ -5,14 +5,14 @@ use crate::game::game_object::GameObject;
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::game::replacement::{self, ReplacementResult};
 use crate::types::ability::{
-    AbilityTag, CounterMoveSelection, CounterTransferMode, DelayedTriggerCondition,
+    AbilityCost, AbilityTag, CounterMoveSelection, CounterTransferMode, DelayedTriggerCondition,
     DelayedTriggerKind, Duration, Effect, EffectError, EffectKind, EffectScope,
     EventCounterReproductionCount, QuantityExpr, ResolvedAbility, TargetChoiceTiming, TargetFilter,
     TargetRef,
 };
 #[cfg(test)]
 use crate::types::counter::parse_counter_type;
-use crate::types::counter::CounterType;
+use crate::types::counter::{CounterMatch, CounterType};
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
     BattlefieldDepartureSourceContext, CounterAddedRecord, CounterMoveChoice, CounterMoveGather,
@@ -4054,7 +4054,7 @@ pub fn resolve_remove(
                 let sources = counter_removal_targets(state, ability);
                 let ability = Box::new(ability.clone());
                 if let CounterChoiceStep::Finished =
-                    offer_counter_removal_among(state, ability, sources, Vec::new(), max_total)
+                    offer_counter_removal_among(state, ability, sources, Vec::new(), max_total, 0)
                 {
                     drain_pending_counter_removals(state, events);
                 }
@@ -4336,6 +4336,7 @@ fn resolve_remove_interactive(
         counter_type,
         available,
         max_total,
+        min_total: 0,
         pending_effect: Box::new(ability.clone()),
         among: None,
     };
@@ -4354,6 +4355,66 @@ pub(crate) enum CounterChoiceStep {
 
 /// The counters on `object_id` a removal of `counter_type` may take (CR 122.1:
 /// counters are public). `None` takes every kind.
+/// The counter kind a removal chosen "from among" a population names: the
+/// effect's own, or an exact removal's cost kind (CR 122.1). `None` is any kind.
+fn counter_removal_kind(effect: &Effect) -> Option<CounterType> {
+    match effect {
+        Effect::RemoveCounter { counter_type, .. } => counter_type.clone(),
+        Effect::PayCost {
+            cost:
+                AbilityCost::RemoveCounter {
+                    counter_type: CounterMatch::OfType(kind),
+                    ..
+                },
+            ..
+        } => Some(kind.clone()),
+        _ => None,
+    }
+}
+
+fn counter_total(available: &[(CounterType, u32)]) -> u32 {
+    available
+        .iter()
+        .fold(0u32, |total, (_, count)| total.saturating_add(*count))
+}
+
+/// CR 608.2d + CR 609.3: begin an exact "remove `count` counters from among"
+/// removal over `sources` (Overseer of Vault 76's paid removal). With fewer
+/// than `count` such counters among them the removal can't be performed, so
+/// nothing is removed and `false` is returned; otherwise the controller is
+/// offered the members in turn, each prompt requiring what the rest can't
+/// supply, so exactly `count` are chosen before any is removed.
+pub(crate) fn begin_exact_counter_removal_among(
+    state: &mut GameState,
+    pending_effect: Box<ResolvedAbility>,
+    sources: Vec<ObjectId>,
+    count: u32,
+    events: &mut Vec<GameEvent>,
+) -> bool {
+    let counter_type = counter_removal_kind(&pending_effect.effect);
+    let total = sources.iter().fold(0u32, |total, id| {
+        total.saturating_add(counter_total(&removable_counters(
+            state,
+            *id,
+            counter_type.as_ref(),
+        )))
+    });
+    if total < count {
+        return false;
+    }
+    if let CounterChoiceStep::Finished = offer_counter_removal_among(
+        state,
+        pending_effect,
+        sources,
+        Vec::new(),
+        Some(count),
+        count,
+    ) {
+        drain_pending_counter_removals(state, events);
+    }
+    true
+}
+
 fn removable_counters(
     state: &GameState,
     object_id: ObjectId,
@@ -4385,11 +4446,9 @@ pub(crate) fn offer_counter_removal_among(
     sources: Vec<ObjectId>,
     chosen: Vec<PendingCounterRemoval>,
     remaining_cap: Option<u32>,
+    required: u32,
 ) -> CounterChoiceStep {
-    let counter_type = match &pending_effect.effect {
-        Effect::RemoveCounter { counter_type, .. } => counter_type.clone(),
-        _ => None,
-    };
+    let counter_type = counter_removal_kind(&pending_effect.effect);
     let mut sources = sources.into_iter();
     if remaining_cap != Some(0) {
         while let Some(source_id) = sources.next() {
@@ -4397,19 +4456,33 @@ pub(crate) fn offer_counter_removal_among(
             if available.is_empty() {
                 continue;
             }
-            let available_total = available
-                .iter()
-                .fold(0u32, |total, (_, count)| total.saturating_add(*count));
+            let available_total = counter_total(&available);
+            let remaining_sources: Vec<ObjectId> = sources.collect();
+            // CR 608.2d + CR 609.3: an exact removal takes here whatever the
+            // members still to be offered can't make up.
+            let later_total = remaining_sources.iter().fold(0u32, |total, id| {
+                total.saturating_add(counter_total(&removable_counters(
+                    state,
+                    *id,
+                    counter_type.as_ref(),
+                )))
+            });
+            let max_total = remaining_cap.map(|cap| cap.min(available_total));
+            let min_total = required
+                .saturating_sub(later_total)
+                .min(max_total.unwrap_or(available_total));
             state.waiting_for = WaitingFor::RemoveCountersChoice {
                 player: pending_effect.controller,
                 source_id,
                 counter_type,
                 available,
-                max_total: remaining_cap.map(|cap| cap.min(available_total)),
+                max_total,
+                min_total,
                 among: Some(CounterRemovalAmong {
-                    remaining_sources: sources.collect(),
+                    remaining_sources,
                     chosen,
                     remaining_cap,
+                    required,
                 }),
                 pending_effect,
             };
@@ -4440,6 +4513,7 @@ pub(crate) fn continue_counter_removal_among(
     source_id: ObjectId,
     available: &[(CounterType, u32)],
     max_total: Option<u32>,
+    min_total: u32,
     among: CounterRemovalAmong,
     pending_effect: Box<ResolvedAbility>,
 ) -> Result<CounterChoiceStep, EffectError> {
@@ -4449,10 +4523,18 @@ pub(crate) fn continue_counter_removal_among(
             "counter removal request exceeds the most counters the effect may remove".to_string(),
         ));
     }
+    // CR 608.2d + CR 609.3: an exact removal can't leave a shortfall the
+    // remaining members can't cover.
+    if total < min_total {
+        return Err(EffectError::InvalidParam(
+            "counter removal request is fewer than this member must supply".to_string(),
+        ));
+    }
     let CounterRemovalAmong {
         remaining_sources,
         mut chosen,
         remaining_cap,
+        required,
     } = among;
     chosen.extend(selections.iter().map(|s| PendingCounterRemoval {
         object_id: source_id,
@@ -4465,6 +4547,7 @@ pub(crate) fn continue_counter_removal_among(
         remaining_sources,
         chosen,
         remaining_cap.map(|cap| cap.saturating_sub(total)),
+        required.saturating_sub(total),
     ))
 }
 
@@ -8218,6 +8301,7 @@ mod tests {
             counter_type: None,
             available: vec![(CounterType::Plus1Plus1, 1), (charge.clone(), 1)],
             max_total: None,
+            min_total: 0,
             pending_effect: Box::new(make_counter_ability(
                 Effect::RemoveCounter {
                     counter_type: None,
@@ -8494,6 +8578,7 @@ mod tests {
             counter_type: None,
             available: vec![(CounterType::Plus1Plus1, 1), (charge.clone(), 1)],
             max_total: None,
+            min_total: 0,
             pending_effect: Box::new(make_counter_ability(
                 Effect::RemoveCounter {
                     counter_type: None,
@@ -8601,6 +8686,7 @@ mod tests {
             counter_type: None,
             available: vec![(CounterType::Plus1Plus1, 1), (charge.clone(), 1)],
             max_total: None,
+            min_total: 0,
             pending_effect: Box::new(make_counter_ability(
                 Effect::RemoveCounter {
                     counter_type: None,

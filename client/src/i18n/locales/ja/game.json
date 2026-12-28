@@ -2866,7 +2866,8 @@
   "counterRemoval": {
     "title": "{{counter}}カウンターを取り除く",
     "subtitle": "{{source}}には{{count}}個あります。残り：{{remaining}}",
-    "removeLabel": "取り除く"
+    "removeLabel": "取り除く",
+    "minimum": "少なくとも{{min}}個取り除いてください。"
   },
   "coinFlip": {
     "keep": {

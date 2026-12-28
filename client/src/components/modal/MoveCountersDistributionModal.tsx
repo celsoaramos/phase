@@ -92,11 +92,16 @@ export function MoveCountersDistributionModal({
     () => engineMaxTotal ?? availableCounters.reduce((sum, { count }) => sum + count, 0),
     [availableCounters, engineMaxTotal],
   );
+  // CR 608.2d + CR 609.3: one member of an exact "remove N counters from
+  // among" removal must supply what the members after it can't; the engine
+  // computes that floor.
+  const min = waitingFor.type === "RemoveCountersChoice" ? (waitingFor.data.min_total ?? 0) : 0;
   const invalid = useMemo(
     () =>
       total > max ||
+      total < min ||
       availableCounters.some(({ key, count }) => (totalByType[key] ?? 0) > count),
-    [availableCounters, max, total, totalByType],
+    [availableCounters, max, min, total, totalByType],
   );
   const remaining = max - total;
 
@@ -171,11 +176,16 @@ export function MoveCountersDistributionModal({
       }
       subtitle={
         isRemoval
-          ? t("counterRemoval.subtitle", {
-              source: objectLabel(data.source_id, objects),
-              count: max,
-              remaining,
-            })
+          ? [
+              t("counterRemoval.subtitle", {
+                source: objectLabel(data.source_id, objects),
+                count: max,
+                remaining,
+              }),
+              min > 0 ? t("counterRemoval.minimum", { min }) : null,
+            ]
+              .filter(Boolean)
+              .join(" ")
           : t("counterMoveDistribution.subtitle", {
               source: objectLabel(data.source_id, objects),
               count: max,

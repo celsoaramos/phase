@@ -39716,3 +39716,255 @@ fn inniaz_skips_a_player_who_left_the_game() {
     assert_eq!(controller(&runner, gifts[0]), P2);
     assert_eq!(controller(&runner, gifts[2]), P3);
 }
+
+const OVERSEER_OF_VAULT_76: &str = "First Contact — Whenever Overseer of Vault 76 or another creature you control with power 3 or less enters, put a quest counter on Overseer of Vault 76.\nAt the beginning of combat on your turn, you may remove three quest counters from among permanents you control. When you do, put a +1/+1 counter on each creature you control and they gain vigilance until end of turn.";
+
+fn quest() -> engine::types::counter::CounterType {
+    engine::types::counter::parse_counter_type("quest")
+}
+
+/// Overseer of Vault 76 table: P0 controls Overseer (with `on_overseer`
+/// quest counters), a noncreature artifact "Relíquia" (with `on_relic`) and a
+/// vanilla 1/1 "Escudeiro". The game moves to P0's beginning of combat.
+fn overseer_board(on_overseer: u32, on_relic: u32) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let overseer = s
+        .add_creature_from_oracle(P0, "Overseer of Vault 76", 3, 3, OVERSEER_OF_VAULT_76)
+        .id();
+    let relic = s.add_creature(P0, "Relíquia", 0, 1).as_artifact().id();
+    let squire = s.add_creature(P0, "Escudeiro", 1, 1).id();
+    s.with_counter(overseer, quest(), on_overseer);
+    s.with_counter(relic, quest(), on_relic);
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    (runner, overseer, relic, squire)
+}
+
+/// One removal prompt as the engine offered it: the member, the fewest and
+/// the most counters it allowed.
+#[derive(Debug, PartialEq)]
+struct RemovalPrompt {
+    source: ObjectId,
+    min: u32,
+    max: Option<u32>,
+}
+
+/// Runs the combat trigger to rest: the optional removal is `accept`ed or
+/// declined, and every removal prompt is answered with its most.
+fn overseer_resolve(runner: &mut GameRunner, accept: bool) -> Vec<RemovalPrompt> {
+    use engine::types::game_state::CounterRemoveChoice;
+    let mut prompts = Vec::new();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept })
+                    .expect("decide");
+            }
+            WaitingFor::RemoveCountersChoice {
+                source_id,
+                available,
+                max_total,
+                min_total,
+                ..
+            } => {
+                prompts.push(RemovalPrompt {
+                    source: source_id,
+                    min: min_total,
+                    max: max_total,
+                });
+                let take = max_total.expect("an exact removal is capped");
+                let (kind, _) = available[0].clone();
+                runner
+                    .act(GameAction::ChooseCountersToRemove {
+                        selections: vec![CounterRemoveChoice {
+                            counter_type: kind,
+                            count: take,
+                        }],
+                    })
+                    .expect("remove");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::DeclareAttackers { .. } => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    prompts
+}
+
+fn counters_of(
+    runner: &GameRunner,
+    id: ObjectId,
+    kind: &engine::types::counter::CounterType,
+) -> u32 {
+    runner.state().objects[&id]
+        .counters
+        .get(kind)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// CR 608.2d + CR 603.12: removing exactly three quest counters from among
+/// your permanents triggers the rider: each creature you control gets a +1/+1
+/// counter and vigilance until end of turn.
+#[test]
+fn overseer_of_vault_76_removes_three_from_among_and_pumps() {
+    use engine::types::counter::CounterType;
+    use engine::types::keywords::Keyword;
+    let (mut runner, overseer, relic, squire) = overseer_board(2, 1);
+    let prompts = overseer_resolve(&mut runner, true);
+    assert_eq!(
+        prompts,
+        vec![
+            RemovalPrompt {
+                source: overseer,
+                min: 2,
+                max: Some(2)
+            },
+            RemovalPrompt {
+                source: relic,
+                min: 1,
+                max: Some(1)
+            },
+        ]
+    );
+    assert_eq!(counters_of(&runner, overseer, &quest()), 0);
+    assert_eq!(counters_of(&runner, relic, &quest()), 0);
+    for creature in [overseer, squire] {
+        assert_eq!(counters_of(&runner, creature, &CounterType::Plus1Plus1), 1);
+        assert!(runner.state().objects[&creature].has_keyword(&Keyword::Vigilance));
+    }
+    assert_eq!(counters_of(&runner, relic, &CounterType::Plus1Plus1), 0);
+}
+
+/// CR 609.3: with only two quest counters among your permanents the removal
+/// can't be performed, so nothing is removed and the rider doesn't happen.
+#[test]
+fn overseer_of_vault_76_cannot_remove_with_fewer_than_three() {
+    use engine::types::counter::CounterType;
+    let (mut runner, overseer, relic, squire) = overseer_board(1, 1);
+    let prompts = overseer_resolve(&mut runner, true);
+    assert!(prompts.is_empty());
+    assert_eq!(counters_of(&runner, overseer, &quest()), 1);
+    assert_eq!(counters_of(&runner, relic, &quest()), 1);
+    for creature in [overseer, squire] {
+        assert_eq!(counters_of(&runner, creature, &CounterType::Plus1Plus1), 0);
+    }
+}
+
+/// CR 603.5 + CR 603.12: declining the optional removal leaves the counters
+/// and the creatures alone.
+#[test]
+fn overseer_of_vault_76_declined_does_nothing() {
+    use engine::types::counter::CounterType;
+    let (mut runner, overseer, _, squire) = overseer_board(3, 0);
+    let prompts = overseer_resolve(&mut runner, false);
+    assert!(prompts.is_empty());
+    assert_eq!(counters_of(&runner, overseer, &quest()), 3);
+    assert_eq!(counters_of(&runner, squire, &CounterType::Plus1Plus1), 0);
+}
+
+/// CR 608.2d: each member must supply what the members after it can't, and a
+/// removal is exactly three: with two on each permanent, the first may give
+/// one or two but not none, and one counter is left over.
+#[test]
+fn overseer_of_vault_76_removal_is_exactly_three() {
+    use engine::types::game_state::CounterRemoveChoice;
+    let (mut runner, overseer, relic, _) = overseer_board(2, 2);
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("accept");
+            }
+            WaitingFor::RemoveCountersChoice { .. } => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    let WaitingFor::RemoveCountersChoice {
+        source_id,
+        min_total,
+        max_total,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!("expected the removal prompt");
+    };
+    assert_eq!((source_id, min_total, max_total), (overseer, 1, Some(2)));
+    assert!(
+        runner
+            .act(GameAction::ChooseCountersToRemove { selections: vec![] })
+            .is_err(),
+        "the first member can't give none"
+    );
+    runner
+        .act(GameAction::ChooseCountersToRemove {
+            selections: vec![CounterRemoveChoice {
+                counter_type: quest(),
+                count: 1,
+            }],
+        })
+        .expect("one from Overseer");
+    let WaitingFor::RemoveCountersChoice {
+        source_id,
+        min_total,
+        max_total,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!("expected the second removal prompt");
+    };
+    assert_eq!((source_id, min_total, max_total), (relic, 2, Some(2)));
+    overseer_resolve(&mut runner, true);
+    assert_eq!(counters_of(&runner, overseer, &quest()), 1);
+    assert_eq!(counters_of(&runner, relic, &quest()), 0);
+}
+
+/// First Contact: Overseer itself or another creature you control with power
+/// 3 or less entering puts a quest counter on Overseer; a bigger one doesn't.
+#[test]
+fn overseer_of_vault_76_counts_small_creatures_entering() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let overseer = s
+        .add_creature_to_hand_from_oracle(P0, "Overseer of Vault 76", 3, 3, OVERSEER_OF_VAULT_76)
+        .with_mana_cost(free())
+        .id();
+    let small = s
+        .add_creature_to_hand(P0, "Pequeno", 2, 2)
+        .with_mana_cost(free())
+        .id();
+    let big = s
+        .add_creature_to_hand(P0, "Grande", 4, 4)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let settle = |runner: &mut GameRunner| {
+        for _ in 0..20 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => {
+                    runner.act(GameAction::PassPriority).expect("passa");
+                }
+                other => panic!("unexpected prompt {other:?}"),
+            }
+        }
+    };
+    assert!(try_cast(&mut runner, overseer));
+    settle(&mut runner);
+    assert_eq!(counters_of(&runner, overseer, &quest()), 1);
+    assert!(try_cast(&mut runner, small));
+    settle(&mut runner);
+    assert_eq!(counters_of(&runner, overseer, &quest()), 2);
+    assert!(try_cast(&mut runner, big));
+    settle(&mut runner);
+    assert_eq!(counters_of(&runner, overseer, &quest()), 2);
+}

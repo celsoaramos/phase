@@ -9263,6 +9263,7 @@ mod tests {
                     counter_type: None,
                     available: Vec::new(),
                     max_total: None,
+                    min_total: 0,
                     pending_effect: effect(),
                     among: None,
                 }),

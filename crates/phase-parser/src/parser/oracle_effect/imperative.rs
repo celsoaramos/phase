@@ -15,8 +15,9 @@ use nom::Parser;
 
 use super::counter::{
     parse_counter_anaphor, remove_counter_exact_target_multi_target,
-    remove_counter_object_selection, try_parse_double_effect, try_parse_move_counters_from,
-    try_parse_multiply_pt_effect, try_parse_put_counter, try_parse_remove_counter,
+    remove_counter_object_selection, try_parse_double_effect, try_parse_exact_removal_from_among,
+    try_parse_move_counters_from, try_parse_multiply_pt_effect, try_parse_put_counter,
+    try_parse_remove_counter,
 };
 use super::lower::{
     parse_multi_target_count_expr, parse_where_x_quantity_expression_with_owner,
@@ -21107,6 +21108,16 @@ pub(super) fn parse_imperative_family_ast(
         // "remove" → "remove from combat" (CR 506.4) → counter removal (step 2)
         "remove" => parse_remove_from_combat_ast(lower, ctx) // allow-noncombinator: pre-existing match dispatch, only threading ctx through
             .map(|(target, scope)| ImperativeFamilyAst::RemoveFromCombat(target, scope))
+            .or_else(|| {
+                // CR 608.2d + CR 609.3: an exact "remove N counters from among
+                // <objects>" is the all-or-nothing removal paid at resolution.
+                try_parse_exact_removal_from_among(lower, ctx).map(|cost| {
+                    ImperativeFamilyAst::CostResource(CostResourceImperativeAst::Pay {
+                        cost,
+                        scale: None,
+                    })
+                })
+            })
             .or_else(|| {
                 parse_zone_counter_family_ast(text, lower, ctx)
             }),

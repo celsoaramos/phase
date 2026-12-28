@@ -9354,6 +9354,11 @@ pub struct CounterRemovalAmong {
     /// `None` is "any number" (CR 107.1c).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remaining_cap: Option<u32>,
+    /// CR 608.2d + CR 609.3: the counters that must still be removed in total
+    /// before the current prompt — an exact "remove N counters from among"
+    /// removal (Overseer of Vault 76). Zero for the "up to" forms.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub required: u32,
 }
 
 /// A removal awaiting its replacement-pipeline result. The pre-removal count
@@ -29766,6 +29771,12 @@ pub enum WaitingFor {
         /// (CR 107.1c). Engine-computed so no client derives the limit.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_total: Option<u32>,
+        /// CR 608.2d + CR 609.3: the fewest counters, in total, the controller
+        /// must remove here — nonzero only for one member of an exact "remove N
+        /// counters from among" removal, where the members still to be offered
+        /// can't make up the rest. Engine-computed so no client derives it.
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
+        min_total: u32,
         pending_effect: Box<ResolvedAbility>,
         /// CR 608.2d: set when this prompt is one member of a removal chosen
         /// "from among" a population; carries the members still to offer, the
