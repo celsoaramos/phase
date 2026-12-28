@@ -9596,9 +9596,9 @@ fn compose_chosen_type_next_spell_filter(
     })
 }
 
-/// CR 601.2f: "the next A spell and the next B spell you cast this turn have
-/// [keyword]" (Võx, Child of the Collective) — two independent next-spell
-/// grants sharing one predicate. Each lowers through the single-grant grammar
+/// CR 601.2f: "the next A spell and the next B spell you cast this turn [each]
+/// have [keyword]" (Võx, Child of the Collective; Smoldering Stagecoach) — two
+/// independent next-spell grants sharing one predicate. Each lowers through the single-grant grammar
 /// (`try_parse_grant_next_spell_ability`) on its own "the next X spell you cast
 /// this turn has …" sentence, so a filter or ability the single form refuses is
 /// refused here too (fail-closed). The second grant rides the first as a
@@ -9617,7 +9617,13 @@ fn try_parse_paired_next_spell_grant(rest: &str) -> Option<ParsedEffectClause> {
     let (predicate, _) = tag::<_, _, OracleError<'_>>(" spell ")
         .parse(predicate)
         .ok()?;
-    let (ability, _) = tag::<_, _, OracleError<'_>>("you cast this turn have ")
+    // "… you cast this turn have X" / "… each have X" (Smoldering Stagecoach):
+    // the distributive "each" names the same two independent grants.
+    let (ability, _) = (
+        tag::<_, _, OracleError<'_>>("you cast this turn "),
+        opt(tag("each ")),
+        tag("have "),
+    )
         .parse(predicate)
         .ok()?;
     let single = |filter: &str| {

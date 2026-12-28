@@ -5775,6 +5775,7 @@ fn scan_trigger_definition(
         origin: _,                 // CR 603.6c source-zone constraint, no filter payload
         destination: _,            // Zone tag
         destination_constraint: _, // CR 700.4 "dies" predicate for LTB forms, no filter
+        caused_by: _,              // CR 609.1 cause controller, no filter payload
     } in zone_change_clauses
     {
         if let Some(f) = clause_card {
@@ -13627,6 +13628,10 @@ mod tests {
             // the census terminator in the relax group and is NOT scanned here.
             "Transform",
             "UnattachAll",
+            // CR 701.15c: Ungoad scope:All ("each creature you control is no longer
+            // goaded", Serene Sleuth) enumerates the battlefield population like
+            // Unsuspect; the scope:Single arm sits in the relax group.
+            "Ungoad",
             "Unsuspect",
             // Dual-mode mass-battlefield resolvers (a resolver
             // mode enumerates the battlefield and applies to EVERY matching object when
@@ -13732,6 +13737,17 @@ mod tests {
                     scope: EffectScope::All,
                 },
                 Effect::Unsuspect {
+                    target: f(),
+                    scope: EffectScope::Single,
+                },
+            ),
+            // CR 701.15c: Ungoad mirrors Unsuspect's scope split.
+            (
+                Effect::Ungoad {
+                    target: f(),
+                    scope: EffectScope::All,
+                },
+                Effect::Ungoad {
                     target: f(),
                     scope: EffectScope::Single,
                 },
@@ -13843,7 +13859,7 @@ mod tests {
             etc_census, ecr_census,
             "effect_census_role Census set diverged from effect_target_ctx"
         );
-        assert_eq!(ecr_census.len(), 37, "exactly 37 census members");
+        assert_eq!(ecr_census.len(), 38, "exactly 38 census members");
 
         // -- Behavioral: the two oracles agree on the Census/Relax boundary for every
         // discriminator. `census(e, true)` requires BOTH `effect_census_role == Census`
@@ -15241,6 +15257,7 @@ mod tests {
             destination: Some(Zone::Battlefield),
             destination_constraint: DestinationConstraint::Any,
             valid_card: Some(f),
+            caused_by: None,
         };
         let def = TriggerDefinition {
             zone_change_clauses: vec![clause],
@@ -15415,6 +15432,7 @@ mod tests {
                         destination: Some(Zone::Battlefield),
                         destination_constraint: DestinationConstraint::Any,
                         valid_card: Some(bare()),
+                        caused_by: None,
                     }],
                     ..bello_granted_trigger()
                 },

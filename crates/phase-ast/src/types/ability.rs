@@ -48922,6 +48922,12 @@ pub struct ZoneChangeClause {
     /// Filter the moved card must satisfy for this clause to match.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub valid_card: Option<TargetFilter>,
+    /// CR 609.1 + CR 608.2c: "a spell or ability [player] controls exiles /
+    /// causes ..." — the move must have been carried out by a resolving spell
+    /// or ability controlled by this player, relative to the trigger's
+    /// controller (Hero of Bretagard, Sacred Ground). `None`: any cause, or none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caused_by: Option<ControllerRef>,
 }
 
 /// Filter for counter-related trigger modes (CounterAdded, CounterRemoved).

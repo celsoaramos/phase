@@ -2563,6 +2563,13 @@ pub struct ZoneChangeRecord {
     /// which case the departure-window arm does not observe it (fail-closed).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction_lead: Option<InstructionLead>,
+    /// CR 609.1 + CR 608.2c: the resolving spell or ability whose instruction
+    /// moved this object ("a spell or ability you control exiles ..."). Written
+    /// once, when the move is recorded, from the innermost open instruction
+    /// scope; `None` for a move no resolving instruction carried out (a cost,
+    /// a state-based action, a turn-based action, a special action).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<ZoneChangeCause>,
     /// CR 400.7: the entrant's incarnation captured AFTER its battlefield-entry
     /// bump, so a later leave + re-entry (same ObjectId, higher incarnation) is
     /// distinguishable from the original entrant at intervening-if recheck.
@@ -2716,6 +2723,8 @@ struct ZoneChangeRecordWire {
     co_entered: Vec<ObjectId>,
     instruction_lead: Option<InstructionLead>,
     #[serde(default)]
+    cause: Option<ZoneChangeCause>,
+    #[serde(default)]
     entered_incarnation: Option<u64>,
     #[serde(default)]
     attached_to: Option<AttachTarget>,
@@ -2765,6 +2774,7 @@ impl From<ZoneChangeRecordWire> for ZoneChangeRecord {
             co_departed,
             co_entered,
             instruction_lead,
+            cause,
             entered_incarnation,
             attached_to,
             turn_zone_change_index,
@@ -2805,6 +2815,7 @@ impl From<ZoneChangeRecordWire> for ZoneChangeRecord {
             co_departed,
             co_entered,
             instruction_lead,
+            cause,
             entered_incarnation,
             attached_to,
             turn_zone_change_index,
@@ -2824,6 +2835,17 @@ impl From<ZoneChangeRecordWire> for ZoneChangeRecord {
 #[serde(transparent)]
 pub struct InstructionLead(pub usize);
 
+/// CR 609.1 + CR 608.2c: the spell or ability whose resolving instruction
+/// carried out a zone change — its source and its controller as it resolved
+/// (CR 113.8: an ability's controller can differ from its source's current
+/// controller). Read by "a spell or ability [player] controls exiles / causes
+/// ..." triggers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ZoneChangeCause {
+    pub source: ObjectId,
+    pub controller: PlayerId,
+}
+
 impl InstructionLead {
     /// The index at which the instruction began, given the departure's index
     /// in the same list. Saturates at 0 for a lead larger than the index.
@@ -2840,6 +2862,9 @@ impl InstructionLead {
 pub struct OpenInstruction {
     pub start: usize,
     pub watch: InstructionWatch,
+    /// CR 609.1: the spell or ability carrying this instruction out, inherited
+    /// by nested scopes that name no effect node of their own.
+    pub cause: Option<ZoneChangeCause>,
 }
 
 /// CR 608.2c + CR 603.10: whether departures inside an open instruction carry
@@ -3434,6 +3459,7 @@ impl ZoneChangeRecord {
             co_departed: Vec::new(),
             co_entered: Vec::new(),
             instruction_lead: None,
+            cause: None,
             attached_to: None,
             entered_incarnation: None,
             turn_zone_change_index: 0,
@@ -50182,6 +50208,7 @@ impl GameState {
                 co_departed: _,
                 co_entered: _,
                 instruction_lead: _,
+                cause: _,
                 entered_incarnation: _,
                 attached_to: _,
                 turn_zone_change_index: _,

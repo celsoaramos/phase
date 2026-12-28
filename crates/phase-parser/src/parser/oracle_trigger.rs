@@ -4161,6 +4161,7 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     // drops it from the stacked condition, while an intervening "if" composed
     // beside it below is still rechecked as the ability resolves.
     rebind_state_trigger_event_anaphors(&mut def);
+    bind_zone_change_batch_head_anaphor(&mut def);
     let head_condition = def.condition.take().map(|head| {
         if def.mode == TriggerMode::StateCondition {
             TriggerCondition::EventTime {
@@ -21304,6 +21305,7 @@ fn try_parse_event(
                             destination: Some(Zone::Battlefield),
                             destination_constraint: DestinationConstraint::Any,
                             valid_card: Some(subject.clone()),
+                            caused_by: None,
                         });
                         matched_clause = true;
                         break;
@@ -24641,6 +24643,10 @@ fn try_parse_special_trigger_pattern(lower: &str) -> Option<(TriggerMode, Trigge
         return Some(result);
     }
 
+    if let Some(result) = try_parse_caused_zone_change(lower) {
+        return Some(result);
+    }
+
     if let Some(result) = try_parse_one_or_more_put_into_graveyard(lower) {
         return Some(result);
     }
@@ -25028,6 +25034,41 @@ fn try_parse_source_controlled_by_non_owner_state_trigger(
     });
     def.valid_card = Some(TargetFilter::SelfRef);
     Some((TriggerMode::StateCondition, def))
+}
+
+/// CR 603.2c + CR 608.2c: in a batched zone-change trigger ("Whenever a spell
+/// or ability you control causes one or more cards to be exiled from an
+/// opponent's library, you may play those cards …" — The Madcap Jester), an
+/// anaphor in the first instruction has no earlier instruction to name, so it
+/// names the cards the triggering batch moved. The chain sentinel
+/// (`TrackedSet(0)`) is rebound to the batch members; later instructions keep
+/// the sentinel, since a preceding instruction may publish a set for them.
+fn bind_zone_change_batch_head_anaphor(def: &mut TriggerDefinition) {
+    if def.mode != TriggerMode::ChangesZoneAll || !def.batched {
+        return;
+    }
+    let Some(execute) = def.execute.as_deref_mut() else {
+        return;
+    };
+    // A permission grant's object set is not a targeting filter, so
+    // `target_filter_mut` leaves it out; it is the same referent slot here.
+    let target = match execute.effect.as_mut() {
+        Effect::GrantCastingPermission { target, .. } => target,
+        effect => match effect.target_filter_mut() {
+            Some(target) => target,
+            None => return,
+        },
+    };
+    if matches!(
+        target,
+        TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0)
+        }
+    ) {
+        *target = TargetFilter::Typed(
+            TypedFilter::default().properties(vec![FilterProp::TriggerBatchMember]),
+        );
+    }
 }
 
 /// CR 603.8: a state trigger has no triggering event, so the event anaphors of
@@ -26158,9 +26199,9 @@ fn parse_your_zone_token(input: &str) -> nom::IResult<&str, Zone, OracleError<'_
 ///
 /// Composable: one token invocation per alternative, joined by the shared
 /// "and/or" (canonical) / "or" / "and" disjunction combinator.
-fn parse_disjunctive_zone_pair<'a, F>(input: &'a str, mut token: F) -> OracleResult<'a, Vec<Zone>>
+fn parse_disjunctive_zone_pair<'a, T, F>(input: &'a str, mut token: F) -> OracleResult<'a, Vec<T>>
 where
-    F: FnMut(&'a str) -> OracleResult<'a, Zone>,
+    F: FnMut(&'a str) -> OracleResult<'a, T>,
 {
     let (input, first) = token(input)?;
     // Optional second zone joined by "and/or" (canonical), "or", or "and".
@@ -26186,6 +26227,129 @@ where
 /// [`parse_your_zone_token`].
 fn parse_disjunctive_zone_set(input: &str) -> nom::IResult<&str, Vec<Zone>, OracleError<'_>> {
     parse_disjunctive_zone_pair(input, parse_your_zone_token)
+}
+
+/// A zone token with the owner its possessive names: "your hand" is the hand
+/// of the trigger's controller (CR 108.3: the cards in it are cards you own);
+/// a player-agnostic token ("graveyards", "the battlefield") names no owner.
+fn parse_owned_zone_token(input: &str) -> OracleResult<'_, (Zone, Option<ControllerRef>)> {
+    // CR 108.3: "an opponent's library" holds cards an opponent owns.
+    if let Ok((rest, zone)) = preceded(
+        alt((tag("an opponent's "), tag("an opponent\u{2019}s "))),
+        super::oracle_nom::filter::parse_zone_word,
+    )
+    .parse(input)
+    {
+        return Ok((rest, (zone, Some(ControllerRef::Opponent))));
+    }
+    let (_, yours) = opt(peek(tag("your "))).parse(input)?;
+    let (rest, zone) = parse_your_zone_token(input)?;
+    Ok((rest, (zone, yours.map(|_| ControllerRef::You))))
+}
+
+/// CR 603.2 + CR 609.1 + CR 608.2c: "whenever a spell or ability [you control
+/// | an opponent controls] causes [a | one or more] [type phrase] to be [put
+/// into <zone> from <zone> | exiled from <zone>]" — a zone-change trigger
+/// whose move a resolving spell or ability controlled by that player carried
+/// out (Sacred Ground, The Madcap Jester). "One or more" is the batched form
+/// (CR 603.2c). A possessive zone names the moved card's owner (CR 108.3).
+fn try_parse_caused_zone_change(lower: &str) -> Option<(TriggerMode, TriggerDefinition)> {
+    let (rest, _) = alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when ")))
+        .parse(lower)
+        .ok()?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>("a spell or ability ")
+        .parse(rest)
+        .ok()?;
+    let (rest, caused_by) = alt((
+        value(
+            ControllerRef::You,
+            tag::<_, _, OracleError<'_>>("you control"),
+        ),
+        value(ControllerRef::Opponent, tag("an opponent controls")),
+    ))
+    .parse(rest)
+    .ok()?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" causes ").parse(rest).ok()?;
+    let (rest, batched) = alt((
+        value(true, tag::<_, _, OracleError<'_>>("one or more ")),
+        value(false, alt((tag("an "), tag("a ")))),
+    ))
+    .parse(rest)
+    .ok()?;
+    let (rest, subject) = parse_type_phrase_nom(rest).ok()?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" to be ").parse(rest).ok()?;
+    let (rest, (origin, destination, owner)) = alt((
+        map(
+            (
+                tag::<_, _, OracleError<'_>>("put into "),
+                parse_owned_zone_token,
+                tag(" from "),
+                parse_owned_zone_token,
+            ),
+            |(_, (destination, destination_owner), _, (origin, origin_owner))| {
+                (origin, destination, destination_owner.or(origin_owner))
+            },
+        ),
+        map(
+            preceded(tag("exiled from "), parse_owned_zone_token),
+            |(origin, owner)| (origin, Zone::Exile, owner),
+        ),
+    ))
+    .parse(rest)
+    .ok()?;
+    if !rest.is_empty() {
+        return None;
+    }
+    let valid_card = match (subject, owner) {
+        (TargetFilter::Typed(mut typed), Some(controller)) => {
+            typed.properties.push(FilterProp::Owned { controller });
+            TargetFilter::Typed(typed)
+        }
+        (subject, None) => subject,
+        (_, Some(_)) => return None,
+    };
+    let mut def = make_base();
+    def.mode = if batched {
+        TriggerMode::ChangesZoneAll
+    } else {
+        TriggerMode::ChangesZone
+    };
+    def.batched = batched;
+    def.destination = Some(destination);
+    def.zone_change_clauses = vec![ZoneChangeClause {
+        origin: OriginConstraint::Equals(origin),
+        destination: Some(destination),
+        destination_constraint: OriginConstraint::Any,
+        valid_card: Some(valid_card),
+        caused_by: Some(caused_by),
+    }];
+    Some((def.mode.clone(), def))
+}
+
+/// CR 603.2 + CR 609.1 + CR 608.2c: " or a spell or ability [you control | an
+/// opponent controls] exiles one or more [type phrase] from [zone]" — a
+/// zone-change shape whose move a resolving spell or ability controlled by
+/// that player carried out.
+fn parse_caused_exile_disjunct(input: &str) -> OracleResult<'_, ZoneChangeClause> {
+    let (rest, _) = tag(" or a spell or ability ").parse(input)?;
+    let (rest, caused_by) = alt((
+        value(ControllerRef::You, tag("you control")),
+        value(ControllerRef::Opponent, tag("an opponent controls")),
+    ))
+    .parse(rest)?;
+    let (rest, _) = tag(" exiles one or more ").parse(rest)?;
+    let (rest, subject) = parse_type_phrase_nom(rest)?;
+    let (rest, zone) = preceded(tag(" from "), parse_your_zone_token).parse(rest)?;
+    Ok((
+        rest,
+        ZoneChangeClause {
+            origin: OriginConstraint::Equals(zone),
+            destination: Some(Zone::Exile),
+            destination_constraint: OriginConstraint::Any,
+            valid_card: Some(subject),
+            caused_by: Some(caused_by),
+        },
+    ))
 }
 
 /// Parse "whenever one or more cards are put into exile from <zone-set>" — a batched
@@ -26218,6 +26382,38 @@ fn try_parse_one_or_more_put_into_exile_from(
                 Ok((tail, ())) => (tail, true),
                 Err(_) => (after_zones, false),
             };
+        // CR 603.2 + CR 609.1: "... or a spell or ability you control exiles one
+        // or more permanents from the battlefield" (Hero of Bretagard, Ranar
+        // the Ever-Watchful) — a second, caused zone-change shape of the same
+        // batched trigger.
+        if let Ok(("", caused)) = parse_caused_exile_disjunct(after_zones) {
+            let Ok((_, owned_zones)) = parse_disjunctive_zone_pair(rest, parse_owned_zone_token)
+            else {
+                continue;
+            };
+            let mut def = make_base();
+            def.mode = TriggerMode::ChangesZoneAll;
+            def.destination = Some(Zone::Exile);
+            def.batched = true;
+            def.zone_change_clauses = owned_zones
+                .into_iter()
+                .map(|(zone, owner)| ZoneChangeClause {
+                    origin: OriginConstraint::Equals(zone),
+                    destination: Some(Zone::Exile),
+                    destination_constraint: OriginConstraint::Any,
+                    // CR 108.3: a card in "your" hand, library or graveyard is
+                    // a card you own.
+                    valid_card: owner.map(|controller| {
+                        TargetFilter::Typed(
+                            TypedFilter::card().properties(vec![FilterProp::Owned { controller }]),
+                        )
+                    }),
+                    caused_by: None,
+                })
+                .chain(std::iter::once(caused))
+                .collect();
+            return Some((TriggerMode::ChangesZoneAll, def));
+        }
         // Any other non-empty trailing text is an unhandled constraint clause —
         // bail so another parser can try.
         if !after_zones.is_empty() {
@@ -30526,6 +30722,7 @@ fn parse_zone_change_clause(subject: &TargetFilter, rest: &str) -> Option<ZoneCh
             destination: Some(Zone::Graveyard),
             destination_constraint: DestinationConstraint::Any,
             valid_card: Some(subject.clone()),
+            caused_by: None,
         });
     }
 
@@ -30555,6 +30752,7 @@ fn parse_zone_change_clause(subject: &TargetFilter, rest: &str) -> Option<ZoneCh
             destination: Some(Zone::Graveyard),
             destination_constraint: DestinationConstraint::Any,
             valid_card,
+            caused_by: None,
         });
     }
 
@@ -30581,6 +30779,7 @@ fn parse_zone_change_clause(subject: &TargetFilter, rest: &str) -> Option<ZoneCh
             destination: None,
             destination_constraint: DestinationConstraint::Any,
             valid_card: Some(valid_card),
+            caused_by: None,
         });
     }
 
@@ -30705,6 +30904,7 @@ fn try_parse_put_into_graveyard(
                 destination: Some(Zone::Graveyard),
                 destination_constraint: DestinationConstraint::Any,
                 valid_card: def.valid_card.take(),
+                caused_by: None,
             });
         }
     }

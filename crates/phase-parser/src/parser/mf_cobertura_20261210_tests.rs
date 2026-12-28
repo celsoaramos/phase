@@ -6726,3 +6726,204 @@ fn no_longer_goaded_reads_each_subject_shape() {
         }
     ));
 }
+
+/// CR 603.2 + CR 609.1: Hero of Bretagard / Ranar — one batched exile trigger
+/// with two zone-change shapes: a card you own exiled from your hand (any
+/// cause), or a permanent exiled from the battlefield by a resolving spell or
+/// ability you control.
+#[test]
+fn hand_exile_or_caused_battlefield_exile_is_one_disjunctive_batched_trigger() {
+    use crate::types::ability::{
+        ControllerRef, FilterProp, OriginConstraint, QuantityExpr, QuantityRef, TypeFilter,
+        ZoneChangeClause,
+    };
+    use crate::types::keywords::Keyword;
+    use crate::types::triggers::TriggerMode;
+    use crate::types::zones::Zone;
+    let hero = parse(
+        "Whenever one or more cards are put into exile from your hand or a spell or ability you control exiles one or more permanents from the battlefield, put that many +1/+1 counters on this creature.\nAs long as this creature has five or more counters on it, it has flying and is an Angel in addition to its other types.\nAs long as this creature has ten or more counters on it, it has indestructible and is a God in addition to its other types.",
+        "Hero of Bretagard",
+        &[],
+        &["Creature"],
+        &["Human", "Warrior"],
+    );
+    assert_eq!(hero.triggers.len(), 1, "{:#?}", hero.triggers);
+    let trigger = &hero.triggers[0];
+    assert_eq!(trigger.mode, TriggerMode::ChangesZoneAll);
+    assert!(trigger.batched);
+    let [hand, battlefield]: &[ZoneChangeClause; 2] = trigger
+        .zone_change_clauses
+        .as_slice()
+        .try_into()
+        .expect("two clauses");
+    assert_eq!(hand.origin, OriginConstraint::Equals(Zone::Hand));
+    assert_eq!(hand.destination, Some(Zone::Exile));
+    assert_eq!(hand.caused_by, None);
+    let Some(TargetFilter::Typed(owned)) = &hand.valid_card else {
+        panic!("a card you own: {:?}", hand.valid_card);
+    };
+    assert!(owned.type_filters.contains(&TypeFilter::Card));
+    assert!(owned.properties.contains(&FilterProp::Owned {
+        controller: ControllerRef::You
+    }));
+    assert_eq!(
+        battlefield.origin,
+        OriginConstraint::Equals(Zone::Battlefield)
+    );
+    assert_eq!(battlefield.destination, Some(Zone::Exile));
+    assert_eq!(battlefield.caused_by, Some(ControllerRef::You));
+    let Some(TargetFilter::Typed(permanent)) = &battlefield.valid_card else {
+        panic!("permanents: {:?}", battlefield.valid_card);
+    };
+    assert_eq!(permanent.type_filters, vec![TypeFilter::Permanent]);
+    assert!(
+        !format!("{hero:?}").contains("Unimplemented") && !format!("{hero:?}").contains("Unknown"),
+        "{hero:#?}"
+    );
+    let Some(execute) = &trigger.execute else {
+        panic!("an effect");
+    };
+    assert!(matches!(
+        &*execute.effect,
+        Effect::PutCounter {
+            count: QuantityExpr::Ref {
+                qty: QuantityRef::EventContextAmount
+            },
+            ..
+        }
+    ));
+
+    let ranar = parse(
+        "Flying, vigilance\nThe first card you foretell each turn costs {0} to foretell.\nWhenever one or more cards are put into exile from your hand or a spell or ability you control exiles one or more permanents from the battlefield, create a 1/1 white Spirit creature token with flying.",
+        "Ranar the Ever-Watchful",
+        &[Keyword::Flying, Keyword::Vigilance],
+        &["Creature"],
+        &["Spirit", "Warrior"],
+    );
+    let ranar_trigger = ranar
+        .triggers
+        .iter()
+        .find(|t| t.mode == TriggerMode::ChangesZoneAll)
+        .expect("the exile trigger");
+    assert_eq!(
+        ranar_trigger.zone_change_clauses,
+        trigger.zone_change_clauses
+    );
+}
+
+/// CR 603.2 + CR 609.1 + CR 108.3: "a spell or ability [player] controls causes
+/// [subject] to be [put into <zone> from <zone> | exiled from <zone>]" — one
+/// caused zone-change clause; "one or more" is batched.
+#[test]
+fn caused_zone_change_triggers_read_cause_owner_and_zones() {
+    use crate::types::ability::{ControllerRef, FilterProp, OriginConstraint, TypeFilter};
+    use crate::types::triggers::TriggerMode;
+    use crate::types::zones::Zone;
+    let sacred = parse(
+        "Whenever a spell or ability an opponent controls causes a land to be put into your graveyard from the battlefield, return that card to the battlefield.",
+        "Sacred Ground",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let trigger = &sacred.triggers[0];
+    assert_eq!(trigger.mode, TriggerMode::ChangesZone);
+    assert!(!trigger.batched);
+    let [clause] = trigger.zone_change_clauses.as_slice() else {
+        panic!("one clause: {:#?}", trigger.zone_change_clauses);
+    };
+    assert_eq!(clause.origin, OriginConstraint::Equals(Zone::Battlefield));
+    assert_eq!(clause.destination, Some(Zone::Graveyard));
+    assert_eq!(clause.caused_by, Some(ControllerRef::Opponent));
+    let Some(TargetFilter::Typed(land)) = &clause.valid_card else {
+        panic!("{:?}", clause.valid_card);
+    };
+    assert_eq!(land.type_filters, vec![TypeFilter::Land]);
+    assert!(land.properties.contains(&FilterProp::Owned {
+        controller: ControllerRef::You
+    }));
+    assert!(!format!("{sacred:?}").contains("Unknown"), "{sacred:#?}");
+
+    let jester = parse(
+        "Whenever The Madcap Jester attacks, each opponent exiles the top card of their library.\nWhenever a spell or ability you control causes one or more cards to be exiled from an opponent's library, you may play those cards until the end of your next turn. Mana of any type can be spent to cast spells this way.",
+        "The Madcap Jester",
+        &[],
+        &["Creature"],
+        &["Human", "Rogue"],
+    );
+    let exiled = jester
+        .triggers
+        .iter()
+        .find(|t| t.mode == TriggerMode::ChangesZoneAll)
+        .expect("the batched exile trigger");
+    assert!(exiled.batched);
+    let [clause] = exiled.zone_change_clauses.as_slice() else {
+        panic!("one clause: {:#?}", exiled.zone_change_clauses);
+    };
+    assert_eq!(clause.origin, OriginConstraint::Equals(Zone::Library));
+    assert_eq!(clause.destination, Some(Zone::Exile));
+    assert_eq!(clause.caused_by, Some(ControllerRef::You));
+    let Some(TargetFilter::Typed(card)) = &clause.valid_card else {
+        panic!("{:?}", clause.valid_card);
+    };
+    assert!(card.properties.contains(&FilterProp::Owned {
+        controller: ControllerRef::Opponent
+    }));
+    // CR 603.2c + CR 608.2c: "those cards" names the batch the trigger saw.
+    match exiled
+        .execute
+        .as_deref()
+        .map(|execute| execute.effect.as_ref())
+    {
+        Some(Effect::GrantCastingPermission {
+            target: TargetFilter::Typed(filter),
+            ..
+        }) => assert_eq!(filter.properties, vec![FilterProp::TriggerBatchMember]),
+        other => panic!("permission over the batch, got {other:?}"),
+    }
+    assert!(!format!("{jester:?}").contains("Unknown"), "{jester:#?}");
+}
+
+/// CR 702.85a + CR 601.2f: Smoldering Stagecoach's attack trigger grants
+/// cascade twice — once to the next instant spell, once to the next sorcery
+/// spell — as two independent one-shot grants.
+#[test]
+fn next_instant_and_next_sorcery_each_have_cascade_are_two_grants() {
+    use crate::types::game_state_kinds::NextSpellModifier;
+    use crate::types::keywords::Keyword;
+    let def = parse(
+        "Smoldering Stagecoach's power is equal to the number of instant and sorcery cards in your graveyard.\nWhenever this Vehicle attacks, the next instant spell and the next sorcery spell you cast this turn each have cascade.\nCrew 2",
+        "Smoldering Stagecoach",
+        &[Keyword::Crew {
+            power: 2,
+            once_per_turn: None,
+        }],
+        &["Artifact"],
+        &["Vehicle"],
+    );
+    let execute = def.triggers[0].execute.as_deref().expect("attack trigger");
+    let grant = |effect: &Effect| match effect {
+        Effect::GrantNextSpellAbility {
+            modifier: NextSpellModifier::HasKeyword { keyword },
+            spell_filter: Some(TargetFilter::Typed(filter)),
+            ..
+        } => (keyword.clone(), filter.type_filters.clone()),
+        other => panic!("next-spell grant, got {other:?}"),
+    };
+    let sub = execute.sub_ability.as_deref().expect("second grant");
+    assert_eq!(
+        grant(&execute.effect),
+        (
+            Keyword::Cascade,
+            vec![crate::types::ability::TypeFilter::Instant]
+        )
+    );
+    assert_eq!(
+        grant(&sub.effect),
+        (
+            Keyword::Cascade,
+            vec![crate::types::ability::TypeFilter::Sorcery]
+        )
+    );
+    assert!(!format!("{def:?}").contains("Unimplemented"), "{def:#?}");
+}

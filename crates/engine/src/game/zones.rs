@@ -9,7 +9,8 @@ use crate::types::game_state::{
     battlefield_departure_source_context_from_record, BattlefieldDepartureSourceContext,
     ClosedInstruction, DepartureCombatSnapshot, DepartureCopyObservation, GameState,
     InstructionLead, InstructionWatch, LinkedExileLki, LinkedExileSnapshot, OpenInstruction,
-    ResolutionSourceRelatch, StackEntry, StackEntryKind, ZoneChangeCombatStatus, ZoneChangeRecord,
+    ResolutionSourceRelatch, StackEntry, StackEntryKind, ZoneChangeCause, ZoneChangeCombatStatus,
+    ZoneChangeRecord,
 };
 use crate::types::identifiers::{CardId, ObjectId, ObjectIncarnationRef};
 use crate::types::player::PlayerId;
@@ -1289,6 +1290,8 @@ pub fn resolve_and_apply_zone_change(
     let destination_position =
         destination_position_after_removal(state, object_id, from, to, installed_owner);
     let turn_zone_change_index = state.zone_changes_this_turn.len();
+    // CR 609.1: the journaled move names the same cause as the raw route.
+    stamp_zone_change_cause(state, &mut zone_change_record);
     zone_change_record.entered_incarnation =
         (to == Zone::Battlefield).then_some(resulting_incarnation);
     zone_change_record.turn_zone_change_index = turn_zone_change_index;
@@ -2545,6 +2548,15 @@ pub(crate) fn within_instruction<R>(
     body: impl FnOnce(&mut GameState, &mut Vec<GameEvent>) -> R,
 ) -> R {
     let depth = state.instruction_scopes.len();
+    // CR 609.1: an effect node's scope is carried out by its spell or ability;
+    // a scope naming no node (a sub-step of the node's own work) inherits the
+    // enclosing scope's cause.
+    let cause = node.and_then(|node| node.cause).or_else(|| {
+        state
+            .instruction_scopes
+            .last()
+            .and_then(|scope| scope.cause)
+    });
     // CR 608.2c: a `ListSlot` continues its sibling's start and watch; one that
     // cannot find the slot just before it opens an `Unwatched` scope (fail
     // closed) rather than a fresh instruction: a fresh start would be later
@@ -2554,15 +2566,18 @@ pub(crate) fn within_instruction<R>(
             list_slot_start(state, depth, node, events.len()).unwrap_or(OpenInstruction {
                 start: events.len(),
                 watch: InstructionWatch::Unwatched,
+                cause,
             })
         }
         Some(InstructionNode { join: None, .. }) => OpenInstruction {
             start: events.len(),
             watch: InstructionWatch::WatchedWithoutPlacementLead,
+            cause,
         },
         _ => OpenInstruction {
             start: events.len(),
             watch: InstructionWatch::Watched,
+            cause,
         },
     };
     state.instruction_scopes.push(open);
@@ -2584,6 +2599,8 @@ pub(crate) fn within_instruction<R>(
 pub(crate) struct InstructionNode {
     pub(crate) kind: EffectKind,
     pub(crate) join: Option<InstructionJoin>,
+    /// CR 609.1 + CR 113.8: the spell or ability whose instruction this is.
+    pub(crate) cause: Option<ZoneChangeCause>,
 }
 
 impl InstructionNode {
@@ -2591,8 +2608,37 @@ impl InstructionNode {
         Self {
             kind: EffectKind::from(&ability.effect),
             join: ability.instruction_join,
+            // CR 109.5 + CR 608.2c: an "each opponent exiles ..." instruction
+            // rebinds its acting player, but the spell or ability carrying it
+            // out is still its controller's (`context.resolving_controller`).
+            cause: Some(ZoneChangeCause {
+                source: ability.source_id,
+                controller: ability
+                    .context
+                    .resolving_controller
+                    .unwrap_or(ability.controller),
+            }),
         }
     }
+}
+
+/// CR 609.1 + CR 608.2c: stamp the resolving spell or ability whose open
+/// instruction is carrying out this zone change on its record. Idempotent: a
+/// record that already names its cause keeps it.
+pub(crate) fn stamp_zone_change_cause(state: &GameState, record: &mut ZoneChangeRecord) {
+    if record.cause.is_none() {
+        record.cause = current_zone_change_cause(state);
+    }
+}
+
+/// CR 609.1 + CR 608.2c: the spell or ability whose innermost open instruction
+/// is executing now, if any — the cause a zone change made at this point
+/// records. Journaled births capture it so a replay reproduces the record.
+pub(crate) fn current_zone_change_cause(state: &GameState) -> Option<ZoneChangeCause> {
+    state
+        .instruction_scopes
+        .last()
+        .and_then(|scope| scope.cause)
 }
 
 /// CR 608.2c: the verb a `ListSlot` node continues. One verb's slots may be
@@ -2899,6 +2945,7 @@ fn list_slot_start(
             .map(|closed| OpenInstruction {
                 start: closed.start,
                 watch: closed.watch,
+                cause: node.cause,
             }),
     }
 }
@@ -9990,6 +10037,7 @@ mod instruction_scope_tests {
         state.instruction_scopes.push(OpenInstruction {
             start: 5,
             watch: InstructionWatch::Watched,
+            cause: None,
         });
         assert_eq!(open_instruction_lead(&state, 0), None);
         let id = battlefield_creature(&mut state, "Probe");
@@ -10006,6 +10054,7 @@ mod instruction_scope_tests {
         state.instruction_scopes.push(OpenInstruction {
             start: 0,
             watch: InstructionWatch::Watched,
+            cause: None,
         });
         let base = state.clone();
         let mut events = Vec::new();
@@ -10016,7 +10065,8 @@ mod instruction_scope_tests {
             state.instruction_scopes,
             vec![OpenInstruction {
                 start: 0,
-                watch: InstructionWatch::Watched
+                watch: InstructionWatch::Watched,
+                cause: None,
             }]
         );
     }
@@ -10032,6 +10082,7 @@ mod instruction_scope_tests {
         Some(InstructionNode {
             kind,
             join: Some(join),
+            cause: None,
         })
     }
 
@@ -10104,6 +10155,7 @@ mod instruction_scope_tests {
         let slot = InstructionNode {
             kind: EffectKind::Destroy,
             join: Some(InstructionJoin::ListSlot),
+            cause: None,
         };
         // Different verb.
         state.last_closed_instruction = Some(ClosedInstruction {
@@ -10154,6 +10206,7 @@ mod instruction_scope_tests {
             Some(OpenInstruction {
                 start: 0,
                 watch: InstructionWatch::Watched,
+                cause: None,
             })
         );
         // A non-node scope breaks the run.
@@ -10183,12 +10236,14 @@ mod instruction_scope_tests {
             let slot = InstructionNode {
                 kind: slot_kind,
                 join: Some(InstructionJoin::ListSlot),
+                cause: None,
             };
             list_slot_start(state, 0, slot, 1)
         };
         let continued = Some(OpenInstruction {
             start: 0,
             watch: InstructionWatch::Watched,
+            cause: None,
         });
         // (a) single form closed, mass form slot.
         assert_eq!(
@@ -10324,12 +10379,14 @@ mod instruction_scope_tests {
         let slot = InstructionNode {
             kind: destroy,
             join: Some(InstructionJoin::ListSlot),
+            cause: None,
         };
         assert_eq!(
             list_slot_start(&state, 0, slot, 5),
             Some(OpenInstruction {
                 start: 2,
                 watch: InstructionWatch::Unwatched,
+                cause: None,
             })
         );
 

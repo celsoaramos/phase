@@ -982,6 +982,8 @@ pub fn record_zone_change(
 ) -> usize {
     let object_id = record.object_id;
     let to_zone = record.to_zone;
+    // CR 609.1: the event and its ledger row name the same cause.
+    crate::game::zones::stamp_zone_change_cause(state, record);
     let turn_zone_change_index = state.zone_changes_this_turn.len();
     record.recorded_turn_number = state.turn_number;
     record.turn_zone_change_index = turn_zone_change_index;

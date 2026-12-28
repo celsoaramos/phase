@@ -1353,6 +1353,34 @@ fn subject_counters_at_event_boundary(
 /// absent or is `SelfRef` (the trigger source is its own subject and the
 /// "that many" math degenerates to 1). Callers fall back to the existing
 /// `EventContextAmount` cascade in `quantity.rs`.
+/// CR 603.2c: "that many" for a batched trigger — the subjects of its firing
+/// group that the trigger matched. A disjunctive zone-change trigger (CR 603.2:
+/// `zone_change_clauses`) has no single `valid_card`; each of its events counts
+/// when it matches some clause (Hero of Bretagard: cards exiled from your hand
+/// plus permanents a spell or ability you control exiled). Every other trigger
+/// counts through its `valid_card` ([`count_trigger_subjects_in_batch`]).
+pub(crate) fn count_batched_trigger_subjects(
+    state: &GameState,
+    definition: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    events: &[GameEvent],
+) -> Option<u32> {
+    if definition.zone_change_clauses.is_empty() {
+        return count_trigger_subjects_in_batch(
+            state,
+            definition.valid_card.as_ref(),
+            source_context,
+            events,
+        );
+    }
+    Some(usize_to_u32_saturating(
+        events
+            .iter()
+            .filter(|event| match_changes_zone(event, definition, source_context, state))
+            .count(),
+    ))
+}
+
 pub(crate) fn count_trigger_subjects_in_batch(
     state: &GameState,
     valid_card: Option<&TargetFilter>,
@@ -1877,17 +1905,18 @@ pub(super) fn match_changes_zone(
         // graveyard" disjunction).
         if !trigger.zone_change_clauses.is_empty() {
             return trigger.zone_change_clauses.iter().any(|clause| {
-                zone_change_clause_matches(
-                    &clause.origin,
-                    clause.destination.as_ref(),
-                    &clause.destination_constraint,
-                    clause.valid_card.as_ref(),
-                    from,
-                    to,
-                    record,
-                    source_context,
-                    state,
-                )
+                zone_change_cause_matches(clause.caused_by.as_ref(), record, source_context, state)
+                    && zone_change_clause_matches(
+                        &clause.origin,
+                        clause.destination.as_ref(),
+                        &clause.destination_constraint,
+                        clause.valid_card.as_ref(),
+                        from,
+                        to,
+                        record,
+                        source_context,
+                        state,
+                    )
             });
         }
         // Scalar single-clause path. CR 603.10a: `origin_zones` is a disjunctive
@@ -1908,6 +1937,33 @@ pub(super) fn match_changes_zone(
         )
     } else {
         false
+    }
+}
+
+/// CR 609.1 + CR 608.2c + CR 109.5: "a spell or ability [player] controls
+/// exiles / causes ..." — the move's recorded cause (the resolving spell or
+/// ability that carried it out, with its controller as it resolved, CR 113.8)
+/// is controlled by the clause's player, read from the trigger's controller.
+/// A move no resolving instruction carried out (a cost, a state-based action)
+/// has no cause and matches no cause requirement.
+fn zone_change_cause_matches(
+    caused_by: Option<&ControllerRef>,
+    record: &crate::types::game_state::ZoneChangeRecord,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    let Some(caused_by) = caused_by else {
+        return true;
+    };
+    let Some(cause) = record.cause else {
+        return false;
+    };
+    let you = source_context.source_read(state).controller();
+    match caused_by {
+        ControllerRef::You => cause.controller == you,
+        // CR 102.3: teammates are not opponents.
+        ControllerRef::Opponent => super::players::is_opponent(state, you, cause.controller),
+        _ => false,
     }
 }
 
@@ -11122,6 +11178,7 @@ mod tests {
                 destination: Some(Zone::Graveyard),
                 destination_constraint: DestinationConstraint::Any,
                 valid_card: None,
+                caused_by: None,
             },
             // Clause 2: a creature card put into a graveyard from anywhere
             // other than the battlefield.
@@ -11130,6 +11187,7 @@ mod tests {
                 destination: Some(Zone::Graveyard),
                 destination_constraint: DestinationConstraint::Any,
                 valid_card: None,
+                caused_by: None,
             },
             // Clause 3: a creature card leaves the graveyard (any destination).
             ZoneChangeClause {
@@ -11137,6 +11195,7 @@ mod tests {
                 destination: None,
                 destination_constraint: DestinationConstraint::Any,
                 valid_card: None,
+                caused_by: None,
             },
         ];
 
@@ -11240,6 +11299,7 @@ mod tests {
             destination: Some(Zone::Battlefield),
             destination_constraint: DestinationConstraint::Any,
             valid_card: None,
+            caused_by: None,
         }];
 
         // Hand → Battlefield: Hand is in the allowed set, must match.

@@ -41789,3 +41789,552 @@ fn serene_sleuth_investigates_per_goaded_creature_then_ends_their_goad() {
         "a criatura de outro controlador continua atiçada"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Hero of Bretagard — "Whenever one or more cards are put into exile from your
+// hand or a spell or ability you control exiles one or more permanents from the
+// battlefield, put that many +1/+1 counters on this creature." (CR 603.2c +
+// CR 609.1 + CR 608.2c)
+// ---------------------------------------------------------------------------
+
+const HERO_OF_BRETAGARD: &str = "Whenever one or more cards are put into exile from your hand or a spell or ability you control exiles one or more permanents from the battlefield, put that many +1/+1 counters on this creature.\nAs long as this creature has five or more counters on it, it has flying and is an Angel in addition to its other types.\nAs long as this creature has ten or more counters on it, it has indestructible and is a God in addition to its other types.";
+const DEMON_BOLT: &str = "Demon Bolt deals 4 damage to target creature or planeswalker.\nForetell {R} (During your turn, you may pay {2} and exile this card from your hand face down. Cast it on a later turn for its foretell cost.)";
+const SWORDS_TO_PLOWSHARES: &str =
+    "Exile target creature. Its controller gains life equal to its power.";
+const RAVNICA_AT_WAR: &str = "Exile all multicolored permanents.";
+const IDENTITY_CRISIS: &str = "Exile all cards from target player's hand and graveyard.";
+const MORNINGTIDE: &str = "Exile all graveyards.";
+
+fn hero_board() -> (GameScenario, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let hero = s
+        .add_creature_from_oracle(P0, "Hero of Bretagard", 1, 1, HERO_OF_BRETAGARD)
+        .with_subtypes(vec!["Human", "Warrior"])
+        .id();
+    (s, hero)
+}
+
+fn hero_runner(s: GameScenario, active: PlayerId) -> GameRunner {
+    let mut runner = s.build();
+    let state = runner.state_mut();
+    state.active_player = active;
+    state.priority_player = active;
+    state.waiting_for = WaitingFor::Priority { player: active };
+    runner
+}
+
+/// CR 702.143a + CR 603.2c: foretelling exiles a card from your hand — one
+/// counter, whoever's effect it is (here a special action, no cause at all).
+#[test]
+fn hero_counts_a_card_foretold_from_your_hand() {
+    use engine::types::keywords::Keyword;
+    use engine::types::mana::ManaCostShard;
+    let (mut s, hero) = hero_board();
+    let bolt = s
+        .add_spell_to_hand_from_oracle(P0, "Demon Bolt", true, DEMON_BOLT)
+        .with_keyword(Keyword::Foretell(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 0,
+        }))
+        .id();
+    let mut runner = hero_runner(s, P0);
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 2]);
+    let card_id = runner.state().objects[&bolt].card_id;
+    runner
+        .act(GameAction::Foretell {
+            object_id: bolt,
+            card_id,
+        })
+        .expect("pré-diz");
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&bolt].zone, Zone::Exile);
+    assert_eq!(p1p1(&runner, hero), 1);
+}
+
+/// CR 603.2c + CR 609.1: one spell of yours exiles three permanents at once
+/// (two of the opponent's): one trigger, three counters. The mono-colored
+/// permanent stays and is not counted.
+#[test]
+fn hero_counts_each_permanent_your_spell_exiles_at_once() {
+    use engine::types::mana::ManaColor;
+    let (mut s, hero) = hero_board();
+    let mut gold = Vec::new();
+    for (owner, name) in [(P1, "Ouro A"), (P1, "Ouro B"), (P0, "Ouro C")] {
+        gold.push(
+            s.add_creature(owner, name, 2, 2)
+                .with_color(vec![ManaColor::White, ManaColor::Blue])
+                .id(),
+        );
+    }
+    let mono = s
+        .add_creature(P1, "Mono", 2, 2)
+        .with_color(vec![ManaColor::Green])
+        .id();
+    let war = s
+        .add_spell_to_hand_from_oracle(P0, "Ravnica at War", false, RAVNICA_AT_WAR)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = hero_runner(s, P0);
+    assert!(try_cast(&mut runner, war), "conjura");
+    resolve_stack(&mut runner);
+    for id in &gold {
+        assert_eq!(runner.state().objects[id].zone, Zone::Exile);
+    }
+    assert_eq!(runner.state().objects[&mono].zone, Zone::Battlefield);
+    assert_eq!(p1p1(&runner, hero), 3);
+}
+
+/// CR 609.1: a permanent exiled by the opponent's spell is not exiled by a
+/// spell you control — no counter. Cards exiled from your hand count whoever
+/// exiles them (Identity Crisis cast by the opponent, aimed at you); the cards
+/// from your graveyard do not.
+#[test]
+fn hero_ignores_an_opponents_exile_from_the_battlefield_but_not_from_your_hand() {
+    let (mut s, hero) = hero_board();
+    let mine = s.add_creature(P0, "Urso", 2, 2).id();
+    let swords = s
+        .add_spell_to_hand_from_oracle(P1, "Swords to Plowshares", true, SWORDS_TO_PLOWSHARES)
+        .with_mana_cost(free())
+        .id();
+    let crisis = s
+        .add_spell_to_hand_from_oracle(P1, "Identity Crisis", false, IDENTITY_CRISIS)
+        .with_mana_cost(free())
+        .id();
+    let in_hand = s.add_card_to_hand(P0, "Carta");
+    let in_graveyard = s.add_creature_to_graveyard(P0, "Morto", 2, 2).id();
+    let mut runner = hero_runner(s, P1);
+    cast_aimed_and_resolve(&mut runner, swords, mine);
+    assert_eq!(runner.state().objects[&mine].zone, Zone::Exile);
+    assert_eq!(
+        p1p1(&runner, hero),
+        0,
+        "o exílio veio de mágica do oponente"
+    );
+    assert!(try_cast(&mut runner, crisis), "conjura");
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
+        runner
+            .act(GameAction::SelectTargets {
+                targets: vec![TargetRef::Player(P0)],
+            })
+            .expect("mira P0");
+    }
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&in_hand].zone, Zone::Exile);
+    assert_eq!(runner.state().objects[&in_graveyard].zone, Zone::Exile);
+    assert_eq!(p1p1(&runner, hero), 1, "só a carta da mão conta");
+}
+
+/// Controle: exiling graveyards is exile from neither your hand nor the
+/// battlefield.
+#[test]
+fn hero_ignores_exile_from_graveyards() {
+    let (mut s, hero) = hero_board();
+    let dead = [
+        s.add_creature_to_graveyard(P0, "Morto", 2, 2).id(),
+        s.add_creature_to_graveyard(P1, "Outro Morto", 2, 2).id(),
+    ];
+    let tide = s
+        .add_spell_to_hand_from_oracle(P0, "Morningtide", false, MORNINGTIDE)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = hero_runner(s, P0);
+    assert!(try_cast(&mut runner, tide), "conjura");
+    resolve_stack(&mut runner);
+    for id in &dead {
+        assert_eq!(runner.state().objects[id].zone, Zone::Exile);
+    }
+    assert_eq!(p1p1(&runner, hero), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Sacred Ground — "Whenever a spell or ability an opponent controls causes a
+// land to be put into your graveyard from the battlefield, return that card to
+// the battlefield." (CR 609.1 + CR 608.2c)
+// ---------------------------------------------------------------------------
+
+const SACRED_GROUND: &str = "Whenever a spell or ability an opponent controls causes a land to be put into your graveyard from the battlefield, return that card to the battlefield.";
+const STONE_RAIN: &str = "Destroy target land.";
+
+/// `caster` casts Stone Rain on P0's land while P0 controls Sacred Ground.
+/// Returns where the land ends.
+fn sacred_ground_after_stone_rain(caster: PlayerId) -> Zone {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Sacred Ground", SACRED_GROUND);
+    let land = s.add_land(P0, "Montanha").id();
+    let rain = s
+        .add_spell_to_hand_from_oracle(caster, "Stone Rain", false, STONE_RAIN)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = hero_runner(s, caster);
+    cast_aimed_and_resolve(&mut runner, rain, land);
+    runner.state().objects[&land].zone
+}
+
+/// CR 609.1 + CR 701.8a: the opponent's spell destroyed the land: it returns.
+#[test]
+fn sacred_ground_returns_a_land_an_opponents_spell_destroys() {
+    assert_eq!(sacred_ground_after_stone_rain(P1), Zone::Battlefield);
+}
+
+/// Controle: your own spell is not an opponent's — the land stays put away.
+#[test]
+fn sacred_ground_ignores_your_own_spell() {
+    assert_eq!(sacred_ground_after_stone_rain(P0), Zone::Graveyard);
+}
+
+// ---------------------------------------------------------------------------
+// The Madcap Jester — "Whenever a spell or ability you control causes one or
+// more cards to be exiled from an opponent's library, you may play those cards
+// until the end of your next turn." (CR 603.2c + CR 609.1)
+// ---------------------------------------------------------------------------
+
+const MADCAP_JESTER: &str = "Whenever The Madcap Jester attacks, each opponent exiles the top card of their library.\nWhenever a spell or ability you control causes one or more cards to be exiled from an opponent's library, you may play those cards until the end of your next turn. Mana of any type can be spent to cast spells this way.";
+
+/// CR 603.2c + CR 609.1: the Jester's attack trigger (an ability you control)
+/// makes each of the two opponents exile their top card — the opponents act,
+/// the Jester's ability is the cause. You may play both cards.
+#[test]
+fn madcap_jester_lets_you_play_the_cards_its_attack_exiles() {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new_n_player(3, 11);
+    s.at_phase(Phase::PreCombatMain);
+    let jester = s
+        .add_creature_from_oracle(P0, "The Madcap Jester", 3, 2, MADCAP_JESTER)
+        .with_subtypes(vec!["Clown", "Wizard"])
+        .id();
+    let tops = [P1, P2].map(|p| s.add_card_to_library_top(p, "Topo"));
+    let mut runner = s.build();
+    {
+        let turn = runner.state().turn_number;
+        let obj = runner.state_mut().objects.get_mut(&jester).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(jester, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..40 {
+        let st = runner.state();
+        if tops.iter().all(|id| st.objects[id].zone == Zone::Exile)
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+        {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    for id in &tops {
+        assert_eq!(st.objects[id].zone, Zone::Exile);
+        assert!(
+            !st.objects[id].casting_permissions.is_empty(),
+            "o card exilado pode ser jogado"
+        );
+    }
+}
+
+/// Controle (CR 609.1 + CR 109.5): the opponent's own Jester attacks, so its
+/// trigger — an ability the opponent controls — exiles the cards. Only the
+/// opponent may play them; your Jester, which controls no part of the cause,
+/// grants nothing.
+#[test]
+fn madcap_jester_ignores_exiles_an_opponent_causes() {
+    use engine::game::combat::AttackTarget;
+    use engine::types::ability::CastingPermission;
+    let mut s = GameScenario::new_n_player(3, 12);
+    s.at_phase(Phase::PreCombatMain);
+    let [_, theirs] = [P0, P1].map(|owner| {
+        s.add_creature_from_oracle(owner, "The Madcap Jester", 3, 2, MADCAP_JESTER)
+            .with_subtypes(vec!["Clown", "Wizard"])
+            .id()
+    });
+    let tops = [P0, P2].map(|p| s.add_card_to_library_top(p, "Topo"));
+    let mut runner = s.build();
+    {
+        let turn = runner.state().turn_number;
+        let state = runner.state_mut();
+        state.active_player = P1;
+        state.priority_player = P1;
+        state.waiting_for = WaitingFor::Priority { player: P1 };
+        let obj = state.objects.get_mut(&theirs).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(theirs, AttackTarget::Player(P0))])
+        .expect("ataca");
+    for _ in 0..40 {
+        let st = runner.state();
+        if tops.iter().all(|id| st.objects[id].zone == Zone::Exile)
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+        {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    for id in &tops {
+        assert_eq!(st.objects[id].zone, Zone::Exile);
+        let grantees: Vec<PlayerId> = st.objects[id]
+            .casting_permissions
+            .iter()
+            .filter_map(|permission| match permission {
+                CastingPermission::PlayFromExile { granted_to, .. } => Some(*granted_to),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(grantees, vec![P1], "só quem controla a causa joga");
+    }
+}
+
+fn ranar_board() -> GameScenario {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Ranar the Ever-Watchful", 2, 3, RANAR)
+        .with_subtypes(vec!["Spirit", "Warrior"])
+        .with_keyword(Keyword::Flying)
+        .with_keyword(Keyword::Vigilance);
+    s
+}
+
+fn spirit_tokens(runner: &GameRunner) -> usize {
+    runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let obj = &runner.state().objects[*id];
+            obj.is_token && obj.name == "Spirit" && obj.controller == P0
+        })
+        .count()
+}
+
+/// CR 702.143a + CR 603.2c: Ranar's first foretell of the turn costs {0}, and
+/// the card it exiles from your hand makes one Spirit.
+#[test]
+fn ranar_makes_a_spirit_when_you_foretell_for_free() {
+    use engine::types::keywords::Keyword;
+    use engine::types::mana::ManaCostShard;
+    let mut s = ranar_board();
+    let bolt = s
+        .add_spell_to_hand_from_oracle(P0, "Demon Bolt", true, DEMON_BOLT)
+        .with_keyword(Keyword::Foretell(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 0,
+        }))
+        .id();
+    let mut runner = hero_runner(s, P0);
+    let card_id = runner.state().objects[&bolt].card_id;
+    runner
+        .act(GameAction::Foretell {
+            object_id: bolt,
+            card_id,
+        })
+        .expect("pré-diz sem mana");
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&bolt].zone, Zone::Exile);
+    assert_eq!(spirit_tokens(&runner), 1);
+}
+
+/// CR 603.2c + CR 609.1: your spell exiles two permanents at once — one
+/// trigger, one Spirit; the opponent's exile of a permanent makes none.
+#[test]
+fn ranar_makes_one_spirit_per_batch_your_spell_exiles() {
+    use engine::types::mana::ManaColor;
+    let mut s = ranar_board();
+    for name in ["Ouro A", "Ouro B"] {
+        s.add_creature(P1, name, 2, 2)
+            .with_color(vec![ManaColor::White, ManaColor::Blue]);
+    }
+    let war = s
+        .add_spell_to_hand_from_oracle(P0, "Ravnica at War", false, RAVNICA_AT_WAR)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = hero_runner(s, P0);
+    assert!(try_cast(&mut runner, war), "conjura");
+    resolve_stack(&mut runner);
+    assert_eq!(spirit_tokens(&runner), 1);
+}
+
+/// CR 609.1: an opponent's Swords to Plowshares on your creature is not your
+/// spell exiling it — no Spirit.
+#[test]
+fn ranar_ignores_a_permanent_an_opponent_exiles() {
+    let mut s = ranar_board();
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let swords = s
+        .add_spell_to_hand_from_oracle(P1, "Swords to Plowshares", true, SWORDS_TO_PLOWSHARES)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = hero_runner(s, P1);
+    cast_aimed_and_resolve(&mut runner, swords, bear);
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Exile);
+    assert_eq!(spirit_tokens(&runner), 0);
+}
+
+const SMOLDERING_STAGECOACH: &str = "Smoldering Stagecoach's power is equal to the number of instant and sorcery cards in your graveyard.\nWhenever this Vehicle attacks, the next instant spell and the next sorcery spell you cast this turn each have cascade.\nCrew 2";
+
+fn has_cascade(runner: &GameRunner, id: ObjectId) -> bool {
+    use engine::types::ability::Effect;
+    use engine::types::game_state::StackEntryKind;
+    // CR 702.85a: cascade is a cast trigger — the spell has it when its cascade
+    // trigger goes on the stack above it.
+    runner.state().stack.iter().any(|entry| {
+        matches!(&entry.kind, StackEntryKind::TriggeredAbility { ability, .. }
+            if matches!(ability.effect, Effect::Cascade) && ability.source_id == id)
+    })
+}
+
+/// CR 702.85a + CR 601.2f: once the crewed Stagecoach attacks, your next
+/// instant spell and your next sorcery spell this turn each have cascade — one
+/// grant per card type, used up by its own spell. The second instant has none.
+#[test]
+fn smoldering_stagecoach_gives_the_next_instant_and_sorcery_cascade() {
+    use engine::game::combat::AttackTarget;
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let coach = s
+        .add_artifact_from_oracle(P0, "Smoldering Stagecoach", SMOLDERING_STAGECOACH)
+        .with_subtypes(vec!["Vehicle"])
+        .id();
+    let crewer = s.add_creature(P0, "Tripulante", 2, 2).id();
+    for i in 0..2 {
+        s.add_spell_to_graveyard(P0, &format!("Feitiço {i}"), true);
+    }
+    let instants: Vec<ObjectId> = (0..2)
+        .map(|i| {
+            s.add_spell_to_hand_from_oracle(P0, &format!("Instantâneo {i}"), true, "Draw a card.")
+                .with_mana_cost(free())
+                .id()
+        })
+        .collect();
+    let sorcery = s
+        .add_spell_to_hand_from_oracle(P0, "Feitiço", false, "Draw a card.")
+        .with_mana_cost(free())
+        .id();
+    for _ in 0..6 {
+        s.add_card_to_library_top(P0, "Topo");
+    }
+    let mut runner = s.build();
+    {
+        let turn = runner.state().turn_number;
+        let obj = runner.state_mut().objects.get_mut(&coach).unwrap();
+        if !obj
+            .keywords
+            .iter()
+            .any(|k| matches!(k, Keyword::Crew { .. }))
+        {
+            obj.keywords.push(Keyword::Crew {
+                power: 2,
+                once_per_turn: None,
+            });
+        }
+        obj.toughness = Some(5);
+        obj.base_toughness = Some(5);
+        obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+        obj.summoning_sick = false;
+    }
+    flush_layers(&mut runner);
+    runner
+        .act(GameAction::CrewVehicle {
+            vehicle_id: coach,
+            creature_ids: vec![],
+        })
+        .expect("modo de tripular");
+    runner
+        .act(GameAction::CrewVehicle {
+            vehicle_id: coach,
+            creature_ids: vec![crewer],
+        })
+        .expect("tripula");
+    runner.advance_until_stack_empty();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(coach, AttackTarget::Player(P1))])
+        .expect("ataca");
+    resolve_stack(&mut runner);
+    assert!(
+        try_cast(&mut runner, instants[0]),
+        "conjura o 1º instantâneo"
+    );
+    assert!(
+        has_cascade(&runner, instants[0]),
+        "o 1º instantâneo tem cascata"
+    );
+    resolve_stack(&mut runner);
+    assert!(
+        try_cast(&mut runner, instants[1]),
+        "conjura o 2º instantâneo"
+    );
+    assert!(
+        !has_cascade(&runner, instants[1]),
+        "o 2º instantâneo não tem"
+    );
+    resolve_stack(&mut runner);
+    // Through blocks and damage to the second main phase, passing priority.
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain
+            && matches!(st.waiting_for, WaitingFor::Priority { player: P0 })
+        {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    assert_eq!(runner.state().phase, Phase::PostCombatMain);
+    assert!(try_cast(&mut runner, sorcery), "conjura o feitiço");
+    assert!(has_cascade(&runner, sorcery), "o feitiço tem cascata");
+}
+
+/// Controle: sem o ataque, o instantâneo não ganha cascata.
+#[test]
+fn smoldering_stagecoach_grants_nothing_without_attacking() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_artifact_from_oracle(P0, "Smoldering Stagecoach", SMOLDERING_STAGECOACH)
+        .with_subtypes(vec!["Vehicle"]);
+    let instant = s
+        .add_spell_to_hand_from_oracle(P0, "Instantâneo", true, "Draw a card.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, instant), "conjura");
+    assert!(!has_cascade(&runner, instant));
+}

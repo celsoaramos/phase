@@ -4926,9 +4926,9 @@ fn collect_matching_triggers_inner(
                 // non-batched triggers and for other batched triggers without
                 // a concrete `valid_card` filter.
                 let subject_match_count = if groups_simultaneous_occurrences(trig_def) {
-                    super::trigger_matchers::count_trigger_subjects_in_batch(
+                    super::trigger_matchers::count_batched_trigger_subjects(
                         state,
-                        trig_def.valid_card.as_ref(),
+                        trig_def,
                         &match_context,
                         &trigger_events,
                     )
@@ -8438,9 +8438,9 @@ fn collect_latched_batched_zone_triggers(
             .as_ref()
             .map(|execute| (execute.modal.clone(), execute.mode_abilities.clone()))
             .unwrap_or_default();
-        let subject_match_count = super::trigger_matchers::count_trigger_subjects_in_batch(
+        let subject_match_count = super::trigger_matchers::count_batched_trigger_subjects(
             state,
-            latched.definition.valid_card.as_ref(),
+            &latched.definition,
             source_context,
             &trigger_events,
         );
@@ -22385,9 +22385,9 @@ fn delayed_trigger_to_context(
             ..
         } if groups_simultaneous_occurrences(definition) => {
             trigger.ability.trigger_source.as_ref().and_then(|source| {
-                super::trigger_matchers::count_trigger_subjects_in_batch(
+                super::trigger_matchers::count_batched_trigger_subjects(
                     state,
-                    definition.valid_card.as_ref(),
+                    definition,
                     source,
                     &trigger_events,
                 )

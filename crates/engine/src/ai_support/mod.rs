@@ -6941,12 +6941,14 @@ mod tests {
                         destination: None,
                         destination_constraint: OriginConstraint::Any,
                         valid_card: None,
+                        caused_by: None,
                     },
                     ZoneChangeClause {
                         origin: OriginConstraint::NotEquals(Zone::Battlefield),
                         destination: Some(Zone::Graveyard),
                         destination_constraint: OriginConstraint::Any,
                         valid_card: None,
+                        caused_by: None,
                     },
                 ]),
             );
@@ -7339,6 +7341,7 @@ mod tests {
                     destination: None,
                     destination_constraint: OriginConstraint::Any,
                     valid_card: None,
+                    caused_by: None,
                 },
             ])
         ));
@@ -7350,6 +7353,7 @@ mod tests {
                     destination: Some(Zone::Graveyard),
                     destination_constraint: OriginConstraint::Any,
                     valid_card: None,
+                    caused_by: None,
                 },
             ])
         ));
