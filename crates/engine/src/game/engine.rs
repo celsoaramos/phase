@@ -1891,6 +1891,9 @@ fn apply_action_boundary_core(
         let reversal = result.waiting_for.clone();
         *state = boundary_snapshot.as_ref().clone();
         state.waiting_for = reversal;
+        // CR 602.2b + CR 733.1: the reversed activation's in-flight life tally,
+        // armed at its announcement, is reversed with it.
+        state.activation_life_paid = None;
         super::visibility::finish_foreign_library_look_boundary(state, &result);
         return Ok(RawActionApplication {
             result,
