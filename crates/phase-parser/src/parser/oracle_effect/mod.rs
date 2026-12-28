@@ -32345,6 +32345,22 @@ fn try_parse_verb_and_target<'a>(
     if let Some((_, rest)) =
         nom_on_lower(text, lower, |i| value((), tag("gain control of ")).parse(i))
     {
+        // CR 608.2c + CR 608.2d: "one of those lands of their choice and untaps
+        // it" (Turf War) — a member of the intervening-if population, chosen as
+        // the effect resolves (`parse_chosen_intervening_population`).
+        if let Some((target, selection, rem)) =
+            imperative::parse_chosen_intervening_population(rest, ctx)
+        {
+            return Some((
+                TargetedImperativeAst::GainControl {
+                    target,
+                    all: false,
+                    multi_target: None,
+                    selection: Some(selection),
+                },
+                rem,
+            ));
+        }
         // CR 613.1b: untargeted mass form "gain control of all/each <filter>"
         // (Hellkite Tyrant) lowers to `Effect::GainControlAll`.
         let rest_lower = rest.to_ascii_lowercase();
@@ -32393,6 +32409,7 @@ fn try_parse_verb_and_target<'a>(
                 target,
                 all,
                 multi_target,
+                selection: None,
             },
             rem,
         ));
@@ -48422,6 +48439,23 @@ fn stamp_subject_actor(
         return;
     }
     stamp_zone_move_actor(effect, subject);
+    // CR 608.2c + CR 613.1b: "that player gains control of one of those lands
+    // of their choice" — the subject who chooses is the one who takes control
+    // of the choice, so the control change gives it to them.
+    let mut sub_ability = sub_ability;
+    if matches!(effect, Effect::ChooseObjectsIntoTrackedSet { .. }) {
+        if let Some(def) = sub_ability.as_deref_mut() {
+            if let Effect::GainControl {
+                target: target @ TargetFilter::TrackedSet { .. },
+            } = def.effect.as_ref()
+            {
+                *def.effect = Effect::GiveControl {
+                    target: target.clone(),
+                    recipient: subject.clone(),
+                };
+            }
+        }
+    }
     // CR 603.12: a reflexive "when you do" ability is a separate ability with
     // its own subject, so neither it nor what it registers is stamped; the
     // shared walk prunes those below the first link (`OwnResolutionOnly`).
@@ -48741,6 +48775,8 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
                     TargetFilter::TriggeringPlayer
                         | TargetFilter::ScopedPlayer
                         | TargetFilter::DeclaredPlayer { .. }
+                        | TargetFilter::ParentTargetController
+                        | TargetFilter::TriggeringSourceController
                 ) =>
         {
             *chooser = subject_filter;
@@ -70881,6 +70917,7 @@ fn parse_effect_chain_ir_body(
             // an individual chunk — the "put THEM …" sweep chunk needs it to
             // bind the bare plural pronoun to the linked-exile pool.
             plural_object_pronoun_ref: ctx.plural_object_pronoun_ref.clone(),
+            intervening_population: ctx.intervening_population.clone(),
             // CR 608.2k: propagate the enclosing ability's exile-cost source
             // zone so a `"the exiled card"` anaphor in any effect chunk
             // disambiguates to `CostPaidObject` (Jhoira of the Ghitu).

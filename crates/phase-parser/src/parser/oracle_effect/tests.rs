@@ -122783,19 +122783,9 @@ fn assert_each_player_fanout(
 fn each_player_target_fanout_parser_parity_rows() {
     use sha2::{Digest, Sha256};
     // SHA-256 of the full serialized ParsedAbilities at b5e0620a7e.
+    // Turf War left this table when its counter became a required per-player
+    // target (`required_action_fanout_names_one_target_for_each_player`).
     let rows = [
-        (
-            "Turf War",
-            r#"When this enchantment enters, for each player, put a contested counter on target land that player controls.
-Whenever a creature deals combat damage to a player, if that player controls one or more lands with contested counters on them, that creature's controller gains control of one of those lands of their choice and untaps it."#,
-            ["Enchantment"].as_slice(),
-            [].as_slice(),
-            // Fork: the "if that player controls one or more lands with contested
-            // counters on them" intervening-if is read (a ScopedPlayer land
-            // count; the damaged player per `extract_player_from_event`), so the
-            // row hashes that parse.
-            "4560ed1b54912099ac23cecd46bd491c7e7cbbb3219a9f558d632f7304eee014",
-        ),
         (
             "Desecrate Reality",
             r#"For each opponent, exile up to one target permanent that player controls with an even mana value. (Zero is even.)
@@ -122846,6 +122836,44 @@ When this creature enters, for each player, destroy up to one nonbasic land that
             "{name}"
         );
     }
+}
+
+/// CR 115.1 + CR 603.3d: an action whose unquantified "target" names one
+/// object of each player ("for each player, put a contested counter on target
+/// land that player controls" — Turf War) announces one required target per
+/// seat, like a bare "choose target …" declaration.
+#[test]
+fn required_action_fanout_names_one_target_for_each_player() {
+    let parsed = parse_oracle_text(
+        "When this enchantment enters, for each player, put a contested counter on target land \
+         that player controls.",
+        "Turf War",
+        &[],
+        &boon_strings(["Enchantment"].as_slice()),
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("a body");
+    let Effect::PutCounter {
+        target: TargetFilter::Typed(land),
+        ..
+    } = execute.effect.as_ref()
+    else {
+        panic!("a counter on a land: {:?}", execute.effect);
+    };
+    assert_eq!(land.controller, Some(ControllerRef::TargetPlayer));
+    let spec = execute
+        .multi_target
+        .as_ref()
+        .expect("one target per player");
+    assert_eq!(spec.min, QuantityExpr::Fixed { value: 1 });
+    assert_eq!(
+        spec.max,
+        Some(QuantityExpr::Ref {
+            qty: QuantityRef::PlayerCount {
+                filter: PlayerFilter::All
+            }
+        })
+    );
 }
 
 #[test]

@@ -2790,6 +2790,7 @@ pub(crate) fn parse_trigger_line_with_index_ir(
         plural_object_pronoun_ref: trigger_plural_object_pronoun_ref_for_intervening_if(
             &if_condition,
         ),
+        intervening_population: trigger_intervening_population(&if_condition),
         in_trigger: true,
         // Fork (MagicFinder) — CR 603.2c + CR 608.2c: a batched card-move
         // trigger ("whenever one or more cards …") publishes its batch as the
@@ -5755,6 +5756,23 @@ fn rebind_dealer_anaphor_to_triggering_source(ability: &mut AbilityDefinition) {
             if matches!(performer, TargetFilter::ParentTargetController) {
                 *performer = TargetFilter::TriggeringSourceController;
                 rewritten_actor = true;
+            }
+        }
+        // CR 608.2c + CR 613.1b: "that creature's controller gains control of
+        // one of those lands of their choice" (Turf War) — the dealer's
+        // controller chooses and receives the choice.
+        if let Effect::ChooseObjectsIntoTrackedSet { chooser, .. } = link.effect.as_mut() {
+            if matches!(chooser, TargetFilter::ParentTargetController) {
+                *chooser = TargetFilter::TriggeringSourceController;
+                if let Some(Effect::GiveControl { recipient, .. }) = link
+                    .sub_ability
+                    .as_deref_mut()
+                    .map(|sub| sub.effect.as_mut())
+                {
+                    if matches!(recipient, TargetFilter::ParentTargetController) {
+                        *recipient = TargetFilter::TriggeringSourceController;
+                    }
+                }
             }
         }
         if introduces_chosen_object_target(link.effect.as_ref()) {
@@ -19064,6 +19082,41 @@ fn trigger_demonstrative_object_ref_for_condition(
 /// The `Not(EQ 0)` form derives because its inverse excludes zero. `And` entails
 /// if ANY conjunct does; `Or` entails only if it is non-empty AND ALL branches
 /// do.
+/// CR 603.4 + CR 608.2c: the objects an intervening-if asserts exist — a count
+/// of a typed population that is at least one ("if that player controls one or
+/// more lands with contested counters on them"). The condition reads its event
+/// player as `ScopedPlayer` (`resolve_quantity_for_trigger_check`); in the
+/// effect the same player is `TriggeringPlayer`, so the population is rebound
+/// to it.
+fn trigger_intervening_population(if_condition: &Option<TriggerCondition>) -> Option<TargetFilter> {
+    let Some(TriggerCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount { filter },
+        },
+        comparator,
+        rhs: QuantityExpr::Fixed { value },
+    }) = if_condition
+    else {
+        return None;
+    };
+    let asserts_one = match comparator {
+        Comparator::GE => *value >= 1,
+        Comparator::GT => *value >= 0,
+        _ => false,
+    };
+    let TargetFilter::Typed(typed) = filter else {
+        return None;
+    };
+    if !asserts_one {
+        return None;
+    }
+    let mut typed = typed.clone();
+    if typed.controller == Some(ControllerRef::ScopedPlayer) {
+        typed.controller = Some(ControllerRef::TriggeringPlayer);
+    }
+    Some(TargetFilter::Typed(typed))
+}
+
 fn trigger_plural_object_pronoun_ref_for_intervening_if(
     if_condition: &Option<TriggerCondition>,
 ) -> Option<TargetFilter> {

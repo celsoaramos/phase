@@ -7899,11 +7899,12 @@ pub(super) fn probe_each_player_target_fanout(
                 }
                 (spec, target_phrase, stripped)
             }
-            // CR 115.1 + CR 603.3d: an unquantified "target" in a bare
-            // declaration ("choose target permanent that player controls" —
-            // Vaevictis Asmadi, the Dire) names one required target for every
-            // seat; a seat with no legal target leaves the ability without one.
-            // An action verb keeps its own route (Turf War's counter).
+            // CR 115.1 + CR 603.3d: an unquantified "target" names one required
+            // target for every seat, in a bare declaration ("choose target
+            // permanent that player controls" — Vaevictis Asmadi, the Dire) or
+            // an action ("put a contested counter on target land that player
+            // controls" — Turf War); a seat with no legal target leaves the
+            // ability without one.
             None => (
                 MultiTargetSpec::fixed(1, 1),
                 scan_required_fanout_target(body)?,
@@ -7922,10 +7923,8 @@ pub(super) fn probe_each_player_target_fanout(
         &mut scratch,
         super::DamageTargetContext::InheritedTargets,
     );
-    let declaration_only = matches!(clause.effect, Effect::TargetOnly { .. });
     (is_per_player_target_fanout_clause(&clause, &population)
-        && fully_parsed_fanout_target(target_remainder, &clause)
-        && (declaration_only || is_optional_single_target(&spec)))
+        && fully_parsed_fanout_target(target_remainder, &clause))
     .then_some(EachPlayerTargetFanoutAdmission {
         body_offset: text.len() - body.len(),
         population,

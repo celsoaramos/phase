@@ -945,6 +945,13 @@ pub struct ParseContext {
     /// "choose one of them at random. You may cast IT" — "it" is the chosen card,
     /// not the pool).
     pub plural_object_pronoun_ref: Option<TargetFilter>,
+    /// CR 603.4 + CR 608.2c: the objects a trigger's intervening-if says exist
+    /// ("if that player controls one or more lands with contested counters on
+    /// them") — the antecedent of a later plural demonstrative naming the same
+    /// noun ("one of those lands"). The filter reads the effect's players: the
+    /// condition's event player is `TriggeringPlayer` here. `None` outside a
+    /// trigger body and when the condition asserts no such population.
+    pub intervening_population: Option<TargetFilter>,
     /// CR 608.2c (rules of English) + CR 113.7: the referent of a bare SINGULAR
     /// object pronoun whose chain offers no singular antecedent — the nearest
     /// earlier instruction moved or destroyed a plural, untargeted population

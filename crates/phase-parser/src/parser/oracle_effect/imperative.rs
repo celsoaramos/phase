@@ -4112,6 +4112,19 @@ pub(super) fn parse_targeted_action_ast(
             .parse(input)
         })
         .is_some();
+        // CR 608.2c + CR 608.2d: "one of those lands of their choice" (Turf
+        // War) names a member of the population the trigger's intervening-if
+        // asserted, chosen as the effect resolves — not a target.
+        if let Some((target, selection, _)) = parse_chosen_intervening_population(rest, ctx)
+            .filter(|(_, _, remainder)| terminal_punctuation_only(remainder))
+        {
+            return Some(TargetedImperativeAst::GainControl {
+                target,
+                all: false,
+                multi_target: None,
+                selection: Some(selection),
+            });
+        }
         // CR 115.1d + CR 601.2c: Preserve the target count instead of discarding
         // it. Exact counts ("X target", "two target") must be tried before the
         // optional prefixes, because an exact count makes every slot mandatory:
@@ -4143,6 +4156,7 @@ pub(super) fn parse_targeted_action_ast(
             target,
             all,
             multi_target,
+            selection: None,
         });
     }
     // Earthbend: "[you ]earthbend [N] [target <type>]". The optional "you "
@@ -4175,6 +4189,48 @@ pub(super) fn parse_targeted_action_ast(
         return Some(TargetedImperativeAst::Airbend { target, cost });
     }
     None
+}
+
+/// CR 603.4 + CR 608.2c + CR 608.2d: "one of those <noun> of their choice" —
+/// one object of the population a trigger's intervening-if asserted
+/// (`ParseContext::intervening_population`), chosen by the acting player as the
+/// effect resolves. The noun must name the population's own card types, so a
+/// "those" that points elsewhere is left to the other readers. Returns the text
+/// after "choice".
+pub(super) fn parse_chosen_intervening_population<'a>(
+    text: &'a str,
+    ctx: &ParseContext,
+) -> Option<(TargetFilter, ObjectSelectionCardinality, &'a str)> {
+    let TargetFilter::Typed(population) = ctx.intervening_population.as_ref()? else {
+        return None;
+    };
+    let (noun, after_choice) = nom_on_lower(text, &text.to_lowercase(), |input| {
+        let (input, _) = tag("one of those ").parse(input)?;
+        let (input, noun) = take_until(" of ").parse(input)?;
+        let (input, _) = (
+            tag(" of "),
+            alt((tag("their"), tag("your"), tag("his or her"))),
+            tag(" choice"),
+        )
+            .parse(input)?;
+        Ok((input, noun.len()))
+    })?;
+    let noun_text = &text["one of those ".len()..][..noun];
+    let (named, remainder) = parse_type_phrase_folding(noun_text);
+    let TargetFilter::Typed(named) = named else {
+        return None;
+    };
+    (remainder.trim().is_empty()
+        && named.type_filters == population.type_filters
+        && named.controller.is_none()
+        && named.properties.is_empty())
+    .then(|| {
+        (
+            TargetFilter::Typed(population.clone()),
+            ObjectSelectionCardinality::Exactly { count: 1 },
+            after_choice,
+        )
+    })
 }
 
 /// CR 400.7 + CR 608.2c: a set-wide return — every object of `target` moves to
@@ -4526,6 +4582,15 @@ pub(super) fn lower_targeted_action_ast(ast: TargetedImperativeAst) -> Effect {
             target,
             subject: TargetFilter::SelfRef,
         },
+        // A chosen selection needs its choice node, which only the clause
+        // lowering (`lower_imperative_family_ast`) builds; reaching here with
+        // one would take a target instead, so it fails closed.
+        TargetedImperativeAst::GainControl {
+            selection: Some(_), ..
+        } => Effect::unimplemented(
+            "gain_control_of_chosen_objects",
+            "gain control of objects chosen as the effect resolves",
+        ),
         TargetedImperativeAst::GainControl { target, all, .. } => {
             if all {
                 Effect::GainControlAll { target }
@@ -19811,6 +19876,7 @@ fn attached_set_mass_effect(verb: AttachedSetVerb, population: TargetFilter) -> 
                 target: population,
                 all: true,
                 multi_target: None,
+                selection: None,
             })
         }
         // Family D builds `Effect::Attach` directly (the attachment operand is
@@ -23589,6 +23655,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 target,
                 all: false,
                 multi_target: Some(multi_target),
+                selection: None,
             },
         )) => {
             let mut clause = parsed_clause(lower_targeted_action_ast(
@@ -23596,9 +23663,48 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                     target,
                     all: false,
                     multi_target: None,
+                    selection: None,
                 },
             ));
             clause.multi_target = Some(multi_target);
+            clause
+        }
+        // CR 608.2c + CR 608.2d: "gain control of one of those lands of their
+        // choice" (Turf War) chooses the object as the effect resolves, then
+        // takes it: the choice publishes the chain's tracked set, which the
+        // control change reads. The chooser defaults to the controller; a
+        // player subject rebinds it and the control recipient together.
+        ImperativeFamilyAst::Structured(ImperativeAst::Targeted(
+            TargetedImperativeAst::GainControl {
+                target,
+                all: false,
+                multi_target: None,
+                selection: Some(selection),
+            },
+        )) => {
+            let (min, max) = match selection {
+                ObjectSelectionCardinality::Exactly { count } => (count, Some(count)),
+                ObjectSelectionCardinality::AnyNumber
+                | ObjectSelectionCardinality::AtRandom { .. }
+                | ObjectSelectionCardinality::OnePerDistinct { .. } => (0, None),
+            };
+            let mut clause = parsed_clause(Effect::ChooseObjectsIntoTrackedSet {
+                chooser: TargetFilter::Controller,
+                filter: target,
+                min,
+                max,
+                cardinality: Some(selection),
+                eligibility: None,
+                constraint: None,
+            });
+            clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+                AbilityKind::Spell,
+                Effect::GainControl {
+                    target: TargetFilter::TrackedSet {
+                        id: crate::types::identifiers::TrackedSetId(0),
+                    },
+                },
+            )));
             clause
         }
         // CR 115.1d + CR 601.2c: "return up to N cards from your graveyard to

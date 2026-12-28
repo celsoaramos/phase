@@ -686,6 +686,21 @@ fn give_control_recipient<'a>(
         return Ok(ControlRecipient::NeighborOfController(*direction));
     }
 
+    // CR 608.2c: an event anaphor ("that creature's controller",
+    // "that player" of the triggering event) names its player from the event,
+    // never from a player the ability targets — a damage trigger binds the
+    // damaged player, who is not the dealer's controller (Turf War).
+    if matches!(
+        recipient,
+        TargetFilter::TriggeringSourceController
+            | TargetFilter::TriggeringPlayer
+            | TargetFilter::EventTargetController
+    ) {
+        return crate::game::targeting::resolve_effect_player_ref(state, ability, recipient)
+            .map(ControlRecipient::Single)
+            .ok_or_else(|| EffectError::MissingParam("GiveControl recipient".to_string()));
+    }
+
     // CR 110.2 + CR 613.3: The recipient is the player target when one is
     // explicitly in ability.targets (normal targeting path). When no player
     // target is present — e.g. a post-replacement continuation whose target
@@ -807,6 +822,31 @@ pub(crate) fn give_control_object_targets(
     // when target propagation has populated `ability.targets`.
     if matches!(filter, TargetFilter::SelfRef) {
         return ability.self_ref_binding(state).into_iter().collect();
+    }
+
+    // CR 608.2c + CR 608.2d: "gains control of one of those lands of their
+    // choice" (Turf War) — the objects the chain's resolution-time choice
+    // published. CR 400.7: one that has left the battlefield is a new object
+    // and is not handed.
+    if let TargetFilter::TrackedSet { .. } = filter {
+        let TargetFilter::TrackedSet { id } =
+            crate::game::targeting::resolve_tracked_set_sentinel(state, filter.clone())
+        else {
+            return Vec::new();
+        };
+        return state
+            .tracked_object_sets
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|member| {
+                state
+                    .objects
+                    .get(member)
+                    .is_some_and(|obj| obj.zone == Zone::Battlefield)
+            })
+            .collect();
     }
 
     // CR 608.2c + CR 608.2d: "the permanent for which they were chosen" — the
