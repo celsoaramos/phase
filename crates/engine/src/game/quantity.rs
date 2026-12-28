@@ -7788,11 +7788,12 @@ fn resolve_ref(
         // ballots — rather than counting distinct voters — is the consequence of
         // CR 701.38d: a player granted multiple votes casts multiple ballots, so
         // a single player can contribute more than one to a choice's tally.
+        // With no choice named, every ballot of the vote counts.
         QuantityRef::VoteCount { choice_index } => usize_to_i32_saturating(
             state
                 .last_vote_ballots
                 .iter()
-                .filter(|(_, ballot_choice)| *ballot_choice == *choice_index)
+                .filter(|(_, ballot_choice)| choice_index.is_none_or(|c| *ballot_choice == c))
                 .count(),
         ),
         // CR 305.6: Count distinct basic land types among lands controlled by
@@ -30371,10 +30372,14 @@ mod tests {
         state.last_vote_ballots.push_back((PlayerId(1), 0));
 
         let choice0 = QuantityExpr::Ref {
-            qty: QuantityRef::VoteCount { choice_index: 0 },
+            qty: QuantityRef::VoteCount {
+                choice_index: Some(0),
+            },
         };
         let choice1 = QuantityExpr::Ref {
-            qty: QuantityRef::VoteCount { choice_index: 1 },
+            qty: QuantityRef::VoteCount {
+                choice_index: Some(1),
+            },
         };
         // 3 ballots for choice 0 (votes, not the 2 distinct voters).
         assert_eq!(

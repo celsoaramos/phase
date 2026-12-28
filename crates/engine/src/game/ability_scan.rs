@@ -1510,6 +1510,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
                 VoteSubject::Objects {
                     candidate_filter,
                     outcome_template,
+                    ballot: _,
                 } => scan_target_filter(candidate_filter, target_ctx, mode)
                     .or(ability_definition_axes(outcome_template, mode)),
             };

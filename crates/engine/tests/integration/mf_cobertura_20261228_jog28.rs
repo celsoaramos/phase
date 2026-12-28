@@ -1030,3 +1030,153 @@ fn order_of_succession_right_reverses_the_order_and_the_neighbors() {
         ])
     );
 }
+
+// ---------------------------------------------------------------------------
+// Vault 11: Voter's Dilemma
+// ---------------------------------------------------------------------------
+
+const VAULT_11: &str = "(As this Saga enters and after your draw step, add a lore counter. \
+Sacrifice after III.)\nI — For each opponent, you create a 1/1 white Human Soldier creature \
+token.\nII, III — Each player secretly votes for up to one creature, then those votes are \
+revealed. If no creature got votes, each player draws a card. Otherwise, destroy each creature \
+with the most votes or tied for most votes.";
+
+/// What chapter II of Vault 11 asked and did.
+#[derive(Debug, PartialEq, Eq)]
+struct VotersDilemma {
+    /// Each vote prompt: `(voter, creatures offered, votes the voter may decline)`.
+    offers: Vec<(PlayerId, Vec<String>, u32)>,
+    /// The creatures still on the battlefield afterwards, by name.
+    survivors: Vec<String>,
+    /// The cards each player drew while the chapter resolved.
+    drawn: [usize; 3],
+}
+
+/// Three players, each controlling one creature (Alpha for P0, Beta for P1,
+/// Gamma for P2). P0's Vault 11 has one lore counter; P0's next turn adds the
+/// second and chapter II resolves. Each ballot is a creature name or "pass".
+fn play_vault_11(ballots: &[&str]) -> VotersDilemma {
+    let mut sc = GameScenario::new_n_player(3, 28);
+    sc.at_phase(Phase::PreCombatMain);
+    for p in [P0, P1, P2] {
+        sc.with_library_top(p, &["Library Card"; 10]);
+    }
+    sc.add_creature(P0, "Alpha", 2, 2);
+    sc.add_creature(P1, "Beta", 2, 2);
+    sc.add_creature(P2, "Gamma", 2, 2);
+    let saga = sc
+        .add_enchantment_from_oracle(P0, "Vault 11: Voter's Dilemma", "")
+        .with_subtypes(vec!["Saga"])
+        .from_oracle_text(VAULT_11)
+        .id();
+    let mut runner = sc.build();
+    {
+        // The end of P2's turn, with chapter I already behind the Saga.
+        let state = runner.state_mut();
+        state
+            .objects
+            .get_mut(&saga)
+            .expect("the Saga")
+            .counters
+            .insert(CounterType::Lore, 1);
+        state.turn_number = 3;
+        state.active_player = P2;
+        state.phase = Phase::End;
+        state.priority_player = P2;
+        state.waiting_for = WaitingFor::Priority { player: P2 };
+    }
+    let hands =
+        |runner: &GameRunner| [P0, P1, P2].map(|p| runner.state().players[p.0 as usize].hand.len());
+    let mut ballots = ballots.iter();
+    let mut offers = Vec::new();
+    let mut before = None;
+    for _ in 0..500 {
+        let state = runner.state();
+        let settled = before.is_some()
+            && state.stack.is_empty()
+            && matches!(state.waiting_for, WaitingFor::Priority { .. });
+        if settled || state.turn_number >= 5 {
+            break;
+        }
+        let action = match state.waiting_for.clone() {
+            WaitingFor::VoteChoice {
+                player,
+                options,
+                optional_votes,
+                ..
+            } => {
+                before.get_or_insert_with(|| hands(&runner));
+                offers.push((player, options.clone(), optional_votes));
+                match *ballots.next().expect("a ballot for every voter") {
+                    "pass" => GameAction::DecideOptionalEffect { accept: false },
+                    name => GameAction::SubmitVoteCandidate {
+                        candidate_index: options
+                            .iter()
+                            .position(|option| option == name)
+                            .expect("a creature on the ballot")
+                            as u32,
+                    },
+                }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(state)
+                .into_iter()
+                .next()
+                .expect("a legal answer"),
+        };
+        act(&mut runner, action);
+    }
+    assert!(ballots.next().is_none(), "every ballot was cast");
+    let before = before.expect("chapter II held a vote");
+    let after = hands(&runner);
+    let mut survivors: Vec<String> = runner
+        .state()
+        .battlefield
+        .iter()
+        .map(|id| runner.state().objects[id].name.clone())
+        .filter(|name| ["Alpha", "Beta", "Gamma"].contains(&name.as_str()))
+        .collect();
+    survivors.sort();
+    VotersDilemma {
+        offers,
+        survivors,
+        drawn: [0, 1, 2].map(|i| after[i] - before[i]),
+    }
+}
+
+fn vault_11_offers(declinable: u32) -> Vec<(PlayerId, Vec<String>, u32)> {
+    let creatures = options(&["alpha", "beta", "gamma"]);
+    [P0, P1, P2]
+        .into_iter()
+        .map(|p| (p, creatures.clone(), declinable))
+        .collect()
+}
+
+/// CR 701.38a + CR 701.8a: each player votes for up to one creature; the
+/// creature with the most votes is destroyed and nobody draws.
+#[test]
+fn vault_11_destroys_the_creature_with_the_most_votes() {
+    let played = play_vault_11(&["beta", "gamma", "beta"]);
+    assert_eq!(played.offers, vault_11_offers(1));
+    assert_eq!(played.survivors, options(&["Alpha", "Gamma"]));
+    assert_eq!(played.drawn, [0, 0, 0]);
+}
+
+/// Control case: a voter may cast no vote, and every creature tied for the
+/// most votes is destroyed.
+#[test]
+fn vault_11_destroys_each_creature_tied_for_the_most_votes() {
+    let played = play_vault_11(&["beta", "pass", "gamma"]);
+    assert_eq!(played.survivors, options(&["Alpha"]));
+    assert_eq!(played.drawn, [0, 0, 0]);
+}
+
+/// CR 608.2c: when no creature got votes, each player draws a card and no
+/// creature is destroyed.
+#[test]
+fn vault_11_with_no_votes_has_each_player_draw() {
+    let played = play_vault_11(&["pass", "pass", "pass"]);
+    assert_eq!(played.offers, vault_11_offers(1));
+    assert_eq!(played.survivors, options(&["Alpha", "Beta", "Gamma"]));
+    assert_eq!(played.drawn, [1, 1, 1]);
+}

@@ -2367,7 +2367,10 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::DistinctCounterKindsAmong { filter } => {
             format!("# of counter kinds among {}", fmt_target(filter))
         }
-        QuantityRef::VoteCount { choice_index } => format!("# of votes for choice {choice_index}"),
+        QuantityRef::VoteCount {
+            choice_index: Some(choice_index),
+        } => format!("# of votes for choice {choice_index}"),
+        QuantityRef::VoteCount { choice_index: None } => "# of votes cast".to_string(),
         QuantityRef::VotesReceived { player } => {
             format!("# of votes received ({})", fmt_player_scope(player))
         }
@@ -25734,6 +25737,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                     subject: VoteSubject::Objects {
                         candidate_filter: TargetFilter::Any,
                         outcome_template: payload("vote_object_outcome"),
+                        ballot: Default::default(),
                     },
                     visibility: VoteVisibility::Open,
                 },

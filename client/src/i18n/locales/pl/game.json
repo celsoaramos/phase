@@ -2791,7 +2791,7 @@
     "subtitleLabel": "Wybierz oznaczenie dla {{name}}",
     "subtitleVoteRemaining": "Oddaj głos (pozostało {{count}})",
     "subtitleVote": "Oddaj swój głos",
-    "skipAdditionalVote": "Pomiń dodatkowy głos"
+    "skipVote": "Pomiń głos"
   },
   "advance": {
     "resolve": "Rozpatrz",

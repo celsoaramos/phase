@@ -24,7 +24,7 @@ use crate::parser::oracle_nom::primitives::{
     parse_number, scan_at_word_boundaries, scan_preceded, scan_split_at_phrase,
 };
 use nom::branch::alt;
-use nom::bytes::complete::{tag, tag_no_case, take_while1};
+use nom::bytes::complete::{tag, tag_no_case, take_until, take_while1};
 use nom::character::complete::satisfy;
 use nom::combinator::{all_consuming, map, not, opt, recognize, success, value, verify};
 use nom::multi::separated_list1;
@@ -32,7 +32,7 @@ use nom::sequence::{delimited, terminated};
 use nom::Parser;
 
 use crate::types::ability::{
-    AbilityCondition, AbilityDefinition, AbilityKind, ChoiceType, Comparator,
+    AbilityCondition, AbilityDefinition, AbilityKind, BallotObligation, ChoiceType, Comparator,
     ContinuousModification, ControllerRef, Duration, Effect, PlayerFilter, QuantityExpr,
     QuantityRef, StaticDefinition, TargetFilter, TieResolution, VotePlayerEligibility, VoteSubject,
     VoteTally, VoteVisibility, VoterScope,
@@ -337,7 +337,7 @@ fn parse_vote_block_body_ir(text: &str, kind: AbilityKind, ctx: &ParseContext) -
             let idx = choices.iter().position(|c| c == &choice)?;
             let tally = QuantityExpr::Ref {
                 qty: QuantityRef::VoteCount {
-                    choice_index: idx as u32,
+                    choice_index: Some(idx as u32),
                 },
             }
             .scaled_by(multiplier);
@@ -564,7 +564,7 @@ fn every_chooser_chose(choice: usize, choice_count: usize) -> AbilityCondition {
         .map(|other| AbilityCondition::QuantityCheck {
             lhs: QuantityExpr::Ref {
                 qty: QuantityRef::VoteCount {
-                    choice_index: other as u32,
+                    choice_index: Some(other as u32),
                 },
             },
             comparator: Comparator::EQ,
@@ -867,6 +867,12 @@ fn parse_object_vote_block(
     voter_scope: VoterScope,
     visibility: VoteVisibility,
 ) -> Option<VoteIr> {
+    // CR 701.38a: "votes for up to one creature" lets a voter cast no vote.
+    let (choice_text, ballot) =
+        match tag_no_case::<_, _, OracleError<'_>>("up to one ").parse(choice_text.trim()) {
+            Ok((rest, _)) => (rest, BallotObligation::Optional),
+            Err(_) => (choice_text, BallotObligation::Required),
+        };
     // Strip a leading article so `parse_target` sees the bare descriptor.
     let candidate_phrase = strip_leading_article(choice_text.trim());
     let (candidate_filter, rest) = parse_target(candidate_phrase);
@@ -875,12 +881,35 @@ fn parse_object_vote_block(
         return None;
     }
 
-    // Outcome sentence: "Exile each <noun> with the most votes [or tied…]" or
-    // "Return each card with the most votes [or tied…] to your hand"
-    // (Custodi Squire).
+    // CR 608.2c: "If no <noun> got votes, <effect>. Otherwise, <outcome>" — the
+    // first branch is an instruction after the vote that reads its empty
+    // tally; the top-votes outcome below already does nothing when no votes
+    // were cast, so it is the "otherwise" branch as written.
+    let (input, no_votes) = match parse_no_votes_branch(input) {
+        Some((rest, body)) => {
+            let mut branch = parse_effect_chain_with_context_and_provenance(
+                body,
+                kind,
+                &mut ParseContext::default(),
+            );
+            branch.value.condition = Some(AbilityCondition::QuantityCheck {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::VoteCount { choice_index: None },
+                },
+                comparator: Comparator::EQ,
+                rhs: QuantityExpr::Fixed { value: 0 },
+            });
+            (rest, Some(branch))
+        }
+        None => (input, None),
+    };
+
+    // Outcome sentence: "Exile each <noun> with the most votes [or tied…]",
+    // "Destroy each <noun> with the most votes [or tied…]" or "Return each
+    // card with the most votes [or tied…] to your hand" (Custodi Squire).
     let (sentence, _rest) = read_sentence(input);
     let (head, (), tail) = scan_preceded(sentence, parse_most_votes_suffix)?;
-    let destination = parse_object_vote_outcome_destination(head.trim(), tail.trim())?;
+    let outcome = parse_object_vote_outcome(head.trim(), tail.trim())?;
 
     // CR 701.38b + CR 608.2c: single-target move. The specific winning object
     // is injected as `chain.targets[0]` by `resolve_top_votes_tally`, so the
@@ -891,6 +920,25 @@ fn parse_object_vote_block(
     let origin = candidate_filter
         .extract_in_zone()
         .unwrap_or(Zone::Battlefield);
+    let destination = match outcome {
+        ObjectVoteOutcome::Move(zone) => zone,
+        // CR 701.8a: destroy each winning permanent.
+        ObjectVoteOutcome::Destroy => {
+            return Some(object_vote_ir(
+                kind,
+                Effect::Destroy {
+                    target: TargetFilter::Any,
+                    cant_regenerate: false,
+                },
+                candidate_filter,
+                ballot,
+                starting_with,
+                voter_scope,
+                visibility,
+                no_votes,
+            ));
+        }
+    };
     let exile = Effect::ChangeZone {
         actor: crate::types::ability::LibraryInstructionActor::Controller,
         library_shuffle: Default::default(),
@@ -908,9 +956,32 @@ fn parse_object_vote_block(
         face_down_profile: None,
         enters_modified_if: None,
     };
-    let outcome_template = Box::new(AbilityDefinition::new(kind, exile));
+    Some(object_vote_ir(
+        kind,
+        exile,
+        candidate_filter,
+        ballot,
+        starting_with,
+        voter_scope,
+        visibility,
+        no_votes,
+    ))
+}
 
-    Some(VoteIr::new(
+/// CR 701.38b: an object vote whose winners each undergo `outcome`, followed
+/// by the instruction that reads an empty tally, if the card has one.
+#[allow(clippy::too_many_arguments)]
+fn object_vote_ir(
+    kind: AbilityKind,
+    outcome: Effect,
+    candidate_filter: TargetFilter,
+    ballot: BallotObligation,
+    starting_with: ControllerRef,
+    voter_scope: VoterScope,
+    visibility: VoteVisibility,
+    no_votes: Option<Lowered<AbilityDefinition>>,
+) -> VoteIr {
+    let vote = VoteIr::new(
         Effect::Vote {
             choices: Vec::new(),
             per_choice_effect: Vec::new(),
@@ -921,12 +992,43 @@ fn parse_object_vote_block(
             },
             subject: VoteSubject::Objects {
                 candidate_filter,
-                outcome_template,
+                outcome_template: Box::new(AbilityDefinition::new(kind, outcome)),
+                ballot,
             },
             visibility,
         },
         None,
-    ))
+    );
+    match no_votes {
+        Some(mut following) => {
+            following.value.sub_link = crate::types::ability::SubAbilityLink::SequentialSibling;
+            vote.with_following(following)
+        }
+        None => vote,
+    }
+}
+
+/// "If no <noun> got votes, <effect>. Otherwise, " — returns the text after
+/// "Otherwise, " and the effect body.
+fn parse_no_votes_branch(input: &str) -> Option<(&str, &str)> {
+    let (rest, (_, _, _, body, _)) = (
+        tag_no_case::<_, _, OracleError<'_>>("if no "),
+        take_while1(|c: char| c.is_alphabetic()),
+        tag(" got votes, "),
+        terminated(take_until(". "), tag(". ")),
+        tag_no_case("otherwise, "),
+    )
+        .parse(input.trim_start())
+        .ok()?;
+    Some((rest, body))
+}
+
+/// What each winner of an object vote undergoes.
+enum ObjectVoteOutcome {
+    /// Moved to a zone ("Exile each …", "Return each … to your hand").
+    Move(Zone),
+    /// CR 701.8a: "Destroy each …".
+    Destroy,
 }
 
 /// CR 701.38b: the candidates of a player vote — "a player" (anyone, the
@@ -1219,7 +1321,7 @@ fn bind_vote_count_aggregate(parsed: &mut AbilityDefinition, idx: usize) -> Opti
     let tally = |per_unit: u32| {
         QuantityExpr::Ref {
             qty: QuantityRef::VoteCount {
-                choice_index: idx as u32,
+                choice_index: Some(idx as u32),
             },
         }
         .scaled_by(per_unit)
@@ -1324,7 +1426,7 @@ fn is_vote_clause_continuation(sentence: &str, choices: &[String]) -> bool {
 /// object(s) — "exile each <noun>" with nothing after the tally phrase, or
 /// "return each <noun> … to your hand". Any other verb or tail is a strict
 /// failure rather than a silent mis-parse.
-fn parse_object_vote_outcome_destination(head: &str, tail: &str) -> Option<Zone> {
+fn parse_object_vote_outcome(head: &str, tail: &str) -> Option<ObjectVoteOutcome> {
     let tail_is = |want: &str| {
         (tag_no_case::<_, _, OracleError<'_>>(want), opt(tag(".")))
             .parse(tail)
@@ -1335,14 +1437,21 @@ fn parse_object_vote_outcome_destination(head: &str, tail: &str) -> Option<Zone>
         .is_ok()
         && (tail.is_empty() || tail == ".")
     {
-        return Some(Zone::Exile);
+        return Some(ObjectVoteOutcome::Move(Zone::Exile));
+    }
+    if tag_no_case::<_, _, OracleError<'_>>("destroy ")
+        .parse(head)
+        .is_ok()
+        && (tail.is_empty() || tail == ".")
+    {
+        return Some(ObjectVoteOutcome::Destroy);
     }
     if tag_no_case::<_, _, OracleError<'_>>("return ")
         .parse(head)
         .is_ok()
         && tail_is("to your hand")
     {
-        return Some(Zone::Hand);
+        return Some(ObjectVoteOutcome::Move(Zone::Hand));
     }
     None
 }
@@ -2473,7 +2582,9 @@ mod tests {
                             QuantityExpr::Multiply {
                                 factor: 2,
                                 inner: Box::new(QuantityExpr::Ref {
-                                    qty: QuantityRef::VoteCount { choice_index: 0 },
+                                    qty: QuantityRef::VoteCount {
+                                        choice_index: Some(0)
+                                    },
                                 }),
                             }
                         );
@@ -2488,7 +2599,9 @@ mod tests {
                         assert_eq!(
                             *count,
                             QuantityExpr::Ref {
-                                qty: QuantityRef::VoteCount { choice_index: 1 },
+                                qty: QuantityRef::VoteCount {
+                                    choice_index: Some(1)
+                                },
                             }
                         );
                         match target {
@@ -3415,7 +3528,9 @@ mod tests {
         let nobody_chose = |choice_index| {
             Some(AbilityCondition::QuantityCheck {
                 lhs: QuantityExpr::Ref {
-                    qty: QuantityRef::VoteCount { choice_index },
+                    qty: QuantityRef::VoteCount {
+                        choice_index: Some(choice_index),
+                    },
                 },
                 comparator: Comparator::EQ,
                 rhs: QuantityExpr::Fixed { value: 0 },
@@ -3481,7 +3596,9 @@ mod tests {
                 assert_eq!(
                     *count,
                     QuantityExpr::Ref {
-                        qty: QuantityRef::VoteCount { choice_index: 0 },
+                        qty: QuantityRef::VoteCount {
+                            choice_index: Some(0)
+                        },
                     }
                 );
             }
@@ -3518,7 +3635,9 @@ mod tests {
                     QuantityExpr::Multiply {
                         factor: 3,
                         inner: Box::new(QuantityExpr::Ref {
-                            qty: QuantityRef::VoteCount { choice_index: 1 },
+                            qty: QuantityRef::VoteCount {
+                                choice_index: Some(1)
+                            },
                         }),
                     }
                 );
@@ -3631,7 +3750,9 @@ mod tests {
                 assert_eq!(
                     per_choice_effect[0].effect.count_expr(),
                     Some(&QuantityExpr::Ref {
-                        qty: QuantityRef::VoteCount { choice_index: 0 }
+                        qty: QuantityRef::VoteCount {
+                            choice_index: Some(0)
+                        }
                     }),
                     "death sacrifice count must be VoteCount{{death}}, not Fixed{{1}}"
                 );
@@ -3644,12 +3765,83 @@ mod tests {
                 assert_eq!(
                     per_choice_effect[1].effect.count_expr(),
                     Some(&QuantityExpr::Ref {
-                        qty: QuantityRef::VoteCount { choice_index: 1 }
+                        qty: QuantityRef::VoteCount {
+                            choice_index: Some(1)
+                        }
                     })
                 );
             }
             other => panic!("expected Vote, got {other:?}"),
         }
+    }
+
+    /// CR 701.38a + CR 608.2c + CR 701.8a: "votes for up to one creature"
+    /// lets each voter cast no vote; "If no creature got votes, <effect>" is
+    /// the instruction after the vote, gated on an empty tally; "Otherwise,
+    /// destroy each creature with the most votes" is the top-votes outcome.
+    /// A required ballot and an exile outcome keep their old reading.
+    #[test]
+    fn parses_optional_object_vote_with_a_no_votes_branch() {
+        let text = "Each player secretly votes for up to one creature, then those votes are \
+                    revealed. If no creature got votes, each player draws a card. Otherwise, \
+                    destroy each creature with the most votes or tied for most votes.";
+        let def = parse_vote_block(text, AbilityKind::Spell).expect("optional object vote");
+        let Effect::Vote {
+            subject:
+                VoteSubject::Objects {
+                    outcome_template,
+                    ballot,
+                    ..
+                },
+            visibility,
+            ..
+        } = &*def.effect
+        else {
+            panic!("expected an object vote, got {:?}", def.effect);
+        };
+        assert_eq!(*ballot, BallotObligation::Optional);
+        assert_eq!(*visibility, VoteVisibility::Secret);
+        assert!(matches!(
+            &*outcome_template.effect,
+            Effect::Destroy {
+                target: TargetFilter::Any,
+                ..
+            }
+        ));
+        let draw = def
+            .sub_ability
+            .as_deref()
+            .expect("the no-votes instruction");
+        assert!(matches!(&*draw.effect, Effect::Draw { .. }));
+        assert_eq!(draw.player_scope, Some(PlayerFilter::All));
+        assert_eq!(
+            draw.condition,
+            Some(AbilityCondition::QuantityCheck {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::VoteCount { choice_index: None },
+                },
+                comparator: Comparator::EQ,
+                rhs: QuantityExpr::Fixed { value: 0 },
+            })
+        );
+
+        let def = parse_vote_block(
+            "Starting with you, each player votes for a nonland permanent you don't control. \
+             Exile each permanent with the most votes or tied for most votes.",
+            AbilityKind::Spell,
+        )
+        .expect("required object vote");
+        assert!(def.sub_ability.is_none());
+        assert!(matches!(
+            &*def.effect,
+            Effect::Vote {
+                subject: VoteSubject::Objects {
+                    ballot: BallotObligation::Required,
+                    ..
+                },
+                ..
+            }
+        ));
     }
 
     /// WS-B building block — the conjoined-suffix helper is not Capital
@@ -3668,7 +3860,9 @@ mod tests {
                 assert_eq!(
                     per_choice_effect[0].effect.count_expr(),
                     Some(&QuantityExpr::Ref {
-                        qty: QuantityRef::VoteCount { choice_index: 0 }
+                        qty: QuantityRef::VoteCount {
+                            choice_index: Some(0)
+                        }
                     })
                 );
             }
@@ -3772,7 +3966,7 @@ mod tests {
                 slot.effect.count_expr(),
                 Some(&QuantityExpr::Ref {
                     qty: QuantityRef::VoteCount {
-                        choice_index: index as u32
+                        choice_index: Some(index as u32)
                     }
                 })
             );
@@ -3947,7 +4141,9 @@ mod parent_controller_population_tests {
         assert_eq!(
             per_choice_effect[0].effect.count_expr(),
             Some(&QuantityExpr::Ref {
-                qty: QuantityRef::VoteCount { choice_index: 0 },
+                qty: QuantityRef::VoteCount {
+                    choice_index: Some(0)
+                },
             })
         );
 
@@ -3963,7 +4159,7 @@ mod parent_controller_population_tests {
                 definition.value.effect.count_expr(),
                 Some(&QuantityExpr::Ref {
                     qty: QuantityRef::VoteCount {
-                        choice_index: idx as u32
+                        choice_index: Some(idx as u32)
                     },
                 })
             );

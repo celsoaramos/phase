@@ -17717,7 +17717,9 @@ pub enum QuantityRef {
     /// multiple ballots, so a single player can contribute more than one to
     /// the tally). Used by vote-tally effects ("for each X vote, do Y") whose
     /// per-choice count is bound to this ref during vote-block parsing.
-    VoteCount { choice_index: u32 },
+    /// `None` counts every ballot cast in the vote, whatever it chose ("If no
+    /// creature got votes" — Vault 11: Voter's Dilemma).
+    VoteCount { choice_index: Option<u32> },
     /// CR 701.38b + CR 608.2c: Number of votes `player` received in the most
     /// recent vote whose choices are players ("Each player secretly votes for
     /// another player" — Mob Verdict; "votes for a player" — Círdan the
@@ -35491,12 +35493,35 @@ pub enum VoteSubject {
     Objects {
         candidate_filter: TargetFilter,
         outcome_template: Box<AbilityDefinition>,
+        /// Whether each voter must cast their vote or may cast none ("votes
+        /// for up to one creature" — Vault 11: Voter's Dilemma).
+        #[serde(default, skip_serializing_if = "BallotObligation::is_required")]
+        ballot: BallotObligation,
     },
     /// CR 701.38b: vote among players ("votes for a player" / "votes for
     /// another player"), enumerated at resolution. The tally carries no
     /// per-choice effect: the instructions that follow read how many votes
     /// each player received (`QuantityRef::VotesReceived`).
     Players { eligibility: VotePlayerEligibility },
+}
+
+/// CR 701.38a: Whether a voter must cast the vote an `Effect::Vote` gives
+/// them. Card text can let a voter vote for "up to one" of the choices, in
+/// which case they may cast no vote at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "type")]
+pub enum BallotObligation {
+    /// "votes for a creature": every voter casts their vote.
+    #[default]
+    Required,
+    /// "votes for up to one creature": a voter may decline to vote.
+    Optional,
+}
+
+impl BallotObligation {
+    pub fn is_required(&self) -> bool {
+        matches!(self, BallotObligation::Required)
+    }
 }
 
 /// CR 701.38b: Which players a voter may vote for in a player vote.
@@ -56493,7 +56518,9 @@ mod tests {
 
         // The vote-layer use case: rebind the count slot to a typed VoteCount.
         *draw.count_expr_mut().expect("Draw has a count slot") = QuantityExpr::Ref {
-            qty: QuantityRef::VoteCount { choice_index: 0 },
+            qty: QuantityRef::VoteCount {
+                choice_index: Some(0),
+            },
         };
         assert!(draw
             .count_expr()

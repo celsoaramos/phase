@@ -1571,6 +1571,7 @@ mod tests {
                     subject: VoteSubject::Objects {
                         candidate_filter: TargetFilter::Any,
                         outcome_template: Box::new(fight_def()),
+                        ballot: Default::default(),
                     },
                     visibility: VoteVisibility::Open,
                 },

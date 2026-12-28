@@ -13347,6 +13347,7 @@ fn effect_fields_read_filter_population(
             VoteSubject::Objects {
                 candidate_filter,
                 outcome_template: _,
+                ballot: _,
             } => has_filter(candidate_filter),
             VoteSubject::Named | VoteSubject::Players { .. } => false,
         },
@@ -67965,6 +67966,7 @@ mod tests {
                     subject: VoteSubject::Objects {
                         candidate_filter: TargetFilter::Any,
                         outcome_template: payload(),
+                        ballot: Default::default(),
                     },
                     visibility: VoteVisibility::Open,
                 },
@@ -68715,6 +68717,7 @@ mod tests {
                             AbilityKind::Spell,
                             Effect::NoOp,
                         )),
+                        ballot: Default::default(),
                     },
                     visibility: VoteVisibility::Open,
                 }),

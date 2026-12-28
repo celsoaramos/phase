@@ -19,8 +19,8 @@
 //! sub-effects.
 
 use crate::types::ability::{
-    AbilityDefinition, ControllerRef, Effect, EffectError, EffectKind, QuantityExpr,
-    ResolvedAbility, TargetRef, TieResolution, VoteSubject, VoteTally, VoterScope,
+    AbilityDefinition, BallotObligation, ControllerRef, Effect, EffectError, EffectKind,
+    QuantityExpr, ResolvedAbility, TargetRef, TieResolution, VoteSubject, VoteTally, VoterScope,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
@@ -72,6 +72,12 @@ pub fn resolve(
     // Room) enumerate matching battlefield objects at resolution: the options
     // are those objects' names, `candidate_objects` holds their ids, and the
     // winner(s) drive `outcome_template` once each.
+    // CR 701.38a: an object vote "for up to one" of its candidates lets each
+    // voter cast no vote; every other vote is cast by each voter.
+    let ballot = match subject {
+        VoteSubject::Objects { ballot, .. } => *ballot,
+        VoteSubject::Named | VoteSubject::Players { .. } => BallotObligation::Required,
+    };
     let (
         options,
         option_labels,
@@ -111,6 +117,7 @@ pub fn resolve(
         VoteSubject::Objects {
             candidate_filter,
             outcome_template,
+            ballot: _,
         } => {
             // CR 701.38b: enumerate the candidate objects relative to the
             // vote's controller ("a permanent you don't control" is the
@@ -135,6 +142,10 @@ pub fn resolve(
                 })
                 .collect();
             if candidates.is_empty() {
+                // CR 608.2c: a vote with nothing to vote for casts no ballots,
+                // so the instructions that follow read an empty tally ("If no
+                // creature got votes").
+                state.last_vote_ballots = crate::im::Vector::new();
                 events.push(GameEvent::EffectResolved {
                     kind: EffectKind::Vote,
                     source_id: ability.source_id,
@@ -233,6 +244,14 @@ pub fn resolve(
             | VoterScope::AnOpponent
             | VoterScope::TargetPlayerByController
             | VoterScope::Controller => (pid, votes_per_session_for(state, pid)),
+        })
+        .map(|(pid, mut allotment)| {
+            // CR 701.38a + CR 701.38d: a voter who may vote "for up to one"
+            // choice may also decline that vote, which ends their voting.
+            if ballot == BallotObligation::Optional {
+                allotment.optional = allotment.votes;
+            }
+            (pid, allotment)
         })
         .collect();
 
@@ -1057,7 +1076,9 @@ mod tests {
             AbilityKind::Database,
             Effect::GainLife {
                 amount: QuantityExpr::Ref {
-                    qty: crate::types::ability::QuantityRef::VoteCount { choice_index: 0 },
+                    qty: crate::types::ability::QuantityRef::VoteCount {
+                        choice_index: Some(0),
+                    },
                 },
                 player: TargetFilter::Controller,
             },

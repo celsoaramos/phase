@@ -89861,6 +89861,7 @@ fn counter_gate_rebind_reaches_vote_per_choice_and_object_outcome() {
                 AbilityKind::Spell,
                 event_context_put_counter(TargetFilter::Any),
             )),
+            ballot: Default::default(),
         },
         visibility: VoteVisibility::Open,
     };
@@ -110996,7 +110997,9 @@ fn token_where_x_count_binds_the_token_pt() {
 #[test]
 fn caller_bound_count_reaches_the_first_chunk_only() {
     let bound = QuantityExpr::Ref {
-        qty: QuantityRef::VoteCount { choice_index: 0 },
+        qty: QuantityRef::VoteCount {
+            choice_index: Some(0),
+        },
     };
     let mut ctx = ParseContext {
         caller_bound_count: Some(bound.clone()),
@@ -111635,7 +111638,9 @@ fn count_slot_preserves_derived_readings() {
             &QuantityExpr::Multiply {
                 factor: 2,
                 inner: Box::new(QuantityExpr::Ref {
-                    qty: QuantityRef::VoteCount { choice_index: 0 },
+                    qty: QuantityRef::VoteCount {
+                        choice_index: Some(0)
+                    },
                 }),
             },
         ),
@@ -111659,7 +111664,9 @@ fn count_slot_preserves_derived_readings() {
             "Draw",
             "count",
             &QuantityExpr::Ref {
-                qty: QuantityRef::VoteCount { choice_index: 0 },
+                qty: QuantityRef::VoteCount {
+                    choice_index: Some(0)
+                },
             }
         ),
         "P3: {truth}"

@@ -18064,6 +18064,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                 subject: VoteSubject::Objects {
                     candidate_filter: TargetFilter::Any,
                     outcome_template: Box::new(failure()),
+                    ballot: Default::default(),
                 },
                 visibility: VoteVisibility::Open,
             },
@@ -18123,6 +18124,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                 subject: VoteSubject::Objects {
                     candidate_filter: TargetFilter::Any,
                     outcome_template: Box::new(clean()),
+                    ballot: Default::default(),
                 },
                 visibility: VoteVisibility::Open,
             },
@@ -18160,6 +18162,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                 subject: VoteSubject::Objects {
                     candidate_filter: TargetFilter::Any,
                     outcome_template: payload("vote_outcome"),
+                    ballot: Default::default(),
                 },
                 visibility: VoteVisibility::Open,
             },

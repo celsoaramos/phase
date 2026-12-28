@@ -2791,7 +2791,7 @@
     "subtitleLabel": "Elige una etiqueta para {{name}}",
     "subtitleVoteRemaining": "Emite un voto ({{count}} restantes)",
     "subtitleVote": "Emite tu voto",
-    "skipAdditionalVote": "Omitir voto adicional"
+    "skipVote": "Omitir voto"
   },
   "advance": {
     "resolve": "Resolver",

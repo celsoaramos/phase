@@ -38157,6 +38157,7 @@ fn render_net_reaches_every_nested_description_carrier() {
         subject: VoteSubject::Objects {
             candidate_filter: TargetFilter::Any,
             outcome_template: Box::new(ability("vote_outcome_template")),
+            ballot: Default::default(),
         },
         visibility: VoteVisibility::Open,
     }));
@@ -39600,7 +39601,9 @@ fn selvalas_stampede_binds_each_vote_tally_to_its_instruction() {
     };
     assert_eq!(choices, &["wild".to_string(), "free".to_string()]);
     let tally = |choice_index| QuantityExpr::Ref {
-        qty: QuantityRef::VoteCount { choice_index },
+        qty: QuantityRef::VoteCount {
+            choice_index: Some(choice_index),
+        },
     };
     let wild = &per_choice_effect[0];
     assert!(

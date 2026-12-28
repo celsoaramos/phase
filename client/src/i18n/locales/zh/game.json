@@ -2945,7 +2945,7 @@
     "subjectName": "牌手 {{number}}",
     "subtitleLabel": "为{{name}}选择一个标签",
     "subtitleVote": "投出你的一票",
-    "skipAdditionalVote": "放弃额外投票",
+    "skipVote": "放弃投票",
     "subtitleVoteRemaining": "投票（剩余{{count}}票）",
     "titleLabel": "标注牌手",
     "titleVote": "投票"

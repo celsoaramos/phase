@@ -31,8 +31,9 @@ type VoteChoice = Extract<WaitingFor, { type: "VoteChoice" }>;
  * Labeling mode is `data.actor.type === "Delegated"`.
  *
  * CR 701.38d: an optional additional vote ("you may vote an additional time")
- * can be skipped; the Skip button appears exactly when the engine's legal
- * actions include `DecideOptionalEffect { accept: false }`.
+ * or an optional vote ("votes for up to one creature") can be skipped; the
+ * Skip button appears exactly when the engine's legal actions include
+ * `DecideOptionalEffect { accept: false }`.
  *
  * Display layer only — `remaining_votes`, the running tally, and the queued
  * voter list all come straight from the engine's `WaitingFor::VoteChoice`. For
@@ -88,7 +89,7 @@ export function VoteChoiceModal({ data }: { data: VoteChoice["data"] }) {
             <ConfirmButton onClick={handleConfirm} disabled={selected === null} />
             <CancelButton
               onClick={() => dispatch({ type: "DecideOptionalEffect", data: { accept: false } })}
-              label={t("voteChoice.skipAdditionalVote")}
+              label={t("voteChoice.skipVote")}
             />
           </div>
         ) : (
