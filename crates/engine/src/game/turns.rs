@@ -4792,7 +4792,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::CantCauseSacrificeOrExile { .. }
         | StaticMode::CantCauseForcedAction { .. }
         | StaticMode::CastWithFlash
-        | StaticMode::GrantsExtraVote
+        | StaticMode::GrantsExtraVote { .. }
         | StaticMode::GrantsExtraVillainousChoice
         | StaticMode::CastWithKeyword { .. }
         | StaticMode::CastWithAlternativeCost { .. }

@@ -431,6 +431,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
             PlayerFilter::Controller
             | PlayerFilter::Opponent
             | PlayerFilter::DefendingPlayer
+            | PlayerFilter::ActivePlayer
             | PlayerFilter::OpponentLostLife
             | PlayerFilter::OpponentGainedLife
             | PlayerFilter::HasLostTheGame
@@ -452,6 +453,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
             | PlayerFilter::OpponentOfTriggeringPlayer
             | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
             | PlayerFilter::VotedFor { .. }
+            | PlayerFilter::VotedRelativeToController { .. }
             | PlayerFilter::ParentObjectTargetController
             | PlayerFilter::ChosenPlayer { .. }
             | PlayerFilter::ParentObjectTargetOwner
@@ -543,8 +545,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
-        | QuantityRef::CoinFlipsWon
-        | QuantityRef::CoinFlipsLost
+        | QuantityRef::CoinFlips { .. }
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
@@ -565,7 +566,8 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::TargetCount { .. }
-        | QuantityRef::VoteCount { .. } => false,
+        | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. } => false,
         // Mirrors `ManaSpentToCast`: a `SelfObject` scope names the entrant.
         QuantityRef::CommanderCastFromCommandZoneCount { commander, .. } => {
             *commander == Some(CastManaObjectScope::SelfObject)

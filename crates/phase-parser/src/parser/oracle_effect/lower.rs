@@ -7443,9 +7443,7 @@ pub(super) fn consolidate_die_and_coin_defs(defs: &mut Vec<AbilityDefinition>, _
 fn counts_won_flips(def: &AbilityDefinition) -> bool {
     let mut reads = false;
     let mut visit = |expr: &QuantityExpr| {
-        reads |= expr.any_ref(&mut |qty| {
-            matches!(qty, QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost)
-        });
+        reads |= expr.any_ref(&mut |qty| matches!(qty, QuantityRef::CoinFlips { .. }));
     };
     if let Some(repeat_for) = &def.repeat_for {
         visit(repeat_for);
@@ -8558,11 +8556,45 @@ pub(super) fn strip_player_scope_subject_with_discard_antecedent(
     if let Some((scope, stripped)) = strip_dative_player_counter_subject(text) {
         return (Some(scope), stripped);
     }
+    if let Some((scope, stripped)) =
+        strip_controller_and_each_player_subject(text, discard_antecedent_in_scope)
+    {
+        return (Some(scope), stripped);
+    }
     strip_each_player_subject_with_discard_antecedent(
         text,
         target_anchor_in_scope,
         discard_antecedent_in_scope,
     )
+}
+
+/// CR 109.5 + CR 608.2c: "you and each <population> <verb>" — the controller
+/// joins the player set an "each <population>" subject names, and every member
+/// performs the instruction for themself (Model of Unity: "you and each
+/// opponent who voted for a choice you voted for may scry 2"). The population,
+/// with any relative clause, is read by the same "each …" subject authority;
+/// only an "each" population joins, so "you and target opponent …" keeps its
+/// own (distributive) route.
+fn strip_controller_and_each_player_subject(
+    text: &str,
+    discard_antecedent_in_scope: bool,
+) -> Option<(PlayerFilter, String)> {
+    let lower = text.to_lowercase();
+    let ((), rest) = nom_on_lower(text, &lower, |i| {
+        value((), terminated(tag("you and "), peek(tag("each ")))).parse(i)
+    })?;
+    let (scope, stripped) =
+        strip_each_player_subject_with_discard_antecedent(rest, false, discard_antecedent_in_scope);
+    let member = scope?;
+    if matches!(member, PlayerFilter::Controller | PlayerFilter::All) {
+        return None;
+    }
+    Some((
+        PlayerFilter::AnyOf {
+            filters: vec![PlayerFilter::Controller, member],
+        },
+        stripped,
+    ))
 }
 
 /// CR 108.3 + CR 109.5: "~'s owner draws a card" (Pendant of Prosperity) — the
@@ -10084,6 +10116,7 @@ fn strip_performed_action_this_way_clause(
         PlayerFilter::All => PlayerRelation::All,
         PlayerFilter::Controller
         | PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::HasLostTheGame
@@ -10106,6 +10139,7 @@ fn strip_performed_action_this_way_clause(
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
         | PlayerFilter::VotedFor { .. }
+        | PlayerFilter::VotedRelativeToController { .. }
         | PlayerFilter::ParentObjectTargetController
         | PlayerFilter::ControlsCount { .. }
         | PlayerFilter::PlayerAttribute { .. }
@@ -10123,6 +10157,9 @@ fn strip_performed_action_this_way_clause(
     // controlled a <type> sacrificed this way" quantity reads.
     if let Some((possessor, verb_phrase)) = strip_who_sacrificed_this_way(relation, rest) {
         return Some((possessor, verb_phrase));
+    }
+    if let Some((voters, verb_phrase)) = strip_who_voted_relative_to_you(relation, rest) {
+        return Some((voters, verb_phrase));
     }
     if let Some((possessor, verb_phrase)) = strip_who_controlled_one_of_those(relation, rest) {
         return Some((possessor, verb_phrase));
@@ -10145,6 +10182,34 @@ fn strip_performed_action_this_way_clause(
     Some((
         PlayerFilter::PerformedActionThisWay { relation, action },
         verb_phrase.to_string(),
+    ))
+}
+
+/// CR 701.38 + CR 603.2: "<population> who voted for a choice you voted for
+/// <verb …>" (Erestor of the Council, Model of Unity) / "… a choice you didn't
+/// vote for <verb …>" (Grudge Keeper) — the players whose ballots in the vote
+/// that just ended share, or don't share, a choice with the controller's.
+/// Read by a "Whenever players finish voting" trigger from that vote's ballots.
+fn strip_who_voted_relative_to_you(
+    relation: crate::types::ability::PlayerRelation,
+    rest: &str,
+) -> Option<(PlayerFilter, String)> {
+    let lower = rest.to_lowercase();
+    let (after, agreement) = terminated(
+        crate::parser::oracle_quantity::parse_who_voted_relative_to_you,
+        tag(" "),
+    )
+    .parse(lower.as_str())
+    .ok()?;
+    if after.is_empty() {
+        return None;
+    }
+    Some((
+        PlayerFilter::VotedRelativeToController {
+            relation,
+            agreement,
+        },
+        rest[rest.len() - after.len()..].to_string(),
     ))
 }
 
@@ -20427,8 +20492,8 @@ mod tests {
     }
 
     // CR 406.2 + CR 610.3: end-to-end — the owner-of-exiled return clause lowers
-    // to PutAtLibraryPosition with target ExiledBySource and Bottom position (the
-    // "that card" anaphor rebinds to the source-linked exile pool).
+    // to PutAtLibraryPosition with the owner's linked exiled cards and Bottom
+    // position (the "that card" anaphor rebinds to the source-linked exile pool).
     #[test]
     fn owner_of_each_card_exiled_lowers_to_bottom_of_library() {
         use crate::types::ability::{LibraryPosition, TargetFilter};
@@ -20441,9 +20506,10 @@ mod tests {
                 ref target,
                 position: LibraryPosition::Bottom,
                 ..
-            } => assert!(
-                matches!(target, TargetFilter::ExiledBySource),
-                "expected ExiledBySource target, got {target:?}"
+            } => assert_eq!(
+                *target,
+                crate::parser::oracle_nom::quantity::linked_exile_owned_filter(),
+                "expected the owner's linked exiled cards"
             ),
             ref other => panic!("expected PutAtLibraryPosition(Bottom), got {other:?}"),
         }

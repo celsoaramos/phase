@@ -704,12 +704,11 @@ fn prevention_bare_target_creature_source_lowers_to_the_source_shield() {
     );
 }
 
-/// B2/U3d: a free batch play with NO stated duration (Vault 112) has no
-/// window to share, so it refuses honestly.
+/// B2/U3d + CR 608.2g + CR 305.2a: a free batch play with NO stated duration
+/// (Vault 112) plays one of the cards as the instruction resolves, a land
+/// among them included, so the chapter parses with no gap.
 #[test]
-fn free_one_of_batch_grants_refuse_honestly() {
-    // Vault 112 only (single shape — no loop: the Ozai free+stated sibling
-    // promotes per U3d, so it no longer belongs in this refusal pin).
+fn free_one_of_batch_play_resolves_now() {
     let card = "Vault 112";
     let text = "III — Pay any amount of {E}. If you paid one or more {E} this way, shuffle your library, then exile that many cards from the top. You may play one of those cards without paying its mana cost.";
     let (keywords, types, subtypes): (&[&str], &[&str], &[&str]) =
@@ -723,8 +722,8 @@ fn free_one_of_batch_grants_refuse_honestly() {
     );
     let gaps = outer_gap_names(&parsed);
     assert!(
-        gaps.iter().any(|gap| gap == "bounded_batch_cast"),
-        "{card}: the free batch play must refuse as bounded_batch_cast, got {gaps:?}: {parsed:#?}"
+        gaps.is_empty(),
+        "{card}: the free batch play resolves now, got {gaps:?}: {parsed:#?}"
     );
     let face = CardFace {
         name: card.to_string(),
@@ -737,7 +736,7 @@ fn free_one_of_batch_grants_refuse_honestly() {
         ..Default::default()
     };
     assert!(
-        card_face_has_unimplemented_parts(&face),
-        "{card}: must stay red: {face:#?}"
+        !card_face_has_unimplemented_parts(&face),
+        "{card}: has no unimplemented part: {face:#?}"
     );
 }

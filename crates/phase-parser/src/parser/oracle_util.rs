@@ -6957,7 +6957,9 @@ mod tests {
     #[test]
     fn count_slot_caller_bound_cells() {
         let bound = QuantityExpr::Ref {
-            qty: QuantityRef::VoteCount { choice_index: 0 },
+            qty: QuantityRef::VoteCount {
+                choice_index: Some(0),
+            },
         };
         let mut ctx = ParseContext {
             caller_bound_count: Some(bound.clone()),

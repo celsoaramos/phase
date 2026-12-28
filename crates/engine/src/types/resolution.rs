@@ -250,10 +250,13 @@ pub enum PendingCoinFlipKind {
     Exactly { remaining: u32 },
     /// CR 705.2 + CR 608.2c: flips won so far in this run, before the paused one. Their
     /// rewards are still owed: they are paid after the losing flip. `stop` says
-    /// whether the flipper may also end the run after a won flip.
+    /// whether the flipper may also end the run after a won flip; `limit`, the
+    /// most coins the run flips ("N times or until you lose a flip").
     UntilLoss {
         wins_so_far: u32,
         stop: CoinFlipStop,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
     },
 }
 
@@ -382,6 +385,8 @@ enum PendingCoinFlipKindWire {
         wins_so_far: u32,
         #[serde(default)]
         stop: CoinFlipStop,
+        #[serde(default)]
+        limit: Option<u32>,
     },
     /// Legacy single flip: the same resume behaviour as `Exactly { remaining: 0 }`.
     Single,
@@ -412,12 +417,19 @@ impl From<PendingCoinFlipKindWire> for PendingCoinFlipKind {
             PendingCoinFlipKindWire::Exactly { remaining }
             | PendingCoinFlipKindWire::FlipN { remaining } => Self::Exactly { remaining },
             PendingCoinFlipKindWire::Single => Self::Exactly { remaining: 0 },
-            PendingCoinFlipKindWire::UntilLoss { wins_so_far, stop } => {
-                Self::UntilLoss { wins_so_far, stop }
-            }
+            PendingCoinFlipKindWire::UntilLoss {
+                wins_so_far,
+                stop,
+                limit,
+            } => Self::UntilLoss {
+                wins_so_far,
+                stop,
+                limit,
+            },
             PendingCoinFlipKindWire::UntilLose { wins_so_far } => Self::UntilLoss {
                 wins_so_far,
                 stop: CoinFlipStop::OnLoss,
+                limit: None,
             },
         }
     }
@@ -12713,14 +12725,16 @@ mod tests {
             read(serde_json::json!({ "UntilLose": { "wins_so_far": 0 } })),
             PendingCoinFlipKind::UntilLoss {
                 wins_so_far: 0,
-                stop: CoinFlipStop::OnLoss
+                stop: CoinFlipStop::OnLoss,
+                limit: None,
             }
         );
         assert_eq!(
             read(serde_json::json!({ "UntilLose": { "wins_so_far": 3 } })),
             PendingCoinFlipKind::UntilLoss {
                 wins_so_far: 3,
-                stop: CoinFlipStop::OnLoss
+                stop: CoinFlipStop::OnLoss,
+                limit: None,
             }
         );
 
@@ -12730,6 +12744,12 @@ mod tests {
             PendingCoinFlipKind::UntilLoss {
                 wins_so_far: 7,
                 stop: CoinFlipStop::OnLoss,
+                limit: None,
+            },
+            PendingCoinFlipKind::UntilLoss {
+                wins_so_far: 1,
+                stop: CoinFlipStop::OnLoss,
+                limit: Some(3),
             },
         ] {
             let written = serde_json::to_value(&kind).expect("current kind serializes");

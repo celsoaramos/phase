@@ -1,4 +1,6 @@
-use crate::types::ability::{Effect, EffectError, EffectKind, ResolvedAbility, TargetRef};
+use crate::types::ability::{
+    Effect, EffectError, EffectKind, ResolvedAbility, TargetFilter, TargetRef,
+};
 use crate::types::events::GameEvent;
 use crate::types::game_state::{GameState, ScheduledTurnControl};
 
@@ -8,9 +10,10 @@ pub fn resolve(
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
     let Effect::ControlNextTurn {
+        target,
         grant_extra_turn_after,
         window,
-        ..
+        controller,
     } = &ability.effect
     else {
         return Err(EffectError::MissingParam(
@@ -18,16 +21,33 @@ pub fn resolve(
         ));
     };
 
-    let Some(TargetRef::Player(target_player)) = ability.targets.first() else {
+    // CR 608.2c: a declared player slot named by an earlier clause ("the
+    // second player", Cruel Entertainment) is read from its own slot; any other
+    // filter is this effect's own announced player target.
+    let target_player = if matches!(target, TargetFilter::ParentTargetSlot { .. }) {
+        super::resolve_player_for_context_ref(state, ability, target)
+    } else {
+        match ability.targets.first() {
+            Some(TargetRef::Player(player)) => Some(*player),
+            _ => None,
+        }
+    };
+    let Some(target_player) = target_player else {
         return Err(EffectError::InvalidParam(
             "ControlNextTurn requires a player target".into(),
         ));
+    };
+    // CR 723.1 + CR 723.5: the player who gains control — the ability's
+    // controller unless the text names another player. CR 608.2b: an illegal
+    // (or departed) named controller leaves nobody to gain control.
+    let Some(controller) = super::resolve_player_for_context_ref(state, ability, controller) else {
+        return Ok(());
     };
 
     // CR 805.8: With shared team turns, controlling a player means controlling
     // that player's team; store the team's seat-order representative as anchor.
     let target_player =
-        crate::game::topology::normalize_shared_turn_recipient(state, *target_player);
+        crate::game::topology::normalize_shared_turn_recipient(state, target_player);
     // CR 723.1a: player-controlling effects overwrite one another by creation
     // time, so retain provenance when this resolved effect is scheduled.
     let timestamp = state.next_timestamp();
@@ -64,7 +84,7 @@ pub fn resolve(
     });
     state.scheduled_turn_controls.push(ScheduledTurnControl {
         target_player,
-        controller: ability.controller,
+        controller,
         timestamp,
         grant_extra_turn_after: *grant_extra_turn_after,
         // CR 723.1 / CR 723.2: schedule under the parsed window. Deduplication
@@ -108,6 +128,7 @@ mod tests {
                 target: crate::types::ability::TargetFilter::Player,
                 grant_extra_turn_after: true,
                 window: ControlWindow::NextTurn,
+                controller: crate::types::ability::TargetFilter::Controller,
             },
             vec![TargetRef::Player(PlayerId(1))],
             ObjectId(100),
@@ -148,6 +169,7 @@ mod tests {
                 target: crate::types::ability::TargetFilter::Player,
                 grant_extra_turn_after: false,
                 window: ControlWindow::NextCombatPhase,
+                controller: crate::types::ability::TargetFilter::Controller,
             },
             vec![TargetRef::Player(PlayerId(1))],
             ObjectId(100),
@@ -214,6 +236,7 @@ mod tests {
                 target: crate::types::ability::TargetFilter::Player,
                 grant_extra_turn_after: false,
                 window: ControlWindow::NextTurn,
+                controller: crate::types::ability::TargetFilter::Controller,
             },
             vec![TargetRef::Player(PlayerId(1))],
             ObjectId(100),
@@ -236,6 +259,7 @@ mod tests {
                 target: crate::types::ability::TargetFilter::Player,
                 grant_extra_turn_after: false,
                 window: ControlWindow::NextTurn,
+                controller: crate::types::ability::TargetFilter::Controller,
             },
             vec![TargetRef::Player(PlayerId(1))],
             ObjectId(100),

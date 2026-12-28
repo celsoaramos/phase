@@ -20845,6 +20845,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::StartingLifeTotal { player }
         | QuantityRef::StartingDeckSize { player }
         | QuantityRef::GraveyardSize { player, .. }
+        | QuantityRef::VotesReceived { player }
         | QuantityRef::LifeLost { player, .. }
         | QuantityRef::LifeGainedThisTurn { player }
         | QuantityRef::PartySize { player }
@@ -21042,7 +21043,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         }
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. }
         | QuantityRef::TimesCostPaidThisResolution
         // CR 608.2c: the secret-number ledger is populated BY the
         // resolution that ran the choice (Wheel of Misfortune, Menacing Ogre) and
@@ -21883,6 +21884,7 @@ pub(crate) fn player_filter_binding_diverges(player: &PlayerFilter, reader: Bind
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::VotedFor { .. }
+        | PlayerFilter::VotedRelativeToController { .. }
         | PlayerFilter::TrackedSetPossessor { .. }
         // CR 603.2: unlike `ControllerRef::TriggeringPlayer`, these read
         // `state.current_trigger_event` DIRECTLY, with no detection-time
@@ -21953,6 +21955,8 @@ pub(crate) fn player_filter_binding_diverges(player: &PlayerFilter, reader: Bind
         | PlayerFilter::All
         | PlayerFilter::HasLostTheGame
         | PlayerFilter::HighestSpeed
+        // CR 102.1: the active player is global game state.
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
@@ -25820,6 +25824,8 @@ fn evaluate_trigger_condition_with_source(
             PlayerFilter::TriggeringSourceController => trigger_event
                 .and_then(|e| crate::game::targeting::event_referent_controller(state, e))
                 .is_some_and(|p| super::players::is_turn_player(state, p)),
+            // CR 102.1: it is always the active player's turn.
+            PlayerFilter::ActivePlayer => true,
             // Set-valued / action-result / no-turn-binding variants: no natural
             // "whose turn" semantic. Fail-closed.
             PlayerFilter::DefendingPlayer
@@ -25848,6 +25854,7 @@ fn evaluate_trigger_condition_with_source(
             | PlayerFilter::ZoneChangedThisWay
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::VotedFor { .. }
+            | PlayerFilter::VotedRelativeToController { .. }
             | PlayerFilter::OwnersOfCardsExiledBySource
             | PlayerFilter::SourceOwner
             | PlayerFilter::ParentObjectTargetController

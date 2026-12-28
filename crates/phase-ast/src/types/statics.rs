@@ -1248,6 +1248,19 @@ fn is_single_blocker(n: &u32) -> bool {
     *n == 1
 }
 
+/// CR 701.38d: whether a player granted an additional vote must cast it or may
+/// decline it. "While voting, you may vote an additional time" (Tivit, Seller of
+/// Secrets; Ballot Broker; The Valeyard) is `May`; "While voting, you get an
+/// additional vote" (Brago's Representative) is `Must`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ExtraVoteObligation {
+    /// The player chooses, as they vote, whether to cast the additional vote.
+    #[default]
+    May,
+    /// The additional vote is always cast.
+    Must,
+}
+
 /// All static ability modes from Forge's static ability registry.
 /// Matched case-sensitively against Forge mode strings.
 /// CR 508.1 / CR 509.1: the two combat declarations a player makes as a
@@ -1484,7 +1497,14 @@ pub enum StaticMode {
     /// time the player would otherwise have voted). It does *not* feed into
     /// layer 7 — there is no continuous P/T or keyword grant; the static is a
     /// pure "session-start +1 votes" signal.
-    GrantsExtraVote,
+    ///
+    /// `obligation` says whether the additional vote may be declined ("you may
+    /// vote an additional time") or must be cast ("you get an additional vote" —
+    /// Brago's Representative).
+    GrantsExtraVote {
+        #[serde(default)]
+        obligation: ExtraVoteObligation,
+    },
     /// CR 701.55c: A replacement effect causes an opponent who would face a
     /// villainous choice to face that choice some number of additional times
     /// (The Valeyard — "If an opponent would face a villainous choice, they face
@@ -3267,7 +3287,7 @@ impl StaticMode {
             }
             StaticMode::CantCauseForcedAction { .. } => StaticModeKind::CantCauseForcedAction,
             StaticMode::CastWithFlash => StaticModeKind::CastWithFlash,
-            StaticMode::GrantsExtraVote => StaticModeKind::GrantsExtraVote,
+            StaticMode::GrantsExtraVote { .. } => StaticModeKind::GrantsExtraVote,
             StaticMode::GrantsExtraVillainousChoice => StaticModeKind::GrantsExtraVillainousChoice,
             StaticMode::CastWithKeyword { .. } => StaticModeKind::CastWithKeyword,
             StaticMode::CastWithAlternativeCost { .. } => StaticModeKind::CastWithAlternativeCost,
@@ -3467,7 +3487,7 @@ impl StaticMode {
             | StaticMode::CantCauseSacrificeOrExile { .. }
             | StaticMode::CantCauseForcedAction { .. }
             | StaticMode::CastWithFlash
-            | StaticMode::GrantsExtraVote
+            | StaticMode::GrantsExtraVote { .. }
             | StaticMode::GrantsExtraVillainousChoice
             | StaticMode::CastWithKeyword { .. }
             | StaticMode::CastWithAlternativeCost { .. }
@@ -3711,6 +3731,7 @@ impl Hash for StaticMode {
             StaticMode::AttachmentRestriction { .. } => {} // TargetFilter does not implement Hash; discriminant only
             StaticMode::CantBeBlockedByMoreThan { max } => max.hash(state),
             StaticMode::AdditionalLandDrop { count } => count.hash(state),
+            StaticMode::GrantsExtraVote { obligation } => obligation.hash(state),
             StaticMode::StepEndUnspentMana { filter, action } => {
                 filter.hash(state);
                 action.hash(state);
@@ -3899,7 +3920,7 @@ impl StaticMode {
             | StaticMode::CantCauseSacrificeOrExile { .. }
             | StaticMode::CantCauseForcedAction { .. }
             | StaticMode::CastWithFlash
-            | StaticMode::GrantsExtraVote
+            | StaticMode::GrantsExtraVote { .. }
             | StaticMode::GrantsExtraVillainousChoice
             | StaticMode::CastWithKeyword { .. }
             | StaticMode::CastWithAlternativeCost { .. }
@@ -4078,7 +4099,12 @@ impl fmt::Display for StaticMode {
                 write!(f, "SuppressTriggers({})", parts.join("+"))
             }
             StaticMode::CastWithFlash => write!(f, "CastWithFlash"),
-            StaticMode::GrantsExtraVote => write!(f, "GrantsExtraVote"),
+            StaticMode::GrantsExtraVote {
+                obligation: ExtraVoteObligation::May,
+            } => write!(f, "GrantsExtraVote"),
+            StaticMode::GrantsExtraVote {
+                obligation: ExtraVoteObligation::Must,
+            } => write!(f, "GrantsExtraVote(Must)"),
             StaticMode::GrantsExtraVillainousChoice => {
                 write!(f, "GrantsExtraVillainousChoice")
             }
@@ -5190,7 +5216,12 @@ impl FromStr for StaticMode {
                 StaticMode::DrawsDuringEachOtherPlayersDrawStep
             }
             // CR 701.38d: "While voting, you may vote an additional time."
-            "GrantsExtraVote" => StaticMode::GrantsExtraVote,
+            "GrantsExtraVote" => StaticMode::GrantsExtraVote {
+                obligation: ExtraVoteObligation::May,
+            },
+            "GrantsExtraVote(Must)" => StaticMode::GrantsExtraVote {
+                obligation: ExtraVoteObligation::Must,
+            },
             // CR 701.55c: "If an opponent would face a villainous choice, they
             // face that choice an additional time." (The Valeyard)
             "GrantsExtraVillainousChoice" => StaticMode::GrantsExtraVillainousChoice,
@@ -5579,6 +5610,18 @@ where
             if s == "CantBeTargeted" {
                 return Ok(StaticMode::CantBeTargeted {
                     who: ProhibitionScope::AllPlayers,
+                });
+            }
+            // CR 701.38d: released writers persisted both extra-vote statics
+            // ("you may vote an additional time" and "you get an additional
+            // vote") as the bare unit string "GrantsExtraVote", and their
+            // runtime cast every allocated ballot. Restore it as the mandatory
+            // form so a saved game keeps the vote count it was saved with —
+            // the same save-compatibility decision as "CantBeTargeted" above;
+            // regenerated card data carries the printed obligation.
+            if s == "GrantsExtraVote" {
+                return Ok(StaticMode::GrantsExtraVote {
+                    obligation: ExtraVoteObligation::Must,
                 });
             }
             // Try the derived deserializer so all known unit variants
@@ -6390,7 +6433,12 @@ mod tests {
             },
             StaticMode::MustAttackAwayFromSource,
             StaticMode::MustAttackIfControllerAttacks,
-            StaticMode::GrantsExtraVote,
+            StaticMode::GrantsExtraVote {
+                obligation: ExtraVoteObligation::May,
+            },
+            StaticMode::GrantsExtraVote {
+                obligation: ExtraVoteObligation::Must,
+            },
             // CR 118.9: data-carrying ManaCost — serde must preserve {0} and {WUBRG}.
             StaticMode::CastWithAlternativeCost {
                 cost: AbilityCost::Mana {
@@ -6505,9 +6553,9 @@ mod tests {
             StaticMode::Other("FutureUnknownVariant".to_string())
         );
         // Known variant still deserializes correctly.
-        let json2 = r#"{"mode":"GrantsExtraVote"}"#;
+        let json2 = r#"{"mode":"GrantsExtraVillainousChoice"}"#;
         let w2: Wrapper = serde_json::from_str(json2).unwrap();
-        assert_eq!(w2.mode, StaticMode::GrantsExtraVote);
+        assert_eq!(w2.mode, StaticMode::GrantsExtraVillainousChoice);
     }
 
     /// CR 611.2: the grafted `Fixed` required defender serializes to the canonical

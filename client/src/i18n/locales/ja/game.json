@@ -1545,6 +1545,8 @@
     "eachPlayerCopyChosen": {
       "singleTitle": "コピーするクリーチャーを1体選択",
       "singlePrompt": "選んだクリーチャーをコピーします。",
+      "gainControlTitle": "コントロールを得るクリーチャーを選ぶ",
+      "gainControlPrompt": "選んだクリーチャーのコントロールを得ます。",
       "title": "コピーするクリーチャーを選択",
       "prompt": "最初に選んだクリーチャーをコピーします。2体目も選んだ場合、そのパワーに等しい数の+1/+1カウンターをコピーの上に置きます。",
       "confirm": "確認",
@@ -2810,7 +2812,8 @@
     "titleVote": "投票",
     "subtitleLabel": "{{name}}のラベルを選択",
     "subtitleVoteRemaining": "投票する（残り{{count}}）",
-    "subtitleVote": "投票する"
+    "subtitleVote": "投票する",
+    "skipVote": "投票をしない"
   },
   "advance": {
     "resolve": "解決",

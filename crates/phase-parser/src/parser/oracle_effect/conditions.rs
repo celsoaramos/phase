@@ -12326,6 +12326,10 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
         return Some(condition);
     }
 
+    if let Some(condition) = parse_paid_amount_this_way_condition(lower.as_str()) {
+        return Some(condition);
+    }
+
     if let Some(condition) = parse_counters_put_this_way_condition(lower.as_str()) {
         return Some(condition);
     }
@@ -13825,6 +13829,29 @@ fn parse_excess_damage_subject(input: &str) -> OracleResult<'_, &str> {
     .parse(input)
 }
 
+/// CR 107.1c + CR 107.3f + CR 608.2c: "you paid one or more {E} this way" —
+/// the amount the preceding "pay any amount of …" instruction paid, announced
+/// as X for the instructions after it, is at least one (Vault 112: Sadistic
+/// Simulation).
+fn parse_paid_amount_this_way_condition(lower: &str) -> Option<AbilityCondition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("you paid one or more "),
+        alt((tag("{e}"), tag("life"))),
+        tag(" this way"),
+    ))
+    .parse(lower)
+    .ok()?;
+    Some(AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::Variable {
+                name: "X".to_string(),
+            },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    })
+}
+
 /// CR 608.2c + CR 122.1: "no [kind] counters were removed this way" / "one or
 /// more [kind] counters were removed this way" gate the next instruction on the
 /// count the preceding `RemoveCounter` reported — the same
@@ -14318,7 +14345,9 @@ fn parse_coin_flip_tally_condition(lower: &str) -> Option<AbilityCondition> {
                 ),
                 |n| AbilityCondition::QuantityCheck {
                     lhs: QuantityExpr::Ref {
-                        qty: QuantityRef::CoinFlipsWon,
+                        qty: QuantityRef::CoinFlips {
+                            result: Some(crate::types::ability::CoinFlipResult::Won),
+                        },
                     },
                     comparator: Comparator::GE,
                     rhs: QuantityExpr::Fixed {
@@ -14331,6 +14360,20 @@ fn parse_coin_flip_tally_condition(lower: &str) -> Option<AbilityCondition> {
                     result: crate::types::ability::CoinFlipResult::Lost,
                 },
                 alt((tag("lose a flip"), tag("lost a flip"))),
+            ),
+            // CR 705.2: "if you win all the flips" (Squee's Revenge) — no flip
+            // of this resolution was lost.
+            value(
+                AbilityCondition::QuantityCheck {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::CoinFlips {
+                            result: Some(crate::types::ability::CoinFlipResult::Lost),
+                        },
+                    },
+                    comparator: Comparator::EQ,
+                    rhs: QuantityExpr::Fixed { value: 0 },
+                },
+                (alt((tag("win all "), tag("won all "))), tag("the flips")),
             ),
             // CR 705.2: "if you won five flips this way" (Yusri, Fortune's
             // Flame) — exactly that many of this resolution's flips were won.
@@ -14345,7 +14388,9 @@ fn parse_coin_flip_tally_condition(lower: &str) -> Option<AbilityCondition> {
                 ),
                 |n| AbilityCondition::QuantityCheck {
                     lhs: QuantityExpr::Ref {
-                        qty: QuantityRef::CoinFlipsWon,
+                        qty: QuantityRef::CoinFlips {
+                            result: Some(crate::types::ability::CoinFlipResult::Won),
+                        },
                     },
                     comparator: Comparator::EQ,
                     rhs: QuantityExpr::Fixed {

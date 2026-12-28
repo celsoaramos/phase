@@ -19,13 +19,13 @@
 //! sub-effects.
 
 use crate::types::ability::{
-    AbilityDefinition, ControllerRef, Effect, EffectError, EffectKind, QuantityExpr,
-    ResolvedAbility, TargetRef, TieResolution, VoteSubject, VoteTally, VoterScope,
+    AbilityDefinition, BallotObligation, ControllerRef, Effect, EffectError, EffectKind,
+    QuantityExpr, ResolvedAbility, TargetRef, TieResolution, VoteSubject, VoteTally, VoterScope,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
     GameState, PendingContinuation, PendingVoteBallotIteration, PendingVoteChoice, VoteActor,
-    WaitingFor,
+    VoteAllotment, WaitingFor,
 };
 use crate::types::identifiers::ObjectId;
 use crate::types::player::PlayerId;
@@ -72,98 +72,128 @@ pub fn resolve(
     // Room) enumerate matching battlefield objects at resolution: the options
     // are those objects' names, `candidate_objects` holds their ids, and the
     // winner(s) drive `outcome_template` once each.
-    let (options, option_labels, candidate_objects, outcome_template, per_choice_effect) =
-        match subject {
-            VoteSubject::Named => {
-                // Parser invariant: one sub-effect per choice. Surfaced as a
-                // hard error so misparses fail fast rather than silently
-                // dropping ballots.
-                if choices.len() != per_choice_effect.len() {
-                    return Err(EffectError::InvalidParam(format!(
-                        "Effect::Vote choices/per_choice_effect length mismatch: {} vs {}",
-                        choices.len(),
-                        per_choice_effect.len()
-                    )));
-                }
-                if choices.is_empty() {
-                    return Err(EffectError::InvalidParam(
-                        "Effect::Vote requires at least one choice".into(),
-                    ));
-                }
-                // Display labels: title-case each choice for the modal. Engine
-                // compares votes against the lowercase canonical `choices`.
-                let option_labels: Vec<String> =
-                    choices.iter().map(|c| title_case_word(c)).collect();
-                (
-                    choices.clone(),
-                    option_labels,
-                    crate::im::Vector::new(),
-                    None,
-                    per_choice_effect.clone(),
-                )
+    // CR 701.38a: an object vote "for up to one" of its candidates lets each
+    // voter cast no vote; every other vote is cast by each voter.
+    let ballot = match subject {
+        VoteSubject::Objects { ballot, .. } => *ballot,
+        VoteSubject::Named | VoteSubject::Players { .. } => BallotObligation::Required,
+    };
+    let (
+        options,
+        option_labels,
+        candidate_objects,
+        outcome_template,
+        per_choice_effect,
+        candidate_players,
+    ) = match subject {
+        VoteSubject::Named => {
+            // Parser invariant: one sub-effect per choice. Surfaced as a
+            // hard error so misparses fail fast rather than silently
+            // dropping ballots.
+            if choices.len() != per_choice_effect.len() {
+                return Err(EffectError::InvalidParam(format!(
+                    "Effect::Vote choices/per_choice_effect length mismatch: {} vs {}",
+                    choices.len(),
+                    per_choice_effect.len()
+                )));
             }
-            VoteSubject::Objects {
-                candidate_filter,
-                outcome_template,
-            } => {
-                // CR 701.38b: enumerate the candidate objects relative to the
-                // vote's controller ("a permanent you don't control" is the
-                // controller's perspective). CR 608.2c: with no eligible
-                // objects there is nothing to vote for, so the effect does as
-                // much as possible — no vote occurs.
-                let ctx = crate::game::filter::FilterContext::from_source_with_controller(
-                    ability.source_id,
-                    controller,
-                );
-                // CR 701.38b: the candidates are the objects in the zone the
-                // filter names — the battlefield unless it says otherwise
-                // ("an artifact, creature, or enchantment card in your
-                // graveyard" — Custodi Squire).
-                let zone = candidate_filter
-                    .extract_in_zone()
-                    .unwrap_or(crate::types::zones::Zone::Battlefield);
-                let candidates: Vec<ObjectId> =
-                    crate::game::targeting::zone_object_ids(state, zone)
-                        .into_iter()
-                        .filter(|id| {
-                            crate::game::filter::matches_target_filter(
-                                state,
-                                *id,
-                                candidate_filter,
-                                &ctx,
-                            )
-                        })
-                        .collect();
-                if candidates.is_empty() {
-                    events.push(GameEvent::EffectResolved {
-                        kind: EffectKind::Vote,
-                        source_id: ability.source_id,
-                        subject: None,
-                    });
-                    return Ok(());
-                }
-                let option_labels: Vec<String> = candidates
-                    .iter()
-                    .map(|id| {
-                        state
-                            .objects
-                            .get(id)
-                            .map(|o| o.name.clone())
-                            .unwrap_or_default()
-                    })
-                    .collect();
-                let options: Vec<String> = option_labels.iter().map(|n| n.to_lowercase()).collect();
-                let candidate_objects: crate::im::Vector<ObjectId> =
-                    candidates.iter().copied().collect();
-                (
-                    options,
-                    option_labels,
-                    candidate_objects,
-                    Some(outcome_template.clone()),
-                    Vec::new(),
-                )
+            if choices.is_empty() {
+                return Err(EffectError::InvalidParam(
+                    "Effect::Vote requires at least one choice".into(),
+                ));
             }
-        };
+            // Display labels: title-case each choice for the modal. Engine
+            // compares votes against the lowercase canonical `choices`.
+            let option_labels: Vec<String> = choices.iter().map(|c| title_case_word(c)).collect();
+            (
+                choices.clone(),
+                option_labels,
+                crate::im::Vector::new(),
+                None,
+                per_choice_effect.clone(),
+                None,
+            )
+        }
+        VoteSubject::Objects {
+            candidate_filter,
+            outcome_template,
+            ballot: _,
+        } => {
+            // CR 701.38b: enumerate the candidate objects relative to the
+            // vote's controller ("a permanent you don't control" is the
+            // controller's perspective). CR 608.2c: with no eligible
+            // objects there is nothing to vote for, so the effect does as
+            // much as possible — no vote occurs.
+            let ctx = crate::game::filter::FilterContext::from_source_with_controller(
+                ability.source_id,
+                controller,
+            );
+            // CR 701.38b: the candidates are the objects in the zone the
+            // filter names — the battlefield unless it says otherwise
+            // ("an artifact, creature, or enchantment card in your
+            // graveyard" — Custodi Squire).
+            let zone = candidate_filter
+                .extract_in_zone()
+                .unwrap_or(crate::types::zones::Zone::Battlefield);
+            let candidates: Vec<ObjectId> = crate::game::targeting::zone_object_ids(state, zone)
+                .into_iter()
+                .filter(|id| {
+                    crate::game::filter::matches_target_filter(state, *id, candidate_filter, &ctx)
+                })
+                .collect();
+            if candidates.is_empty() {
+                // CR 608.2c: a vote with nothing to vote for casts no ballots,
+                // so the instructions that follow read an empty tally ("If no
+                // creature got votes").
+                state.last_vote_ballots = crate::im::Vector::new();
+                events.push(GameEvent::EffectResolved {
+                    kind: EffectKind::Vote,
+                    source_id: ability.source_id,
+                    subject: None,
+                });
+                return Ok(());
+            }
+            let option_labels: Vec<String> = candidates
+                .iter()
+                .map(|id| {
+                    state
+                        .objects
+                        .get(id)
+                        .map(|o| o.name.clone())
+                        .unwrap_or_default()
+                })
+                .collect();
+            let options: Vec<String> = option_labels.iter().map(|n| n.to_lowercase()).collect();
+            let candidate_objects: crate::im::Vector<ObjectId> =
+                candidates.iter().copied().collect();
+            (
+                options,
+                option_labels,
+                candidate_objects,
+                Some(outcome_template.clone()),
+                Vec::new(),
+                None,
+            )
+        }
+        // CR 701.38b: a player vote's choices are the players in the game,
+        // fixed as the vote begins. Each voter sees the players they may
+        // vote for (`player_vote_view`); the ballots feed the instructions
+        // that follow ("For each vote you received ...").
+        VoteSubject::Players { eligibility } => {
+            let candidates = crate::types::game_state::PlayerVoteCandidates {
+                players: apnap_order_from(state, controller),
+                eligibility: *eligibility,
+            };
+            (
+                Vec::new(),
+                Vec::new(),
+                crate::im::Vector::new(),
+                None,
+                Vec::new(),
+                Some(candidates),
+            )
+        }
+    };
 
     let starting_player = resolve_starting_voter(state, controller, starting_with.clone());
 
@@ -172,10 +202,21 @@ pub fn resolve(
     // voter queue. If every opponent has left the game, the queue is empty
     // and the resolver emits `EffectResolved` with no tally so the chain
     // continues — there is no choice for the controller to delegate.
+    // CR 115.1 + CR 608.2b: the targeted chooser of `ControllerAndTargetPlayer`;
+    // an illegal target leaves only the controller choosing.
+    let targeted_chooser = match scope {
+        VoterScope::ControllerAndTargetPlayer => {
+            crate::game::filter::target_player_from_ability_or_root(state, Some(ability))
+        }
+        _ => None,
+    };
     let voters_in_order: Vec<PlayerId> = apnap_order_from(state, starting_player)
         .into_iter()
         .filter(|pid| match scope {
             VoterScope::AllPlayers => true,
+            VoterScope::ControllerAndTargetPlayer => {
+                *pid == controller || Some(*pid) == targeted_chooser
+            }
             VoterScope::EachOpponent | VoterScope::AnOpponent => *pid != controller,
             // CR 101.4: `ControllerLabels` cycles the SUBJECT (labeled player)
             // through every non-eliminated player in APNAP order from the
@@ -200,24 +241,43 @@ pub fn resolve(
 
     // `ControllerLabels` gives each labeled player exactly one choice
     // (no extra-vote stacking — labels are not votes per CR 701.38d).
-    // CR 701.38c: "each opponent chooses" (`EachOpponent`) is a choice, not a
-    // vote, so "While voting" grants don't apply to it either: each opponent
+    // CR 701.38c: "each opponent chooses" (`EachOpponent`) and "you and target
+    // opponent each choose" (`ControllerAndTargetPlayer`) are choices, not
+    // votes, so "While voting" grants don't apply to them either: each chooser
     // makes exactly one choice. Other scopes honor the `GrantsExtraVote`
     // static via `votes_per_session_for`.
-    let voter_queue: Vec<(PlayerId, u32)> = voters_in_order
+    let voter_queue: Vec<(PlayerId, VoteAllotment)> = voters_in_order
         .into_iter()
         .map(|pid| match scope {
-            VoterScope::ControllerLabels | VoterScope::EachOpponent => (pid, 1),
+            VoterScope::ControllerLabels
+            | VoterScope::EachOpponent
+            | VoterScope::ControllerAndTargetPlayer => (pid, VoteAllotment::mandatory(1)),
             VoterScope::AllPlayers
             | VoterScope::AnOpponent
             | VoterScope::TargetPlayerByController
             | VoterScope::Controller => (pid, votes_per_session_for(state, pid)),
         })
+        .map(|(pid, mut allotment)| {
+            // CR 701.38a + CR 701.38d: a voter who may vote "for up to one"
+            // choice may also decline that vote, which ends their voting.
+            if ballot == BallotObligation::Optional {
+                allotment.optional = allotment.votes;
+            }
+            (pid, allotment)
+        })
         .collect();
 
-    let (first_player, first_votes) = voter_queue[0];
+    let (first_player, first_allotment) = voter_queue[0];
     let remaining_voters = voter_queue[1..].to_vec();
 
+    // CR 701.38b: a player vote offers each voter the players they may vote for.
+    let (options, option_labels) = match &candidate_players {
+        Some(candidates) => {
+            let view = player_vote_view(candidates, first_player, &crate::im::Vector::new());
+            (view.options, view.option_labels)
+        }
+        None => (options, option_labels),
+    };
     let tallies = vec![0u32; options.len()];
 
     // For `ControllerLabels` (Battlebond friend-or-foe keyword action,
@@ -232,12 +292,14 @@ pub fn resolve(
         | VoterScope::EachOpponent
         | VoterScope::AnOpponent
         | VoterScope::TargetPlayerByController
-        | VoterScope::Controller => VoteActor::SubjectActs,
+        | VoterScope::Controller
+        | VoterScope::ControllerAndTargetPlayer => VoteActor::SubjectActs,
     };
 
     state.waiting_for = WaitingFor::VoteChoice {
         player: first_player,
-        remaining_votes: first_votes,
+        remaining_votes: first_allotment.votes,
+        optional_votes: first_allotment.optional,
         options,
         option_labels,
         remaining_voters,
@@ -259,6 +321,7 @@ pub fn resolve(
         // per-choice/outcome sub-effect still resolves against the live
         // chain-root target once the tally fans out.
         chain_root_targets: ability.context.chain_root_targets.clone(),
+        candidate_players,
     };
 
     // Stash the parent's sub_ability tail so it resumes after the tally fans
@@ -723,6 +786,62 @@ fn resolve_top_votes_tally(
 /// CR 701.38a: Resolve `ControllerRef::You` (and friends) to the concrete
 /// starting voter PlayerId. Falls back to `controller` if the ref doesn't
 /// resolve to a non-eliminated player.
+/// CR 701.38b: what a voter of a player vote is shown — the players they may
+/// vote for, as options and display labels, and how many of the ballots cast
+/// so far name each of them.
+pub(crate) struct PlayerVoteView {
+    pub options: Vec<String>,
+    pub option_labels: Vec<String>,
+    pub tallies: Vec<u32>,
+    pub offered: Vec<PlayerId>,
+}
+
+/// CR 701.38b: the options a player vote offers `voter` (every candidate, or
+/// every candidate but the voter for "another player"), with running tallies
+/// read from `ballots`.
+pub(crate) fn player_vote_view(
+    candidates: &crate::types::game_state::PlayerVoteCandidates,
+    voter: PlayerId,
+    ballots: &crate::im::Vector<(PlayerId, u32)>,
+) -> PlayerVoteView {
+    let offered = candidates.offered_to(voter);
+    PlayerVoteView {
+        options: offered
+            .iter()
+            .map(|player| format!("player {}", u32::from(player.0) + 1))
+            .collect(),
+        option_labels: offered
+            .iter()
+            .map(|player| format!("Player {}", u32::from(player.0) + 1))
+            .collect(),
+        tallies: offered
+            .iter()
+            .map(|player| {
+                u32::try_from(
+                    ballots
+                        .iter()
+                        .filter(|(_, named)| ballot_names_player(*named, *player))
+                        .count(),
+                )
+                .unwrap_or(u32::MAX)
+            })
+            .collect(),
+        offered,
+    }
+}
+
+/// CR 701.38b: the ledger entry of a player-vote ballot — the player it names.
+/// (A named vote's entry is the choice index; an object vote's, the candidate
+/// index.)
+pub(crate) fn player_ballot_entry(player: PlayerId) -> u32 {
+    u32::from(player.0)
+}
+
+/// CR 701.38b: whether a player-vote ballot entry names `player`.
+pub(crate) fn ballot_names_player(entry: u32, player: PlayerId) -> bool {
+    entry == player_ballot_entry(player)
+}
+
 fn resolve_starting_voter(
     _state: &GameState,
     controller: PlayerId,
@@ -761,20 +880,22 @@ fn apnap_order_from(state: &GameState, start: PlayerId) -> Vec<PlayerId> {
         .collect()
 }
 
-/// CR 701.38d: A player's total votes for one Council's dilemma session is
-/// 1 plus the count of `StaticMode::GrantsExtraVote` permanents the player
-/// currently controls (Tivit, Seller of Secrets — "While voting, you may vote
-/// an additional time").
+/// CR 701.38d: A player's votes for one Council's dilemma session: one, plus
+/// one for each `StaticMode::GrantsExtraVote` permanent the player currently
+/// controls. An additional vote granted by "you may vote an additional time"
+/// (Tivit, Seller of Secrets) is optional — the player chooses, as they vote,
+/// whether to cast it; one granted by "you get an additional vote" (Brago's
+/// Representative) is always cast.
 ///
 /// Snapshotted once at vote-session start (CR 701.38d: extra votes happen at
 /// the same time the player would otherwise have voted), so granting
 /// permanents that enter or leave mid-session do not retroactively change
 /// vote counts.
-fn votes_per_session_for(state: &GameState, player: PlayerId) -> u32 {
+fn votes_per_session_for(state: &GameState, player: PlayerId) -> VoteAllotment {
     use crate::game::functioning_abilities::active_static_definitions;
-    use crate::types::statics::StaticMode;
+    use crate::types::statics::{ExtraVoteObligation, StaticMode};
 
-    let mut extras: u32 = 0;
+    let mut allotment = VoteAllotment::mandatory(1);
     for &src_id in state.battlefield.iter() {
         let Some(obj) = state.objects.get(&src_id) else {
             continue;
@@ -783,12 +904,15 @@ fn votes_per_session_for(state: &GameState, player: PlayerId) -> u32 {
             continue;
         }
         for s in active_static_definitions(state, obj) {
-            if matches!(s.mode, StaticMode::GrantsExtraVote) {
-                extras = extras.saturating_add(1);
+            if let StaticMode::GrantsExtraVote { obligation } = s.mode {
+                allotment.votes = allotment.votes.saturating_add(1);
+                if obligation == ExtraVoteObligation::May {
+                    allotment.optional = allotment.optional.saturating_add(1);
+                }
             }
         }
     }
-    1 + extras
+    allotment
 }
 
 /// Title-case the first character of a single word for display labels. The
@@ -965,7 +1089,9 @@ mod tests {
             AbilityKind::Database,
             Effect::GainLife {
                 amount: QuantityExpr::Ref {
-                    qty: crate::types::ability::QuantityRef::VoteCount { choice_index: 0 },
+                    qty: crate::types::ability::QuantityRef::VoteCount {
+                        choice_index: Some(0),
+                    },
                 },
                 player: TargetFilter::Controller,
             },
@@ -1122,7 +1248,7 @@ mod tests {
                 // Opponent queued next with their 1 vote.
                 assert_eq!(remaining_voters.len(), 1);
                 assert_ne!(remaining_voters[0].0, controller);
-                assert_eq!(remaining_voters[0].1, 1);
+                assert_eq!(remaining_voters[0].1, VoteAllotment::mandatory(1));
             }
             other => panic!("expected VoteChoice, got {:?}", other),
         }
@@ -1327,7 +1453,13 @@ mod tests {
                 ..
             } => {
                 assert_eq!(player, PlayerId(0));
-                assert_eq!(remaining_voters, &vec![(PlayerId(2), 1), (PlayerId(1), 1)]);
+                assert_eq!(
+                    remaining_voters,
+                    &vec![
+                        (PlayerId(2), VoteAllotment::mandatory(1)),
+                        (PlayerId(1), VoteAllotment::mandatory(1))
+                    ]
+                );
             }
             other => panic!("expected VoteChoice, got {:?}", other),
         }
@@ -1570,7 +1702,9 @@ mod tests {
                 assert_eq!(remaining_votes, 1);
                 // Two more subjects queued, both with exactly 1 vote each.
                 assert_eq!(remaining_voters.len(), 2);
-                assert!(remaining_voters.iter().all(|(_, v)| *v == 1));
+                assert!(remaining_voters
+                    .iter()
+                    .all(|(_, v)| *v == VoteAllotment::mandatory(1)));
             }
             other => panic!("expected VoteChoice, got {:?}", other),
         }
@@ -2005,6 +2139,7 @@ mod tests {
         state.waiting_for = WaitingFor::VoteChoice {
             player: opp,
             remaining_votes: 1,
+            optional_votes: 0,
             options: vec!["friend".to_string(), "foe".to_string()],
             option_labels: vec!["Friend".to_string(), "Foe".to_string()],
             remaining_voters: Vec::new(),
@@ -2019,6 +2154,7 @@ mod tests {
             outcome_template: None,
             visibility: VoteVisibility::Open,
             chain_root_targets: Vec::new(),
+            candidate_players: None,
         };
         let err = apply(
             &mut state,
@@ -2049,6 +2185,7 @@ mod tests {
         state.waiting_for = WaitingFor::VoteChoice {
             player: opp,
             remaining_votes: 1,
+            optional_votes: 0,
             options: vec!["friend".to_string(), "foe".to_string()],
             option_labels: vec!["Friend".to_string(), "Foe".to_string()],
             remaining_voters: Vec::new(),
@@ -2063,6 +2200,7 @@ mod tests {
             outcome_template: None,
             visibility: VoteVisibility::Open,
             chain_root_targets: Vec::new(),
+            candidate_players: None,
         };
         assert_eq!(state.waiting_for.acting_player(), Some(controller));
     }

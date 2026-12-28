@@ -365,20 +365,22 @@ fn dead_mans_chest_exiles_from_its_owners_library() {
     );
 }
 
-/// FOLLOW-UP: the bare "from the top" form with NO "of <owner> library" qualifier
-/// (Vault 112: Sadistic Simulation / Magus of the Mind — "shuffle your library,
-/// then exile that many cards from the top"). The owner recognizer requires the
-/// "of <owner> library" suffix, so the dynamic arm DECLINES. That clause's real
-/// defect is a SEPARATE chain-loss after the preceding `Shuffle` (outside
-/// `parse_exile_ast`), so declining here is correct. This tripwire pins that the
-/// bare form is not (yet) an `ExileTop` via this arm.
+/// CR 401.1 + CR 608.2c: the bare "from the top" form with no "of <owner>
+/// library" qualifier (Vault 112: Sadistic Simulation — "shuffle your library,
+/// then exile that many cards from the top") names the controller's library,
+/// the one the sentence has just named.
 #[test]
-fn bare_from_the_top_without_owner_declines_to_non_exiletop() {
+fn bare_from_the_top_exiles_from_the_controllers_library() {
     let def = parse_effect_chain("exile that many cards from the top.", AbilityKind::Spell);
     assert!(
-        !matches!(&*def.effect, Effect::ExileTop { .. }),
-        "DEFERRED: bare \"from the top\" (no \"of <owner> library\") must DECLINE via this arm; \
-         got {:?}",
+        matches!(
+            &*def.effect,
+            Effect::ExileTop {
+                player: TargetFilter::Controller,
+                ..
+            }
+        ),
+        "got {:?}",
         def.effect
     );
 }

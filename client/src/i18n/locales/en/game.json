@@ -1553,6 +1553,8 @@
     "eachPlayerCopyChosen": {
       "singleTitle": "Choose a creature to copy",
       "singlePrompt": "The creature you choose is copied.",
+      "gainControlTitle": "Choose a creature to gain control of",
+      "gainControlPrompt": "You gain control of the creature you choose.",
       "title": "Choose creatures to copy",
       "prompt": "The first creature you choose is copied; if you choose a second, its power becomes +1/+1 counters on the copy.",
       "confirm": "Confirm",
@@ -2830,7 +2832,8 @@
     "titleVote": "Vote",
     "subtitleLabel": "Choose a label for {{name}}",
     "subtitleVoteRemaining": "Cast a vote ({{count}} remaining)",
-    "subtitleVote": "Cast your vote"
+    "subtitleVote": "Cast your vote",
+    "skipVote": "Skip vote"
   },
   "advance": {
     "resolve": "Resolve",

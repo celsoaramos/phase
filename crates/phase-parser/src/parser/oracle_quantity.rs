@@ -51,7 +51,7 @@ use crate::types::ability::{
     DieResultCount, DieRollSet, FilterProp, ObjectProperty, ObjectScope, PlayerFilter,
     PlayerRelation, PlayerScope, PossessionAxis, PropertyAggregate, QuantityExpr, QuantityRef,
     RoundingMode, TargetFilter, ThisWayCause, TrackedAnaphorSource, TypeFilter, TypedFilter,
-    ZoneRef,
+    VoteAgreement, ZoneRef,
 };
 use crate::types::counter::CounterType;
 use crate::types::event_kinds::PlayerActionKind;
@@ -826,6 +826,27 @@ fn parse_quantity_ref_with_context_arms(text: &str, ctx: &mut ParseContext) -> O
             if remainder.trim().is_empty() {
                 return Some(QuantityRef::PlayerCount {
                     filter: PlayerFilter::PerformedActionThisWay { relation, action },
+                });
+            }
+        }
+        // CR 701.38 + CR 603.2: "the number of opponents who voted for a choice
+        // you didn't vote for" (Erestor of the Council) — the voters of the vote
+        // that triggered the ability whose ballots relate to the controller's.
+        if let Ok((remainder, (relation, agreement))) = (
+            alt((
+                value(PlayerRelation::Opponent, tag("opponents ")),
+                value(PlayerRelation::All, tag("players ")),
+            )),
+            parse_who_voted_relative_to_you,
+        )
+            .parse(rest)
+        {
+            if remainder.trim().is_empty() {
+                return Some(QuantityRef::PlayerCount {
+                    filter: PlayerFilter::VotedRelativeToController {
+                        relation,
+                        agreement,
+                    },
                 });
             }
         }
@@ -3813,6 +3834,32 @@ fn parse_action_this_way(
     Ok((input, (relation, action)))
 }
 
+/// CR 701.38 + CR 603.2: The population-agnostic `"who voted for a choice you
+/// [didn't] vote for"` relative-clause tail — how a voter's ballots in the vote
+/// that just ended relate to the controller's. Single authority for both
+/// callers: the player-count quantity below ("the number of opponents who voted
+/// for a choice you didn't vote for", Erestor of the Council) and the
+/// player-scope subject in `oracle_effect/lower.rs` ("each opponent who voted
+/// for a choice you voted for creates a Treasure token").
+pub(crate) fn parse_who_voted_relative_to_you(
+    input: &str,
+) -> nom::IResult<&str, VoteAgreement, OracleError<'_>> {
+    preceded(
+        tag("who voted for a choice you "),
+        alt((
+            value(VoteAgreement::SharedChoice, tag("voted for")),
+            value(
+                VoteAgreement::UnsharedChoice,
+                (
+                    alt((tag("didn't"), tag("didn\u{2019}t"), tag("did not"))),
+                    tag(" vote for"),
+                ),
+            ),
+        )),
+    )
+    .parse(input)
+}
+
 /// CR 608.2c + CR 109.5: The population-agnostic `"who [verb] this way"`
 /// relative-clause tail shared by both this-way callers. Matches the `"who "`
 /// prefix, the verb arm (search carries an object-noun "searched their library";
@@ -4668,6 +4715,13 @@ fn parse_for_each_clause_with_they_controller(
     // performed once, after the run (Mirror March, Goblin Traprunner, Ral Zarek).
     if let Ok((_, qty)) =
         all_consuming(nom_quantity::parse_coin_flip_count_noun).parse(lower.as_str())
+    {
+        return Some(qty);
+    }
+
+    // CR 701.38b: "for each vote you received" / "for each vote they received".
+    if let Ok((_, qty)) =
+        all_consuming(nom_quantity::parse_votes_received_noun).parse(lower.as_str())
     {
         return Some(qty);
     }
@@ -7071,6 +7125,54 @@ mod tests {
             }
             other => panic!("expected recipient ObjectCount, got {other:?}"),
         }
+    }
+
+    /// CR 701.38 + CR 603.2: "the number of <population> who voted for a
+    /// choice you [didn't] vote for" counts the voters whose ballots relate to
+    /// the controller's (Erestor of the Council), for either agreement, either
+    /// apostrophe and either population; any trailing text declines.
+    #[test]
+    fn parse_quantity_ref_counts_voters_relative_to_you() {
+        use crate::types::ability::VoteAgreement;
+        for (text, relation, agreement) in [
+            (
+                "the number of opponents who voted for a choice you didn't vote for",
+                PlayerRelation::Opponent,
+                VoteAgreement::UnsharedChoice,
+            ),
+            (
+                "the number of opponents who voted for a choice you didn\u{2019}t vote for",
+                PlayerRelation::Opponent,
+                VoteAgreement::UnsharedChoice,
+            ),
+            (
+                "the number of players who voted for a choice you voted for",
+                PlayerRelation::All,
+                VoteAgreement::SharedChoice,
+            ),
+        ] {
+            assert_eq!(
+                parse_quantity_ref(text),
+                Some(QuantityRef::PlayerCount {
+                    filter: PlayerFilter::VotedRelativeToController {
+                        relation,
+                        agreement,
+                    },
+                }),
+                "{text}"
+            );
+        }
+        assert_ne!(
+            parse_quantity_ref(
+                "the number of opponents who voted for a choice you voted for twice"
+            ),
+            Some(QuantityRef::PlayerCount {
+                filter: PlayerFilter::VotedRelativeToController {
+                    relation: PlayerRelation::Opponent,
+                    agreement: VoteAgreement::SharedChoice,
+                },
+            })
+        );
     }
 
     /// A2 REGRESSION: the new for-each arm requires a full consume, so a generic

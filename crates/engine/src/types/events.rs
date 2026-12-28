@@ -2785,6 +2785,11 @@ pub enum GameEvent {
     VoteResolved {
         source_id: ObjectId,
         tallies: Vec<(String, u32)>,
+        /// CR 701.38: every ballot of the vote, `(voter, choice index into
+        /// tallies)` in casting order — what "each opponent who voted for a
+        /// choice you voted for" reads when "players finish voting" triggers.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        ballots: Vec<(PlayerId, u32)>,
     },
     /// Effective characteristic readings, not a replacement for rules observations.
     PowerToughnessChanged {

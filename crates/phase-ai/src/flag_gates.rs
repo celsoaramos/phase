@@ -423,28 +423,35 @@ fn bounce_land_returns_itself(ctx: &PolicyContext<'_>, cards: &[ObjectId]) -> bo
 
 /// `true` for the two steps that make "pay any amount of {E}, ~ deals that
 /// much damage to that creature": a `PayCost(PayEnergy X)` immediately followed
-/// by `DealDamage(EventContextAmount)` at the chain's target.
+/// by `DealDamage` of the amount paid at the chain's target. The parser binds
+/// "that much" to the payment's own variable (`X`); the event-amount spelling
+/// reads the same paid amount.
 fn is_energy_burn_payment(payment: &Effect, next: Option<&Effect>) -> bool {
-    matches!(
-        payment,
-        Effect::PayCost {
-            cost: AbilityCost::PayEnergy {
-                amount: QuantityExpr::Ref {
-                    qty: QuantityRef::Variable { .. },
-                },
+    let Effect::PayCost {
+        cost:
+            AbilityCost::PayEnergy {
+                amount:
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::Variable { name: paid },
+                    },
             },
-            ..
-        }
-    ) && matches!(
-        next,
+        ..
+    } = payment
+    else {
+        return false;
+    };
+    match next {
         Some(Effect::DealDamage {
-            amount: QuantityExpr::Ref {
-                qty: QuantityRef::EventContextAmount,
-            },
+            amount: QuantityExpr::Ref { qty },
             target: TargetFilter::TriggeringSource,
             ..
-        })
-    )
+        }) => match qty {
+            QuantityRef::EventContextAmount => true,
+            QuantityRef::Variable { name } => name == paid,
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// CR 107.14 + CR 120.3: "you get {E}{E}{E}, then you may pay any amount of

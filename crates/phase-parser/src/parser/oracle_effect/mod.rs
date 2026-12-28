@@ -138,28 +138,29 @@ use crate::types::ability::{
     AbilityTag, AggregateFunction, AttachCardinality, AttachSelection, AttackSubject,
     BounceSelection, CardPlayMode, CardTypeSetSource, CastFromZoneDriver, CastMechanism,
     CastPermissionConstraint, CastingPermission, ChoiceType, ChooseFromZoneConstraint,
-    ChooseOneOfKind, Chooser, ChosenGroupId, CoinFlipResult, CoinFlipRun, CombatDamageScope,
-    CombatHistoryScope, Comparator, ConjureCard, ConjureSource, ContinuousEffectOnset,
-    ContinuousModification, ControlWindow, ControllerRef, CopyCastObligation, CopyChooseScope,
-    CopyRetargetPermission, CopyScale, DamageModification, DamageSource, DelayedTriggerCondition,
-    DelayedTriggerLifetime, DelayedTriggerPlayerBinding, DieResultBranch, DigRestOrder, Duration,
-    EachDamageRecipient, Effect, EffectOutcomeSignal, EffectScope, ExtraPhaseRecipient, FilterProp,
-    GameRestriction, GuardReading, GuessSubject, InstructionJoin, IntensityScope,
-    IterationKindBinding, KeeperConstraint, KeeperCounterMark, LibraryPosition, LibraryShuffleMode,
-    LingeringCastBudget, ManaProduction, ManaSpendPermission, ManaTargetRole, MultiTargetSpec,
-    NameStickerSet, NumberDistinctness, ObjectProperty, ObjectScope, ObjectSelectionCardinality,
-    OriginConstraint, PerPlayerScope, PerpetualModification, PlayFromExileProvenance,
-    PlayPermissionInvalidation, PlayerChoiceDistinctness, PlayerFilter, PlayerRelation,
-    PlayerScope, PreventionAmount, PreventionScope, ProhibitedActivity, PropertyAggregate, PtValue,
-    QuantityExpr, QuantityRef, ReciprocalZoneChoiceRole, RepeatForTiming, ReplacementCondition,
-    ReplacementDefinition, ResolutionCastWindow, RestrictionExpiry, RestrictionPlayerScope,
-    RevealUntilDisposition, RoundingMode, SharedQuality, SharedQualityRelation, SiblingCondition,
-    SkipScope, SpellStackToGraveyardReplacement, SpellbookSelection, StaticCondition,
-    StaticDefinition, StepSkipTarget, SubAbilityLink, TapStateChange, TargetFilter,
-    TargetReadOrigin, TargetSelectionMode, ThisWayCause, TokenAttackDestination,
-    TrackedAnaphorSource, TriggerCondition, TriggerDefinition, TurnGate, TypeFilter, TypedFilter,
-    UnlessPayModifier, UnloweredGuard, UntilCondition, VoteSubject, WheneverEventExpiry,
-    ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneChoiceGatherRole, ZoneOwner,
+    ChooseOneOfKind, Chooser, ChooserOrder, ChosenGroupId, ChosenObjectOutcome, CoinFlipResult,
+    CoinFlipRun, CombatDamageScope, CombatHistoryScope, Comparator, ConjureCard, ConjureSource,
+    ContinuousEffectOnset, ContinuousModification, ControlWindow, ControllerRef,
+    CopyCastObligation, CopyChooseScope, CopyRetargetPermission, CopyScale, DamageModification,
+    DamageSource, DelayedTriggerCondition, DelayedTriggerLifetime, DelayedTriggerPlayerBinding,
+    DieResultBranch, DigRestOrder, Duration, EachDamageRecipient, Effect, EffectOutcomeSignal,
+    EffectScope, ExtraPhaseRecipient, FilterProp, GameRestriction, GuardReading, GuessSubject,
+    InstructionJoin, IntensityScope, IterationKindBinding, KeeperConstraint, KeeperCounterMark,
+    LibraryPosition, LibraryShuffleMode, LingeringCastBudget, ManaProduction, ManaSpendPermission,
+    ManaTargetRole, MultiTargetSpec, NameStickerSet, NumberDistinctness, ObjectProperty,
+    ObjectScope, ObjectSelectionCardinality, OriginConstraint, PerPlayerScope,
+    PerpetualModification, PlayFromExileProvenance, PlayPermissionInvalidation,
+    PlayerChoiceDistinctness, PlayerFilter, PlayerRelation, PlayerScope, PreventionAmount,
+    PreventionScope, ProhibitedActivity, PropertyAggregate, PtValue, QuantityExpr, QuantityRef,
+    ReciprocalZoneChoiceRole, RepeatForTiming, ReplacementCondition, ReplacementDefinition,
+    ResolutionCastWindow, RestrictionExpiry, RestrictionPlayerScope, RevealUntilDisposition,
+    RoundingMode, SharedQuality, SharedQualityRelation, SiblingCondition, SkipScope,
+    SpellStackToGraveyardReplacement, SpellbookSelection, StaticCondition, StaticDefinition,
+    StepSkipTarget, SubAbilityLink, TapStateChange, TargetFilter, TargetReadOrigin,
+    TargetSelectionMode, ThisWayCause, TokenAttackDestination, TrackedAnaphorSource,
+    TriggerCondition, TriggerDefinition, TurnGate, TypeFilter, TypedFilter, UnlessPayModifier,
+    UnloweredGuard, UntilCondition, VoteSubject, WheneverEventExpiry, ZoneChoiceCandidateSource,
+    ZoneChoiceChooser, ZoneChoiceGatherRole, ZoneOwner,
 };
 use crate::types::ability::{TurnOrderAnchor, TurnWindow};
 // Imported on its own line rather than folded into the block above: that block
@@ -17280,6 +17281,7 @@ pub(crate) fn parse_target_player_relative_clause<'a>(
                 |i| parse_lost_life_this_turn_player_predicate(i, head_relation),
                 |i| parse_other_than_event_object_controller_predicate(i, head_relation),
                 |i| parse_who_look_back_player_predicate(i, head_relation),
+                parse_whose_turn_it_is_player_predicate,
             ))
             .parse(input)?,
         },
@@ -17294,6 +17296,20 @@ pub(crate) fn parse_target_player_relative_clause<'a>(
         None => rest,
     };
     Ok((rest, filters))
+}
+
+/// CR 102.1 + CR 115.1: "whose turn it is" on a player target (The Beamtown
+/// Bullies: "Target opponent whose turn it is puts …") — only the active
+/// player is a legal choice. The head noun's population stays its own leg.
+fn parse_whose_turn_it_is_player_predicate(input: &str) -> OracleResult<'_, PlayerFilter> {
+    value(
+        PlayerFilter::ActivePlayer,
+        terminated(
+            tag("whose turn it is"),
+            peek(not(satisfy(|c: char| c.is_alphanumeric() || c == '\''))),
+        ),
+    )
+    .parse(input)
 }
 
 /// CR 115.1 + CR 109.4 + CR 603.2: "target player other than its controller"
@@ -18367,6 +18383,9 @@ fn parse_effect_clause_inner_with_damage_context(
                 return clause;
             }
         }
+    }
+    if let Some(clause) = try_parse_numbered_player_control(&lower, ctx) {
+        return clause;
     }
     if counter_unless_payment_is_unsupported(text) {
         return parsed_unless_payment_unsupported_clause(text);
@@ -23358,7 +23377,8 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::DistinctColorsAmong { .. }
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::VoteCount { .. }
-        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost => false,
+        | QuantityRef::VotesReceived { .. }
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. } => false,
     }
 }
 
@@ -23389,6 +23409,7 @@ fn player_filter_reads_chain_local_result(filter: &PlayerFilter) -> bool {
         PlayerFilter::Controller
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::HasLostTheGame
@@ -23412,6 +23433,7 @@ fn player_filter_reads_chain_local_result(filter: &PlayerFilter) -> bool {
         | PlayerFilter::TargetPlayer
         | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
+        | PlayerFilter::VotedRelativeToController { .. }
         | PlayerFilter::GrantingObjectCaster => false,
     }
 }
@@ -26680,6 +26702,78 @@ fn flip_branch_has_gap(def: &AbilityDefinition) -> bool {
     false
 }
 
+/// CR 608.2c + CR 109.5: inside a "repeat the following process for each
+/// <player>" process the iterated player acts in turn while "you" stays the
+/// printed controller (Protection Racket: "Reveal the top card of your
+/// library. That player may pay life …"). The fan-out rebinds the acting
+/// controller to the iterated player, so the process's "your" is the original
+/// controller and its "that player" is the iterated player.
+fn bind_repeated_player_process_anaphors(
+    process: &mut [crate::parser::oracle_ir::effect_chain::ClauseIr],
+) {
+    for clause in process {
+        match &mut clause.parsed.effect {
+            Effect::RevealTop { player, .. } | Effect::Dig { player, .. }
+                if *player == TargetFilter::Controller =>
+            {
+                *player = TargetFilter::OriginalController;
+            }
+            // "That player may pay …": read without the process, the subject
+            // lowers to the triggering player (a trigger) or to the revealed
+            // card's controller (a spell); in the process it is the iterated
+            // player.
+            Effect::PayCost { payer, .. }
+                if matches!(
+                    payer,
+                    TargetFilter::TriggeringPlayer | TargetFilter::ParentTargetController
+                ) =>
+            {
+                *payer = TargetFilter::ScopedPlayer;
+            }
+            effect => {
+                if let Some(target) = effect.target_filter_mut() {
+                    if *target == TargetFilter::TriggeringPlayer {
+                        *target = TargetFilter::ScopedPlayer;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// CR 107.1c + CR 107.3f + CR 608.2c: the amount a "pay any amount of life /
+/// {E}" instruction paid is announced as X for the instructions after it, and
+/// "that many" in them names that amount. Read as the event's amount instead,
+/// it would take a triggering event's own amount (a Saga chapter's lore
+/// counter — Vault 112: Sadistic Simulation).
+fn bind_paid_amount_anaphors(clauses: &mut [crate::parser::oracle_ir::effect_chain::ClauseIr]) {
+    let Some(paid) = clauses.iter().position(|clause| {
+        matches!(
+            &clause.parsed.effect,
+            Effect::PayCost {
+                cost: AbilityCost::PayLife { amount } | AbilityCost::PayEnergy { amount },
+                ..
+            } if crate::types::ability::pay_any_amount_floor(amount).is_some()
+        )
+    }) else {
+        return;
+    };
+    for clause in clauses.iter_mut().skip(paid + 1) {
+        clause
+            .parsed
+            .effect
+            .for_each_quantity_expr_mut(&mut |quantity| {
+                quantity.each_ref_mut(&mut |leaf| {
+                    if matches!(leaf, QuantityRef::EventContextAmount) {
+                        *leaf = QuantityRef::Variable {
+                            name: "X".to_string(),
+                        };
+                    }
+                });
+            });
+    }
+}
+
 /// CR 608.2c + CR 109.5: bind a per-player coin branch's player references
 /// inside the fan-out: the "that player" recipient the event-context reader
 /// lowered to the triggering player names the player whose coin was flipped
@@ -29544,6 +29638,80 @@ fn try_parse_for_each_effect(text: &str, ctx: &mut ParseContext) -> Option<Parse
     None
 }
 
+/// CR 608.2c: "the first player" / "the second player" — the declared player
+/// slot of a two-player-target head ("Choose target player and another target
+/// player"), by its printed order.
+fn parse_numbered_player_slot(input: &str) -> OracleResult<'_, usize> {
+    preceded(
+        tag("the "),
+        terminated(
+            alt((value(0, tag("first")), value(1, tag("second")))),
+            tag(" player"),
+        ),
+    )
+    .parse(input)
+}
+
+/// CR 723.1: "<player> controls <player> during <player>'s next turn" with
+/// numbered player slots, as `(controller slot, controlled slot)`. The
+/// possessive must name the controlled player: the effect applies to that
+/// player's next turn.
+fn parse_numbered_player_control_sentence(input: &str) -> OracleResult<'_, (usize, usize)> {
+    let (input, controller) = parse_numbered_player_slot(input)?;
+    let (input, _) = tag(" controls ").parse(input)?;
+    let (input, controlled) = parse_numbered_player_slot(input)?;
+    let (input, _) = tag(" during ").parse(input)?;
+    let (input, turn_owner) = parse_numbered_player_slot(input)?;
+    let (input, _) = tag("'s next turn").parse(input)?;
+    if turn_owner != controlled {
+        return Err(oracle_err(input));
+    }
+    Ok((input, (controller, controlled)))
+}
+
+/// CR 723.1 + CR 723.5 + CR 608.2c: numbered players controlling each other's
+/// next turns ("The first player controls the second player during the second
+/// player's next turn, and the second player controls the first player during
+/// the first player's next turn", Cruel Entertainment). Each sentence schedules
+/// one control effect whose controller and controlled player are read from the
+/// head's declared player slots. Declines unless the chain declared exactly
+/// two player slots.
+#[inline(never)]
+fn try_parse_numbered_player_control(
+    lower: &str,
+    ctx: &ParseContext,
+) -> Option<ParsedEffectClause> {
+    if ctx.declared_target_slots.len() != 2
+        || !ctx.declared_target_slots.iter().all(|slot| {
+            slot.is_player_scope() || *slot == super::oracle_target::another_target_player_filter()
+        })
+    {
+        return None;
+    }
+    let (_, (first, second)) = all_consuming(terminated(
+        pair(
+            parse_numbered_player_control_sentence,
+            opt(preceded(
+                (opt(tag(",")), tag(" and ")),
+                parse_numbered_player_control_sentence,
+            )),
+        ),
+        opt(tag(".")),
+    ))
+    .parse(lower)
+    .ok()?;
+    let control = |(controller, controlled): (usize, usize)| Effect::ControlNextTurn {
+        target: TargetFilter::ParentTargetSlot { index: controlled },
+        grant_extra_turn_after: false,
+        window: ControlWindow::NextTurn,
+        controller: TargetFilter::ParentTargetSlot { index: controller },
+    };
+    let mut clause = parsed_clause(control(first));
+    clause.sub_ability =
+        second.map(|second| Box::new(AbilityDefinition::new(AbilityKind::Spell, control(second))));
+    Some(clause)
+}
+
 /// CR 115.3 + CR 115.4 + CR 601.2c: "Draw a card for each creature target player
 /// controls, then draw a card for each creature another target player controls"
 /// (Biomantic Mastery). "Another target player" is a second target that must
@@ -29584,18 +29752,7 @@ fn try_parse_draw_for_each_another_target_player(
     Some(parsed_for_each_quantity_effect(
         effect,
         None,
-        // A bare untyped "other than earlier targets" is the CR 115.4 any-target
-        // shape; the player leg keeps this slot to players.
-        Some(TargetFilter::And {
-            filters: vec![
-                TargetFilter::PlayerMatching {
-                    player: Box::new(PlayerFilter::All),
-                },
-                TargetFilter::Typed(
-                    TypedFilter::default().properties(vec![FilterProp::OtherThanEarlierTargets]),
-                ),
-            ],
-        }),
+        Some(crate::parser::oracle_target::another_target_player_filter()),
         ctx,
     ))
 }
@@ -34715,8 +34872,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::PreviousEffectAmount { .. }
             | QuantityRef::PreviousEffectCount
             | QuantityRef::DieRollResults { .. }
-            | QuantityRef::CoinFlipsWon
-            | QuantityRef::CoinFlipsLost
+            | QuantityRef::CoinFlips { .. }
             | QuantityRef::LifeLost { .. }
             | QuantityRef::PartySize { .. }
             | QuantityRef::UnspentMana { .. }
@@ -34774,7 +34930,8 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::CommanderManaValue { .. }
             | QuantityRef::DistinctColorsAmong { .. }
             | QuantityRef::DistinctCounterKindsAmong { .. }
-            | QuantityRef::VoteCount { .. } => false,
+            | QuantityRef::VoteCount { .. }
+            | QuantityRef::VotesReceived { .. } => false,
         },
         QuantityExpr::DivideRounded { .. }
         | QuantityExpr::Offset { .. }
@@ -44909,6 +45066,42 @@ fn try_parse_counted_own_destroy(text: &str, ctx: &mut ParseContext) -> Option<P
     Some(clause)
 }
 
+/// CR 107.1c + CR 608.2d: the subject "any number of them" — the earlier
+/// instruction's targets, of which the controller chooses any number as this
+/// instruction applies (`subject.rs` marks it as the parent-target anaphor with
+/// an unbounded count from zero and no target slot of its own).
+fn subject_chooses_among_parent_targets(subject: &SubjectPhraseAst) -> bool {
+    subject.target.is_none()
+        && subject.affected == Some(TargetFilter::ParentTarget)
+        && subject.multi_target == Some(MultiTargetSpec::unlimited(0))
+}
+
+/// CR 107.1c + CR 608.2d: "any number of them phase out" — as the instruction
+/// applies, the controller chooses zero or more of the earlier instruction's
+/// targets, and the action applies to the chosen objects alone. The choice
+/// publishes the chosen objects as the chain's tracked set, which the action
+/// reads in place of the whole parent-target group.
+fn choose_among_parent_targets_then(mut action: ParsedEffectClause) -> ParsedEffectClause {
+    rewrite_parent_targets_to_tracked_set(&mut action.effect, false);
+    let (action, history) = ability_definition_from_clause(AbilityKind::Spell, action);
+    let mut clause = parsed_clause(Effect::ChooseObjectsIntoTrackedSet {
+        chooser: TargetFilter::Controller,
+        filter: TargetFilter::ParentTarget,
+        min: 0,
+        max: None,
+        cardinality: Some(ObjectSelectionCardinality::AnyNumber),
+        eligibility: None,
+        constraint: None,
+    });
+    clause.sub_ability = Some(Box::new(action));
+    carry_nested_clause_history(
+        &mut clause.history,
+        history,
+        crate::parser::oracle_ir::history_provenance::InstructionStep::SubAbility,
+    );
+    clause
+}
+
 /// CR 115.10a: a sentence opening "Each <permanents> …" acts on every one of them.
 /// "Each of X target creatures …" names targets (CR 115.1a) and is not one.
 fn names_each_of_a_population(clause: &str) -> bool {
@@ -44932,6 +45125,22 @@ fn lower_subject_predicate_ast_body(
     seeded: Option<&ControllerRef>,
     damage_context: DamageTargetContext,
 ) -> ParsedEffectClause {
+    if subject_chooses_among_parent_targets(&subject) {
+        let mut chosen = subject;
+        chosen.multi_target = None;
+        // CR 107.1c: "you may have any number of them …" offers no decision
+        // beyond the count, since choosing zero declines.
+        chosen.is_optional = false;
+        let action = lower_subject_predicate_ast_body(
+            chosen,
+            predicate,
+            ctx,
+            original_clause,
+            seeded,
+            damage_context,
+        );
+        return choose_among_parent_targets_then(action);
+    }
     // CR 115.1d: Propagate multi_target from the subject phrase (e.g., "any number of
     // target creatures", "up to two target artifacts") into the lowered clause so the
     // targeting system creates the correct number of target slots at cast time.
@@ -47791,7 +48000,11 @@ fn entry_instructing_subject(
         {
             Some(declared.clone())
         }
-        _ => None,
+        // CR 110.2a + CR 115.1: a targeted player instructed to put an object
+        // onto the battlefield ("Target opponent … puts target creature card
+        // from your graveyard onto the battlefield under their control" — The
+        // Beamtown Bullies) is the player it enters under.
+        _ => targeted_chooser_for_subject(subject),
     }
 }
 
@@ -51932,7 +52145,16 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
                 | CastAnaphor::It
                 | CastAnaphor::RevealedCard
                 | CastAnaphor::OneOfLinked => without_paying,
-                CastAnaphor::PluralCardsExiled | CastAnaphor::OneOfBatch => false,
+                // CR 608.2g + CR 305.2a: "you may play one of those cards
+                // without paying its mana cost" with no duration plays the one
+                // card as the instruction resolves (Vault 112: Sadistic
+                // Simulation); a land among them is played then, if legal. A
+                // stated window ("until end of turn, …" — Fire Lord Ozai) keeps
+                // the shared single-use grant below.
+                CastAnaphor::OneOfBatch => {
+                    without_paying && duration.is_none() && ctx.stated_clause_duration.is_none()
+                }
+                CastAnaphor::PluralCardsExiled => false,
             },
         };
         // CR 608.2g + CR 118.9: "you may cast that card by <non-mana cost> rather
@@ -51980,8 +52202,8 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
         // falls through to the legacy construction below — byte-identical to
         // the pre-change output — so no card flips supported status. The
         // numbered form keeps its pre-change refusal verbatim (it never went
-        // through the legacy path); the free unnumbered UNSTATED form
-        // (Vault 112 — already red) refuses honestly.
+        // through the legacy path). The free UNSTATED form never reaches here:
+        // it opens the one-card resolution window above (Vault 112).
         if matches!(matched_anaphor, CastAnaphor::OneOfBatch) && !one_cast_window {
             let stated = duration
                 .clone()
@@ -58797,7 +59019,21 @@ pub(crate) fn rewrite_player_scope_refs(def: &mut AbilityDefinition) {
         Some(PlayerFilter::OwnersOfCardsExiledBySource)
     ) {
         match &mut *def.effect {
-            Effect::PutAtLibraryPosition { target, .. } | Effect::ChangeZoneAll { target, .. }
+            // CR 401.4 + CR 608.2c: "the owner of each card exiled with ~ puts
+            // that card on the bottom of their library" (Trial of a Time Lord
+            // IV) — each owner puts every linked card they own there at once,
+            // and the owner, who performs the instruction, arranges them.
+            Effect::PutAtLibraryPosition {
+                target,
+                count,
+                arranger,
+                ..
+            } if matches!(target, TargetFilter::ParentTarget) => {
+                *target = nom_quantity::linked_exile_owned_filter();
+                *count = QuantityExpr::Fixed { value: 0 };
+                *arranger = Some(TargetFilter::Controller);
+            }
+            Effect::ChangeZoneAll { target, .. }
                 if matches!(target, TargetFilter::ParentTarget) =>
             {
                 *target = TargetFilter::ExiledBySource;
@@ -59153,6 +59389,7 @@ pub(crate) fn rewrite_event_anchored_zone_counts_to_scoped(def: &mut AbilityDefi
             QuantityRef::LifeTotal { player }
             | QuantityRef::HandSize { player }
             | QuantityRef::GraveyardSize { player }
+            | QuantityRef::VotesReceived { player }
             | QuantityRef::StartingLifeTotal { player }
             | QuantityRef::LifeLost { player, .. }
             | QuantityRef::LifeGainedThisTurn { player }
@@ -61849,6 +62086,27 @@ pub(crate) fn parse_each_player_copy_chosen_ir(
     let lower = text.to_ascii_lowercase();
     let i = lower.as_str();
 
+    // CR 102.1 + CR 103.1 (Order of Succession): an optional leading direction
+    // choice — "Choose left or right." — then "Starting with you and proceeding
+    // in the chosen direction, " fixes the choosing order. Both are read only
+    // together, and only they make "the next player in that direction" legal.
+    let (i, direction_choice) = opt(terminated(
+        tag::<_, _, OracleError<'_>>("choose left or right"),
+        (opt(tag(".")), multispace1),
+    ))
+    .parse(i)
+    .ok()?;
+    let (i, order) = if direction_choice.is_some() {
+        let (i, _) = tag::<_, _, OracleError<'_>>(
+            "starting with you and proceeding in the chosen direction, ",
+        )
+        .parse(i)
+        .ok()?;
+        (i, ChooserOrder::FromControllerInChosenDirection)
+    } else {
+        (i, ChooserOrder::Apnap)
+    };
+
     // Segment 1: "each player chooses <cardinality> <type> <controller-clause>."
     // The controller clause is either "they control" (each chooser's own
     // battlefield → CopyChooseScope::Chooser) or "controlled by the player to
@@ -61899,11 +62157,50 @@ pub(crate) fn parse_each_player_copy_chosen_ir(
             ),
             |direction| CopyChooseScope::Neighbor { direction },
         ),
+        value(
+            CopyChooseScope::NeighborInChosenDirection,
+            tag::<_, _, OracleError<'_>>(" controlled by the next player in that direction"),
+        ),
     ))
     .parse(i)
     .ok()?;
+    // "That direction" names the chosen direction: it needs the choice above.
+    if (choose_scope == CopyChooseScope::NeighborInChosenDirection) != direction_choice.is_some() {
+        return None;
+    }
     let (i, _) = opt(tag::<_, _, OracleError<'_>>(".")).parse(i).ok()?;
     let i = i.trim_start();
+
+    // CR 613.1b (Order of Succession): "each player gains control of the <noun>
+    // they chose." — the control outcome, a single pick and no copy terms.
+    if let Ok((rest, _)) = (
+        tag::<_, _, OracleError<'_>>("each player gains control of the "),
+        take_until(" they chose"),
+        tag(" they chose"),
+        opt(tag(".")),
+    )
+        .parse(i)
+    {
+        if !rest.trim().is_empty() || max != 1 {
+            return None;
+        }
+        return Some(each_player_chooses_chain(
+            text,
+            kind,
+            ctx,
+            direction_choice.is_some(),
+            Effect::EachPlayerCopyChosen {
+                choose_filter,
+                min,
+                max,
+                copy_modifications: Vec::new(),
+                scale: None,
+                choose_scope,
+                order,
+                outcome: ChosenObjectOutcome::GainControl,
+            },
+        ));
+    }
 
     // Segment 2: "each player creates a token that's a copy of the [first] <noun>
     // they chose[, except <body>]." The "first" ordinal is present only when a
@@ -61943,23 +62240,51 @@ pub(crate) fn parse_each_player_copy_chosen_ir(
         return None;
     }
 
-    Some(EffectChainIr::single_clause(
+    Some(each_player_chooses_chain(
         text,
         kind,
-        parsed_clause(Effect::EachPlayerCopyChosen {
+        ctx,
+        direction_choice.is_some(),
+        Effect::EachPlayerCopyChosen {
             choose_filter,
             min,
             max,
             copy_modifications,
             scale,
             choose_scope,
-        }),
-        // CR 101.4: "each player" → scope over all players; the self-iterating
-        // resolver reads this and walks the scoped set itself.
-        Some(PlayerFilter::All),
-        ctx.actor.clone(),
-        ctx.in_trigger,
+            order,
+            outcome: ChosenObjectOutcome::Copy,
+        },
     ))
+}
+
+/// The chain for [`parse_each_player_copy_chosen_ir`]: the each-player effect
+/// scoped over all players (CR 101.4 — the self-iterating resolver walks the
+/// scoped set itself), behind the "Choose left or right" direction choice when
+/// the text opens with one (CR 102.1 + CR 103.1).
+fn each_player_chooses_chain(
+    text: &str,
+    kind: AbilityKind,
+    ctx: &ParseContext,
+    direction_choice: bool,
+    effect: Effect,
+) -> EffectChainIr {
+    if !direction_choice {
+        return EffectChainIr::single_clause(
+            text,
+            kind,
+            parsed_clause(effect),
+            Some(PlayerFilter::All),
+            ctx.actor.clone(),
+            ctx.in_trigger,
+        );
+    }
+    let mut choose =
+        parse_effect_clause("Choose left or right", &mut ctx.clone_player_antecedents());
+    let mut each_player = AbilityDefinition::new(kind, effect);
+    each_player.player_scope = Some(PlayerFilter::All);
+    choose.sub_ability = Some(Box::new(each_player));
+    EffectChainIr::single_clause(text, kind, choose, None, ctx.actor.clone(), ctx.in_trigger)
 }
 
 /// CR 122.1 + CR 208.1: Parse the optional scaling sentence of
@@ -66758,6 +67083,10 @@ fn parse_effect_chain_ir_body(
     // per-player iteration scope to the next clause. Sibling of
     // `pending_repeat_for` / `pending_starting_with`; identical lifecycle.
     let mut pending_player_scope: Option<PlayerFilter> = None;
+    // CR 608.2c: the index of the first clause of a "repeat the following
+    // process for each <player>" process, whose "that player" names the
+    // iterated player and whose "your" stays the printed controller.
+    let mut repeated_player_process_from: Option<usize> = None;
     // CR 608.2c + CR 107.1c: Chain-level "repeat this process" loop predicate.
     // A back-reference recognized as its own trailing sentence; applied to the
     // root `AbilityDefinition` during lowering.
@@ -68222,15 +68551,21 @@ fn parse_effect_chain_ir_body(
                 // CR 101.4: optional "in turn order" — with no explicit
                 // "starting with <player>" prefix, this is APNAP from the
                 // active player.
-                let (i, _) = opt(tag(" in turn order")).parse(i)?;
-                Ok((i, scope))
+                let (i, in_turn_order) = opt(tag(" in turn order")).parse(i)?;
+                Ok((i, (scope, in_turn_order.is_some())))
             })
             .parse(i)?;
             let (i, _) = opt(tag(".")).parse(i)?;
             Ok((i, player_scope))
         }) {
-            if let Some(scope) = player_scope_opt {
+            if let Some((scope, in_turn_order)) = player_scope_opt {
                 pending_player_scope = Some(scope);
+                // CR 101.4: "in turn order" starts the iteration with the
+                // active player, carried as the typed anchor.
+                if in_turn_order && pending_starting_with.is_none() {
+                    pending_starting_with =
+                        Some(TurnOrderAnchor::Player(ControllerRef::ActivePlayer));
+                }
             } else {
                 let (count, _) = strip_repeat_count_suffix(normalized_text);
                 pending_repeat_for = count;
@@ -70085,6 +70420,9 @@ fn parse_effect_chain_ir_body(
             }
         };
         let pending_player_scope_for_clause = pending_player_scope.take();
+        if pending_player_scope_for_clause.is_some() {
+            repeated_player_process_from = Some(builder.clauses().len());
+        }
         // CR 608.2c + CR 109.5: a ", then that player …" continuation of a
         // player-scoped instruction ("~'s owner draws a card, then that player
         // may put a land card …", Pendant of Prosperity) names the same scoped
@@ -74767,6 +75105,12 @@ fn parse_effect_chain_ir_body(
     // anywhere in the chain is seen.
     let repeats_a_process = builder.repeats_a_process();
     demote_unproven_reveal_this_way_gates(builder.clauses_mut(), repeats_a_process);
+    if let Some(from) = repeated_player_process_from {
+        if let Some(process) = builder.clauses_mut().get_mut(from..) {
+            bind_repeated_player_process_anaphors(process);
+        }
+    }
+    bind_paid_amount_anaphors(builder.clauses_mut());
 
     // CR 113.10 + chunk-splitter normalization: Bronzehide Lion's "and it loses
     // all other abilities" was pre-split by
@@ -75055,7 +75399,7 @@ pub(super) fn is_resolution_flip_count(qty: &QuantityExpr) -> bool {
     matches!(
         qty,
         QuantityExpr::Ref {
-            qty: QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
+            qty: QuantityRef::CoinFlips { .. }
         }
     )
 }
