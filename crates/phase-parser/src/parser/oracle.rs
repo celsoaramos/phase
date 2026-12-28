@@ -3248,6 +3248,7 @@ fn player_filter_uses_filter_prop(
         PlayerFilter::Controller
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::HasLostTheGame

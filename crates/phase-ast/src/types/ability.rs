@@ -11432,6 +11432,7 @@ pub fn player_filter_contains(filter: &PlayerFilter, leaf: &dyn Fn(&TargetFilter
         PlayerFilter::Controller
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::HasLostTheGame
@@ -11770,6 +11771,7 @@ pub fn player_filter_grammar_any(
         PlayerFilter::Controller
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::HasLostTheGame
@@ -12581,6 +12583,7 @@ pub fn rewrite_player_filter_props<C>(
         PlayerFilter::Controller
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::HasLostTheGame
@@ -15345,6 +15348,7 @@ fn player_filter_has_unsupported_selected_ref(player: &PlayerFilter) -> bool {
         PlayerFilter::Controller
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::HasLostTheGame
@@ -18675,6 +18679,9 @@ pub enum PlayerFilter {
     Opponent,
     /// CR 506.2: The defending player for the source creature's attack.
     DefendingPlayer,
+    /// CR 102.1: the active player — "the player whose turn it is" ("target
+    /// opponent whose turn it is", The Beamtown Bullies). Read live.
+    ActivePlayer,
     /// Each opponent who lost life this turn (life_lost_this_turn > 0).
     OpponentLostLife,
     /// Each opponent who gained life this turn (life_gained_this_turn > 0).
@@ -33954,6 +33961,7 @@ fn quantity_ref_recipient_read_with(
             PlayerFilter::Controller
             | PlayerFilter::Opponent
             | PlayerFilter::DefendingPlayer
+            | PlayerFilter::ActivePlayer
             | PlayerFilter::OpponentLostLife
             | PlayerFilter::OpponentGainedLife
             | PlayerFilter::HasLostTheGame

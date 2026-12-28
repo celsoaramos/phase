@@ -2577,6 +2577,7 @@ fn legacy_player_filter(x: &PlayerFilter) -> bool {
         | PlayerFilter::SourceOwner
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::HasLostTheGame
         | PlayerFilter::OpponentAttacked { .. }
         | PlayerFilter::OpponentAttackingEnchantedPlayer
@@ -8756,6 +8757,7 @@ fn rw_player_filter(x: &PlayerFilter) -> RwProfile {
         | PlayerFilter::SourceOwner
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::HasLostTheGame
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed

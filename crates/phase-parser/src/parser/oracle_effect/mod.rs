@@ -16852,6 +16852,7 @@ pub(crate) fn parse_target_player_relative_clause<'a>(
                 |i| parse_lost_life_this_turn_player_predicate(i, head_relation),
                 |i| parse_other_than_event_object_controller_predicate(i, head_relation),
                 |i| parse_who_look_back_player_predicate(i, head_relation),
+                parse_whose_turn_it_is_player_predicate,
             ))
             .parse(input)?,
         },
@@ -16866,6 +16867,20 @@ pub(crate) fn parse_target_player_relative_clause<'a>(
         None => rest,
     };
     Ok((rest, filters))
+}
+
+/// CR 102.1 + CR 115.1: "whose turn it is" on a player target (The Beamtown
+/// Bullies: "Target opponent whose turn it is puts …") — only the active
+/// player is a legal choice. The head noun's population stays its own leg.
+fn parse_whose_turn_it_is_player_predicate(input: &str) -> OracleResult<'_, PlayerFilter> {
+    value(
+        PlayerFilter::ActivePlayer,
+        terminated(
+            tag("whose turn it is"),
+            peek(not(satisfy(|c: char| c.is_alphanumeric() || c == '\''))),
+        ),
+    )
+    .parse(input)
 }
 
 /// CR 115.1 + CR 109.4 + CR 603.2: "target player other than its controller"
@@ -22947,6 +22962,7 @@ fn player_filter_reads_chain_local_result(filter: &PlayerFilter) -> bool {
         PlayerFilter::Controller
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::HasLostTheGame
@@ -47378,7 +47394,11 @@ fn entry_instructing_subject(
         {
             Some(declared.clone())
         }
-        _ => None,
+        // CR 110.2a + CR 115.1: a targeted player instructed to put an object
+        // onto the battlefield ("Target opponent … puts target creature card
+        // from your graveyard onto the battlefield under their control" — The
+        // Beamtown Bullies) is the player it enters under.
+        _ => targeted_chooser_for_subject(subject),
     }
 }
 

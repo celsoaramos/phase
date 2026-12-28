@@ -385,6 +385,7 @@ fn scoped_players(scope: &PlayerFilter) -> Option<&'static [PlayerId]> {
         PlayerFilter::Opponent => Some(&[OPPONENT]),
         PlayerFilter::All => Some(&[CONTROLLER, OPPONENT]),
         PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::HasLostTheGame

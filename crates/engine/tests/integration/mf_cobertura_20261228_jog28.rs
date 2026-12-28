@@ -1295,3 +1295,155 @@ fn protection_racket_declining_puts_the_card_into_its_controllers_hand() {
         }
     );
 }
+
+const BEAMTOWN_BULLIES: &str = "Vigilance, haste\n{T}: Target opponent whose turn it is puts \
+target nonlegendary creature card from your graveyard onto the battlefield under their control. \
+It gains haste. Goad it. At the beginning of the next end step, exile it. (Until your next turn, \
+that creature attacks each combat if able and attacks a player other than you if able.)";
+
+/// What one activation of The Beamtown Bullies offered and did.
+#[derive(Debug, PartialEq, Eq)]
+struct Bullies {
+    /// The players the activation targets ("target opponent whose turn it
+    /// is"). With one legal choice the engine takes it without a prompt.
+    players: Vec<TargetRef>,
+    /// Whether the legendary creature card was offered as the card target.
+    legend_offered: bool,
+    /// The returned creature after resolution: controller, haste, goaded by P0.
+    returned: (PlayerId, bool, bool),
+    /// Where the returned creature is once the turn is over.
+    after_turn: Zone,
+}
+
+/// Three players. P0 controls The Beamtown Bullies; P0's graveyard holds
+/// "Grave Bear" and the legendary "Grave Legend". During `active`'s second
+/// main phase, P0 activates the ability, targeting the only offered player and
+/// Grave Bear. `None` when the activation is refused.
+fn play_beamtown_bullies(active: PlayerId) -> Option<Bullies> {
+    use engine::types::game_state::CastPaymentMode;
+    let mut sc = GameScenario::new_n_player(3, 28);
+    sc.at_phase(Phase::PostCombatMain);
+    for p in [P0, P1, P2] {
+        sc.with_library_top(p, &["Library Card"; 5]);
+    }
+    let bullies = {
+        let mut card =
+            sc.add_creature_from_oracle(P0, "The Beamtown Bullies", 4, 4, BEAMTOWN_BULLIES);
+        card.as_legendary();
+        card.id()
+    };
+    let bear = sc.add_creature_to_graveyard(P0, "Grave Bear", 2, 2).id();
+    let legend = {
+        let mut card = sc.add_creature_to_graveyard(P0, "Grave Legend", 3, 3);
+        card.as_legendary();
+        card.id()
+    };
+    let mut runner = sc.build();
+    let turn = {
+        let state = runner.state_mut();
+        state.turn_number = 2;
+        state.active_player = active;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+        state.turn_number
+    };
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: bullies,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .ok()?;
+    let mut players = Vec::new();
+    let mut legend_offered = false;
+    let mut returned = None;
+    for _ in 0..300 {
+        let state = runner.state();
+        if state.turn_number > turn {
+            break;
+        }
+        if let Some(ability) = state.stack.back().and_then(|entry| entry.ability()) {
+            let mut announced = Some(ability);
+            while let Some(ability) = announced {
+                for target in &ability.targets {
+                    if matches!(target, TargetRef::Player(_)) && !players.contains(target) {
+                        players.push(target.clone());
+                    }
+                }
+                announced = ability.sub_ability.as_deref();
+            }
+        }
+        if returned.is_none()
+            && state.stack.is_empty()
+            && state.objects[&bear].zone == Zone::Battlefield
+        {
+            let obj = &state.objects[&bear];
+            returned = Some((
+                obj.controller,
+                engine::game::keywords::has_keyword(obj, &engine::types::keywords::Keyword::Haste),
+                obj.goaded_by.contains(&P0),
+            ));
+        }
+        let action = match state.waiting_for.clone() {
+            WaitingFor::TargetSelection {
+                target_slots,
+                selection,
+                ..
+            } => {
+                let legal = target_slots[selection.current_slot].legal_targets.clone();
+                assert!(
+                    !legal.iter().any(|t| matches!(t, TargetRef::Player(_))),
+                    "the only legal player is chosen without a prompt: {legal:?}"
+                );
+                legend_offered = legal.contains(&TargetRef::Object(legend));
+                let target = Some(TargetRef::Object(bear));
+                GameAction::ChooseTarget { target }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(state)
+                .into_iter()
+                .next()
+                .expect("a legal answer"),
+        };
+        act(&mut runner, action);
+    }
+    Some(Bullies {
+        players,
+        legend_offered,
+        returned: returned.expect("the creature card was put onto the battlefield"),
+        after_turn: runner.state().objects[&bear].zone,
+    })
+}
+
+/// CR 102.1 + CR 110.2a + CR 701.15a: on P1's turn only P1 can be targeted;
+/// Grave Bear enters under P1's control with haste, goaded by P0, and is
+/// exiled at the end step. The legendary card is never a legal target.
+#[test]
+fn beamtown_bullies_gives_the_active_opponent_a_goaded_creature_until_the_end_step() {
+    assert_eq!(
+        play_beamtown_bullies(P1),
+        Some(Bullies {
+            players: vec![TargetRef::Player(P1)],
+            legend_offered: false,
+            returned: (P1, true, true),
+            after_turn: Zone::Exile,
+        })
+    );
+}
+
+/// Control cases: on P2's turn only P2 can be targeted and gets the creature;
+/// on its controller's own turn no opponent's turn it is, so it can't be
+/// activated.
+#[test]
+fn beamtown_bullies_targets_only_the_opponent_whose_turn_it_is() {
+    assert_eq!(
+        play_beamtown_bullies(P2),
+        Some(Bullies {
+            players: vec![TargetRef::Player(P2)],
+            legend_offered: false,
+            returned: (P2, true, true),
+            after_turn: Zone::Exile,
+        })
+    );
+    assert_eq!(play_beamtown_bullies(P0), None);
+}

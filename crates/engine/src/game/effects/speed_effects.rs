@@ -23,6 +23,8 @@ pub(crate) fn players_for_filter(
             .filter(|player| !player.is_eliminated && player.id != controller)
             .map(|player| player.id)
             .collect(),
+        // CR 102.1: the player whose turn it is.
+        PlayerFilter::ActivePlayer => vec![state.active_player],
         PlayerFilter::DefendingPlayer => {
             crate::game::targeting::resolve_event_context_target_for_event_or_state(
                 state,

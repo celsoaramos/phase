@@ -10032,6 +10032,7 @@ fn strip_performed_action_this_way_clause(
         PlayerFilter::All => PlayerRelation::All,
         PlayerFilter::Controller
         | PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::HasLostTheGame

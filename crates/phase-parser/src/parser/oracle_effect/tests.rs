@@ -84593,6 +84593,7 @@ fn player_filter_has_chosen_color(pf: &PlayerFilter) -> bool {
         PlayerFilter::Controller
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::HasLostTheGame
@@ -128657,4 +128658,47 @@ fn repeated_player_process_binds_you_and_that_player() {
             ..
         }
     ));
+}
+
+/// CR 102.1 + CR 110.2a: "target opponent whose turn it is puts … onto the
+/// battlefield under their control" — the targeted player is the active
+/// opponent, and the card enters under that targeted player's control.
+#[test]
+fn targeted_active_opponent_puts_a_card_onto_the_battlefield_under_their_control() {
+    let def = parse_effect_chain(
+        "Target opponent whose turn it is puts target nonlegendary creature card from your \
+         graveyard onto the battlefield under their control.",
+        AbilityKind::Activated,
+    );
+    let Effect::TargetOnly { target } = &*def.effect else {
+        panic!("the targeted player slot: {:?}", def.effect);
+    };
+    assert_eq!(
+        target,
+        &TargetFilter::And {
+            filters: vec![
+                TargetFilter::Typed(TypedFilter {
+                    type_filters: Vec::new(),
+                    controller: Some(ControllerRef::Opponent),
+                    properties: Vec::new(),
+                }),
+                TargetFilter::PlayerMatching {
+                    player: Box::new(PlayerFilter::ActivePlayer),
+                },
+            ],
+        }
+    );
+    let put = def.sub_ability.as_deref().expect("the put instruction");
+    assert!(
+        matches!(
+            &*put.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                enters_under: Some(ControllerRef::TargetPlayer),
+                ..
+            }
+        ),
+        "{:?}",
+        put.effect
+    );
 }

@@ -7135,6 +7135,7 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
         PlayerFilter::SourceOwner => Axes::NONE,
         PlayerFilter::Opponent => Axes::NONE,
         PlayerFilter::DefendingPlayer => Axes::NONE,
+        PlayerFilter::ActivePlayer => Axes::NONE,
         PlayerFilter::OpponentLostLife => Axes {
             event: false,
             sibling: SiblingReads::None,

@@ -21931,6 +21931,8 @@ pub(crate) fn player_filter_binding_diverges(player: &PlayerFilter, reader: Bind
         | PlayerFilter::All
         | PlayerFilter::HasLostTheGame
         | PlayerFilter::HighestSpeed
+        // CR 102.1: the active player is global game state.
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::OpponentAttackingEnchantedPlayer => false,
@@ -25751,6 +25753,8 @@ fn evaluate_trigger_condition_with_source(
             PlayerFilter::TriggeringSourceController => trigger_event
                 .and_then(|e| crate::game::targeting::event_referent_controller(state, e))
                 .is_some_and(|p| super::players::is_turn_player(state, p)),
+            // CR 102.1: it is always the active player's turn.
+            PlayerFilter::ActivePlayer => true,
             // Set-valued / action-result / no-turn-binding variants: no natural
             // "whose turn" semantic. Fail-closed.
             PlayerFilter::DefendingPlayer

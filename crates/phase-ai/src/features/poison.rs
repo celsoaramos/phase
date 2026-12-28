@@ -270,6 +270,7 @@ fn scope_reaches_only_opponents(scope: &PlayerFilter) -> bool {
         // Each can name the controller, e.g. an opponent of a triggering opponent.
         PlayerFilter::Controller
         | PlayerFilter::All
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::HasLostTheGame
         | PlayerFilter::HighestSpeed
         | PlayerFilter::ZoneChangedThisWay

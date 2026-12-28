@@ -12470,6 +12470,8 @@ pub(crate) fn player_count_matching_ids(
                 && match filter {
                     PlayerFilter::Controller => p.id == controller,
                     PlayerFilter::Opponent => p.id != controller,
+                    // CR 102.1: the player whose turn it is.
+                    PlayerFilter::ActivePlayer => p.id == state.active_player,
                     PlayerFilter::DefendingPlayer => {
                         crate::game::targeting::resolve_event_context_target_for_event_or_state(
                             state,
