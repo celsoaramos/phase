@@ -1364,6 +1364,7 @@ fn trigger_axis(trig: &TriggerDefinition) -> Option<AxisKey> {
         | TriggerMode::UpkeepCostPaid { .. }
         | TriggerMode::PayEcho
         | TriggerMode::TurnFaceUp
+        | TriggerMode::TurnFaceDown
         | TriggerMode::Transformed
         | TriggerMode::PhaseIn
         | TriggerMode::PhaseOut

@@ -140,12 +140,13 @@ use super::oracle_replacement::parse_as_enters_one_shot_replacement;
 use super::oracle_replacement::{
     as_long_as_gate_is_unparsed, damage_prevention_fails_closed, enters_with_fails_closed,
     find_copy_verb_present, is_as_self_enters_frame, lower_as_enters_becomes_choice_modal,
-    lower_as_enters_or_face_up_counters, lower_replacement_ir,
-    parse_as_enters_discard_keyword_counters, parse_as_enters_one_shot_replacement_with_provenance,
-    parse_bidirectional_damage_prevention, parse_escape_entry_counter_override,
-    parse_oneshot_damage_replacement, parse_replacement_line, parse_replacement_line_ir,
-    parse_self_cast_trigger_with_entry_rider, parse_whenever_you_cast_enters_with_outcome,
-    parse_windowed_graveyard_redirect_install, CastEntersWithOutcome, EntersWithGap,
+    lower_as_enters_or_face_up_choose_copy, lower_as_enters_or_face_up_counters,
+    lower_replacement_ir, parse_as_enters_discard_keyword_counters,
+    parse_as_enters_one_shot_replacement_with_provenance, parse_bidirectional_damage_prevention,
+    parse_escape_entry_counter_override, parse_oneshot_damage_replacement, parse_replacement_line,
+    parse_replacement_line_ir, parse_self_cast_trigger_with_entry_rider,
+    parse_whenever_you_cast_enters_with_outcome, parse_windowed_graveyard_redirect_install,
+    CastEntersWithOutcome, EntersWithGap,
 };
 use super::oracle_saga::{is_saga_chapter, parse_saga_chapters};
 use super::oracle_spacecraft::parse_spacecraft_threshold_lines;
@@ -10917,6 +10918,16 @@ fn parse_normalized_oracle_ir(
             // `&mut result` handoff in the loop is drain-followed, so the
             // scratch is provably empty here.
             if let Some(replacement_irs) = lower_as_enters_or_face_up_counters(&line) {
+                for replacement_ir in replacement_irs {
+                    emitter.replacement_ir_at(item_line, replacement_ir);
+                }
+                i += 1;
+                continue;
+            }
+            // CR 614.1c + CR 708.11 + CR 707.2: the same dual sentence whose body
+            // chooses a copy source and becomes a copy of it (Vesuvan
+            // Shapeshifter): an enter-as-a-copy arm and a face-up arm.
+            if let Some(replacement_irs) = lower_as_enters_or_face_up_choose_copy(&line) {
                 for replacement_ir in replacement_irs {
                     emitter.replacement_ir_at(item_line, replacement_ir);
                 }

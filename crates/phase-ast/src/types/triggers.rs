@@ -675,6 +675,10 @@ pub enum TriggerMode {
     // Face / transform
     /// CR 702.37e: Triggers when a face-down permanent is turned face up (morph/manifest/cloak).
     TurnFaceUp,
+    /// CR 701.27b + CR 708.2a: a face-up permanent is turned face down. Also the
+    /// event of an "until this creature is turned face down" deadline
+    /// (Vesuvan Shapeshifter).
+    TurnFaceDown,
     /// CR 701.27: Triggers when a permanent transforms.
     Transformed,
 
@@ -1056,6 +1060,7 @@ impl TriggerMode {
             | TriggerMode::TokenCreated
             | TriggerMode::TokenCreatedOnce
             | TriggerMode::TurnFaceUp
+            | TriggerMode::TurnFaceDown
             | TriggerMode::Transformed
             | TriggerMode::Phase
             | TriggerMode::PhaseIn
@@ -1393,6 +1398,7 @@ impl FromStr for TriggerMode {
             "Trains" => TriggerMode::Trains,
             "Transformed" => TriggerMode::Transformed,
             "TurnBegin" => TriggerMode::TurnBegin,
+            "TurnFaceDown" => TriggerMode::TurnFaceDown,
             "TurnFaceUp" => TriggerMode::TurnFaceUp,
             "Unattach" => TriggerMode::Unattach,
             "UnlockDoor" => TriggerMode::UnlockDoor,
@@ -1964,6 +1970,7 @@ mod tests {
             "Trains",
             "Transformed",
             "TurnBegin",
+            "TurnFaceDown",
             "TurnFaceUp",
             "Unattach",
             "UnlockDoor",

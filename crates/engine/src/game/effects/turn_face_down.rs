@@ -142,7 +142,11 @@ pub(crate) fn turn_permanent_face_down(
     // permanent already on the battlefield, so it stamps its own.
     obj.face_down_cause = Some(profile.cause);
     obj.back_face = Some(snapshot);
-    events.push(GameEvent::TurnedFaceDown { object_id });
+    let turned = GameEvent::TurnedFaceDown { object_id };
+    // CR 611.2a: an effect that lasts "until this creature is turned face
+    // down" (Vesuvan Shapeshifter's copy) ends now.
+    crate::game::casting_costs::end_until_event_durations(state, &turned);
+    events.push(turned);
     // CR 613: the new face-down copiable characteristics (Layer 1) require a
     // full layer re-derive (mirrors the turn-face-up path).
     crate::game::layers::mark_layers_full(state);

@@ -4592,6 +4592,120 @@ pub(crate) fn lower_as_enters_or_face_up_counters(text: &str) -> Option<Vec<Repl
     Some(irs)
 }
 
+/// CR 614.1c + CR 708.11 + CR 707.2: "As ~ enters or is turned face up, you
+/// may choose <a copy source>. If you do, [<duration>, ]it becomes a copy of
+/// that creature[, except …]." (Vesuvan Shapeshifter). One sentence, two
+/// replacements, both optional ("you may"):
+///
+/// - the ETB arm is the enter-as-a-copy replacement (the Clone class), so the
+///   permanent enters as the copy (CR 614.1c + CR 707.9);
+/// - the face-up arm applies as the permanent is turned face up (CR 708.11):
+///   choose the copy source, then become a copy of it.
+///
+/// "it" is the permanent itself, so the body is read with that subject.
+pub(crate) fn lower_as_enters_or_face_up_choose_copy(text: &str) -> Option<Vec<ReplacementIr>> {
+    type VE<'a> = OracleError<'a>;
+    let lower = text.to_lowercase();
+    let (rest, (_, _, face_up, _, _)) = (
+        tag::<_, _, VE>("as ~ enters"),
+        opt(tag(" the battlefield")),
+        opt(tag(" or is turned face up")),
+        tag(", "),
+        tag("you may choose "),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    let (rest, source_phrase) = take_until::<_, _, VE>(". if you do, ").parse(rest).ok()?;
+    let (rest, _) = tag::<_, _, VE>(". if you do, ").parse(rest).ok()?;
+    let (copy_tail, duration) = opt(terminated(parse_duration, tag::<_, _, VE>(", ")))
+        .parse(rest)
+        .ok()?;
+    let (_, _) = tag::<_, _, VE>("it becomes a copy of that ")
+        .parse(copy_tail)
+        .ok()?;
+    // Original-case pieces, by offset, so quoted granted abilities keep their
+    // printed case.
+    let source_start = lower.len() - source_phrase.len() - rest.len() - ". if you do, ".len();
+    let source = &text[source_start..source_start + source_phrase.len()];
+    let copy_start = lower.len() - copy_tail.len() + "it ".len();
+    let duration_text = &text[lower.len() - rest.len()..lower.len() - copy_tail.len()];
+    let body = format!(
+        "You may choose {source}. If you do, {duration_text}~ {}",
+        &text[copy_start..]
+    );
+    let lowered =
+        super::oracle_effect::parse_effect_chain_with_provenance(body.as_str(), AbilityKind::Spell);
+    let mut choose = lowered.value;
+    let Effect::ChooseObjectsIntoTrackedSet {
+        filter: source_filter,
+        min: 1,
+        max: Some(1),
+        ..
+    } = choose.effect.as_ref()
+    else {
+        return None;
+    };
+    let source_filter = source_filter.clone();
+    let mut copy = choose.sub_ability.take()?;
+    if copy.sub_ability.is_some() {
+        return None;
+    }
+    let Effect::BecomeCopy {
+        target: TargetFilter::ParentTarget,
+        recipient: crate::types::ability::CopyRecipient::Source,
+        duration: copy_duration,
+        ..
+    } = copy.effect.as_ref()
+    else {
+        return None;
+    };
+    // No stated duration reads as a permanent copy effect.
+    if *copy_duration != duration.clone().or(Some(Duration::Permanent)) {
+        return None;
+    }
+    // CR 603.12: the "you may" moves onto the replacement's optional mode, and
+    // with it the "if you do" gate: an accepted replacement always chooses.
+    choose.optional = false;
+    copy.condition = None;
+    let mut etb_copy = copy.as_ref().clone();
+    if let Effect::BecomeCopy { target, .. } = etb_copy.effect.as_mut() {
+        *target = source_filter.clone();
+    }
+    // CR 608.2d + CR 707.2: the face-up arm chooses the copy source as it
+    // applies — a resolution-time choice, not a target (CR 115.1) — and "that
+    // creature" is the chosen object.
+    *choose.effect = Effect::TargetOnly {
+        target: source_filter,
+    };
+    choose.target_choice_timing = crate::types::ability::TargetChoiceTiming::Resolution;
+    choose.sub_ability = Some(copy);
+
+    let optional = ReplacementMode::Optional { decline: None };
+    let mut irs = vec![ReplacementIr::from_definition(
+        text,
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(etb_copy)
+            .mode(optional.clone())
+            .valid_card(TargetFilter::SelfRef)
+            .destination_zone(Zone::Battlefield)
+            .description(text.to_string()),
+    )];
+    if face_up.is_some() {
+        irs.push(ReplacementIr::from_definition(
+            text,
+            ReplacementDefinition::new(ReplacementEvent::TurnFaceUp)
+                .execute(choose)
+                .mode(optional)
+                .valid_card(TargetFilter::SelfRef)
+                .description(text.to_string()),
+        ));
+    }
+    for ir in &mut irs {
+        ir.history = lowered.history.clone();
+    }
+    Some(irs)
+}
+
 /// Validate + normalize the execute chain of an as-enters / turned-face-up
 /// counter replacement. Requires every effect reachable through the
 /// `sub_ability` chain to place counters on the permanent itself, rejecting
@@ -38948,6 +39062,103 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                 .any(|s| matches!(s.condition, Some(StaticCondition::ChosenLabelIs { .. }))),
             "no gated statics when the modal aborts"
         );
+    }
+
+    // --- lower_as_enters_or_face_up_choose_copy (Vesuvan Shapeshifter) ---
+
+    /// CR 614.1c + CR 708.11 + CR 707.2: the dual line lowers to an optional
+    /// enter-as-a-copy arm and an optional face-up arm that chooses the copy
+    /// source at resolution; the copy lasts until the permanent is turned face
+    /// down and grants the quoted upkeep trigger.
+    #[test]
+    fn vesuvan_shapeshifter_lowers_to_dual_copy_replacements() {
+        let parsed = parse_oracle_text(
+            "As this creature enters or is turned face up, you may choose another creature on \
+             the battlefield. If you do, until this creature is turned face down, it becomes a \
+             copy of that creature, except it has \"At the beginning of your upkeep, you may \
+             turn this creature face down.\"\nMorph {1}{U}",
+            "Vesuvan Shapeshifter",
+            &["Morph".to_string()],
+            &["Creature".to_string()],
+            &["Shapeshifter".to_string()],
+        );
+        assert_eq!(parsed.replacements.len(), 2, "{:?}", parsed.replacements);
+        let face_down_deadline = Some(Duration::UntilEvent {
+            event: Box::new(
+                TriggerDefinition::new(TriggerMode::TurnFaceDown).valid_card(TargetFilter::SelfRef),
+            ),
+        });
+        let assert_copy = |def: &AbilityDefinition, source: &dyn Fn(&TargetFilter) -> bool| {
+            let Effect::BecomeCopy {
+                target,
+                recipient: crate::types::ability::CopyRecipient::Source,
+                duration,
+                additional_modifications,
+                ..
+            } = def.effect.as_ref()
+            else {
+                panic!("expected BecomeCopy, got {:?}", def.effect);
+            };
+            assert!(source(target), "copy source {target:?}");
+            assert_eq!(*duration, face_down_deadline);
+            assert!(matches!(
+                additional_modifications.as_slice(),
+                [ContinuousModification::GrantTrigger { .. }]
+            ));
+            assert_eq!(def.condition, None);
+        };
+        let another_creature = |filter: &TargetFilter| {
+            matches!(filter, TargetFilter::Typed(typed)
+                if typed.type_filters == vec![TypeFilter::Creature]
+                    && typed.properties.contains(&FilterProp::Another))
+        };
+
+        let moved = parsed
+            .replacements
+            .iter()
+            .find(|r| r.event == ReplacementEvent::Moved)
+            .expect("ETB arm");
+        assert_eq!(moved.mode, ReplacementMode::Optional { decline: None });
+        assert_eq!(moved.destination_zone, Some(Zone::Battlefield));
+        assert_copy(moved.execute.as_deref().unwrap(), &another_creature);
+
+        let face_up = parsed
+            .replacements
+            .iter()
+            .find(|r| r.event == ReplacementEvent::TurnFaceUp)
+            .expect("face-up arm");
+        assert_eq!(face_up.mode, ReplacementMode::Optional { decline: None });
+        let choose = face_up.execute.as_deref().unwrap();
+        assert!(!choose.optional);
+        assert_eq!(choose.target_choice_timing, TargetChoiceTiming::Resolution);
+        let Effect::TargetOnly { target } = choose.effect.as_ref() else {
+            panic!("expected a resolution-time choice, got {:?}", choose.effect);
+        };
+        assert!(another_creature(target));
+        assert_copy(choose.sub_ability.as_deref().unwrap(), &|filter| {
+            *filter == TargetFilter::ParentTarget
+        });
+    }
+
+    /// Without "or is turned face up" only the ETB arm exists, and without a
+    /// stated duration the copy is permanent.
+    #[test]
+    fn as_enters_choose_copy_without_face_up_is_one_etb_arm() {
+        let irs = lower_as_enters_or_face_up_choose_copy(
+            "As ~ enters, you may choose another creature on the battlefield. If you do, it \
+             becomes a copy of that creature.",
+        )
+        .expect("recognized");
+        assert_eq!(irs.len(), 1);
+        let def = &irs[0].definition;
+        assert_eq!(def.event, ReplacementEvent::Moved);
+        assert!(matches!(
+            def.execute.as_deref().map(|d| d.effect.as_ref()),
+            Some(Effect::BecomeCopy {
+                duration: Some(Duration::Permanent),
+                ..
+            })
+        ));
     }
 
     // --- lower_as_enters_or_face_up_counters (Crowd-Control Warden) ---

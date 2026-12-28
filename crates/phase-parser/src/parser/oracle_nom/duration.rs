@@ -225,6 +225,8 @@ fn parse_until_body(input: &str) -> OracleResult<'_, Duration> {
         // CR 611.2a + CR 601.2i: an event deadline on this very card's cast,
         // "until ~/this card is cast from <zone>".
         parse_until_self_is_cast,
+        // CR 611.2a + CR 708.2a: "until ~/this creature is turned face down".
+        parse_until_self_is_turned_face_down,
     ))
     .parse(input)
 }
@@ -245,6 +247,25 @@ fn parse_until_self_is_cast(input: &str) -> OracleResult<'_, Duration> {
     let event = TriggerDefinition::new(TriggerMode::SpellCast)
         .valid_card(TargetFilter::SelfRef)
         .spell_cast_origin(OriginConstraint::Equals(zone));
+    Ok((
+        rest,
+        Duration::UntilEvent {
+            event: Box::new(event),
+        },
+    ))
+}
+
+/// CR 611.2a + CR 708.2a: "until ~/this creature/this permanent is turned face
+/// down" — an event deadline whose event is this very permanent being turned
+/// face down (Vesuvan Shapeshifter's copy); ended by
+/// `casting_costs::end_until_event_durations` as the permanent turns.
+fn parse_until_self_is_turned_face_down(input: &str) -> OracleResult<'_, Duration> {
+    let (rest, _) = (
+        alt((tag("~"), tag("this creature"), tag("this permanent"))),
+        tag(" is turned face down"),
+    )
+        .parse(input)?;
+    let event = TriggerDefinition::new(TriggerMode::TurnFaceDown).valid_card(TargetFilter::SelfRef);
     Ok((
         rest,
         Duration::UntilEvent {
@@ -1605,6 +1626,30 @@ mod tests {
                     .spell_cast_origin(OriginConstraint::Equals(zone)),
             ),
         }
+    }
+
+    /// CR 611.2a + CR 708.2a: "until ~/this creature is turned face down" is an
+    /// event deadline on this permanent being turned face down; another
+    /// subject is not.
+    #[test]
+    fn until_self_is_turned_face_down_is_a_face_down_deadline() {
+        let expected = Duration::UntilEvent {
+            event: Box::new(
+                TriggerDefinition::new(TriggerMode::TurnFaceDown).valid_card(TargetFilter::SelfRef),
+            ),
+        };
+        for text in [
+            "until this creature is turned face down",
+            "until ~ is turned face down",
+            "until this permanent is turned face down",
+        ] {
+            assert_eq!(
+                parse_duration(text).unwrap(),
+                ("", expected.clone()),
+                "{text}"
+            );
+        }
+        assert!(parse_duration("until that creature is turned face down").is_err());
     }
 
     /// A-5 (CR 611.2a + CR 601.2i): "until ~/this card is cast from <zone>" is

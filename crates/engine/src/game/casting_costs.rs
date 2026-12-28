@@ -217,24 +217,47 @@ fn end_until_event_durations_on_cast(
         })
         .map(|_| super::triggers::trigger_source_context_for_latch(state, spell));
     let cast = GameEvent::spell_cast(state, spell, spell.controller);
+    let spell_override = cast_card.zip(cast_spell_context);
+    end_until_event_durations_matching(state, &cast, spell_override.as_ref());
+}
+
+/// CR 611.2a: end every `Duration::UntilEvent` effect whose stated event is
+/// `event` — "until this creature is turned face down" (Vesuvan Shapeshifter)
+/// ends as the permanent is turned face down. Each deadline is matched against
+/// the source context it captured when the effect began.
+pub(crate) fn end_until_event_durations(state: &mut GameState, event: &GameEvent) {
+    end_until_event_durations_matching(state, event, None);
+}
+
+/// The shared `UntilEvent` deadline scan. `spell_override` is the cast path's
+/// one exception: an effect whose captured source is the cast card is matched
+/// against the spell that card became (CR 601.2a + CR 601.2i).
+fn end_until_event_durations_matching(
+    state: &mut GameState,
+    event: &GameEvent,
+    spell_override: Option<&(
+        ObjectIncarnationRef,
+        crate::types::game_state::TriggerSourceContext,
+    )>,
+) {
     let ended: Vec<u64> = state
         .transient_continuous_effects
         .iter()
         .filter(|effect| {
-            let Duration::UntilEvent { event } = &effect.duration else {
+            let Duration::UntilEvent { event: deadline } = &effect.duration else {
                 return false;
             };
             let Some(captured) = effect.duration_event_source.as_deref() else {
                 return false;
             };
-            let source = match &cast_spell_context {
-                Some(spell_context) if cast_card == Some(captured.identity.reference) => {
+            let source = match spell_override {
+                Some((card, spell_context)) if *card == captured.identity.reference => {
                     spell_context
                 }
                 _ => captured,
             };
-            trigger_matcher(event.mode.clone())
-                .is_some_and(|matcher| matcher(&cast, event, source, state))
+            trigger_matcher(deadline.mode.clone())
+                .is_some_and(|matcher| matcher(event, deadline, source, state))
         })
         .map(|effect| effect.id)
         .collect();

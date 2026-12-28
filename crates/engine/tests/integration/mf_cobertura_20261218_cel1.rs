@@ -40764,3 +40764,211 @@ fn nuka_nuke_launcher_watches_only_the_player_it_attacked() {
         "P2 conjurou no próprio turno seguinte"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Vesuvan Shapeshifter — cópia ao entrar ou ao ser virado para cima, até ser
+// virado para baixo.
+// ---------------------------------------------------------------------------
+
+const VESUVAN_SHAPESHIFTER: &str = "As this creature enters or is turned face up, you may choose another creature on the battlefield. If you do, until this creature is turned face down, it becomes a copy of that creature, except it has \"At the beginning of your upkeep, you may turn this creature face down.\"\nMorph {1}{U}";
+
+/// Responde às perguntas até a pilha esvaziar: aceita (ou recusa) a réplica,
+/// escolhe `model` como a criatura copiada e aceita os gatilhos opcionais.
+/// Devolve as criaturas oferecidas para cópia.
+fn vesuvan_answer(runner: &mut GameRunner, accept: bool, model: ObjectId) -> Vec<ObjectId> {
+    let mut offered = Vec::new();
+    for _ in 0..24 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::ReplacementChoice { .. } => GameAction::ChooseReplacement {
+                index: usize::from(!accept),
+            },
+            WaitingFor::CopyTargetChoice { valid_targets, .. } => {
+                offered = valid_targets;
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(model)),
+                }
+            }
+            WaitingFor::ChooseObjectsSelection { eligible, .. } => {
+                offered = eligible
+                    .iter()
+                    .filter_map(|target| match target {
+                        TargetRef::Object(id) => Some(*id),
+                        TargetRef::Player(_) => None,
+                    })
+                    .collect();
+                GameAction::SelectTargets {
+                    targets: vec![TargetRef::Object(model)],
+                }
+            }
+            WaitingFor::ChooseFromZoneChoice { cards, .. } => {
+                offered = cards;
+                GameAction::SelectCards { cards: vec![model] }
+            }
+            WaitingFor::AlternativeCastChoice { .. } => GameAction::ChooseAlternativeCast {
+                choice: engine::types::actions::AlternativeCastDecision::Normal,
+            },
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("pergunta inesperada: {other:?}"),
+        };
+        runner.act(action).expect("resposta aceita");
+    }
+    offered.sort();
+    offered
+}
+
+/// P0 tem o Vesuvan na mão e um 1/1 "Isca"; P1 tem um 2/2 voador "Drake".
+fn vesuvan_setup() -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bait = s.add_creature(P0, "Isca", 1, 1).id();
+    let drake = s.add_creature_from_oracle(P1, "Drake", 2, 2, "Flying").id();
+    let vesuvan = s
+        .add_creature_to_hand_from_oracle(P0, "Vesuvan Shapeshifter", 0, 0, "")
+        .with_subtypes(vec!["Shapeshifter"])
+        .from_oracle_text_with_keywords(&["Morph"], VESUVAN_SHAPESHIFTER)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue, ManaCostShard::Blue],
+            generic: 1,
+        })
+        .id();
+    for player in [P0, P1] {
+        for _ in 0..6 {
+            s.add_card_to_library_top(player, "Island");
+        }
+    }
+    let runner = s.build();
+    (runner, vesuvan, drake, bait)
+}
+
+fn is_copy_of_drake(runner: &GameRunner, vesuvan: ObjectId) -> bool {
+    use engine::types::keywords::Keyword;
+    let obj = &runner.state().objects[&vesuvan];
+    obj.name == "Drake" && obj.power == Some(2) && obj.has_keyword(&Keyword::Flying)
+}
+
+/// CR 614.1c + CR 707.9: conjurado normalmente, o Vesuvan entra como cópia da
+/// criatura escolhida (qualquer outra criatura do campo de batalha).
+#[test]
+fn vesuvan_shapeshifter_enters_as_a_copy() {
+    let (mut runner, vesuvan, drake, bait) = vesuvan_setup();
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::Blue, ManaType::Blue, ManaType::Colorless],
+    );
+    assert!(try_cast(&mut runner, vesuvan), "conjura");
+    let offered = vesuvan_answer(&mut runner, true, drake);
+    let mut expected = vec![drake, bait];
+    expected.sort();
+    assert_eq!(offered, expected);
+    flush_layers(&mut runner);
+    assert!(is_copy_of_drake(&runner, vesuvan), "é cópia do Drake");
+}
+
+/// Controle: recusando a cópia, ele é um 0/0 e morre.
+#[test]
+fn vesuvan_shapeshifter_declining_the_copy_leaves_a_zero_zero() {
+    let (mut runner, vesuvan, drake, _) = vesuvan_setup();
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::Blue, ManaType::Blue, ManaType::Colorless],
+    );
+    assert!(try_cast(&mut runner, vesuvan), "conjura");
+    vesuvan_answer(&mut runner, false, drake);
+    assert_eq!(runner.state().objects[&vesuvan].zone, Zone::Graveyard);
+}
+
+/// CR 708.11: conjurado virado para baixo e virado para cima por {1}{U}, ele
+/// pode se tornar cópia de outra criatura ao ser virado para cima.
+#[test]
+fn vesuvan_shapeshifter_copies_as_it_is_turned_face_up() {
+    let (mut runner, vesuvan, drake, bait) = vesuvan_setup();
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 3]);
+    let card_id = runner.state().objects[&vesuvan].card_id;
+    runner
+        .act(GameAction::PlayFaceDown {
+            object_id: vesuvan,
+            card_id,
+        })
+        .expect("conjura virado para baixo");
+    resolve_stack(&mut runner);
+    assert!(runner.state().objects[&vesuvan].face_down);
+    give_mana(&mut runner, 0, &[ManaType::Blue, ManaType::Colorless]);
+    runner
+        .act(GameAction::TurnFaceUp {
+            object_id: vesuvan,
+            x: 0,
+        })
+        .expect("vira para cima");
+    let offered = vesuvan_answer(&mut runner, true, drake);
+    let mut expected = vec![drake, bait];
+    expected.sort();
+    assert_eq!(offered, expected, "outra criatura: não ele mesmo");
+    flush_layers(&mut runner);
+    assert!(!runner.state().objects[&vesuvan].face_down);
+    assert!(is_copy_of_drake(&runner, vesuvan), "é cópia do Drake");
+}
+
+/// CR 611.2a + CR 708.2a: no começo da manutenção seguinte ele se vira para
+/// baixo pela habilidade que a cópia lhe deu, e a cópia acaba; virado para
+/// cima de novo, recusando a nova cópia, é um 0/0 e morre.
+#[test]
+fn vesuvan_shapeshifter_copy_ends_when_it_is_turned_face_down() {
+    let (mut runner, vesuvan, drake, _) = vesuvan_setup();
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::Blue, ManaType::Blue, ManaType::Colorless],
+    );
+    assert!(try_cast(&mut runner, vesuvan), "conjura");
+    vesuvan_answer(&mut runner, true, drake);
+    flush_layers(&mut runner);
+    assert!(is_copy_of_drake(&runner, vesuvan));
+
+    for _ in 0..200 {
+        let st = runner.state();
+        if st.active_player == P0 && st.turn_number > 1 && st.phase == Phase::Upkeep {
+            break;
+        }
+        let action = match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DeclareAttackers { .. } => {
+                runner.declare_attackers(&[]).expect("não ataca");
+                continue;
+            }
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("não bloqueia");
+                continue;
+            }
+            other => panic!("parada inesperada: {other:?}"),
+        };
+        runner.act(action).expect("passa");
+    }
+    vesuvan_answer(&mut runner, true, drake);
+    flush_layers(&mut runner);
+    assert!(
+        runner.state().objects[&vesuvan].face_down,
+        "virou para baixo"
+    );
+    assert_eq!(runner.state().objects[&vesuvan].power, Some(2));
+
+    give_mana(&mut runner, 0, &[ManaType::Blue, ManaType::Colorless]);
+    runner
+        .act(GameAction::TurnFaceUp {
+            object_id: vesuvan,
+            x: 0,
+        })
+        .expect("vira para cima");
+    vesuvan_answer(&mut runner, false, drake);
+    assert_eq!(
+        runner.state().objects[&vesuvan].zone,
+        Zone::Graveyard,
+        "sem a cópia antiga, é um 0/0"
+    );
+}

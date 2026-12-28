@@ -328,7 +328,7 @@ pub(crate) fn keys_from_trigger_def(def: &TriggerDefinition) -> (Keys, bool) {
         }
 
         // --- Face / transform ---
-        TriggerMode::TurnFaceUp | TriggerMode::Transformed => {
+        TriggerMode::TurnFaceUp | TriggerMode::TurnFaceDown | TriggerMode::Transformed => {
             push(TriggerEventKey::FaceOrTransform);
         }
 
