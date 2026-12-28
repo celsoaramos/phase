@@ -17692,8 +17692,27 @@ fn activated_pile_ir(text: &str, ctx: &ParseContext) -> Option<AbilityIr> {
     })
 }
 
+/// CR 701.38 + CR 608.2c: a vote or secret-choice block is one effect on an
+/// activated ability too ("{1}, {T}: You and target opponent each secretly
+/// choose 1, 2, or 3. … If they match, … Otherwise, …" — Expert-Level Safe),
+/// as on the spell and trigger paths.
+fn activated_vote_ir(text: &str, ctx: &ParseContext) -> Option<AbilityIr> {
+    let vote = crate::parser::oracle_vote::parse_vote_block_ir(text, AbilityKind::Activated, ctx)?;
+    Some(AbilityIr {
+        source_text: text.to_string(),
+        body: vote.effect_chain(AbilityKind::Activated),
+        shell: AbilityShellIr::default(),
+        die_results: vec![],
+        root_transforms: vec![],
+        modal: None,
+    })
+}
+
 fn parse_activated_effect_ir(text: &str, ctx: &mut ParseContext) -> AbilityIr {
     if let Some(ir) = activated_pile_ir(text, ctx) {
+        return ir;
+    }
+    if let Some(ir) = activated_vote_ir(text, ctx) {
         return ir;
     }
     ctx.resolved_chain_root = ctx.activated_chain_root;

@@ -202,10 +202,21 @@ pub fn resolve(
     // voter queue. If every opponent has left the game, the queue is empty
     // and the resolver emits `EffectResolved` with no tally so the chain
     // continues — there is no choice for the controller to delegate.
+    // CR 115.1 + CR 608.2b: the targeted chooser of `ControllerAndTargetPlayer`;
+    // an illegal target leaves only the controller choosing.
+    let targeted_chooser = match scope {
+        VoterScope::ControllerAndTargetPlayer => {
+            crate::game::filter::target_player_from_ability_or_root(state, Some(ability))
+        }
+        _ => None,
+    };
     let voters_in_order: Vec<PlayerId> = apnap_order_from(state, starting_player)
         .into_iter()
         .filter(|pid| match scope {
             VoterScope::AllPlayers => true,
+            VoterScope::ControllerAndTargetPlayer => {
+                *pid == controller || Some(*pid) == targeted_chooser
+            }
             VoterScope::EachOpponent | VoterScope::AnOpponent => *pid != controller,
             // CR 101.4: `ControllerLabels` cycles the SUBJECT (labeled player)
             // through every non-eliminated player in APNAP order from the
@@ -230,16 +241,17 @@ pub fn resolve(
 
     // `ControllerLabels` gives each labeled player exactly one choice
     // (no extra-vote stacking — labels are not votes per CR 701.38d).
-    // CR 701.38c: "each opponent chooses" (`EachOpponent`) is a choice, not a
-    // vote, so "While voting" grants don't apply to it either: each opponent
+    // CR 701.38c: "each opponent chooses" (`EachOpponent`) and "you and target
+    // opponent each choose" (`ControllerAndTargetPlayer`) are choices, not
+    // votes, so "While voting" grants don't apply to them either: each chooser
     // makes exactly one choice. Other scopes honor the `GrantsExtraVote`
     // static via `votes_per_session_for`.
     let voter_queue: Vec<(PlayerId, VoteAllotment)> = voters_in_order
         .into_iter()
         .map(|pid| match scope {
-            VoterScope::ControllerLabels | VoterScope::EachOpponent => {
-                (pid, VoteAllotment::mandatory(1))
-            }
+            VoterScope::ControllerLabels
+            | VoterScope::EachOpponent
+            | VoterScope::ControllerAndTargetPlayer => (pid, VoteAllotment::mandatory(1)),
             VoterScope::AllPlayers
             | VoterScope::AnOpponent
             | VoterScope::TargetPlayerByController
@@ -280,7 +292,8 @@ pub fn resolve(
         | VoterScope::EachOpponent
         | VoterScope::AnOpponent
         | VoterScope::TargetPlayerByController
-        | VoterScope::Controller => VoteActor::SubjectActs,
+        | VoterScope::Controller
+        | VoterScope::ControllerAndTargetPlayer => VoteActor::SubjectActs,
     };
 
     state.waiting_for = WaitingFor::VoteChoice {

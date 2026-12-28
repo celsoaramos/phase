@@ -1687,3 +1687,147 @@ fn squees_revenge_choosing_zero_flips_nothing() {
         }
     );
 }
+
+const EXPERT_LEVEL_SAFE: &str = "When this artifact enters, exile the top two cards of your \
+library face down.\n{1}, {T}: You and target opponent each secretly choose 1, 2, or 3. Then \
+those choices are revealed. If they match, sacrifice this artifact and put all cards exiled \
+with it into their owners' hands. Otherwise, exile the top card of your library face down.";
+
+/// What cracking Expert-Level Safe did.
+#[derive(Debug, PartialEq, Eq)]
+struct SafeCrack {
+    /// The players asked to choose, in order.
+    choosers: Vec<PlayerId>,
+    /// The cards exiled face down with the safe before the activation.
+    exiled_before: usize,
+    /// Whether the safe is still on the battlefield afterwards.
+    safe_remains: bool,
+    /// The cards exiled face down with the safe afterwards.
+    exiled_after: usize,
+    /// The library cards in P0's hand afterwards.
+    in_hand: usize,
+}
+
+/// Three players. P0 casts Expert-Level Safe (its ETB exiles two cards face
+/// down), then activates it targeting P2; P0 and P2 choose `choices`.
+fn crack_expert_level_safe(choices: [&str; 2]) -> SafeCrack {
+    let mut sc = GameScenario::new_n_player(3, 28);
+    sc.at_phase(Phase::PreCombatMain);
+    let safe = sc
+        .add_artifact_to_hand_from_oracle(P0, "Expert-Level Safe", EXPERT_LEVEL_SAFE)
+        .id();
+    let library: Vec<ObjectId> = (0..6)
+        .map(|_| {
+            sc.add_creature_to_library_top(P0, "Library Card", 1, 1)
+                .id()
+        })
+        .collect();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&safe].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: safe,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..20 {
+        let state = runner.state();
+        if state.stack.is_empty() && state.objects[&safe].zone == Zone::Battlefield {
+            break;
+        }
+        act(&mut runner, GameAction::PassPriority);
+    }
+    let exiled_with_safe = |state: &engine::types::game_state::GameState| {
+        library
+            .iter()
+            .filter(|id| {
+                let card = &state.objects[*id];
+                card.zone == Zone::Exile && card.face_down
+            })
+            .count()
+    };
+    let exiled_before = exiled_with_safe(runner.state());
+    runner.state_mut().players[0].mana_pool.add(ManaUnit::new(
+        ManaType::Colorless,
+        ObjectId(0),
+        false,
+        vec![],
+    ));
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: safe,
+            ability_index: 0,
+            payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+        },
+    );
+    let mut choosers = Vec::new();
+    let mut choices = choices.iter();
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                targets: vec![TargetRef::Player(P2)],
+            },
+            WaitingFor::VoteChoice { player, .. } => {
+                choosers.push(player);
+                GameAction::ChooseOption {
+                    choice: choices
+                        .next()
+                        .expect("a choice for every chooser")
+                        .to_string(),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        act(&mut runner, action);
+    }
+    let state = runner.state();
+    SafeCrack {
+        choosers,
+        exiled_before,
+        safe_remains: state.objects[&safe].zone == Zone::Battlefield,
+        exiled_after: exiled_with_safe(state),
+        in_hand: library
+            .iter()
+            .filter(|id| state.objects[*id].zone == Zone::Hand)
+            .count(),
+    }
+}
+
+/// CR 607.2a + CR 701.38c: P0 and the targeted P2 each choose; matching
+/// choices sacrifice the safe and put the two cards exiled with it into P0's
+/// hand. P1, not targeted, chooses nothing.
+#[test]
+fn expert_level_safe_opens_when_the_choices_match() {
+    assert_eq!(
+        crack_expert_level_safe(["2", "2"]),
+        SafeCrack {
+            choosers: vec![P0, P2],
+            exiled_before: 2,
+            safe_remains: false,
+            exiled_after: 0,
+            in_hand: 2,
+        }
+    );
+}
+
+/// Control case: different choices keep the safe and exile one more card face
+/// down with it.
+#[test]
+fn expert_level_safe_exiles_another_card_when_the_choices_differ() {
+    assert_eq!(
+        crack_expert_level_safe(["1", "3"]),
+        SafeCrack {
+            choosers: vec![P0, P2],
+            exiled_before: 2,
+            safe_remains: true,
+            exiled_after: 3,
+            in_hand: 0,
+        }
+    );
+}

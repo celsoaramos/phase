@@ -137,7 +137,10 @@ fn resolve_battlefield(
                 VoterScope::AllPlayers => true,
                 // CR 700.3: the controller separates their own permanents.
                 VoterScope::Controller => *pid == controller,
-                VoterScope::ControllerLabels | VoterScope::TargetPlayerByController => false,
+                // Choice scopes, never a pile-separation subject.
+                VoterScope::ControllerLabels
+                | VoterScope::TargetPlayerByController
+                | VoterScope::ControllerAndTargetPlayer => false,
             })
             .map(|pid| (pid, pid))
             .collect(),

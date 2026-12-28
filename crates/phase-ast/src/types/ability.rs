@@ -35426,6 +35426,11 @@ pub enum VoterScope {
     /// graveyard and separate them into two piles. An opponent chooses one of
     /// those piles."). Pile separation only — never a voter set.
     Controller,
+    /// CR 115.1 + CR 701.38c: the controller and the player the ability
+    /// targets each make one choice ("You and target opponent each secretly
+    /// choose 1, 2, or 3" — Expert-Level Safe). A choice, not a vote, so
+    /// "while voting" grants don't apply to it.
+    ControllerAndTargetPlayer,
 }
 
 /// Card-defined: how a completed top-tally vote selects winners among the
