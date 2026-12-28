@@ -1647,6 +1647,22 @@ pub(super) fn strip_if_you_do_conditional_with_head(
                     text[offset..].to_string(),
                 );
             }
+            // CR 603.12 + CR 208.1: "When its power becomes 20 this way, <body>"
+            // (Inferno of the Star Mounts) is a reflexive trigger keyed on the
+            // preceding pump leaving the source at exactly that power. Its targets
+            // are chosen when it triggers, not when the ability is activated.
+            if let Ok((after_clause, (stat, value))) = parse_stat_became_this_way_head(rest) {
+                let body_lower = strip_reflexive_conditional_body_separator(after_clause);
+                let offset = text.len() - body_lower.len();
+                return (
+                    Some(AbilityCondition::when_you_do_with_guard(
+                        AbilityCondition::SourceStatBecameThisWay { stat, value },
+                    )),
+                    None,
+                    None,
+                    text[offset..].to_string(),
+                );
+            }
             if let Ok((after_clause, ())) = parse_attached_this_way_head(rest) {
                 let body_lower = strip_reflexive_conditional_body_separator(after_clause);
                 let offset = text.len() - body_lower.len();
@@ -1672,6 +1688,21 @@ fn parse_nth_resolution_reflexive_head(input: &str) -> OracleResult<'_, u32> {
     let (rest, n) = parse_ordinal_word(rest)?;
     let (rest, _) = tag(" time this turn").parse(rest)?;
     Ok((rest, n))
+}
+
+/// CR 208.1 + CR 603.12: "its|~'s <power|toughness> becomes <N> this way" — the head
+/// after "when ", returning the stat and the exact value it became.
+fn parse_stat_became_this_way_head(input: &str) -> OracleResult<'_, (PtStat, i32)> {
+    let (rest, _) = alt((tag("its "), tag("~'s "))).parse(input)?;
+    let (rest, stat) = alt((
+        value(PtStat::Power, tag("power")),
+        value(PtStat::Toughness, tag("toughness")),
+    ))
+    .parse(rest)?;
+    let (rest, _) = tag(" becomes ").parse(rest)?;
+    let (rest, value) = map_res(nom_primitives::parse_number, i32::try_from).parse(rest)?;
+    let (rest, _) = tag(" this way").parse(rest)?;
+    Ok((rest, (stat, value)))
 }
 
 /// CR 701.3b + CR 603.12: "[one or more|a|an] <attachments> become[s] attached
@@ -8854,6 +8885,7 @@ pub(super) fn reads_cast_time_snapshot(condition: &AbilityCondition) -> bool {
         | AbilityCondition::CostPaidObjectMatchesFilter { .. }
         | AbilityCondition::DayNightIs { .. }
         | AbilityCondition::AbilityUseCountThisTurn { .. }
+        | AbilityCondition::SourceStatBecameThisWay { .. }
         | AbilityCondition::SourceLacksKeyword { .. }
         | AbilityCondition::ScopedPlayerMatches { .. }
         // Reads the turn-history attack ledger, not the spell's cast snapshot.
@@ -11538,6 +11570,7 @@ pub fn ability_condition_to_static_condition(ac: &AbilityCondition) -> Option<St
         | AbilityCondition::CostPaidObjectMatchesFilter { .. }
         | AbilityCondition::ConditionInstead { .. }
         | AbilityCondition::AbilityUseCountThisTurn { .. }
+        | AbilityCondition::SourceStatBecameThisWay { .. }
         // CR 508.6: retrospective player-pair test reads resolved targets;
         // a resolution-flow guard with no continuous-effect form.
         | AbilityCondition::PlayerAttackedPlayer { .. }

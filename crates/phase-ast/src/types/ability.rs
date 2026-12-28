@@ -45928,6 +45928,12 @@ pub enum AbilityCondition {
         comparator: Comparator,
         n: u32,
     },
+    /// CR 603.12 + CR 208.1: the trigger event of a reflexive "When its <stat> becomes
+    /// <value> this way, …" (Inferno of the Star Mounts): the instruction that just
+    /// resolved left the source permanent's stat at exactly `value`. Always composed with
+    /// `WhenYouDo`, and settled when the reflexive trigger is created: it already happened,
+    /// so it is not re-read as an intervening "if" (CR 603.4).
+    SourceStatBecameThisWay { stat: PtStat, value: i32 },
     /// CR 702.x: True when the source permanent does not have the specified keyword.
     /// Inverse of keyword presence check — used by "if ~ doesn't have [keyword]" gates.
     SourceLacksKeyword { keyword: Keyword },
@@ -46042,6 +46048,7 @@ impl AbilityCondition {
             | AbilityCondition::CostPaidObjectMatchesFilter { .. }
             | AbilityCondition::DayNightIs { .. }
             | AbilityCondition::AbilityUseCountThisTurn { .. }
+            | AbilityCondition::SourceStatBecameThisWay { .. }
             | AbilityCondition::SourceLacksKeyword { .. }
             | AbilityCondition::ScopedPlayerMatches { .. }
             | AbilityCondition::PlayerAttackedPlayer { .. } => false,
@@ -46147,6 +46154,7 @@ impl AbilityCondition {
             | AbilityCondition::DayNightIsNeither
             | AbilityCondition::DayNightIs { .. }
             | AbilityCondition::AbilityUseCountThisTurn { .. }
+            | AbilityCondition::SourceStatBecameThisWay { .. }
             | AbilityCondition::SourceLacksKeyword { .. }
             | AbilityCondition::PlayerAttackedPlayer { .. } => false,
         }
@@ -46297,6 +46305,7 @@ impl AbilityCondition {
             | AbilityCondition::Not { .. }
             | AbilityCondition::DayNightIs { .. }
             | AbilityCondition::AbilityUseCountThisTurn { .. }
+            | AbilityCondition::SourceStatBecameThisWay { .. }
             | AbilityCondition::PlayerAttackedPlayer { .. }
             | AbilityCondition::SourceLacksKeyword { .. }
             | AbilityCondition::ScopedPlayerMatches { .. } => false,
@@ -46382,6 +46391,7 @@ impl AbilityCondition {
             | AbilityCondition::Not { .. }
             | AbilityCondition::DayNightIs { .. }
             | AbilityCondition::AbilityUseCountThisTurn { .. }
+            | AbilityCondition::SourceStatBecameThisWay { .. }
             // Not a zone-change head: an attack-ledger predicate, never the
             // reflexive's trigger event.
             | AbilityCondition::PlayerAttackedPlayer { .. }
@@ -46546,6 +46556,7 @@ impl AbilityCondition {
             | AbilityCondition::Not { .. }
             | AbilityCondition::DayNightIs { .. }
             | AbilityCondition::AbilityUseCountThisTurn { .. }
+            | AbilityCondition::SourceStatBecameThisWay { .. }
             | AbilityCondition::SourceLacksKeyword { .. }
             | AbilityCondition::ScopedPlayerMatches { .. }
             | AbilityCondition::PlayerAttackedPlayer { .. } => false,
@@ -46622,6 +46633,7 @@ impl AbilityCondition {
             | AbilityCondition::Not { .. }
             | AbilityCondition::DayNightIs { .. }
             | AbilityCondition::AbilityUseCountThisTurn { .. }
+            | AbilityCondition::SourceStatBecameThisWay { .. }
             | AbilityCondition::SourceLacksKeyword { .. }
             | AbilityCondition::ChosenLabelIs { .. }
             | AbilityCondition::ScopedPlayerMatches { .. }

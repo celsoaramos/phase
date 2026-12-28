@@ -105,3 +105,39 @@ fn flag_e0ce9caf_goldvein_hydra_x_zero_is_held() {
         "com X = 0 ela entra 0/0, morre e não cria Tesouro: {scored:?}"
     );
 }
+
+/// Flag 3981fd0f (28/12): Shivan Devastator ({X}{R}, 0/0) cast on turn 2 with a single
+/// Mountain. The opponent's Temple of Enlightenment "enters tapped", a replacement that
+/// only speaks of itself, made the gate fail open.
+#[test]
+fn flag_3981fd0f_shivan_devastator_x_zero_is_held() {
+    let state = inflate(
+        &include_bytes!("fixtures/scenarios/mf-flag-3981fd0f-shivan-devastator.json.gz")[..],
+    );
+    let offered = engine::ai_support::build_decision_context(&state)
+        .candidates
+        .iter()
+        .any(|c| casts(&state, &c.action, "Shivan Devastator"));
+    assert!(offered, "o motor oferece conjurar o Shivan Devastator");
+    let considered = |state: &GameState| {
+        let config = create_config(AiDifficulty::VeryHard, Platform::Native);
+        score_candidates(state, ROBOT, &config)
+            .into_iter()
+            .any(|(action, _)| casts(state, &action, "Shivan Devastator"))
+    };
+    assert!(!considered(&state), "com X = 0 ele entra 0/0 e morre");
+
+    // Reach guard: with X = 1 affordable the gate steps aside.
+    let mut richer = state.clone();
+    richer.players[ROBOT.0 as usize].mana_pool.add(ManaUnit {
+        color: ManaType::Colorless,
+        source_id: ObjectId(0),
+        pip_id: ManaPipId(0),
+        supertype: None,
+        source_could_produce_two_or_more_colors: false,
+        restrictions: Vec::new(),
+        grants: Vec::new(),
+        expiry: None,
+    });
+    assert!(considered(&richer), "com X = 1 ele entra 1/1");
+}
