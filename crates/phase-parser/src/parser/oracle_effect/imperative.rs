@@ -16190,7 +16190,20 @@ fn parse_dynamic_exile_from_top<'a>(
     // Form A: "that many cards from the top of <owner>'s library"
     if let Ok((after_noun, _)) = tag::<_, _, OracleError<'_>>("that many cards ").parse(rest_lower)
     {
-        let (after_lib, player) = parse_from_top_of_library_owner(after_noun, ctx)?;
+        // CR 401.1: a bare "from the top" names the library the sentence just
+        // named ("shuffle your library, then exile that many cards from the
+        // top" — Vault 112: Sadistic Simulation); the instruction is yours.
+        let elided_library = |input: &'a str| {
+            terminated(
+                tag::<_, _, OracleError<'_>>("from the top"),
+                peek(alt((eof, tag("."), tag(",")))),
+            )
+            .parse(input)
+            .ok()
+            .map(|(rest, _)| (rest, TargetFilter::Controller))
+        };
+        let (after_lib, player) = parse_from_top_of_library_owner(after_noun, ctx)
+            .or_else(|| elided_library(after_noun))?;
         return Some((
             after_lib,
             player,

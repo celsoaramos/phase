@@ -26292,6 +26292,39 @@ fn bind_repeated_player_process_anaphors(
     }
 }
 
+/// CR 107.1c + CR 107.3f + CR 608.2c: the amount a "pay any amount of life /
+/// {E}" instruction paid is announced as X for the instructions after it, and
+/// "that many" in them names that amount. Read as the event's amount instead,
+/// it would take a triggering event's own amount (a Saga chapter's lore
+/// counter — Vault 112: Sadistic Simulation).
+fn bind_paid_amount_anaphors(clauses: &mut [crate::parser::oracle_ir::effect_chain::ClauseIr]) {
+    let Some(paid) = clauses.iter().position(|clause| {
+        matches!(
+            &clause.parsed.effect,
+            Effect::PayCost {
+                cost: AbilityCost::PayLife { amount } | AbilityCost::PayEnergy { amount },
+                ..
+            } if crate::types::ability::pay_any_amount_floor(amount).is_some()
+        )
+    }) else {
+        return;
+    };
+    for clause in clauses.iter_mut().skip(paid + 1) {
+        clause
+            .parsed
+            .effect
+            .for_each_quantity_expr_mut(&mut |quantity| {
+                quantity.each_ref_mut(&mut |leaf| {
+                    if matches!(leaf, QuantityRef::EventContextAmount) {
+                        *leaf = QuantityRef::Variable {
+                            name: "X".to_string(),
+                        };
+                    }
+                });
+            });
+    }
+}
+
 /// CR 608.2c + CR 109.5: bind a per-player coin branch's player references
 /// inside the fan-out: the "that player" recipient the event-context reader
 /// lowered to the triggering player names the player whose coin was flipped
@@ -51534,7 +51567,16 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
                 | CastAnaphor::It
                 | CastAnaphor::RevealedCard
                 | CastAnaphor::OneOfLinked => without_paying,
-                CastAnaphor::PluralCardsExiled | CastAnaphor::OneOfBatch => false,
+                // CR 608.2g + CR 305.2a: "you may play one of those cards
+                // without paying its mana cost" with no duration plays the one
+                // card as the instruction resolves (Vault 112: Sadistic
+                // Simulation); a land among them is played then, if legal. A
+                // stated window ("until end of turn, …" — Fire Lord Ozai) keeps
+                // the shared single-use grant below.
+                CastAnaphor::OneOfBatch => {
+                    without_paying && duration.is_none() && ctx.stated_clause_duration.is_none()
+                }
+                CastAnaphor::PluralCardsExiled => false,
             },
         };
         // CR 608.2g + CR 118.9: "you may cast that card by <non-mana cost> rather
@@ -51582,8 +51624,8 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
         // falls through to the legacy construction below — byte-identical to
         // the pre-change output — so no card flips supported status. The
         // numbered form keeps its pre-change refusal verbatim (it never went
-        // through the legacy path); the free unnumbered UNSTATED form
-        // (Vault 112 — already red) refuses honestly.
+        // through the legacy path). The free UNSTATED form never reaches here:
+        // it opens the one-card resolution window above (Vault 112).
         if matches!(matched_anaphor, CastAnaphor::OneOfBatch) && !one_cast_window {
             let stated = duration
                 .clone()
@@ -73983,6 +74025,7 @@ fn parse_effect_chain_ir_body(
             bind_repeated_player_process_anaphors(process);
         }
     }
+    bind_paid_amount_anaphors(builder.clauses_mut());
 
     // CR 113.10 + chunk-splitter normalization: Bronzehide Lion's "and it loses
     // all other abilities" was pre-split by

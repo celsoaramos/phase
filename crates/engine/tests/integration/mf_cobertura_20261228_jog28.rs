@@ -1447,3 +1447,157 @@ fn beamtown_bullies_targets_only_the_opponent_whose_turn_it_is() {
     );
     assert_eq!(play_beamtown_bullies(P0), None);
 }
+
+const VAULT_112: &str = "(As this Saga enters and after your draw step, add a lore counter. \
+Sacrifice after III.)\nI, II — Tap up to one target creature and put a stun counter on it. You \
+get {E}{E} (two energy counters).\nIII — Pay any amount of {E}. If you paid one or more {E} this \
+way, shuffle your library, then exile that many cards from the top. You may play one of those \
+cards without paying its mana cost.";
+
+/// What Vault 112's chapter III did.
+#[derive(Debug, PartialEq, Eq)]
+struct Simulation {
+    /// P0's energy afterwards.
+    energy: u32,
+    /// The cards offered by the play window.
+    offered: usize,
+    /// How many of P0's six Big Ogres ended in each of library, exile and
+    /// battlefield.
+    ogres: [usize; 3],
+}
+
+/// Two players. P0 controls Vault 112 with two lore counters, has 3 energy,
+/// and a library of six Big Ogres ({5}{R} 5/5) — six lands when `lands`. P0's
+/// precombat main adds the third counter; chapter III pays `paid` energy and
+/// plays the first offered card.
+fn play_vault_112(paid: u32, lands: bool) -> Simulation {
+    let mut sc = GameScenario::new_n_player(2, 28);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P1, &["Library Card"; 5]);
+    let ogres: Vec<ObjectId> = (0..6)
+        .map(|_| {
+            if lands {
+                return sc.add_land_to_library_top(P0, "Big Ogre").id();
+            }
+            let mut card = sc.add_creature_to_library_top(P0, "Big Ogre", 5, 5);
+            card.with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::Red],
+                generic: 5,
+            });
+            card.id()
+        })
+        .collect();
+    let saga = sc
+        .add_enchantment_from_oracle(P0, "Vault 112: Sadistic Simulation", "")
+        .with_subtypes(vec!["Saga"])
+        .from_oracle_text(VAULT_112)
+        .id();
+    let mut runner = sc.build();
+    {
+        let state = runner.state_mut();
+        state
+            .objects
+            .get_mut(&saga)
+            .unwrap()
+            .counters
+            .insert(CounterType::Lore, 2);
+        state.players[0].energy = 3;
+        state.turn_number = 3;
+        state.active_player = P1;
+        state.phase = Phase::End;
+        state.priority_player = P1;
+        state.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+    let mut offered = 0;
+    let mut answered = false;
+    for _ in 0..300 {
+        let state = runner.state();
+        if answered
+            && state.stack.is_empty()
+            && matches!(state.waiting_for, WaitingFor::Priority { .. })
+        {
+            break;
+        }
+        let action = match state.waiting_for.clone() {
+            WaitingFor::PayAmountChoice { .. } => {
+                answered = true;
+                GameAction::SubmitPayAmount { amount: paid }
+            }
+            WaitingFor::CastOffer {
+                kind: engine::types::game_state::CastOfferKind::FreeCastWindow { candidates, .. },
+                ..
+            } => {
+                offered = candidates.len();
+                GameAction::FreeCastWindowChoice {
+                    selection: candidates.first().copied(),
+                }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(state)
+                .into_iter()
+                .next()
+                .expect("a legal answer"),
+        };
+        act(&mut runner, action);
+    }
+    assert!(answered, "chapter III asked how much energy to pay");
+    let state = runner.state();
+    let count = |zone: Zone| {
+        ogres
+            .iter()
+            .filter(|id| state.objects[*id].zone == zone)
+            .count()
+    };
+    Simulation {
+        energy: state.players[0].energy,
+        offered,
+        ogres: [
+            count(Zone::Library) + count(Zone::Hand),
+            count(Zone::Exile),
+            count(Zone::Battlefield),
+        ],
+    }
+}
+
+/// CR 107.14 + CR 608.2g: paying 2 energy exiles two cards from the top after
+/// the shuffle and plays one of them free; the other stays in exile. (One Big
+/// Ogre was drawn in the draw step, so five remain in the library or hand.)
+#[test]
+fn vault_112_exiles_as_many_cards_as_energy_paid_and_plays_one_free() {
+    assert_eq!(
+        play_vault_112(2, false),
+        Simulation {
+            energy: 1,
+            offered: 2,
+            ogres: [4, 1, 1],
+        }
+    );
+}
+
+/// CR 305.2a: the card played this way may be a land, played as
+/// the ability resolves while P0 still has a land play this turn.
+#[test]
+fn vault_112_can_play_an_exiled_land() {
+    assert_eq!(
+        play_vault_112(2, true),
+        Simulation {
+            energy: 1,
+            offered: 2,
+            ogres: [4, 1, 1],
+        }
+    );
+}
+
+/// Control case: paying no energy shuffles nothing, exiles nothing and plays
+/// nothing.
+#[test]
+fn vault_112_paying_no_energy_does_nothing() {
+    assert_eq!(
+        play_vault_112(0, false),
+        Simulation {
+            energy: 3,
+            offered: 0,
+            ogres: [6, 0, 0],
+        }
+    );
+}

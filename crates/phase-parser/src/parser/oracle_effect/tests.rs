@@ -107889,10 +107889,25 @@ fn one_of_those_two_cards_is_bounded_only_as_a_free_immediate_cast() {
         ),
         "got {free:?}"
     );
-    for tail in [
-        "You may cast one of those two cards.",
-        "You may play one of those two cards without paying its mana cost.",
-    ] {
+    // CR 608.2g + CR 305.2a: the free Play sibling opens the same window.
+    let play = cast_step("You may play one of those two cards without paying its mana cost.");
+    assert!(
+        matches!(
+            &play,
+            Effect::CastFromZone {
+                mode: CardPlayMode::Play,
+                driver: CastFromZoneDriver::ResolutionWindow {
+                    bounds: ResolutionCastWindow {
+                        max_casts: Some(1),
+                        ..
+                    },
+                },
+                ..
+            }
+        ),
+        "got {play:?}"
+    );
+    for tail in ["You may cast one of those two cards."] {
         let effect = cast_step(tail);
         assert!(
             matches!(&effect, Effect::Unimplemented { name, .. } if name == "bounded_batch_cast"),
@@ -114366,11 +114381,23 @@ fn durational_and_batch_play_forms_keep_their_drivers() {
         "got {effect:?}"
     );
 
-    // (d) "one of those two cards" Play has no resolution-scoped batch window
-    // that plays lands: it stays an honest gap.
+    // (d) CR 608.2g + CR 305.2a: a free "one of those two cards" Play opens
+    // the one-card resolution window, which plays a land among them too.
     let effect = parse_effect("you may play one of those two cards without paying its mana cost");
     assert!(
-        matches!(&effect, Effect::Unimplemented { name, .. } if name == "bounded_batch_cast"),
+        matches!(
+            &effect,
+            Effect::CastFromZone {
+                mode: Play,
+                driver: CastFromZoneDriver::ResolutionWindow {
+                    bounds: ResolutionCastWindow {
+                        max_casts: Some(1),
+                        ..
+                    },
+                },
+                ..
+            }
+        ),
         "got {effect:?}"
     );
 
@@ -128700,5 +128727,59 @@ fn targeted_active_opponent_puts_a_card_onto_the_battlefield_under_their_control
         ),
         "{:?}",
         put.effect
+    );
+}
+
+/// CR 107.1c + CR 107.3f + CR 608.2c + CR 608.2g: after "pay any amount of
+/// {E}", "you paid one or more {E} this way" and "that many" read the amount
+/// paid (X), a bare "from the top" is the library just named, and "play one
+/// of those cards without paying its mana cost" plays one card as the
+/// instruction resolves.
+#[test]
+fn paid_amount_gates_and_counts_the_following_instructions() {
+    let def = parse_effect_chain(
+        "Pay any amount of {E}. If you paid one or more {E} this way, shuffle your library, \
+         then exile that many cards from the top. You may play one of those cards without \
+         paying its mana cost.",
+        AbilityKind::Spell,
+    );
+    let paid_x = QuantityExpr::Ref {
+        qty: QuantityRef::Variable {
+            name: "X".to_string(),
+        },
+    };
+    let at_least_one = AbilityCondition::QuantityCheck {
+        lhs: paid_x.clone(),
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    };
+    assert!(matches!(
+        &*def.effect,
+        Effect::PayCost {
+            cost: AbilityCost::PayEnergy { .. },
+            ..
+        }
+    ));
+    let shuffle = def.sub_ability.as_deref().expect("the shuffle");
+    assert!(matches!(&*shuffle.effect, Effect::Shuffle { .. }));
+    assert_eq!(shuffle.condition.as_ref(), Some(&at_least_one));
+    let exile = shuffle.sub_ability.as_deref().expect("the exile");
+    let Effect::ExileTop { player, count, .. } = &*exile.effect else {
+        panic!("the exile from the top: {:?}", exile.effect);
+    };
+    assert_eq!((player, count), (&TargetFilter::Controller, &paid_x));
+    let play = exile.sub_ability.as_deref().expect("the play");
+    assert!(
+        matches!(
+            &*play.effect,
+            Effect::CastFromZone {
+                mode: CardPlayMode::Play,
+                without_paying_mana_cost: true,
+                driver: crate::types::ability::CastFromZoneDriver::ResolutionWindow { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        play.effect
     );
 }
