@@ -41075,3 +41075,99 @@ fn three_dog_declined_keeps_the_aura_and_makes_no_copies() {
     assert!(aura_copies_on(&runner, first).is_empty());
     assert!(aura_copies_on(&runner, second).is_empty());
 }
+
+// ---------------------------------------------------------------------------
+// Cairn Wanderer — cada travessia e cada proteção que uma carta de criatura em
+// um cemitério tenha.
+// ---------------------------------------------------------------------------
+
+const CAIRN_WANDERER: &str = "Changeling (This card is every creature type.)\nAs long as a creature card with flying is in a graveyard, this creature has flying. The same is true for fear, first strike, double strike, deathtouch, haste, landwalk, lifelink, protection, reach, trample, shroud, and vigilance.";
+
+/// CR 702.14a + CR 702.16a + CR 613.1f: com um voador, um "swampwalk" e um
+/// "protection from red" nos cemitérios, o Cairn Wanderer tem voar, travessia
+/// do pântano e proteção contra vermelho — e nenhuma outra travessia. Quando a
+/// carta com travessia sai do cemitério, ele perde só a travessia.
+#[test]
+fn cairn_wanderer_has_each_landwalk_and_protection_in_graveyards() {
+    use engine::types::keywords::{Keyword, ProtectionTarget};
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let cairn = s
+        .add_creature_from_oracle(P0, "Cairn Wanderer", 4, 4, "")
+        .with_subtypes(vec!["Shapeshifter"])
+        .from_oracle_text_with_keywords(&["Changeling"], CAIRN_WANDERER)
+        .id();
+    s.add_creature_to_graveyard(P1, "Voador", 1, 1)
+        .from_oracle_text_with_keywords(&["Flying"], "Flying");
+    let walker = s
+        .add_creature_to_graveyard(P1, "Andarilho", 2, 2)
+        .from_oracle_text_with_keywords(&["Swampwalk"], "Swampwalk")
+        .id();
+    s.add_creature_to_graveyard(P0, "Guardião", 2, 2)
+        .from_oracle_text_with_keywords(&["Protection"], "Protection from red");
+    let mut runner = s.build();
+    flush_layers(&mut runner);
+    let swampwalk = Keyword::Landwalk("Swamp".to_string());
+    let red = Keyword::Protection(ProtectionTarget::Color(ManaColor::Red));
+    let obj = &runner.state().objects[&cairn];
+    assert!(obj.has_keyword(&Keyword::Flying));
+    assert!(obj.keywords.contains(&swampwalk), "{:?}", obj.keywords);
+    assert!(obj.keywords.contains(&red), "{:?}", obj.keywords);
+    assert!(!obj
+        .keywords
+        .contains(&Keyword::Landwalk("Forest".to_string())));
+    assert!(!obj.has_keyword(&Keyword::Trample));
+
+    let mut events = Vec::new();
+    engine::game::zones::move_to_zone(runner.state_mut(), walker, Zone::Exile, &mut events);
+    flush_layers(&mut runner);
+    let obj = &runner.state().objects[&cairn];
+    assert!(!obj.keywords.contains(&swampwalk), "{:?}", obj.keywords);
+    assert!(obj.keywords.contains(&red));
+}
+
+/// CR 702.14c: a travessia do pântano emprestada do cemitério funciona — com
+/// um Pântano do defensor, o Cairn Wanderer não pode ser bloqueado; sem a
+/// carta com travessia no cemitério (controle), o mesmo bloqueio é legal.
+#[test]
+fn cairn_wanderer_borrowed_swampwalk_makes_it_unblockable() {
+    assert!(
+        cairn_block_refused(true),
+        "travessia do pântano impede o bloqueio"
+    );
+    assert!(!cairn_block_refused(false), "sem a travessia, bloqueia");
+}
+
+fn cairn_block_refused(walker_in_graveyard: bool) -> bool {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let cairn = s
+        .add_creature_from_oracle(P0, "Cairn Wanderer", 4, 4, "")
+        .with_subtypes(vec!["Shapeshifter"])
+        .from_oracle_text_with_keywords(&["Changeling"], CAIRN_WANDERER)
+        .id();
+    if walker_in_graveyard {
+        s.add_creature_to_graveyard(P1, "Andarilho", 2, 2)
+            .from_oracle_text_with_keywords(&["Swampwalk"], "Swampwalk");
+    }
+    s.add_land(P1, "Swamp").with_subtypes(vec!["Swamp"]);
+    let blocker = s.add_creature(P1, "Muralha", 0, 6).id();
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(cairn, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..8 {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareBlockers { .. }
+        ) {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    runner.declare_blockers(&[(blocker, cairn)]).is_err()
+}
+

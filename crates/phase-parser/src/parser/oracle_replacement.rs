@@ -7632,6 +7632,7 @@ fn quoted_rider_grant_is_unsupported(modification: &ContinuousModification) -> b
         // Non-executable grants, modes, and retention markers.
         ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::GrantReplacement { .. }
         | ContinuousModification::GrantStaticAbility { .. }
         | ContinuousModification::AddStaticMode { .. }

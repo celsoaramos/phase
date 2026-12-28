@@ -33292,6 +33292,7 @@ fn immediate_modification_target_slot_filter(
         | ContinuousModification::GrantAbility { .. }
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::GrantTrigger { .. }
         | ContinuousModification::GrantReplacement { .. }
         | ContinuousModification::RemoveAllAbilities { .. }
@@ -52548,6 +52549,21 @@ pub enum ContinuousModification {
     /// the same split the singular `GrantAbility`/`GrantTrigger` pair already
     /// draws. No cap: triggered abilities carry no activation restriction.
     GrantAllTriggeredAbilitiesOf {
+        source: TargetFilter,
+    },
+    /// CR 613.1f + CR 702.14a + CR 702.16a: Grant the affected object **every
+    /// keyword ability of `kind`** that an object matching `source` has — the
+    /// family words of a "the same is true for … landwalk, protection" list
+    /// (Cairn Wanderer, Death-Mask Duplicant, Eater of Virtue): a creature card
+    /// with swampwalk grants swampwalk, one with protection from red grants
+    /// protection from red. The keyword-store mirror of
+    /// `GrantAllActivatedAbilitiesOf` / `GrantAllTriggeredAbilitiesOf`: the set
+    /// is dynamic, so it is expanded in layer 6 into one `AddKeyword` per
+    /// distinct donated keyword. A separate sibling because keywords live in
+    /// their own store (`obj.keywords`) and are selected by family
+    /// (`KeywordKind`), not copied wholesale.
+    GrantKeywordsOfKind {
+        kind: crate::types::keywords::KeywordKind,
         source: TargetFilter,
     },
     /// CR 604.1: Grant a triggered ability to the affected object.

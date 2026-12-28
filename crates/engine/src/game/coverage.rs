@@ -6545,6 +6545,9 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
         ContinuousModification::GrantAllTriggeredAbilitiesOf { source } => {
             format!("grant all triggered abilities of {}", fmt_target(source))
         }
+        ContinuousModification::GrantKeywordsOfKind { kind, source } => {
+            format!("grant each {kind:?} ability of {}", fmt_target(source))
+        }
         ContinuousModification::GrantTrigger { .. } => "grant trigger".into(),
         ContinuousModification::GrantReplacement { .. } => "grant replacement".into(),
         ContinuousModification::RemoveAllAbilities { except: None } => {

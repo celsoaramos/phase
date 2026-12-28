@@ -15072,7 +15072,8 @@ fn continuous_modification_reads_filter_population(
             cap,
             kind: _,
         } => has_filter(source) || cap.as_ref().is_some_and(has_restriction),
-        ContinuousModification::GrantAllTriggeredAbilitiesOf { source } => has_filter(source),
+        ContinuousModification::GrantAllTriggeredAbilitiesOf { source }
+        | ContinuousModification::GrantKeywordsOfKind { source, .. } => has_filter(source),
         ContinuousModification::SetDynamicPower { value } => has_quantity(value),
         ContinuousModification::SetDynamicToughness { value } => has_quantity(value),
         ContinuousModification::SetPowerDynamic { value } => has_quantity(value),

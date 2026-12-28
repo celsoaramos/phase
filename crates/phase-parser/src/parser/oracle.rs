@@ -5145,6 +5145,14 @@ fn push_graveyard_keyword_same_is_true_tail(
     // an explicit `Unimplemented` residual so they remain a loud unsupported gap.
     let mut unqualified: Vec<String> = Vec::new();
     for keyword in &keywords {
+        // CR 702.14a + CR 702.16a: a family word ("landwalk", "protection")
+        // grants each keyword of that family a gating card has.
+        if let Some(family) = super::oracle_static::unqualified_keyword_family(keyword)
+            .and_then(|kind| super::oracle_static::keyword_family_grant(&template, kind))
+        {
+            statics.push(family);
+            continue;
+        }
         if let Keyword::Unknown(name) = keyword {
             unqualified.push(name.clone());
             continue;
@@ -13681,6 +13689,7 @@ fn resolve_guards_in_continuous_mod(modification: &mut ContinuousModification) {
         | ContinuousModification::RemoveKeyword { .. }
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
@@ -14836,6 +14845,7 @@ fn demote_lifetimes_in_modification(modification: &mut ContinuousModification) {
         | ContinuousModification::RemoveKeyword { .. }
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
@@ -15572,6 +15582,7 @@ pub fn render_modification_descriptions(
         // description was simply false.
         ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::CopyValues { .. }
         | ContinuousModification::CopyChosen
         | ContinuousModification::SetName { .. }

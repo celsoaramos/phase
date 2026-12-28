@@ -9256,7 +9256,8 @@ fn scan_continuous_modification(m: &ContinuousModification, mode: ScanMode) -> A
             cap: None,
             kind: _,
         }
-        | ContinuousModification::GrantAllTriggeredAbilitiesOf { source } => Axes::CONSERVATIVE.or(
+        | ContinuousModification::GrantAllTriggeredAbilitiesOf { source }
+        | ContinuousModification::GrantKeywordsOfKind { source, .. } => Axes::CONSERVATIVE.or(
             scan_target_filter(source, FilterReadContext::SnapshotOrEvent, mode),
         ),
         ContinuousModification::AddStaticMode { mode: static_mode } => {

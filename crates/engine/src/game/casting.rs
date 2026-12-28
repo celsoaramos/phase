@@ -26337,6 +26337,7 @@ fn transient_preserves_cast_offer_targets(
             | AddKeyword { .. }
             | GrantAllActivatedAbilitiesOf { .. }
             | GrantAllTriggeredAbilitiesOf { .. }
+            | GrantKeywordsOfKind { .. }
             | GrantTrigger { .. }
             | GrantReplacement { .. }
             | RemoveAllAbilities { .. }
