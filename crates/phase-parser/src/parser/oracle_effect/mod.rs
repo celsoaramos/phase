@@ -15691,6 +15691,13 @@ fn parse_effect_clause_with_damage_context_inner(
         }
         return attach_unless_slots(clause, None, unless_pay_deferred);
     }
+    if let Some(mut clause) = try_parse_for_each_host_copy_token(text, &original_lower, ctx) {
+        peel_ctx.apply_optional(&mut clause.optional);
+        if clause.condition.is_none() {
+            clause.condition = peel_ctx.condition().cloned().or(unless_condition.clone());
+        }
+        return attach_unless_slots(clause, None, unless_pay_deferred);
+    }
     if let Some(mut clause) = try_parse_for_each_copy_token_source(text, &original_lower, ctx) {
         peel_ctx.apply_optional(&mut clause.optional);
         if clause.condition.is_none() {
@@ -15848,6 +15855,105 @@ fn spread_duration_over_exile_conjuncts(clause: &mut ParsedEffectClause, duratio
         def.duration = Some(duration.clone());
         link = def.sub_ability.as_deref_mut();
     }
+}
+
+/// CR 608.2c + CR 303.4f + CR 707.2: "for each <host>, create a token that's a
+/// copy of that <attachment> attached to that <host noun>" (Three Dog, Galaxy
+/// News DJ). The copied object is ONE object named by an earlier instruction —
+/// its noun ("Aura") is not the iterated population's ("creature") — while the
+/// host is each iterated member. So this is a loop over the hosts
+/// (`repeat_for: ObjectCount`, each repetition's member bound to the
+/// `attach_to: ParentTarget` slot) copying the chain's tracked object, not the
+/// per-member copy that [`try_parse_for_each_copy_token_source`] builds when the
+/// copied noun names the population (Arna Kennerüd, Skycaptain).
+#[inline(never)]
+fn try_parse_for_each_host_copy_token(
+    text: &str,
+    lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let text = strip_leading_sequence_connector(text).trim();
+    let lower = strip_leading_sequence_connector(lower).trim();
+    let (body_lower, population_lower) = preceded(
+        tag::<_, _, OracleError<'_>>("for each "),
+        terminated(take_until(", "), tag(", ")),
+    )
+    .parse(lower)
+    .ok()?;
+    let population = parse_for_each_object_filter_clause_with_context(population_lower, ctx)?;
+    let body = text[text.len() - body_lower.len()..].trim_end_matches('.');
+    let body_lower = body_lower.trim_end_matches('.');
+    let (host_lower, copy_lower) = terminated(
+        take_until::<_, _, OracleError<'_>>(" attached to that "),
+        tag(" attached to that "),
+    )
+    .parse(body_lower)
+    .ok()?;
+    let copied_lower = preceded(
+        take_until::<_, _, OracleError<'_>>("copy of that "),
+        tag("copy of that "),
+    )
+    .parse(copy_lower)
+    .ok()?
+    .0;
+    let names_population = |noun: &str| {
+        let Ok((_, TargetFilter::Typed(noun))) =
+            all_consuming(nom_target::parse_type_phrase).parse(noun)
+        else {
+            return None;
+        };
+        let TargetFilter::Typed(population) = &population else {
+            return None;
+        };
+        Some(
+            !noun.type_filters.is_empty()
+                && noun
+                    .type_filters
+                    .iter()
+                    .all(|ty| population.type_filters.contains(ty)),
+        )
+    };
+    // The host is the iterated member; the copied object is something else.
+    if !names_population(host_lower)? || names_population(copied_lower)? {
+        return None;
+    }
+    let mut body_ctx = ctx.clone_throwaway();
+    let copy_original = &body[..copy_lower.len()];
+    let Effect::CopyTokenOf {
+        target: TargetFilter::ParentTarget,
+        owner: TargetFilter::Controller,
+        source_filter: None,
+        enters_attacking,
+        attack_destination,
+        tapped,
+        count,
+        extra_keywords,
+        additional_modifications,
+        attach_to: None,
+    } = token::try_parse_token(copy_lower, copy_original, &mut body_ctx)?
+    else {
+        return None;
+    };
+    ctx.pending_repeat_for = Some(QuantityExpr::Ref {
+        qty: QuantityRef::ObjectCount { filter: population },
+    });
+    Some(parsed_clause(Effect::CopyTokenOf {
+        // CR 608.2c: "that <attachment>" is the object the earlier instruction
+        // acted on — the chain's tracked set, which the per-host rebinding of
+        // `ParentTarget` cannot shadow.
+        target: TargetFilter::TrackedSet {
+            id: TrackedSetId(0),
+        },
+        owner: TargetFilter::Controller,
+        source_filter: None,
+        enters_attacking,
+        attack_destination,
+        tapped,
+        count,
+        extra_keywords,
+        additional_modifications,
+        attach_to: Some(TargetFilter::ParentTarget),
+    }))
 }
 
 fn try_parse_for_each_copy_token_source(
@@ -18428,6 +18534,9 @@ fn parse_effect_clause_inner_with_damage_context(
         return clause;
     }
     if let Some(clause) = try_parse_for_each_target_attached_token(text, &lower, ctx) {
+        return clause;
+    }
+    if let Some(clause) = try_parse_for_each_host_copy_token(text, &lower, ctx) {
         return clause;
     }
     if let Some(clause) = try_parse_for_each_copy_token_source(text, &lower, ctx) {

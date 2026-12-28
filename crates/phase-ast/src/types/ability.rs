@@ -14149,8 +14149,19 @@ fn effect_target_parent_ref_slots(effect: &Effect) -> Vec<&TargetFilter> {
         Effect::CopyTokenOf {
             target,
             source_filter: None,
+            attach_to,
             ..
-        } if target.is_context_ref() => slots.push(target),
+        } => {
+            // CR 707.2 + CR 303.4f: the copy source and the named host are both
+            // hidden slots, each surfaced iff it is a context ref ("a copy of
+            // that Aura attached to that creature").
+            if target.is_context_ref() {
+                slots.push(target);
+            }
+            if let Some(host) = attach_to.as_ref().filter(|host| host.is_context_ref()) {
+                slots.push(host);
+            }
+        }
         Effect::Token {
             attach_to,
             enters_blocking,

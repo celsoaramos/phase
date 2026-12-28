@@ -40972,3 +40972,106 @@ fn vesuvan_shapeshifter_copy_ends_when_it_is_turned_face_down() {
         "sem a cópia antiga, é um 0/0"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Three Dog, Galaxy News DJ — sacrifica a Aura e cria uma cópia dela anexada a
+// cada outra criatura atacante.
+// ---------------------------------------------------------------------------
+
+const THREE_DOG: &str = "Whenever you attack, you may pay {2} and sacrifice an Aura attached to Three Dog. When you sacrifice an Aura this way, for each other attacking creature you control, create a token that's a copy of that Aura attached to that creature.";
+
+/// P0 ataca com o Three Dog (encantado pela "Bênção", +2/+2) e mais duas
+/// criaturas; uma terceira criatura fica em casa. Devolve o runner depois da
+/// resposta ao gatilho (`accept`), já com a pilha vazia.
+fn three_dog(accept: bool) -> (GameRunner, ObjectId, [ObjectId; 3], ObjectId) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let dog = s
+        .add_creature_from_oracle(P0, "Three Dog, Galaxy News DJ", 1, 5, "")
+        .with_subtypes(vec!["Human", "Bard"])
+        .from_oracle_text(THREE_DOG)
+        .id();
+    let blessing = s
+        .add_enchantment_from_oracle(P0, "Bênção", "")
+        .with_subtypes(vec!["Aura"])
+        .from_oracle_text("Enchant creature\nEnchanted creature gets +2/+2.")
+        .id();
+    let first = s.add_creature(P0, "Urso", 2, 2).id();
+    let second = s.add_creature(P0, "Lobo", 3, 3).id();
+    let home = s.add_creature(P0, "Sentinela", 1, 1).id();
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), blessing, dog);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (dog, AttackTarget::Player(P1)),
+            (first, AttackTarget::Player(P1)),
+            (second, AttackTarget::Player(P1)),
+        ])
+        .expect("ataca");
+    // A reserva de mana esvazia entre etapas: os {2} chegam na declaração.
+    give_mana(&mut runner, 0, &[ManaType::Colorless, ManaType::Colorless]);
+    for _ in 0..24 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect { accept },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("pergunta inesperada: {other:?}"),
+        };
+        runner.act(action).expect("resposta aceita");
+    }
+    (runner, blessing, [first, second, home], dog)
+}
+
+fn aura_copies_on(runner: &GameRunner, host: ObjectId) -> Vec<ObjectId> {
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|obj| {
+            obj.is_token
+                && obj.name == "Bênção"
+                && obj.zone == Zone::Battlefield
+                && obj.attached_to == Some(engine::game::game_object::AttachTarget::Object(host))
+        })
+        .map(|obj| obj.id)
+        .collect()
+}
+
+/// CR 603.12 + CR 608.2c + CR 303.4f: pagando {2} e sacrificando a Aura, cada
+/// outra criatura atacante recebe uma cópia dela; a que não ataca e o próprio
+/// Three Dog, não.
+#[test]
+fn three_dog_copies_the_sacrificed_aura_onto_each_other_attacker() {
+    let (mut runner, blessing, [first, second, home], dog) = three_dog(true);
+    flush_layers(&mut runner);
+    assert_eq!(runner.state().objects[&blessing].zone, Zone::Graveyard);
+    for host in [first, second] {
+        assert_eq!(
+            aura_copies_on(&runner, host).len(),
+            1,
+            "uma cópia em {host:?}"
+        );
+    }
+    assert!(
+        aura_copies_on(&runner, home).is_empty(),
+        "quem não ataca fica sem"
+    );
+    assert!(aura_copies_on(&runner, dog).is_empty());
+    assert_eq!(runner.state().objects[&first].power, Some(4));
+    assert_eq!(runner.state().objects[&second].toughness, Some(5));
+}
+
+/// Controle: recusando o pagamento, a Aura fica e nenhuma cópia é criada.
+#[test]
+fn three_dog_declined_keeps_the_aura_and_makes_no_copies() {
+    let (runner, blessing, [first, second, _], dog) = three_dog(false);
+    assert_eq!(runner.state().objects[&blessing].zone, Zone::Battlefield);
+    assert_eq!(
+        runner.state().objects[&blessing].attached_to,
+        Some(engine::game::game_object::AttachTarget::Object(dog))
+    );
+    assert!(aura_copies_on(&runner, first).is_empty());
+    assert!(aura_copies_on(&runner, second).is_empty());
+}

@@ -128702,3 +128702,64 @@ fn owner_chosen_counted_look_binds_from_among_them_to_the_shown_cards() {
         .iter()
         .any(|prop| matches!(prop, FilterProp::InTrackedSet { .. })));
 }
+
+/// CR 608.2c + CR 303.4f + CR 707.2: "for each <host>, create a token that's a
+/// copy of that <attachment> attached to that <host noun>" (Three Dog, Galaxy
+/// News DJ) loops over the hosts and copies the earlier instruction's object;
+/// when the copied noun names the population (Arna Kennerüd, Skycaptain) the
+/// copies are of each member instead.
+#[test]
+fn for_each_host_copy_token_copies_the_tracked_object_onto_each_member() {
+    let def = parse_effect_chain(
+        "For each other attacking creature you control, create a token that's a copy of \
+         that Aura attached to that creature.",
+        AbilityKind::Spell,
+    );
+    let Effect::CopyTokenOf {
+        target,
+        source_filter,
+        attach_to,
+        ..
+    } = &*def.effect
+    else {
+        panic!("expected CopyTokenOf, got {:?}", def.effect);
+    };
+    assert!(
+        matches!(target, TargetFilter::TrackedSet { .. }),
+        "{target:?}"
+    );
+    assert_eq!(*source_filter, None);
+    assert_eq!(*attach_to, Some(TargetFilter::ParentTarget));
+    let Some(QuantityExpr::Ref {
+        qty: QuantityRef::ObjectCount {
+            filter: TargetFilter::Typed(hosts),
+        },
+    }) = &def.repeat_for
+    else {
+        panic!("expected a host loop, got {:?}", def.repeat_for);
+    };
+    assert_eq!(hosts.type_filters, vec![TypeFilter::Creature]);
+    assert!(hosts
+        .properties
+        .iter()
+        .any(|prop| matches!(prop, FilterProp::Attacking { .. })));
+    assert!(hosts.properties.contains(&FilterProp::Another));
+
+    let member_copy = parse_effect_chain(
+        "For each nontoken permanent attached to it, create a token that's a copy of that \
+         permanent attached to that creature.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(
+            &*member_copy.effect,
+            Effect::CopyTokenOf {
+                source_filter: Some(_),
+                ..
+            }
+        ),
+        "{:?}",
+        member_copy.effect
+    );
+    assert_eq!(member_copy.repeat_for, None);
+}
