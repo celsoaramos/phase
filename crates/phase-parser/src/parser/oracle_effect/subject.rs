@@ -2954,7 +2954,7 @@ fn try_parse_subject_restriction_clause(
                 entry_onset: ContinuousEffectOnset::WhenFollowed,
             });
         }
-        // CR 508.1d + CR 611.2c: "[subject] attack each combat if able" with no
+        // CR 508.1d + CR 611.2c: "[subject] attack [each combat] if able" with no
         // window of its own (The Akroan War chapter II: "Until your next turn,
         // creatures your opponents control attack each combat if able"). Like the
         // goad requirement pair above, the stated duration arrives on
@@ -2966,10 +2966,22 @@ fn try_parse_subject_restriction_clause(
         // combat resolver keeps only the currently attackable ones, so the
         // creature's own controller drops out and no attackable player means no
         // requirement.
+        // CR 508.1d: a bare "attacks if able" inside a duration the clause
+        // states ("During target player's next turn, each creature that player
+        // controls attacks if able" — Rowan Kenrith) is the same requirement,
+        // applying in each declare attackers step of that window. Without a
+        // stated duration the bare form has no window to live in ("If a creature
+        // an opponent controls attacks, all creatures that opponent controls
+        // attack if able" — War's Toll binds it to that combat), so it is not
+        // read here.
+        let has_stated_window = ctx.stated_clause_duration.is_some();
         if let Ok((_, player_only)) = (
             alt((tag::<_, _, OracleError<'_>>("attacks "), tag("attack "))),
             map(opt(tag("a player ")), |o| o.is_some()),
-            tag("each combat if able"),
+            alt((
+                tag("each combat if able"),
+                verify(tag("if able"), |_: &str| has_stated_window),
+            )),
             opt(tag(".")),
             nom::combinator::eof,
         )

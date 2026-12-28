@@ -8353,3 +8353,84 @@ fn henzie_has_no_coverage_gaps() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+const ROWAN_KENRITH: &str = "+2: During target player's next turn, each creature that player controls attacks if able.\n\u{2212}2: Rowan Kenrith deals 3 damage to each tapped creature target player controls.\n\u{2212}8: Target player gets an emblem with \"Whenever you activate an ability that isn't a mana ability, copy it. You may choose new targets for the copy.\"\nPartner with Will Kenrith\nRowan Kenrith can be your commander.";
+
+/// Three players; P0 activates Rowan Kenrith's +2 targeting P1. Then `declarer`
+/// becomes the active player at its declare attackers step with its one bear.
+fn rowan_declare(declarer: engine::types::player::PlayerId, attack: bool) -> Result<(), String> {
+    use engine::game::combat::{get_valid_attacker_ids, AttackTarget};
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 7);
+    sc.at_phase(Phase::PreCombatMain);
+    let rowan = sc
+        .add_planeswalker_from_oracle(P0, "Rowan Kenrith", "Rowan", 4, ROWAN_KENRITH)
+        .id();
+    let p2 = engine::types::player::PlayerId(2);
+    let p1_bear = sc.add_creature(P1, "P1 Bear", 2, 2).id();
+    let p2_bear = sc.add_creature(p2, "P2 Bear", 2, 2).id();
+    let mut runner = sc.build();
+    runner.activate(rowan, 0).target_player(P1).resolve();
+    {
+        let state = runner.state_mut();
+        state.active_player = declarer;
+        state.priority_player = declarer;
+        state.phase = Phase::DeclareAttackers;
+        state.turn_number += 1;
+        for id in state.battlefield.clone() {
+            if let Some(obj) = state.objects.get_mut(&id) {
+                obj.summoning_sick = false;
+            }
+        }
+        state.layers_dirty.mark_full();
+    }
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let valid = get_valid_attacker_ids(runner.state());
+    runner.state_mut().waiting_for = WaitingFor::DeclareAttackers {
+        player: declarer,
+        declaring_for: None,
+        valid_attacker_ids: valid,
+        valid_attack_targets: vec![],
+        valid_attack_targets_by_attacker: None,
+        attacker_constraints: Default::default(),
+    };
+    let bear = if declarer == P1 { p1_bear } else { p2_bear };
+    let attacks = if attack {
+        vec![(bear, AttackTarget::Player(P0))]
+    } else {
+        vec![]
+    };
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks,
+            bands: vec![],
+        })
+        .map(|_| ())
+        .map_err(|e| format!("{e:?}"))
+}
+
+/// CR 508.1d: during the targeted player's next turn each creature they control
+/// attacks if able; another opponent's creatures are free to stay home.
+#[test]
+fn rowan_kenrith_plus_two_forces_only_the_targeted_players_creatures_to_attack() {
+    assert!(
+        rowan_declare(P1, false).is_err(),
+        "the targeted player's bear must attack"
+    );
+    rowan_declare(P1, true).expect("attacking obeys the requirement");
+    rowan_declare(engine::types::player::PlayerId(2), false)
+        .expect("a player Rowan did not target may decline to attack");
+}
+
+#[test]
+fn rowan_kenrith_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Rowan Kenrith",
+        &["Partner with", "Partner"],
+        &["Planeswalker"],
+        &["Rowan"],
+        ROWAN_KENRITH,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
