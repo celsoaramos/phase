@@ -12845,6 +12845,10 @@ fn parse_zone_change_origin_zone(input: &str) -> nom::IResult<&str, Zone, Oracle
         // CR 400.3 + CR 400.7: The owner's library is the only library the
         // card can have come from before entering that owner's graveyard.
         value(Zone::Library, tag("their library")),
+        // CR 400.7: the plural pool form "cards in graveyards that were put
+        // there from libraries this turn" (Coram, the Undertaker) names each
+        // card's own library.
+        value(Zone::Library, tag("libraries")),
         value(Zone::Library, tag("library")),
     ))
     .parse(input)

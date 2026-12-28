@@ -2795,6 +2795,10 @@ pub(crate) fn try_parse_graveyard_cast_permission(
         );
     }
 
+    if let Some(def) = try_parse_land_and_spell_graveyard_permission(text, lower) {
+        return Some(def);
+    }
+
     // CR 611.2a + CR 514.2: strip an optional LEADING duration head HERE, before
     // the combined-permission branch below, so a sentence that states its window
     // up front reaches the same body as its headless twin.
@@ -3097,6 +3101,68 @@ pub(crate) fn try_parse_graveyard_cast_permission(
         def = def.active_zones(zones);
     }
     Some(def)
+}
+
+/// CR 305.1 + CR 601.2a + CR 102.1: "During each of your turns, you may play a
+/// land and cast a spell from among cards in graveyards that were put there
+/// from libraries this turn." (Coram, the Undertaker). One land play and one
+/// spell cast per turn, each its own slot (`OncePerTurnLandAndSpell`), from the
+/// pool the anchor names: "graveyards" reaches every player's graveyard
+/// (CR 404.1), "your graveyard" only the controller's. The provenance
+/// qualifier is read by the shared pool grammar
+/// (`parse_graveyard_pool_provenance_suffix`) and rides `affected`.
+#[inline(never)]
+fn try_parse_land_and_spell_graveyard_permission(
+    text: &str,
+    lower: &str,
+) -> Option<StaticDefinition> {
+    let (rest, pool) = (
+        tag::<_, _, OracleError<'_>>(
+            "during each of your turns, you may play a land and cast a spell from among cards in ",
+        ),
+        alt((
+            value(GraveyardPermissionPool::AnyGraveyard, tag("graveyards")),
+            value(GraveyardPermissionPool::OwnGraveyard, tag("your graveyard")),
+        )),
+    )
+        .map(|(_, pool)| pool)
+        .parse(lower)
+        .ok()?;
+    let (pool_props, consumed) =
+        crate::parser::oracle_target::parse_graveyard_pool_provenance_suffix(
+            rest,
+            Some(Zone::Graveyard),
+        )
+        .unwrap_or_default();
+    // CR 601.3: the pool phrase must end the sentence; an unmodeled qualifier or
+    // gate declines the permission rather than widening the pool.
+    if !is_punctuation_only(&rest[consumed..]) {
+        return None;
+    }
+    let affected = TargetFilter::Or {
+        filters: vec![
+            TargetFilter::Typed(TypedFilter::new(TypeFilter::Land)),
+            TargetFilter::Typed(TypedFilter::new(TypeFilter::Card)),
+        ],
+    };
+    Some(
+        StaticDefinition::new(StaticMode::GraveyardCastPermission {
+            frequency: CastFrequency::OncePerTurnLandAndSpell,
+            play_mode: CardPlayMode::Play,
+            graveyard_destination_replacement: None,
+            extra_cost: None,
+            enters_with_counter: None,
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+            required_cast_keyword: None,
+            pool,
+            cast_limit: PermissionCastLimit::Unlimited,
+            mana_spend_permission: None,
+            enters_modifications: Default::default(),
+        })
+        .affected(inject_filter_props(affected, pool_props))
+        .condition(StaticCondition::DuringYourTurn)
+        .description(text.to_string()),
+    )
 }
 
 /// CR 604.2 + CR 400.7: Outcome of reading the provenance

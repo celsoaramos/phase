@@ -22143,6 +22143,19 @@ fn record_graveyard_play_permission(
                 .expect("graveyard permanent-type play slot must be unused");
             }
         }
+        // CR 305.1: a land played through a land-and-spell permission (Coram,
+        // the Undertaker) spends the source's land slot only; its spell slot
+        // stays open for a cast this turn.
+        Some(crate::types::statics::CastFrequency::OncePerTurnLandAndSpell) => {
+            crate::game::ledger::consume_once_per_turn_permission(
+                state,
+                source_id,
+                crate::types::resolved_commands::ResolvedOncePerTurnPermission::GraveyardCastPermanentType {
+                    permanent_type: crate::types::card_type::CoreType::Land,
+                },
+            )
+            .expect("graveyard land-and-spell land slot must be unused");
+        }
         Some(crate::types::statics::CastFrequency::Unlimited) | None => {
             // Unlimited (Crucible of Worlds) or no permission: no tracking.
         }
@@ -22181,7 +22194,10 @@ fn record_exile_play_permission(
         .expect("object-attached exile play permission must have an unused ledger slot"),
         Some(casting::ExileLandPlayAuthorization::Static {
             source,
-            frequency: CastFrequency::OncePerTurn | CastFrequency::OncePerTurnPerPermanentType,
+            frequency:
+                CastFrequency::OncePerTurn
+                | CastFrequency::OncePerTurnPerPermanentType
+                | CastFrequency::OncePerTurnLandAndSpell,
         }) => crate::game::ledger::consume_once_per_turn_permission(
             state,
             source,
@@ -22189,7 +22205,10 @@ fn record_exile_play_permission(
         )
         .expect("static exile play permission must have an unused ledger slot"),
         Some(casting::ExileLandPlayAuthorization::ObjectAttached {
-            frequency: CastFrequency::Unlimited | CastFrequency::OncePerTurnPerPermanentType,
+            frequency:
+                CastFrequency::Unlimited
+                | CastFrequency::OncePerTurnPerPermanentType
+                | CastFrequency::OncePerTurnLandAndSpell,
             ..
         })
         | Some(casting::ExileLandPlayAuthorization::Static {

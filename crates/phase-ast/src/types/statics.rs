@@ -306,6 +306,12 @@ pub enum CastFrequency {
     /// planeswalkers, and battles each have an independent per-turn slot tracked
     /// by `(source_id, CoreType)` in `graveyard_cast_permissions_used_per_type`.
     OncePerTurnPerPermanentType,
+    /// CR 305.1 + CR 601.2a: One land play AND one spell cast per turn from
+    /// this source — Coram, the Undertaker ("you may play a land and cast a
+    /// spell from among …"). Two independent slots: a land play spends the
+    /// source's `CoreType::Land` slot (the per-permanent-type ledger), a spell
+    /// cast spends its once-per-turn slot, so neither use blocks the other.
+    OncePerTurnLandAndSpell,
 }
 
 impl CastFrequency {
@@ -377,6 +383,7 @@ impl fmt::Display for CastFrequency {
             CastFrequency::OncePerTurnPerPermanentType => {
                 write!(f, "once_per_turn_per_permanent_type")
             }
+            CastFrequency::OncePerTurnLandAndSpell => write!(f, "once_per_turn_land_and_spell"),
         }
     }
 }
@@ -389,6 +396,7 @@ impl FromStr for CastFrequency {
             "unlimited" => Ok(CastFrequency::Unlimited),
             "once_per_turn" => Ok(CastFrequency::OncePerTurn),
             "once_per_turn_per_permanent_type" => Ok(CastFrequency::OncePerTurnPerPermanentType),
+            "once_per_turn_land_and_spell" => Ok(CastFrequency::OncePerTurnLandAndSpell),
             // CR 601.2a: Legacy bool-encoded wire format from pre-CastFrequency
             // migration — "true" meant once_per_turn, "false" meant unlimited.
             "true" => Ok(CastFrequency::OncePerTurn),

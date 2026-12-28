@@ -7252,7 +7252,7 @@ fn exile_cast_frequency_available(
         // CR 110.4 is graveyard-permission-only — Maralen-style exile-cast
         // permissions have no per-permanent-type axis. Treat as a single
         // OncePerTurn slot if the variant ever appears.
-        CastFrequency::OncePerTurnPerPermanentType => {
+        CastFrequency::OncePerTurnPerPermanentType | CastFrequency::OncePerTurnLandAndSpell => {
             !state.exile_cast_permissions_used.contains(&source_id)
         }
     }
@@ -7996,6 +7996,35 @@ fn frequency_slot_available(
         CastFrequency::OncePerTurnPerPermanentType => {
             pick_per_permanent_type_slot(state, source_id, object_id).is_some()
         }
+        // CR 305.1 + CR 601.2a: a land is played through the source's land slot,
+        // any other card is cast through its spell slot; the two are independent.
+        CastFrequency::OncePerTurnLandAndSpell => {
+            land_and_spell_slot_available(state, source_id, object_id)
+        }
+    }
+}
+
+/// CR 305.1 + CR 601.2a: whether the `OncePerTurnLandAndSpell` slot that
+/// `object_id` would spend is still open for `source_id` this turn ("you may
+/// play a land and cast a spell from among …", Coram, the Undertaker). A land
+/// card can only be played (CR 305.9), so it reads the source's land slot; any
+/// other card reads its once-per-turn spell slot.
+fn land_and_spell_slot_available(
+    state: &GameState,
+    source_id: ObjectId,
+    object_id: ObjectId,
+) -> bool {
+    let is_land = state.objects.get(&object_id).is_some_and(|obj| {
+        obj.card_types
+            .core_types
+            .contains(&crate::types::card_type::CoreType::Land)
+    });
+    if is_land {
+        !state
+            .graveyard_cast_permissions_used_per_type
+            .contains(&(source_id, crate::types::card_type::CoreType::Land))
+    } else {
+        !state.graveyard_cast_permissions_used.contains(&source_id)
     }
 }
 
@@ -33871,7 +33900,9 @@ fn activation_cost_with_alternative_keyword_costs(
                 player,
                 &context,
             ),
-            CastFrequency::OncePerTurnPerPermanentType => false,
+            CastFrequency::OncePerTurnPerPermanentType | CastFrequency::OncePerTurnLandAndSpell => {
+                false
+            }
         };
         if frequency_available && !alternatives.contains(cost) {
             alternatives.push(cost.clone());

@@ -20014,9 +20014,14 @@ fn finalize_cast_with_phyrexian_choices_inner(
     // cast made for the card's own alternative cost (Blitz), the permission that
     // admitted it is recorded there instead (see its capture above).
     match permission_authority {
+        // CR 601.2a: a spell cast through a land-and-spell permission (Coram,
+        // the Undertaker) spends the source's spell slot, the same ledger row a
+        // `OncePerTurn` grant spends; its land slot stays open.
         CastingVariant::GraveyardPermission {
             source,
-            frequency: crate::types::statics::CastFrequency::OncePerTurn,
+            frequency:
+                crate::types::statics::CastFrequency::OncePerTurn
+                | crate::types::statics::CastFrequency::OncePerTurnLandAndSpell,
             ..
         } => {
             crate::game::ledger::consume_once_per_turn_permission(

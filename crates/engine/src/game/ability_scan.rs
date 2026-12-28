@@ -3228,7 +3228,9 @@ fn casting_permission_axes(permission: &CastingPermission, mode: ScanMode) -> Ax
             let mut acc = scan_duration(duration, mode).or(Axes {
                 history: match frequency {
                     CastFrequency::Unlimited => HistoryReads::NONE,
-                    CastFrequency::OncePerTurn | CastFrequency::OncePerTurnPerPermanentType => {
+                    CastFrequency::OncePerTurn
+                    | CastFrequency::OncePerTurnPerPermanentType
+                    | CastFrequency::OncePerTurnLandAndSpell => {
                         HistoryReads::of(HistoryMember::ExilePlayPermissionsUsed)
                             .or(HistoryReads::of(HistoryMember::ExileCastPermissionsUsed))
                     }

@@ -8846,3 +8846,146 @@ fn mairsil_without_a_caged_card_of_yours_has_no_abilities() {
     assert_eq!(runner.state().objects[&caged].zone, Zone::Graveyard);
     assert!(runner.state().objects[&mairsil].abilities.is_empty());
 }
+
+// --- Coram, the Undertaker -------------------------------------------------------
+
+const CORAM: &str = "Coram gets +X/+0, where X is the greatest power among creature cards in all graveyards.\nWhenever Coram attacks, each player mills a card.\nDuring each of your turns, you may play a land and cast a spell from among cards in graveyards that were put there from libraries this turn.";
+
+/// P0's Coram attacks P1 and each player mills a card: P1's library top is a
+/// land, P2's a creature, P0's a second creature. P1's graveyard also holds a
+/// creature card put there before this turn. Returns the runner in P0's
+/// postcombat main phase with four Forests, plus the five relevant ids.
+fn coram_after_attack() -> (GameRunner, ObjectId, ObjectId, ObjectId, ObjectId, ObjectId) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::player::PlayerId;
+    let two = ManaCost::Cost {
+        shards: vec![],
+        generic: 2,
+    };
+    let mut sc = GameScenario::new_n_player(3, 61);
+    sc.at_phase(Phase::PreCombatMain);
+    let coram = sc
+        .add_creature(P0, "Coram, the Undertaker", 3, 4)
+        .from_oracle_text(CORAM)
+        .id();
+    let milled_land = sc.add_land_to_library_top(P1, "Their Plains").id();
+    let milled_bear = sc
+        .add_creature_to_library_top(PlayerId(2), "Their Bear", 2, 2)
+        .with_mana_cost(two.clone())
+        .id();
+    let own_bear = sc
+        .add_creature_to_library_top(P0, "Own Bear", 2, 2)
+        .with_mana_cost(two.clone())
+        .id();
+    let old_bear = sc
+        .add_creature_to_graveyard(P1, "Old Bear", 5, 5)
+        .with_mana_cost(two)
+        .id();
+    for _ in 0..4 {
+        sc.add_basic_land(P0, ManaColor::Green);
+    }
+    let mut runner = sc.build();
+    runner.advance_to_combat();
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![(coram, AttackTarget::Player(P1))],
+            bands: vec![],
+        })
+        .expect("Coram attacks");
+    settle(&mut runner);
+    for id in [milled_land, milled_bear, own_bear] {
+        assert_eq!(runner.state().objects[&id].zone, Zone::Graveyard);
+    }
+    for _ in 0..40 {
+        if runner.state().phase == Phase::PostCombatMain {
+            break;
+        }
+        match &runner.state().waiting_for {
+            engine::types::game_state::WaitingFor::DeclareBlockers { .. } => {
+                runner
+                    .act(GameAction::DeclareBlockers {
+                        assignments: vec![],
+                    })
+                    .expect("no blocks");
+            }
+            _ => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+        }
+    }
+    assert_eq!(
+        runner.state().phase,
+        Phase::PostCombatMain,
+        "{:?} stack={}",
+        runner.state().waiting_for,
+        runner.state().stack.len()
+    );
+    (runner, coram, milled_land, milled_bear, own_bear, old_bear)
+}
+
+fn coram_cast(runner: &mut GameRunner, id: ObjectId) -> bool {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::CastPaymentMode;
+    let card_id = runner.state().objects[&id].card_id;
+    let ok = runner
+        .act(GameAction::CastSpell {
+            object_id: id,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .is_ok();
+    settle(runner);
+    ok
+}
+
+#[test]
+fn coram_plays_a_land_and_casts_a_spell_milled_this_turn() {
+    use engine::types::actions::GameAction;
+    let (mut runner, coram, land, bear, own_bear, _) = coram_after_attack();
+    // The greatest power among creature cards in all graveyards is
+    // Old Bear's 5.
+    assert_eq!(runner.state().objects[&coram].power, Some(8));
+    let card_id = runner.state().objects[&land].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: land,
+            card_id,
+        })
+        .expect("the milled land is played from an opponent's graveyard");
+    assert_eq!(runner.state().objects[&land].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&land].controller, P0);
+    assert!(
+        coram_cast(&mut runner, bear),
+        "the land play leaves the spell slot open"
+    );
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&bear].controller, P0);
+    assert!(!coram_cast(&mut runner, own_bear), "one spell each turn");
+    assert_eq!(runner.state().objects[&own_bear].zone, Zone::Graveyard);
+}
+
+#[test]
+fn coram_does_not_reach_a_card_put_in_a_graveyard_before_this_turn() {
+    let (mut runner, _, _, bear, _, old_bear) = coram_after_attack();
+    assert!(
+        !coram_cast(&mut runner, old_bear),
+        "a card not put there from a library this turn is out of the pool"
+    );
+    assert_eq!(runner.state().objects[&old_bear].zone, Zone::Graveyard);
+    assert!(coram_cast(&mut runner, bear));
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Battlefield);
+}
+
+#[test]
+fn coram_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Coram, the Undertaker",
+        &[],
+        &["Creature"],
+        &["Human", "Warrior"],
+        CORAM,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
