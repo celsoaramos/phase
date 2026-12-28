@@ -1465,6 +1465,7 @@ fn build_prompt_input(
         }
         WaitingFor::DeclareAttackers {
             player: _,
+            declaring_for: _,
             valid_attacker_ids,
             valid_attack_targets,
             valid_attack_targets_by_attacker,

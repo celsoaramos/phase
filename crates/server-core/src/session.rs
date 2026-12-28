@@ -8220,6 +8220,7 @@ mod tests {
             max_total: None,
             pending_effect: Box::new(pending),
             among: None,
+            min_total: 0,
         };
         mgr.try_session(&code).unwrap().state = state;
 
