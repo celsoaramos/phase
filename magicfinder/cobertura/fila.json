@@ -140,10 +140,10 @@
   },
   {
    "carta": "Chorus of the Conclave",
-   "estado": "bloqueada",
-   "grupo": 3,
-   "motivo": "o custo adicional opcional de qualquer quantia de mana em mágicas de criatura e os marcadores correspondentes não são modelados",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec48): teste de motor joga a carta, com caso de controle. \"As an additional cost to cast creature spells, you may pay any amount of mana. If you do, that creature enters with that many additional +1/+1 counters on it\": custo adicional concedido às mágicas de criatura do controlador, pago na conjuração, e a criatura entra com um marcador por mana paga (CR 601.2b + CR 601.2f + CR 614.1c + CR 122.6).",
+   "branch": "card/mf-cobertura-20261227-mec48",
+   "grupo": 3
   },
   {
    "carta": "Guinan, Ancient Advisor",
@@ -429,10 +429,10 @@
   },
   {
    "carta": "Aminatou's Augury",
-   "estado": "bloqueada",
-   "grupo": 30,
-   "motivo": "\"para cada tipo de card não terreno, conjure uma mágica daquele tipo\" pede um limite de uma conjuração por tipo de card; o motor não tem esse limite por categoria",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec48): teste de motor joga a carta, com caso de controle. Exila oito, põe no máximo um card de terreno no campo, à escolha do jogador, e até o fim do turno libera uma mágica grátis por tipo de card não terreno entre os exilados; uma mágica de dois tipos ocupa um só deles (CR 205.2a + CR 608.2c + CR 608.2d).",
+   "branch": "card/mf-cobertura-20261227-mec48",
+   "grupo": 30
   },
   {
    "carta": "Vaevictis Asmadi, the Dire",
@@ -5380,10 +5380,10 @@
   },
   {
    "carta": "Valiant Changeling",
-   "estado": "bloqueada",
-   "grupo": 157,
-   "motivo": "o teto \"can't reduce ... by more than {5}\" precisaria de campo novo em StaticMode::ModifyCost (cerca de 220 construções literais) ou de dynamic_count como QuantityExpr (hoje QuantityRef, sem Min); carta única da forma.",
-   "branch": "card/mf-cobertura-20261224-cel46"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec48): teste de motor joga a carta, com caso de controle. \"This effect can't reduce the amount of mana this spell costs by more than {5}\" limita a redução a {5} no total, mesmo com taxas que aumentam a parte genérica (CR 601.2f + CR 118.7a).",
+   "branch": "card/mf-cobertura-20261227-mec48",
+   "grupo": 157
   },
   {
    "carta": "Callous Oppressor",
@@ -9956,8 +9956,9 @@
   },
   {
    "carta": "Rhystic Tutor",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:empty: Unless any player pays {2}, search your library for a card, put that card into your hand, then shuffle."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec48): teste de motor joga a carta, com caso de controle. \"Unless any player pays {2}\" no início da frase: cada jogador é consultado em ordem APNAP e a busca só acontece se ninguém pagar (CR 118.12a + CR 608.2c).",
+   "branch": "card/mf-cobertura-20261227-mec48"
   },
   {
    "carta": "Delif's Cone",
@@ -10884,8 +10885,9 @@
   },
   {
    "carta": "Undergrowth",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: Prevent all combat damage that would be dealt this turn. If this spell's additional cost was paid, this effect doesn't affect combat damage that would be dealt "
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec48): teste de motor joga a carta, com caso de controle. \"this effect doesn't affect combat damage that would be dealt by red creatures\" se o custo adicional foi pago: o mesmo escudo de prevenção exclui essas fontes (CR 615.1a + CR 601.2b).",
+   "branch": "card/mf-cobertura-20261227-mec48"
   },
   {
    "carta": "Lurebound Scarecrow",
@@ -11150,8 +11152,9 @@
   },
   {
    "carta": "Moonhold",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: Target player can't play lands this turn if {R} was spent to cast this spell and can't cast creature spells this turn if {W} was spent to cast this spell."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec48): teste de motor joga a carta, com caso de controle. duas restrições do mesmo jogador alvo, cada uma com seu portão de mana gasta ({R}: não joga terrenos; {W}: não conjura criaturas; as duas com {R}{W}) (CR 601.2h + CR 608.2c).",
+   "branch": "card/mf-cobertura-20261227-mec48"
   },
   {
    "carta": "Volrath's Shapeshifter",
@@ -11584,8 +11587,9 @@
   },
   {
    "carta": "Tsabo's Assassin",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: {T}: Destroy target creature if it shares a color with the most common color among all permanents or a color tied for most common. A creature destroyed this way"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec48): teste de motor joga a carta, com caso de controle. destrói a criatura alvo só se ela tiver a cor mais comum entre as permanentes (ou uma empatada), e a criatura destruída assim não pode ser regenerada (CR 105.2 + CR 608.2c + CR 701.19c).",
+   "branch": "card/mf-cobertura-20261227-mec48"
   },
   {
    "carta": "Honorable Passage",
@@ -12386,8 +12390,9 @@
   },
   {
    "carta": "Scarwood Bandits",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: {2}{G}, {T}: Unless an opponent pays {2}, gain control of target artifact for as long as ~ remains on the battlefield."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec48): teste de motor joga a carta, com caso de controle. \"Unless an opponent pays {2}\": qualquer oponente pode pagar; sem pagamento, o controle do artefato dura enquanto a criatura estiver no campo (CR 118.12a + CR 611.2b).",
+   "branch": "card/mf-cobertura-20261227-mec48"
   },
   {
    "carta": "Misfortune",
@@ -12832,8 +12837,9 @@
   },
   {
    "carta": "Rhystic Syphon",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:empty: Unless target player pays {3}, that player loses 5 life and you gain 5 life."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec48): teste de motor joga a carta, com caso de controle. \"Unless target player pays {3}\" no início da frase: só o alvo é consultado; recusando, perde 5 e você ganha 5; pagando, nada acontece (CR 118.12a + CR 115.1a).",
+   "branch": "card/mf-cobertura-20261227-mec48"
   },
   {
    "carta": "Azra Bladeseeker",
@@ -13573,8 +13579,9 @@
   },
   {
    "carta": "Sheltering Prayers",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:static_structure: Basic lands each player controls have shroud as long as that player controls three or fewer lands."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec48): teste de motor joga a carta, com caso de controle. \"Basic lands each player controls have shroud as long as that player controls three or fewer lands\": população de todos os jogadores, com a condição lida no controlador de cada terreno (CR 109.4 + CR 611.3a + CR 702.18a).",
+   "branch": "card/mf-cobertura-20261227-mec48"
   },
   {
    "carta": "Lore Seeker",
