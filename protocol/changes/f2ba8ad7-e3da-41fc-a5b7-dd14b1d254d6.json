@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "CastManaSpentMetric ganha a variante MostOfOneColor (Adamant com 'mana da mesma cor'): definições de habilidade com ela não são lidas por pares antigos"
+}
