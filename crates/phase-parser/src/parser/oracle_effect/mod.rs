@@ -51721,6 +51721,14 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
                 hand_filter
                     .properties
                     .push(FilterProp::InZone { zone: Zone::Hand });
+                // CR 701.20a + CR 608.2c: after a counted reveal or look, "them"
+                // is the cards it showed (the set the reveal publishes), not
+                // the rest of the hand (Extract Brain).
+                if ctx.chain_prior_hand_reveal_count.is_some() {
+                    hand_filter.properties.push(FilterProp::InTrackedSet {
+                        id: crate::types::identifiers::TrackedSetId(0),
+                    });
+                }
                 let hand_target = match and_leg {
                     Some(gate) => TargetFilter::And {
                         filters: vec![gate, TargetFilter::Typed(hand_filter)],
@@ -70152,6 +70160,15 @@ fn parse_effect_chain_ir_body(
                 .iter()
                 .rev()
                 .find_map(clause_ir_hand_reveal_target),
+            chain_prior_hand_reveal_count: builder
+                .clauses()
+                .iter()
+                .rev()
+                .find_map(|clause| match &clause.parsed.effect {
+                    Effect::RevealHand { count, .. } => Some(count.clone()),
+                    _ => None,
+                })
+                .flatten(),
             // CR 608.2c: the most-recent earlier same-chain mass ("each …")
             // population, so a later "They <grant>" anaphor binds to it rather
             // than reaching past it to the trigger's own subject (Ardbert,

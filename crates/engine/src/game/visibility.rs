@@ -19393,6 +19393,7 @@ mod tests {
             decline_runs_continuation: false,
             cardinality: ObjectSelectionCardinality::AnyNumber,
             pending_mana_ability: None,
+            role: crate::types::game_state::RevealChoiceRole::ChooseAmongShown,
         };
 
         // Zero revealed so far: the chooser sees every option, nobody else sees any.

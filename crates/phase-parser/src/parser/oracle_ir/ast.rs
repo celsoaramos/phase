@@ -616,6 +616,10 @@ pub(crate) enum ContinuationAst {
     /// library-to-hand search continuation are already represented by the intrinsic
     /// SearchDestination + reveal flag and should be absorbed.
     SearchResultClauseHandled,
+    /// CR 701.20e: "Look at those cards." after a hand-owner choice the
+    /// controller already looks at ("Target opponent chooses X cards from their
+    /// hand.") restates that look and is absorbed.
+    LookAtShownHandCardsRestated,
     /// CR 608.2d: "If two or more <cards> are tied for <greatest|least>
     /// <property>, you choose one of them" after an instruction whose object is
     /// singled out by that rank and picked as it resolves: the tie-break restates

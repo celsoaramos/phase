@@ -5636,6 +5636,7 @@ mod tests {
             decline_runs_continuation: false,
             cardinality,
             pending_mana_ability: None,
+            role: crate::types::game_state::RevealChoiceRole::ChooseAmongShown,
         };
         state
     }

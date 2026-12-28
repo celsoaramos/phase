@@ -7238,9 +7238,28 @@ pub(super) fn handle_resolution_choice(
                 decline_runs_continuation,
                 cardinality,
                 pending_mana_ability,
+                role,
             },
             GameAction::SelectCards { cards: chosen },
         ) => {
+            // CR 701.20a + CR 701.20e: the hand's owner chose which cards are
+            // shown; the selection is the reveal (or the look).
+            if let crate::types::game_state::RevealChoiceRole::ShowSelection {
+                disclosure,
+                viewer,
+            } = role
+            {
+                effects::reveal_hand::validate_reveal_selection(&cards, cardinality, &chosen)?;
+                effects::reveal_hand::show_owner_selected_hand_cards(
+                    state, player, chosen, disclosure, viewer, events,
+                );
+                set_priority(state, player);
+                super::engine::resume_pending_continuation_if_priority(state, events)
+                    .expect("a settled reveal choice must resume its continuation");
+                return Ok(ResolutionChoiceOutcome::WaitingFor(
+                    state.waiting_for.clone(),
+                ));
+            }
             // CR 605.3b: a reveal inside an activated mana ability's immediate
             // resolution (Metalworker) completes that activation.
             if let Some(pending) = pending_mana_ability {

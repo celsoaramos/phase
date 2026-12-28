@@ -13,10 +13,10 @@
 
 use engine::game::combat::{build_declare_attackers_waiting_for, AttackTarget};
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
-use engine::types::ability::TargetRef;
+use engine::types::ability::{ObjectSelectionCardinality, TargetRef};
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
-use engine::types::game_state::{CastPaymentMode, WaitingFor};
+use engine::types::game_state::{CastPaymentMode, RevealChoiceRole, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::ManaCost;
 use engine::types::phase::Phase;
@@ -206,15 +206,32 @@ fn taster_at_reveal(p1_hand: usize) -> (GameRunner, Vec<ObjectId>, Vec<ObjectId>
         .collect();
     let mut runner = scenario.build();
     let outcome = runner.cast(taster).resolve();
-    // CR 701.20a: the revealed cards are shown to every player, so "You choose
-    // one of those cards" is the controller's only prompt.
+    // CR 701.20a: "reveals X cards from their hand" — the revealing player
+    // chooses which X when they hold more; P1 reveals the last X of their hand.
+    if let WaitingFor::RevealChoice {
+        player,
+        cards,
+        role: RevealChoiceRole::ShowSelection { .. },
+        cardinality: ObjectSelectionCardinality::Exactly { count },
+        ..
+    } = outcome.final_waiting_for().clone()
+    {
+        assert_eq!(player, P1, "the revealing opponent chooses");
+        assert_eq!(cards.len(), p1_hand);
+        let shown = cards[cards.len() - count as usize..].to_vec();
+        runner
+            .act(GameAction::SelectCards { cards: shown })
+            .expect("the opponent's choice of cards to reveal");
+    }
+    // The revealed cards are shown to every player, so "You choose one of
+    // those cards" is the controller's prompt.
     assert!(
         matches!(
-            outcome.final_waiting_for(),
+            runner.state().waiting_for,
             WaitingFor::ChooseFromZoneChoice { .. }
         ),
         "Taster's ETB must reach its choose prompt: {:?}",
-        outcome.final_waiting_for()
+        runner.state().waiting_for
     );
     (runner, p1_cards, p0_cards)
 }
@@ -244,9 +261,10 @@ fn taster_of_wares_reveals_exactly_x_and_exiles_one_of_them() {
         2,
         "X = Taster + one other Goblin; the Elf does not count"
     );
-    assert!(
-        cards.iter().all(|card| p1_cards.contains(card)),
-        "{cards:?}"
+    assert_eq!(
+        cards,
+        p1_cards[3..].to_vec(),
+        "exactly the two cards P1 chose to reveal"
     );
     assert!(cards.iter().all(|card| !p0_cards.contains(card)));
 
