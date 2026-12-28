@@ -10419,3 +10419,133 @@ fn spatial_binding_and_ertais_familiar_faces_have_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+// ---------------------------------------------------------------------------
+// Forger's Foundry
+// ---------------------------------------------------------------------------
+
+const FORGERS_FOUNDRY: &str = "{T}: Add {U}. When you spend this mana to cast an instant or sorcery spell with mana value 3 or less, you may exile that spell instead of putting it into its owner's graveyard as it resolves.\n{3}{U}{U}, {T}: You may cast any number of spells from among cards exiled with this artifact without paying their mana costs. Activate only as a sorcery.";
+
+/// Three players. P0 controls Forger's Foundry and holds an instant ("Draw a
+/// card.") costing `{generic}{U}`; `colorless` colorless mana floats, so the
+/// {U} can only come from the Foundry. Casts it (accepting or declining the
+/// spend trigger) and returns the runner, the Foundry and the spell.
+fn forgers_foundry_cast(generic: u32, accept: bool) -> (GameRunner, ObjectId, ObjectId) {
+    use engine::types::mana::{ManaType, ManaUnit};
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 105);
+    sc.at_phase(Phase::PreCombatMain);
+    let foundry = sc
+        .add_artifact_from_oracle(P0, "Forger's Foundry", FORGERS_FOUNDRY)
+        .id();
+    let spell = {
+        let mut b = sc.add_spell_to_hand(P0, "Quick Study", true);
+        b.with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic,
+        })
+        .from_oracle_text("Draw a card.");
+        b.id()
+    };
+    for p in 0..3 {
+        for i in 0..6 {
+            sc.add_card_to_library_top(PlayerId(p), &format!("Card {p}-{i}"));
+        }
+    }
+    sc.with_mana_pool(
+        P0,
+        (0..generic)
+            .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = sc.build();
+    let cast = runner.cast(spell);
+    let cast = if accept {
+        cast.accept_optional()
+    } else {
+        cast.decline_optional()
+    };
+    cast.resolve();
+    assert!(
+        runner.state().objects[&foundry].tapped,
+        "the {{U}} was paid by tapping the Foundry"
+    );
+    (runner, foundry, spell)
+}
+
+fn exiled_with(runner: &GameRunner, source: ObjectId) -> Vec<ObjectId> {
+    engine::game::players::linked_exile_cards_for_source(runner.state(), source)
+        .iter()
+        .map(|link| link.exiled_id)
+        .collect()
+}
+
+/// CR 106.6 + CR 603.3 + CR 614.1a + CR 607.2b: the instant paid with the
+/// Foundry's mana is exiled as it resolves instead of going to the graveyard,
+/// and it is exiled with the Foundry.
+#[test]
+fn forgers_foundry_exiles_the_cheap_instant_it_paid_for() {
+    let (runner, foundry, spell) = forgers_foundry_cast(0, true);
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Exile);
+    assert_eq!(exiled_with(&runner, foundry), vec![spell]);
+    assert_eq!(
+        runner.state().players[0].hand.len(),
+        1,
+        "the spell resolved"
+    );
+}
+
+/// Control ("you may"): declining leaves the spell to its graveyard.
+#[test]
+fn forgers_foundry_declined_lets_the_spell_go_to_the_graveyard() {
+    let (runner, foundry, spell) = forgers_foundry_cast(0, false);
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Graveyard);
+    assert!(exiled_with(&runner, foundry).is_empty());
+}
+
+/// Control (CR 202.3): a mana value 4 instant paid with the Foundry's {U} does
+/// not trigger it.
+#[test]
+fn forgers_foundry_ignores_a_spell_with_mana_value_four() {
+    let (runner, foundry, spell) = forgers_foundry_cast(3, true);
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Graveyard);
+    assert!(exiled_with(&runner, foundry).is_empty());
+}
+
+/// CR 601.2b + CR 118.9: the second ability lets P0 cast the card exiled with
+/// the Foundry without paying its mana cost.
+#[test]
+fn forgers_foundry_casts_what_it_exiled_for_free() {
+    use engine::types::ability::CastingPermission;
+    use engine::types::mana::{ManaType, ManaUnit};
+    let (mut runner, foundry, spell) = forgers_foundry_cast(0, true);
+    runner.state_mut().objects.get_mut(&foundry).unwrap().tapped = false;
+    let unit = |color| ManaUnit::new(color, ObjectId(0), false, vec![]);
+    runner.state_mut().players[0]
+        .mana_pool
+        .add(unit(ManaType::Blue));
+    runner.state_mut().players[0]
+        .mana_pool
+        .add(unit(ManaType::Blue));
+    for _ in 0..3 {
+        runner.state_mut().players[0]
+            .mana_pool
+            .add(unit(ManaType::Colorless));
+    }
+    runner.activate(foundry, 1).accept_optional().resolve();
+    let obj = &runner.state().objects[&spell];
+    assert!(
+        obj.casting_permissions.iter().any(|p| matches!(
+            p,
+            CastingPermission::ExileWithAltCost { cost, .. } if cost.is_without_paying_mana()
+        )),
+        "the exiled card is castable for free: {:?}",
+        obj.casting_permissions
+    );
+}
+
+#[test]
+fn forgers_foundry_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes("Forger's Foundry", &[], &["Artifact"], &[], FORGERS_FOUNDRY);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

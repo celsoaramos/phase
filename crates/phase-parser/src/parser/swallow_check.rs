@@ -2584,6 +2584,20 @@ fn def_tree_has_replacement_carrier(def: &AbilityDefinition) -> bool {
             return true;
         }
     }
+    // CR 106.6 + CR 603.3: a mana spend trigger's body is the carrier the
+    // same way a sub-ability is (Forger's Foundry: "When you spend this mana
+    // to cast …, you may exile that spell instead of putting it into its
+    // owner's graveyard as it resolves").
+    if let Effect::Mana { grants, .. } = &*def.effect {
+        if grants.iter().any(|grant| match grant {
+            crate::types::mana::ManaSpellGrant::TriggerOnSpend { ability, .. } => {
+                def_tree_has_replacement_carrier(ability)
+            }
+            _ => false,
+        }) {
+            return true;
+        }
+    }
     if let Some(ref sub) = def.sub_ability {
         if def_tree_has_replacement_carrier(sub) {
             return true;
