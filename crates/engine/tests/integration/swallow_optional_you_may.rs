@@ -659,8 +659,10 @@ fn grants_extra_vote_session_offers_a_declinable_extra_ballot() {
     );
 }
 
+/// Elrond of the White Council left this table: its vote is now supported
+/// (each Fellowship voter chooses a creature they control at resolution).
 #[test]
-fn published_coverage_keeps_the_five_existing_quoted_grant_gaps() {
+fn published_coverage_keeps_the_four_existing_quoted_grant_gaps() {
     use engine::database::{
         card_db::CardDatabase, mtgjson::AtomicCard, synthesis::build_oracle_face,
     };
@@ -668,11 +670,6 @@ fn published_coverage_keeps_the_five_existing_quoted_grant_gaps() {
     use engine::types::confirmed_misparse::ConfirmedMisparses;
     use std::collections::BTreeMap;
     let cases = [
-        (
-            "elrond of the white council",
-            "unrecognized_clause_head",
-            r#"{"colorIdentity": ["G", "U"], "colors": ["G", "U"], "identifiers": {"scryfallOracleId": "5ae4a172-b846-4ec2-8178-a8b762134bfe"}, "layout": "normal", "manaCost": "{3}{G}{U}", "manaValue": 5.0, "name": "Elrond of the White Council", "power": "3", "subtypes": ["Elf", "Noble"], "supertypes": ["Legendary"], "text": "Secret council — When Elrond enters, each player secretly votes for fellowship or aid, then those votes are revealed. For each fellowship vote, the voter chooses a creature they control. You gain control of each creature chosen this way, and they gain \"This creature can't attack its owner.\" Then for each aid vote, put a +1/+1 counter on each creature you control.", "toughness": "3", "type": "Legendary Creature — Elf Noble", "types": ["Creature"]}"#,
-        ),
         (
             "incite hysteria",
             "Misparse:wrong_object",
