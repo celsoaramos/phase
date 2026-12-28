@@ -10512,13 +10512,15 @@ pub enum TargetFilter {
     PlayerMatching {
         player: Box<PlayerFilter>,
     },
-    /// CR 102.1 + CR 103.1: living player seated immediately to controller's
-    /// left/right; clockwise turn order, right = previous seat; resolved
-    /// against `state.seat_order`. The recipient is computed at the resolver
-    /// (`game::players::neighbor`), never selected as an interactive target
-    /// slot.
+    /// CR 102.1 + CR 103.1: living player seated immediately to the `anchor`
+    /// player's left/right; clockwise turn order, right = previous seat;
+    /// resolved against `state.seat_order`. The recipient is computed at the
+    /// resolver (`game::players::neighbor`), never selected as an interactive
+    /// target slot.
     Neighbor {
         direction: SeatDirection,
+        #[serde(default, skip_serializing_if = "NeighborAnchor::is_controller")]
+        anchor: NeighborAnchor,
     },
     /// CR 115.10 + CR 608.2c: The current player being affected by an
     /// "each player/opponent" instruction during resolution. This is not the
@@ -18441,6 +18443,36 @@ impl SeatDirection {
             "right" => Some(Self::Right),
             _ => None,
         }
+    }
+
+    /// CR 103.1: the other way around the table.
+    pub fn opposite(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+        }
+    }
+}
+
+/// CR 102.1 + CR 103.1: whose seat a [`TargetFilter::Neighbor`] is measured
+/// from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum NeighborAnchor {
+    /// The resolving ability's controller: "the player to your left".
+    #[default]
+    Controller,
+    /// CR 110.2 + CR 613.1b: as the recipient of a control change, the
+    /// controller of each handed object, measured before any of them changes
+    /// hands. "Each player gains control of a nonland permanent of your choice
+    /// controlled by the player to their right" hands every chosen permanent
+    /// to the player seated to its controller's left (Inniaz, the Gale Force).
+    HandedObjectController,
+}
+
+impl NeighborAnchor {
+    pub fn is_controller(&self) -> bool {
+        matches!(self, Self::Controller)
     }
 }
 
@@ -35454,6 +35486,16 @@ pub enum ChosenGroupMemberMatcher<'a> {
     Or(&'a [TargetFilter]),
     Not(&'a TargetFilter),
     Shared(&'a TargetFilter),
+}
+
+impl TargetFilter {
+    /// CR 102.1 + CR 103.1: the player seated to the controller's left/right.
+    pub fn neighbor(direction: SeatDirection) -> Self {
+        Self::Neighbor {
+            direction,
+            anchor: NeighborAnchor::Controller,
+        }
+    }
 }
 
 impl TargetFilter {

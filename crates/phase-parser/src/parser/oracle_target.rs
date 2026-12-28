@@ -2432,9 +2432,7 @@ fn parse_target_with_referent<'a>(
             // order proceeds to the left). Placed before the bare "the player"
             // arm so the longer phrase wins under longest-match-first dispatch.
             // Delegates to the single `parse_neighbor_seat_direction` authority.
-            map(parse_neighbor_seat_direction, |direction| {
-                TargetFilter::Neighbor { direction }
-            }),
+            map(parse_neighbor_seat_direction, TargetFilter::neighbor),
             value(TargetFilter::ParentTarget, tag("the player")),
             // CR 508.1 + CR 608.2c: "the creature that attacked" in an attack
             // trigger names the attacking creature the event bound, exactly as
@@ -31046,24 +31044,14 @@ mod tests {
     #[test]
     fn parse_target_player_to_your_right_is_neighbor_right() {
         let (f, rest) = parse_target("the player to your right");
-        assert_eq!(
-            f,
-            TargetFilter::Neighbor {
-                direction: SeatDirection::Right
-            }
-        );
+        assert_eq!(f, TargetFilter::neighbor(SeatDirection::Right));
         assert_eq!(rest, "");
     }
 
     #[test]
     fn parse_target_player_to_your_left_is_neighbor_left() {
         let (f, rest) = parse_target("the player to your left");
-        assert_eq!(
-            f,
-            TargetFilter::Neighbor {
-                direction: SeatDirection::Left
-            }
-        );
+        assert_eq!(f, TargetFilter::neighbor(SeatDirection::Left));
         assert_eq!(rest, "");
     }
 

@@ -64,12 +64,7 @@ fn issue_1987_bucknards_parsed_oracle_creates_treasures_and_passes_right() {
         panic!("Token sub must be GiveControl, got {:?}", give.effect);
     };
     assert_eq!(target, &TargetFilter::SelfRef);
-    assert_eq!(
-        recipient,
-        &TargetFilter::Neighbor {
-            direction: SeatDirection::Right
-        }
-    );
+    assert_eq!(recipient, &TargetFilter::neighbor(SeatDirection::Right));
 
     let outcome = runner.activate(purse_id, 0).resolve();
     let state = outcome.state();

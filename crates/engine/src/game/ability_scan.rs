@@ -5316,7 +5316,7 @@ fn scan_target_filter(x: &TargetFilter, ctx: FilterReadContext, mode: ScanMode) 
         TargetFilter::StackSpell => Axes::NONE,
         TargetFilter::SpecificObject { id: _ } => Axes::NONE,
         TargetFilter::SpecificPlayer { id: _ } => Axes::NONE,
-        TargetFilter::Neighbor { direction: _ } => Axes::NONE,
+        TargetFilter::Neighbor { .. } => Axes::NONE,
         TargetFilter::ScopedPlayer => Axes::THAT_PLAYER,
         TargetFilter::AttachedTo => Axes::NONE,
         TargetFilter::LastCreated => Axes::NONE,

@@ -28668,6 +28668,28 @@ pub(crate) fn parse_catch_up_draw_ir(
     ))
 }
 
+/// CR 101.4 + CR 613.1b: "each player gains control of a <type> of your choice
+/// controlled by the player to their right|left" (Inniaz, the Gale Force), read
+/// whole before the "each player" subject would fan the control change out per
+/// player: the controller makes every choice and every permanent changes hands
+/// at once (see [`imperative::parse_each_player_gains_neighbor_permanent`]).
+#[inline(never)]
+fn parse_each_player_gains_neighbor_permanent_ir(
+    text: &str,
+    kind: AbilityKind,
+    ctx: &mut ParseContext,
+) -> Option<EffectChainIr> {
+    let clause = imperative::parse_each_player_gains_neighbor_permanent(&text.to_lowercase(), ctx)?;
+    Some(EffectChainIr::single_clause(
+        text,
+        kind,
+        clause,
+        None,
+        ctx.actor.clone(),
+        ctx.in_trigger,
+    ))
+}
+
 /// Parse "for each" quantity patterns on draw/life/damage/mill effects.
 ///
 /// Handles patterns like:
@@ -65786,6 +65808,9 @@ fn parse_effect_chain_ir_body(
         return ir;
     }
     if let Some(ir) = parse_each_player_copy_chosen_ir(text, kind, ctx) {
+        return ir;
+    }
+    if let Some(ir) = parse_each_player_gains_neighbor_permanent_ir(text, kind, ctx) {
         return ir;
     }
     if let Some(ir) = parse_exile_top_each_library_with_collection_counter_ir(text, kind, ctx) {

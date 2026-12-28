@@ -9227,6 +9227,66 @@ pub(super) fn parse_for_each_player_exile_controlled(
     Some(clause)
 }
 
+/// CR 101.4 + CR 102.1 + CR 613.1b: "each player gains control of a
+/// <type-phrase> of your choice controlled by the player to their right|left"
+/// (Inniaz, the Gale Force). The controller chooses one matching permanent from
+/// each player's battlefield (CR 608.2d — the per-player battlefield choice,
+/// accumulated into the chain's tracked set), then every chosen permanent
+/// changes hands at once (CR 608.2e) to the player that permanent's controller
+/// is seated beside: a permanent "controlled by the player to their right" goes
+/// to the player seated to its controller's left. With no stated duration the
+/// change lasts indefinitely (CR 611.2a).
+#[inline(never)]
+pub(super) fn parse_each_player_gains_neighbor_permanent(
+    lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    type E<'a> = OracleError<'a>;
+    let (_, (_, _, type_phrase, _, direction, _)) = (
+        tag::<_, _, E>("each player gains control of "),
+        alt((tag("a "), tag("an "))),
+        take_until(" of your choice controlled by "),
+        tag(" of your choice controlled by "),
+        crate::parser::oracle_target::parse_neighbor_seat_direction,
+        (opt(tag(".")), space0, eof),
+    )
+        .parse(lower.trim_end())
+        .ok()?;
+    let filter = super::search::parse_search_filter(type_phrase.trim(), ctx);
+    if matches!(filter, TargetFilter::Any) {
+        return None;
+    }
+    let choose = Effect::ChooseFromZone {
+        count: 1,
+        zone: Zone::Battlefield,
+        additional_zones: Vec::new(),
+        zone_owner: ZoneOwner::Each(PerPlayerScope::AllPlayers),
+        filter: Some(filter),
+        chooser: Chooser::Controller.into(),
+        candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Legacy,
+        reciprocal_role: None,
+        gather_role: None,
+        up_to: false,
+        selection: CardSelectionMode::Chosen,
+        constraint: None,
+    };
+    let handoff = Effect::GiveControl {
+        target: TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0),
+        },
+        recipient: TargetFilter::Neighbor {
+            direction: direction.opposite(),
+            anchor: crate::types::ability::NeighborAnchor::HandedObjectController,
+        },
+    };
+    let mut clause = parsed_clause(choose);
+    clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+        AbilityKind::Spell,
+        handoff,
+    )));
+    Some(clause)
+}
+
 /// Recognizer for [`parse_for_each_player_exile_controlled`], probed on a
 /// throwaway context. The `for each` repeat peels consult it so the untargeted
 /// per-player choice keeps its population instead of becoming a repeat count
@@ -41432,9 +41492,7 @@ mod loyalty_symbol_effect_tests {
             TargetFilter::PlayerMatching {
                 player: Box::new(PlayerFilter::Controller),
             },
-            TargetFilter::Neighbor {
-                direction: crate::types::ability::SeatDirection::Left,
-            },
+            TargetFilter::neighbor(crate::types::ability::SeatDirection::Left),
             TargetFilter::ScopedPlayer,
             TargetFilter::TriggeringPlayer,
             TargetFilter::TriggeringSourceController,

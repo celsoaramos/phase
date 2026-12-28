@@ -38,15 +38,15 @@ use crate::types::ability::{
     CounterSourceRider, DamageSource, DelayedTriggerCondition, DelayedTriggerLifetime,
     DieRollModifier, DoublePTMode, Duration, EachDamageRecipient, Effect, EffectOutcomeSignal,
     EffectScope, FilterProp, ForEachCategoryAction, GameRestriction, LetterQuery, LibraryPosition,
-    LibraryShuffleMode, ManaProduction, NameStickerSet, NumberQuality, ObjectProperty, ObjectScope,
-    ObjectSelectionCardinality, ObjectSelectionEligibility, Parity, ParsedCondition,
-    PerpetualModification, PlayerFilter, PlayerRelation, PlayerScope, ProhibitedActivity,
-    ProtectionSourceRead, PtStat, PtValue, PtValueScope, QuantityExpr, QuantityRef,
-    ReplacementCondition, ReplacementDefinition, ReplacementMode, SeatDirection, SharedQuality,
-    SharedQualityRelation, SourceExclusion, SpeedDelta, SpellCastingOption, SpellCastingOptionKind,
-    SpellStackToGraveyardReplacement, StackAbilityKind, StaticCondition, StaticDefinition,
-    TapStateChange, TargetFilter, TriggerCondition, TriggerDefinition, TypeFilter, TypedFilter,
-    ZoneRef,
+    LibraryShuffleMode, ManaProduction, NameStickerSet, NeighborAnchor, NumberQuality,
+    ObjectProperty, ObjectScope, ObjectSelectionCardinality, ObjectSelectionEligibility, Parity,
+    ParsedCondition, PerpetualModification, PlayerFilter, PlayerRelation, PlayerScope,
+    ProhibitedActivity, ProtectionSourceRead, PtStat, PtValue, PtValueScope, QuantityExpr,
+    QuantityRef, ReplacementCondition, ReplacementDefinition, ReplacementMode, SeatDirection,
+    SharedQuality, SharedQualityRelation, SourceExclusion, SpeedDelta, SpellCastingOption,
+    SpellCastingOptionKind, SpellStackToGraveyardReplacement, StackAbilityKind, StaticCondition,
+    StaticDefinition, TapStateChange, TargetFilter, TriggerCondition, TriggerDefinition,
+    TypeFilter, TypedFilter, ZoneRef,
 };
 use crate::types::ability::{CastFromZoneDriver, LingeringCastBudget};
 use crate::types::ability_visit::{ability_tree_any, visit_direct_effect_ability_payloads};
@@ -962,9 +962,19 @@ fn fmt_target(filter: &TargetFilter) -> String {
         TargetFilter::PlayerMatching { player } => {
             format!("player matching {}", fmt_player_filter(player))
         }
-        TargetFilter::Neighbor { direction } => match direction {
+        TargetFilter::Neighbor {
+            direction,
+            anchor: NeighborAnchor::Controller,
+        } => match direction {
             SeatDirection::Left => "player to your left".into(),
             SeatDirection::Right => "player to your right".into(),
+        },
+        TargetFilter::Neighbor {
+            direction,
+            anchor: NeighborAnchor::HandedObjectController,
+        } => match direction {
+            SeatDirection::Left => "player to the left of each object's controller".into(),
+            SeatDirection::Right => "player to the right of each object's controller".into(),
         },
         TargetFilter::TrackedSet { id } => format!("tracked set #{}", id.0),
         TargetFilter::TrackedSetFiltered { id, filter, .. } => {
@@ -17889,15 +17899,10 @@ mod tests {
     /// trigger on their changes.
     #[test]
     fn printed_scoped_producers_off_the_allowlist_are_unsupported() {
+        // Inniaz, the Gale Force left this list: its handoff now parses as one
+        // per-player choice by the controller followed by a single `GiveControl`
+        // to each object's seat neighbor, with no player-scoped fan-out.
         for (name, types, text) in [
-            (
-                "Inniaz, the Gale Force",
-                "Creature",
-                "Flying\n{2}{W/U}: Attacking creatures with flying get +1/+1 until end of turn. \
-                 ({W/U} can be paid with either {W} or {U}.)\nWhenever three or more creatures \
-                 you control with flying attack, each player gains control of a nonland \
-                 permanent of your choice controlled by the player to their right.",
-            ),
             (
                 "Aminatou, the Fateshifter",
                 "Planeswalker",

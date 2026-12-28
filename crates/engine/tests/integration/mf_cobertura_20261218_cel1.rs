@@ -13,6 +13,7 @@ use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
 const P2: PlayerId = PlayerId(2);
+const P3: PlayerId = PlayerId(3);
 
 fn free() -> ManaCost {
     ManaCost::Cost {
@@ -39549,4 +39550,169 @@ fn sower_of_discord_after_a_chosen_player_leaves() {
     let start = board.lives();
     board.shock(P0, TargetRef::Player(P1));
     assert_eq!(board.lives()[..2], [start[0], start[1] - 2]);
+}
+
+const INNIAZ: &str = "Flying\n{2}{W/U}: Attacking creatures with flying get +1/+1 until end of turn. ({W/U} can be paid with either {W} or {U}.)\nWhenever three or more creatures you control with flying attack, each player gains control of a nonland permanent of your choice controlled by the player to their right.";
+
+/// Inniaz, the Gale Force table: `players` seats, P0 controls Inniaz and
+/// `flyers - 1` other untapped non-sick flyers; every player also controls a
+/// land and a nonland "Presente" (P0's does not fly). The listed players
+/// concede before combat. P0 attacks P1 (P2 if P1 left) with Inniaz and the flyers, and every
+/// choice the trigger asks for is answered with the asked-for player's
+/// Presente. Returns the runner, each player's Presente and land, and the
+/// players who were asked.
+fn inniaz_attack(
+    players: u8,
+    flyers: usize,
+    leave: &[PlayerId],
+) -> (GameRunner, Vec<ObjectId>, Vec<ObjectId>, Vec<PlayerId>) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new_n_player(players, 11);
+    s.at_phase(Phase::PreCombatMain);
+    let inniaz = s
+        .add_creature_from_oracle(P0, "Inniaz, the Gale Force", 4, 4, INNIAZ)
+        .id();
+    let mut attackers = vec![inniaz];
+    for n in 1..flyers {
+        attackers.push(s.add_creature(P0, &format!("Ave {n}"), 1, 1).flying().id());
+    }
+    let mut gifts = Vec::new();
+    let mut lands = Vec::new();
+    for p in 0..players {
+        let player = PlayerId(p);
+        gifts.push(
+            s.add_creature(player, &format!("Presente de P{p}"), 2, 2)
+                .id(),
+        );
+        lands.push(s.add_land(player, &format!("Terreno de P{p}")).id());
+    }
+    let mut runner = s.build();
+    {
+        let turn = runner.state().turn_number;
+        for id in &attackers {
+            let obj = runner.state_mut().objects.get_mut(id).unwrap();
+            obj.summoning_sick = false;
+            obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+        }
+    }
+    for &player in leave {
+        runner
+            .act(GameAction::Concede { player_id: player })
+            .expect("concede");
+    }
+    runner.advance_to_combat();
+    let defender = if leave.contains(&P1) { P2 } else { P1 };
+    let pairs: Vec<_> = attackers
+        .iter()
+        .map(|&id| (id, AttackTarget::Player(defender)))
+        .collect();
+    runner.declare_attackers(&pairs).expect("ataque");
+    let mut asked = Vec::new();
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseFromZoneChoice { cards, .. } => {
+                asked.extend(runner.state().waiting_for.acting_player());
+                assert!(
+                    lands.iter().all(|land| !cards.contains(land)),
+                    "um terreno nunca é oferecido: {cards:?}"
+                );
+                let pick = cards
+                    .iter()
+                    .copied()
+                    .find(|id| gifts.contains(id))
+                    .expect("o Presente do jogador está entre as opções");
+                runner
+                    .act(GameAction::SelectCards { cards: vec![pick] })
+                    .expect("escolhe o Presente");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    (runner, gifts, lands, asked)
+}
+
+fn controller(runner: &GameRunner, id: ObjectId) -> PlayerId {
+    runner.state().objects[&id].controller
+}
+
+/// CR 101.4 + CR 613.1b: you choose one nonland permanent from each player's
+/// battlefield, and each one goes to the player seated to the left of the
+/// player who controlled it, so each player gains control of a permanent
+/// controlled by the player to their right.
+#[test]
+fn inniaz_hands_each_choice_to_the_player_on_its_controllers_left() {
+    let (runner, gifts, lands, asked) = inniaz_attack(3, 3, &[]);
+    assert_eq!(
+        asked,
+        vec![P0, P0, P0],
+        "o controlador faz todas as escolhas"
+    );
+    // Seats P0 → P1 → P2: P0's right is P2, P1's right is P0, P2's right is P1.
+    assert_eq!(controller(&runner, gifts[2]), P0);
+    assert_eq!(controller(&runner, gifts[0]), P1);
+    assert_eq!(controller(&runner, gifts[1]), P2);
+    for (p, &land) in lands.iter().enumerate() {
+        assert_eq!(controller(&runner, land), PlayerId(p as u8));
+    }
+}
+
+/// CR 611.2a: the control changes have no stated duration, so they outlast
+/// the turn.
+#[test]
+fn inniaz_control_changes_last_indefinitely() {
+    let (mut runner, gifts, _, _) = inniaz_attack(3, 3, &[]);
+    let turn = runner.state().turn_number;
+    for _ in 0..200 {
+        if runner.state().turn_number > turn {
+            break;
+        }
+        let action = engine::ai_support::legal_actions(runner.state())
+            .into_iter()
+            .find(|a| matches!(a, GameAction::PassPriority))
+            .or_else(|| {
+                engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+            })
+            .expect("há uma ação legal");
+        runner.act(action).expect("avança");
+    }
+    assert!(runner.state().turn_number > turn, "chegou ao próximo turno");
+    assert_eq!(controller(&runner, gifts[2]), P0);
+    assert_eq!(controller(&runner, gifts[0]), P1);
+    assert_eq!(controller(&runner, gifts[1]), P2);
+}
+
+/// CR 603.2: two attacking flyers don't satisfy "three or more", so nothing
+/// changes hands.
+#[test]
+fn inniaz_needs_three_attacking_flyers() {
+    let (runner, gifts, _, asked) = inniaz_attack(3, 2, &[]);
+    assert!(asked.is_empty());
+    for (p, &gift) in gifts.iter().enumerate() {
+        assert_eq!(controller(&runner, gift), PlayerId(p as u8));
+    }
+}
+
+/// CR 102.1 + CR 800.4a: a player who left the game has no seat, so the
+/// player to someone's right is the next living player that way.
+#[test]
+fn inniaz_skips_a_player_who_left_the_game() {
+    let (runner, gifts, _, asked) = inniaz_attack(4, 3, &[P1]);
+    assert_eq!(asked, vec![P0, P0, P0], "uma escolha por jogador vivo");
+    // Living seats P0 → P2 → P3: P0's right is P3, P2's right is P0, P3's
+    // right is P2.
+    assert_eq!(controller(&runner, gifts[3]), P0);
+    assert_eq!(controller(&runner, gifts[0]), P2);
+    assert_eq!(controller(&runner, gifts[2]), P3);
 }

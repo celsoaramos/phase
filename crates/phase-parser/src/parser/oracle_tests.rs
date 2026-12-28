@@ -46205,3 +46205,63 @@ fn single_player_entry_choice_is_unchanged() {
         .expect("entry choice");
     assert!(execute.sub_ability.is_none());
 }
+
+/// CR 101.4 + CR 613.1b: "each player gains control of a <type> of your choice
+/// controlled by the player to their right|left" is one choice by the
+/// controller per player, then one handoff of every chosen permanent to the
+/// player seated beside its controller on the other side.
+#[test]
+fn each_player_gains_neighbor_permanent_parses_as_choice_then_handoff() {
+    use crate::types::ability::{NeighborAnchor, PerPlayerScope, SeatDirection, ZoneOwner};
+    use crate::types::identifiers::TrackedSetId;
+
+    let handoff = |line: &str| {
+        let parsed = parse_oracle_text(
+            &format!("Whenever three or more creatures you control with flying attack, {line}"),
+            "Inniaz, the Gale Force",
+            &[],
+            &["Creature".to_string()],
+            &["Djinn".to_string()],
+        );
+        let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+        let Effect::ChooseFromZone {
+            zone,
+            zone_owner,
+            filter,
+            ..
+        } = &*execute.effect
+        else {
+            panic!("expected ChooseFromZone, got {:?}", execute.effect);
+        };
+        assert_eq!(*zone, Zone::Battlefield);
+        assert_eq!(*zone_owner, ZoneOwner::Each(PerPlayerScope::AllPlayers));
+        assert!(filter.is_some());
+        assert!(execute.player_scope.is_none());
+        let sub = execute.sub_ability.as_deref().expect("handoff");
+        let Effect::GiveControl { target, recipient } = &*sub.effect else {
+            panic!("expected GiveControl, got {:?}", sub.effect);
+        };
+        assert_eq!(
+            *target,
+            TargetFilter::TrackedSet {
+                id: TrackedSetId(0)
+            }
+        );
+        recipient.clone()
+    };
+
+    for (side, direction) in [
+        ("right", SeatDirection::Left),
+        ("left", SeatDirection::Right),
+    ] {
+        assert_eq!(
+            handoff(&format!(
+                "each player gains control of a nonland permanent of your choice controlled by the player to their {side}."
+            )),
+            TargetFilter::Neighbor {
+                direction,
+                anchor: NeighborAnchor::HandedObjectController,
+            }
+        );
+    }
+}
