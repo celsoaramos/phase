@@ -1502,7 +1502,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             visibility: _,
         } => {
             let subject = match subject {
-                VoteSubject::Named => Axes::NONE,
+                VoteSubject::Named | VoteSubject::Players { .. } => Axes::NONE,
                 VoteSubject::Objects {
                     candidate_filter,
                     outcome_template,
@@ -4530,6 +4530,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc
         }
         QuantityRef::VoteCount { choice_index: _ } => Axes::NONE,
+        QuantityRef::VotesReceived { player } => scan_player_scope(player),
     }
 }
 

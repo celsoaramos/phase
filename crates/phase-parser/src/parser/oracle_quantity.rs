@@ -4677,6 +4677,13 @@ fn parse_for_each_clause_with_they_controller(
         return Some(qty);
     }
 
+    // CR 701.38b: "for each vote you received" / "for each vote they received".
+    if let Ok((_, qty)) =
+        all_consuming(nom_quantity::parse_votes_received_noun).parse(lower.as_str())
+    {
+        return Some(qty);
+    }
+
     if let Ok((rest, qty)) =
         nom_quantity::parse_for_each_clause_ref_with_antecedents(clause, ctx, &antecedents)
     {

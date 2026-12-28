@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Player votes: VoteSubject::Players, QuantityRef::VotesReceived and WaitingFor::VoteChoice.candidate_players (an older peer cannot resolve or display a vote for players)"
+}

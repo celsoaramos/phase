@@ -11977,7 +11977,8 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
-        | QuantityRef::VoteCount { .. } => false,
+        | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. } => false,
     }
 }
 
@@ -12914,7 +12915,8 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
-        | QuantityRef::VoteCount { .. } => {}
+        | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. } => {}
     }
 }
 
@@ -15527,6 +15529,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         QuantityRef::HandSize { player }
         | QuantityRef::LifeTotal { player }
         | QuantityRef::GraveyardSize { player }
+        | QuantityRef::VotesReceived { player }
         | QuantityRef::StartingLifeTotal { player, .. }
         | QuantityRef::StartingDeckSize { player, .. }
         | QuantityRef::LifeLost { player, .. }
@@ -17715,6 +17718,16 @@ pub enum QuantityRef {
     /// the tally). Used by vote-tally effects ("for each X vote, do Y") whose
     /// per-choice count is bound to this ref during vote-block parsing.
     VoteCount { choice_index: u32 },
+    /// CR 701.38b + CR 608.2c: Number of votes `player` received in the most
+    /// recent vote whose choices are players ("Each player secretly votes for
+    /// another player" — Mob Verdict; "votes for a player" — Círdan the
+    /// Shipwright), summed from `state.last_vote_ballots`, whose entries name
+    /// the player voted for in a player vote. Counts votes, not voters (CR
+    /// 701.38d). A separate reference from `VoteCount`: that one keys the
+    /// tally by a listed choice, this one by the player a ballot named,
+    /// resolved per `player` (the controller, or each player an "each player"
+    /// instruction iterates).
+    VotesReceived { player: PlayerScope },
 }
 
 /// Which name stickers a [`QuantityRef::NameStickerLetterCount`] reads.
@@ -17801,6 +17814,7 @@ impl QuantityRef {
             QuantityRef::HandSize { player }
             | QuantityRef::LifeTotal { player }
             | QuantityRef::GraveyardSize { player }
+            | QuantityRef::VotesReceived { player }
             | QuantityRef::LifeLost { player, .. }
             | QuantityRef::PartySize { player }
             | QuantityRef::Speed { player }
@@ -18094,7 +18108,8 @@ impl QuantityRef {
             | QuantityRef::ColorsInCommandersColorIdentity
             | QuantityRef::CommanderCastFromCommandZoneCount { .. }
             | QuantityRef::CommanderManaValue { .. }
-            | QuantityRef::VoteCount { .. } => false,
+            | QuantityRef::VoteCount { .. }
+            | QuantityRef::VotesReceived { .. } => false,
         }
     }
 
@@ -18113,6 +18128,7 @@ impl QuantityRef {
             QuantityRef::HandSize { player }
             | QuantityRef::LifeTotal { player }
             | QuantityRef::GraveyardSize { player }
+            | QuantityRef::VotesReceived { player }
             | QuantityRef::LifeLost { player, .. }
             | QuantityRef::PartySize { player }
             | QuantityRef::Speed { player }
@@ -19232,7 +19248,8 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::ConvokedCreatureCount | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ColorsInCommandersColorIdentity | QuantityRef::CommanderCastFromCommandZoneCount { .. }
-        | QuantityRef::VoteCount { .. } => ObjectScopeRead::Unscoped,
+        | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. } => ObjectScopeRead::Unscoped,
     }
 }
 
@@ -33794,6 +33811,7 @@ fn quantity_ref_recipient_read_with(
         QuantityRef::HandSize { player }
         | QuantityRef::LifeTotal { player }
         | QuantityRef::GraveyardSize { player }
+        | QuantityRef::VotesReceived { player }
         | QuantityRef::StartingLifeTotal { player }
         | QuantityRef::StartingDeckSize { player }
         | QuantityRef::LifeLost { player, .. }
@@ -35403,6 +35421,22 @@ pub enum VoteSubject {
         candidate_filter: TargetFilter,
         outcome_template: Box<AbilityDefinition>,
     },
+    /// CR 701.38b: vote among players ("votes for a player" / "votes for
+    /// another player"), enumerated at resolution. The tally carries no
+    /// per-choice effect: the instructions that follow read how many votes
+    /// each player received (`QuantityRef::VotesReceived`).
+    Players { eligibility: VotePlayerEligibility },
+}
+
+/// CR 701.38b: Which players a voter may vote for in a player vote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "type")]
+pub enum VotePlayerEligibility {
+    /// "votes for a player": any player in the game, the voter included.
+    #[default]
+    AnyPlayer,
+    /// "votes for another player": any player other than the voter.
+    OtherThanVoter,
 }
 
 /// Card-defined: whether an `Effect::Vote`'s ballots are public as cast or

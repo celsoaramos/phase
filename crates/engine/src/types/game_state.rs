@@ -18377,6 +18377,30 @@ pub struct PendingTriggerOrder {
     pub resume_after_ordering: Option<Box<WaitingFor>>,
 }
 
+/// CR 701.38b: the ballot of a player vote (`VoteSubject::Players` — "votes
+/// for another player", Mob Verdict; "votes for a player", Círdan the
+/// Shipwright): the players in the game when the vote began, and whether a
+/// voter may vote for themselves.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayerVoteCandidates {
+    pub players: Vec<PlayerId>,
+    pub eligibility: super::ability::VotePlayerEligibility,
+}
+
+impl PlayerVoteCandidates {
+    /// CR 701.38b: the players `voter` may vote for, in seat order.
+    pub fn offered_to(&self, voter: PlayerId) -> Vec<PlayerId> {
+        self.players
+            .iter()
+            .copied()
+            .filter(|player| match self.eligibility {
+                super::ability::VotePlayerEligibility::AnyPlayer => true,
+                super::ability::VotePlayerEligibility::OtherThanVoter => *player != voter,
+            })
+            .collect()
+    }
+}
+
 /// CR 101.4 + CR 608.2 (Battlebond friend-or-foe keyword action — no explicit
 /// CR section): The "who acts" semantic for a `WaitingFor::VoteChoice` step.
 ///
@@ -29281,6 +29305,13 @@ pub enum WaitingFor {
         /// serialized before this field existed.
         #[serde(default)]
         chain_root_targets: Vec<super::ability::TargetRef>,
+        /// CR 701.38b: For player votes, the players a ballot may name. Then
+        /// `options` / `option_labels` / `tallies` show the current voter's
+        /// choices (a voter of "another player" is not offered themselves),
+        /// and each ballot records the player it names
+        /// (`vote::player_ballot_entry`). `None` for named and object votes.
+        #[serde(default)]
+        candidate_players: Option<PlayerVoteCandidates>,
     },
     /// CR 608.2d + CR 700.3: "An opponent separates" — in multiplayer the
     /// controller chooses which opponent will perform the partition. With a

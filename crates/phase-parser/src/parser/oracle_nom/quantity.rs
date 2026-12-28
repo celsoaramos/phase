@@ -7732,6 +7732,29 @@ pub(crate) fn parse_coin_flip_count_noun(input: &str) -> OracleResult<'_, Quanti
     .parse(input)
 }
 
+/// CR 701.38b + CR 608.2c: "vote(s) <player> received" — the votes a player
+/// got in the latest player vote ("For each vote you received, draw a card" —
+/// Mob Verdict; "draws a card for each vote they received" — Círdan the
+/// Shipwright). "you" is the controller; "they" / "that player" is the player
+/// an "each player" instruction iterates.
+pub(crate) fn parse_votes_received_noun(input: &str) -> OracleResult<'_, QuantityRef> {
+    map(
+        delimited(
+            alt((tag("votes "), tag("vote "))),
+            alt((
+                value(PlayerScope::Controller, tag("you")),
+                value(
+                    PlayerScope::ScopedPlayer,
+                    alt((tag("they"), tag("that player"))),
+                ),
+            )),
+            tag(" received"),
+        ),
+        |player| QuantityRef::VotesReceived { player },
+    )
+    .parse(input)
+}
+
 /// Parse "the number of coins that came up heads" (Ral Zarek, Guest Lecturer).
 fn parse_coin_flip_count(input: &str) -> OracleResult<'_, QuantityRef> {
     preceded(tag("the number of "), parse_coin_flip_count_noun).parse(input)

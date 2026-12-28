@@ -3438,6 +3438,7 @@ struct VoteRoundState {
     outcome_template: Option<Box<crate::types::ability::AbilityDefinition>>,
     visibility: crate::types::ability::VoteVisibility,
     chain_root_targets: Vec<crate::types::ability::TargetRef>,
+    candidate_players: Option<crate::types::game_state::PlayerVoteCandidates>,
 }
 
 /// CR 701.38 + CR 608.2c: The single ballot-tally authority. Records one
@@ -3465,7 +3466,18 @@ fn append_vote_ballot_and_advance(
 ) -> ResolutionChoiceOutcome {
     let mut round = round;
     round.tallies[idx as usize] += 1;
-    round.ballots.push_back((round.player, idx));
+    // CR 701.38b: a player-vote ballot records the player it names (the
+    // voter's `idx`-th offered player); other ballots record their index.
+    let entry = match &round.candidate_players {
+        Some(candidates) => {
+            effects::vote::player_vote_view(candidates, round.player, &round.ballots)
+                .offered
+                .get(idx as usize)
+                .map_or(idx, |named| effects::vote::player_ballot_entry(*named))
+        }
+        None => idx,
+    };
+    round.ballots.push_back((round.player, entry));
 
     // CR 701.38: Emit the public ballot event unless this is a secret vote —
     // secret ballots are revealed simultaneously at `VoteResolved`, so the
@@ -3512,6 +3524,7 @@ fn advance_vote_round(
         outcome_template,
         visibility,
         chain_root_targets,
+        candidate_players,
     } = round;
 
     if remaining_votes > 0 {
@@ -3534,10 +3547,20 @@ fn advance_vote_round(
             outcome_template,
             visibility,
             chain_root_targets,
+            candidate_players,
         };
         ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
     } else if let Some(((next_player, next), rest)) = remaining_voters.split_first() {
         // CR 101.4: Advance to the next voter in turn order.
+        // CR 701.38b: a player vote shows the next voter the players they may
+        // vote for.
+        let (options, option_labels, new_tallies) = match &candidate_players {
+            Some(candidates) => {
+                let view = effects::vote::player_vote_view(candidates, *next_player, &new_ballots);
+                (view.options, view.option_labels, view.tallies)
+            }
+            None => (options, option_labels, new_tallies),
+        };
         state.waiting_for = WaitingFor::VoteChoice {
             player: *next_player,
             remaining_votes: next.votes,
@@ -3556,6 +3579,7 @@ fn advance_vote_round(
             outcome_template,
             visibility,
             chain_root_targets,
+            candidate_players,
         };
         ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
     } else {
@@ -3564,13 +3588,35 @@ fn advance_vote_round(
         // continuation drains here only when no outcome parked a choice;
         // otherwise it drains when that choice is answered.
         let tally_events_start = events.len();
+        // CR 701.38b: a player vote reveals the votes every player received;
+        // its tally carries no per-choice effect (the instructions after the
+        // vote read the ballots), so it resolves with no listed choices.
+        let (revealed, options, new_tallies) = match &candidate_players {
+            Some(candidates) => {
+                let everyone = crate::types::game_state::PlayerVoteCandidates {
+                    players: candidates.players.clone(),
+                    eligibility: crate::types::ability::VotePlayerEligibility::AnyPlayer,
+                };
+                let view = effects::vote::player_vote_view(&everyone, controller, &new_ballots);
+                (
+                    view.options.into_iter().zip(view.tallies).collect(),
+                    Vec::new(),
+                    Vec::new(),
+                )
+            }
+            None => (
+                options
+                    .iter()
+                    .cloned()
+                    .zip(new_tallies.iter().copied())
+                    .collect(),
+                options,
+                new_tallies,
+            ),
+        };
         events.push(GameEvent::VoteResolved {
             source_id,
-            tallies: options
-                .iter()
-                .cloned()
-                .zip(new_tallies.iter().copied())
-                .collect(),
+            tallies: revealed,
             ballots: new_ballots.iter().copied().collect(),
         });
         let candidate_object_ids: Vec<ObjectId> = candidate_objects.iter().copied().collect();
@@ -6186,6 +6232,7 @@ pub(super) fn handle_resolution_choice(
                 outcome_template,
                 visibility,
                 chain_root_targets,
+                candidate_players,
             },
             GameAction::DecideOptionalEffect { accept: false },
         ) => {
@@ -6215,6 +6262,7 @@ pub(super) fn handle_resolution_choice(
                     outcome_template,
                     visibility,
                     chain_root_targets,
+                    candidate_players,
                 },
             )
         }
@@ -6241,6 +6289,7 @@ pub(super) fn handle_resolution_choice(
                 outcome_template,
                 visibility,
                 chain_root_targets,
+                candidate_players,
             },
             GameAction::ChooseOption { choice },
         ) => {
@@ -6286,6 +6335,7 @@ pub(super) fn handle_resolution_choice(
                     outcome_template,
                     visibility,
                     chain_root_targets,
+                    candidate_players,
                 },
             )
         }
@@ -6312,6 +6362,7 @@ pub(super) fn handle_resolution_choice(
                 outcome_template,
                 visibility,
                 chain_root_targets,
+                candidate_players,
             },
             GameAction::SubmitVoteCandidate { candidate_index },
         ) => {
@@ -6344,6 +6395,7 @@ pub(super) fn handle_resolution_choice(
                     outcome_template,
                     visibility,
                     chain_root_targets,
+                    candidate_players,
                 },
             )
         }

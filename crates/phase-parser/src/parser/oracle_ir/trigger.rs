@@ -264,6 +264,9 @@ pub(crate) struct VoteIr {
     vote: Effect,
     target_preamble: Option<TargetFilter>,
     pre_vote_choose: Option<ChoiceType>,
+    /// CR 608.2c: the instructions after the vote that read its ballots
+    /// ("For each vote you received, draw a card" — a player vote).
+    following: Option<Box<AbilityDefinition>>,
     actor: Option<ControllerRef>,
     in_trigger: bool,
 }
@@ -277,6 +280,7 @@ impl VoteIr {
             vote,
             target_preamble: None,
             pre_vote_choose,
+            following: None,
             actor: None,
             in_trigger: false,
         }
@@ -287,6 +291,19 @@ impl VoteIr {
     /// resolve against that target.
     pub(crate) fn with_target_preamble(mut self, target: TargetFilter) -> Self {
         self.target_preamble = Some(target);
+        self
+    }
+
+    /// CR 608.2c: the instructions that follow the vote and read its
+    /// ballots. Their history is relocated one step below the vote.
+    pub(crate) fn with_following(mut self, following: Lowered<AbilityDefinition>) -> Self {
+        self.history.extend(
+            following
+                .history
+                .into_iter()
+                .map(|record| PendingHistory::nested(record, InstructionStep::SubAbility)),
+        );
+        self.following = Some(Box::new(following.value));
         self
     }
 
@@ -316,7 +333,7 @@ impl VoteIr {
         let wrappers = self.wrappers();
         let depth = wrappers.len();
         let mut root = self.vote.clone();
-        let mut below: Option<Box<AbilityDefinition>> = None;
+        let mut below: Option<Box<AbilityDefinition>> = self.following.clone();
         for wrapper in wrappers.into_iter().rev() {
             let mut def = AbilityDefinition::new(kind, root);
             def.sub_ability = below;

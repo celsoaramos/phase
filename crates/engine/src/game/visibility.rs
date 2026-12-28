@@ -3454,6 +3454,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
         visibility,
         ref chain_root_targets,
         ballots: _,
+        ref candidate_players,
     } = state.waiting_for
     {
         if visibility == crate::types::ability::VoteVisibility::Secret {
@@ -3475,6 +3476,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
                 outcome_template: outcome_template.clone(),
                 visibility,
                 chain_root_targets: chain_root_targets.clone(),
+                candidate_players: candidate_players.clone(),
             };
         }
     }

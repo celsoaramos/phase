@@ -2368,6 +2368,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             format!("# of counter kinds among {}", fmt_target(filter))
         }
         QuantityRef::VoteCount { choice_index } => format!("# of votes for choice {choice_index}"),
+        QuantityRef::VotesReceived { player } => {
+            format!("# of votes received ({})", fmt_player_scope(player))
+        }
         QuantityRef::PreviousEffectAmount { channel, aggregate } => match (channel, aggregate) {
             // Byte-identical to the pre-change string, so no existing card's
             // coverage signature moves. Must stay FIRST: the Excess-channel
@@ -13384,7 +13387,8 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::DistinctColorsAmong { .. }
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::TargetCount { .. }
-        | QuantityRef::VoteCount { .. } => Handled,
+        | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. } => Handled,
     }
 }
 
@@ -13972,6 +13976,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         }
         QuantityRef::DistinctCounterKindsAmong { .. } => ("DistinctCounterKindsAmong", Handled),
         QuantityRef::VoteCount { .. } => ("VoteCount", Handled),
+        QuantityRef::VotesReceived { .. } => ("VotesReceived", Handled),
         QuantityRef::PreviousEffectAmount { .. } => ("PreviousEffectAmount", Handled),
         QuantityRef::PreviousEffectCount => ("PreviousEffectCount", Handled),
         QuantityRef::DieRollResults { .. } => ("DieRollResults", Handled),

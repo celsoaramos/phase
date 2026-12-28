@@ -15959,6 +15959,7 @@ mod tests {
             outcome_template: None,
             visibility: engine::types::ability::VoteVisibility::Open,
             chain_root_targets: Vec::new(),
+            candidate_players: None,
         };
         let action = fallback_action_default(&state).expect("fallback returns an action");
         assert!(

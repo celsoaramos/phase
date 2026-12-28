@@ -5,6 +5,7 @@ use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
+use engine::types::events::GameEvent;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
@@ -242,5 +243,208 @@ fn change_of_plans_with_one_target_asks_no_order() {
             hand: 1,
             others_hands: [0, 0],
         }
+    );
+}
+
+/// Mob Verdict {2}{R}{R}, verbatim Scryfall Oracle text.
+const MOB_VERDICT: &str = "Secret council — Each player secretly votes for another player, then \
+those votes are revealed. For each vote an opponent received, Mob Verdict deals 2 damage to that \
+player and each creature that player controls. For each vote you received, draw a card.";
+
+/// The players a vote prompt offered and the voter it was shown to.
+type Offers = Vec<(PlayerId, Vec<String>)>;
+
+/// What a vote session asked and did: each prompt's offer, the players whose
+/// optional instruction was accepted, and each damage event dealt to a player.
+#[derive(Debug, Default)]
+struct Session {
+    offers: Offers,
+    accepted: Vec<PlayerId>,
+    player_damage: Vec<(PlayerId, u32)>,
+}
+
+/// Plays out a vote session: each `VoteChoice` takes the next ballot
+/// ("player N" names seat N, P0 being "player 1"), recording what was offered;
+/// optional instructions are accepted, and any other prompt takes the first
+/// legal answer. Stops when the stack is empty at priority.
+fn play_votes(runner: &mut GameRunner, ballots: &[&str]) -> Session {
+    let mut session = Session::default();
+    let mut ballots = ballots.iter();
+    for _ in 0..64 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::VoteChoice {
+                player, options, ..
+            } => {
+                session.offers.push((player, options));
+                GameAction::ChooseOption {
+                    choice: ballots.next().expect("a ballot for every vote").to_string(),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                session.accepted.push(player);
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("a legal answer"),
+        };
+        let waiting = runner.state().waiting_for.clone();
+        let outcome = runner
+            .act(action.clone())
+            .unwrap_or_else(|err| panic!("{action:?} at {waiting:?} failed: {err:?}"));
+        for event in &outcome.events {
+            if let GameEvent::DamageDealt {
+                target: TargetRef::Player(player),
+                amount,
+                ..
+            } = event
+            {
+                session.player_damage.push((*player, *amount));
+            }
+        }
+    }
+    assert!(ballots.next().is_none(), "every ballot was cast");
+    session
+}
+
+fn options(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| name.to_string()).collect()
+}
+
+/// After Mob Verdict: each player's life, the damage on each player's
+/// creature, and each player's hand size.
+#[derive(Debug, PartialEq, Eq)]
+struct Verdict {
+    life: [i32; 3],
+    damage: [Option<u32>; 3],
+    hands: [usize; 3],
+}
+
+/// Three players, each with one creature (P0 a 2/2, P1 a 3/5, P2 a 4/4) and a
+/// five-card library. P0 casts Mob Verdict and the votes go `ballots` in turn
+/// order from P0.
+fn cast_mob_verdict(ballots: &[&str]) -> (Session, Verdict) {
+    let mut sc = GameScenario::new_n_player(3, 28);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Mob Verdict", false, MOB_VERDICT)
+        .id();
+    let creatures = [
+        sc.add_creature(P0, "Bear", 2, 2).id(),
+        sc.add_creature(P1, "Ogre", 3, 5).id(),
+        sc.add_creature(P2, "Wurm", 4, 4).id(),
+    ];
+    for p in [P0, P1, P2] {
+        sc.with_library_top(p, &["Lib A", "Lib B", "Lib C", "Lib D", "Lib E"]);
+    }
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    let session = play_votes(&mut runner, ballots);
+    let state = runner.state();
+    let verdict = Verdict {
+        life: [0, 1, 2].map(|i| state.players[i].life),
+        damage: creatures.map(|id| {
+            state
+                .objects
+                .get(&id)
+                .filter(|o| o.zone == engine::types::zones::Zone::Battlefield)
+                .map(|o| o.damage_marked)
+        }),
+        hands: [0, 1, 2].map(|i| state.players[i].hand.len()),
+    };
+    (session, verdict)
+}
+
+#[test]
+fn mob_verdict_damages_each_voted_opponent_per_vote_and_draws_for_your_votes() {
+    // P0 → P1, P1 → P0, P2 → P1: P1 got two votes, P0 one, P2 none.
+    let (session, verdict) = cast_mob_verdict(&["player 2", "player 1", "player 2"]);
+    assert_eq!(
+        session.player_damage,
+        vec![(P1, 2), (P1, 2)],
+        "the damage is dealt once per vote"
+    );
+    assert_eq!(
+        session.offers,
+        vec![
+            (P0, options(&["player 2", "player 3"])),
+            (P1, options(&["player 1", "player 3"])),
+            (P2, options(&["player 1", "player 2"])),
+        ],
+        "each player votes for another player"
+    );
+    assert_eq!(
+        verdict,
+        Verdict {
+            life: [20, 16, 20],
+            damage: [Some(0), Some(4), Some(0)],
+            hands: [1, 0, 0],
+        },
+        "2 damage to P1 and its creature per vote; P0 draws for its vote"
+    );
+}
+
+#[test]
+fn mob_verdict_with_every_vote_on_one_opponent_kills_its_creature() {
+    // P0 → P2, P1 → P2, P2 → P1.
+    let (_, verdict) = cast_mob_verdict(&["player 3", "player 3", "player 2"]);
+    assert_eq!(
+        verdict,
+        Verdict {
+            life: [20, 18, 16],
+            damage: [Some(0), Some(2), None],
+            hands: [0, 0, 0],
+        },
+        "two votes deal 4 to P2 and kill the 4/4; no vote for P0 draws nothing"
+    );
+}
+
+#[test]
+fn mob_verdict_refuses_a_vote_for_yourself() {
+    let mut sc = GameScenario::new_n_player(3, 28);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Mob Verdict", false, MOB_VERDICT)
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..8 {
+        if matches!(runner.state().waiting_for, WaitingFor::VoteChoice { .. }) {
+            break;
+        }
+        act(&mut runner, GameAction::PassPriority);
+    }
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::VoteChoice { player: P0, .. }
+    ));
+    assert!(
+        runner
+            .act(GameAction::ChooseOption {
+                choice: "player 1".to_string(),
+            })
+            .is_err(),
+        "P0 cannot vote for itself"
     );
 }

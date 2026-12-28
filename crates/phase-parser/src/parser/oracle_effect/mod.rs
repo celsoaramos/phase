@@ -22914,6 +22914,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::DistinctColorsAmong { .. }
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. }
         | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost => false,
     }
 }
@@ -34289,7 +34290,8 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::CommanderManaValue { .. }
             | QuantityRef::DistinctColorsAmong { .. }
             | QuantityRef::DistinctCounterKindsAmong { .. }
-            | QuantityRef::VoteCount { .. } => false,
+            | QuantityRef::VoteCount { .. }
+            | QuantityRef::VotesReceived { .. } => false,
         },
         QuantityExpr::DivideRounded { .. }
         | QuantityExpr::Offset { .. }
@@ -58626,6 +58628,7 @@ pub(crate) fn rewrite_event_anchored_zone_counts_to_scoped(def: &mut AbilityDefi
             QuantityRef::LifeTotal { player }
             | QuantityRef::HandSize { player }
             | QuantityRef::GraveyardSize { player }
+            | QuantityRef::VotesReceived { player }
             | QuantityRef::StartingLifeTotal { player }
             | QuantityRef::LifeLost { player, .. }
             | QuantityRef::LifeGainedThisTurn { player }

@@ -2857,6 +2857,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. }
         | QuantityRef::DistinctColorsAmong { .. }
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::EnteredThisTurn { .. }
@@ -3261,6 +3262,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. }
         | QuantityRef::TargetCount { .. }
         | QuantityRef::CommanderCastFromCommandZoneCount { .. } => false,
     }
@@ -3630,7 +3632,8 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::TargetCount { .. }
-        | QuantityRef::VoteCount { .. } => CharacteristicKinds::EMPTY,
+        | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. } => CharacteristicKinds::EMPTY,
     }
 }
 
@@ -3956,6 +3959,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. }
         | QuantityRef::TargetCount { .. }
         | QuantityRef::CommanderCastFromCommandZoneCount { .. } => false,
     }
@@ -6261,6 +6265,23 @@ fn resolve_ref(
                 )
             },
         ),
+        // CR 701.38b + CR 701.38d: votes the scoped player(s) received in the
+        // latest player vote — each ballot of a player vote names the player
+        // voted for (`vote::player_ballot_entry`), and a player granted extra
+        // votes casts several ballots, so ballots are counted, not voters.
+        QuantityRef::VotesReceived { player: scope } => {
+            resolve_per_zone_scalar(state, None, scope, controller, ctx, targets, ability, |p| {
+                usize_to_i32_saturating(
+                    state
+                        .last_vote_ballots
+                        .iter()
+                        .filter(|(_, named)| {
+                            crate::game::effects::vote::ballot_names_player(*named, p.id)
+                        })
+                        .count(),
+                )
+            })
+        }
         // CR 810.9a + CR 810.4 + CR 904.5: current shared-resource life
         // (team total in 2HG, individual total elsewhere) minus the selected
         // controller's rules starting total. Single controller bind — no

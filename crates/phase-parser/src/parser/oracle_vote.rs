@@ -28,13 +28,13 @@ use nom::bytes::complete::{tag, tag_no_case, take_while1};
 use nom::character::complete::satisfy;
 use nom::combinator::{all_consuming, map, not, opt, recognize, success, value, verify};
 use nom::multi::separated_list1;
-use nom::sequence::terminated;
+use nom::sequence::{delimited, terminated};
 use nom::Parser;
 
 use crate::types::ability::{
     AbilityDefinition, AbilityKind, ChoiceType, ContinuousModification, ControllerRef, Duration,
     Effect, PlayerFilter, QuantityExpr, QuantityRef, StaticDefinition, TargetFilter, TieResolution,
-    VoteSubject, VoteTally, VoteVisibility, VoterScope,
+    VotePlayerEligibility, VoteSubject, VoteTally, VoteVisibility, VoterScope,
 };
 use crate::types::keywords::Keyword;
 use crate::types::zones::{EtbTapState, Zone};
@@ -124,6 +124,19 @@ fn parse_vote_block_body_ir(text: &str, kind: AbilityKind, ctx: &ParseContext) -
     // permanent you don't control") rather than an "<a> or <b>" word list,
     // `split_choices` fails — route to the object-pool vote path (Council's
     // Judgment, Prime Minister's Cabinet Room).
+    // CR 701.38b: a vote for players ("votes for another player" — Mob
+    // Verdict; "votes for a player" — Círdan the Shipwright).
+    if let Ok((_, eligibility)) = all_consuming(parse_player_vote_candidates).parse(choice_text) {
+        return parse_player_vote_block(
+            i,
+            eligibility,
+            kind,
+            starting_with,
+            voter_scope,
+            visibility,
+        )
+        .map(|vote| vote.with_source(text).with_context(ctx));
+    }
     let choices = match split_choices(choice_text) {
         Some(choices) if choices.len() >= 2 => choices,
         // Card-name / choice-name collision: a card named after its own vote
@@ -695,6 +708,128 @@ fn parse_object_vote_block(
         },
         None,
     ))
+}
+
+/// CR 701.38b: the candidates of a player vote — "a player" (anyone, the
+/// voter included) or "another player" (anyone but the voter).
+fn parse_player_vote_candidates(input: &str) -> OracleResult<'_, VotePlayerEligibility> {
+    alt((
+        value(
+            VotePlayerEligibility::OtherThanVoter,
+            tag_no_case("another player"),
+        ),
+        value(VotePlayerEligibility::AnyPlayer, tag_no_case("a player")),
+    ))
+    .parse(input)
+}
+
+/// CR 701.38b + CR 608.2c: a player vote and the instructions after it. The
+/// vote itself has no per-choice effect; each following sentence reads how
+/// many votes a player received ("For each vote you received, draw a card"),
+/// and they resolve in order once the votes are revealed.
+fn parse_player_vote_block(
+    body: &str,
+    eligibility: VotePlayerEligibility,
+    kind: AbilityKind,
+    starting_with: ControllerRef,
+    voter_scope: VoterScope,
+    visibility: VoteVisibility,
+) -> Option<VoteIr> {
+    let mut sentences = Vec::new();
+    let mut walk = body.trim_start();
+    while !walk.is_empty() {
+        let (sentence, rest) = read_sentence(walk);
+        if !sentence.is_empty() {
+            sentences.push(
+                parse_votes_received_per_player_sentence(sentence, kind).unwrap_or_else(|| {
+                        parse_effect_chain_with_context_and_provenance(
+                            sentence,
+                            kind,
+                            &mut ParseContext::default(),
+                        )
+                    }),
+            );
+        }
+        walk = rest;
+    }
+    let vote = VoteIr::new(
+        Effect::Vote {
+            choices: Vec::new(),
+            per_choice_effect: Vec::new(),
+            starting_with,
+            voter_scope,
+            tally_mode: VoteTally::PerVote,
+            subject: VoteSubject::Players { eligibility },
+            visibility,
+        },
+        None,
+    );
+    Some(match link_sentences(sentences) {
+        Some(mut following) => {
+            following.value.sub_link = crate::types::ability::SubAbilityLink::SequentialSibling;
+            vote.with_following(following)
+        }
+        None => vote,
+    })
+}
+
+/// CR 701.38b + CR 608.2c: "For each vote an opponent received, <effect>" —
+/// for each opponent (or each player, "a player"), the effect is performed
+/// once per vote that player received, with "that player" naming them.
+fn parse_votes_received_per_player_sentence(
+    sentence: &str,
+    kind: AbilityKind,
+) -> Option<Lowered<AbilityDefinition>> {
+    let (body, scope) = delimited(
+        tag_no_case::<_, _, OracleError<'_>>("for each vote "),
+        alt((
+            value(PlayerFilter::Opponent, tag_no_case("an opponent")),
+            value(PlayerFilter::All, tag_no_case("a player")),
+        )),
+        tag_no_case(" received, "),
+    )
+    .parse(sentence)
+    .ok()?;
+    let mut ctx = ParseContext::default();
+    let mut parsed = ctx.with_player_scope(ControllerRef::ScopedPlayer, |ctx| {
+        parse_effect_chain_with_context_and_provenance(body, kind, ctx)
+    });
+    parsed.value.player_scope = Some(scope);
+    parsed.value.repeat_for = Some(QuantityExpr::Ref {
+        qty: QuantityRef::VotesReceived {
+            player: crate::types::ability::PlayerScope::ScopedPlayer,
+        },
+    });
+    Some(parsed)
+}
+
+/// CR 608.2c: join independently parsed sentences into one chain in text
+/// order, each sentence hanging from the last instruction of the one before;
+/// a joined sentence's history moves down by the links above it.
+fn link_sentences(
+    sentences: Vec<Lowered<AbilityDefinition>>,
+) -> Option<Lowered<AbilityDefinition>> {
+    let mut sentences = sentences.into_iter().rev();
+    let mut joined = sentences.next()?;
+    for mut head in sentences {
+        let depth = chain_length(&head.value);
+        for mut record in std::mem::take(&mut joined.history) {
+            for _ in 0..depth {
+                record.prepend(InstructionStep::SubAbility);
+            }
+            head.history.push(record);
+        }
+        // CR 608.2c: each sentence is the next instruction in the order written.
+        joined.value.sub_link = crate::types::ability::SubAbilityLink::SequentialSibling;
+        super::oracle::append_sub_ability(&mut head.value, joined.value);
+        joined = head;
+    }
+    Some(joined)
+}
+
+/// The number of instructions in a chain (the head and its sub-abilities).
+fn chain_length(def: &AbilityDefinition) -> usize {
+    1 + def.sub_ability.as_deref().map_or(0, chain_length)
 }
 
 /// One filled per-choice slot produced by a conjoined-suffix clause:
@@ -2867,6 +3002,60 @@ mod tests {
             }
             other => panic!("expected secret Vote, got {other:?}"),
         }
+    }
+
+    /// CR 701.38b: a vote for players carries no per-choice effect; the
+    /// sentences after it read the votes each player received, in order —
+    /// "for each vote an opponent received" repeats per opponent with "that
+    /// player" bound, "for each vote you received" counts the controller's.
+    #[test]
+    fn player_vote_reads_the_votes_each_player_received() {
+        let def = parse_vote_block(
+            "Each player secretly votes for another player, then those votes are revealed. \
+             For each vote an opponent received, ~ deals 2 damage to that player and each \
+             creature that player controls. For each vote you received, draw a card.",
+            AbilityKind::Spell,
+        )
+        .expect("player vote parses");
+        let Effect::Vote {
+            ref subject,
+            ref per_choice_effect,
+            visibility,
+            ..
+        } = *def.effect
+        else {
+            panic!("expected Vote, got {:?}", def.effect);
+        };
+        assert_eq!(
+            *subject,
+            VoteSubject::Players {
+                eligibility: VotePlayerEligibility::OtherThanVoter
+            }
+        );
+        assert!(per_choice_effect.is_empty());
+        assert_eq!(visibility, VoteVisibility::Secret);
+        let received = |player| {
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::VotesReceived { player },
+            })
+        };
+        let damage = def.sub_ability.as_deref().expect("damage sentence");
+        assert!(matches!(*damage.effect, Effect::DamageAll { .. }));
+        assert_eq!(damage.player_scope, Some(PlayerFilter::Opponent));
+        assert_eq!(
+            damage.repeat_for,
+            received(crate::types::ability::PlayerScope::ScopedPlayer)
+        );
+        let draw = damage.sub_ability.as_deref().expect("draw sentence");
+        assert!(matches!(*draw.effect, Effect::Draw { .. }));
+        assert_eq!(
+            draw.repeat_for,
+            received(crate::types::ability::PlayerScope::Controller)
+        );
+        assert_eq!(
+            draw.sub_link,
+            crate::types::ability::SubAbilityLink::SequentialSibling
+        );
     }
 
     /// Secret-opener unit: "each player secretly votes for" parses to a

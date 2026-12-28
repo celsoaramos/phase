@@ -13337,7 +13337,7 @@ fn effect_fields_read_filter_population(
                 candidate_filter,
                 outcome_template: _,
             } => has_filter(candidate_filter),
-            VoteSubject::Named => false,
+            VoteSubject::Named | VoteSubject::Players { .. } => false,
         },
         Effect::BecomeCopy {
             target,
@@ -25420,7 +25420,21 @@ fn repeat_for_outermost_with_scope_or_unless(ability: &ResolvedAbility) -> bool 
     ability.repeat_for.is_some()
         && !has_kind_driven_repeat(ability)
         && !has_member_driven_repeat(ability)
+        && !repeat_counts_each_scoped_player(ability)
         && (ability.player_scope.is_some() || ability.unless_pay.is_some())
+}
+
+/// CR 608.2c: a scoped instruction repeated a number of times read for the
+/// player it is performed for ("For each vote an opponent received, Mob
+/// Verdict deals 2 damage to that player" — `repeat_for: VotesReceived {
+/// ScopedPlayer }`). The count exists only for a scoped player, so the
+/// player iteration is the outer process and each player's repetitions run
+/// inside it.
+fn repeat_counts_each_scoped_player(ability: &ResolvedAbility) -> bool {
+    ability.player_scope.is_some()
+        && ability.repeat_for.as_ref().is_some_and(|count| {
+            count.any_ref(&mut |qty| qty.player_scope() == Some(&PlayerScope::ScopedPlayer))
+        })
 }
 
 /// CR 608.2h: the outermost counted repeat's iteration count, determined once
