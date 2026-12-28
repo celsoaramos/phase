@@ -48399,6 +48399,7 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
         | Effect::ForceAttack { target, .. }
         | Effect::Suspect { target, .. }
         | Effect::Unsuspect { target, .. }
+        | Effect::Ungoad { target, .. }
         | Effect::Goad { target }
         | Effect::Mill { target, .. }
         | Effect::Discard { target, .. }
@@ -58093,6 +58094,7 @@ pub fn each_target_filter_mut(effect: &mut Effect, f: &mut impl FnMut(&mut Targe
         // expose its filter so anaphor rewrites ("it's no longer suspected",
         // "~ is no longer suspected") reach it.
         | Effect::Unsuspect { target, .. }
+        | Effect::Ungoad { target, .. }
         | Effect::TargetOnly { target, .. } => f(target),
         // CR 608.2c: a named subject that performs the exile is a player slot
         // like the library owner, so an anaphor rewrite reaches both alike.
@@ -59895,6 +59897,7 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }

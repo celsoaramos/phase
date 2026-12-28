@@ -3459,6 +3459,7 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::TargetOnly { target }
         | Effect::Suspect { target, .. }
         | Effect::Unsuspect { target, .. }
+        | Effect::Ungoad { target, .. }
         | Effect::PhaseOut { target }
         | Effect::PhaseIn { target }
         // Both scopes' `target` (announced or population filter) can carry a tag;
@@ -7086,6 +7087,9 @@ fn rw_effect(
         // event-context ref there retains the batch prompt (CR 603.10a).
         Effect::Goad { target }
         | Effect::GoadAll { target }
+        // CR 701.15a/b: ending a goad changes the same combat requirements a goad
+        // creates, so it is profiled like `Goad` (both scopes alike).
+        | Effect::Ungoad { target, scope: _ }
         // Scope-invariant by design (CR 722.3a): the mass form is a write to each
         // population member, and the `Other` kind conflicts with every read, so
         // both scopes are fail-closed alike.

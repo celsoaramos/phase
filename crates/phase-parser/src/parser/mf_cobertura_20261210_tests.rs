@@ -6596,3 +6596,79 @@ fn as_many_times_as_you_choose_loops_its_own_sentence() {
     };
     assert_eq!(aggregate.source(), &CardTypeSetSource::ExiledBySource);
 }
+
+/// CR 701.15b + CR 701.16a: Serene Sleuth — the combat trigger investigates for
+/// each goaded creature you control, then ends the goad of each creature you
+/// control (a population, not a target).
+#[test]
+fn serene_sleuth_ends_the_goad_of_each_creature_you_control() {
+    use crate::types::ability::{ControllerRef, EffectScope, TypeFilter};
+    let sleuth = parse(
+        "When this creature enters, investigate. (Create a Clue token. It's an artifact with \"{2}, Sacrifice this token: Draw a card.\")\nAt the beginning of combat on your turn, investigate for each goaded creature you control. Then each creature you control is no longer goaded.",
+        "Serene Sleuth",
+        &[],
+        &["Creature"],
+        &["Human", "Detective"],
+    );
+    assert_eq!(sleuth.triggers.len(), 2, "{:#?}", sleuth.triggers);
+    let combat = sleuth.triggers[1]
+        .execute
+        .as_ref()
+        .expect("the combat trigger's ability");
+    let ungoad = combat
+        .sub_ability
+        .as_ref()
+        .expect("the 'then' clause chains after the investigate");
+    let Effect::Ungoad { target, scope } = &*ungoad.effect else {
+        panic!("expected Ungoad, got {:?}", ungoad.effect);
+    };
+    assert_eq!(*scope, EffectScope::All);
+    let TargetFilter::Typed(typed) = target else {
+        panic!("a typed population: {target:?}");
+    };
+    assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
+    assert_eq!(typed.controller, Some(ControllerRef::You));
+    assert!(
+        !format!("{sleuth:?}").contains("Unimplemented"),
+        "{sleuth:#?}"
+    );
+}
+
+/// CR 701.15b: the un-designation clause covers anaphoric and self subjects too.
+#[test]
+fn no_longer_goaded_reads_each_subject_shape() {
+    use crate::types::ability::EffectScope;
+    let effect = |text: &str| {
+        let sleuth = parse(
+            &format!("When this creature enters, {text}"),
+            "Test Card",
+            &[],
+            &["Creature"],
+            &[],
+        );
+        let trigger = sleuth.triggers.first().expect("one trigger");
+        let execute = trigger.execute.as_ref().expect("an ability");
+        (*execute.effect).clone()
+    };
+    assert_eq!(
+        effect("~ is no longer goaded."),
+        Effect::Ungoad {
+            target: TargetFilter::SelfRef,
+            scope: EffectScope::Single,
+        }
+    );
+    assert!(matches!(
+        effect("all creatures are no longer goaded."),
+        Effect::Ungoad {
+            scope: EffectScope::All,
+            ..
+        }
+    ));
+    assert!(matches!(
+        effect("all suspected creatures are no longer suspected."),
+        Effect::Unsuspect {
+            scope: EffectScope::All,
+            ..
+        }
+    ));
+}

@@ -41538,3 +41538,66 @@ fn verrak_ignores_an_ability_paid_without_life() {
     assert_eq!(life(&runner, P0), 20);
     assert_eq!(runner.state().objects[&dragon].power, Some(5));
 }
+
+// ---------------------------------------------------------------------------
+// Serene Sleuth — "At the beginning of combat on your turn, investigate for each
+// goaded creature you control. Then each creature you control is no longer
+// goaded." (CR 701.15b + CR 701.15c + CR 701.16a)
+// ---------------------------------------------------------------------------
+
+const SERENE_SLEUTH: &str = "When this creature enters, investigate. (Create a Clue token. It's an artifact with \"{2}, Sacrifice this token: Draw a card.\")\nAt the beginning of combat on your turn, investigate for each goaded creature you control. Then each creature you control is no longer goaded.";
+
+fn clues_of(runner: &GameRunner, player: PlayerId) -> usize {
+    let st = runner.state();
+    st.battlefield
+        .iter()
+        .filter(|id| {
+            let o = &st.objects[id];
+            o.controller == player && o.name == "Clue"
+        })
+        .count()
+}
+
+/// CR 701.15b + CR 701.15c + CR 701.16a: two of P0's creatures are goaded (one
+/// by both opponents): two Clues, then every creature P0 controls is ungoaded,
+/// while P1's creature goaded by P0 stays goaded.
+#[test]
+fn serene_sleuth_investigates_per_goaded_creature_then_ends_their_goad() {
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Serene Sleuth", 2, 2, SERENE_SLEUTH)
+        .with_subtypes(vec!["Human", "Detective"]);
+    let twice = s.add_creature(P0, "Boi Duplo", 2, 2).id();
+    let once = s.add_creature(P0, "Boi Simples", 2, 2).id();
+    let calm = s.add_creature(P0, "Urso Calmo", 2, 2).id();
+    let theirs = s.add_creature(P1, "Boi de P1", 2, 2).id();
+    let mut runner = s.build();
+    {
+        let st = runner.state_mut();
+        st.active_player = P0;
+        st.priority_player = P0;
+        for (id, goaders) in [(twice, vec![P1, P2]), (once, vec![P1]), (theirs, vec![P0])] {
+            st.objects.get_mut(&id).unwrap().goaded_by.extend(goaders);
+        }
+    }
+    runner.advance_to_phase(Phase::BeginCombat);
+    runner.advance_until_stack_empty();
+    assert_eq!(clues_of(&runner, P0), 2, "uma pista por criatura atiçada");
+    let st = runner.state();
+    for id in [twice, once, calm] {
+        assert!(
+            st.objects[&id].goaded_by.is_empty(),
+            "{:?}",
+            st.objects[&id].name
+        );
+    }
+    assert_eq!(
+        st.objects[&theirs]
+            .goaded_by
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        vec![P0],
+        "a criatura de outro controlador continua atiçada"
+    );
+}

@@ -1497,6 +1497,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::ChooseDamageSource { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -14014,9 +14015,9 @@ pub(super) fn lower_put_ast(ast: PutImperativeAst) -> Effect {
     }
 }
 
-/// CR 701.60a: Parse the "no longer suspected" un-designation transition into an
-/// `Effect::Unsuspect { target }`. The subject precedes the copula + phrase and
-/// varies by card:
+/// CR 701.60a + CR 701.15b: Parse the "no longer suspected" / "no longer goaded"
+/// un-designation transition into an `Effect::Unsuspect` / `Effect::Ungoad`. The
+/// subject precedes the copula + phrase and varies by card:
 ///   - "all suspected creatures are no longer suspected" (Absolving Lammasu)
 ///   - "it's no longer suspected" / "it is no longer suspected" (Airtight Alibi)
 ///   - "they're no longer suspected" / "they are no longer suspected"
@@ -14032,7 +14033,7 @@ pub(super) fn lower_put_ast(ast: PutImperativeAst) -> Effect {
 /// printed-name anaphor ("~"/"this creature") binds to `SelfRef`; any other noun
 /// phrase ("all suspected creatures") is parsed by `parse_target`. Mirrors
 /// `parse_remove_from_combat_ast`.
-fn parse_no_longer_suspected_ast(lower: &str) -> Option<Effect> {
+fn parse_no_longer_designated_ast(lower: &str) -> Option<Effect> {
     let input = lower.trim();
     // Each alternative is `copula + " no longer suspected"`; `take_until` finds
     // the subject preceding the first matching tail, and the tail must end the
@@ -14040,28 +14041,26 @@ fn parse_no_longer_suspected_ast(lower: &str) -> Option<Effect> {
     // the longer contraction/word forms are tried before the bare phrase.
     // CR 701.60a: "no longer suspected" is the un-designation transition.
     for tail in [
-        "'s no longer suspected",
-        "'re no longer suspected",
-        " is no longer suspected",
-        " are no longer suspected",
-        "become no longer suspected",
-        " no longer suspected",
-        "no longer suspected",
+        "'s no longer ",
+        "'re no longer ",
+        " is no longer ",
+        " are no longer ",
+        "become no longer ",
+        " no longer ",
+        "no longer ",
     ] {
         let Ok((after, subject)) = take_until::<_, _, OracleError<'_>>(tail).parse(input) else {
             continue;
         };
-        // The tail must terminate the clause (optionally with a period) so a
-        // mid-sentence "no longer suspected" fragment doesn't false-match.
-        if all_consuming(terminated(
+        // The designation must terminate the clause (optionally with a period)
+        // so a mid-sentence "no longer suspected" fragment doesn't false-match.
+        let Ok((_, designation)) = all_consuming(preceded(
             tag::<_, _, OracleError<'_>>(tail),
-            opt(tag(".")),
+            terminated(parse_ended_designation, opt(tag("."))),
         ))
-        .parse(after)
-        .is_err()
-        {
+        .parse(after) else {
             continue;
-        }
+        };
 
         let subject = subject.trim();
         // CR 701.60a applies the un-designation to *each* matching permanent, so
@@ -14098,9 +14097,29 @@ fn parse_no_longer_suspected_ast(lower: &str) -> Option<Effect> {
                 (tf, EffectScope::All)
             }
         };
-        return Some(Effect::Unsuspect { target, scope });
+        return Some(match designation {
+            EndedDesignation::Suspected => Effect::Unsuspect { target, scope },
+            EndedDesignation::Goaded => Effect::Ungoad { target, scope },
+        });
     }
     None
+}
+
+/// The designation a "[subject] no longer [designation]" clause ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EndedDesignation {
+    /// CR 701.60a: suspected.
+    Suspected,
+    /// CR 701.15b: goaded.
+    Goaded,
+}
+
+fn parse_ended_designation(input: &str) -> OracleResult<'_, EndedDesignation> {
+    alt((
+        value(EndedDesignation::Suspected, tag("suspected")),
+        value(EndedDesignation::Goaded, tag("goaded")),
+    ))
+    .parse(input)
 }
 
 /// CR 506.4: Parse "remove [target] from combat" patterns.
@@ -19844,7 +19863,7 @@ pub(super) fn parse_imperative_family_ast(
     // so `first_word` is "all"/"it's"/"they're"/"~"/"become" rather than a verb
     // keyword. Intercept it as an anchored whole-clause production before the
     // first-word dispatch, alongside the other non-verb-led effects below.
-    if let Some(effect) = parse_no_longer_suspected_ast(lower) {
+    if let Some(effect) = parse_no_longer_designated_ast(lower) {
         return Some(ImperativeFamilyAst::GainKeyword(effect));
     }
 
@@ -26769,7 +26788,7 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    parse_no_longer_suspected_ast(text),
+                    parse_no_longer_designated_ast(text),
                     Some(Effect::Unsuspect {
                         target: TargetFilter::ParentTarget,
                         scope: EffectScope::Single,
@@ -26786,7 +26805,7 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    parse_no_longer_suspected_ast(text),
+                    parse_no_longer_designated_ast(text),
                     Some(Effect::Unsuspect {
                         target: TargetFilter::SelfRef,
                         scope: EffectScope::Single,
@@ -26798,7 +26817,7 @@ mod tests {
 
         // "all suspected creatures" → a typed Suspected filter under the mass
         // (All) scope — CR 701.60a removes the designation from every match.
-        let all = parse_no_longer_suspected_ast("all suspected creatures are no longer suspected");
+        let all = parse_no_longer_designated_ast("all suspected creatures are no longer suspected");
         match all {
             Some(Effect::Unsuspect { target, scope }) => {
                 let tf = typed_leg(&target).expect("typed filter for 'all suspected creatures'");
@@ -26817,7 +26836,7 @@ mod tests {
 
         // A non-clause-final "no longer suspected" fragment must NOT match.
         assert!(
-            parse_no_longer_suspected_ast("it's no longer suspected and draws a card").is_none(),
+            parse_no_longer_designated_ast("it's no longer suspected and draws a card").is_none(),
             "trailing clause must prevent a false match"
         );
     }

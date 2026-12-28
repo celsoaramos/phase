@@ -33,6 +33,18 @@ fn resolve_object_targets(state: &GameState, ability: &ResolvedAbility) -> Vec<O
         Effect::Suspect { target, scope } | Effect::Unsuspect { target, scope } => (target, *scope),
         _ => return Vec::new(),
     };
+    scoped_designation_subjects(state, ability, filter, scope)
+}
+
+/// The permanents a designation / un-designation effect acts on, by `scope`
+/// (see [`resolve_object_targets`]). Shared with `goad::resolve_ungoad`
+/// (CR 701.15b), whose `Single` / `All` scopes select subjects the same way.
+pub(crate) fn scoped_designation_subjects(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    filter: &TargetFilter,
+    scope: EffectScope,
+) -> Vec<ObjectId> {
     match scope {
         // CR 701.60a: mass "all/each suspected creatures" — apply the
         // un-designation to every battlefield permanent matching the population

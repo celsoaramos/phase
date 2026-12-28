@@ -15566,6 +15566,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::ChooseDamageSource { .. }
                 | Effect::Suspect { .. }
                 | Effect::Unsuspect { .. }
+                | Effect::Ungoad { .. }
                 | Effect::Connive { .. }
                 | Effect::PhaseOut { .. }
                 | Effect::PhaseIn { .. }

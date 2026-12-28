@@ -2805,6 +2805,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
         }
+        Effect::Ungoad { target, scope: _ } => {
+            let mut acc = Axes::NONE;
+            acc = acc.or(scan_target_filter(target, target_ctx, mode));
+            acc
+        }
         Effect::Detain { target, .. } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
@@ -7894,6 +7899,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::ChooseDamageSource { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -10202,6 +10208,8 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::Detain { scope: EffectScope::All, .. }
         | Effect::Suspect { scope: EffectScope::All, .. }
         | Effect::Unsuspect { scope: EffectScope::All, .. }
+        // CR 701.15b: "each creature you control is no longer goaded" (Serene Sleuth).
+        | Effect::Ungoad { scope: EffectScope::All, .. }
         // CR 722.3a/b + CR 115.10a: BecomePrepared/BecomeUnprepared scope:All ("each
         // creature you control becomes prepared", Codie) is a mass-population battlefield
         // read (`target_filter()`==None; `prepare.rs` enumerates the phased-in battlefield
@@ -10414,6 +10422,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         // announced target (a2). scope:All is a mass battlefield read, census-tagged above.
         | Effect::Suspect { scope: EffectScope::Single, .. }
         | Effect::Unsuspect { scope: EffectScope::Single, .. }
+        | Effect::Ungoad { scope: EffectScope::Single, .. }
         | Effect::Connive { .. }
         | Effect::ForceBlock { .. }
         | Effect::ForceAttack { .. }
@@ -10631,6 +10640,10 @@ fn effect_census_role(e: &Effect) -> CensusRole {
             scope: EffectScope::All,
             ..
         }
+        | Effect::Ungoad {
+            scope: EffectScope::All,
+            ..
+        }
         // CR 722.3a/b + CR 115.10a: mass prepare/unprepare (scope:All) enumerates the
         // battlefield population and creates linked exile copies (CR 722.3c) — a true
         // census, parity with the effect_target_ctx LiveBoardCensus member.
@@ -10713,6 +10726,10 @@ fn effect_census_role(e: &Effect) -> CensusRole {
             ..
         }
         | Effect::Unsuspect {
+            scope: EffectScope::Single,
+            ..
+        }
+        | Effect::Ungoad {
             scope: EffectScope::Single,
             ..
         } => CensusRole::Relax(RelaxReason::BoundedOrNoPopulation),
