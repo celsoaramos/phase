@@ -83313,6 +83313,7 @@ fn a_normal_cost_spell_from_linked_exile_under_a_duration_shares_one_budget() {
             pool: crate::types::ability::ResolutionCastPool::SourceLinked,
             max_casts: Some(1),
             max_total_mv: None,
+            max_per_owner: None,
         },
     };
     let jeleva = parse_oracle_text(
@@ -83375,6 +83376,7 @@ fn free_single_cast_from_cards_exiled_with_self_resolves_now() {
             pool: crate::types::ability::ResolutionCastPool::SourceLinked,
             max_casts: Some(1),
             max_total_mv: None,
+            max_per_owner: None,
         },
     };
     for text in [

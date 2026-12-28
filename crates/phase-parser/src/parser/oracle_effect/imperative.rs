@@ -9288,6 +9288,84 @@ pub(super) fn parse_each_player_gains_neighbor_permanent(
     Some(clause)
 }
 
+/// CR 608.2c + CR 608.2g + CR 108.3: "for each player, you may cast a[n]
+/// `<type>` that player `<milled|exiled|discarded|sacrificed|destroyed>` this
+/// way without paying its mana cost" (The Ur-Sphinx). The cards the earlier
+/// instruction put away form this resolution's batch; the controller casts from
+/// it during resolution (CR 608.2g), one spell at a time, at most one card each
+/// player owns (CR 108.3: the player who milled a card is its owner), and may
+/// stop at any time. Lowers to a resolution-scoped free-cast window over the
+/// cards the named action produced (`TrackedSetFiltered` with that
+/// `ThisWayCause`) whose per-owner share is one.
+#[inline(never)]
+pub(super) fn parse_for_each_player_cast_this_way(
+    lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<Effect> {
+    type E<'a> = OracleError<'a>;
+    let (rest, _) = (
+        tag::<_, _, E>("for each player, you may cast "),
+        alt((tag("an "), tag("a "))),
+    )
+        .parse(lower)
+        .ok()?;
+    let (rest, type_phrase) = take_until::<_, _, E>(" that player ").parse(rest).ok()?;
+    let (_, (_, cause, _)) = (
+        tag::<_, _, E>(" that player "),
+        alt((
+            value(ThisWayCause::Milled, tag::<_, _, E>("milled")),
+            value(ThisWayCause::Exiled, tag("exiled")),
+            value(ThisWayCause::Discarded, tag("discarded")),
+            value(ThisWayCause::Sacrificed, tag("sacrificed")),
+            value(ThisWayCause::Destroyed, tag("destroyed")),
+        )),
+        (
+            tag(" this way without paying its mana cost"),
+            opt(tag(".")),
+            space0,
+            eof,
+        ),
+    )
+        .parse(rest.trim_end())
+        .ok()?;
+    let filter = match super::search::parse_search_filter(type_phrase.trim(), ctx) {
+        TargetFilter::Any => TargetFilter::Typed(TypedFilter::card()),
+        filter => filter,
+    };
+    Some(Effect::CastFromZone {
+        target: TargetFilter::TrackedSetFiltered {
+            id: crate::types::identifiers::TrackedSetId(0),
+            filter: Box::new(filter),
+            caused_by: Some(cause),
+        },
+        caster: TargetFilter::Controller,
+        without_paying_mana_cost: true,
+        mode: crate::types::ability::CardPlayMode::Cast,
+        cast_transformed: false,
+        alt_ability_cost: None,
+        constraint: None,
+        duration: None,
+        driver: crate::types::ability::CastFromZoneDriver::ResolutionWindow {
+            bounds: crate::types::ability::ResolutionCastWindow {
+                pool: crate::types::ability::ResolutionCastPool::CurrentResolution,
+                max_casts: None,
+                max_total_mv: None,
+                max_per_owner: Some(1),
+            },
+        },
+        mana_spend_permission: None,
+        additional_cost: None,
+        cast_cost_modifier: None,
+    })
+}
+
+/// Recognizer for [`parse_for_each_player_cast_this_way`], probed on a throwaway
+/// context: the `for each` repeat peels keep its per-owner population.
+pub(super) fn is_for_each_player_cast_this_way(lower: &str) -> bool {
+    let mut probe = ParseContext::default();
+    parse_for_each_player_cast_this_way(lower, &mut probe).is_some()
+}
+
 /// Recognizer for [`parse_for_each_player_exile_controlled`], probed on a
 /// throwaway context. The `for each` repeat peels consult it so the untargeted
 /// per-player choice keeps its population instead of becoming a repeat count

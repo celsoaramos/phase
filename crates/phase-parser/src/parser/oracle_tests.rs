@@ -46285,6 +46285,63 @@ fn die_table_those_cards_names_the_row_above_population() {
     }
 }
 
+/// CR 608.2g + CR 108.3: "for each player, you may cast a <type> that player
+/// <verb> this way without paying its mana cost" is a resolution-scoped
+/// free-cast window over the cards that action produced, with a per-owner
+/// share of one; the verb names the producing action.
+#[test]
+fn for_each_player_cast_this_way_is_a_per_owner_window() {
+    use crate::types::ability::{CastFromZoneDriver, ThisWayCause};
+    let window = |line: &str| {
+        let parsed = parse_oracle_text(
+            &format!("Each player mills two cards. {line}"),
+            "Probe",
+            &[],
+            &["Sorcery".to_string()],
+            &[],
+        );
+        let sub = parsed.abilities[0]
+            .sub_ability
+            .as_deref()
+            .expect("the cast clause");
+        (*sub.effect).clone()
+    };
+    for (line, cause) in [
+        (
+            "For each player, you may cast a card that player milled this way without paying its mana cost.",
+            ThisWayCause::Milled,
+        ),
+        (
+            "For each player, you may cast an instant card that player discarded this way without paying its mana cost.",
+            ThisWayCause::Discarded,
+        ),
+    ] {
+        let Effect::CastFromZone {
+            target:
+                TargetFilter::TrackedSetFiltered {
+                    caused_by: Some(caused_by),
+                    ..
+                },
+            without_paying_mana_cost: true,
+            driver: CastFromZoneDriver::ResolutionWindow { bounds },
+            ..
+        } = window(line)
+        else {
+            panic!("expected a per-owner window for {line}");
+        };
+        assert_eq!(caused_by, cause, "{line}");
+        assert_eq!(bounds.max_per_owner, Some(1), "{line}");
+        assert_eq!(bounds.max_casts, None, "{line}");
+    }
+    assert!(!matches!(
+        window("For each player, you may cast a card milled this way without paying its mana cost."),
+        Effect::CastFromZone {
+            driver: CastFromZoneDriver::ResolutionWindow { bounds },
+            ..
+        } if bounds.max_per_owner.is_some()
+    ));
+}
+
 #[test]
 fn each_player_gains_neighbor_permanent_parses_as_choice_then_handoff() {
     use crate::types::ability::{NeighborAnchor, PerPlayerScope, SeatDirection, ZoneOwner};

@@ -2803,7 +2803,7 @@ fn collected_conjuring_does_not_offer_an_instant() {
 ///
 /// REVERT GUARD — this test crosses the cap through the production pipeline
 /// rather than unit-testing the conversion. `open_resolution_cast_window`
-/// previously lowered `ResolutionCastWindow { max_casts: None }` to
+/// previously lowered `ResolutionCastWindow { max_casts: None, max_per_owner: None }` to
 /// `Effect::FreeCastFromZones { count: pool.len().try_into().unwrap_or(u8::MAX) }`,
 /// which for a 258-card pool produced a HARD 255-cast window. Under that code
 /// both halves of this test fail: `remaining_casts` reads `Some(255)` instead of

@@ -1757,6 +1757,7 @@ mod linked_exile_cleanup_tests {
                 pool,
                 max_casts: Some(1),
                 max_total_mv: None,
+                max_per_owner: None,
             },
         }
     }

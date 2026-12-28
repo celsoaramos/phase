@@ -20492,6 +20492,7 @@ fn handle_resolution_cast_success(
             graveyard_replacement,
             enters_with_modifications,
             member_pool,
+            mut per_owner,
         } => {
             // CR 608.2c: only a bound the card actually prints counts down.
             // `None` is the unbounded "any number of spells" form and stays
@@ -20504,6 +20505,13 @@ fn handle_resolution_cast_success(
             if casts_left == Some(0) {
                 return None;
             }
+            // CR 608.2c + CR 108.3: this cast spends one share of its owner's.
+            if let (Some(budget), Some(owner)) = (
+                per_owner.as_mut(),
+                state.objects.get(&cast_object).map(|obj| obj.owner),
+            ) {
+                budget.spend(owner);
+            }
             let request = super::effects::free_cast_from_zones::free_cast_window_resolution_request(
                 controller,
                 casts_left,
@@ -20513,6 +20521,7 @@ fn handle_resolution_cast_success(
                 graveyard_replacement.clone(),
                 enters_with_modifications.clone(),
                 member_pool.clone(),
+                per_owner.clone(),
             );
             let mut candidates = crate::game::effects::free_cast_from_zones::eligible_candidates(
                 state,
@@ -20527,6 +20536,11 @@ fn handle_resolution_cast_success(
             // CR 608.2g: Finalize runs before the chosen card is removed from
             // its origin zone; it cannot be offered again while already cast.
             candidates.retain(|&id| id != cast_object);
+            crate::game::effects::free_cast_from_zones::retain_owner_shares(
+                state,
+                &mut candidates,
+                per_owner.as_ref(),
+            );
             if candidates.is_empty() {
                 return None;
             }
@@ -20541,6 +20555,7 @@ fn handle_resolution_cast_success(
                     graveyard_replacement,
                     enters_with_modifications,
                     member_pool,
+                    per_owner,
                 },
             }))
         }

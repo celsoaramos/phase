@@ -19134,6 +19134,11 @@ pub enum CastOfferKind {
         /// the unrestricted behavior.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         member_pool: Vec<ObjectId>,
+        /// CR 608.2c + CR 108.3: the window's per-owner share as spent so far
+        /// ("for each player, you may cast a card that player milled this
+        /// way", The Ur-Sphinx); `None` when the clause bounds no owner's share.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        per_owner: Option<crate::types::ability::PerOwnerCastBudget>,
         /// CR 608.2c + CR 611.2a: the cast-permission gains-modifications rider
         /// ("If you cast a [quality] spell this way, it gains …", Strago and
         /// Relm) snapshotted from the converting `CastFromZone` ability. Every
@@ -57358,6 +57363,7 @@ mod tests {
             graveyard_replacement: None,
             enters_with_modifications: Default::default(),
             member_pool: Vec::new(),
+            per_owner: None,
         };
         let window_value = serde_json::to_value(&window).unwrap();
         assert!(
@@ -57379,6 +57385,7 @@ mod tests {
             graveyard_replacement: None,
             enters_with_modifications: rider.clone(),
             member_pool: Vec::new(),
+            per_owner: None,
         };
         let ridden_window_value = serde_json::to_value(&ridden_window).unwrap();
         assert_eq!(

@@ -3863,6 +3863,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
                 ref graveyard_replacement,
                 ref enters_with_modifications,
                 ref member_pool,
+                ref per_owner,
             },
     } = state.waiting_for
     {
@@ -3887,6 +3888,9 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
                     // public-zone cards, but the redaction is uniform — the
                     // opponent-facing view never needs the pool.
                     member_pool: member_pool.iter().map(|_| ObjectId(0)).collect(),
+                    // CR 400.2: the share names only the owners of cards
+                    // already cast — public once they went to the stack.
+                    per_owner: per_owner.clone(),
                 },
             };
         }
@@ -14847,6 +14851,7 @@ mod tests {
                     duration: None,
                 },
                 member_pool: vec![hand_candidate],
+                per_owner: None,
             },
         };
 

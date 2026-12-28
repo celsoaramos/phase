@@ -3400,6 +3400,43 @@ pub struct ResolutionCastWindow {
     /// this way; `None` when the clause states no total cap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_total_mv: Option<u32>,
+    /// CR 608.2c + CR 108.3: Most spells castable this way from among the cards
+    /// any one player owns — "for each player, you may cast a card that player
+    /// milled this way" (The Ur-Sphinx) is one per owner. `None` when the
+    /// clause bounds no owner's share.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_per_owner: Option<u8>,
+}
+
+/// CR 608.2c + CR 108.3: the per-owner share of a resolution-scoped free-cast
+/// window as it is spent: the printed bound (`ResolutionCastWindow::max_per_owner`)
+/// and the owners of the cards already cast through the window, one entry per
+/// cast. Carried by the window's offer and re-offer so every offer admits only
+/// cards whose owner still has a share left.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PerOwnerCastBudget {
+    pub max: u8,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spent: Vec<PlayerId>,
+}
+
+impl PerOwnerCastBudget {
+    pub fn new(max: u8) -> Self {
+        Self {
+            max,
+            spent: Vec::new(),
+        }
+    }
+
+    /// Whether a card `owner` owns may still be cast through the window.
+    pub fn admits(&self, owner: PlayerId) -> bool {
+        self.spent.iter().filter(|spent| **spent == owner).count() < usize::from(self.max)
+    }
+
+    /// Records one cast of a card `owner` owns.
+    pub fn spend(&mut self, owner: PlayerId) {
+        self.spent.push(owner);
+    }
 }
 
 /// CR 607.2a + CR 608.2c: the population a resolution-scoped cast window may
@@ -3427,6 +3464,7 @@ impl ResolutionCastWindow {
         pool: ResolutionCastPool::CurrentResolution,
         max_casts: None,
         max_total_mv: None,
+        max_per_owner: None,
     };
 
     /// CR 608.2c + CR 202.3: `true` when the clause printed no batch-wide bound
@@ -3438,9 +3476,10 @@ impl ResolutionCastWindow {
         let Self {
             max_casts,
             max_total_mv,
+            max_per_owner,
             ..
         } = self;
-        max_casts.is_none() && max_total_mv.is_none()
+        max_casts.is_none() && max_total_mv.is_none() && max_per_owner.is_none()
     }
 
     /// CR 608.2c: `true` when the clause printed a cap of exactly one cast and
@@ -3450,21 +3489,26 @@ impl ResolutionCastWindow {
         let Self {
             max_casts,
             max_total_mv,
+            max_per_owner,
             ..
         } = self;
-        *max_casts == Some(1) && max_total_mv.is_none()
+        *max_casts == Some(1) && max_total_mv.is_none() && max_per_owner.is_none()
     }
 
     /// A human-readable rendering of the printed bounds, used as the description
     /// of the honest gap node a refusing caller emits. Diagnostic only.
     pub fn describe_bound(&self) -> String {
-        match (self.max_casts, self.max_total_mv) {
+        let batch = match (self.max_casts, self.max_total_mv) {
             (Some(casts), Some(mv)) => {
                 format!("up to {casts} casts with total mana value {mv} or less")
             }
             (Some(casts), None) => format!("up to {casts} casts"),
             (None, Some(mv)) => format!("total mana value {mv} or less"),
             (None, None) => "no printed bound".to_string(),
+        };
+        match self.max_per_owner {
+            Some(share) => format!("{batch}, at most {share} per owner"),
+            None => batch,
         }
     }
 }
@@ -7058,6 +7102,11 @@ pub enum ResolutionCastSuccessAction {
         /// field).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         member_pool: Vec<super::identifiers::ObjectId>,
+        /// CR 608.2c + CR 108.3: the window's per-owner share as spent so far
+        /// ("for each player, you may cast a card that player milled this
+        /// way", The Ur-Sphinx); `None` when the clause bounds no owner's share.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        per_owner: Option<PerOwnerCastBudget>,
     },
 }
 

@@ -15177,6 +15177,14 @@ pub(crate) fn is_for_each_player_exile_controlled(lower: &str) -> bool {
     imperative::is_for_each_player_exile_controlled(lower)
 }
 
+/// CR 608.2g + CR 108.3: Is this clause a per-owner free cast from a "this way"
+/// batch ("for each player, you may cast a card that player milled this way
+/// …")? The `for each` repeat peels keep its prefix, which is the per-owner
+/// share, not a repeat count.
+pub(crate) fn is_for_each_player_cast_this_way(lower: &str) -> bool {
+    imperative::is_for_each_player_cast_this_way(lower)
+}
+
 /// CR 701.34a + CR 122.1 + CR 608.2d: Is this clause a per-kind iteration over
 /// the counters on one declared target ("for each kind of counter on target
 /// permanent or player, give that permanent or player another counter of that
@@ -18585,6 +18593,12 @@ fn parse_effect_clause_inner_with_damage_context(
     // `Effect::unimplemented`.
     if let Some(clause) = imperative::parse_for_each_player_exile_controlled(tp.lower, ctx) {
         return clause;
+    }
+
+    // CR 608.2g + CR 108.3: "For each player, you may cast a card that player
+    // milled this way without paying its mana cost" (The Ur-Sphinx).
+    if let Some(effect) = imperative::parse_for_each_player_cast_this_way(tp.lower, ctx) {
+        return parsed_clause(effect);
     }
 
     // CR 101.4c + CR 404.1 + CR 608.2c: "exile a[n] <type> card [at random]
@@ -49494,6 +49508,7 @@ fn from_among_batch_bounds(rest: &str) -> Option<ResolutionCastWindow> {
         pool: crate::types::ability::ResolutionCastPool::CurrentResolution,
         max_casts,
         max_total_mv: parse_from_among_total_mv_budget(head),
+        max_per_owner: None,
     })
 }
 
@@ -51468,6 +51483,7 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
                     },
                     max_casts: Some(1),
                     max_total_mv: None,
+                    max_per_owner: None,
                 },
             }
         } else if resolves_now {
@@ -69050,6 +69066,7 @@ fn parse_effect_chain_ir_body(
             // the prefix would lose the population "that player" refers to.
             || is_for_each_opponent_choose_controlled(&text.to_lowercase())
             || is_for_each_player_exile_controlled(&text.to_lowercase())
+            || is_for_each_player_cast_this_way(&text.to_lowercase())
             // CR 608.2c: "for each card exiled this way, the player who
             // exiled it may play it" is one per-card grant.
             || is_object_exiler_play_grant(&text.to_lowercase())

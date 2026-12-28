@@ -3128,7 +3128,18 @@ export type CastOfferKind =
       // Nassari); omitted when empty (no batch restriction). Display-only
       // pass-through — the modal renders `candidates`.
       member_pool?: ObjectId[];
+      // CR 608.2c + CR 108.3: per-owner share ("for each player, you may cast
+      // a card that player milled this way"); omitted when the window bounds no
+      // owner. Display-only pass-through.
+      per_owner?: PerOwnerCastBudget;
     };
+
+// CR 608.2c + CR 108.3: at most `max` casts of cards each player owns;
+// `spent` lists the owner of each card cast so far (omitted when empty).
+export interface PerOwnerCastBudget {
+  max: number;
+  spent?: PlayerId[];
+}
 
 // CR 103.5b: Which declare-point action a pending BottomCards obligation
 // completes once resolved. Field-flattened under `type` (no `data:` wrapper) to

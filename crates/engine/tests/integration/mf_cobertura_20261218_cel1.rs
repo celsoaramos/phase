@@ -40096,3 +40096,202 @@ fn revivify_high_roll_returns_those_cards_to_the_battlefield() {
     assert_eq!(zone_of(runner, table.afogado), Zone::Graveyard);
     assert_eq!(zone_of(runner, table.antigo), Zone::Graveyard);
 }
+
+const THE_UR_SPHINX: &str = "Eminence — As long as The Ur-Sphinx is in the command zone or on the battlefield, other Sphinx spells you cast cost {1} less to cast.\nFlying\nWhenever one or more Sphinxes you control attack, each player mills that many cards. For each player, you may cast a card that player milled this way without paying its mana cost.";
+
+/// The Ur-Sphinx table at three seats. P0 attacks P1 with The Ur-Sphinx, plus
+/// `sphinxes` more Sphinxes and `others` non-Sphinx creatures, all flying.
+/// Each library holds, from the top: P0 "Ganho de P0" (gain 3) and a land;
+/// P1 "Vida de P1" (gain 5) and "Saque de P1" (draw a card); P2 "Criatura de
+/// P2" (a 2/2) and "Vida de P2" (gain 7); then one land each.
+struct UrSphinxTable {
+    runner: GameRunner,
+    ganho_p0: ObjectId,
+    terra_p0: ObjectId,
+    vida_p1: ObjectId,
+    saque_p1: ObjectId,
+    criatura_p2: ObjectId,
+    vida_p2: ObjectId,
+}
+
+fn ur_sphinx_table(sphinxes: usize, others: usize) -> UrSphinxTable {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new_n_player(3, 11);
+    s.at_phase(Phase::PreCombatMain);
+    let sphinx = s
+        .add_creature(P0, "The Ur-Sphinx", 10, 10)
+        .with_subtypes(vec!["Sphinx", "Avatar"])
+        .from_oracle_text_with_keywords(&["Eminence", "Flying", "Mill"], THE_UR_SPHINX)
+        .id();
+    let mut attackers = vec![sphinx];
+    for n in 0..sphinxes {
+        attackers.push(
+            s.add_creature(P0, &format!("Esfinge {n}"), 2, 2)
+                .with_subtypes(vec!["Sphinx"])
+                .flying()
+                .id(),
+        );
+    }
+    for n in 0..others {
+        attackers.push(s.add_creature(P0, &format!("Ave {n}"), 1, 1).flying().id());
+    }
+    // Library tops are pushed bottom first.
+    for p in 0..3 {
+        s.add_land_to_library_top(PlayerId(p), &format!("Fundo de P{p}"));
+    }
+    let terra_p0 = s.add_land_to_library_top(P0, "Terra de P0").id();
+    let ganho_p0 = s
+        .add_spell_to_library_top(P0, "Ganho de P0", false)
+        .from_oracle_text("You gain 3 life.")
+        .id();
+    let saque_p1 = s
+        .add_spell_to_library_top(P1, "Saque de P1", false)
+        .from_oracle_text("Draw a card.")
+        .id();
+    let vida_p1 = s
+        .add_spell_to_library_top(P1, "Vida de P1", false)
+        .from_oracle_text("You gain 5 life.")
+        .id();
+    let vida_p2 = s
+        .add_spell_to_library_top(P2, "Vida de P2", false)
+        .from_oracle_text("You gain 7 life.")
+        .id();
+    let criatura_p2 = s
+        .add_creature_to_library_top(P2, "Criatura de P2", 2, 2)
+        .id();
+    let mut runner = s.build();
+    {
+        let turn = runner.state().turn_number;
+        for id in &attackers {
+            let obj = runner.state_mut().objects.get_mut(id).unwrap();
+            obj.summoning_sick = false;
+            obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+        }
+    }
+    runner.advance_to_combat();
+    let pairs: Vec<_> = attackers
+        .iter()
+        .map(|&id| (id, AttackTarget::Player(P1)))
+        .collect();
+    runner.declare_attackers(&pairs).expect("ataque");
+    UrSphinxTable {
+        runner,
+        ganho_p0,
+        terra_p0,
+        vida_p1,
+        saque_p1,
+        criatura_p2,
+        vida_p2,
+    }
+}
+
+/// Passes priority until the attack trigger opens its free-cast window, and
+/// returns the offered candidates; `None` when the stack empties first.
+fn ur_sphinx_offer(runner: &mut GameRunner) -> Option<Vec<ObjectId>> {
+    use engine::types::game_state::CastOfferKind;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::CastOffer {
+                kind: CastOfferKind::FreeCastWindow { candidates, .. },
+                ..
+            } => return Some(candidates),
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return None,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    panic!("the window never opened");
+}
+
+fn ur_sphinx_cast(runner: &mut GameRunner, card: ObjectId) {
+    runner
+        .act(GameAction::FreeCastWindowChoice {
+            selection: Some(card),
+        })
+        .expect("casts the card");
+}
+
+/// CR 608.2g + CR 108.3: each player mills two (two Sphinxes attacked), and
+/// the controller may cast at most one card each player milled, for free:
+/// casting one of P1's cards takes P1's other card out of the offer, and the
+/// same for P2. A land is never offered.
+#[test]
+fn the_ur_sphinx_casts_at_most_one_card_each_player_milled() {
+    let mut table = ur_sphinx_table(1, 0);
+    let runner = &mut table.runner;
+    let offer = ur_sphinx_offer(runner).expect("the window opens");
+    let milled = [
+        table.ganho_p0,
+        table.vida_p1,
+        table.saque_p1,
+        table.criatura_p2,
+        table.vida_p2,
+    ];
+    for card in milled {
+        assert!(offer.contains(&card), "{card:?} is offered: {offer:?}");
+    }
+    assert!(!offer.contains(&table.terra_p0), "a land is never cast");
+    assert_eq!(zone_of(runner, table.terra_p0), Zone::Graveyard);
+
+    ur_sphinx_cast(runner, table.vida_p1);
+    let offer = ur_sphinx_offer(runner).expect("the window re-opens");
+    assert!(!offer.contains(&table.saque_p1), "P1's share is spent");
+    assert!(offer.contains(&table.criatura_p2));
+
+    ur_sphinx_cast(runner, table.criatura_p2);
+    let offer = ur_sphinx_offer(runner).expect("the window re-opens");
+    assert_eq!(offer, vec![table.ganho_p0], "only P0's card is left");
+
+    runner
+        .act(GameAction::FreeCastWindowChoice { selection: None })
+        .expect("stops casting");
+    let life_before = runner.state().players[0].life;
+    settle_stack(runner);
+    assert_eq!(runner.state().players[0].life, life_before + 5);
+    assert_eq!(zone_of(runner, table.criatura_p2), Zone::Battlefield);
+    assert_eq!(runner.state().objects[&table.criatura_p2].controller, P0);
+    assert_eq!(zone_of(runner, table.saque_p1), Zone::Graveyard);
+    assert_eq!(zone_of(runner, table.vida_p2), Zone::Graveyard);
+    assert_eq!(zone_of(runner, table.ganho_p0), Zone::Graveyard);
+}
+
+/// "That many" is the number of Sphinxes that attacked: The Ur-Sphinx alone
+/// with a non-Sphinx flyer mills one card from each library.
+#[test]
+fn the_ur_sphinx_mills_one_per_attacking_sphinx() {
+    let mut table = ur_sphinx_table(0, 1);
+    let runner = &mut table.runner;
+    let offer = ur_sphinx_offer(runner).expect("the window opens");
+    let mut offer = offer;
+    offer.sort();
+    let mut expected = vec![table.ganho_p0, table.vida_p1, table.criatura_p2];
+    expected.sort();
+    assert_eq!(offer, expected);
+    assert_eq!(zone_of(runner, table.saque_p1), Zone::Library);
+    assert_eq!(zone_of(runner, table.vida_p2), Zone::Library);
+    assert_eq!(zone_of(runner, table.terra_p0), Zone::Library);
+}
+
+/// CR 608.2g: the casts happen during resolution or not at all; declining
+/// leaves every milled card in its owner's graveyard.
+#[test]
+fn the_ur_sphinx_declined_casts_nothing() {
+    let mut table = ur_sphinx_table(1, 0);
+    let runner = &mut table.runner;
+    ur_sphinx_offer(runner).expect("the window opens");
+    runner
+        .act(GameAction::FreeCastWindowChoice { selection: None })
+        .expect("casts nothing");
+    settle_stack(runner);
+    for card in [
+        table.ganho_p0,
+        table.vida_p1,
+        table.saque_p1,
+        table.criatura_p2,
+        table.vida_p2,
+    ] {
+        assert_eq!(zone_of(runner, card), Zone::Graveyard);
+    }
+}
