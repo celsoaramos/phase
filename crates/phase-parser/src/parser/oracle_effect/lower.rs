@@ -20402,8 +20402,8 @@ mod tests {
     }
 
     // CR 406.2 + CR 610.3: end-to-end — the owner-of-exiled return clause lowers
-    // to PutAtLibraryPosition with target ExiledBySource and Bottom position (the
-    // "that card" anaphor rebinds to the source-linked exile pool).
+    // to PutAtLibraryPosition with the owner's linked exiled cards and Bottom
+    // position (the "that card" anaphor rebinds to the source-linked exile pool).
     #[test]
     fn owner_of_each_card_exiled_lowers_to_bottom_of_library() {
         use crate::types::ability::{LibraryPosition, TargetFilter};
@@ -20416,9 +20416,10 @@ mod tests {
                 ref target,
                 position: LibraryPosition::Bottom,
                 ..
-            } => assert!(
-                matches!(target, TargetFilter::ExiledBySource),
-                "expected ExiledBySource target, got {target:?}"
+            } => assert_eq!(
+                *target,
+                crate::parser::oracle_nom::quantity::linked_exile_owned_filter(),
+                "expected the owner's linked exiled cards"
             ),
             ref other => panic!("expected PutAtLibraryPosition(Bottom), got {other:?}"),
         }

@@ -7228,6 +7228,32 @@ fn lone_scope_free_top_votes(parsed: &ParsedAbilities) -> Option<(Vec<String>, u
     }
 }
 
+/// CR 701.38a: whether the unit's vote's `Breaker` branch is a no-op — the
+/// choice an unqualified lone threshold sentence leaves unnamed.
+fn lone_top_votes_breaker_does_nothing(parsed: &ParsedAbilities, breaker: u8) -> bool {
+    let mut does_nothing = false;
+    for root in unit_roots(parsed) {
+        let _ = visit_ability_def(root, &mut |effect| {
+            if let Effect::Vote {
+                per_choice_effect,
+                tally_mode:
+                    VoteTally::TopVotes {
+                        tie: TieResolution::Breaker(index),
+                    },
+                ..
+            } = effect
+            {
+                does_nothing |= *index == breaker
+                    && per_choice_effect
+                        .get(usize::from(breaker))
+                        .is_some_and(|branch| matches!(*branch.effect, Effect::NoOp));
+            }
+            ControlFlow::Continue(())
+        });
+    }
+    does_nothing
+}
+
 /// Whether a threshold sentence carries the "or the vote is tied" qualifier.
 enum ThresholdKind {
     Plain,
@@ -7300,7 +7326,17 @@ fn strip_represented_vote_threshold_sentences(stripped: &str, parsed: &ParsedAbi
             ThresholdKind::Plain => None,
         })
         .collect();
-    let tie_matches_carrier = tie_breakers == [breaker_choice.as_str()];
+    // CR 701.38a: the tie goes to the choice the "or the vote is tied"
+    // sentence names — or, when no sentence carries that qualifier (Trial of
+    // a Time Lord IV: "If guilty gets more votes, …"), to a choice no sentence
+    // names, whose branch does nothing: a tie (or the other choice winning)
+    // then has no effect, exactly as written.
+    let tie_matches_carrier = tie_breakers == [breaker_choice.as_str()]
+        || (tie_breakers.is_empty()
+            && !thresholds
+                .iter()
+                .any(|(choice, _)| choice == breaker_choice)
+            && lone_top_votes_breaker_does_nothing(parsed, breaker));
     let each_choice_named_once = thresholds.iter().enumerate().all(|(index, (choice, _))| {
         !thresholds[..index]
             .iter()
@@ -22797,18 +22833,54 @@ mod name_flip_vote_exemption_tests {
         }
     }
 
-    /// Trial of a Time Lord's only threshold sentence names no tie outcome, so
-    /// the strip finds no breaker clause and the sentence keeps reporting even
-    /// though its branch-headed scope passes the carrier gate.
+    /// Trial of a Time Lord's only threshold sentence names no tie outcome: the
+    /// tie goes to the unnamed choice, whose branch does nothing, so the
+    /// sentence is represented (the engine plays both outcomes in
+    /// mf_cobertura_20261228_jog28).
     #[test]
-    fn vote_with_only_an_unqualified_threshold_keeps_warning() {
+    fn vote_with_only_an_unqualified_threshold_is_represented() {
         let parsed = parse(&TRIAL_OF_A_TIME_LORD);
         assert!(audit_ran(&parsed));
         assert!(
             has_top_votes_vote(&parsed),
             "Trial of a Time Lord: no TopVotes vote"
         );
-        assert!(warns(&parsed, "Condition_If"));
+        assert!(
+            !warns(&parsed, "Condition_If"),
+            "{:?}",
+            parsed.parse_warnings
+        );
+        assert!(!warns(&parsed, "APNAP"), "{:?}", parsed.parse_warnings);
+    }
+
+    /// SYNTHETIC. Nearest printed card: Trial of a Time Lord; differs by its
+    /// unnamed choice's branch doing something, so a tie would not be "no
+    /// effect" and the lone unqualified sentence keeps reporting.
+    #[test]
+    fn unqualified_threshold_with_an_acting_tie_branch_keeps_warning() {
+        let mut parsed = parse(&TRIAL_OF_A_TIME_LORD);
+        let mut changed = false;
+        for trigger in &mut parsed.triggers {
+            let Some(execute) = trigger.execute.as_deref_mut() else {
+                continue;
+            };
+            if let Effect::Vote {
+                per_choice_effect, ..
+            } = &mut *execute.effect
+            {
+                *per_choice_effect[0].effect = Effect::Draw {
+                    count: QuantityExpr::Fixed { value: 1 },
+                    target: TargetFilter::Controller,
+                };
+                changed = true;
+            }
+        }
+        assert!(changed, "fixture lost its vote");
+        let unit = "if guilty gets more votes, the owner of each card exiled with this saga puts that card on the bottom of their library.";
+        assert_eq!(
+            strip_represented_vote_threshold_sentences(unit, &parsed),
+            unit
+        );
     }
 
     /// Plea's vote line as the unit text the audit would hand the strip (lower

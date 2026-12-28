@@ -3164,7 +3164,7 @@ mod tests {
     /// Time Lord IV. Drives the FULL chapter-IV Oracle text (post self-ref
     /// normalization to `~`) through `parse_vote_block` and asserts the
     /// owner-of-exiled clause is genuinely reachable — the bottom-of-library
-    /// move targets `ExiledBySource` (the source-linked exile pool), not the
+    /// move targets the linked cards the owner owns, not the
     /// `ParentTarget` anaphor it parses to before the `rewrite_player_scope_refs`
     /// rebind. This is the assertion that fails if the vote-threshold grammar
     /// regresses and the card falls back to `Effect::Unimplemented`.
@@ -3188,13 +3188,19 @@ mod tests {
         match &*per_choice_effect[1].effect {
             Effect::PutAtLibraryPosition {
                 target,
+                count,
                 position: LibraryPosition::Bottom,
-                ..
+                arranger,
             } => {
-                assert!(
-                    matches!(target, TargetFilter::ExiledBySource),
-                    "owner-of-exiled clause must move the exiled cards (ExiledBySource), got {target:?}"
+                // CR 401.4 + CR 608.2c: each owner moves every linked card they
+                // own, and arranges them.
+                assert_eq!(
+                    *target,
+                    crate::parser::oracle_nom::quantity::linked_exile_owned_filter(),
+                    "owner-of-exiled clause must move the owner's exiled cards"
                 );
+                assert_eq!(*count, QuantityExpr::Fixed { value: 0 }, "the whole pool");
+                assert_eq!(*arranger, Some(TargetFilter::Controller));
             }
             other => {
                 panic!("guilty outcome must reach PutAtLibraryPosition(Bottom), got {other:?}")

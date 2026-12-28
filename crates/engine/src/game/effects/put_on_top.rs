@@ -561,8 +561,13 @@ pub fn resolve(
         // on the bottom" cleanups place their whole pool at once. Jodah's ruling
         // requires a random order, as does Possibility Storm's source-linked
         // placement. Detect either via `references_exiled_by_source`.
+        //
+        // An instruction that names who arranges the pool (the owner who puts
+        // their own linked cards there — Trial of a Time Lord IV) is not
+        // randomized: CR 401.4 lets that player order them below.
         if matches!(position, LibraryPosition::Bottom)
             && target_filter.references_exiled_by_source()
+            && arranger_filter.is_none()
         {
             randomized_targets = collected_targets.clone();
             randomized_targets.shuffle(state.rng.draw(RandomDraw::Placement));
@@ -605,8 +610,14 @@ pub fn resolve(
     // is delivered below. A linked-exile pool is a resolution-time scan, not the
     // announcement. Resolution-time selections and ordered searches already
     // carry the chooser's own arrangement and never announce a target set.
-    if announced_target_set
-        && !target_filter.references_exiled_by_source()
+    //
+    // CR 401.4: a linked-exile pool whose instruction names its arranger (each
+    // owner putting the linked cards they own on the bottom — Trial of a Time
+    // Lord IV) is arranged the same way.
+    let arranged_linked_pool =
+        target_filter.references_exiled_by_source() && arranger_filter.is_some();
+    if ((announced_target_set && !target_filter.references_exiled_by_source())
+        || arranged_linked_pool)
         && position_can_be_arranged
     {
         let owner_batches = super::change_zone::group_object_ids_by_owner_apnap(state, to_place);

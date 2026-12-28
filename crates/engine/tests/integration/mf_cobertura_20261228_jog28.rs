@@ -11,6 +11,7 @@ use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
 
 const P2: PlayerId = PlayerId(2);
 
@@ -595,4 +596,159 @@ fn prisoners_dilemma_deals_8_to_each_opponent_when_all_snitch() {
 fn prisoners_dilemma_deals_12_only_to_the_silent_when_the_choices_split() {
     let (_, life) = cast_prisoners_dilemma(&["silence", "snitch", "silence"]);
     assert_eq!(life, [20, 8, 20, 8], "the snitch takes nothing");
+}
+
+/// Trial of a Time Lord {1}{W}{W}, verbatim Scryfall Oracle text.
+const TRIAL_OF_A_TIME_LORD: &str = "(As this Saga enters and after your draw step, add a lore \
+counter. Sacrifice after IV.)\nI, II, III — Exile target nontoken creature an opponent controls \
+until this Saga leaves the battlefield.\nIV — Starting with you, each player votes for innocent \
+or guilty. If guilty gets more votes, the owner of each card exiled with this Saga puts that card \
+on the bottom of their library.";
+
+/// Where each of the three opposing creatures ended up after Trial of a Time
+/// Lord's last chapter, and whether the Saga is gone.
+#[derive(Debug, PartialEq, Eq)]
+struct Trial {
+    /// P1's first creature, P2's creature, P1's second creature: their zone
+    /// and whether they are the bottom cards of their owner's library.
+    creatures: [(Zone, bool); 3],
+    saga_gone: bool,
+    /// Each player asked to arrange cards put on the bottom of their library,
+    /// with how many cards.
+    arrangements: Vec<(PlayerId, usize)>,
+}
+
+/// Three players. P0 controls Trial of a Time Lord with no lore counter, P1
+/// controls Accused A and Accused C, P2 controls Accused B. Chapters I, II and
+/// III, on P0's next three turns, exile A, B and then C (the one creature left
+/// to target); chapter IV's
+/// vote goes `ballots` in turn order from P0.
+fn play_trial_of_a_time_lord(ballots: &[&str]) -> (Offers, Trial) {
+    let mut sc = GameScenario::new_n_player(3, 28);
+    sc.at_phase(Phase::PreCombatMain);
+    for p in [P0, P1, P2] {
+        sc.with_library_top(p, &["Library Card"; 10]);
+    }
+    let accused = [
+        sc.add_creature(P1, "Accused A", 2, 2).id(),
+        sc.add_creature(P2, "Accused B", 2, 2).id(),
+        sc.add_creature(P1, "Accused C", 2, 2).id(),
+    ];
+    let saga = sc
+        .add_enchantment_from_oracle(P0, "Trial of a Time Lord", "")
+        .with_subtypes(vec!["Saga"])
+        .from_oracle_text(TRIAL_OF_A_TIME_LORD)
+        .id();
+    let mut runner = sc.build();
+    {
+        // The end of P2's turn: P0's next turn is turn 4.
+        let state = runner.state_mut();
+        state.turn_number = 3;
+        state.active_player = P2;
+        state.phase = Phase::End;
+        state.priority_player = P2;
+        state.waiting_for = WaitingFor::Priority { player: P2 };
+    }
+    let mut targets = accused.iter();
+    let mut ballots = ballots.iter();
+    let mut offers = Offers::new();
+    let mut arrangements = Vec::new();
+    for _ in 0..2000 {
+        if runner.state().turn_number >= 14 {
+            break;
+        }
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            },
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(
+                        *targets.next().expect("a creature for each exile chapter"),
+                    )),
+                }
+            }
+            WaitingFor::VoteChoice {
+                player, options, ..
+            } => {
+                offers.push((player, options));
+                GameAction::ChooseOption {
+                    choice: ballots.next().expect("a ballot for every vote").to_string(),
+                }
+            }
+            waiting => {
+                if let WaitingFor::EffectZoneChoice {
+                    player,
+                    cards,
+                    mass_library_order: Some(_),
+                    ..
+                } = &waiting
+                {
+                    arrangements.push((*player, cards.len()));
+                }
+                engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("a legal answer")
+            }
+        };
+        act(&mut runner, action);
+    }
+    // Chapter III's only legal target is chosen without a prompt.
+    assert!(targets.next().is_some() && targets.next().is_none());
+    assert!(ballots.next().is_none(), "every ballot was cast");
+    let state = runner.state();
+    let creatures = accused.map(|id| {
+        let card = &state.objects[&id];
+        let library = &state.players[card.owner.0 as usize].library;
+        let at_bottom = library.iter().rev().take(2).any(|&bottom| bottom == id);
+        (card.zone, at_bottom)
+    });
+    let saga_gone = state
+        .objects
+        .get(&saga)
+        .is_none_or(|o| o.zone != Zone::Battlefield);
+    (
+        offers,
+        Trial {
+            creatures,
+            saga_gone,
+            arrangements,
+        },
+    )
+}
+
+#[test]
+fn trial_of_a_time_lord_guilty_puts_each_exiled_card_on_the_bottom_of_its_owners_library() {
+    let (offers, trial) = play_trial_of_a_time_lord(&["guilty", "innocent", "guilty"]);
+    assert_eq!(
+        offers.iter().map(|(p, _)| *p).collect::<Vec<_>>(),
+        vec![P0, P1, P2],
+        "starting with you, each player votes"
+    );
+    assert_eq!(
+        trial,
+        Trial {
+            creatures: [(Zone::Library, true); 3],
+            saga_gone: true,
+            // P1 owns two of the exiled cards and orders them (CR 401.4).
+            arrangements: vec![(P1, 2)],
+        },
+        "the exiled cards stay in their owners' libraries after the Saga goes"
+    );
+}
+
+#[test]
+fn trial_of_a_time_lord_innocent_returns_the_exiled_cards_when_the_saga_goes() {
+    let (_, trial) = play_trial_of_a_time_lord(&["guilty", "innocent", "innocent"]);
+    assert_eq!(
+        trial,
+        Trial {
+            creatures: [(Zone::Battlefield, false); 3],
+            saga_gone: true,
+            arrangements: vec![],
+        }
+    );
 }

@@ -58272,7 +58272,21 @@ pub(crate) fn rewrite_player_scope_refs(def: &mut AbilityDefinition) {
         Some(PlayerFilter::OwnersOfCardsExiledBySource)
     ) {
         match &mut *def.effect {
-            Effect::PutAtLibraryPosition { target, .. } | Effect::ChangeZoneAll { target, .. }
+            // CR 401.4 + CR 608.2c: "the owner of each card exiled with ~ puts
+            // that card on the bottom of their library" (Trial of a Time Lord
+            // IV) — each owner puts every linked card they own there at once,
+            // and the owner, who performs the instruction, arranges them.
+            Effect::PutAtLibraryPosition {
+                target,
+                count,
+                arranger,
+                ..
+            } if matches!(target, TargetFilter::ParentTarget) => {
+                *target = nom_quantity::linked_exile_owned_filter();
+                *count = QuantityExpr::Fixed { value: 0 };
+                *arranger = Some(TargetFilter::Controller);
+            }
+            Effect::ChangeZoneAll { target, .. }
                 if matches!(target, TargetFilter::ParentTarget) =>
             {
                 *target = TargetFilter::ExiledBySource;
