@@ -6151,8 +6151,9 @@ mod tests {
 
     /// CR 702.16i + CR 608.2c: "each of that creature's colors" (Éowyn,
     /// Fearless Knight) and "each of that permanent's colors" (Samite Elder)
-    /// are the colors of the parent's referent. "That spell" (Opal Titan) and
-    /// "its" (Earnest Fellowship) name other referents and stay untyped.
+    /// are the colors of the parent's referent. "That spell" (Opal Titan) names
+    /// the triggering spell and "its" (Earnest Fellowship) the protected
+    /// object's own colors.
     #[test]
     fn parse_protection_target_referent_colors() {
         let referent =
@@ -6164,15 +6165,16 @@ mod tests {
         ] {
             assert_eq!(parse_protection_target(quality), referent, "{quality}");
         }
-        for quality in ["each of that spell's colors", "each of its colors"] {
-            assert!(
-                matches!(
-                    parse_protection_target(quality),
-                    ProtectionTarget::CardType(_)
-                ),
-                "{quality}"
-            );
-        }
+        assert_eq!(
+            parse_protection_target("each of that spell's colors"),
+            ProtectionTarget::EachColor(ProtectionColorSet::ColorsOf(
+                TargetFilter::TriggeringSource
+            ))
+        );
+        assert_eq!(
+            parse_protection_target("each of its colors"),
+            ProtectionTarget::EachColor(ProtectionColorSet::OwnColors)
+        );
     }
 
     /// CR 702.16 + CR 205.2: "the chosen card type" / "chosen card
