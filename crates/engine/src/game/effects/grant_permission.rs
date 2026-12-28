@@ -202,6 +202,16 @@ pub fn resolve(
         // and would conflict with the live `&mut obj`. Used only by the Foretold
         // branch; harmless to precompute for other permissions.
         let derived_foretell = crate::game::casting::foretell_cost(state, obj_id);
+        // CR 702.143d + CR 601.2f: a foretell cost the effect gives the card
+        // ("its mana cost reduced by {2}" — Ethereal Valkyrie) is read off this
+        // card, so the self-referential placeholder is concretized here, before
+        // the mutable borrow below.
+        let effect_foretell = match &permission {
+            CastingPermission::Foretold { cost, .. } if cost.is_self_referential() => Some(
+                crate::game::keywords::resolve_keyword_mana_cost(state, obj_id, cost),
+            ),
+            _ => None,
+        };
         let mut granted = permission.clone();
         // CR 611.2a: refuse a stated lifetime no lifecycle seam can end, rather
         // than attaching it as an unbounded permission. Placed BEFORE any of
@@ -328,6 +338,7 @@ pub fn resolve(
             // CR 702.143d: an effect-driven "becomes foretold" designation —
             // distinct from the CR 702.143a foretell special action.
             let mut became_foretold = None;
+            let mut printed_foretell_alongside = None;
             if let CastingPermission::Foretold {
                 turn_foretold,
                 cost,
@@ -347,7 +358,19 @@ pub fn resolve(
                 // the object has no Foretell keyword of its own, covering the
                 // CR 702.143d case where an effect grants a foretell cost to a
                 // card that lacks one.
-                if let Some(kw_cost) = derived_foretell.clone() {
+                if let Some(given) = effect_foretell.clone() {
+                    *cost = given;
+                    // CR 702.143d: the card "may be cast for any foretell cost
+                    // it has" — a Foretell cost of its own stays available as a
+                    // second permission beside the one the effect gave it.
+                    printed_foretell_alongside = derived_foretell
+                        .clone()
+                        .filter(|printed| printed != cost)
+                        .map(|printed| CastingPermission::Foretold {
+                            cost: printed,
+                            turn_foretold: *turn_foretold,
+                        });
+                } else if let Some(kw_cost) = derived_foretell.clone() {
                     *cost = kw_cost;
                 }
                 became_foretold = Some(obj_id);
@@ -360,6 +383,9 @@ pub fn resolve(
                 .duration
                 .is_some_and(crate::types::ability::Duration::ends_when_host_leaves_play);
             obj.casting_permissions.push(granted);
+            if let Some(printed) = printed_foretell_alongside {
+                obj.casting_permissions.push(printed);
+            }
             if host_bound {
                 needs_lifetime_check = true;
             }

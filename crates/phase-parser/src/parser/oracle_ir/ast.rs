@@ -667,7 +667,11 @@ pub(crate) enum ContinuationAst {
     /// CR 702.170c-d: "It/that card/they become plotted" after an exile effect.
     BecomesPlotted,
     /// CR 702.143d: "It/that card/they become foretold" after an exile effect.
-    BecomesForetold,
+    /// `cost` is the foretell cost the effect gives the card ("Its foretell
+    /// cost is its mana cost reduced by {2}." — Ethereal Valkyrie), a
+    /// self-referential placeholder concretized against the exiled card when
+    /// the grant resolves; `None` leaves the card's own Foretell cost.
+    BecomesForetold { cost: Option<ManaCost> },
     /// CR 701.20a + CR 701.20e + CR 608.2c: "Put all other cards revealed this
     /// way into exile" (or hand / randomized library) — the complement of a
     /// REVEAL instruction's selection, named separately from that instruction

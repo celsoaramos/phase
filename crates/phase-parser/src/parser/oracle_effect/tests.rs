@@ -36441,51 +36441,64 @@ fn parse_exile_it_face_down_then_it_becomes_foretold() {
 
 /// CR 702.143d: Ethereal Valkyrie — "exile a card from your hand face down.
 /// It becomes foretold. Its foretell cost is its mana cost reduced by {2}."
-/// The effect-defined cost ("its foretell cost is...") is not yet
-/// representable in `CastingPermission::Foretold`. The BecomesForetold
-/// grant must be suppressed (strict failure) so the exiled card is never
-/// castable from exile for the wrong {0} placeholder cost. The foretell
-/// cost sentence should produce Unimplemented, accurately reflecting
-/// unsupported coverage until effect-defined foretell cost expressions are
-/// implemented.
+/// The effect-defined cost lands on the `Foretold` grant as a self-referential
+/// cost (resolved against the exiled card), and the grant names the card the
+/// exile chose while resolving — the set that move published — not the source.
 #[test]
-fn parse_becomes_foretold_with_cost_override_suppresses_grant() {
+fn parse_becomes_foretold_with_cost_override_carries_the_cost() {
     let def = parse_effect_chain(
             "exile a card from your hand face down. It becomes foretold. Its foretell cost is its mana cost reduced by {2}.",
             AbilityKind::Spell,
         );
-    // Walk the entire def chain: GrantCastingPermission::Foretold must not appear.
-    fn has_foretold_grant(def: &AbilityDefinition) -> bool {
-        if matches!(
-            def.effect.as_ref(),
-            Effect::GrantCastingPermission {
-                permission: CastingPermission::Foretold { .. },
-                ..
-            }
-        ) {
-            return true;
+    let mut node = Some(&def);
+    let mut grant = None;
+    while let Some(current) = node {
+        if let Effect::GrantCastingPermission {
+            permission: CastingPermission::Foretold { cost, .. },
+            target,
+            ..
+        } = current.effect.as_ref()
+        {
+            grant = Some((cost.clone(), target.clone()));
         }
-        def.sub_ability.as_deref().is_some_and(has_foretold_grant)
+        assert!(
+            !matches!(current.effect.as_ref(), Effect::Unimplemented { .. }),
+            "no gap expected: {def:#?}"
+        );
+        node = current.sub_ability.as_deref();
     }
-    assert!(
-        !has_foretold_grant(&def),
-        "effect-defined foretell cost must suppress GrantCastingPermission::Foretold; \
-             got: {:#?}",
-        def
-    );
-    // The chain must contain Unimplemented (honestly reflecting the gap).
-    fn has_unimplemented(def: &AbilityDefinition) -> bool {
-        if matches!(def.effect.as_ref(), Effect::Unimplemented { .. }) {
-            return true;
+    let (cost, target) = grant.expect("foretold grant");
+    assert_eq!(cost, ManaCost::SelfManaCostReduced { reduction: 2 });
+    assert_eq!(
+        target,
+        TargetFilter::TrackedSet {
+            id: TrackedSetId(0)
         }
-        def.sub_ability.as_deref().is_some_and(has_unimplemented)
-    }
-    assert!(
-        has_unimplemented(&def),
-        "effect-defined foretell cost sentence must produce Unimplemented; \
-             got: {:#?}",
-        def
     );
+}
+
+/// Control: "its foretell cost is" with a cost the grammar does not read
+/// keeps the strict failure — no `Foretold` grant at a placeholder cost.
+#[test]
+fn parse_becomes_foretold_with_unreadable_cost_override_suppresses_grant() {
+    let def = parse_effect_chain(
+            "exile a card from your hand face down. It becomes foretold. Its foretell cost is equal to the number of cards in your hand.",
+            AbilityKind::Spell,
+        );
+    let mut node = Some(&def);
+    while let Some(current) = node {
+        assert!(
+            !matches!(
+                current.effect.as_ref(),
+                Effect::GrantCastingPermission {
+                    permission: CastingPermission::Foretold { .. },
+                    ..
+                }
+            ),
+            "{def:#?}"
+        );
+        node = current.sub_ability.as_deref();
+    }
 }
 
 #[test]

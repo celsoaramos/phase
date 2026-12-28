@@ -8989,3 +8989,306 @@ fn coram_has_no_coverage_gap() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// --- Ethereal Valkyrie -------------------------------------------------------------
+
+const ETHEREAL_VALKYRIE: &str = "Flying\nWhenever this creature enters or attacks, draw a card, then exile a card from your hand face down. It becomes foretold. Its foretell cost is its mana cost reduced by {2}. (On a later turn, you may cast it for its foretell cost, even if this creature has left the battlefield.)";
+
+/// P0 casts Ethereal Valkyrie with "Big Bear" ({3}{G}) in hand, exiles Big
+/// Bear with the enters trigger, and returns the runner, Big Bear and P0's
+/// six lands.
+fn valkyrie_foretells_big_bear() -> (GameRunner, ObjectId, Vec<ObjectId>) {
+    valkyrie_foretells(|sc| {
+        sc.add_creature_to_hand_from_oracle(P0, "Big Bear", 4, 4, "")
+            .with_mana_cost(ManaCost::Cost {
+                generic: 3,
+                shards: vec![ManaCostShard::Green],
+            })
+            .id()
+    })
+}
+
+/// Same board as [`valkyrie_foretells_big_bear`], with the card `exiled` adds
+/// to P0's hand as the one the trigger exiles.
+fn valkyrie_foretells(
+    exiled: impl FnOnce(&mut GameScenario) -> ObjectId,
+) -> (GameRunner, ObjectId, Vec<ObjectId>) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 67);
+    sc.at_phase(Phase::PreCombatMain);
+    let valkyrie = sc
+        .add_creature_to_hand_from_oracle(P0, "Ethereal Valkyrie", 4, 4, ETHEREAL_VALKYRIE)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 4,
+            shards: vec![ManaCostShard::White, ManaCostShard::Blue],
+        })
+        .id();
+    let bear = exiled(&mut sc);
+    for player in [P0, P1, PlayerId(2)] {
+        sc.with_library_top(player, &["Filler A", "Filler B", "Filler C", "Filler D"]);
+    }
+    let mut lands = vec![
+        sc.add_basic_land(P0, ManaColor::White),
+        sc.add_basic_land(P0, ManaColor::Blue),
+    ];
+    for _ in 0..4 {
+        lands.push(sc.add_basic_land(P0, ManaColor::Green));
+    }
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&valkyrie].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: valkyrie,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast Ethereal Valkyrie");
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::EffectZoneChoice { cards, .. } => {
+                assert!(cards.contains(&bear), "Big Bear is offered: {cards:?}");
+                GameAction::SelectCards { cards: vec![bear] }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("the step is legal");
+    }
+    assert_eq!(runner.state().objects[&valkyrie].zone, Zone::Battlefield);
+    (runner, bear, lands)
+}
+
+fn cast_foretold(runner: &mut GameRunner, id: ObjectId) -> bool {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::CastPaymentMode;
+    let card_id = runner.state().objects[&id].card_id;
+    let ok = runner
+        .act(GameAction::CastSpell {
+            object_id: id,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .is_ok();
+    settle(runner);
+    ok
+}
+
+#[test]
+fn ethereal_valkyrie_foretells_a_card_for_its_mana_cost_reduced_by_two() {
+    use engine::types::ability::CastingPermission;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let (mut runner, bear, lands) = valkyrie_foretells_big_bear();
+    let foretold_turn = runner.state().turn_number;
+    {
+        let obj = &runner.state().objects[&bear];
+        assert_eq!(obj.zone, Zone::Exile);
+        assert!(obj.face_down && obj.foretold);
+        // CR 702.143d: {3}{G} reduced by {2} is {1}{G}.
+        assert!(
+            obj.casting_permissions.iter().any(|p| matches!(
+                p,
+                CastingPermission::Foretold { cost, .. }
+                    if *cost == ManaCost::Cost { generic: 1, shards: vec![ManaCostShard::Green] }
+            )),
+            "{:?}",
+            obj.casting_permissions
+        );
+    }
+    // CR 702.143d: not castable the turn it became foretold.
+    assert!(!cast_foretold(&mut runner, bear));
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Exile);
+
+    to_p0_next_main(&mut runner, foretold_turn);
+    assert!(
+        cast_foretold(&mut runner, bear),
+        "cast for its foretell cost"
+    );
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Battlefield);
+    let tapped = lands
+        .iter()
+        .filter(|id| runner.state().objects[*id].tapped)
+        .count();
+    assert_eq!(tapped, 2, "{{1}}{{G}} taps two lands");
+}
+
+/// Play the turns out until P0's precombat main phase of a turn after `turn`.
+fn to_p0_next_main(runner: &mut GameRunner, turn: u32) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    for _ in 0..600 {
+        let st = runner.state();
+        if st.turn_number > turn
+            && st.active_player == P0
+            && st.phase == Phase::PreCombatMain
+            && matches!(st.waiting_for, WaitingFor::Priority { player: P0 })
+        {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("turn step");
+    }
+    assert_eq!(runner.state().active_player, P0);
+    assert!(runner.state().turn_number > turn);
+}
+
+#[test]
+fn ethereal_valkyrie_keeps_a_cards_own_foretell_cost_available() {
+    use engine::types::ability::CastingPermission;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    // "Mind Drake" ({4}{U}{U}, Foretell {1}{U}): Valkyrie gives it {2}{U}{U};
+    // CR 702.143d lets it be cast for either foretell cost it has.
+    let (mut runner, drake, lands) = valkyrie_foretells(|sc| {
+        sc.add_creature_to_hand_from_oracle(P0, "Mind Drake", 4, 4, "Foretell {1}{U}")
+            .with_mana_cost(ManaCost::Cost {
+                generic: 4,
+                shards: vec![ManaCostShard::Blue, ManaCostShard::Blue],
+            })
+            .id()
+    });
+    let costs: Vec<ManaCost> = runner.state().objects[&drake]
+        .casting_permissions
+        .iter()
+        .filter_map(|p| match p {
+            CastingPermission::Foretold { cost, .. } => Some(cost.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        costs.contains(&ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Blue, ManaCostShard::Blue],
+        }),
+        "{costs:?}"
+    );
+    assert!(
+        costs.contains(&ManaCost::Cost {
+            generic: 1,
+            shards: vec![ManaCostShard::Blue],
+        }),
+        "{costs:?}"
+    );
+    let turn = runner.state().turn_number;
+    to_p0_next_main(&mut runner, turn);
+    // Leave only the Island and one Forest untapped: {1}{U} is all P0 can pay.
+    for id in lands.iter().skip(2).take(3) {
+        runner.state_mut().objects.get_mut(id).unwrap().tapped = true;
+    }
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&lands[0])
+        .unwrap()
+        .tapped = true;
+    // Both costs are offered; only Foretell {1}{U} is payable now.
+    let card_id = runner.state().objects[&drake].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: drake,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast from exile");
+    if let WaitingFor::CastingVariantChoice { options, .. } = &runner.state().waiting_for {
+        let index = options
+            .iter()
+            .position(|o| {
+                o.mana_cost
+                    == ManaCost::Cost {
+                        generic: 1,
+                        shards: vec![ManaCostShard::Blue],
+                    }
+            })
+            .expect("its own foretell cost is an option");
+        runner
+            .act(GameAction::ChooseCastingVariant { index })
+            .expect("choose its own foretell cost");
+    }
+    settle(&mut runner);
+
+    assert_eq!(runner.state().objects[&drake].zone, Zone::Battlefield);
+}
+
+// --- Kellan Joins Up ---------------------------------------------------------------
+
+const KELLAN_JOINS_UP: &str = "When Kellan Joins Up enters, you may exile a nonland card with mana value 3 or less from your hand. If you do, it becomes plotted. (You may cast it as a sorcery on a later turn without paying its mana cost.)\nWhenever a legendary creature you control enters, put a +1/+1 counter on each creature you control.";
+
+#[test]
+fn kellan_joins_up_plots_the_exiled_card_not_itself() {
+    use engine::types::ability::CastingPermission;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    let mut sc = GameScenario::new_n_player(3, 71);
+    sc.at_phase(Phase::PreCombatMain);
+    let kellan = sc
+        .add_enchantment_to_hand_from_oracle(P0, "Kellan Joins Up", KELLAN_JOINS_UP)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![
+                ManaCostShard::Green,
+                ManaCostShard::White,
+                ManaCostShard::Blue,
+            ],
+        })
+        .id();
+    let bear = sc
+        .add_creature_to_hand_from_oracle(P0, "Small Bear", 2, 2, "")
+        .with_mana_cost(ManaCost::Cost {
+            generic: 1,
+            shards: vec![ManaCostShard::Green],
+        })
+        .id();
+    for color in [ManaColor::Green, ManaColor::White, ManaColor::Blue] {
+        sc.add_basic_land(P0, color);
+    }
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&kellan].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: kellan,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast Kellan Joins Up");
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::EffectZoneChoice { cards, .. } => {
+                assert!(cards.contains(&bear), "{cards:?}");
+                GameAction::SelectCards { cards: vec![bear] }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("the step is legal");
+    }
+    let st = runner.state();
+    assert_eq!(st.objects[&kellan].zone, Zone::Battlefield);
+    assert_eq!(st.objects[&bear].zone, Zone::Exile);
+    assert!(st.objects[&bear]
+        .casting_permissions
+        .iter()
+        .any(|p| matches!(p, CastingPermission::Plotted { .. })));
+    assert!(st.objects[&kellan].casting_permissions.is_empty());
+}

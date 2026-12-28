@@ -65692,6 +65692,45 @@ fn copy_for_each_other_could_target_clause(
     Some(Box::new(clause))
 }
 
+/// CR 702.143d: "That effect may give the card a foretell cost." When an
+/// "Its foretell cost is …" sentence names a modeled cost (Ethereal Valkyrie:
+/// "its mana cost reduced by {2}") and follows a "becomes foretold"
+/// continuation, the cost rides that continuation and the sentence is absorbed.
+/// Returns whether it was absorbed; otherwise the caller suppresses the grant.
+#[inline(never)]
+fn absorb_foretell_cost_override(
+    builder: &mut ClauseIrBuilder,
+    normalized_text: &str,
+    foretell_lower: &str,
+    boundary_after: Option<ClauseBoundary>,
+) -> bool {
+    let Some(cost) = sequence::parse_foretell_cost_override(foretell_lower) else {
+        return false;
+    };
+    let Some(absorbed) = builder.clauses_mut().iter_mut().rev().find(|c| {
+        matches!(
+            c.disposition,
+            ClauseDisposition::Continue {
+                continuation: Some(ContinuationAst::BecomesForetold { cost: None })
+            }
+        )
+    }) else {
+        return false;
+    };
+    absorbed.disposition = ClauseDisposition::Continue {
+        continuation: Some(ContinuationAst::BecomesForetold { cost: Some(cost) }),
+    };
+    builder
+        .clause(
+            normalized_text,
+            placeholder_parsed_clause("foretell_cost_placeholder"),
+            boundary_after,
+            ClauseDisposition::Continue { continuation: None },
+        )
+        .push();
+    true
+}
+
 fn parse_effect_chain_ir_body(
     text: &str,
     kind: AbilityKind,
@@ -66688,11 +66727,19 @@ fn parse_effect_chain_ir_body(
         {
             let foretell_lower = normalized_text.to_lowercase();
             if sequence::is_foretell_cost_override_sentence(&foretell_lower) {
+                if absorb_foretell_cost_override(
+                    &mut builder,
+                    normalized_text,
+                    &foretell_lower,
+                    chunk.boundary_after,
+                ) {
+                    continue;
+                }
                 if let Some(absorbed) = builder.clauses_mut().iter_mut().rev().find(|c| {
                     matches!(
                         c.disposition,
                         ClauseDisposition::Continue {
-                            continuation: Some(ContinuationAst::BecomesForetold)
+                            continuation: Some(ContinuationAst::BecomesForetold { cost: None })
                         }
                     )
                 }) {

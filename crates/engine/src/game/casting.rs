@@ -11571,12 +11571,23 @@ fn casting_candidates(
         {
             candidates.push(CastingVariant::Plot);
         }
-        if obj
+        // CR 702.143d: a card "may be cast for any foretell cost it has". With
+        // two foretell costs (its own Foretell beside one an effect gave it —
+        // Ethereal Valkyrie), each cost is its own option, announced by the
+        // permission that carries it.
+        let foretold: Vec<_> = obj
             .casting_permissions
             .iter()
-            .any(|p| matches!(p, CastingPermission::Foretold { .. }))
-        {
-            candidates.push(CastingVariant::Foretell);
+            .enumerate()
+            .filter(|(_, p)| matches!(p, CastingPermission::Foretold { .. }))
+            .map(|(index, _)| CastingPermissionIndex(index))
+            .collect();
+        match foretold.as_slice() {
+            [] => {}
+            [_] => candidates.push(CastingVariant::Foretell),
+            several => announced_permission_options.extend(several.iter().map(|&index| {
+                CastingCandidate::object_permission(CastingVariant::Foretell, index)
+            })),
         }
         // CR 601.2a: The card's own permission offers a normal cast even
         // when a battlefield permission also offers the card.
@@ -12069,8 +12080,20 @@ fn prepare_spell_cast_announced_inner(
         let standing_face_down_offer = variant_override == Some(CastingVariant::FaceDown)
             && standing_offer
             && permission.is_normal_cost_authority_for_rider();
+        // CR 702.143d: a foretold card cast for one of its foretell costs
+        // names the permission carrying that cost; it is usable on a later
+        // turn than the one it became foretold, by its owner.
+        let foretold_offer = variant_override == Some(CastingVariant::Foretell)
+            && obj.zone == Zone::Exile
+            && obj.owner == player
+            && matches!(
+                permission,
+                CastingPermission::Foretold { turn_foretold, .. }
+                    if state.turn_number > *turn_foretold
+            );
         if !(resolution_offer
             || standing_face_down_offer
+            || foretold_offer
             || (variant_override == Some(CastingVariant::Normal) && standing_offer))
         {
             return Err(EngineError::ActionNotAllowed(
@@ -12081,7 +12104,7 @@ fn prepare_spell_cast_announced_inner(
         // CR 118.9a + CR 601.2b: An indexed resolution offer binds the
         // cast to that permission's cost. A face-down method can use an
         // indexed standing normal-cost grant as zone authority and pay {3}.
-        if alt_rider_variant && !standing_face_down_offer {
+        if alt_rider_variant && !standing_face_down_offer && !foretold_offer {
             return Err(EngineError::ActionNotAllowed(
                 "This spell was offered without paying its mana cost, so it can't also be cast \
                  for an alternative cost of its own"
