@@ -502,6 +502,25 @@ pub fn resolve(
         }
     }
 
+    // CR 508.5 + CR 508.5a + CR 603.7c: "defending player" in a delayed trigger
+    // (its watched player or the turn its duration ends on) is the one defending
+    // player of the attack the creating ability refers to. There is no combat to
+    // read it from later, so bind it now; with no such player there is nothing
+    // the trigger could refer to, and none is created.
+    if whenever_event_names_defending_player(&condition) {
+        let Some(defender) =
+            crate::game::combat::resolve_defending_player(state, ability.source_id)
+        else {
+            events.push(GameEvent::EffectResolved {
+                kind: EffectKind::CreateDelayedTrigger,
+                source_id: ability.source_id,
+                subject: None,
+            });
+            return Ok(());
+        };
+        bind_whenever_event_defending_player(&mut condition, defender);
+    }
+
     // CR 603.7a + CR 500.8: "that combat" names the phase the preceding
     // instruction of this resolution added (`last_added_phase_ids`). When none
     // was added (CR 500.10a; "this main phase" outside a main phase; a
@@ -1874,6 +1893,86 @@ fn condition_cannot_match(filter_groups: &[Vec<&mut TargetFilter>]) -> bool {
 /// class, no tracked set) binds to the concrete object. Covers the whole
 /// zone-change condition family so "that creature dies / leaves play /
 /// enters" back-references all resolve identically.
+/// The parse-time "defending player" referents a `WheneverEvent` condition
+/// carries: the watched player (`PlayerMatching { DefendingPlayer }` on the
+/// trigger's `valid_target`) and the owner of its next-turn expiry.
+fn whenever_event_names_defending_player(condition: &DelayedTriggerCondition) -> bool {
+    let DelayedTriggerCondition::WheneverEvent { trigger, expiry } = condition else {
+        return false;
+    };
+    matches!(
+        expiry,
+        crate::types::ability::WheneverEventExpiry::UntilControllersNextTurn {
+            turn_of: crate::types::ability::NextTurnOwner::DefendingPlayer,
+            ..
+        }
+    ) || trigger
+        .valid_target
+        .as_ref()
+        .is_some_and(filter_names_defending_player)
+}
+
+fn filter_names_defending_player(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::PlayerMatching { player } => {
+            matches!(
+                **player,
+                crate::types::ability::PlayerFilter::DefendingPlayer
+            )
+        }
+        TargetFilter::Not { filter } => filter_names_defending_player(filter),
+        TargetFilter::And { filters } | TargetFilter::Or { filters } => {
+            filters.iter().any(filter_names_defending_player)
+        }
+        _ => false,
+    }
+}
+
+/// CR 508.5 + CR 603.7c: bind every "defending player" referent of a
+/// `WheneverEvent` condition to `defender`, the player fixed at creation.
+fn bind_whenever_event_defending_player(
+    condition: &mut DelayedTriggerCondition,
+    defender: crate::types::player::PlayerId,
+) {
+    let DelayedTriggerCondition::WheneverEvent { trigger, expiry } = condition else {
+        return;
+    };
+    if let crate::types::ability::WheneverEventExpiry::UntilControllersNextTurn {
+        turn_of, ..
+    } = expiry
+    {
+        if *turn_of == crate::types::ability::NextTurnOwner::DefendingPlayer {
+            *turn_of = crate::types::ability::NextTurnOwner::Player(defender);
+        }
+    }
+    if let Some(filter) = trigger.valid_target.as_mut() {
+        bind_defending_player_filter(filter, defender);
+    }
+}
+
+fn bind_defending_player_filter(
+    filter: &mut TargetFilter,
+    defender: crate::types::player::PlayerId,
+) {
+    match filter {
+        TargetFilter::PlayerMatching { player }
+            if matches!(
+                **player,
+                crate::types::ability::PlayerFilter::DefendingPlayer
+            ) =>
+        {
+            *filter = TargetFilter::SpecificPlayer { id: defender };
+        }
+        TargetFilter::Not { filter } => bind_defending_player_filter(filter, defender),
+        TargetFilter::And { filters } | TargetFilter::Or { filters } => {
+            for filter in filters {
+                bind_defending_player_filter(filter, defender);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn bind_contextual_filter_to_condition(
     condition: &mut DelayedTriggerCondition,
     parent_targets: &[TargetRef],
@@ -5123,6 +5222,46 @@ mod tests {
         );
     }
 
+    /// CR 508.5 + CR 603.7c: a `WheneverEvent` that names the defending player
+    /// creates nothing when there is no defending player to bind (no combat).
+    #[test]
+    fn defending_player_whenever_event_without_a_defender_creates_nothing() {
+        use crate::types::ability::{
+            NextTurnExpiryBoundary, NextTurnOwner, PlayerFilter, TurnGate, WheneverEventExpiry,
+        };
+        let mut state = GameState::new_two_player(42);
+        let mut trigger = TriggerDefinition::new(TriggerMode::SpellCast);
+        trigger.valid_target = Some(TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::DefendingPlayer),
+        });
+        let ability = ResolvedAbility::new(
+            Effect::CreateDelayedTrigger {
+                condition: DelayedTriggerCondition::WheneverEvent {
+                    trigger: Box::new(trigger),
+                    expiry: WheneverEventExpiry::UntilControllersNextTurn {
+                        after: TurnGate::AfterCreationTurn,
+                        ends: NextTurnExpiryBoundary::End,
+                        turn_of: NextTurnOwner::DefendingPlayer,
+                    },
+                },
+                effect: Box::new(AbilityDefinition::new(
+                    AbilityKind::Spell,
+                    Effect::Draw {
+                        count: QuantityExpr::Fixed { value: 1 },
+                        target: TargetFilter::Controller,
+                    },
+                )),
+                uses_tracked_set: false,
+            },
+            vec![],
+            ObjectId(5),
+            PlayerId(0),
+        );
+        let mut events = Vec::new();
+        resolve(&mut state, &ability, &mut events).unwrap();
+        assert!(state.delayed_triggers.is_empty());
+    }
+
     /// CR 603.7b: an "until your next turn" `WheneverEvent` is a multi-fire trigger
     /// (`one_shot == false`) whose symbolic `AfterCreationTurn` expiry floor is
     /// stamped to the concrete creation turn at resolution (Kang Dynasty). Reverting
@@ -5154,6 +5293,7 @@ mod tests {
                     expiry: WheneverEventExpiry::UntilControllersNextTurn {
                         after: TurnGate::AfterCreationTurn,
                         ends: crate::types::ability::NextTurnExpiryBoundary::Start,
+                        turn_of: crate::types::ability::NextTurnOwner::Controller,
                     },
                 },
                 effect: Box::new(effect_def),
@@ -5177,6 +5317,7 @@ mod tests {
             WheneverEventExpiry::UntilControllersNextTurn {
                 after: TurnGate::After(7),
                 ends: crate::types::ability::NextTurnExpiryBoundary::Start,
+                turn_of: crate::types::ability::NextTurnOwner::Controller,
             },
             "AfterCreationTurn must be stamped to After(creation turn = 7)"
         );

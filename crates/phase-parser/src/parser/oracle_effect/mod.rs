@@ -4346,6 +4346,24 @@ fn scan_tracked_set_reference(text: &str) -> bool {
 /// this way dies [this turn]" conditions by reusing the normal death-trigger
 /// condition that checks this turn's damage ledger against the delayed
 /// trigger's source.
+/// CR 603.12 + CR 121.1: a reflexive multi-fire watcher on the creating
+/// resolution's draws — "whenever a card is drawn this way" (Explosion of
+/// Riches). The passive subjectless draw names every player's draw, so the
+/// trigger carries no `valid_target`; the caller sets the
+/// `WheneverEventExpiry::Reflexive` window that scopes it to "this way".
+fn parse_reflexive_whenever_this_way_trigger(condition_text: &str) -> Option<TriggerDefinition> {
+    let (_, mode) = all_consuming(terminated(
+        value(
+            TriggerMode::Drawn,
+            tag::<_, _, OracleError<'_>>("a card is drawn"),
+        ),
+        tag(" this way"),
+    ))
+    .parse(condition_text)
+    .ok()?;
+    Some(TriggerDefinition::new(mode))
+}
+
 fn parse_dealt_damage_this_way_dies_trigger(
     condition_text: &str,
     ctx: &mut ParseContext,
@@ -4741,7 +4759,132 @@ fn whenever_event_expiry_from_duration(duration: &Duration) -> Option<WheneverEv
     Some(WheneverEventExpiry::UntilControllersNextTurn {
         after: TurnGate::AfterCreationTurn,
         ends,
+        turn_of: crate::types::ability::NextTurnOwner::Controller,
     })
+}
+
+/// CR 603.7b: the leading stated duration of an inline delayed trigger, as its
+/// expiry, and the text after it. `Ok(None)`: no leading duration. `Err`: a
+/// leading duration that is not a delayed-trigger expiry, which the enclosing
+/// clause's own duration dispatch reads instead.
+fn strip_leading_whenever_event_expiry(
+    tp: TextPair<'_>,
+) -> Result<Option<(WheneverEventExpiry, &str)>, ()> {
+    if let Some((ends, rest)) = nom_on_lower(
+        tp.original,
+        tp.lower,
+        parse_defending_players_next_turn_window,
+    ) {
+        // CR 508.5 + CR 611.2a: the window is the defending player's next turn,
+        // fixed when the delayed trigger is created.
+        return Ok(Some((
+            WheneverEventExpiry::UntilControllersNextTurn {
+                after: TurnGate::AfterCreationTurn,
+                ends,
+                turn_of: crate::types::ability::NextTurnOwner::DefendingPlayer,
+            },
+            rest.trim(),
+        )));
+    }
+    match strip_leading_duration(tp.original) {
+        Some((duration, rest)) => whenever_event_expiry_from_duration(&duration)
+            .map(|expiry| Some((expiry, rest)))
+            .ok_or(()),
+        None => Ok(None),
+    }
+}
+
+/// "until [the end of ]defending player's next turn, " — a delayed trigger's
+/// window that ends with another player's turn (Nuka-Nuke Launcher). Read only
+/// as a delayed-trigger expiry: no continuous effect lasts for it in the corpus.
+fn parse_defending_players_next_turn_window(
+    input: &str,
+) -> OracleResult<'_, crate::types::ability::NextTurnExpiryBoundary> {
+    use crate::types::ability::NextTurnExpiryBoundary;
+
+    let (rest, ends) = preceded(
+        tag("until "),
+        alt((
+            value(NextTurnExpiryBoundary::End, tag("the end of ")),
+            value(NextTurnExpiryBoundary::Start, tag("")),
+        )),
+    )
+    .parse(input)?;
+    let (rest, _) = (
+        tag("defending player"),
+        alt((tag("\u{2019}s"), tag("'s"))),
+        tag(" next turn, "),
+    )
+        .parse(rest)?;
+    Ok((rest, ends))
+}
+
+/// CR 603.7b + CR 608.2c: "<effect> whenever <event>." rewritten as "Whenever
+/// <event>, <effect>." When the window is the defending player's turn, the
+/// event's pronoun subject ("they", "that player") is that player, the
+/// antecedent the effect's "that player" names too (Nuka-Nuke Launcher: "that
+/// player gets two rad counters whenever they cast a spell").
+fn reorder_trailing_whenever(tp: TextPair<'_>, expiry: &WheneverEventExpiry) -> Option<String> {
+    if tag::<_, _, OracleError<'_>>("whenever ")
+        .parse(tp.lower)
+        .is_ok()
+    {
+        return None;
+    }
+    let (head, (), _) =
+        nom_primitives::scan_preceded(tp.lower, |i| value((), tag("whenever ")).parse(i))?;
+    if head.is_empty() {
+        return None;
+    }
+    let (effect, rest) = tp.split_at(head.len());
+    let (_, condition) = rest.split_at("whenever ".len());
+    let condition = condition.original.trim_end().trim_end_matches('.');
+    let condition = match expiry {
+        WheneverEventExpiry::UntilControllersNextTurn {
+            turn_of: crate::types::ability::NextTurnOwner::DefendingPlayer,
+            ..
+        } => defending_player_subject(condition)?,
+        _ => condition.to_string(),
+    };
+    Some(format!(
+        "Whenever {condition}, {}.",
+        effect.original.trim_end()
+    ))
+}
+
+/// "they <verb> …" / "that player <verb>s …" → "defending player <verb>s …".
+fn defending_player_subject(condition: &str) -> Option<String> {
+    let lower = condition.to_lowercase();
+    let (rest, plural) = alt((
+        value(true, tag::<_, _, OracleError<'_>>("they ")),
+        value(false, tag("that player ")),
+    ))
+    .parse(lower.as_str())
+    .ok()?;
+    let (tail, verb) = nom::bytes::complete::take_till1::<_, _, OracleError<'_>>(|c| c == ' ')
+        .parse(rest)
+        .ok()?;
+    let verb = if plural {
+        third_person_singular(verb)
+    } else {
+        verb.to_string()
+    };
+    Some(format!("defending player {verb}{tail}"))
+}
+
+/// The third-person singular present of a verb ("cast" → "casts").
+fn third_person_singular(verb: &str) -> String {
+    if verb == "have" {
+        return "has".to_string();
+    }
+    let sibilant = ["s", "sh", "ch", "x", "z", "o"]
+        .iter()
+        .any(|ending| verb.ends_with(ending));
+    if sibilant {
+        format!("{verb}es")
+    } else {
+        format!("{verb}s")
+    }
 }
 
 /// Where an inline "whenever" clause without a "this turn"/"this combat" window
@@ -5007,17 +5150,26 @@ fn try_parse_whenever_this_turn_from<'a>(
     // which would otherwise apply the next-turn duration to the surrounding clause
     // (inert for the delayed trigger — it would keep the default `EndOfTurn` expiry
     // and be purged at the creating turn's cleanup, so Kang would never fire).
-    let leading = strip_leading_duration(tp.original);
-    let mut expiry = match &leading {
-        Some((duration, _)) => whenever_event_expiry_from_duration(duration)?,
-        None => WheneverEventExpiry::EndOfTurn,
-    };
+    let leading = strip_leading_whenever_event_expiry(tp).ok()?;
+    let mut expiry = leading
+        .as_ref()
+        .map_or(WheneverEventExpiry::EndOfTurn, |(expiry, _)| expiry.clone());
     // Working `TextPair`: the duration-stripped remainder when a leading duration
     // was intercepted, else the original. The lowercase remainder is owned here so
     // the rebuilt `TextPair` can borrow it for the rest of the function.
     let remainder_lower = leading.as_ref().map(|(_, rest)| rest.to_lowercase());
     let tp = match (&leading, &remainder_lower) {
         (Some((_, rest)), Some(lower)) => TextPair::new(rest, lower.as_str()),
+        _ => tp,
+    };
+    // CR 603.7b: "<effect> whenever <event>" after a stated duration is the same
+    // delayed trigger as "whenever <event>, <effect>"; read it in that order.
+    let reordered = leading
+        .as_ref()
+        .and_then(|_| reorder_trailing_whenever(tp, &expiry));
+    let reordered_lower = reordered.as_deref().map(str::to_lowercase);
+    let tp = match (&reordered, &reordered_lower) {
+        (Some(original), Some(lower)) => TextPair::new(original, lower.as_str()),
         _ => tp,
     };
 
@@ -5092,6 +5244,7 @@ fn try_parse_whenever_this_turn_from<'a>(
     // clause — the same `find_effect_boundary` authority printed triggers use,
     // so a comma inside the condition ("whenever a Kraken, Leviathan, Merfolk,
     // Octopus, or Serpent attacks" — Summon: Leviathan) is not the boundary.
+    let window_split_found = window_split.is_some();
     let (before, after) = match window_split {
         Some((before, after, is_combat)) => {
             // A leading stated duration already set its own expiry (or bailed);
@@ -5184,6 +5337,16 @@ fn try_parse_whenever_this_turn_from<'a>(
     } else {
         None
     };
+    // CR 603.12: "whenever <event> this way" watches only the creating
+    // resolution's events, once per matching event.
+    let reflexive_trigger = if window_split_found || leading.is_some() || leading_window {
+        None
+    } else {
+        parse_reflexive_whenever_this_way_trigger(condition_text)
+    };
+    if reflexive_trigger.is_some() {
+        expiry = WheneverEventExpiry::Reflexive;
+    }
     let (strict_body, mut trigger_def, effect_text) = match admission {
         Some((DelayedPlayerDamageAdmission::Admitted(trigger), body)) => (true, *trigger, body),
         Some((DelayedPlayerDamageAdmission::Unsupported, _)) => {
@@ -5197,7 +5360,10 @@ fn try_parse_whenever_this_turn_from<'a>(
         }
         None | Some((DelayedPlayerDamageAdmission::OutsideFamily, _)) => (
             false,
-            parse_dealt_damage_this_way_dies_trigger(condition_text, &mut inner_ctx)
+            reflexive_trigger
+                .or_else(|| {
+                    parse_dealt_damage_this_way_dies_trigger(condition_text, &mut inner_ctx)
+                })
                 .or_else(|| parse_fought_this_way_dies_trigger(condition_text, &mut inner_ctx))
                 .unwrap_or_else(|| {
                     let (_, trigger_def) = super::oracle_trigger::parse_trigger_condition(
@@ -15587,6 +15753,13 @@ fn parse_effect_clause_with_damage_context_inner(
         }
         return attach_unless_slots(clause, None, unless_pay_deferred);
     }
+    if let Some(mut clause) = try_parse_for_each_host_copy_token(text, &original_lower, ctx) {
+        peel_ctx.apply_optional(&mut clause.optional);
+        if clause.condition.is_none() {
+            clause.condition = peel_ctx.condition().cloned().or(unless_condition.clone());
+        }
+        return attach_unless_slots(clause, None, unless_pay_deferred);
+    }
     if let Some(mut clause) = try_parse_for_each_copy_token_source(text, &original_lower, ctx) {
         peel_ctx.apply_optional(&mut clause.optional);
         if clause.condition.is_none() {
@@ -15744,6 +15917,105 @@ fn spread_duration_over_exile_conjuncts(clause: &mut ParsedEffectClause, duratio
         def.duration = Some(duration.clone());
         link = def.sub_ability.as_deref_mut();
     }
+}
+
+/// CR 608.2c + CR 303.4f + CR 707.2: "for each <host>, create a token that's a
+/// copy of that <attachment> attached to that <host noun>" (Three Dog, Galaxy
+/// News DJ). The copied object is ONE object named by an earlier instruction —
+/// its noun ("Aura") is not the iterated population's ("creature") — while the
+/// host is each iterated member. So this is a loop over the hosts
+/// (`repeat_for: ObjectCount`, each repetition's member bound to the
+/// `attach_to: ParentTarget` slot) copying the chain's tracked object, not the
+/// per-member copy that [`try_parse_for_each_copy_token_source`] builds when the
+/// copied noun names the population (Arna Kennerüd, Skycaptain).
+#[inline(never)]
+fn try_parse_for_each_host_copy_token(
+    text: &str,
+    lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let text = strip_leading_sequence_connector(text).trim();
+    let lower = strip_leading_sequence_connector(lower).trim();
+    let (body_lower, population_lower) = preceded(
+        tag::<_, _, OracleError<'_>>("for each "),
+        terminated(take_until(", "), tag(", ")),
+    )
+    .parse(lower)
+    .ok()?;
+    let population = parse_for_each_object_filter_clause_with_context(population_lower, ctx)?;
+    let body = text[text.len() - body_lower.len()..].trim_end_matches('.');
+    let body_lower = body_lower.trim_end_matches('.');
+    let (host_lower, copy_lower) = terminated(
+        take_until::<_, _, OracleError<'_>>(" attached to that "),
+        tag(" attached to that "),
+    )
+    .parse(body_lower)
+    .ok()?;
+    let copied_lower = preceded(
+        take_until::<_, _, OracleError<'_>>("copy of that "),
+        tag("copy of that "),
+    )
+    .parse(copy_lower)
+    .ok()?
+    .0;
+    let names_population = |noun: &str| {
+        let Ok((_, TargetFilter::Typed(noun))) =
+            all_consuming(nom_target::parse_type_phrase).parse(noun)
+        else {
+            return None;
+        };
+        let TargetFilter::Typed(population) = &population else {
+            return None;
+        };
+        Some(
+            !noun.type_filters.is_empty()
+                && noun
+                    .type_filters
+                    .iter()
+                    .all(|ty| population.type_filters.contains(ty)),
+        )
+    };
+    // The host is the iterated member; the copied object is something else.
+    if !names_population(host_lower)? || names_population(copied_lower)? {
+        return None;
+    }
+    let mut body_ctx = ctx.clone_throwaway();
+    let copy_original = &body[..copy_lower.len()];
+    let Effect::CopyTokenOf {
+        target: TargetFilter::ParentTarget,
+        owner: TargetFilter::Controller,
+        source_filter: None,
+        enters_attacking,
+        attack_destination,
+        tapped,
+        count,
+        extra_keywords,
+        additional_modifications,
+        attach_to: None,
+    } = token::try_parse_token(copy_lower, copy_original, &mut body_ctx)?
+    else {
+        return None;
+    };
+    ctx.pending_repeat_for = Some(QuantityExpr::Ref {
+        qty: QuantityRef::ObjectCount { filter: population },
+    });
+    Some(parsed_clause(Effect::CopyTokenOf {
+        // CR 608.2c: "that <attachment>" is the object the earlier instruction
+        // acted on — the chain's tracked set, which the per-host rebinding of
+        // `ParentTarget` cannot shadow.
+        target: TargetFilter::TrackedSet {
+            id: TrackedSetId(0),
+        },
+        owner: TargetFilter::Controller,
+        source_filter: None,
+        enters_attacking,
+        attack_destination,
+        tapped,
+        count,
+        extra_keywords,
+        additional_modifications,
+        attach_to: Some(TargetFilter::ParentTarget),
+    }))
 }
 
 fn try_parse_for_each_copy_token_source(
@@ -18324,6 +18596,9 @@ fn parse_effect_clause_inner_with_damage_context(
         return clause;
     }
     if let Some(clause) = try_parse_for_each_target_attached_token(text, &lower, ctx) {
+        return clause;
+    }
+    if let Some(clause) = try_parse_for_each_host_copy_token(text, &lower, ctx) {
         return clause;
     }
     if let Some(clause) = try_parse_for_each_copy_token_source(text, &lower, ctx) {
@@ -23002,6 +23277,7 @@ fn player_filter_reads_chain_local_result(filter: &PlayerFilter) -> bool {
         | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -62284,6 +62560,60 @@ fn normalize_graveyard_card_cast_permission_grant(def: &mut AbilityDefinition) {
     }
 }
 
+/// CR 603.12: a reflexive "whenever <event> this way" watcher that ends an
+/// ability's instructions triggers on every matching event the earlier
+/// instructions produced while the ability resolved (Explosion of Riches:
+/// "Whenever a card is drawn this way" counts each card drawn while it was
+/// resolving). Those events can close in separate batches — each player's
+/// "may draw" choice is its own action — so a watcher created at its printed
+/// position would miss them. It is installed before the first instruction
+/// instead; with nothing after it in the chain, it observes exactly the
+/// events of the instructions it refers to, and the engine ends it when the
+/// resolution's batch closes.
+fn hoist_terminal_reflexive_watcher(def: &mut AbilityDefinition) {
+    fn is_terminal_watcher(def: &AbilityDefinition) -> bool {
+        def.sub_ability.is_none()
+            && def.else_ability.is_none()
+            && def.condition.is_none()
+            && !def.optional
+            && def.sub_link == SubAbilityLink::SequentialSibling
+            && matches!(
+                &*def.effect,
+                Effect::CreateDelayedTrigger {
+                    condition: DelayedTriggerCondition::WheneverEvent {
+                        expiry: WheneverEventExpiry::Reflexive,
+                        ..
+                    },
+                    ..
+                }
+            )
+    }
+    if def.modal.is_some() || def.sub_ability.is_none() {
+        return;
+    }
+    let mut parent = &mut *def;
+    while parent
+        .sub_ability
+        .as_deref()
+        .is_some_and(|sub| sub.sub_ability.is_some())
+    {
+        parent = parent.sub_ability.as_deref_mut().expect("checked above");
+    }
+    if !parent
+        .sub_ability
+        .as_deref()
+        .is_some_and(is_terminal_watcher)
+    {
+        return;
+    }
+    let watcher = *parent.sub_ability.take().expect("checked above");
+    let mut first = std::mem::replace(def, watcher);
+    def.sub_link = first.sub_link;
+    def.description = first.description.take();
+    first.sub_link = SubAbilityLink::SequentialSibling;
+    def.sub_ability = Some(Box::new(first));
+}
+
 pub(crate) fn lower_ability_ir(ir: &AbilityIr) -> AbilityDefinition {
     lower_ability_ir_with_provenance(ir).value
 }
@@ -62299,6 +62629,7 @@ pub(crate) fn lower_ability_ir_with_provenance(
     );
     attach_die_result_branches_before_finalization(&mut def, &ir.die_results);
     finalize_effect_chain(&mut def);
+    hoist_terminal_reflexive_watcher(&mut def);
     // CR 601.2a + CR 113.6b: "<cards> in your graveyard gain 'You may cast this
     // card from your graveyard'" grants a GRAVEYARD permission; see the helper.
     normalize_graveyard_card_cast_permission_grant(&mut def);

@@ -230,7 +230,8 @@ pub(crate) fn players_for_filter(
             .collect(),
         // CR 608.2k + CR 608.2h + CR 109.4: the trigger event object's controller.
         // Delegates to the single scope authority (`matches_player_scope`).
-        PlayerFilter::TriggeringSourceController => state
+        PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController => state
             .players
             .iter()
             .filter(|player| !player.is_eliminated)

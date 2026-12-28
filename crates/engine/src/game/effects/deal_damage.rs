@@ -7113,7 +7113,8 @@ fn collect_matching_players(
                         .is_some_and(|pid| pid == p.id),
                     // CR 608.2k + CR 608.2h + CR 109.4: the trigger event object's
                     // controller. Delegates to the single scope authority.
-                    PlayerFilter::TriggeringSourceController => {
+                    PlayerFilter::TriggeringSourceController
+                    | PlayerFilter::TriggeringSpellTargetController => {
                         crate::game::effects::matches_player_scope(
                             state,
                             p.id,
@@ -7591,7 +7592,8 @@ fn collect_each_player_damage<'a>(
                         .is_some_and(|pid| pid == p.id),
                     // CR 608.2k + CR 608.2h + CR 109.4: the trigger event object's
                     // controller. Delegates to the single scope authority.
-                    PlayerFilter::TriggeringSourceController => {
+                    PlayerFilter::TriggeringSourceController
+                    | PlayerFilter::TriggeringSpellTargetController => {
                         crate::game::effects::matches_player_scope(
                             state,
                             p.id,

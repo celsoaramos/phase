@@ -2896,6 +2896,9 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
         // Must render distinctly from the triggering player and from the
         // parent target's controller: each names a different player.
         PlayerFilter::TriggeringSourceController => "the triggering object's controller",
+        PlayerFilter::TriggeringSpellTargetController => {
+            "the controller of the triggering spell's target"
+        }
         PlayerFilter::OpponentOtherThanTriggering => "each other opponent",
         PlayerFilter::OpponentOfTriggeringPlayer => "each of that player's opponents",
         PlayerFilter::OpponentOfTriggeringPlayerNotAttacked => {
@@ -6547,6 +6550,9 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
         }
         ContinuousModification::GrantAllTriggeredAbilitiesOf { source } => {
             format!("grant all triggered abilities of {}", fmt_target(source))
+        }
+        ContinuousModification::GrantKeywordsOfKind { kind, source } => {
+            format!("grant each {kind:?} ability of {}", fmt_target(source))
         }
         ContinuousModification::GrantTrigger { .. } => "grant trigger".into(),
         ContinuousModification::GrantReplacement { .. } => "grant replacement".into(),
@@ -14221,6 +14227,10 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
         // CR 608.2h: resolved by `matches_player_scope` through
         // `targeting::event_referent_controller`.
         PlayerFilter::TriggeringSourceController => ("TriggeringSourceController", Handled),
+        // CR 115.1: resolved by `matches_player_scope` from the triggering spell's targets.
+        PlayerFilter::TriggeringSpellTargetController => {
+            ("TriggeringSpellTargetController", Handled)
+        }
         PlayerFilter::OpponentOtherThanTriggering => ("OpponentOtherThanTriggering", Handled),
         PlayerFilter::OpponentOfTriggeringPlayer => ("OpponentOfTriggeringPlayer", Handled),
         // CR 506.2 + CR 508.6: count-only filter resolved by `resolve_player_count`

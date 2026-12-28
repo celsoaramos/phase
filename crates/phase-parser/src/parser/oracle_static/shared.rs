@@ -1136,6 +1136,7 @@ fn continuous_modification_dynamic_quantity_mut(
         | ContinuousModification::GrantAbility { .. }
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::GrantTrigger { .. }
         | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
@@ -2712,16 +2713,85 @@ fn per_keyword_conditional_grants(
     keywords
         .into_iter()
         .map(|ki| {
+            let family = unqualified_keyword_family(&ki);
             let filter = presence_filter_for(ki.clone());
-            StaticDefinition::continuous()
+            let def = StaticDefinition::continuous()
                 .affected(subject.clone())
                 .modifications(vec![ContinuousModification::AddKeyword { keyword: ki }])
                 .condition(StaticCondition::IsPresent {
                     filter: Some(filter),
                 })
-                .description(description.to_string())
+                .description(description.to_string());
+            match family {
+                Some(kind) => keyword_family_grant(&def, kind).unwrap_or(def),
+                None => def,
+            }
         })
         .collect()
+}
+
+/// CR 702.14a + CR 702.16a: an unqualified family word in a keyword list
+/// ("landwalk", "protection") names no single keyword — a landwalk needs its land
+/// type and a protection its quality — so the list's keyword parser leaves it as
+/// `Keyword::Unknown`. Returns the family it names.
+pub(crate) fn unqualified_keyword_family(keyword: &Keyword) -> Option<KeywordKind> {
+    let Keyword::Unknown(name) = keyword else {
+        return None;
+    };
+    let lower = name.to_lowercase();
+    let (_, family) = all_consuming(alt((
+        value(
+            KeywordKind::Landwalk,
+            tag::<_, _, OracleError<'_>>("landwalk"),
+        ),
+        value(KeywordKind::Protection, tag("protection")),
+    )))
+    .parse(lower.as_str())
+    .ok()?;
+    Some(family)
+}
+
+/// CR 611.3a + CR 613.1f: the family form of one per-keyword gated grant of a
+/// "the same is true for <list>" line. `template` grants one keyword while a
+/// matching object WITH that keyword is present; for a family word the grant is
+/// every keyword of that family the matching objects have
+/// (`GrantKeywordsOfKind`), gated on one of them having any. `None` when the
+/// template has no keyword-gated presence condition to rewrite.
+pub(crate) fn keyword_family_grant(
+    template: &StaticDefinition,
+    kind: KeywordKind,
+) -> Option<StaticDefinition> {
+    fn to_kind(filter: &mut TargetFilter, kind: KeywordKind) -> bool {
+        match filter {
+            TargetFilter::Typed(typed) => {
+                let mut rewrote = false;
+                for prop in &mut typed.properties {
+                    if let FilterProp::WithKeyword { .. } = prop {
+                        *prop = FilterProp::HasKeywordKind { value: kind };
+                        rewrote = true;
+                    }
+                }
+                rewrote
+            }
+            TargetFilter::And { filters } | TargetFilter::Or { filters } => filters
+                .iter_mut()
+                .fold(false, |rewrote, filter| to_kind(filter, kind) || rewrote),
+            _ => false,
+        }
+    }
+    let mut def = template.clone();
+    let Some(StaticCondition::IsPresent {
+        filter: Some(filter),
+    }) = def.condition.as_mut()
+    else {
+        return None;
+    };
+    if !to_kind(filter, kind) {
+        return None;
+    }
+    let source = filter.clone();
+    def.modifications = vec![ContinuousModification::GrantKeywordsOfKind { kind, source }];
+    Some(def)
 }
 
 /// CR 607.2a: linked abilities identify cards exiled with this permanent.

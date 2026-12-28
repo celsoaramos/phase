@@ -2943,6 +2943,7 @@ pub(crate) fn continuous_modification_dynamic_quantity(
         | ContinuousModification::GrantAbility { .. }
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::GrantTrigger { .. }
         // A granted object-hosted replacement carries no `QuantityExpr`
         // magnitude — its `execute` (ChangeZone→Exile) has no dynamic value.
@@ -12529,7 +12530,8 @@ pub(crate) fn player_count_matching_ids(
                     // CR 608.2k + CR 608.2h + CR 109.4: the trigger event object's
                     // controller. Delegates to the single-authority predicate in
                     // `matches_player_scope`.
-                    PlayerFilter::TriggeringSourceController => {
+                    PlayerFilter::TriggeringSourceController
+                    | PlayerFilter::TriggeringSpellTargetController => {
                         crate::game::effects::matches_player_scope(
                             state, p.id, filter, controller, source_id,
                         )

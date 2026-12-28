@@ -80,6 +80,17 @@ fn copy_retarget_object(
             .objects
             .contains_key(&ability.source_id)
             .then_some(ability.source_id),
+        // CR 607.2d + CR 707.10e: "The copy targets the chosen creature"
+        // (Beamsplitter Mage, Exterminator Magmarch) — the permanent the
+        // ability chose earlier in its resolution and remembered on its source.
+        TargetFilter::ChosenCard => {
+            let ctx = FilterContext::from_ability(ability);
+            state
+                .battlefield
+                .iter()
+                .copied()
+                .find(|&id| matches_target_filter(state, id, target, &ctx))
+        }
         _ => {
             crate::game::targeting::resolve_event_context_targets(state, target, ability.source_id)
                 .into_iter()

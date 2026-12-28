@@ -62002,6 +62002,7 @@ fn until_end_of_next_turn_whenever_sets_the_trigger_end_boundary() {
                 expiry: WheneverEventExpiry::UntilControllersNextTurn {
                     after: TurnGate::AfterCreationTurn,
                     ends: NextTurnExpiryBoundary::End,
+                    ..
                 },
                 ..
             },
@@ -62009,6 +62010,81 @@ fn until_end_of_next_turn_whenever_sets_the_trigger_end_boundary() {
         }
     ));
     assert_eq!(def.duration, None);
+}
+
+/// CR 508.5 + CR 603.7b: a delayed trigger whose window is the defending
+/// player's next turn, written "<effect> whenever <event>" (Nuka-Nuke
+/// Launcher): the expiry names the defending player's turn, the event's "they"
+/// is that player, and the effect's "that player" is the caster.
+#[test]
+fn defending_players_next_turn_window_with_trailing_whenever() {
+    use crate::types::ability::{NextTurnExpiryBoundary, NextTurnOwner, TurnGate};
+
+    for (text, ends) in [
+        (
+            "Until the end of defending player's next turn, that player gets two rad counters whenever they cast a spell.",
+            NextTurnExpiryBoundary::End,
+        ),
+        (
+            "Until defending player\u{2019}s next turn, that player gets two rad counters whenever that player casts a spell.",
+            NextTurnExpiryBoundary::Start,
+        ),
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::CreateDelayedTrigger {
+            condition: DelayedTriggerCondition::WheneverEvent { trigger, expiry },
+            effect,
+            ..
+        } = def.effect.as_ref()
+        else {
+            panic!("{text}: expected a WheneverEvent delayed trigger, got {:?}", def.effect);
+        };
+        assert_eq!(
+            *expiry,
+            WheneverEventExpiry::UntilControllersNextTurn {
+                after: TurnGate::AfterCreationTurn,
+                ends,
+                turn_of: NextTurnOwner::DefendingPlayer,
+            },
+            "{text}"
+        );
+        assert_eq!(trigger.mode, TriggerMode::SpellCast, "{text}");
+        assert_eq!(
+            trigger.valid_target,
+            Some(TargetFilter::PlayerMatching {
+                player: Box::new(PlayerFilter::DefendingPlayer),
+            }),
+            "{text}"
+        );
+        assert!(
+            matches!(
+                effect.effect.as_ref(),
+                Effect::GivePlayerCounter {
+                    target: TargetFilter::TriggeringPlayer,
+                    ..
+                }
+            ),
+            "{text}: {:?}",
+            effect.effect
+        );
+        assert_eq!(def.duration, None, "{text}");
+    }
+}
+
+/// The trailing "whenever" order is read only behind a stated duration: a
+/// bare "<effect> whenever <event>" sentence stays out of the delayed-trigger
+/// path.
+#[test]
+fn trailing_whenever_without_a_stated_duration_is_not_a_delayed_trigger() {
+    let def = parse_effect_chain(
+        "You get two rad counters whenever you cast a spell.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        !matches!(def.effect.as_ref(), Effect::CreateDelayedTrigger { .. }),
+        "{:?}",
+        def.effect
+    );
 }
 
 #[test]
@@ -84512,6 +84588,7 @@ fn player_filter_has_chosen_color(pf: &PlayerFilter) -> bool {
         | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -128625,4 +128702,116 @@ fn owner_chosen_counted_look_binds_from_among_them_to_the_shown_cards() {
         .properties
         .iter()
         .any(|prop| matches!(prop, FilterProp::InTrackedSet { .. })));
+}
+
+/// CR 608.2c + CR 303.4f + CR 707.2: "for each <host>, create a token that's a
+/// copy of that <attachment> attached to that <host noun>" (Three Dog, Galaxy
+/// News DJ) loops over the hosts and copies the earlier instruction's object;
+/// when the copied noun names the population (Arna Kennerüd, Skycaptain) the
+/// copies are of each member instead.
+#[test]
+fn for_each_host_copy_token_copies_the_tracked_object_onto_each_member() {
+    let def = parse_effect_chain(
+        "For each other attacking creature you control, create a token that's a copy of \
+         that Aura attached to that creature.",
+        AbilityKind::Spell,
+    );
+    let Effect::CopyTokenOf {
+        target,
+        source_filter,
+        attach_to,
+        ..
+    } = &*def.effect
+    else {
+        panic!("expected CopyTokenOf, got {:?}", def.effect);
+    };
+    assert!(
+        matches!(target, TargetFilter::TrackedSet { .. }),
+        "{target:?}"
+    );
+    assert_eq!(*source_filter, None);
+    assert_eq!(*attach_to, Some(TargetFilter::ParentTarget));
+    let Some(QuantityExpr::Ref {
+        qty: QuantityRef::ObjectCount {
+            filter: TargetFilter::Typed(hosts),
+        },
+    }) = &def.repeat_for
+    else {
+        panic!("expected a host loop, got {:?}", def.repeat_for);
+    };
+    assert_eq!(hosts.type_filters, vec![TypeFilter::Creature]);
+    assert!(hosts
+        .properties
+        .iter()
+        .any(|prop| matches!(prop, FilterProp::Attacking { .. })));
+    assert!(hosts.properties.contains(&FilterProp::Another));
+
+    let member_copy = parse_effect_chain(
+        "For each nontoken permanent attached to it, create a token that's a copy of that \
+         permanent attached to that creature.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(
+            &*member_copy.effect,
+            Effect::CopyTokenOf {
+                source_filter: Some(_),
+                ..
+            }
+        ),
+        "{:?}",
+        member_copy.effect
+    );
+    assert_eq!(member_copy.repeat_for, None);
+}
+
+/// CR 603.12 + CR 121.1: "Whenever a card is drawn this way" (Explosion of
+/// Riches) is a multi-fire reflexive watcher over every player's draws, scoped
+/// to the creating resolution (`WheneverEventExpiry::Reflexive`). Ending the
+/// chain, it is installed before the first instruction so draws delivered
+/// across each player's "may draw" choice still reach it. A "this turn"
+/// watcher keeps its printed position and turn-long expiry.
+#[test]
+fn whenever_drawn_this_way_is_a_reflexive_watcher_installed_first() {
+    let def = parse_effect_chain(
+        "Draw a card, then each other player may draw a card. Whenever a card is drawn this way, ~ deals 5 damage to target opponent chosen at random from among your opponents.",
+        AbilityKind::Spell,
+    );
+    let Effect::CreateDelayedTrigger {
+        condition: DelayedTriggerCondition::WheneverEvent { trigger, expiry },
+        ..
+    } = &*def.effect
+    else {
+        panic!("watcher first, got {:?}", def.effect);
+    };
+    assert_eq!(trigger.mode, TriggerMode::Drawn);
+    assert_eq!(trigger.valid_target, None, "every player's draws");
+    assert_eq!(*expiry, WheneverEventExpiry::Reflexive);
+    let first = def.sub_ability.as_deref().expect("the draws follow");
+    assert!(matches!(&*first.effect, Effect::Draw { .. }));
+    assert_eq!(first.sub_link, SubAbilityLink::SequentialSibling);
+    let others = first.sub_ability.as_deref().expect("each other player");
+    assert!(matches!(&*others.effect, Effect::Draw { .. }));
+    assert!(others.optional);
+    assert!(
+        others.sub_ability.is_none(),
+        "the watcher moved, not copied"
+    );
+
+    let control = parse_effect_chain(
+        "Draw a card. Whenever a creature dies this turn, you gain 1 life.",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(&*control.effect, Effect::Draw { .. }));
+    let Some(Effect::CreateDelayedTrigger {
+        condition: DelayedTriggerCondition::WheneverEvent { expiry, .. },
+        ..
+    }) = control.sub_ability.as_deref().map(|sub| &*sub.effect)
+    else {
+        panic!(
+            "this-turn watcher after the draw, got {:?}",
+            control.sub_ability
+        );
+    };
+    assert_eq!(*expiry, WheneverEventExpiry::EndOfTurn);
 }

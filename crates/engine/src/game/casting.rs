@@ -26337,6 +26337,7 @@ fn transient_preserves_cast_offer_targets(
             | AddKeyword { .. }
             | GrantAllActivatedAbilitiesOf { .. }
             | GrantAllTriggeredAbilitiesOf { .. }
+            | GrantKeywordsOfKind { .. }
             | GrantTrigger { .. }
             | GrantReplacement { .. }
             | RemoveAllAbilities { .. }
@@ -40809,6 +40810,7 @@ fn player_filter_reads_chosen_target(filter: &PlayerFilter, read: TargetRead) ->
         | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked

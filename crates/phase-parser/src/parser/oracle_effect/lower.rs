@@ -6387,6 +6387,11 @@ fn effect_mentions_chosen_card(effect: &Effect) -> bool {
                     .any(|s| s.affected.as_ref().is_some_and(filter_tree_has_chosen_card))
         }
         Effect::CreateDelayedTrigger { effect, .. } => chain_references_chosen_card(effect),
+        // CR 707.10e: "The copy targets the chosen creature".
+        Effect::CopySpell {
+            retarget: crate::types::ability::CopyRetargetPermission::RetargetTo { target },
+            ..
+        } => filter_tree_has_chosen_card(target),
         _ => false,
     }
 }
@@ -10096,6 +10101,7 @@ fn strip_performed_action_this_way_clause(
         | PlayerFilter::SourceChosenPlayers { .. }
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -18037,6 +18043,7 @@ fn apply_where_x_continuous_modification(
         | ContinuousModification::GrantAbility { .. }
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
@@ -18212,6 +18219,7 @@ fn rebind_target_anaphor_continuous_modification(
         | ContinuousModification::GrantAbility { .. }
         | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantKeywordsOfKind { .. }
         | ContinuousModification::GrantTrigger { .. }
         | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }

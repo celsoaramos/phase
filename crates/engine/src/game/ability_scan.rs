@@ -7245,7 +7245,8 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
         // Engine classification: the twin of `TargetFilter::TriggeringSourceController`
         // (same axes). It reads the event object's controller, not the "that
         // player" of a per-player instance, so `that_player` stays false.
-        PlayerFilter::TriggeringSourceController => Axes {
+        PlayerFilter::TriggeringSourceController
+        | PlayerFilter::TriggeringSpellTargetController => Axes {
             event: true,
             sibling: SiblingReads::None,
             projected: false,
@@ -9257,7 +9258,8 @@ fn scan_continuous_modification(m: &ContinuousModification, mode: ScanMode) -> A
             cap: None,
             kind: _,
         }
-        | ContinuousModification::GrantAllTriggeredAbilitiesOf { source } => Axes::CONSERVATIVE.or(
+        | ContinuousModification::GrantAllTriggeredAbilitiesOf { source }
+        | ContinuousModification::GrantKeywordsOfKind { source, .. } => Axes::CONSERVATIVE.or(
             scan_target_filter(source, FilterReadContext::SnapshotOrEvent, mode),
         ),
         ContinuousModification::AddStaticMode { mode: static_mode } => {

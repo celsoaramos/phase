@@ -40472,3 +40472,921 @@ fn octomancer_gifts_an_octopus_and_copies_it_at_the_end_step() {
 fn octomancer_without_the_promise_creates_nothing() {
     assert_eq!(octomancer(false), ([0, 0, 0], [0, 0, 0]));
 }
+
+// ---------------------------------------------------------------------------
+// Gift of Doom — "As this Aura is turned face up, you may attach it to a
+// creature." (CR 614.1e + CR 708.11 + CR 303.4k)
+// ---------------------------------------------------------------------------
+
+const GIFT_OF_DOOM: &str = "Enchant creature\nEnchanted creature has deathtouch and indestructible.\nMorph—Sacrifice another creature. (You may cast this card face down as a 2/2 creature for {3}. Turn it face up any time for its morph cost.)\nAs this Aura is turned face up, you may attach it to a creature.";
+
+/// P0 conjura Gift of Doom virado para baixo e o vira para cima sacrificando
+/// Doomed Bear. P0 também tem Ally Bear; P1 tem Veiled Beast (hexproof).
+/// `accept` responde ao "you may"; `pick_opponents` escolhe a Veiled Beast em
+/// vez da Ally Bear. Devolve (a lista oferecida, zona do Gift, a quem está
+/// preso, Ally Bear tem deathtouch e indestrutível).
+fn gift_of_doom_flip(
+    accept: bool,
+    pick_opponents: bool,
+) -> (Vec<ObjectId>, Zone, Option<ObjectId>, bool) {
+    use engine::types::ability::EffectKind;
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let fodder = s.add_creature(P0, "Doomed Bear", 2, 2).id();
+    let ally = s.add_creature(P0, "Ally Bear", 2, 2).id();
+    let beast = s
+        .add_creature_from_oracle(P1, "Veiled Beast", 3, 3, "Hexproof")
+        .id();
+    let gift = s
+        .add_enchantment_to_hand_from_oracle(P0, "Gift of Doom", "")
+        .with_subtypes(vec!["Aura"])
+        .from_oracle_text_with_keywords(&["Enchant", "Morph"], GIFT_OF_DOOM)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![engine::types::mana::ManaCostShard::Black],
+            generic: 4,
+        })
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 3]);
+    let card_id = runner.state().objects[&gift].card_id;
+    runner
+        .act(GameAction::PlayFaceDown {
+            object_id: gift,
+            card_id,
+        })
+        .expect("conjura virado para baixo por {3}");
+    resolve_stack(&mut runner);
+    assert!(
+        runner.state().objects[&gift].face_down,
+        "entrou virado para baixo"
+    );
+    runner
+        .act(GameAction::TurnFaceUp {
+            object_id: gift,
+            x: 0,
+        })
+        .expect("vira para cima pelo custo de metamorfose");
+    let host = if pick_opponents { beast } else { ally };
+    let mut offered = Vec::new();
+    for _ in 0..24 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::PayCost { .. } => GameAction::SelectCards {
+                cards: vec![fodder],
+            },
+            WaitingFor::ReplacementChoice { .. } => GameAction::ChooseReplacement {
+                index: usize::from(!accept),
+            },
+            WaitingFor::EffectZoneChoice {
+                cards,
+                effect_kind: EffectKind::Attach,
+                ..
+            } => {
+                offered = cards;
+                GameAction::SelectCards { cards: vec![host] }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("pergunta inesperada: {other:?}"),
+        };
+        runner.act(action).expect("resposta aceita");
+    }
+    let st = runner.state();
+    let obj = &st.objects[&gift];
+    let ally_obj = &st.objects[&ally];
+    offered.sort();
+    (
+        offered,
+        obj.zone,
+        obj.attached_to.and_then(|a| a.as_object()),
+        ally_obj.has_keyword(&Keyword::Deathtouch)
+            && ally_obj.has_keyword(&Keyword::Indestructible),
+    )
+}
+
+/// CR 708.11 + CR 303.4k: as Gift of Doom is turned face up its controller may
+/// attach it to a creature; the choice offers every creature the Aura could
+/// enchant face up (not Gift of Doom itself) and the host gains its abilities.
+#[test]
+fn gift_of_doom_attaches_itself_as_it_is_turned_face_up() {
+    let (offered, zone, attached, granted) = gift_of_doom_flip(true, false);
+    assert_eq!(
+        offered.len(),
+        2,
+        "Ally Bear and Veiled Beast are offered: {offered:?}"
+    );
+    assert_eq!(zone, Zone::Battlefield);
+    assert!(attached.is_some(), "Gift of Doom is attached");
+    assert!(
+        granted,
+        "enchanted creature has deathtouch and indestructible"
+    );
+}
+
+/// CR 303.4k + CR 115.1d: the host is chosen, not targeted, so an opponent's
+/// hexproof creature is a legal choice.
+#[test]
+fn gift_of_doom_may_choose_a_hexproof_creature() {
+    let (_, zone, attached, granted) = gift_of_doom_flip(true, true);
+    assert_eq!(zone, Zone::Battlefield);
+    assert!(attached.is_some());
+    assert!(!granted, "Ally Bear is not the enchanted creature");
+}
+
+/// CR 704.5m: declining leaves the Aura unattached, so it is put into its
+/// owner's graveyard.
+#[test]
+fn gift_of_doom_declined_goes_to_the_graveyard() {
+    let (offered, zone, attached, _) = gift_of_doom_flip(false, false);
+    assert!(offered.is_empty(), "no host was offered");
+    assert_eq!(zone, Zone::Graveyard);
+    assert_eq!(attached, None);
+}
+
+// ---------------------------------------------------------------------------
+// Nuka-Nuke Launcher — gatilho atrasado que vigia o jogador defensor até o fim
+// do próximo turno dele.
+// ---------------------------------------------------------------------------
+
+const NUKA_NUKE_LAUNCHER: &str = "Equipped creature gets +3/+0 and has intimidate. (It can't be blocked except by artifact creatures and/or creatures that share a color with it.)\nWhenever equipped creature attacks, until the end of defending player's next turn, that player gets two rad counters whenever they cast a spell.\nEquip {3}";
+
+fn nuka_rad(runner: &GameRunner, player: PlayerId) -> u32 {
+    let kind = engine::types::player::PlayerCounterKind::Rad;
+    runner.state().players[player.0 as usize].player_counter(&kind)
+}
+
+/// Passa a prioridade até `who` tê-la na etapa `phase` do turno de `active`.
+fn pass_until_priority(runner: &mut GameRunner, active: PlayerId, phase: Phase, who: PlayerId) {
+    for _ in 0..400 {
+        let st = runner.state();
+        if st.active_player == active
+            && st.phase == phase
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { player } if player == who)
+        {
+            return;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::DeclareAttackers { .. } => {
+                runner.declare_attackers(&[]).expect("não ataca");
+            }
+            other => panic!("parada inesperada: {other:?}"),
+        }
+    }
+    panic!("não chegou à prioridade de {who:?} em {phase:?} do turno de {active:?}");
+}
+
+/// `who` conjura `spell` (instantâneo sem custo) e ele resolve.
+fn nuka_cast_and_resolve(runner: &mut GameRunner, spell: ObjectId) {
+    assert!(try_cast(runner, spell), "conjura");
+    for _ in 0..12 {
+        if runner.state().stack.is_empty() {
+            return;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    panic!("a pilha não esvaziou");
+}
+
+/// Três jogadores (P0, P1, P2, nessa ordem de turno). O urso de P0, equipado,
+/// ataca `defender`. Devolve o cenário com o gatilho de ataque resolvido e os
+/// instantâneos de P1 e P2 na mão.
+fn nuka_nuke_launcher(defender: PlayerId) -> (GameRunner, Vec<ObjectId>, ObjectId) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    let launcher = s
+        .add_artifact_from_oracle(P0, "Nuka-Nuke Launcher", "")
+        .with_subtypes(vec!["Equipment"])
+        .from_oracle_text_with_keywords(&["Equip"], NUKA_NUKE_LAUNCHER)
+        .id();
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    for player in [P0, P1, PlayerId(2)] {
+        for _ in 0..8 {
+            s.add_card_to_library_top(player, "Island");
+        }
+    }
+    let p1_spells = (0..3)
+        .map(|_| {
+            s.add_spell_to_hand_from_oracle(P1, "Pensamento", true, "Draw a card.")
+                .id()
+        })
+        .collect();
+    let p2_spell = s
+        .add_spell_to_hand_from_oracle(PlayerId(2), "Ideia", true, "Draw a card.")
+        .id();
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), launcher, bear);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bear, AttackTarget::Player(defender))])
+        .expect("ataca");
+    for _ in 0..8 {
+        if runner.state().stack.is_empty() {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    (runner, p1_spells, p2_spell)
+}
+
+/// CR 508.5 + CR 603.7b: o jogador defensor (P1) ganha dois marcadores de
+/// radiação por mágica que conjura, no turno do ataque e no próximo turno
+/// dele; a mágica de outro jogador (P2) não conta.
+#[test]
+fn nuka_nuke_launcher_irradiates_the_defending_player_through_their_next_turn() {
+    let (mut runner, p1_spells, p2_spell) = nuka_nuke_launcher(P1);
+    assert_eq!(
+        runner.state().delayed_triggers.len(),
+        1,
+        "gatilho atrasado criado"
+    );
+
+    pass_until_priority(&mut runner, P0, Phase::DeclareAttackers, P1);
+    nuka_cast_and_resolve(&mut runner, p1_spells[0]);
+    assert_eq!(nuka_rad(&runner, P1), 2, "P1 conjurou no turno do ataque");
+
+    pass_until_priority(&mut runner, P0, Phase::DeclareAttackers, PlayerId(2));
+    nuka_cast_and_resolve(&mut runner, p2_spell);
+    assert_eq!(
+        nuka_rad(&runner, PlayerId(2)),
+        0,
+        "P2 não é o jogador defensor"
+    );
+    assert_eq!(nuka_rad(&runner, P1), 2);
+
+    pass_until_priority(&mut runner, P1, Phase::Upkeep, P1);
+    nuka_cast_and_resolve(&mut runner, p1_spells[1]);
+    assert_eq!(
+        nuka_rad(&runner, P1),
+        4,
+        "P1 conjurou no próprio turno seguinte"
+    );
+
+    // CR 514.2: o prazo acaba no fim do turno de P1; no turno de P2 já não há
+    // gatilho, e a mágica de P1 não dá marcador.
+    pass_until_priority(&mut runner, PlayerId(2), Phase::Upkeep, P1);
+    assert!(
+        runner.state().delayed_triggers.is_empty(),
+        "expirou no fim do turno de P1"
+    );
+    let before = nuka_rad(&runner, P1);
+    nuka_cast_and_resolve(&mut runner, p1_spells[2]);
+    assert_eq!(nuka_rad(&runner, P1), before);
+}
+
+/// Controle: quem é atacado é P2; as mágicas de P1 não dão marcador, e o
+/// gatilho dura até o fim do turno de P2, não do turno de P1.
+#[test]
+fn nuka_nuke_launcher_watches_only_the_player_it_attacked() {
+    let (mut runner, p1_spells, p2_spell) = nuka_nuke_launcher(PlayerId(2));
+    pass_until_priority(&mut runner, P0, Phase::DeclareAttackers, P1);
+    nuka_cast_and_resolve(&mut runner, p1_spells[0]);
+    assert_eq!(nuka_rad(&runner, P1), 0, "P1 não é o jogador defensor");
+
+    pass_until_priority(&mut runner, P1, Phase::Upkeep, P1);
+    nuka_cast_and_resolve(&mut runner, p1_spells[1]);
+    assert_eq!(nuka_rad(&runner, P1), 0);
+    assert_eq!(
+        runner.state().delayed_triggers.len(),
+        1,
+        "o prazo é o turno de P2"
+    );
+
+    pass_until_priority(&mut runner, PlayerId(2), Phase::Upkeep, PlayerId(2));
+    nuka_cast_and_resolve(&mut runner, p2_spell);
+    assert_eq!(
+        nuka_rad(&runner, PlayerId(2)),
+        2,
+        "P2 conjurou no próprio turno seguinte"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Vesuvan Shapeshifter — cópia ao entrar ou ao ser virado para cima, até ser
+// virado para baixo.
+// ---------------------------------------------------------------------------
+
+const VESUVAN_SHAPESHIFTER: &str = "As this creature enters or is turned face up, you may choose another creature on the battlefield. If you do, until this creature is turned face down, it becomes a copy of that creature, except it has \"At the beginning of your upkeep, you may turn this creature face down.\"\nMorph {1}{U}";
+
+/// Responde às perguntas até a pilha esvaziar: aceita (ou recusa) a réplica,
+/// escolhe `model` como a criatura copiada e aceita os gatilhos opcionais.
+/// Devolve as criaturas oferecidas para cópia.
+fn vesuvan_answer(runner: &mut GameRunner, accept: bool, model: ObjectId) -> Vec<ObjectId> {
+    let mut offered = Vec::new();
+    for _ in 0..24 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::ReplacementChoice { .. } => GameAction::ChooseReplacement {
+                index: usize::from(!accept),
+            },
+            WaitingFor::CopyTargetChoice { valid_targets, .. } => {
+                offered = valid_targets;
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(model)),
+                }
+            }
+            WaitingFor::ChooseObjectsSelection { eligible, .. } => {
+                offered = eligible
+                    .iter()
+                    .filter_map(|target| match target {
+                        TargetRef::Object(id) => Some(*id),
+                        TargetRef::Player(_) => None,
+                    })
+                    .collect();
+                GameAction::SelectTargets {
+                    targets: vec![TargetRef::Object(model)],
+                }
+            }
+            WaitingFor::ChooseFromZoneChoice { cards, .. } => {
+                offered = cards;
+                GameAction::SelectCards { cards: vec![model] }
+            }
+            WaitingFor::AlternativeCastChoice { .. } => GameAction::ChooseAlternativeCast {
+                choice: engine::types::actions::AlternativeCastDecision::Normal,
+            },
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("pergunta inesperada: {other:?}"),
+        };
+        runner.act(action).expect("resposta aceita");
+    }
+    offered.sort();
+    offered
+}
+
+/// P0 tem o Vesuvan na mão e um 1/1 "Isca"; P1 tem um 2/2 voador "Drake".
+fn vesuvan_setup() -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bait = s.add_creature(P0, "Isca", 1, 1).id();
+    let drake = s.add_creature_from_oracle(P1, "Drake", 2, 2, "Flying").id();
+    let vesuvan = s
+        .add_creature_to_hand_from_oracle(P0, "Vesuvan Shapeshifter", 0, 0, "")
+        .with_subtypes(vec!["Shapeshifter"])
+        .from_oracle_text_with_keywords(&["Morph"], VESUVAN_SHAPESHIFTER)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue, ManaCostShard::Blue],
+            generic: 1,
+        })
+        .id();
+    for player in [P0, P1] {
+        for _ in 0..6 {
+            s.add_card_to_library_top(player, "Island");
+        }
+    }
+    let runner = s.build();
+    (runner, vesuvan, drake, bait)
+}
+
+fn is_copy_of_drake(runner: &GameRunner, vesuvan: ObjectId) -> bool {
+    use engine::types::keywords::Keyword;
+    let obj = &runner.state().objects[&vesuvan];
+    obj.name == "Drake" && obj.power == Some(2) && obj.has_keyword(&Keyword::Flying)
+}
+
+/// CR 614.1c + CR 707.9: conjurado normalmente, o Vesuvan entra como cópia da
+/// criatura escolhida (qualquer outra criatura do campo de batalha).
+#[test]
+fn vesuvan_shapeshifter_enters_as_a_copy() {
+    let (mut runner, vesuvan, drake, bait) = vesuvan_setup();
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::Blue, ManaType::Blue, ManaType::Colorless],
+    );
+    assert!(try_cast(&mut runner, vesuvan), "conjura");
+    let offered = vesuvan_answer(&mut runner, true, drake);
+    let mut expected = vec![drake, bait];
+    expected.sort();
+    assert_eq!(offered, expected);
+    flush_layers(&mut runner);
+    assert!(is_copy_of_drake(&runner, vesuvan), "é cópia do Drake");
+}
+
+/// Controle: recusando a cópia, ele é um 0/0 e morre.
+#[test]
+fn vesuvan_shapeshifter_declining_the_copy_leaves_a_zero_zero() {
+    let (mut runner, vesuvan, drake, _) = vesuvan_setup();
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::Blue, ManaType::Blue, ManaType::Colorless],
+    );
+    assert!(try_cast(&mut runner, vesuvan), "conjura");
+    vesuvan_answer(&mut runner, false, drake);
+    assert_eq!(runner.state().objects[&vesuvan].zone, Zone::Graveyard);
+}
+
+/// CR 708.11: conjurado virado para baixo e virado para cima por {1}{U}, ele
+/// pode se tornar cópia de outra criatura ao ser virado para cima.
+#[test]
+fn vesuvan_shapeshifter_copies_as_it_is_turned_face_up() {
+    let (mut runner, vesuvan, drake, bait) = vesuvan_setup();
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 3]);
+    let card_id = runner.state().objects[&vesuvan].card_id;
+    runner
+        .act(GameAction::PlayFaceDown {
+            object_id: vesuvan,
+            card_id,
+        })
+        .expect("conjura virado para baixo");
+    resolve_stack(&mut runner);
+    assert!(runner.state().objects[&vesuvan].face_down);
+    give_mana(&mut runner, 0, &[ManaType::Blue, ManaType::Colorless]);
+    runner
+        .act(GameAction::TurnFaceUp {
+            object_id: vesuvan,
+            x: 0,
+        })
+        .expect("vira para cima");
+    let offered = vesuvan_answer(&mut runner, true, drake);
+    let mut expected = vec![drake, bait];
+    expected.sort();
+    assert_eq!(offered, expected, "outra criatura: não ele mesmo");
+    flush_layers(&mut runner);
+    assert!(!runner.state().objects[&vesuvan].face_down);
+    assert!(is_copy_of_drake(&runner, vesuvan), "é cópia do Drake");
+}
+
+/// CR 611.2a + CR 708.2a: no começo da manutenção seguinte ele se vira para
+/// baixo pela habilidade que a cópia lhe deu, e a cópia acaba; virado para
+/// cima de novo, recusando a nova cópia, é um 0/0 e morre.
+#[test]
+fn vesuvan_shapeshifter_copy_ends_when_it_is_turned_face_down() {
+    let (mut runner, vesuvan, drake, _) = vesuvan_setup();
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::Blue, ManaType::Blue, ManaType::Colorless],
+    );
+    assert!(try_cast(&mut runner, vesuvan), "conjura");
+    vesuvan_answer(&mut runner, true, drake);
+    flush_layers(&mut runner);
+    assert!(is_copy_of_drake(&runner, vesuvan));
+
+    for _ in 0..200 {
+        let st = runner.state();
+        if st.active_player == P0 && st.turn_number > 1 && st.phase == Phase::Upkeep {
+            break;
+        }
+        let action = match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DeclareAttackers { .. } => {
+                runner.declare_attackers(&[]).expect("não ataca");
+                continue;
+            }
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("não bloqueia");
+                continue;
+            }
+            other => panic!("parada inesperada: {other:?}"),
+        };
+        runner.act(action).expect("passa");
+    }
+    vesuvan_answer(&mut runner, true, drake);
+    flush_layers(&mut runner);
+    assert!(
+        runner.state().objects[&vesuvan].face_down,
+        "virou para baixo"
+    );
+    assert_eq!(runner.state().objects[&vesuvan].power, Some(2));
+
+    give_mana(&mut runner, 0, &[ManaType::Blue, ManaType::Colorless]);
+    runner
+        .act(GameAction::TurnFaceUp {
+            object_id: vesuvan,
+            x: 0,
+        })
+        .expect("vira para cima");
+    vesuvan_answer(&mut runner, false, drake);
+    assert_eq!(
+        runner.state().objects[&vesuvan].zone,
+        Zone::Graveyard,
+        "sem a cópia antiga, é um 0/0"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Three Dog, Galaxy News DJ — sacrifica a Aura e cria uma cópia dela anexada a
+// cada outra criatura atacante.
+// ---------------------------------------------------------------------------
+
+const THREE_DOG: &str = "Whenever you attack, you may pay {2} and sacrifice an Aura attached to Three Dog. When you sacrifice an Aura this way, for each other attacking creature you control, create a token that's a copy of that Aura attached to that creature.";
+
+/// P0 ataca com o Three Dog (encantado pela "Bênção", +2/+2) e mais duas
+/// criaturas; uma terceira criatura fica em casa. Devolve o runner depois da
+/// resposta ao gatilho (`accept`), já com a pilha vazia.
+fn three_dog(accept: bool) -> (GameRunner, ObjectId, [ObjectId; 3], ObjectId) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let dog = s
+        .add_creature_from_oracle(P0, "Three Dog, Galaxy News DJ", 1, 5, "")
+        .with_subtypes(vec!["Human", "Bard"])
+        .from_oracle_text(THREE_DOG)
+        .id();
+    let blessing = s
+        .add_enchantment_from_oracle(P0, "Bênção", "")
+        .with_subtypes(vec!["Aura"])
+        .from_oracle_text("Enchant creature\nEnchanted creature gets +2/+2.")
+        .id();
+    let first = s.add_creature(P0, "Urso", 2, 2).id();
+    let second = s.add_creature(P0, "Lobo", 3, 3).id();
+    let home = s.add_creature(P0, "Sentinela", 1, 1).id();
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), blessing, dog);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (dog, AttackTarget::Player(P1)),
+            (first, AttackTarget::Player(P1)),
+            (second, AttackTarget::Player(P1)),
+        ])
+        .expect("ataca");
+    // A reserva de mana esvazia entre etapas: os {2} chegam na declaração.
+    give_mana(&mut runner, 0, &[ManaType::Colorless, ManaType::Colorless]);
+    for _ in 0..24 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect { accept },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("pergunta inesperada: {other:?}"),
+        };
+        runner.act(action).expect("resposta aceita");
+    }
+    (runner, blessing, [first, second, home], dog)
+}
+
+fn aura_copies_on(runner: &GameRunner, host: ObjectId) -> Vec<ObjectId> {
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|obj| {
+            obj.is_token
+                && obj.name == "Bênção"
+                && obj.zone == Zone::Battlefield
+                && obj.attached_to == Some(engine::game::game_object::AttachTarget::Object(host))
+        })
+        .map(|obj| obj.id)
+        .collect()
+}
+
+/// CR 603.12 + CR 608.2c + CR 303.4f: pagando {2} e sacrificando a Aura, cada
+/// outra criatura atacante recebe uma cópia dela; a que não ataca e o próprio
+/// Three Dog, não.
+#[test]
+fn three_dog_copies_the_sacrificed_aura_onto_each_other_attacker() {
+    let (mut runner, blessing, [first, second, home], dog) = three_dog(true);
+    flush_layers(&mut runner);
+    assert_eq!(runner.state().objects[&blessing].zone, Zone::Graveyard);
+    for host in [first, second] {
+        assert_eq!(
+            aura_copies_on(&runner, host).len(),
+            1,
+            "uma cópia em {host:?}"
+        );
+    }
+    assert!(
+        aura_copies_on(&runner, home).is_empty(),
+        "quem não ataca fica sem"
+    );
+    assert!(aura_copies_on(&runner, dog).is_empty());
+    assert_eq!(runner.state().objects[&first].power, Some(4));
+    assert_eq!(runner.state().objects[&second].toughness, Some(5));
+}
+
+/// Controle: recusando o pagamento, a Aura fica e nenhuma cópia é criada.
+#[test]
+fn three_dog_declined_keeps_the_aura_and_makes_no_copies() {
+    let (runner, blessing, [first, second, _], dog) = three_dog(false);
+    assert_eq!(runner.state().objects[&blessing].zone, Zone::Battlefield);
+    assert_eq!(
+        runner.state().objects[&blessing].attached_to,
+        Some(engine::game::game_object::AttachTarget::Object(dog))
+    );
+    assert!(aura_copies_on(&runner, first).is_empty());
+    assert!(aura_copies_on(&runner, second).is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// Cairn Wanderer — cada travessia e cada proteção que uma carta de criatura em
+// um cemitério tenha.
+// ---------------------------------------------------------------------------
+
+const CAIRN_WANDERER: &str = "Changeling (This card is every creature type.)\nAs long as a creature card with flying is in a graveyard, this creature has flying. The same is true for fear, first strike, double strike, deathtouch, haste, landwalk, lifelink, protection, reach, trample, shroud, and vigilance.";
+
+/// CR 702.14a + CR 702.16a + CR 613.1f: com um voador, um "swampwalk" e um
+/// "protection from red" nos cemitérios, o Cairn Wanderer tem voar, travessia
+/// do pântano e proteção contra vermelho — e nenhuma outra travessia. Quando a
+/// carta com travessia sai do cemitério, ele perde só a travessia.
+#[test]
+fn cairn_wanderer_has_each_landwalk_and_protection_in_graveyards() {
+    use engine::types::keywords::{Keyword, ProtectionTarget};
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let cairn = s
+        .add_creature_from_oracle(P0, "Cairn Wanderer", 4, 4, "")
+        .with_subtypes(vec!["Shapeshifter"])
+        .from_oracle_text_with_keywords(&["Changeling"], CAIRN_WANDERER)
+        .id();
+    s.add_creature_to_graveyard(P1, "Voador", 1, 1)
+        .from_oracle_text_with_keywords(&["Flying"], "Flying");
+    let walker = s
+        .add_creature_to_graveyard(P1, "Andarilho", 2, 2)
+        .from_oracle_text_with_keywords(&["Swampwalk"], "Swampwalk")
+        .id();
+    s.add_creature_to_graveyard(P0, "Guardião", 2, 2)
+        .from_oracle_text_with_keywords(&["Protection"], "Protection from red");
+    let mut runner = s.build();
+    flush_layers(&mut runner);
+    let swampwalk = Keyword::Landwalk("Swamp".to_string());
+    let red = Keyword::Protection(ProtectionTarget::Color(ManaColor::Red));
+    let obj = &runner.state().objects[&cairn];
+    assert!(obj.has_keyword(&Keyword::Flying));
+    assert!(obj.keywords.contains(&swampwalk), "{:?}", obj.keywords);
+    assert!(obj.keywords.contains(&red), "{:?}", obj.keywords);
+    assert!(!obj
+        .keywords
+        .contains(&Keyword::Landwalk("Forest".to_string())));
+    assert!(!obj.has_keyword(&Keyword::Trample));
+
+    let mut events = Vec::new();
+    engine::game::zones::move_to_zone(runner.state_mut(), walker, Zone::Exile, &mut events);
+    flush_layers(&mut runner);
+    let obj = &runner.state().objects[&cairn];
+    assert!(!obj.keywords.contains(&swampwalk), "{:?}", obj.keywords);
+    assert!(obj.keywords.contains(&red));
+}
+
+/// CR 702.14c: a travessia do pântano emprestada do cemitério funciona — com
+/// um Pântano do defensor, o Cairn Wanderer não pode ser bloqueado; sem a
+/// carta com travessia no cemitério (controle), o mesmo bloqueio é legal.
+#[test]
+fn cairn_wanderer_borrowed_swampwalk_makes_it_unblockable() {
+    assert!(
+        cairn_block_refused(true),
+        "travessia do pântano impede o bloqueio"
+    );
+    assert!(!cairn_block_refused(false), "sem a travessia, bloqueia");
+}
+
+fn cairn_block_refused(walker_in_graveyard: bool) -> bool {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let cairn = s
+        .add_creature_from_oracle(P0, "Cairn Wanderer", 4, 4, "")
+        .with_subtypes(vec!["Shapeshifter"])
+        .from_oracle_text_with_keywords(&["Changeling"], CAIRN_WANDERER)
+        .id();
+    if walker_in_graveyard {
+        s.add_creature_to_graveyard(P1, "Andarilho", 2, 2)
+            .from_oracle_text_with_keywords(&["Swampwalk"], "Swampwalk");
+    }
+    s.add_land(P1, "Swamp").with_subtypes(vec!["Swamp"]);
+    let blocker = s.add_creature(P1, "Muralha", 0, 6).id();
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(cairn, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..8 {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareBlockers { .. }
+        ) {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    runner.declare_blockers(&[(blocker, cairn)]).is_err()
+}
+
+// ---------------------------------------------------------------------------
+// Explosion of Riches — cada carta comprada dessa forma dispara 5 de dano num
+// oponente sorteado.
+// ---------------------------------------------------------------------------
+
+const EXPLOSION_OF_RICHES: &str = "Draw a card, then each other player may draw a card. Whenever a card is drawn this way, Explosion of Riches deals 5 damage to target opponent chosen at random from among your opponents.";
+
+/// Quatro jogadores; P0 conjura o Explosion of Riches e cada outro jogador
+/// aceita ou recusa comprar conforme `accepts` (P1, P2, P3). Devolve o dano
+/// total sofrido pelos oponentes, a vida de P0, as cartas compradas por
+/// jogador, se sobrou algum gatilho atrasado e se o motor pediu para ordenar
+/// gatilhos simultâneos (só há o que ordenar com mais de um na pilha).
+fn explosion_of_riches(accepts: [bool; 3]) -> (i32, i32, [usize; 4], bool, bool) {
+    let mut s = GameScenario::new_n_player(4, 7);
+    s.at_phase(Phase::PreCombatMain);
+    for p in [P0, P1, P2, P3] {
+        for i in 0..3 {
+            s.add_card_to_library_top(p, &format!("Fundo {} {i}", p.0));
+        }
+    }
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Explosion of Riches", false, EXPLOSION_OF_RICHES)
+        .id();
+    let mut runner = s.build();
+    let hands_before: Vec<usize> = (0..4)
+        .map(|p| runner.state().players[p].hand.len())
+        .collect();
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::Red,
+            ManaType::Red,
+            ManaType::Red,
+            ManaType::Red,
+            ManaType::Red,
+            ManaType::Red,
+        ],
+    );
+    let _ = runner.cast(spell).commit();
+    let mut triggers_ordered = false;
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect {
+                        accept: accepts[player.0 as usize - 1],
+                    })
+                    .expect("decide comprar");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::OrderTriggers { .. } => {
+                triggers_ordered = true;
+                let order = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ordem legal");
+                runner.act(order).expect("ordena");
+            }
+            other => panic!("espera inesperada: {other:?}"),
+        }
+    }
+    let damage: i32 = (1..4).map(|p| 20 - runner.state().players[p].life).sum();
+    let mut drawn = [0usize; 4];
+    for (p, slot) in drawn.iter_mut().enumerate() {
+        let now = runner.state().players[p].hand.len();
+        // P0 perdeu da mão o próprio Explosion of Riches.
+        *slot = now + usize::from(p == 0) - hands_before[p];
+    }
+    (
+        damage,
+        runner.state().players[0].life,
+        drawn,
+        !runner.state().delayed_triggers.is_empty(),
+        triggers_ordered,
+    )
+}
+
+/// CR 603.12 + CR 121.1: P0 compra, P1 e P2 aceitam, P3 recusa — três cartas
+/// compradas dessa forma, três gatilhos de 5 de dano em oponentes sorteados
+/// (15 no total), nada em P0, e o gatilho não sobrevive à resolução.
+#[test]
+fn explosion_of_riches_deals_five_per_card_drawn_this_way() {
+    let (damage, life, drawn, lingering, ordered) = explosion_of_riches([true, true, false]);
+    assert!(
+        ordered,
+        "três habilidades disparadas separadas, postas na pilha"
+    );
+    assert_eq!(drawn, [1, 1, 1, 0]);
+    assert_eq!(damage, 15);
+    assert_eq!(life, 20);
+    assert!(!lingering, "o gatilho reflexivo acaba com a resolução");
+}
+
+/// CR 603.12: se ninguém mais compra, só a compra de P0 dispara (5 de dano).
+#[test]
+fn explosion_of_riches_with_no_other_draws_deals_five() {
+    let (damage, life, drawn, lingering, _) = explosion_of_riches([false, false, false]);
+    assert_eq!(drawn, [1, 0, 0, 0]);
+    assert_eq!(damage, 5);
+    assert_eq!(life, 20);
+    assert!(!lingering);
+}
+
+const EXTERMINATOR_MAGMARCH: &str = "Whenever you cast an instant or sorcery spell that targets only a single nonland permanent an opponent controls, if another opponent controls one or more nonland permanents that spell could target, choose one of those permanents. Copy that spell. The copy targets the chosen permanent.\n{1}{B}: Regenerate this creature.";
+const BEAMSPLITTER_MAGE: &str = "Whenever you cast an instant or sorcery spell that targets only this creature, if you control one or more other creatures that spell could target, choose one of those creatures. Copy that spell. The copy targets the chosen creature.";
+
+/// Passa a prioridade até a pilha esvaziar; qualquer outra espera (escolha de
+/// permanente, ordem de gatilhos) é respondida com a primeira ação legal.
+fn resolve_stack_choosing_first(runner: &mut GameRunner) {
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    panic!("a pilha não esvaziou");
+}
+
+/// Mesa de 3: P0 tem o Exterminator Magmarch e conjura Murder na criatura de
+/// P1. A segunda criatura é de P2 (outro oponente) ou do próprio P1.
+/// Devolve se a vítima e a segunda criatura continuam no campo de batalha.
+fn exterminator_magmarch(second_is_another_opponents: bool) -> (bool, bool) {
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature(P0, "Exterminator Magmarch", 5, 3)
+        .from_oracle_text_with_keywords(&["Regenerate"], EXTERMINATOR_MAGMARCH);
+    let victim = s.add_creature(P1, "Vítima", 2, 2).id();
+    let second_owner = if second_is_another_opponents {
+        PlayerId(2)
+    } else {
+        P1
+    };
+    let second = s.add_creature(second_owner, "Segunda", 2, 2).id();
+    let murder = s
+        .add_spell_to_hand_from_oracle(P0, "Murder", true, "Destroy target creature.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    cast_with_target(&mut runner, murder, TargetRef::Object(victim)).expect("conjura Murder");
+    resolve_stack_choosing_first(&mut runner);
+    let st = runner.state();
+    (
+        st.battlefield.contains(&victim),
+        st.battlefield.contains(&second),
+    )
+}
+
+/// CR 603.4 + CR 707.10e: a criatura de P2, outro oponente, pode ser alvo do
+/// Murder; a cópia a destrói junto com a vítima de P1.
+#[test]
+fn exterminator_magmarch_copies_at_another_opponents_permanent() {
+    assert_eq!(exterminator_magmarch(true), (false, false));
+}
+
+/// CR 603.4: se só o oponente do alvo original tem permanentes, a condição é
+/// falsa e não há cópia: a segunda criatura de P1 fica.
+#[test]
+fn exterminator_magmarch_ignores_the_targeted_opponents_other_permanents() {
+    assert_eq!(exterminator_magmarch(false), (false, true));
+}
+
+/// P0 tem a Beamsplitter Mage (e um aliado 1/1, se `with_ally`) e conjura
+/// Giant Growth mirando `target_mage` (a Maga) ou o aliado. Devolve o poder
+/// da Maga e o do aliado.
+fn beamsplitter_mage(with_ally: bool, target_mage: bool) -> (i32, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let mage = s
+        .add_creature_from_oracle(P0, "Beamsplitter Mage", 2, 2, BEAMSPLITTER_MAGE)
+        .id();
+    let ally = with_ally.then(|| s.add_creature(P0, "Aliado", 1, 1).id());
+    let growth = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Giant Growth",
+            true,
+            "Target creature gets +3/+3 until end of turn.",
+        )
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let target = if target_mage {
+        mage
+    } else {
+        ally.expect("aliado")
+    };
+    cast_with_target(&mut runner, growth, TargetRef::Object(target)).expect("conjura");
+    resolve_stack_choosing_first(&mut runner);
+    let st = runner.state();
+    let power = |id: ObjectId| st.objects[&id].power.unwrap_or(0);
+    (power(mage), ally.map_or(0, power))
+}
+
+/// CR 603.4 + CR 707.10e: mirando só a Maga, a cópia mira o aliado.
+#[test]
+fn beamsplitter_mage_copies_the_spell_at_another_creature() {
+    assert_eq!(beamsplitter_mage(true, true), (5, 4));
+}
+
+/// CR 603.4: sem outra criatura que a mágica possa mirar, não há cópia; e uma
+/// mágica que mira o aliado não dispara a Maga.
+#[test]
+fn beamsplitter_mage_needs_another_creature_and_to_be_the_only_target() {
+    assert_eq!(beamsplitter_mage(false, true), (5, 0));
+    assert_eq!(beamsplitter_mage(true, false), (2, 4));
+}

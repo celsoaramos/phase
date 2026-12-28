@@ -415,6 +415,7 @@ fn season_bold_delayed_damage_lasts_through_its_controllers_next_turn() {
                 expiry: WheneverEventExpiry::UntilControllersNextTurn {
                     ends: NextTurnExpiryBoundary::End,
                     after: TurnGate::AfterCreationTurn,
+                    ..
                 },
                 ..
             },
@@ -447,6 +448,7 @@ fn season_bold_delayed_damage_lasts_through_its_controllers_next_turn() {
                 expiry: WheneverEventExpiry::UntilControllersNextTurn {
                     ends: NextTurnExpiryBoundary::End,
                     after: TurnGate::After(floor),
+                    ..
                 },
                 ..
             } if floor == creation_turn

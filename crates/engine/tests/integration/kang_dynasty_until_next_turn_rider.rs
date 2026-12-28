@@ -75,6 +75,7 @@ fn chapter_rider_parses_until_next_turn_expiry_and_parent_target() {
         WheneverEventExpiry::UntilControllersNextTurn {
             after: TurnGate::AfterCreationTurn,
             ends: engine::types::ability::NextTurnExpiryBoundary::Start,
+            turn_of: engine::types::ability::NextTurnOwner::Controller,
         },
         "'until your next turn' → WheneverEventExpiry::UntilControllersNextTurn"
     );
@@ -133,6 +134,7 @@ fn until_next_turn_delayed_trigger_relocates_duration_to_expiry_across_class() {
         WheneverEventExpiry::UntilControllersNextTurn {
             after: TurnGate::AfterCreationTurn,
             ends: engine::types::ability::NextTurnExpiryBoundary::Start,
+            turn_of: engine::types::ability::NextTurnOwner::Controller,
         },
         "sig1: 'until your next turn' must land on the expiry"
     );
@@ -159,6 +161,7 @@ fn until_next_turn_delayed_trigger_relocates_duration_to_expiry_across_class() {
         WheneverEventExpiry::UntilControllersNextTurn {
             after: TurnGate::AfterCreationTurn,
             ends: engine::types::ability::NextTurnExpiryBoundary::Start,
+            turn_of: engine::types::ability::NextTurnOwner::Controller,
         },
         "sig2: 'until your next turn' must STILL land on the expiry, not be shadowed \
          by the inner 'until end of turn'"
@@ -241,6 +244,7 @@ fn install_kang_rider(state: &mut GameState, source: engine::types::identifiers:
                 expiry: WheneverEventExpiry::UntilControllersNextTurn {
                     after: TurnGate::AfterCreationTurn,
                     ends: engine::types::ability::NextTurnExpiryBoundary::Start,
+                    turn_of: engine::types::ability::NextTurnOwner::Controller,
                 },
             },
             effect: Box::new(inner),
