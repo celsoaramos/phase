@@ -5903,6 +5903,9 @@ fn fmt_ability_condition(cond: &AbilityCondition) -> String {
         }
         AbilityCondition::DayNightIsNeither => "neither day nor night".into(),
         AbilityCondition::DayNightIs { state } => format!("it is {state:?}"),
+        AbilityCondition::SourceStatBecameThisWay { stat, value } => {
+            format!("its {stat:?} became {value} this way")
+        }
         AbilityCondition::AbilityUseCountThisTurn {
             tally,
             comparator,
@@ -13113,6 +13116,7 @@ fn extract_ability_condition_features(
         | AbilityCondition::DayNightIsNeither
         | AbilityCondition::DayNightIs { .. }
         | AbilityCondition::AbilityUseCountThisTurn { .. }
+        | AbilityCondition::SourceStatBecameThisWay { .. }
         | AbilityCondition::SourceLacksKeyword { .. }
         | AbilityCondition::ScopedPlayerMatches { .. }
         | AbilityCondition::ChosenLabelIs { .. } => {}
@@ -13630,6 +13634,8 @@ fn condition_feature(cond: &AbilityCondition) -> (&'static str, FeatureSupport) 
         AbilityCondition::DayNightIs { .. } => ("DayNightIs", Handled),
         // CR 603.4: Per-ability per-turn resolution counter — handled by evaluate_condition.
         AbilityCondition::AbilityUseCountThisTurn { .. } => ("AbilityUseCountThisTurn", Handled),
+        // CR 603.12: the event of a "when its power becomes N this way" reflexive.
+        AbilityCondition::SourceStatBecameThisWay { .. } => ("SourceStatBecameThisWay", Handled),
         AbilityCondition::CostPaidObjectMatchesFilter { .. } => {
             ("CostPaidObjectMatchesFilter", Handled)
         }

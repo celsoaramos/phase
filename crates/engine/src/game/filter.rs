@@ -4676,6 +4676,7 @@ pub(crate) fn rebind_declared_groups_in_condition(
         | AbilityCondition::DayNightIsNeither
         | AbilityCondition::DayNightIs { .. }
         | AbilityCondition::AbilityUseCountThisTurn { .. }
+        | AbilityCondition::SourceStatBecameThisWay { .. }
         | AbilityCondition::ChosenLabelIs { .. }
         | AbilityCondition::SourceLacksKeyword { .. }
         // `PlayerScope` endpoints name no declared groups (no rebind target).
@@ -13328,6 +13329,12 @@ fn resolve_filter_threshold(
             },
         ),
     }
+}
+
+/// CR 208.1: the permanent's current value of `stat`; `None` when it has no power/toughness.
+pub(crate) fn current_pt_stat(obj: &GameObject, stat: PtStat) -> Option<i32> {
+    (obj.power.is_some() && obj.toughness.is_some())
+        .then(|| pt_value_from_pair(stat, obj.power, obj.toughness))
 }
 
 fn pt_value_from_pair(stat: PtStat, power: Option<i32>, toughness: Option<i32>) -> i32 {
