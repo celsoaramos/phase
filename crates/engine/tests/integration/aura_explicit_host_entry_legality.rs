@@ -32,11 +32,12 @@
 //! ("return any number of Aura cards from your graveyard to the battlefield
 //! attached to creatures you control") with the Attach host rewritten. Academy
 //! Researchers ("When this creature enters, you may put an Aura card from your
-//! hand onto the battlefield attached to this creature.") and Stormkeld
-//! Curator ("When Stormkeld Curator enters, you may put any number of Aura
-//! cards from your graveyard and/or hand onto the battlefield attached to
-//! it.") print this shape, but their parse drops the host today, so no printed
-//! card's parse reaches it outside an iteration. Liberated Livestock ("For
+//! hand onto the battlefield attached to this creature.") and Bruna, Light of
+//! Alabaster (whose self host is played in `mf_cobertura_20261228_jog29.rs`)
+//! now reach it on their parse; Stormkeld Curator ("When Stormkeld Curator
+//! enters, you may put any number of Aura cards from your graveyard and/or hand
+//! onto the battlefield attached to it.") prints it, but its parse still drops
+//! the bare "it" host. Liberated Livestock ("For
 //! each of those tokens, you may put an Aura card from your hand and/or
 //! graveyard onto the battlefield attached to it.") reaches the same seam
 //! inside its per-token iteration; its end-to-end rows live in
@@ -1006,8 +1007,9 @@ fn invincible_iron_man_put_artifact_enters_unattached() {
 
 // ---------------------------------------------------------------------------
 // Synthetic shape: a specified (context-reference) host on a standalone
-// untargeted pick. Printed on Academy Researchers and Stormkeld Curator, whose
-// parse drops the host today; Liberated Livestock reaches the same seam inside
+// untargeted pick. Printed on Academy Researchers and Bruna, whose self host
+// now parses, and on Stormkeld Curator, whose bare "it" host the parse still
+// drops; Liberated Livestock reaches the same seam inside
 // its per-token iteration (its rows live in `liberated_livestock_token_run.rs`
 // and run on its parse).
 // ---------------------------------------------------------------------------

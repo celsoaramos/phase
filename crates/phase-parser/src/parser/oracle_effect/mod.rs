@@ -71289,6 +71289,27 @@ fn parse_effect_chain_ir_body(
                 prev.boundary = Some(ClauseBoundary::Sentence);
             }
         }
+        // CR 608.2c: likewise in "you may A and you may B" (Bruna, Light of
+        // Alabaster) each "may" scopes its own instruction: B restates "you may",
+        // so declining A leaves B to be decided on its own.
+        let printed_comma_before = chunk_idx
+            .checked_sub(1)
+            .and_then(|prev_idx| chunks.get(prev_idx))
+            .is_some_and(|prev_chunk| prev_chunk.boundary_after == Some(ClauseBoundary::Comma));
+        if printed_comma_before
+            && is_optional
+            && opponent_may_scope.is_none()
+            && player_scope.is_none()
+        {
+            if let Some(prev) = builder.last_mut().filter(|prev| {
+                prev.is_optional
+                    && prev.opponent_may_scope.is_none()
+                    && prev.player_scope.is_none()
+                    && prev.boundary == Some(ClauseBoundary::Comma)
+            }) {
+                prev.boundary = Some(ClauseBoundary::Sentence);
+            }
+        }
         // CR 608.2c: a subjectless conjugated verb ("draws", not the imperative
         // "draw") continues the previous chunk's subject.
         let continues_elided_subject = leading_subject_application.is_none()
@@ -75357,20 +75378,111 @@ pub(super) struct PutZoneChangeParts {
     pub(super) attach_host: Option<TargetFilter>,
 }
 
+/// How the host of a put's "attached to <host>" tail is worded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PutAttachHostWord {
+    /// The bare pronoun "it", bound by the context (an iterated member, or the
+    /// source an instruction or source gate just named).
+    Pronoun,
+    /// A self-reference ("~", "this creature", "this permanent"): the source.
+    SelfReference,
+}
+
 /// CR 303.4i + CR 608.2c: the post-destination tail "[tapped] [under your
-/// control] attached to it" of a put-onto-the-battlefield clause, consumed to
-/// the end of the clause. Only the bare pronoun "it" is recognized; a named
-/// host ("attached to this creature") is not.
-fn parse_put_attached_to_iterated_member_tail(after_lower: &str) -> bool {
+/// control] attached to <host>" of a put-onto-the-battlefield clause, consumed
+/// to the end of the clause, where the host is the bare pronoun "it" or a
+/// self-reference.
+fn parse_put_attached_to_host_tail(after_lower: &str) -> Option<PutAttachHostWord> {
     (
         opt(tag::<_, _, OracleError<'_>>(" tapped")),
         opt(tag(" under your control")),
-        preceded(tag(" attached to "), tag("it")),
+        preceded(tag(" attached to "), parse_put_attach_host_word),
         opt(tag(".")),
         eof,
     )
         .parse(after_lower)
-        .is_ok()
+        .ok()
+        .map(|(_, (_, _, host, _, _))| host)
+}
+
+/// The host word of an "attached to <host>" phrase: "it" or a self-reference.
+fn parse_put_attach_host_word(input: &str) -> OracleResult<'_, PutAttachHostWord> {
+    alt((
+        value(PutAttachHostWord::Pronoun, tag("it")),
+        value(
+            PutAttachHostWord::SelfReference,
+            alt((tag("~"), tag("this creature"), tag("this permanent"))),
+        ),
+    ))
+    .parse(input)
+}
+
+/// CR 303.4f + CR 701.3a: "put onto the battlefield attached to <host> <cards>
+/// [from <zones>]" — the card phrase shifted after a bare host (Bruna, Light of
+/// Alabaster: "put onto the battlefield attached to it any number of Aura cards
+/// that could enchant it from your graveyard and/or hand"). Rewritten to the
+/// canonical "put <cards> onto the battlefield attached to <host>" order the
+/// put parser reads; `None` for every other put.
+fn unshift_put_attach_host(tp: TextPair<'_>) -> Option<String> {
+    let (rest, (_, host, _)) = (
+        tag::<_, _, OracleError<'_>>("put onto the battlefield attached to "),
+        recognize(parse_put_attach_host_word),
+        tag(" "),
+    )
+        .parse(tp.lower)
+        .ok()?;
+    let (_, cards) = terminated(
+        nom::bytes::complete::take_while1(|c: char| c != '.'),
+        (opt(tag::<_, _, OracleError<'_>>(".")), eof),
+    )
+    .parse(rest)
+    .ok()?;
+    let cards_start = tp.lower.len() - rest.len();
+    let host_start = cards_start - " ".len() - host.len();
+    let original_host = &tp.original[host_start..host_start + host.len()];
+    let original_cards = &tp.original[cards_start..cards_start + cards.len()];
+    Some(format!(
+        "put {original_cards} onto the battlefield attached to {original_host}"
+    ))
+}
+
+/// CR 303.4: strip "that could enchant it" from a put's card phrase ("any
+/// number of Aura cards that could enchant it from your graveyard and/or hand"),
+/// leaving the type and zone phrases contiguous. `None` when it is absent.
+fn strip_could_enchant_host_pronoun(target_text: &str) -> Option<String> {
+    const PHRASE: &str = " that could enchant it";
+    let lower = target_text.to_ascii_lowercase();
+    let (offset, _, _) =
+        nom_primitives::scan_last_at_word_boundaries_with_offset(&lower, |input| {
+            terminated(
+                tag::<_, _, OracleError<'_>>(PHRASE.trim_start()),
+                peek(alt((eof, tag(" ")))),
+            )
+            .parse(input)
+        })?;
+    let start = offset.checked_sub(1)?;
+    let end = start + PHRASE.len();
+    Some(format!("{}{}", &target_text[..start], &target_text[end..]))
+}
+
+/// CR 303.4: add "could enchant <host>" to each typed leg of a put's card
+/// filter.
+fn with_can_enchant(target: TargetFilter, host: &TargetFilter) -> TargetFilter {
+    match target {
+        TargetFilter::Typed(mut typed) => {
+            typed.properties.push(FilterProp::CanEnchant {
+                target: Box::new(host.clone()),
+            });
+            TargetFilter::Typed(typed)
+        }
+        TargetFilter::Or { filters } => TargetFilter::Or {
+            filters: filters
+                .into_iter()
+                .map(|leg| with_can_enchant(leg, host))
+                .collect(),
+        },
+        other => other,
+    }
 }
 
 /// CR 109.5 + CR 400.1: a possessive origin phrase inside a put target span
@@ -75438,6 +75550,10 @@ fn try_parse_put_zone_change_parts(
     ctx: &ParseContext,
 ) -> Option<PutZoneChangeParts> {
     let tp = TextPair::new(text, lower);
+    if let Some(shifted) = unshift_put_attach_host(tp) {
+        let shifted_lower = shifted.to_lowercase();
+        return try_parse_put_zone_change_parts(&shifted_lower, &shifted, ctx);
+    }
     let (_, after_put_tp) = tp.split_at(4);
 
     for (needle, destination) in [
@@ -75568,6 +75684,12 @@ fn try_parse_put_zone_change_parts(
             };
             let pool_bound = plural_pool.is_some();
             let is_mass = is_mass || pool_bound;
+            // CR 303.4: "<Aura cards> that could enchant it" restricts the cards
+            // to those that can legally enchant the host this put names; the
+            // restriction is attached once the host is known (below).
+            let could_enchant_stripped = strip_could_enchant_host_pronoun(target_text);
+            let could_enchant_host = could_enchant_stripped.is_some();
+            let target_text: &str = could_enchant_stripped.as_deref().unwrap_or(target_text);
             let target = match plural_pool {
                 Some(pool) => pool,
                 None => {
@@ -75829,15 +75951,27 @@ fn try_parse_put_zone_change_parts(
             // when an instruction or a source gate just named it (Auratouched
             // Mage: "If ~ is still on the battlefield, put that Aura card onto
             // the battlefield attached to it").
+            // CR 303.4f + CR 201.5: a self-reference host ("attached to this
+            // creature", "attached to ~" — Academy Researchers, Danitha) is the
+            // source, whether or not an iteration is open.
             let attach_host = (destination == Zone::Battlefield)
-                .then(|| {
-                    ctx.iterated_member_ref.clone().or_else(|| {
+                .then(|| parse_put_attached_to_host_tail(after.lower))
+                .flatten()
+                .and_then(|host| match host {
+                    PutAttachHostWord::SelfReference => Some(TargetFilter::SelfRef),
+                    PutAttachHostWord::Pronoun => ctx.iterated_member_ref.clone().or_else(|| {
                         (ctx.object_pronoun_ref == Some(TargetFilter::SelfRef))
                             .then_some(TargetFilter::SelfRef)
-                    })
-                })
-                .flatten()
-                .filter(|_| parse_put_attached_to_iterated_member_tail(after.lower));
+                    }),
+                });
+            // CR 303.4: "that could enchant it" names the put's host; with no
+            // host to read it against, the restriction cannot be kept, so the
+            // put is not parsed here rather than parsed without it.
+            let target = match (attach_host.as_ref(), could_enchant_host) {
+                (Some(host), true) => with_can_enchant(target, host),
+                (None, true) => return None,
+                (_, false) => target,
+            };
             return Some(PutZoneChangeParts {
                 effect: Effect::ChangeZone {
                     actor: crate::types::ability::LibraryInstructionActor::Controller,
@@ -84679,29 +84813,36 @@ mod token_population_walk_tests {
         );
     }
 
-    /// CR 303.4i: the put host tail recognizes only the iteration member "it",
-    /// to the end of the clause.
+    /// CR 303.4i: the put host tail recognizes the pronoun "it" and a
+    /// self-reference, to the end of the clause.
     #[test]
-    fn put_attach_tail_recognizes_only_the_member_pronoun() {
+    fn put_attach_tail_recognizes_the_pronoun_and_self_references() {
         for tail in [
             " attached to it",
             " attached to it.",
             " tapped attached to it",
             " under your control attached to it",
         ] {
-            assert!(parse_put_attached_to_iterated_member_tail(tail), "{tail:?}");
+            assert_eq!(
+                parse_put_attached_to_host_tail(tail),
+                Some(PutAttachHostWord::Pronoun),
+                "{tail:?}"
+            );
+        }
+        for tail in [" attached to this creature", " attached to ~."] {
+            assert_eq!(
+                parse_put_attached_to_host_tail(tail),
+                Some(PutAttachHostWord::SelfReference),
+                "{tail:?}"
+            );
         }
         for tail in [
-            " attached to this creature",
             " attached to that token",
             " attached to its",
             " attached to it, then shuffle",
             "",
         ] {
-            assert!(
-                !parse_put_attached_to_iterated_member_tail(tail),
-                "{tail:?}"
-            );
+            assert!(parse_put_attached_to_host_tail(tail).is_none(), "{tail:?}");
         }
     }
 
@@ -84721,12 +84862,118 @@ mod token_population_walk_tests {
         };
         let bound = try_parse_put_zone_change_parts(&lower, text, &ctx).expect("the put parses");
         assert_eq!(bound.attach_host, Some(TargetFilter::ParentTarget));
-        // A self-reference host is never the iteration member.
+        // A self-reference host is never the iteration member: it is the source,
+        // with or without an iteration.
         let self_text =
             "put an Aura card from your hand onto the battlefield attached to this creature";
         let self_lower = self_text.to_lowercase();
-        let self_host =
-            try_parse_put_zone_change_parts(&self_lower, self_text, &ctx).expect("the put parses");
-        assert_eq!(self_host.attach_host, None);
+        for ctx in [ctx, ParseContext::default()] {
+            let self_host = try_parse_put_zone_change_parts(&self_lower, self_text, &ctx)
+                .expect("the put parses");
+            assert_eq!(self_host.attach_host, Some(TargetFilter::SelfRef));
+        }
+    }
+}
+
+#[cfg(test)]
+mod shifted_attach_operand_tests {
+    use super::*;
+    use crate::types::ability::SubAbilityLink;
+
+    fn put_parts(text: &str, ctx: &ParseContext) -> Option<PutZoneChangeParts> {
+        try_parse_put_zone_change_parts(&text.to_lowercase(), text, ctx)
+    }
+
+    /// CR 701.3a: "attach to it <Auras>" names the same two operands as
+    /// "attach <Auras> to it".
+    #[test]
+    fn host_first_attach_matches_the_canonical_order() {
+        let shifted = parse_effect_chain(
+            "Attach to it any number of Auras on the battlefield.",
+            AbilityKind::Spell,
+        );
+        let canonical = parse_effect_chain(
+            "Attach any number of Auras on the battlefield to it.",
+            AbilityKind::Spell,
+        );
+        assert!(
+            matches!(*shifted.effect, Effect::Attach { .. }),
+            "{shifted:?}"
+        );
+        assert_eq!(shifted.effect, canonical.effect);
+        // Reach guard: without a printed quantifier the shifted order is not
+        // read as an attachment phrase.
+        assert!(
+            imperative::parse_host_first_attach("attach to it auras on the battlefield").is_err()
+        );
+    }
+
+    /// CR 303.4f + CR 701.3a: "put onto the battlefield attached to <host>
+    /// <cards> from <zones>" is the canonical put with its card phrase shifted.
+    #[test]
+    fn shifted_put_matches_the_canonical_order() {
+        let ctx = ParseContext::default();
+        let shifted = put_parts(
+            "put onto the battlefield attached to this creature any number of Aura cards from your hand",
+            &ctx,
+        )
+        .expect("the shifted put parses");
+        let canonical = put_parts(
+            "put any number of Aura cards from your hand onto the battlefield attached to this creature",
+            &ctx,
+        )
+        .expect("the canonical put parses");
+        assert_eq!(shifted.effect, canonical.effect);
+        assert_eq!(shifted.attach_host, Some(TargetFilter::SelfRef));
+        assert_eq!(canonical.attach_host, Some(TargetFilter::SelfRef));
+    }
+
+    /// CR 303.4: "that could enchant it" restricts the cards to those that can
+    /// enchant the put's host; without a host the put is refused, never parsed
+    /// without the restriction.
+    #[test]
+    fn could_enchant_reads_the_put_host() {
+        let ctx = ParseContext::default();
+        let hosted = put_parts(
+            "put an Aura card that could enchant it from your hand onto the battlefield attached to this creature",
+            &ctx,
+        )
+        .expect("the put parses");
+        let Effect::ChangeZone {
+            target: TargetFilter::Typed(typed),
+            ..
+        } = &hosted.effect
+        else {
+            panic!("{:?}", hosted.effect);
+        };
+        assert!(typed.properties.contains(&FilterProp::CanEnchant {
+            target: Box::new(TargetFilter::SelfRef),
+        }));
+        assert!(put_parts(
+            "put an Aura card that could enchant it from your hand onto the battlefield",
+            &ctx,
+        )
+        .is_none());
+    }
+
+    /// CR 608.2c: in "you may A and you may B" the second "may" opens its own
+    /// instruction, so declining A does not skip B.
+    #[test]
+    fn restated_may_after_and_is_the_next_instruction() {
+        let def = parse_effect_chain(
+            "You may attach to it any number of Auras on the battlefield and you may put onto the battlefield attached to it any number of Aura cards from your hand.",
+            AbilityKind::Spell,
+        );
+        assert!(def.optional);
+        let put = def.sub_ability.as_deref().expect("the put");
+        assert!(put.optional);
+        assert_eq!(put.sub_link, SubAbilityLink::SequentialSibling);
+        // Reach guard: a single "may" over "A and B" keeps B in A's instruction.
+        let single = parse_effect_chain(
+            "You may draw a card and discard a card.",
+            AbilityKind::Spell,
+        );
+        let sub = single.sub_ability.as_deref().expect("the discard");
+        assert_eq!(sub.sub_link, SubAbilityLink::ContinuationStep, "{single:?}");
     }
 }

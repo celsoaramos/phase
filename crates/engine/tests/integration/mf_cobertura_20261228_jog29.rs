@@ -2,6 +2,7 @@
 //! carta pelo motor com o texto Oracle verbatim, em mesa de três jogadores.
 
 use engine::game::combat::AttackTarget;
+use engine::game::game_object::AttachTarget;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
@@ -10,6 +11,7 @@ use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
 
 const P2: PlayerId = PlayerId(2);
 
@@ -376,4 +378,260 @@ fn elrond_lets_its_controller_vote_fellowship_for_its_own_creature() {
         },
         "P0 keeps its own Guard and takes P2's Crow; the aid vote counts after"
     );
+}
+
+const BRUNA: &str = "Flying, vigilance\nWhenever Bruna attacks or blocks, you may attach to it \
+any number of Auras on the battlefield and you may put onto the battlefield attached to it any \
+number of Aura cards that could enchant it from your graveyard and/or hand.";
+
+/// The Bruna table: Bruna (P0), and the Auras around it.
+struct BrunaTable {
+    runner: GameRunner,
+    bruna: ObjectId,
+    /// P2's Holy Strength, enchanting P2's Urso.
+    p2_holy_strength: ObjectId,
+    /// P0's Unholy Strength, in hand.
+    unholy_strength: ObjectId,
+    /// P0's Feast of the Unicorn, in P0's graveyard.
+    feast: ObjectId,
+    /// P0's Wild Growth, in hand: it can't enchant a creature.
+    wild_growth: ObjectId,
+    /// P1's Holy Strength, in P1's graveyard: not P0's.
+    p1_holy_strength: ObjectId,
+}
+
+fn add_aura(sc: &mut GameScenario, owner: PlayerId, name: &str, text: &str) -> ObjectId {
+    let mut card = sc.add_enchantment_to_hand_from_oracle(owner, name, text);
+    card.with_subtypes(vec!["Aura"])
+        .from_oracle_text_with_keywords(&["Enchant"], text);
+    card.id()
+}
+
+fn bruna_table() -> BrunaTable {
+    let mut sc = GameScenario::new_n_player(3, 28);
+    sc.at_phase(Phase::PreCombatMain);
+    let bruna = {
+        let mut card = sc.add_creature(P0, "Bruna, Light of Alabaster", 5, 5);
+        card.as_legendary()
+            .with_subtypes(vec!["Angel"])
+            .from_oracle_text_with_keywords(&["Flying", "Vigilance"], BRUNA);
+        card.id()
+    };
+    let urso = sc.add_creature(P2, "Urso", 2, 2).id();
+    const HOLY: &str = "Enchant creature\nEnchanted creature gets +1/+2.";
+    let p2_holy_strength = add_aura(&mut sc, P2, "Holy Strength", HOLY);
+    let unholy_strength = add_aura(
+        &mut sc,
+        P0,
+        "Unholy Strength",
+        "Enchant creature\nEnchanted creature gets +2/+1.",
+    );
+    let feast = add_aura(
+        &mut sc,
+        P0,
+        "Feast of the Unicorn",
+        "Enchant creature\nEnchanted creature gets +4/+0.",
+    );
+    let wild_growth = add_aura(
+        &mut sc,
+        P0,
+        "Wild Growth",
+        "Enchant land\nWhenever enchanted land is tapped for mana, its controller adds an \
+additional {G}.",
+    );
+    let p1_holy_strength = add_aura(&mut sc, P1, "Holy Strength", HOLY);
+    let mut runner = sc.build();
+    {
+        let state = runner.state_mut();
+        let mut events = Vec::new();
+        engine::game::zones::move_to_zone(state, p2_holy_strength, Zone::Battlefield, &mut events);
+        engine::game::zones::move_to_zone(state, feast, Zone::Graveyard, &mut events);
+        engine::game::zones::move_to_zone(state, p1_holy_strength, Zone::Graveyard, &mut events);
+        engine::game::effects::attach::attach_to(state, p2_holy_strength, urso);
+        state.objects.get_mut(&bruna).unwrap().summoning_sick = false;
+    }
+    BrunaTable {
+        runner,
+        bruna,
+        p2_holy_strength,
+        unholy_strength,
+        feast,
+        wild_growth,
+        p1_holy_strength,
+    }
+}
+
+/// What Bruna's trigger offered and did.
+#[derive(Debug, PartialEq)]
+struct BrunaRun {
+    /// The cards each resolution choice offered, sorted.
+    offered: Vec<Vec<ObjectId>>,
+    /// The Auras attached to Bruna afterwards, sorted.
+    attached: Vec<ObjectId>,
+    /// Bruna's power and toughness afterwards.
+    pt: (i32, i32),
+}
+
+/// Drives combat until it ends: answers Bruna's two "you may" with `accept` and
+/// each resolution choice with the cards `picks` names, in order.
+fn run_bruna_combat(
+    table: &mut BrunaTable,
+    blockers: &[(ObjectId, ObjectId)],
+    accept: [bool; 2],
+    mut picks: Vec<Vec<ObjectId>>,
+) -> BrunaRun {
+    picks.reverse();
+    let mut accepts = accept.into_iter();
+    let mut offered = Vec::new();
+    let mut blocks = Some(blockers.to_vec());
+    let mut trace = Vec::new();
+    for _ in 0..80 {
+        let st = table.runner.state();
+        trace.push(format!("{:?}/{:?}", st.phase, st.waiting_for));
+        if st.phase == Phase::PostCombatMain
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+        {
+            break;
+        }
+        let action = match st.waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                let blocks = blocks.take().expect("one block declaration");
+                table.runner.declare_blockers(&blocks).expect("the blocks");
+                continue;
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect {
+                accept: accepts.next().expect("only two optional choices"),
+            },
+            WaitingFor::EffectZoneChoice { cards, .. } => {
+                let mut cards = cards.clone();
+                cards.sort();
+                offered.push(cards);
+                GameAction::SelectCards {
+                    cards: picks.pop().expect("a pick for each choice"),
+                }
+            }
+            other => panic!("Bruna combat: {other:?}"),
+        };
+        act(&mut table.runner, action);
+    }
+    assert!(picks.is_empty(), "every pick was asked for: {trace:#?}");
+    let state = table.runner.state();
+    let mut attached: Vec<ObjectId> = state
+        .objects
+        .values()
+        .filter(|obj| {
+            obj.zone == Zone::Battlefield
+                && obj.attached_to == Some(AttachTarget::Object(table.bruna))
+        })
+        .map(|obj| obj.id)
+        .collect();
+    attached.sort();
+    let bruna = &state.objects[&table.bruna];
+    BrunaRun {
+        offered,
+        attached,
+        pt: (bruna.power.unwrap_or(0), bruna.toughness.unwrap_or(0)),
+    }
+}
+
+/// CR 508.1m + CR 603.2 + CR 303.4f + CR 701.3a: Bruna attacks P1. P0 takes
+/// P2's Holy Strength off P2's creature and puts Unholy Strength (hand) and
+/// Feast of the Unicorn (graveyard) onto the battlefield attached to Bruna. The
+/// put offers only P0's Auras that could enchant Bruna: not Wild Growth (enchant
+/// land), not P1's graveyard.
+#[test]
+fn bruna_attacking_gathers_auras_from_the_battlefield_hand_and_graveyard() {
+    let mut table = bruna_table();
+    table.runner.advance_to_combat();
+    table
+        .runner
+        .declare_attackers(&[(table.bruna, AttackTarget::Player(P1))])
+        .expect("Bruna attacks P1");
+    let (holy, unholy, feast) = (table.p2_holy_strength, table.unholy_strength, table.feast);
+    let run = run_bruna_combat(
+        &mut table,
+        &[],
+        [true, true],
+        vec![vec![holy], vec![unholy, feast]],
+    );
+    let mut put_offer = vec![unholy, feast];
+    put_offer.sort();
+    assert_eq!(run.offered.get(1), Some(&put_offer), "{run:?}");
+    assert!(run.offered[0].contains(&holy), "{run:?}");
+    let mut attached = vec![holy, unholy, feast];
+    attached.sort();
+    assert_eq!(run.attached, attached);
+    assert_eq!(run.pt, (5 + 1 + 2 + 4, 5 + 2 + 1));
+    let state = table.runner.state();
+    assert_eq!(
+        state.objects[&holy].controller, P2,
+        "attaching moves no control"
+    );
+    assert_eq!(state.objects[&table.wild_growth].zone, Zone::Hand);
+    assert_eq!(state.objects[&table.p1_holy_strength].zone, Zone::Graveyard);
+    assert_eq!(
+        state.players[1].life,
+        20 - 12,
+        "Bruna hit P1 with every Aura"
+    );
+}
+
+/// CR 509.1i + CR 603.2: Bruna blocks P2's attacker. P0 declines the first "you
+/// may" and puts only Feast of the Unicorn.
+#[test]
+fn bruna_blocking_puts_an_aura_from_the_graveyard() {
+    let mut table = bruna_table();
+    let attacker = {
+        let state = table.runner.state_mut();
+        let id = state
+            .objects
+            .values()
+            .find(|obj| obj.name == "Urso")
+            .map(|obj| obj.id)
+            .unwrap();
+        state.objects.get_mut(&id).unwrap().summoning_sick = false;
+        state.active_player = P2;
+        state.priority_player = P2;
+        state.waiting_for = WaitingFor::Priority { player: P2 };
+        id
+    };
+    table.runner.advance_to_combat();
+    table
+        .runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P0))])
+        .expect("Urso attacks P0");
+    let (feast, bruna) = (table.feast, table.bruna);
+    let run = run_bruna_combat(
+        &mut table,
+        &[(bruna, attacker)],
+        [false, true],
+        vec![vec![feast]],
+    );
+    assert_eq!(run.attached, vec![feast]);
+    assert_eq!(run.pt, (9, 5));
+    let state = table.runner.state();
+    assert_eq!(state.objects[&table.unholy_strength].zone, Zone::Hand);
+    // Holy Strength stayed on Urso, and went to P2's graveyard when Bruna's
+    // damage destroyed Urso.
+    assert_eq!(state.objects[&attacker].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&table.p2_holy_strength].zone, Zone::Graveyard);
+    assert_eq!(state.players[0].life, 20, "Bruna blocked Urso");
+}
+
+/// Control: declining both leaves every Aura where it was.
+#[test]
+fn bruna_declined_moves_nothing() {
+    let mut table = bruna_table();
+    table.runner.advance_to_combat();
+    table
+        .runner
+        .declare_attackers(&[(table.bruna, AttackTarget::Player(P1))])
+        .expect("Bruna attacks P1");
+    let run = run_bruna_combat(&mut table, &[], [false, false], vec![]);
+    assert_eq!(run.offered, Vec::<Vec<ObjectId>>::new());
+    assert_eq!(run.attached, Vec::<ObjectId>::new());
+    assert_eq!(run.pt, (5, 5));
+    assert_eq!(table.runner.state().players[1].life, 15);
 }

@@ -11608,7 +11608,9 @@ pub(super) fn parse_utility_imperative_ast(
         }
     }
     if let Some(((attachment_text, target_text, multi_target, cardinality), rem)) =
-        nom_on_lower(text, lower, parse_explicit_targeted_attach)
+        nom_on_lower(text, lower, |input| {
+            alt((parse_explicit_targeted_attach, parse_host_first_attach)).parse(input)
+        })
     {
         if rem.trim().is_empty() {
             // CR 608.2c (rules of English — number agreement): a PLURAL attachment
@@ -11820,6 +11822,40 @@ fn parse_explicit_targeted_attach(
         (
             attachment.to_string(),
             target.to_string(),
+            multi_target,
+            cardinality,
+        ),
+    ))
+}
+
+/// CR 701.3a: "attach to <host> <attachment>" — the quantified attachment
+/// phrase shifted after a bare host anaphor (Bruna, Light of Alabaster: "you may
+/// attach to it any number of Auras on the battlefield"). It names the same two
+/// operands as the canonical "attach <attachment> to <host>" order, so it yields
+/// the same parts. Only a host pronoun or self-reference is admitted before the
+/// attachment, and the attachment must open with a printed quantifier, so the
+/// shifted order is never confused with a host phrase that runs on.
+pub(super) fn parse_host_first_attach(
+    input: &str,
+) -> nom::IResult<&str, (String, String, Option<MultiTargetSpec>, AttachCardinality), OracleError<'_>>
+{
+    let (input, _) = tag("attach to ").parse(input)?;
+    let (input, host) = alt((tag("it"), tag("~"), tag("this creature"))).parse(input)?;
+    let (input, _) = tag(" ").parse(input)?;
+    let (after_quantifier, (multi_target, cardinality)) = parse_attach_target_quantifier(input)?;
+    if after_quantifier.len() == input.len() {
+        return Err(oracle_err(input));
+    }
+    let (rem, attachment) = terminated(
+        take_while1(|c: char| c != '.'),
+        opt(tag::<_, _, OracleError<'_>>(".")),
+    )
+    .parse(after_quantifier)?;
+    Ok((
+        rem,
+        (
+            attachment.to_string(),
+            host.to_string(),
             multi_target,
             cardinality,
         ),
