@@ -49343,3 +49343,39 @@ fn haste_attack_static_carries_its_unless_gate() {
     )
     .is_none());
 }
+
+/// CR 508.1d + CR 303.4: "All creatures attack enchanted creature's controller
+/// each combat if able" (Public Enemy) grants each creature a required-defender
+/// mode whose class is the controller of the Aura's host; a self subject keeps
+/// the static's own mode.
+#[test]
+fn forced_attack_on_the_attached_hosts_controller_is_granted_to_the_class() {
+    let def = super::evasion::parse_forced_attack_defender_static(
+        "All creatures attack enchanted creature's controller each combat if able.",
+    )
+    .expect("the attached-host defender must parse");
+    let host_controller = PlayerFilter::ControlsCount {
+        relation: PlayerRelation::All,
+        filter: TargetFilter::Typed(
+            TypedFilter::creature().properties(vec![FilterProp::EnchantedBy]),
+        ),
+        comparator: Comparator::GE,
+        count: Box::new(QuantityExpr::Fixed { value: 1 }),
+    };
+    assert_eq!(
+        def.modifications,
+        vec![ContinuousModification::AddStaticMode {
+            mode: StaticMode::MustAttackDefender {
+                defender: RequiredDefender::Matching {
+                    filter: host_controller,
+                },
+            },
+        }]
+    );
+    let own = super::evasion::parse_forced_attack_defender_static(
+        "~ attacks equipped creature's controller each combat if able.",
+    )
+    .expect("the self form must parse");
+    assert_eq!(own.affected, Some(TargetFilter::SelfRef));
+    assert!(matches!(own.mode, StaticMode::MustAttackDefender { .. }));
+}

@@ -792,7 +792,11 @@ fn parse_and_can_block_extra_blockers_predicate(input: &str) -> OracleResult<'_,
     preceded(tag("and "), parse_can_block_extra_blockers_predicate).parse(input)
 }
 
-fn extra_blockers_static_definition(
+/// CR 604.1 + CR 613.1f: a per-creature rule mode for `affected`. On the
+/// source itself it is the static's own mode; for a class of creatures it is
+/// granted to each member (`AddStaticMode`), because combat reads these modes
+/// off the creature that carries them.
+fn subject_static_mode_definition(
     affected: TargetFilter,
     mode: StaticMode,
     text: &str,
@@ -834,7 +838,7 @@ pub(crate) fn parse_extra_blockers_static(text: &str) -> Option<StaticDefinition
         return None;
     }
     let affected = parse_rule_static_subject_filter(subject).unwrap_or(TargetFilter::SelfRef);
-    Some(extra_blockers_static_definition(
+    Some(subject_static_mode_definition(
         affected,
         StaticMode::ExtraBlockers { count },
         text,
@@ -1480,7 +1484,7 @@ pub(crate) fn try_split_and_can_block_additional(text: &str) -> Option<Vec<Stati
     let affected = defs[0].affected.clone()?;
     let condition = defs[0].condition.clone();
     let mut companion =
-        extra_blockers_static_definition(affected, StaticMode::ExtraBlockers { count }, text);
+        subject_static_mode_definition(affected, StaticMode::ExtraBlockers { count }, text);
     if let Some(condition) = condition {
         companion = companion.condition(condition);
     }
@@ -3202,6 +3206,33 @@ pub(crate) fn parse_subject_combat_rule_static(text: &str) -> Option<StaticDefin
 /// `parse_opponent_most_life_restriction` selector rather than re-deriving the
 /// `PlayerAttribute` shape.
 fn parse_required_defender_selector(input: &str) -> OracleResult<'_, PlayerFilter> {
+    // CR 303.4 + CR 301.5 + CR 109.4: "enchanted/equipped creature's controller"
+    // (Public Enemy) — the player who controls the creature the source is
+    // attached to, re-evaluated each declare-attackers step like any other
+    // `Matching` class. An unattached source names no one, so the requirement
+    // has no defender and is dropped (CR 508.1d).
+    if let Ok((rest, host)) = terminated(
+        alt((
+            value(
+                FilterProp::EnchantedBy,
+                tag::<_, _, OracleError<'_>>("enchanted creature"),
+            ),
+            value(FilterProp::EquippedBy, tag("equipped creature")),
+        )),
+        tag("'s controller"),
+    )
+    .parse(input)
+    {
+        return Ok((
+            rest,
+            PlayerFilter::ControlsCount {
+                relation: PlayerRelation::All,
+                filter: TargetFilter::Typed(TypedFilter::creature().properties(vec![host])),
+                comparator: Comparator::GE,
+                count: Box::new(QuantityExpr::Fixed { value: 1 }),
+            },
+        ));
+    }
     let (input, _) = alt((tag::<_, _, OracleError<'_>>("an "), tag("a "))).parse(input)?;
     let (input, _) = tag("opponent").parse(input)?;
     // Optional "with the most life [among your opponents]" qualifier; fall back to
@@ -3216,7 +3247,10 @@ fn parse_required_defender_selector(input: &str) -> OracleResult<'_, PlayerFilte
 /// predicate. Consumes the verb, the defender selector, and the recurring-combat
 /// suffix, returning the selected `PlayerFilter` for the required defender.
 fn parse_attacks_required_defender_nom(input: &str) -> OracleResult<'_, PlayerFilter> {
-    let (input, _) = tag::<_, _, OracleError<'_>>("attacks ").parse(input)?;
+    // "attacks" for a singular subject (Galactus), "attack" for a plural one
+    // ("All creatures attack …", Public Enemy).
+    let (input, _) =
+        alt((tag::<_, _, OracleError<'_>>("attacks "), tag("attack "))).parse(input)?;
     let (input, filter) = parse_required_defender_selector(input)?;
     let (input, _) = alt((
         tag::<_, _, OracleError<'_>>(" each combat if able"),
@@ -3258,11 +3292,10 @@ fn parse_forced_attack_defender_static_body(text: &str) -> Option<StaticDefiniti
         nom_primitives::scan_preceded(&lower, parse_attacks_required_defender_nom)?;
     let subject = text[..subject_lower.len()].trim();
     let affected = parse_rule_static_subject_filter(subject)?;
-    let mut def = StaticDefinition::new(StaticMode::MustAttackDefender {
+    let mode = StaticMode::MustAttackDefender {
         defender: RequiredDefender::Matching { filter },
-    })
-    .affected(affected)
-    .description(text.to_string());
+    };
+    let mut def = subject_static_mode_definition(affected, mode.clone(), text);
     // Consume an optional trailing period; any remaining tail MUST be a recognized
     // `unless` gate (CR 604.1) — otherwise decline so an unrecognized rider cannot
     // yield a half-parsed static (coverage stays honest / red).
@@ -3298,8 +3331,7 @@ fn parse_forced_attack_defender_static_body(text: &str) -> Option<StaticDefiniti
     // gate first turns such a leaf into the same `Not(Unrecognized)` shape, so
     // the `contains_unrecognized` decline below catches both classes with one
     // check instead of letting the un-satisfiable one through.
-    let condition =
-        gate_static_condition(&def.mode, condition, gap_text.trim().trim_end_matches('.'));
+    let condition = gate_static_condition(&mode, condition, gap_text.trim().trim_end_matches('.'));
     if condition.contains_unrecognized() {
         return None;
     }

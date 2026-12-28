@@ -10915,3 +10915,86 @@ fn wiretapping_face_has_no_coverage_gap() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Public Enemy — "Enchant creature / All creatures attack enchanted creature's
+// controller each combat if able. / When enchanted creature dies, draw a card."
+// ---------------------------------------------------------------------------
+
+const PUBLIC_ENEMY: &str = "Enchant creature\nAll creatures attack enchanted creature's controller each combat if able.\nWhen enchanted creature dies, draw a card.";
+
+/// Three players; P0 controls Public Enemy attached to a creature `host_owner`
+/// controls and an untapped attacker, and the game is at P0's
+/// declare-attackers step. Returns whether declaring `attack` (None = no
+/// attack) is accepted.
+fn public_enemy_declare(
+    host_owner: engine::types::player::PlayerId,
+    attack: Option<engine::types::player::PlayerId>,
+) -> bool {
+    use engine::game::combat::AttackTarget;
+    use engine::game::game_object::AttachTarget;
+    let mut sc = GameScenario::new_n_player(3, 7);
+    sc.at_phase(Phase::PreCombatMain);
+    let host = sc.add_creature(host_owner, "Marked Bear", 2, 2).id();
+    let attacker = sc.add_creature(P0, "Mob Bear", 2, 2).id();
+    let aura = {
+        let mut b = sc.add_enchantment_from_oracle(P0, "Public Enemy", PUBLIC_ENEMY);
+        b.with_subtypes(vec!["Aura"]);
+        b.id()
+    };
+    let mut runner = sc.build();
+    {
+        let st = runner.state_mut();
+        st.objects.get_mut(&aura).unwrap().attached_to = Some(AttachTarget::Object(host));
+        st.objects.get_mut(&host).unwrap().attachments.push(aura);
+        engine::game::layers::mark_layers_full(st);
+        engine::game::layers::flush_layers(st);
+    }
+    runner.advance_to_combat();
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            engine::types::game_state::WaitingFor::DeclareAttackers { .. }
+        ),
+        "reach-guard: P0 has an attacker"
+    );
+    let attacks: Vec<(ObjectId, AttackTarget)> = attack
+        .map(|p| vec![(attacker, AttackTarget::Player(p))])
+        .unwrap_or_default();
+    runner.declare_attackers(&attacks).is_ok()
+}
+
+/// CR 508.1d + CR 303.4: P0's creature must attack P1, who controls the
+/// enchanted creature: attacking the other opponent or not attacking is
+/// illegal.
+#[test]
+fn public_enemy_forces_attacks_on_the_enchanted_creatures_controller() {
+    let p2 = engine::types::player::PlayerId(2);
+    assert!(!public_enemy_declare(P1, None), "it must attack");
+    assert!(
+        !public_enemy_declare(P1, Some(p2)),
+        "only P1 is the required defender"
+    );
+    assert!(public_enemy_declare(P1, Some(P1)));
+}
+
+/// Control: moved onto P2's creature, the requirement follows the new host's
+/// controller.
+#[test]
+fn public_enemy_requirement_follows_the_host_controller() {
+    let p2 = engine::types::player::PlayerId(2);
+    assert!(!public_enemy_declare(p2, Some(P1)));
+    assert!(public_enemy_declare(p2, Some(p2)));
+}
+
+#[test]
+fn public_enemy_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Public Enemy",
+        &["Enchant"],
+        &["Enchantment"],
+        &["Aura"],
+        PUBLIC_ENEMY,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
