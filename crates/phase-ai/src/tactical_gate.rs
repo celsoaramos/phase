@@ -120,6 +120,7 @@ mod mf_flags_1226e;
 mod mf_flags_1227;
 mod mf_flags_1227c;
 mod mf_flags_1227d;
+mod mf_flags_1228c;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -349,6 +350,11 @@ fn assess_candidate(ctx: &PolicyContext<'_>) -> GateDecision {
         GameAction::ChooseTarget {
             target: Some(target),
         } => {
+            // 28/12/2026 ("jogada ruim do robô" 62112580): an optional fight that only
+            // loses the robot's creature. Proof-backed; fails open.
+            if mf_flags_1228c::throws_the_fighter_away(ctx, target) {
+                return GateDecision::Reject;
+            }
             if let Some(rejection) = reject_futile_target(ctx, target) {
                 return rejection;
             }
