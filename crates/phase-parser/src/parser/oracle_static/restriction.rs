@@ -4783,15 +4783,29 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
     // played, non-land cards are cast). CR 601.2a: "cast" lowers to Cast —
     // spell-cast only. The "play lands and cast spells from among" long form
     // (Grolnok) is Play too.
-    let (rest, play_mode) = alt((
+    // CR 305.1 + CR 601.2a: "play lands and cast noncreature spells from
+    // among …" (Haldan, Avid Arcanist) plays the lands and casts only the
+    // noncreature cards, so the pool's cards are narrowed to land-or-
+    // noncreature (a land creature is still played as a land).
+    let (rest, (play_mode, card_types)) = alt((
         // "play lands and cast spells from among cards you own in exile with
         // croak counters on them" (Grolnok, the Omnivore) — the long form.
         value(
-            CardPlayMode::Play,
+            (CardPlayMode::Play, None),
             tag::<_, _, OracleError<'_>>("play lands and cast spells from among "),
         ),
-        value(CardPlayMode::Play, tag("play ")),
-        value(CardPlayMode::Cast, tag("cast ")),
+        value(
+            (
+                CardPlayMode::Play,
+                Some(TypeFilter::AnyOf(vec![
+                    TypeFilter::Land,
+                    TypeFilter::Non(Box::new(TypeFilter::Creature)),
+                ])),
+            ),
+            tag("play lands and cast noncreature spells from among "),
+        ),
+        value((CardPlayMode::Play, None), tag("play ")),
+        value((CardPlayMode::Cast, None), tag("cast ")),
     ))
     .parse(rest)
     .ok()?;
@@ -4799,24 +4813,49 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
     // CR 406.2: split the affected filter text from the zone anchor riders.
     // The long form names the zone inside the filter ("cards you own in exile
     // with croak counters on them"); the filter is the text around it.
+    // CR 406.2: "cards you exiled …" names exiled cards without a zone
+    // anchor; the filter then runs to the first rider (", and …") or the
+    // sentence end, and must carry the exiling-player prop (checked below).
     let in_exile_filter;
-    let (filter_text, trailing) = match nom_primitives::split_once_on(rest, " from exile") {
-        Ok((_, pair)) => pair,
-        Err(_) => {
-            let (_, (head, tail)) = nom_primitives::split_once_on(rest, " in exile").ok()?;
-            let tail = tail.trim_end().trim_end_matches('.');
-            in_exile_filter = format!("{head}{tail}");
-            (in_exile_filter.as_str(), "")
-        }
-    };
+    let (filter_text, trailing, implicit_exile) =
+        match nom_primitives::split_once_on(rest, " from exile") {
+            Ok((_, (head, tail))) => (head, tail, false),
+            Err(_) => match nom_primitives::split_once_on(rest, " in exile") {
+                Ok((_, (head, tail))) => {
+                    let tail = tail.trim_end().trim_end_matches('.');
+                    in_exile_filter = format!("{head}{tail}");
+                    (in_exile_filter.as_str(), "", false)
+                }
+                Err(_) => {
+                    let (trailing, head) =
+                        take_till::<_, _, OracleError<'_>>(|c| c == ',' || c == '.')
+                            .parse(rest)
+                            .ok()?;
+                    (head, trailing, true)
+                }
+            },
+        };
 
     // CR 108.3 + CR 109.5 + CR 122.1: one call builds the complete affected
     // filter — "cards you don't own with stash counters on them" lowers to
     // `Typed{Card, [Not(Owned{You}), Counters{stash}]}`. A non-blank remainder
     // proves an unmodeled filter shape and declines.
-    let (filter, rem) = parse_type_phrase_folding(filter_text);
+    let (mut filter, rem) = parse_type_phrase_folding(filter_text);
     if !rem.trim().is_empty() {
         return None;
+    }
+    if let TargetFilter::Typed(typed) = &mut filter {
+        if implicit_exile
+            && !typed
+                .properties
+                .iter()
+                .any(|prop| matches!(prop, FilterProp::ExiledBy { .. }))
+        {
+            return None;
+        }
+        if let Some(card_types) = card_types {
+            typed.type_filters.push(card_types);
+        }
     }
 
     // CR 122.1: the pool key — the filter must be `Typed` carrying exactly one
@@ -4894,6 +4933,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::ControllerChoseLabel { .. }
         | FilterProp::ControllerMatches { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Another
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets

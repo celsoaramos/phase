@@ -84380,6 +84380,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced

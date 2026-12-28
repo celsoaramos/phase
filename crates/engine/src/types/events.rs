@@ -892,7 +892,9 @@ impl EventObjectSnapshot {
             FilterProp::InZone { .. } | FilterProp::InAnyZone { .. } => Supported,
 
             // ---- embedded controller/owner vs externally resolved ControllerRef ----
-            FilterProp::Owned { .. } | FilterProp::ProtectorMatches { .. } => Supported,
+            FilterProp::Owned { .. }
+            | FilterProp::ExiledBy { .. }
+            | FilterProp::ProtectorMatches { .. } => Supported,
 
             // ---- exact-identity comparisons against the trigger source ----
             // CR 400.7: a returned object at the same storage id is *another* object.

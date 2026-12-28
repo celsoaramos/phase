@@ -2820,6 +2820,10 @@ fn freeze_resolution_filter_prop(
         FilterProp::Owned { controller } => FilterProp::Owned {
             controller: freeze_resolution_controller_ref(state, ability, controller),
         },
+        // CR 406.2 + CR 608.2h: the exiling-player leg is frozen the same way.
+        FilterProp::ExiledBy { controller } => FilterProp::ExiledBy {
+            controller: freeze_resolution_controller_ref(state, ability, controller),
+        },
         prop => prop,
     }
 }

@@ -19068,6 +19068,8 @@ fn latched_property_kind(
         // CR 608.2c: the whole set of answers recorded on a resolving spell —
         // no latched capture carries it, so a trigger cannot judge it.
         | FilterProp::IsAnyChosenCreatureType
+        // CR 406.2: the exiling player is not part of any latched capture.
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Other { .. } => return None,
     })
 }
@@ -21571,7 +21573,9 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         // ---- Nested player predicates and controller scopes: recurse. ----
         FilterProp::ControllerMatches { player } => player_filter_binding_diverges(player, reader),
         FilterProp::CastThisTurn { caster: controller }
-        | FilterProp::Owned { controller } | FilterProp::ProtectorMatches { controller } => {
+        | FilterProp::Owned { controller }
+        | FilterProp::ExiledBy { controller }
+        | FilterProp::ProtectorMatches { controller } => {
             controller_ref_binding_diverges(controller, reader)
         }
         // CR 303.4 + CR 301.5: the player referent is a `ControllerRef` like

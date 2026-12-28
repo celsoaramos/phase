@@ -1394,6 +1394,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -17630,6 +17631,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::ManaCostIn { .. }
                 | FilterProp::InZone { .. }
                 | FilterProp::Owned { .. }
+                | FilterProp::ExiledBy { .. }
                 | FilterProp::Foretold
                 | FilterProp::HasAdventure
                 | FilterProp::DoubleFaced
@@ -41013,6 +41015,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
             .is_some_and(|x| player_filter_reads_chosen_target(x, read)),
         FilterProp::CastThisTurn { caster: controller }
         | FilterProp::Owned { controller }
+        | FilterProp::ExiledBy { controller }
         | FilterProp::ProtectorMatches { controller }
         | FilterProp::AttachedTo {
             to: AttachmentReferent::Player { player: controller },

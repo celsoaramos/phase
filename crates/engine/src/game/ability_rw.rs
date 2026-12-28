@@ -2744,6 +2744,7 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         FilterProp::CastThisTurn { caster: controller }
         | FilterProp::ProtectorMatches { controller }
         | FilterProp::Owned { controller }
+        | FilterProp::ExiledBy { controller }
         // CR 303.4 + CR 301.5: the attachment referent is a `ControllerRef`, so
         // whether this prop nests a frozen-12 event-context tag is exactly
         // whether that referent is one — delegate rather than assert, mirroring
@@ -3089,6 +3090,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         FilterProp::CastThisTurn { caster: controller }
         | FilterProp::ProtectorMatches { controller }
         | FilterProp::Owned { controller }
+        | FilterProp::ExiledBy { controller }
         // CR 303.4 + CR 301.5: the attachment referent is a `ControllerRef`
         // resolved against the reading ability's OWN source (an
         // `EnchantedPlayer` referent is that source's enchanted player), so its
@@ -4746,6 +4748,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced

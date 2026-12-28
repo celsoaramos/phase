@@ -7818,6 +7818,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -12095,6 +12096,20 @@ fn parse_ownership_or_controller_suffix(
             controller: ControllerRef::You,
         });
         return own_ctrl_offset + "you own".len();
+    }
+    // CR 406.2 + CR 109.5: "you exiled" (Haldan, Avid Arcanist: "cards you exiled that
+    // have fetch counters on them") — the player who performed the exile.
+    // "you exiled with ~" names a linked set (CR 607.2b), read elsewhere.
+    if let Ok((rest, _)) = terminated(
+        tag::<_, _, OracleError<'_>>("you exiled"),
+        not(tag(" with")),
+    )
+    .parse(own_ctrl)
+    {
+        properties.push(FilterProp::ExiledBy {
+            controller: ControllerRef::You,
+        });
+        return own_ctrl_offset + (own_ctrl.len() - rest.len());
     }
     // Fork (MagicFinder) — CR 108.3 + CR 110.2: "you neither own nor control"
     // (Conjured Currency): not owned by you AND controlled by someone else.

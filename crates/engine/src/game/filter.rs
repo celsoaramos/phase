@@ -369,6 +369,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -1041,6 +1042,7 @@ fn filter_prop_characteristic_reads_at(
         // right operand does not make the relation immutable.
         | FilterProp::CastThisTurn { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         // CR 110.2: the entry controller is fixed history, but its `ControllerRef`
         // left operand resolves against the source's live controller, as `Owned`.
         | FilterProp::EnteredUnderControlOf { .. }
@@ -1378,6 +1380,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -3486,6 +3489,7 @@ fn filter_prop_contains_input(
             | FilterProp::ManaCostIn { .. }
             | FilterProp::InZone { .. }
             | FilterProp::Owned { .. }
+            | FilterProp::ExiledBy { .. }
             | FilterProp::Foretold
             | FilterProp::HasAdventure
             | FilterProp::DoubleFaced
@@ -4297,6 +4301,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
     match prop {
         FilterProp::CastThisTurn { caster: controller }
         | FilterProp::Owned { controller }
+        | FilterProp::ExiledBy { controller }
         | FilterProp::EnteredUnderControlOf { controller }
         | FilterProp::AttachedTo {
             to: AttachmentReferent::Player { player: controller },
@@ -4977,6 +4982,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -7842,6 +7848,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -11269,6 +11276,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::ManaCostIn { .. }
             | FilterProp::InZone { .. }
             | FilterProp::Owned { .. }
+            | FilterProp::ExiledBy { .. }
             | FilterProp::Foretold
             | FilterProp::HasAdventure
             | FilterProp::DoubleFaced
@@ -11940,6 +11948,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::HasHasteOrControlledSinceTurnBegan
         | FilterProp::Counters { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
@@ -14242,6 +14251,16 @@ fn matches_filter_prop(
         }
         FilterProp::InZone { zone } => obj.zone == *zone,
         FilterProp::Owned { controller } => owned_axis_admits(state, source, controller, obj.owner),
+        // CR 406.2 + CR 109.5: "cards you exiled" — the player recorded as having performed
+        // the exile that put this card there, relative to the source's
+        // controller exactly as ownership is. The record is cleared when the
+        // card leaves exile (CR 400.7), so only an exiled card can match.
+        FilterProp::ExiledBy { controller } => {
+            obj.zone == Zone::Exile
+                && obj
+                    .exiled_by
+                    .is_some_and(|exiler| owned_axis_admits(state, source, controller, exiler))
+        }
         // CR 303.4 + CR 301.5f: `EnchantedBy` is source-relative when the
         // source is an Aura ("enchanted creature gets +1/+1"). When the source
         // is NOT an Aura (e.g. Hateful Eidolon's "whenever an enchanted creature
@@ -15313,6 +15332,10 @@ fn zone_change_record_matches_property(
         // live objects its event carried; a zone-change record is history, which
         // no resolving batch can contain.
         FilterProp::TriggerBatchMember => false,
+        // CR 406.2 + CR 400.7: a zone-change record carries no exiling player —
+        // that record lives on the card only while it stays in exile — so a
+        // historical record cannot be judged "exiled by" anyone.
+        FilterProp::ExiledBy { .. } => false,
         // CR 400.1: "from [zone]" — the record's origin zone.
         // CR 111.1 + CR 603.6a: Token creation produces `from_zone = None`,
         // which cannot match any specific origin zone — correct for triggers
@@ -32640,6 +32663,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::Attacking { .. }
             | FilterProp::ProtectorMatches { .. }
             | FilterProp::Owned { .. }
+            | FilterProp::ExiledBy { .. }
             | FilterProp::EnteredUnderControlOf { .. }
             | FilterProp::HasAttachment { .. }
             | FilterProp::HasAnyAttachmentOf { .. }
@@ -32883,6 +32907,9 @@ mod characteristic_read_classification_tests {
                 controller: ControllerRef::You,
             },
             FilterProp::Owned {
+                controller: ControllerRef::You,
+            },
+            FilterProp::ExiledBy {
                 controller: ControllerRef::You,
             },
             FilterProp::EnteredUnderControlOf {
@@ -33223,6 +33250,9 @@ mod declared_group_binder_tests {
             FilterProp::Owned {
                 controller: with.clone(),
             },
+            FilterProp::ExiledBy {
+                controller: with.clone(),
+            },
             FilterProp::EnteredUnderControlOf {
                 controller: with.clone(),
             },
@@ -33444,6 +33474,34 @@ mod dandan_axis_collapse_tests {
             let ctx = FilterContext::from_source_with_controller(SOURCE, seat);
             matches_target_filter(state, id, filter, &ctx)
         })
+    }
+
+    /// CR 406.2 + CR 109.5: "cards you exiled" reads the recorded exiling player relative
+    /// to the source's seat — not the owner — and an exiled card with no record
+    /// (or a card outside exile) matches no seat.
+    #[test]
+    fn exiled_by_reads_the_exiling_player_not_the_owner() {
+        let mut state = standard();
+        let filter = typed(
+            None,
+            vec![FilterProp::ExiledBy {
+                controller: ControllerRef::You,
+            }],
+        );
+        let by_p1 = creature(&mut state, Zone::Exile);
+        state.objects.get_mut(&by_p1).unwrap().exiled_by = Some(P1);
+        assert_eq!(admitted(&state, by_p1, &filter), [false, true]);
+
+        let by_p0 = creature(&mut state, Zone::Exile);
+        state.objects.get_mut(&by_p0).unwrap().exiled_by = Some(P0);
+        assert_eq!(admitted(&state, by_p0, &filter), [true, false]);
+
+        let unrecorded = creature(&mut state, Zone::Exile);
+        assert_eq!(admitted(&state, unrecorded, &filter), [false, false]);
+
+        let in_graveyard = creature(&mut state, Zone::Graveyard);
+        state.objects.get_mut(&in_graveyard).unwrap().exiled_by = Some(P0);
+        assert_eq!(admitted(&state, in_graveyard, &filter), [false, false]);
     }
 
     fn admitted_for_zone(

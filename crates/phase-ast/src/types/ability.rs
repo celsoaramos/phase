@@ -8875,6 +8875,13 @@ pub enum FilterProp {
     Owned {
         controller: ControllerRef,
     },
+    /// CR 406.2 + CR 109.5: Matches a card in exile that the referenced player exiled —
+    /// the player who performed the exile, not necessarily its owner ("cards
+    /// you exiled", Haldan, Avid Arcanist). Read from the object's recorded
+    /// exiling player, relative to the source's controller as `Owned` is.
+    ExiledBy {
+        controller: ControllerRef,
+    },
     /// CR 702.143c-d: Matches cards in exile that have the foretold designation.
     /// This is a status of the exiled card, not equivalent to having the
     /// Foretell keyword or a generic exile casting permission.
@@ -9709,6 +9716,7 @@ impl FilterProp {
             | FilterProp::ManaCostIn { .. }
             | FilterProp::InZone { .. }
             | FilterProp::Owned { .. }
+            | FilterProp::ExiledBy { .. }
             | FilterProp::Foretold
             | FilterProp::HasAdventure
             | FilterProp::DoubleFaced
@@ -11037,6 +11045,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -11326,6 +11335,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -11658,6 +11668,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::ManaCostIn { .. }
             | FilterProp::InZone { .. }
             | FilterProp::Owned { .. }
+            | FilterProp::ExiledBy { .. }
             | FilterProp::Foretold
             | FilterProp::HasAdventure
             | FilterProp::DoubleFaced
@@ -12395,6 +12406,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -15185,6 +15197,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         FilterProp::CastThisTurn { caster: controller }
         | FilterProp::ProtectorMatches { controller }
         | FilterProp::Owned { controller }
+        | FilterProp::ExiledBy { controller }
         | FilterProp::EnteredUnderControlOf { controller }
         | FilterProp::MostPrevalentCreatureTypeIn {
             scope: controller, ..
@@ -34199,6 +34212,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -34511,6 +34525,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
                 | Zone::Command,
         }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced

@@ -9438,3 +9438,176 @@ fn falkenrath_gorger_has_no_coverage_gap() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// --- Haldan, Avid Arcanist + Pako, Arcane Retriever -------------------------------
+
+const HALDAN: &str = "Partner with Pako, Arcane Retriever (When this creature enters, target player may put Pako into their hand from their library, then shuffle.)\nYou may play lands and cast noncreature spells from among cards you exiled that have fetch counters on them, and you may spend mana as though it were mana of any color to cast those spells.";
+const PAKO: &str = "Partner with Haldan, Avid Arcanist\nHaste\nWhenever Pako attacks, exile the top card of each player's library and put a fetch counter on each of them. Put a +1/+1 counter on Pako for each noncreature card exiled this way.";
+
+struct PakoRun {
+    runner: GameRunner,
+    divination: ObjectId,
+    bears: ObjectId,
+    forest: ObjectId,
+}
+
+/// P0 (Pako, optionally Haldan, three Mountains) attacks P1 with Pako: the
+/// trigger exiles Forest (P0), Divination (P1) and Grizzly Bears (P2) with
+/// fetch counters. Stops in P0's postcombat main with priority.
+fn pako_attacks(haldan: bool) -> PakoRun {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+
+    let mut sc = GameScenario::new_n_player(3, 79);
+    sc.at_phase(Phase::PreCombatMain);
+    let pako = sc
+        .add_creature_from_oracle(P0, "Pako, Arcane Retriever", 3, 3, PAKO)
+        .id();
+    if haldan {
+        sc.add_creature_from_oracle(P0, "Haldan, Avid Arcanist", 1, 3, HALDAN);
+    }
+    for _ in 0..3 {
+        sc.add_basic_land(P0, ManaColor::Red);
+    }
+    for i in 0..3 {
+        sc.add_card_to_library_top(P0, &format!("Filler {i}"));
+    }
+    let forest = sc.add_land_to_library_top(P0, "Forest").id();
+    let divination = sc
+        .add_spell_to_library_top(P1, "Divination", false)
+        .from_oracle_text("Draw two cards.")
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Blue],
+        })
+        .id();
+    let bears = sc
+        .add_creature_to_library_top(engine::types::player::PlayerId(2), "Grizzly Bears", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 1,
+            shards: vec![ManaCostShard::Green],
+        })
+        .id();
+    let mut runner = sc.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(pako, AttackTarget::Player(P1))])
+        .expect("Pako ataca");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { player: P0 })
+        {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("responde");
+    }
+    assert_eq!(runner.state().phase, Phase::PostCombatMain);
+    for id in [forest, divination, bears] {
+        assert_eq!(runner.state().objects[&id].zone, Zone::Exile);
+    }
+    PakoRun {
+        runner,
+        divination,
+        bears,
+        forest,
+    }
+}
+
+/// Which of (play Forest, cast Divination, cast Grizzly Bears) P0 may do.
+fn offered(runner: &GameRunner, run: (ObjectId, ObjectId, ObjectId)) -> (bool, bool, bool) {
+    use engine::types::actions::GameAction;
+    let actions = engine::ai_support::legal_actions(runner.state());
+    let plays = |id: ObjectId| {
+        actions.iter().any(|a| {
+            matches!(a, GameAction::PlayLand { object_id, .. }
+                | GameAction::CastSpell { object_id, .. } if *object_id == id)
+        })
+    };
+    (plays(run.0), plays(run.1), plays(run.2))
+}
+
+/// CR 406.2 + CR 305.1 + CR 601.2a: with Haldan, P0 may play the land and
+/// cast the noncreature spell it exiled with Pako — from any player's library —
+/// but not the creature card.
+#[test]
+fn haldan_plays_lands_and_noncreature_spells_pako_exiled() {
+    let run = pako_attacks(true);
+    assert_eq!(
+        offered(&run.runner, (run.forest, run.divination, run.bears)),
+        (true, true, false)
+    );
+}
+
+/// CR 609.4b: Divination ({2}{U}) is cast with three Mountains — mana of any
+/// color can pay for it — and resolves for P0, drawing two cards.
+#[test]
+fn haldan_casts_an_exiled_spell_spending_mana_as_any_color() {
+    use engine::types::actions::GameAction;
+    let mut run = pako_attacks(true);
+    let hand = run.runner.state().players[0].hand.len();
+    let card_id = run.runner.state().objects[&run.divination].card_id;
+    run.runner
+        .act(GameAction::CastSpell {
+            object_id: run.divination,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("conjura Divination do exílio");
+    for _ in 0..20 {
+        let st = run.runner.state();
+        if st.stack.is_empty()
+            && matches!(
+                st.waiting_for,
+                engine::types::game_state::WaitingFor::Priority { .. }
+            )
+        {
+            break;
+        }
+        let actions = engine::ai_support::legal_actions(st);
+        let next = if matches!(
+            st.waiting_for,
+            engine::types::game_state::WaitingFor::Priority { .. }
+        ) {
+            GameAction::PassPriority
+        } else {
+            actions.first().cloned().expect("a legal answer")
+        };
+        run.runner.act(next).expect("resolve");
+    }
+    let st = run.runner.state();
+    assert_eq!(st.objects[&run.divination].zone, Zone::Graveyard);
+    assert_eq!(st.players[0].hand.len(), hand + 2);
+}
+
+/// Control: without Haldan none of the exiled cards can be played.
+#[test]
+fn pako_alone_offers_nothing_from_exile() {
+    let run = pako_attacks(false);
+    assert_eq!(
+        offered(&run.runner, (run.forest, run.divination, run.bears)),
+        (false, false, false)
+    );
+}
+
+#[test]
+fn haldan_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Haldan, Avid Arcanist",
+        &["Partner", "Partner with"],
+        &["Legendary", "Creature"],
+        &["Human", "Wizard"],
+        HALDAN,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
