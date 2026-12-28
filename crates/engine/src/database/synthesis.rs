@@ -2263,14 +2263,14 @@ mod pregame_color_choice_tests {
         }
     }
 
-    /// CR 604.3a: the marker records only the linked choice. The paragraph's "~ is the chosen
-    /// color" characteristic-defining ability stays unimplemented, so each class card stays red
-    /// in coverage until phase-rs/phase#5819 models it.
-    ///
-    /// Preservation: the unimplemented assertions hold before the marker exists, and fail if
-    /// the recognizer is wired into line dispatch.
+    /// CR 604.3a + CR 607.2p: the marker records the linked choice, and the paragraph's "~ is
+    /// the chosen color" sentence is the characteristic-defining ability that reads it: a
+    /// color-setting CDA on the card itself, functioning in every zone. No part of a class
+    /// face stays unimplemented.
     #[test]
-    fn the_chosen_color_sentence_stays_unimplemented() {
+    fn the_chosen_color_sentence_is_the_linked_cda() {
+        use crate::types::ability::ContinuousModification;
+        use crate::types::statics::StaticMode;
         for face in class_faces() {
             // Paired positive on the same face: the paragraph reached the recognizer.
             assert_eq!(
@@ -2279,21 +2279,26 @@ mod pregame_color_choice_tests {
                 "reach guard: the build stamps {}",
                 face.name
             );
-            assert!(
-                crate::game::coverage::card_face_has_unimplemented_parts(&face),
-                "{} must stay red in coverage",
-                face.name
+            let cda = face
+                .static_abilities
+                .iter()
+                .find(|def| {
+                    def.characteristic_defining
+                        && def
+                            .modifications
+                            .iter()
+                            .any(|m| matches!(m, ContinuousModification::AddChosenColor { .. }))
+                })
+                .unwrap_or_else(|| panic!("{} defines its color from the choice", face.name));
+            assert_eq!(cda.mode, StaticMode::Continuous);
+            assert_eq!(
+                cda.affected,
+                Some(crate::types::ability::TargetFilter::SelfRef)
             );
-            let chosen_color_sentence_is_unimplemented = face.abilities.iter().any(|ability| {
-                matches!(&*ability.effect, Effect::Unimplemented { .. })
-                    && ability
-                        .description
-                        .as_deref()
-                        .is_some_and(|description| description.contains("is the chosen color"))
-            });
+            assert_eq!(cda.active_zones.len(), 7, "{}: every zone", face.name);
             assert!(
-                chosen_color_sentence_is_unimplemented,
-                "CR 604.3a: {}'s \"is the chosen color\" sentence must stay unimplemented",
+                !crate::game::coverage::card_face_has_unimplemented_parts(&face),
+                "{} is fully implemented",
                 face.name
             );
         }
@@ -11479,8 +11484,9 @@ fn build_oracle_face_inner(
         .and_then(compute_color_identity_exemption_from_text);
     // CR 903.4b: a commander whose player chooses its color before the game begins. Only the
     // pre-game choice is recorded. Deck validation and the companion check read it, and the deck
-    // load latches the colors the deck fixes for the whole game; the paragraph's "~ is the chosen
-    // color" sentence still parses as unimplemented.
+    // load latches the colors the deck fixes for the whole game and seeds them on the commander
+    // object; the paragraph's "~ is the chosen color" sentence parses as the linked color CDA
+    // (CR 607.2p).
     face.pregame_color_choice = face
         .oracle_text
         .as_deref()

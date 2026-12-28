@@ -6351,6 +6351,20 @@ fn detect_condition_if(
     if any_ability_has_exile_parent_rider(parsed) {
         return;
     }
+    // CR 903.4b + CR 607.2p: "If ~ is your commander, choose a color before the game begins"
+    // gates the pre-game choice, which the deck load makes; the paragraph's linked color CDA
+    // reads that choice and is unconditional (no choice made, no color defined).
+    if super::oracle::is_pregame_color_choice_paragraph(cleaned)
+        && parsed.statics.iter().any(|def| {
+            def.characteristic_defining
+                && def
+                    .modifications
+                    .iter()
+                    .any(|m| matches!(m, ContinuousModification::AddChosenColor { .. }))
+        })
+    {
+        return;
+    }
     // Un-card Gotcha: "If an opponent <behavior>" is the typed `gotcha_condition`
     // the trigger watches for, not a swallowed game-state condition.
     if parsed.triggers.iter().any(|t| t.gotcha_condition.is_some()) {

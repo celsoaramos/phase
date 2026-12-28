@@ -762,10 +762,9 @@ fn parse_pregame_color_choice_paragraph<'a>(
 ///
 /// The paragraph is one printed line, optionally behind a flavor word ("Impossible Girl — "
 /// on Clara Oswald). Reminder text is stripped per line and the first match wins. The
-/// card-data build is the only caller. Line dispatch and the coverage skip lists never call
-/// it, so the paragraph's "~ is the chosen color" sentence still parses as unimplemented and
-/// the card stays red in coverage until the prompt for a choice the deck leaves open and the
-/// Layer-5 color are modelled (phase-rs/phase#5819).
+/// card-data build is the only caller. Line dispatch lowers the same paragraph's "~ is the
+/// chosen color" sentence through [`parse_pregame_chosen_color_cda`]; asking for a choice the
+/// deck leaves open is phase-rs/phase#5819.
 pub fn compute_pregame_color_choice_from_text(
     text: &str,
     card_name: &str,
@@ -782,6 +781,61 @@ pub fn compute_pregame_color_choice_from_text(
         }
     }
     None
+}
+
+/// CR 903.4b + CR 607.2p + CR 604.3: The linked characteristic-defining ability of a
+/// commander's pre-game color choice paragraph ("If ~ is your commander, choose a color before
+/// the game begins. ~ is the chosen color.").
+///
+/// The choice itself is recorded by the card-data build
+/// ([`compute_pregame_color_choice_from_text`]) and made by the deck load. The paragraph's second
+/// sentence defines the object's color from that choice in every zone (CR 604.3), so it lowers
+/// to a self color CDA that reads the chosen color. A commander whose choice was never made (the
+/// card is not a commander, or the deck leaves the choice open) has no chosen color and keeps
+/// its printed colors.
+/// CR 903.4b + CR 607.2p: whether `lower` (lowercase) is a commander's pre-game color choice
+/// paragraph. Its "if ~ is your commander" governs the choice, which the card-data build and the
+/// deck load make, not the linked color CDA. The subject is read from the paragraph itself (its
+/// own name or `~`), and the paragraph parser then requires both sentences to name it.
+pub(crate) fn is_pregame_color_choice_paragraph(lower: &str) -> bool {
+    let lower = lower.trim();
+    let subject = (|input| -> OracleResult<'_, &str> {
+        let (input, _) = strip_deck_construction_label(input)?;
+        let (input, _) = tag("if ").parse(input)?;
+        take_until(" is your commander, ").parse(input)
+    })(lower)
+    .map(|(_, subject)| subject);
+    let Ok(subject) = subject else {
+        return false;
+    };
+    let mut recognize = all_consuming(|input| parse_pregame_color_choice_paragraph(input, subject));
+    recognize.parse(lower).is_ok()
+}
+
+fn parse_pregame_chosen_color_cda(line: &str, card_name: &str) -> Option<StaticDefinition> {
+    let card_name_lower = card_name.trim().to_ascii_lowercase();
+    let lower = strip_reminder_text(line).trim().to_ascii_lowercase();
+    let mut recognize =
+        all_consuming(|input| parse_pregame_color_choice_paragraph(input, &card_name_lower));
+    recognize.parse(lower.as_str()).ok()?;
+    Some(
+        StaticDefinition::continuous()
+            .affected(TargetFilter::SelfRef)
+            .modifications(vec![ContinuousModification::AddChosenColor {
+                mode: crate::types::ability::ColorChangeMode::Set,
+            }])
+            .active_zones(vec![
+                Zone::Library,
+                Zone::Hand,
+                Zone::Battlefield,
+                Zone::Graveyard,
+                Zone::Stack,
+                Zone::Exile,
+                Zone::Command,
+            ])
+            .cda()
+            .description("~ is the chosen color.".to_string()),
+    )
 }
 
 /// Recognizer for draft-time procedural sentences on Conspiracy / "draft
@@ -5591,6 +5645,7 @@ fn is_spell_resolution_instruction_line(
         || is_deck_construction_copy_limit_sentence(line)
         || is_deck_construction_size_sentence(line, card_name)
         || is_deck_construction_color_identity_sentence(line)
+        || parse_pregame_chosen_color_cda(line, card_name).is_some()
         || is_draft_matters_sentence(line)
         || is_loyalty
     {
@@ -9288,6 +9343,12 @@ fn parse_normalized_oracle_ir(
             || is_deck_construction_size_sentence(&line, card_name)
             || is_deck_construction_color_identity_sentence(&line)
         {
+            i += 1;
+            continue;
+        }
+
+        if let Some(def) = parse_pregame_chosen_color_cda(&line, card_name) {
+            emitter.static_ir_at(item_line, StaticIr::from_definition(&line, def));
             i += 1;
             continue;
         }

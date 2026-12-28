@@ -56,7 +56,6 @@ use super::crew_payment;
 use super::derived_views::AutoPassRefusal;
 use super::effects;
 use super::end_continuous_effect;
-use super::ignore_static_effect;
 use super::engine_casting;
 use super::engine_combat;
 use super::engine_modes;
@@ -66,6 +65,7 @@ use super::engine_replacement;
 use super::engine_resolution_choices;
 use super::engine_resolution_choices::ResolutionChoiceOutcome;
 use super::engine_stack;
+use super::ignore_static_effect;
 use super::interaction;
 use super::keywords;
 use super::mana_abilities;
@@ -493,13 +493,11 @@ fn priority_announcement_to_action(announcement: PriorityAnnouncement) -> GameAc
                 cost: announcement.cost(&_access).clone(),
             }
         }
-        PriorityAnnouncement::IgnoreStaticEffect(announcement) => {
-            GameAction::IgnoreStaticEffect {
-                source: announcement.source(&_access),
-                source_name: announcement.source_name(&_access).to_string(),
-                cost: announcement.cost(&_access).clone(),
-            }
-        }
+        PriorityAnnouncement::IgnoreStaticEffect(announcement) => GameAction::IgnoreStaticEffect {
+            source: announcement.source(&_access),
+            source_name: announcement.source_name(&_access).to_string(),
+            cost: announcement.cost(&_access).clone(),
+        },
         PriorityAnnouncement::CastPreparedCopy(announcement) => GameAction::CastPreparedCopy {
             source: announcement.source_id(&_access),
         },
@@ -19475,6 +19473,13 @@ fn apply_non_priority_pass_action(
                     state.waiting_for.clone()
                 }
             }
+        }
+        // CR 903.4b + CR 103.2c: a commander's open pre-game color choice. Its prompt is
+        // the shared color `NamedChoice`, answered outside any resolution.
+        (WaitingFor::NamedChoice { player, .. }, GameAction::ChooseOption { choice })
+            if !state.pending_pregame_color_choices.is_empty() =>
+        {
+            super::commander::handle_pregame_color_choice(state, *player, &choice, &mut events)?
         }
         (waiting_for, action) if engine_resolution_choices::handles(waiting_for) => {
             let carrier = state.resolving_stack_entry.as_ref().map(|entry| entry.id);

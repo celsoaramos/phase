@@ -8303,6 +8303,55 @@ fn aminatous_augury_has_no_coverage_gaps() {
     .is_empty());
 }
 
+const CLARA_OSWALD: &str = "Impossible Girl \u{2014} If Clara Oswald is your commander, choose a color before the game begins. Clara Oswald is the chosen color.\nIf a triggered ability of a Doctor you control triggers, that ability triggers an additional time.\nDoctor's companion (You can have two commanders if the other is the Doctor.)";
+
+/// CR 603.2d: Clara Oswald makes each triggered ability of a Doctor its controller controls
+/// trigger an additional time; a creature that is not a Doctor triggers once.
+#[test]
+fn clara_oswald_doubles_only_your_doctors_triggers() {
+    let mut sc = GameScenario::new_n_player(3, 42);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_from_oracle(P0, "Clara Oswald", 2, 6, CLARA_OSWALD)
+        .with_subtypes(vec!["Human", "Advisor"]);
+    let etb = "When this creature enters, you gain 1 life.";
+    let doctor = sc
+        .add_creature_to_hand_from_oracle(P0, "Test Doctor", 2, 2, etb)
+        .with_subtypes(vec!["Time Lord", "Doctor"])
+        .id();
+    let companion = sc
+        .add_creature_to_hand_from_oracle(P0, "Test Companion", 2, 2, etb)
+        .with_subtypes(vec!["Human"])
+        .id();
+    let mut runner = sc.build();
+    let life = |runner: &GameRunner, player| {
+        runner
+            .state()
+            .players
+            .iter()
+            .find(|p| p.id == player)
+            .unwrap()
+            .life
+    };
+
+    cast_free(&mut runner, doctor);
+    assert_eq!(life(&runner, P0), 22, "the Doctor's trigger happens twice");
+
+    cast_free(&mut runner, companion);
+    assert_eq!(life(&runner, P0), 23, "a non-Doctor's trigger happens once");
+}
+
+#[test]
+fn clara_oswald_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Clara Oswald",
+        &["Doctor's companion", "Impossible Girl"],
+        &["Creature"],
+        &["Human", "Advisor"],
+        CLARA_OSWALD,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
 const HENZIE: &str = "Each creature spell you cast with mana value 4 or greater has blitz. The blitz cost is equal to its mana cost. (You may choose to cast that spell for its blitz cost. If you do, it gains haste and \"When this creature dies, draw a card.\" Sacrifice it at the beginning of the next end step.)\nBlitz costs you pay cost {1} less for each time you've cast your commander from the command zone this game.";
 
 /// Casts a {6} creature under Henzie "Toolbox" Torre, whose controller has cast
@@ -8434,3 +8483,4 @@ fn rowan_kenrith_has_no_coverage_gaps() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+

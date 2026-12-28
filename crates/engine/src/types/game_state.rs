@@ -17680,7 +17680,8 @@ pub struct PlayerDeckPool {
     /// `commander::registered_commander_color_identity` for the whole game, even as the
     /// commanders change zones. Public: the player reveals the choice as the commanders enter
     /// the command zone, so viewer projections keep it. Empty when no commander chooses its
-    /// color, and when the deck leaves the choice open (asking for it is phase-rs/phase#5819).
+    /// color. A choice the deck leaves open joins it when the owner answers the pre-game
+    /// color prompt (`commander::handle_pregame_color_choice`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commander_chosen_colors: Vec<ManaColor>,
     /// CR 203.1 + CR 206.1: the owner's printing record for this seat (display-only),
@@ -17790,6 +17791,15 @@ impl PlayerDeckPool {
 pub enum CompanionChoiceSource {
     Sideboard { index: usize },
     Dedicated,
+}
+
+/// CR 903.4b + CR 103.2c: a commander whose pre-game color choice its deck left open,
+/// waiting for its owner to choose `remaining` more colors before the game begins.
+/// Each answer is one `WaitingFor::NamedChoice` over the colors not chosen yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenPregameColorChoice {
+    pub commander: ObjectId,
+    pub remaining: u8,
 }
 
 /// One companion offer published by `WaitingFor::CompanionReveal`.
@@ -35068,6 +35078,12 @@ declare_game_state! {
     #[serde(serialize_with = "crate::types::deterministic_serde::hash_set")]
     pub commander_declined_zone_return: HashSet<ObjectId>,
 
+    /// CR 903.4b + CR 103.2c: commanders whose pre-game color choice the deck left open,
+    /// in seat order, each answered before the game begins. Filled when the commanders
+    /// are put into the command zone and drained by the pre-game color prompts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_pregame_color_choices: Vec<OpenPregameColorChoice>,
+
     /// CR 120.3 + CR 702.11b: Battlefield objects that have actually
     /// dealt damage (combat or noncombat) since entering the battlefield. Sticky
     /// per-object flag backing the `StaticCondition::SourceHasDealtDamage`
@@ -47696,6 +47712,7 @@ impl GameState {
             cancelled_casts: Vec::new(),
             pending_activations: Vec::new(),
             commander_declined_zone_return: HashSet::new(),
+            pending_pregame_color_choices: Vec::new(),
             objects_that_dealt_damage: HashSet::new(),
             debug_mode: false,
             debug_permitted: BTreeSet::new(),
@@ -51779,6 +51796,7 @@ impl GameState {
             commander_cast_count: _,
             commander_cast_owners: _,
             commander_declined_zone_return: _,
+            pending_pregame_color_choices: _,
             objects_that_dealt_damage: _,
             extra_turns: _,
             extra_turn_sequence_anchor: _,
@@ -53458,6 +53476,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         commander_cast_count: _,
         commander_cast_owners: _,
         commander_declined_zone_return: _,
+        pending_pregame_color_choices: _,
         objects_that_dealt_damage: _,
         extra_turns: _,
         extra_turn_sequence_anchor: _,
@@ -54218,6 +54237,7 @@ impl PartialEq for GameState {
             && self.commander_cast_count == other.commander_cast_count
             && self.commander_cast_owners == other.commander_cast_owners
             && self.commander_declined_zone_return == other.commander_declined_zone_return
+            && self.pending_pregame_color_choices == other.pending_pregame_color_choices
             && self.objects_that_dealt_damage == other.objects_that_dealt_damage
             && self.extra_turns == other.extra_turns
             && self.extra_turn_sequence_anchor == other.extra_turn_sequence_anchor

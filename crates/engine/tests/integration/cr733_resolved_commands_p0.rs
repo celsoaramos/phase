@@ -62,6 +62,19 @@ fn authority_matrix() -> Value {
             "classification": "out_of_reachable_closure",
             "reason": "Serde-skipped presentation counter written only by the action boundary (advance_priority_window), the concession departure, takeback, the between-games carry and the payment-recovery shadow hydration; no ability-cost, mana-ability or replacement-resolution writer."
         }));
+    // The compressed P0 snapshot also predates the queue of commanders whose
+    // pre-game color choice (CR 903.4b) the deck left open. It is written only by
+    // the deck load that puts the commanders into the command zone, the pre-game
+    // color prompt's answer and a departure during that prompt: setup, never a
+    // rules-resolution effect.
+    matrix["fields"]
+        .as_array_mut()
+        .expect("CR733 authority matrix must contain a fields array")
+        .push(serde_json::json!({
+            "field": "pending_pregame_color_choices",
+            "classification": "out_of_reachable_closure",
+            "reason": "Pre-game setup queue written only by the deck load that places commanders, the pre-game color prompt's answer and a departure during that prompt; no ability-cost, mana-ability or replacement-resolution writer."
+        }));
     // The compressed P0 snapshot also predates the per-grant card-type budget of
     // a "one spell of each card type" exile-cast grant (Aminatou's Augury). Like
     // its sibling `exile_play_single_use_consumed`, it is keyed by the grant's
