@@ -9750,3 +9750,172 @@ fn yidris_face_has_no_coverage_gap() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// --- Revel in Silence --------------------------------------------------------------
+
+const REVEL_IN_SILENCE: &str = "Your opponents can't cast spells or activate planeswalkers' loyalty abilities this turn.\nExile Revel in Silence.";
+
+/// What a player may do on its own main phase, read from the legal actions.
+#[derive(Debug, PartialEq)]
+struct SilenceView {
+    loyalty: bool,
+    other_ability: bool,
+    spell: bool,
+}
+
+/// P0 casts Revel in Silence (or not) on its turn; then each listed player in
+/// turn is handed the main phase of this same turn with an empty stack, and
+/// the view reports whether it may activate its planeswalker's loyalty
+/// ability, its creature's ordinary activated ability, and cast its instant.
+fn revel_views(cast_revel: bool, viewers: &[engine::types::player::PlayerId]) -> Vec<SilenceView> {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::mana::{ManaType, ManaUnit};
+    use engine::types::player::PlayerId;
+
+    let mut sc = GameScenario::new_n_player(3, 89);
+    sc.at_phase(Phase::PreCombatMain);
+    let revel = sc
+        .add_spell_to_hand_from_oracle(P0, "Revel in Silence", true, REVEL_IN_SILENCE)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![ManaCostShard::White, ManaCostShard::White],
+        })
+        .id();
+    let mut boards = Vec::new();
+    for p in 0..3 {
+        let player = PlayerId(p);
+        let walker = sc
+            .add_planeswalker_from_oracle(
+                player,
+                &format!("Walker {p}"),
+                "Gideon",
+                3,
+                "+1: You gain 2 life.",
+            )
+            .id();
+        let pilgrim = sc
+            .add_creature_from_oracle(
+                player,
+                &format!("Pilgrim {p}"),
+                1,
+                1,
+                "{T}: You gain 1 life.",
+            )
+            .id();
+        let instant = sc
+            .add_spell_to_hand_from_oracle(player, &format!("Insight {p}"), true, "Draw a card.")
+            .with_mana_cost(ManaCost::generic(1))
+            .id();
+        sc.add_card_to_library_top(player, &format!("Card {p}"));
+        boards.push((walker, pilgrim, instant));
+    }
+    let mut runner = sc.build();
+    for (_, pilgrim, _) in &boards {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(pilgrim)
+            .unwrap()
+            .summoning_sick = false;
+    }
+    if cast_revel {
+        let p0 = runner
+            .state_mut()
+            .players
+            .iter_mut()
+            .find(|p| p.id == P0)
+            .unwrap();
+        for _ in 0..2 {
+            p0.mana_pool
+                .add(ManaUnit::new(ManaType::White, ObjectId(0), false, vec![]));
+        }
+        runner.cast(revel).commit();
+        runner.advance_until_stack_empty();
+        assert_eq!(runner.state().objects[&revel].zone, Zone::Exile);
+    }
+    viewers
+        .iter()
+        .map(|&viewer| {
+            {
+                let st = runner.state_mut();
+                st.active_player = viewer;
+                st.priority_player = viewer;
+                st.waiting_for = WaitingFor::Priority { player: viewer };
+                let pool = &mut st
+                    .players
+                    .iter_mut()
+                    .find(|p| p.id == viewer)
+                    .unwrap()
+                    .mana_pool;
+                pool.add(ManaUnit::new(
+                    ManaType::Colorless,
+                    ObjectId(0),
+                    false,
+                    vec![],
+                ));
+            }
+            let (walker, pilgrim, instant) = boards[viewer.0 as usize];
+            let actions = engine::ai_support::legal_actions(runner.state());
+            let activates = |id: ObjectId| {
+                actions.iter().any(|a| {
+                    matches!(a, GameAction::ActivateAbility { source_id, .. } if *source_id == id)
+                })
+            };
+            SilenceView {
+                loyalty: activates(walker),
+                other_ability: activates(pilgrim),
+                spell: actions.iter().any(|a| {
+                    matches!(a, GameAction::CastSpell { object_id, .. } if *object_id == instant)
+                }),
+            }
+        })
+        .collect()
+}
+
+const FREE: SilenceView = SilenceView {
+    loyalty: true,
+    other_ability: true,
+    spell: true,
+};
+
+/// CR 101.2 + CR 606.1 + CR 602.5: after Revel in Silence, each opponent can
+/// neither cast spells nor activate its planeswalker's loyalty abilities this
+/// turn, but its other activated abilities stay legal; the caster is unaffected.
+#[test]
+fn revel_in_silence_stops_opponents_spells_and_loyalty_abilities() {
+    use engine::types::player::PlayerId;
+    let silenced = SilenceView {
+        loyalty: false,
+        other_ability: true,
+        spell: false,
+    };
+    assert_eq!(
+        revel_views(true, &[P1, PlayerId(2), P0]),
+        vec![
+            silenced,
+            SilenceView {
+                loyalty: false,
+                other_ability: true,
+                spell: false,
+            },
+            FREE,
+        ]
+    );
+}
+
+/// Control: without Revel in Silence every player may do all three.
+#[test]
+fn without_revel_in_silence_loyalty_abilities_and_spells_are_legal() {
+    use engine::types::player::PlayerId;
+    assert_eq!(
+        revel_views(false, &[P1, PlayerId(2), P0]),
+        vec![FREE, FREE, FREE]
+    );
+}
+
+#[test]
+fn revel_in_silence_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes("Revel in Silence", &[], &["Instant"], &[], REVEL_IN_SILENCE);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

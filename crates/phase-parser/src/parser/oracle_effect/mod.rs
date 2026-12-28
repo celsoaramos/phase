@@ -10686,6 +10686,49 @@ fn try_parse_cant_cast_spells_effect(tp: TextPair<'_>) -> Option<ParsedEffectCla
     )
 }
 
+/// CR 101.2 + CR 602.5 + CR 606.1: the "or activate <abilities>" disjunct of a
+/// "can't cast spells or activate …" prohibition (Revel in Silence:
+/// "…can't cast spells or activate planeswalkers' loyalty abilities this
+/// turn"). Returns the activation prohibition the disjunct names, or `None`
+/// when the tail is anything else.
+#[inline(never)]
+fn parse_or_activate_prohibition_conjunct(tail: &str) -> Option<ProhibitedActivity> {
+    let lower = tail.to_lowercase();
+    let (rest, activity) = preceded(
+        (
+            tag::<_, _, OracleError<'_>>("or activate "),
+            opt(tag("the ")),
+        ),
+        alt((
+            // CR 606.1: loyalty abilities ("planeswalkers' loyalty abilities").
+            value(
+                ProhibitedActivity::ActivateAbilities {
+                    exemption: ActivationExemption::None,
+                    only_tag: None,
+                    kind: Some(crate::types::event_kinds::ActivatedAbilityKind::Loyalty),
+                },
+                (opt(tag("planeswalkers' ")), tag("loyalty abilities")),
+            ),
+            // CR 605.1a: "abilities that aren't mana abilities".
+            value(
+                ProhibitedActivity::ActivateAbilities {
+                    exemption: ActivationExemption::ManaAbilities,
+                    only_tag: None,
+                    kind: None,
+                },
+                (
+                    tag("abilities that "),
+                    alt((tag("aren't"), tag("are not"))),
+                    tag(" mana abilities"),
+                ),
+            ),
+        )),
+    )
+    .parse(lower.as_str())
+    .ok()?;
+    rest.trim_matches(['.', ' ']).is_empty().then_some(activity)
+}
+
 /// CR 601.3: both a printed player prefix and an already-bound subject use
 /// the same cast prohibition, spell filter, duration and continuation grammar.
 fn parse_cant_cast_predicate(
@@ -10847,6 +10890,21 @@ fn parse_cant_cast_predicate(
     let mut history = Vec::new();
     let sub_ability = if tail.is_empty() {
         None
+    } else if let Some(activity) = parse_or_activate_prohibition_conjunct(tail) {
+        // CR 101.2 + CR 602.5: "can't cast spells or activate <abilities>" — the
+        // second disjunct is a sibling prohibition on the same players for the
+        // same window.
+        Some(Box::new(AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::AddRestriction {
+                restriction: GameRestriction::ProhibitActivity {
+                    source: ObjectId(0),
+                    affected_players: affected_players.clone(),
+                    expiry: expiry.clone(),
+                    activity,
+                },
+            },
+        )))
     } else {
         let mut tail_ctx = ParseContext {
             stated_clause_duration: duration.clone(),
@@ -11288,6 +11346,7 @@ fn try_parse_cant_activate_non_mana_abilities_effect(
                 activity: ProhibitedActivity::ActivateAbilities {
                     exemption: ActivationExemption::ManaAbilities,
                     only_tag: None,
+                    kind: None,
                 },
             },
         },
@@ -11343,6 +11402,7 @@ fn try_parse_during_that_turn_powerup_prohibition(tp: TextPair<'_>) -> Option<Pa
                 activity: ProhibitedActivity::ActivateAbilities {
                     exemption: ActivationExemption::None,
                     only_tag: Some(AbilityTag::PowerUp),
+                    kind: None,
                 },
             },
         },

@@ -128434,3 +128434,55 @@ fn temporary_spell_keyword_grant_installs_a_cast_with_keyword_grant() {
         assert!(def.sub_ability.is_none(), "{text}: {def:#?}");
     }
 }
+
+/// CR 101.2 + CR 602.5 + CR 606.1: "can't cast spells or activate <abilities>"
+/// chains a sibling activation prohibition on the same players and window —
+/// loyalty-only (Revel in Silence) or every non-mana ability.
+#[test]
+fn cant_cast_spells_or_activate_chains_an_activation_prohibition() {
+    use crate::types::event_kinds::ActivatedAbilityKind;
+    for (text, exemption, kind) in [
+        (
+            "Your opponents can't cast spells or activate planeswalkers' loyalty abilities this turn.",
+            ActivationExemption::None,
+            Some(ActivatedAbilityKind::Loyalty),
+        ),
+        (
+            "Target player can't cast spells or activate abilities that aren't mana abilities this turn.",
+            ActivationExemption::ManaAbilities,
+            None,
+        ),
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::AddRestriction {
+            restriction:
+                GameRestriction::ProhibitActivity {
+                    affected_players: head_players,
+                    activity: ProhibitedActivity::CastSpells { spell_filter: None },
+                    ..
+                },
+        } = def.effect.as_ref()
+        else {
+            panic!("{text}: expected a cast prohibition, got {def:#?}");
+        };
+        let sub = def.sub_ability.as_deref().expect("activation prohibition");
+        assert!(
+            matches!(
+                sub.effect.as_ref(),
+                Effect::AddRestriction {
+                    restriction: GameRestriction::ProhibitActivity {
+                        affected_players,
+                        activity: ProhibitedActivity::ActivateAbilities {
+                            exemption: e,
+                            only_tag: None,
+                            kind: k,
+                        },
+                        ..
+                    },
+                } if affected_players == head_players && *e == exemption && *k == kind
+            ),
+            "{text}: {sub:#?}"
+        );
+        assert!(sub.sub_ability.is_none(), "{text}: {sub:#?}");
+    }
+}

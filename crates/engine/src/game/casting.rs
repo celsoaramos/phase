@@ -1706,6 +1706,7 @@ fn cant_activate_abilities_restriction_hits(
             ProhibitedActivity::ActivateAbilities {
                 exemption,
                 only_tag,
+                kind,
             },
     } = restriction
     else {
@@ -1736,6 +1737,15 @@ fn cant_activate_abilities_restriction_hits(
         if activating_ability.ability_tag != Some(*required_tag) {
             return false;
         }
+    }
+    // CR 606.1 + CR 605.1a: a kind-scoped prohibition ("can't activate
+    // planeswalkers' loyalty abilities this turn" — Revel in Silence) applies
+    // only to abilities of that kind, read by the single kind classifier.
+    if kind.is_some_and(|required| {
+        crate::types::event_kinds::ActivatedAbilityKind::of_definition(activating_ability)
+            != required
+    }) {
+        return false;
     }
     match exemption {
         ActivationExemption::None => true,

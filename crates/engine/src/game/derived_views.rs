@@ -8655,6 +8655,7 @@ mod tests {
             activity: ProhibitedActivity::ActivateAbilities {
                 exemption: ActivationExemption::ManaAbilities,
                 only_tag: None,
+                kind: None,
             },
         });
         // CR 614.16: no per-player axis — must NOT produce a status row.

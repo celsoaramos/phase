@@ -6853,6 +6853,7 @@ fn prohibit_activity_activate_abilities_blocks_non_mana_but_exempts_mana() {
         activity: ProhibitedActivity::ActivateAbilities {
             exemption: ActivationExemption::ManaAbilities,
             only_tag: None,
+            kind: None,
         },
     });
 
@@ -36240,6 +36241,7 @@ fn cant_activate_abilities_bool_and_sources_drivers_agree() {
         activity: ProhibitedActivity::ActivateAbilities {
             exemption: ActivationExemption::ManaAbilities,
             only_tag: None,
+            kind: None,
         },
     });
 
@@ -54658,6 +54660,7 @@ fn plot_special_action_bypasses_activated_ability_prohibitions() {
             activity: ProhibitedActivity::ActivateAbilities {
                 exemption: ActivationExemption::None,
                 only_tag: None,
+                kind: None,
             },
         });
         let plot_def = state.objects[&plot_card].abilities[0].clone();

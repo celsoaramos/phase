@@ -5518,6 +5518,11 @@ pub enum ProhibitedActivity {
         exemption: ActivationExemption,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         only_tag: Option<AbilityTag>,
+        /// CR 606.1 + CR 605.1a: scope the prohibition to one kind of activated
+        /// ability ("can't activate planeswalkers' loyalty abilities this turn"
+        /// — Revel in Silence). `None` leaves every kind in scope.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<ActivatedAbilityKind>,
     },
     /// CR 508.1c: A temporary effect prohibits an affected player from declaring
     /// attacks against the defended scope ("that player can't attack you [or your
@@ -59174,6 +59179,7 @@ mod tests {
         let activity = ProhibitedActivity::ActivateAbilities {
             exemption: ActivationExemption::None,
             only_tag: Some(AbilityTag::PowerUp),
+            kind: None,
         };
         let json = serde_json::to_string(&activity).unwrap();
         assert_eq!(
@@ -59187,6 +59193,7 @@ mod tests {
             ProhibitedActivity::ActivateAbilities {
                 exemption: ActivationExemption::None,
                 only_tag: None,
+                kind: None,
             }
         );
 

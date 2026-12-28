@@ -22420,6 +22420,7 @@ mod tests {
                     activity: ProhibitedActivity::ActivateAbilities {
                         exemption: ActivationExemption::ManaAbilities,
                         only_tag: None,
+                        kind: None,
                     },
                 },
             },
