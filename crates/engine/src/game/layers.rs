@@ -5764,7 +5764,8 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
             CastManaSpentMetric::Total
             | CastManaSpentMetric::DistinctColors
             | CastManaSpentMetric::OfColor { .. }
-            | CastManaSpentMetric::Colorless => false,
+            | CastManaSpentMetric::Colorless
+            | CastManaSpentMetric::MostOfOneColor => false,
         },
 
         // CR 603.2c: the trigger-event player set filters candidates through a

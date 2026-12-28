@@ -58000,11 +58000,12 @@ fn chain_position_windowed_graveyard_redirect_lowers() {
 /// its own reach-guard under the shipped candidate and under this change alike. Both rows
 /// are withdrawn; the claim survives here.
 ///
-/// **Declared synthetic, three real donors, one composed pairing:** head clause is
-/// Torrential Gearhulk's printed sentence minus its trigger prefix; the guard is Clockwork
-/// Servant's printed guard verbatim, which carries no "would" and so reads STATE
-/// (CR 608.2c); the rider body is Torrential Gearhulk's printed `"exile it instead"`
-/// verbatim. Only the pairing is composed — no corpus text pairs a STATE guard with an O1a
+/// **Declared synthetic, one composed pairing:** the guard is the unrecognized STATE guard
+/// of `leading_conditional_unrecognized_produces_none` (it carries no "would" and so reads
+/// STATE, CR 608.2c — Clockwork Servant's printed "mana of the same color" guard, the
+/// earlier donor, now lowers to a typed condition and can no longer serve); the rider body
+/// is Torrential Gearhulk's printed `"exile it instead"` verbatim. Only the pairing is
+/// composed — no corpus text pairs a STATE guard with an O1a
 /// rider shape, which is exactly why the row exists: it forward-guards the `Event` conjunct
 /// against a later widening.
 ///
@@ -58029,7 +58030,7 @@ fn chain_position_windowed_graveyard_redirect_lowers() {
 #[test]
 fn an_o1a_rider_shape_under_a_state_guard_is_not_an_ownership_candidate() {
     let ast = parse_clause_ast(
-        "if at least three mana of the same color was spent to cast it, exile it instead",
+        "if a random unrecognized condition, exile it instead",
         &mut ParseContext::default(),
     );
     let ClauseAst::Conditional { guard, .. } = &ast else {
@@ -58044,7 +58045,7 @@ fn an_o1a_rider_shape_under_a_state_guard_is_not_an_ownership_candidate() {
     let clause = lower_clause_ast(
         ast,
         &mut ParseContext::default(),
-        "if at least three mana of the same color was spent to cast it, exile it instead",
+        "if a random unrecognized condition, exile it instead",
     );
     // Reach-guard 2: the body really IS the O1a rider shape, so only the reading can refuse it.
     assert!(

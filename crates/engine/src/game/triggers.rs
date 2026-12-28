@@ -20956,7 +20956,8 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
                     CastManaSpentMetric::Total
                     | CastManaSpentMetric::DistinctColors
                     | CastManaSpentMetric::OfColor { .. }
-                    | CastManaSpentMetric::Colorless => false,
+                    | CastManaSpentMetric::Colorless
+                    | CastManaSpentMetric::MostOfOneColor => false,
                 }
         }
         // CR 607.2a + CR 406.6: the source's linked-exile set.

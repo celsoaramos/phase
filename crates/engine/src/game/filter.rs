@@ -3949,7 +3949,8 @@ fn quantity_ref_contains_input(
             CastManaSpentMetric::Total
             | CastManaSpentMetric::DistinctColors
             | CastManaSpentMetric::OfColor { .. }
-            | CastManaSpentMetric::Colorless => false,
+            | CastManaSpentMetric::Colorless
+            | CastManaSpentMetric::MostOfOneColor => false,
         },
         QuantityRef::HandSize { .. }
         | QuantityRef::LifeTotal { .. }

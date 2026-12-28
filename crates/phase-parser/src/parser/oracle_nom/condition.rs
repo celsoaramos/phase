@@ -11556,12 +11556,22 @@ fn parse_colors_of_mana_spent_threshold(input: &str) -> OracleResult<'_, StaticC
 fn parse_color_mana_spent_threshold(input: &str) -> OracleResult<'_, StaticCondition> {
     let (rest, (n, comparator)) = parse_amount_threshold(input)?;
     let (rest, _) = tag(" ").parse(rest)?;
+    // CR 105.1: "<color> mana" names one color; "mana of the same color"
+    // (Henge Walker) measures whichever single color was spent most.
     let (rest, metric) = alt((
-        map(parse_color, |color| CastManaSpentMetric::OfColor { color }),
-        value(CastManaSpentMetric::Colorless, tag("colorless")),
+        terminated(
+            alt((
+                map(parse_color, |color| CastManaSpentMetric::OfColor { color }),
+                value(CastManaSpentMetric::Colorless, tag("colorless")),
+            )),
+            tag(" mana "),
+        ),
+        value(
+            CastManaSpentMetric::MostOfOneColor,
+            tag("mana of the same color "),
+        ),
     ))
     .parse(rest)?;
-    let (rest, _) = tag(" mana ").parse(rest)?;
     let (rest, _) = alt((tag("was "), tag("were "))).parse(rest)?;
     let (rest, _) = tag("spent to cast ").parse(rest)?;
     let (rest, scope) = nom_quantity::parse_mana_spent_self_subject(rest)?;
@@ -28964,13 +28974,13 @@ mod tests {
     // -----------------------------------------------------------------------
 
     /// U1/U2/U3: the sibling phrases must NOT produce an `OfColor` metric.
-    /// Henge Walker's max-over-colors ("mana of the same color") is explicitly
-    /// out of scope and must fail closed; the `DistinctColors` and `Total`
-    /// siblings must keep their own arms.
+    /// Henge Walker's max-over-colors ("mana of the same color") has its own
+    /// `MostOfOneColor` leaf; the `DistinctColors` and `Total` siblings must keep
+    /// their own arms.
     #[test]
     fn color_mana_spent_threshold_does_not_steal_sibling_phrases() {
         for text in [
-            // U1 — Henge Walker (out of scope, must fail closed entirely).
+            // U1 — Henge Walker (its own MostOfOneColor leaf).
             "at least three mana of the same color was spent to cast this spell",
             // U2 — Steel Exemplar's DistinctColors form.
             "two or more colors of mana were spent to cast it",
@@ -28995,14 +29005,24 @@ mod tests {
             );
             assert!(!produced_of_color, "new arm stole sibling phrase {text:?}");
         }
-        // U1 specifically must not parse AT ALL — a silent success would gate
-        // Henge Walker on the wrong metric instead of failing closed.
-        assert!(
-            parse_inner_condition(
-                "at least three mana of the same color was spent to cast this spell"
-            )
-            .is_err(),
-            "max-over-colors is out of scope and must fail closed"
+        // U1 parses to the max-over-colors leaf, never to a fixed color.
+        let (rest, cond) = parse_inner_condition(
+            "at least three mana of the same color was spent to cast this spell",
+        )
+        .expect("the same-color threshold must parse");
+        assert_eq!(rest, "");
+        assert_eq!(
+            cond,
+            StaticCondition::QuantityComparison {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::ManaSpentToCast {
+                        scope: crate::types::ability::CastManaObjectScope::SelfObject,
+                        metric: CastManaSpentMetric::MostOfOneColor,
+                    },
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 3 },
+            }
         );
     }
 

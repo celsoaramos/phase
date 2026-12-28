@@ -2653,6 +2653,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             crate::types::ability::CastManaSpentMetric::Colorless => {
                 format!("mana spent to cast ({scope:?}, colorless mana)")
             }
+            crate::types::ability::CastManaSpentMetric::MostOfOneColor => {
+                format!("mana spent to cast ({scope:?}, mana of the same color)")
+            }
             crate::types::ability::CastManaSpentMetric::Total
             | crate::types::ability::CastManaSpentMetric::DistinctColors
             | crate::types::ability::CastManaSpentMetric::FromSource { .. } => {

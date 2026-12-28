@@ -4444,6 +4444,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
                 scan_target_filter(source_filter, FilterReadContext::SnapshotOrEvent, mode),
             ),
             CastManaSpentMetric::Colorless
+            | CastManaSpentMetric::MostOfOneColor
             | CastManaSpentMetric::Total
             | CastManaSpentMetric::DistinctColors
             | CastManaSpentMetric::OfColor { color: _ } => Axes::CONSERVATIVE,

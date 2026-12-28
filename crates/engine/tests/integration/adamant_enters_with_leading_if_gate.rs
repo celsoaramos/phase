@@ -411,17 +411,48 @@ fn garenbrig_paladin_green_threshold() {
     below_threshold.assert_counters(paladin, CounterType::Plus1Plus1, 0);
 }
 
-/// Henge Walker's "same color" condition is a distinct max-over-colors metric,
-/// not the supported Adamant per-color condition. It must fail closed.
-#[test]
-fn henge_walker_same_color_adamant_fails_closed() {
-    assert_enters_with_condition_fails_closed(
-        "Henge Walker",
-        HENGE_WALKER,
-        &["Artifact", "Creature"],
-        2,
-        2,
+/// Cast Henge Walker ({3}) out of an exact pool and let it resolve.
+fn cast_henge_walker(payment: &[(ManaType, usize)]) -> (CastOutcome, ObjectId) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let walker = scenario
+        .add_creature_to_hand_from_oracle(P0, "Henge Walker", 2, 2, HENGE_WALKER)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 3,
+            shards: vec![],
+        })
+        .id();
+    scenario.with_mana_pool(P0, pool(payment));
+    let mut runner = scenario.build();
+
+    assert_gate_is_attached(&runner, walker, "Henge Walker");
+
+    let outcome = runner.cast(walker).resolve();
+    assert_eq!(
+        outcome.zone_of(walker),
+        Zone::Battlefield,
+        "Henge Walker must resolve onto the battlefield"
     );
+    (outcome, walker)
+}
+
+/// CR 105.1 + CR 601.2h: Henge Walker's "mana of the same color" is satisfied
+/// by three mana of ANY one color — it is the most of one color, not a fixed
+/// color — and fails when the three mana is split across colors or colorless.
+#[test]
+fn henge_walker_counts_the_most_mana_of_one_color() {
+    for kind in [ManaType::Red, ManaType::Blue, ManaType::Green] {
+        let (outcome, walker) = cast_henge_walker(&[(kind, 3)]);
+        outcome.assert_counters(walker, CounterType::Plus1Plus1, 1);
+    }
+
+    // Two red and one green: no single color reached three.
+    let (split, walker) = cast_henge_walker(&[(ManaType::Red, 2), (ManaType::Green, 1)]);
+    split.assert_counters(walker, CounterType::Plus1Plus1, 0);
+
+    // Colorless mana has no color, so three of it is not "of the same color".
+    let (colorless, walker) = cast_henge_walker(&[(ManaType::Colorless, 3)]);
+    colorless.assert_counters(walker, CounterType::Plus1Plus1, 0);
 }
 
 /// Red and Black Legacy combines spent-color predicates and a choice between

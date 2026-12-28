@@ -13737,6 +13737,7 @@ fn try_extract_no_mana_spent_condition(
         metric @ (CastManaSpentMetric::DistinctColors
         | CastManaSpentMetric::OfColor { .. }
         | CastManaSpentMetric::Colorless
+        | CastManaSpentMetric::MostOfOneColor
         | CastManaSpentMetric::FromSource { .. }) => TriggerCondition::QuantityComparison {
             lhs: QuantityExpr::Ref {
                 qty: QuantityRef::ManaSpentToCast { scope, metric },

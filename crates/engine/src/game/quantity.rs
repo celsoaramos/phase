@@ -4747,6 +4747,21 @@ fn mana_spent_metric(
             .sum();
             u32_to_i32_saturating(spent_amount.saturating_sub(colored))
         }
+        // CR 105.1 + CR 601.2h: "mana of the same color" — the largest of the
+        // five per-color tallies; colorless mana has no color and never counts.
+        CastManaSpentMetric::MostOfOneColor => u32_to_i32_saturating(
+            [
+                crate::types::mana::ManaColor::White,
+                crate::types::mana::ManaColor::Blue,
+                crate::types::mana::ManaColor::Black,
+                crate::types::mana::ManaColor::Red,
+                crate::types::mana::ManaColor::Green,
+            ]
+            .into_iter()
+            .map(|color| spent_colors.get(color))
+            .max()
+            .unwrap_or(0),
+        ),
         CastManaSpentMetric::FromSource { source_filter } => usize_to_i32_saturating(
             source_snapshots
                 .iter()

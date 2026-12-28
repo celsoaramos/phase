@@ -10697,3 +10697,23 @@ fn toralfs_hammer_face_has_no_coverage_gap() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Henge Walker — "Adamant — If at least three mana of the same color was spent
+// to cast this spell, this creature enters with a +1/+1 counter on it."
+// The cast-and-resolve rows live in `adamant_enters_with_leading_if_gate.rs`.
+// ---------------------------------------------------------------------------
+
+const HENGE_WALKER: &str = "Adamant — If at least three mana of the same color was spent to cast this spell, this creature enters with a +1/+1 counter on it.";
+
+#[test]
+fn henge_walker_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Henge Walker",
+        &[],
+        &["Artifact", "Creature"],
+        &["Golem"],
+        HENGE_WALKER,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

@@ -12009,7 +12009,8 @@ pub fn quantity_ref_grammar_any(
             CastManaSpentMetric::Total
             | CastManaSpentMetric::DistinctColors
             | CastManaSpentMetric::OfColor { .. }
-            | CastManaSpentMetric::Colorless => false,
+            | CastManaSpentMetric::Colorless
+            | CastManaSpentMetric::MostOfOneColor => false,
         },
         QuantityRef::HandSize { .. }
         | QuantityRef::LifeTotal { .. }
@@ -12961,7 +12962,8 @@ fn rewrite_quantity_ref_filter_props<C>(
             CastManaSpentMetric::Total
             | CastManaSpentMetric::DistinctColors
             | CastManaSpentMetric::OfColor { .. }
-            | CastManaSpentMetric::Colorless => {}
+            | CastManaSpentMetric::Colorless
+            | CastManaSpentMetric::MostOfOneColor => {}
         },
         QuantityRef::HandSize { .. }
         | QuantityRef::LifeTotal { .. }
@@ -15625,7 +15627,8 @@ fn cast_mana_spent_metric_has_unsupported_selected_ref(metric: &CastManaSpentMet
         CastManaSpentMetric::Total
         | CastManaSpentMetric::DistinctColors
         | CastManaSpentMetric::OfColor { .. }
-        | CastManaSpentMetric::Colorless => false,
+        | CastManaSpentMetric::Colorless
+        | CastManaSpentMetric::MostOfOneColor => false,
     }
 }
 
@@ -16294,6 +16297,11 @@ pub enum CastManaSpentMetric {
     /// "if at least three colorless mana was spent to cast this spell"
     /// (Desecrate Reality). The total spent minus the per-color tally.
     Colorless,
+    /// CR 105.1 + CR 601.2h: The largest amount of mana of any one color spent
+    /// to pay the cost — "if at least three mana of the same color was spent to
+    /// cast this spell" (Henge Walker). The max over the five per-color tallies
+    /// `OfColor` reads one at a time; colorless mana belongs to no color.
+    MostOfOneColor,
     /// Amount of mana whose source matched the filter at payment time.
     FromSource { source_filter: TargetFilter },
 }
@@ -18163,7 +18171,8 @@ impl QuantityRef {
                 CastManaSpentMetric::Total
                 | CastManaSpentMetric::DistinctColors
                 | CastManaSpentMetric::OfColor { .. }
-                | CastManaSpentMetric::Colorless => false,
+                | CastManaSpentMetric::Colorless
+                | CastManaSpentMetric::MostOfOneColor => false,
             },
 
             // Non-object, non-filter refs never read the cost-paid object. Listed
@@ -33740,7 +33749,8 @@ pub fn quantity_ref_target_slot_spec(qty: &QuantityRef) -> Option<QuantitySlotDe
             CastManaSpentMetric::Total
             | CastManaSpentMetric::DistinctColors
             | CastManaSpentMetric::OfColor { .. }
-            | CastManaSpentMetric::Colorless => None,
+            | CastManaSpentMetric::Colorless
+            | CastManaSpentMetric::MostOfOneColor => None,
         },
         QuantityRef::PlayerCount {
             filter: crate::types::ability::PlayerFilter::ControlsCount { filter, .. },
