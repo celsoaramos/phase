@@ -54484,6 +54484,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         });
         let ability = ResolvedAbility::new(
             Effect::Draw {
@@ -80450,6 +80451,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
 
         // Gate and action: stamped on the gated descendant.

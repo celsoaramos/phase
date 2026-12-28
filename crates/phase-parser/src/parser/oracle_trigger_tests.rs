@@ -16641,7 +16641,10 @@ fn self_discard_trigger_heads_function_in_graveyard_and_exile() {
         (
             "Guerrilla Tactics",
             "When a spell or ability an opponent controls causes you to discard this card, it deals 4 damage to any target.",
-            Some(TriggerConstraint::EventSourceControlledBy { controller: ControllerRef::Opponent }),
+            Some(TriggerConstraint::EventSourceControlledBy {
+                controller: ControllerRef::Opponent,
+                perspective: Default::default(),
+            }),
         ),
         ("Titanbones, Towering Heart", "When you discard this card, you gain 3 life.", None),
     ] {
@@ -24276,7 +24279,8 @@ fn trigger_opponent_causes_you_to_discard_this_card() {
         def.constraint,
         Some(
             crate::types::ability::TriggerConstraint::EventSourceControlledBy {
-                controller: ControllerRef::Opponent
+                controller: ControllerRef::Opponent,
+                perspective: Default::default(),
             }
         )
     );
@@ -54292,4 +54296,41 @@ fn attached_on_leaving_intervening_if_reads_the_attachment_snapshot() {
         "{:?}",
         attack.condition
     );
+}
+
+/// CR 109.5 + CR 603.2 + CR 701.24a: "a spell or ability causes its controller
+/// to shuffle their library" is the shuffle event of any player whose cause
+/// that player controls (`EventPlayer` perspective), and "that player" in the
+/// body is the shuffler: a card-choosing instruction over "their hand" takes the
+/// triggering player as its player scope. The unqualified "causes a player to
+/// shuffle" keeps no constraint.
+#[test]
+fn trigger_cause_controller_shuffle_scopes_that_player() {
+    use crate::types::ability::{EventSourcePerspective, PlayerFilter};
+    let def = parse_trigger_line(
+        "Whenever a spell or ability causes its controller to shuffle their library, that player puts a card from their hand on top of their library.",
+        "Widespread Panic",
+    );
+    assert_eq!(def.mode, TriggerMode::Shuffled);
+    assert_eq!(def.valid_target, Some(TargetFilter::Player));
+    assert_eq!(
+        def.constraint,
+        Some(TriggerConstraint::EventSourceControlledBy {
+            controller: ControllerRef::You,
+            perspective: EventSourcePerspective::EventPlayer,
+        })
+    );
+    let execute = def.execute.as_deref().expect("the body");
+    assert!(matches!(
+        &*execute.effect,
+        Effect::PutAtLibraryPosition { target, .. } if target.uses_scoped_player_controller()
+    ));
+    assert_eq!(execute.player_scope, Some(PlayerFilter::TriggeringPlayer));
+
+    let probe = parse_trigger_line(
+        "Whenever a spell or ability causes a player to shuffle their library, this artifact deals 2 damage to that player.",
+        "Psychogenic Probe",
+    );
+    assert_eq!(probe.mode, TriggerMode::Shuffled);
+    assert_eq!(probe.constraint, None);
 }

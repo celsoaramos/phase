@@ -11387,6 +11387,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(match_player_action(
             &event,
@@ -11416,6 +11417,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(!match_player_action(
             &event,
@@ -11445,6 +11447,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(match_player_action(
             &event,
@@ -11474,6 +11477,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(match_player_action(
             &event,
@@ -11503,6 +11507,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(!match_player_action(
             &event,
@@ -11532,6 +11537,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(match_player_action(
             &event,
@@ -14959,6 +14965,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         let trigger = make_trigger(TriggerMode::Shuffled);
         assert!(match_shuffled(
@@ -14992,6 +14999,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(match_shuffled(
             &opp_event,
@@ -15007,6 +15015,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         assert!(!match_shuffled(
             &self_event,

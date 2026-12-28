@@ -9434,6 +9434,7 @@ mod tests {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         };
         let result = extract_player_from_event(&event, &state);
         assert_eq!(result, Some(PlayerId(1)));

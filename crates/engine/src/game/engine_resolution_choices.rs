@@ -3973,6 +3973,7 @@ pub(super) fn handle_resolution_choice(
                 look_count: Some(all_cards.len() as u32),
                 scry_bottom_count: Some(bottom_cards.len() as u32),
                 scry_top_count: Some(all_cards.len() as u32 - bottom_cards.len() as u32),
+                source_id: None,
             });
             // CR 701.22a + CR 701.22d: the scry is complete only once the choice is
             // made; it is published here, outside any chain window, so record it here.
@@ -14182,6 +14183,7 @@ pub(crate) fn run_batch_completion(
                             state,
                             &search_keys,
                             placement,
+                            Some(source_id),
                             events,
                         )
                         .expect("scoped library search shuffle and placement must resolve");

@@ -40295,3 +40295,86 @@ fn the_ur_sphinx_declined_casts_nothing() {
         assert_eq!(zone_of(runner, card), Zone::Graveyard);
     }
 }
+
+const WIDESPREAD_PANIC: &str = "Whenever a spell or ability causes its controller to shuffle their library, that player puts a card from their hand on top of their library.";
+const MASS_SHUFFLE: &str = "Each player shuffles their library.";
+
+/// Widespread Panic (P0) at three seats; `caster` casts an instant that makes
+/// each player shuffle. Every player holds "Carta de P<n>" and keeps a library
+/// of three lands. Returns the runner, the actors of every prompt answered
+/// after the cast, and each player's "Carta" id.
+fn widespread_panic_mass_shuffle(caster: PlayerId) -> (GameRunner, Vec<PlayerId>, Vec<ObjectId>) {
+    let mut s = GameScenario::new_n_player(3, 11);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Widespread Panic", WIDESPREAD_PANIC);
+    let mut cartas = Vec::new();
+    for p in 0..3 {
+        let player = PlayerId(p);
+        for n in 0..3 {
+            s.add_land_to_library_top(player, &format!("Terra {n} de P{p}"));
+        }
+        cartas.push(
+            s.add_creature_to_hand(player, &format!("Carta de P{p}"), 1, 1)
+                .id(),
+        );
+    }
+    let spell = s
+        .add_spell_to_hand_from_oracle(caster, "Embaralhar", true, MASS_SHUFFLE)
+        .id();
+    let mut runner = s.build();
+    {
+        let state = runner.state_mut();
+        state.active_player = caster;
+        state.priority_player = caster;
+        state.waiting_for = WaitingFor::Priority { player: caster };
+    }
+    runner.cast(spell).resolve();
+    let mut actors = Vec::new();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                actors.extend(runner.state().waiting_for.acting_player());
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    (runner, actors, cartas)
+}
+
+fn library_top(runner: &GameRunner, player: PlayerId) -> Option<ObjectId> {
+    runner.state().library_of(player).iter().next().copied()
+}
+
+/// CR 109.5 + CR 603.2: P1's spell makes every player shuffle. Only P1's
+/// shuffle was caused by a spell its controller shuffled with, so only P1 —
+/// not Widespread Panic's controller — puts a card from hand on top of their
+/// library; P0's and P2's shuffles were caused by an opponent's spell.
+#[test]
+fn widespread_panic_triggers_only_for_the_cause_controllers_shuffle() {
+    let (runner, actors, cartas) = widespread_panic_mass_shuffle(P1);
+    assert_eq!(actors, vec![P1], "only P1 chooses");
+    assert_eq!(library_top(&runner, P1), Some(cartas[1]));
+    assert_eq!(zone_of(&runner, cartas[0]), Zone::Hand);
+    assert_eq!(zone_of(&runner, cartas[2]), Zone::Hand);
+    assert_eq!(runner.state().library_of(P0).len(), 3);
+    assert_eq!(runner.state().library_of(P2).len(), 3);
+}
+
+/// Widespread Panic's controller is a player like any other: its own spell
+/// triggers it for its own shuffle only.
+#[test]
+fn widespread_panic_triggers_for_its_own_controller() {
+    let (runner, actors, cartas) = widespread_panic_mass_shuffle(P0);
+    assert_eq!(actors, vec![P0], "only P0 chooses");
+    assert_eq!(library_top(&runner, P0), Some(cartas[0]));
+    assert_eq!(zone_of(&runner, cartas[1]), Zone::Hand);
+    assert_eq!(zone_of(&runner, cartas[2]), Zone::Hand);
+}

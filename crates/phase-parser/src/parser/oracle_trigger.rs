@@ -2086,6 +2086,35 @@ fn condition_introduces_battlefield_putting_player(cond_lower: &str) -> bool {
     .is_some()
 }
 
+/// CR 701.24a: a library-shuffle head whose shuffler is a player other than
+/// "you" — "a player / an opponent shuffles their library", or the caused form
+/// "a spell or ability causes a player / its controller to shuffle their
+/// library" (Psychogenic Probe, Widespread Panic).
+fn condition_introduces_shuffling_player(cond_lower: &str) -> bool {
+    let shuffler = |input| {
+        alt((
+            tag::<_, _, OracleError<'_>>("an opponent"),
+            tag("a player"),
+            tag("another player"),
+            tag("its controller"),
+        ))
+        .parse(input)
+    };
+    nom_primitives::scan_at_word_boundaries(cond_lower, |input| {
+        alt((
+            (shuffler, tag(" shuffles ")).map(|_| ()),
+            (
+                tag::<_, _, OracleError<'_>>("a spell or ability causes "),
+                shuffler,
+                tag(" to shuffle "),
+            )
+                .map(|_| ()),
+        ))
+        .parse(input)
+    })
+    .is_some()
+}
+
 /// CR 601.2: a spell-cast head whose caster is a player other than "you" —
 /// "an opponent casts", "a player casts", "another player casts".
 fn condition_introduces_spell_caster_player(cond_lower: &str) -> bool {
@@ -2378,6 +2407,12 @@ pub(crate) fn relative_player_scope_for_condition(cond_lower: &str) -> Option<Co
     } else if condition_introduces_battlefield_putting_player(cond_lower) {
         // CR 603.6a + CR 608.2c: "Whenever a player puts a nontoken creature
         // onto the battlefield, that player returns a land" (Overburden).
+        Some(ControllerRef::TriggeringPlayer)
+    } else if condition_introduces_shuffling_player(cond_lower) {
+        // CR 701.24a + CR 608.2c: "Whenever a spell or ability causes its
+        // controller to shuffle their library, that player puts a card from
+        // their hand on top of their library" (Widespread Panic) — "that
+        // player" is the player who shuffled, the triggering player.
         Some(ControllerRef::TriggeringPlayer)
     } else if condition_introduces_spell_caster_player(cond_lower) {
         // CR 601.2 + CR 608.2c: "Whenever an opponent casts a spell, … that
@@ -17846,7 +17881,40 @@ pub fn parse_trigger_condition(
         ctx.diagnostics.extend(saved);
         ctx.pending_trigger_subject_clause = None;
     }
+    // CR 109.5 + CR 603.2: "a spell or ability causes its controller to
+    // <action>" (Widespread Panic) is the player's <action> event restricted to
+    // a cause that player controls. Only events that record both their player
+    // and their causing spell or ability take the restriction.
+    if let Some(rewritten) = rewrite_cause_controller_event(&lower) {
+        let saved = ctx.diagnostics.split_off(pre_diagnostics);
+        let (event_mode, mut event_def) = parse_trigger_condition_inner(&rewritten, ctx);
+        if matches!(event_mode, TriggerMode::Shuffled | TriggerMode::Discarded)
+            && event_def.constraint.is_none()
+        {
+            event_def.constraint = Some(TriggerConstraint::EventSourceControlledBy {
+                controller: ControllerRef::You,
+                perspective: crate::types::ability::EventSourcePerspective::EventPlayer,
+            });
+            return (event_mode, event_def);
+        }
+        ctx.diagnostics.truncate(pre_diagnostics);
+        ctx.diagnostics.extend(saved);
+        ctx.pending_trigger_subject_clause = None;
+    }
     (mode, def)
+}
+
+/// "whenever a spell or ability causes its controller to <action>" →
+/// "whenever a player <action>".
+#[inline(never)]
+fn rewrite_cause_controller_event(lower: &str) -> Option<String> {
+    let (action, keyword) = terminated(
+        alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when "))),
+        tag("a spell or ability causes its controller to "),
+    )
+    .parse(lower)
+    .ok()?;
+    Some(format!("{keyword}a player {action}"))
 }
 
 /// "<head> and/or at least one <noun> <rest> becomes the target of <tail>" →
@@ -31342,8 +31410,12 @@ fn try_parse_source_destroys_trigger(
     let mut def = make_base();
     def.mode = TriggerMode::Destroyed;
     def.valid_card = Some(filter);
-    def.constraint =
-        Some(crate::types::ability::TriggerConstraint::EventSourceControlledBy { controller });
+    def.constraint = Some(
+        crate::types::ability::TriggerConstraint::EventSourceControlledBy {
+            controller,
+            perspective: Default::default(),
+        },
+    );
     Some((TriggerMode::Destroyed, def))
 }
 
@@ -31454,6 +31526,7 @@ fn try_parse_discard_trigger(
             def.constraint = Some(
                 crate::types::ability::TriggerConstraint::EventSourceControlledBy {
                     controller: ControllerRef::Opponent,
+                    perspective: Default::default(),
                 },
             );
             if self_ref {

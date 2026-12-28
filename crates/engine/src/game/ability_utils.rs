@@ -1976,6 +1976,7 @@ pub(crate) fn emit_face_dilemma_event(
         look_count: None,
         scry_bottom_count: None,
         scry_top_count: None,
+        source_id: None,
     });
 }
 

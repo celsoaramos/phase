@@ -54945,7 +54945,7 @@ mod loop_decision_profile_tests {
             );
         }
         let mut events = Vec::new();
-        shuffle_library(&mut state, PlayerId(0), &mut events);
+        shuffle_library(&mut state, PlayerId(0), None, &mut events);
         let sample = LoopDetectSample {
             normalized: state.normalize_for_loop(),
             live: state.clone(),
@@ -54962,7 +54962,7 @@ mod loop_decision_profile_tests {
             "reach: the shuffle drew before the window"
         );
         assert_eq!(read(&state), vec![]);
-        shuffle_library(&mut state, PlayerId(0), &mut events);
+        shuffle_library(&mut state, PlayerId(0), None, &mut events);
         assert_eq!(read(&state), vec![Random]);
     }
 

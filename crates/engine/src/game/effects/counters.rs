@@ -767,6 +767,7 @@ fn drain_pending_counter_additions_inner(state: &mut GameState, events: &mut Vec
                         look_count: None,
                         scry_bottom_count: None,
                         scry_top_count: None,
+                        source_id: None,
                     });
                 }
             }
@@ -949,6 +950,7 @@ fn apply_pending_counter_post_action(
                 look_count: None,
                 scry_bottom_count: None,
                 scry_top_count: None,
+                source_id: None,
             });
             true
         }

@@ -28497,7 +28497,12 @@ mod tests {
         assert!(has_flying(&state, vampire), "black top → Flying granted");
 
         let mut events = vec![];
-        crate::game::effects::change_zone::shuffle_library(&mut state, PlayerId(0), &mut events);
+        crate::game::effects::change_zone::shuffle_library(
+            &mut state,
+            PlayerId(0),
+            None,
+            &mut events,
+        );
         // The shuffle alone must force a recompute — a stale clean cache would
         // otherwise survive the reorder.
         assert!(

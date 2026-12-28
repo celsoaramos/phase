@@ -328,6 +328,7 @@ fn complete_cost_payment(
         look_count: None,
         scry_bottom_count: None,
         scry_top_count: None,
+        source_id: None,
     });
     // CR 701.59a: this event is published after the choice, outside any chain
     // window, so record it here.

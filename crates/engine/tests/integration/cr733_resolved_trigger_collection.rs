@@ -59,6 +59,7 @@ fn occurrence(player: PlayerId) -> ConsumedTriggerEventOccurrence {
             look_count: None,
             scry_bottom_count: None,
             scry_top_count: None,
+            source_id: None,
         },
         occurrence: 0,
         scope: ConsumedTriggerEventScope::AllCollectors,

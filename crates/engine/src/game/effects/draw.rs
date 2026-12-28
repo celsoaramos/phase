@@ -907,6 +907,7 @@ fn resume_draw_sequence_outcome(
                 look_count: None,
                 scry_bottom_count: None,
                 scry_top_count: None,
+                source_id: None,
             });
             super::record_player_action_this_turn(state, player, PlayerActionKind::Draw);
         }

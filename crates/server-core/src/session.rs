@@ -8142,6 +8142,7 @@ mod tests {
         engine::game::library::resolve_and_apply_library_shuffle(
             &mut restored.state,
             PlayerId(0),
+            None,
             &mut Vec::new(),
         )
         .expect("a restored session must be able to shuffle");
@@ -8165,6 +8166,7 @@ mod tests {
         engine::game::library::resolve_and_apply_library_shuffle(
             &mut restored.state,
             PlayerId(0),
+            None,
             &mut Vec::new(),
         )
         .expect("unreachable: the capture panics first");

@@ -48622,7 +48622,38 @@ pub enum TriggerConstraint {
     /// the trigger side — used by "when a spell or ability an opponent controls
     /// causes you to discard this card, …" (Guerrilla Tactics, Sand Golem). The
     /// event must carry the cause's source id (e.g. `GameEvent::Discarded.source_id`).
-    EventSourceControlledBy { controller: ControllerRef },
+    /// `perspective` names the player `controller` is read from: the trigger's
+    /// controller by default, or the player who performed the event ("a spell
+    /// or ability causes its controller to shuffle their library").
+    EventSourceControlledBy {
+        controller: ControllerRef,
+        #[serde(
+            default,
+            skip_serializing_if = "EventSourcePerspective::is_trigger_controller"
+        )]
+        perspective: EventSourcePerspective,
+    },
+}
+
+/// CR 109.5: whose point of view a [`TriggerConstraint::EventSourceControlledBy`]
+/// relation is read from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum EventSourcePerspective {
+    /// The trigger's controller ("a spell or ability an opponent controls causes
+    /// you to discard this card").
+    #[default]
+    TriggerController,
+    /// The player who performed the triggering event ("a spell or ability causes
+    /// its controller to shuffle their library": the cause's controller is the
+    /// shuffling player).
+    EventPlayer,
+}
+
+impl EventSourcePerspective {
+    /// `skip_serializing_if` predicate — the default perspective needs no JSON byte.
+    pub fn is_trigger_controller(&self) -> bool {
+        matches!(self, Self::TriggerController)
+    }
 }
 
 /// CR 607.2a: Qualifies the origin of a play by the ability that exiled the card.

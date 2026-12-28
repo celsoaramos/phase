@@ -425,8 +425,13 @@ pub(crate) fn resolve_search_continuation_attach_host(
 
 /// CR 701.24a: Shuffle a player's library using the game's seeded RNG.
 /// Reusable helper for auto-shuffle after zone moves to Library.
-pub fn shuffle_library(state: &mut GameState, player: PlayerId, events: &mut Vec<GameEvent>) {
-    crate::game::library::resolve_and_apply_library_shuffle(state, player, events)
+pub fn shuffle_library(
+    state: &mut GameState,
+    player: PlayerId,
+    source_id: Option<ObjectId>,
+    events: &mut Vec<GameEvent>,
+) {
+    crate::game::library::resolve_and_apply_library_shuffle(state, player, source_id, events)
         .expect("library auto-shuffle player must exist");
 }
 

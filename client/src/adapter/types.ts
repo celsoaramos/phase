@@ -4315,6 +4315,10 @@ export type GameEvent =
         look_count?: number;
         scry_bottom_count?: number;
         scry_top_count?: number;
+        // CR 603.2 + CR 109.5: the spell or ability whose instruction the
+        // player carried out (recorded for library shuffles); omitted when
+        // none is known.
+        source_id?: ObjectId;
       };
     }
   | { type: "AttackersDeclared"; data: { attacker_ids: ObjectId[]; defending_player: PlayerId; attacks?: [ObjectId, AttackTarget][] } }

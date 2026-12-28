@@ -45340,6 +45340,22 @@ fn lower_subject_predicate_ast_body(
                     ctx.pending_player_scope = Some(scope);
                 }
             }
+            // CR 608.2c + CR 109.4: "that player puts a card from their hand on
+            // top of their library" (Widespread Panic) — the instruction picks
+            // cards the scoped player owns ("their" binds `ScopedPlayer`) and
+            // has no player slot of its own, so the trigger event's player
+            // becomes the ability's player scope: that player both chooses and
+            // owns the card.
+            if affected == TargetFilter::TriggeringPlayer
+                && ctx.pending_player_scope.is_none()
+                && matches!(
+                    &clause.effect,
+                    Effect::PutAtLibraryPosition { target, .. }
+                        if target.uses_scoped_player_controller()
+                )
+            {
+                ctx.pending_player_scope = Some(PlayerFilter::TriggeringPlayer);
+            }
 
             // CR 701.16a + CR 608.2c + CR 400.7: only Investigate supports the
             // "for each ... this way" repetition grammar below. Incubate carries

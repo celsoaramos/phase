@@ -5831,8 +5831,9 @@ fn scan_trigger_constraint(x: &TriggerConstraint, mode: ScanMode) -> Axes<'_> {
         }
         // CR 109.5 + CR 603.2: the gate reads the triggering event's cause
         // relative to the trigger's controller — routed through the shared
-        // controller-ref classifier rather than assumed read-free.
-        TriggerConstraint::EventSourceControlledBy { controller } => {
+        // controller-ref classifier rather than assumed read-free. The
+        // perspective only picks which event participant anchors it.
+        TriggerConstraint::EventSourceControlledBy { controller, .. } => {
             scan_controller_ref(controller)
         }
         // A fire-count gate reads the ledger of the trigger's own firings; a CR 603.2h

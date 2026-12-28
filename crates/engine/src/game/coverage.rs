@@ -6233,9 +6233,18 @@ fn fmt_trigger_constraint(c: &crate::types::ability::TriggerConstraint) -> Strin
         TC::AtClassLevel { level } => format!("at class level {level}"),
         TC::MaxTimesPerTurn { max } => format!("first {max} times each turn"),
         TC::OncePerOpponentPerTurn => "once per opponent per turn".into(),
-        TC::EventSourceControlledBy { controller } => {
-            format!("event source controlled by {}", fmt_controller(controller))
-        }
+        TC::EventSourceControlledBy {
+            controller,
+            perspective,
+        } => match perspective {
+            crate::types::ability::EventSourcePerspective::TriggerController => {
+                format!("event source controlled by {}", fmt_controller(controller))
+            }
+            crate::types::ability::EventSourcePerspective::EventPlayer => format!(
+                "event source controlled by {} (as the event's player)",
+                fmt_controller(controller)
+            ),
+        },
     }
 }
 

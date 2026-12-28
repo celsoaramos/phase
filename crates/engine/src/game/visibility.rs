@@ -16556,6 +16556,7 @@ mod tests {
         crate::game::effects::change_zone::shuffle_library(
             &mut state,
             PlayerId(1),
+            None,
             &mut shuffle_events,
         );
         assert_eq!(
@@ -16566,6 +16567,7 @@ mod tests {
                 look_count: None,
                 scry_bottom_count: None,
                 scry_top_count: None,
+                source_id: None,
             }]
         );
         assert_ne!(
