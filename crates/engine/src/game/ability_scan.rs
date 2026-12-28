@@ -14212,6 +14212,13 @@ mod tests {
                  does not scale with board growth",
             ),
             (
+                "pay.rs",
+                false,
+                "bounded selection: the exact \"remove N counters from among <objects>\" \
+                 payment (CR 608.2d, Overseer of Vault 76) enumerates the population only \
+                 as candidates for the payer's N removals, not a per-object mass resolver",
+            ),
+            (
                 "perpetual.rs",
                 false,
                 "zone-disjoint: mass ApplyPerpetual path only over non-battlefield/hand \
