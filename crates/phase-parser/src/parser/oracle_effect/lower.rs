@@ -54,8 +54,8 @@ use crate::types::ability::{
     Comparator, ConjureSource, ContinuousEffectOnset, ContinuousModification, ControllerRef,
     CountBinding, DamageChannel, DamageSource, DelayedTriggerCondition, Duration, Effect,
     EffectScope, ExiledSpellRider, FilterProp, GameRestriction, LibraryInstructionActor,
-    LibraryPosition, LingeringCastBudget, MultiTargetSpec, NameStickerSet, ObjectProperty,
-    ObjectScope, PermissionGrantee, PlayerFilter, PlayerRelation, PreventionAmount,
+    LibraryPosition, LibraryShuffleMode, LingeringCastBudget, MultiTargetSpec, NameStickerSet,
+    ObjectProperty, ObjectScope, PermissionGrantee, PlayerFilter, PlayerRelation, PreventionAmount,
     PreventionScope, PropertyAggregate, PtValue, QuantityExpr, QuantityRef, RepeatForTiming,
     ResolutionCastPool, RestrictionPlayerScope, RestrictionScope, RoundingMode,
     SpellStackToGraveyardReplacement, StaticCondition, StaticDefinition, SubAbilityLink,
@@ -5201,6 +5201,69 @@ pub(super) fn resolve_populated_unsuspect_anaphors(defs: &mut [AbilityDefinition
             }
         }
     }
+}
+
+/// CR 706.3b + CR 608.2c: In a results table, a row's "those cards" move
+/// ("15+ | Return those cards from your graveyard to the battlefield",
+/// Revivify) names the cards the row above names when that row moves a
+/// concrete population out of the same zone ("1—14 | Return all creature cards
+/// in your graveyard that were put there from the battlefield this turn to your
+/// hand"). The rows are alternatives, so no earlier instruction fills a tracked
+/// set for the anaphor; it becomes a mass move of that population. No-op when
+/// the row above is itself anaphoric (Song of Inspiration, Lae'zel's
+/// Acrobatics, Druid of the Emerald Grove: the cards were set aside before the
+/// roll) or when the row's move carries a rider a mass move can't express.
+pub(crate) fn rewrite_those_cards_from_antecedent(cur: &mut Effect, antecedent: &Effect) {
+    let Effect::ChangeZoneAll {
+        origin: Some(antecedent_origin),
+        target: population,
+        ..
+    } = antecedent
+    else {
+        return;
+    };
+    if population.references_tracked_set() {
+        return;
+    }
+    let Effect::ChangeZone {
+        actor,
+        origin: Some(origin),
+        destination,
+        target,
+        owner_library: false,
+        library_shuffle: LibraryShuffleMode::PerObject,
+        enter_transformed: false,
+        enters_under,
+        enter_tapped,
+        enters_attacking,
+        up_to: false,
+        enter_with_counters,
+        conditional_enter_with_counters,
+        face_down_profile,
+        enters_modified_if: None,
+    } = cur
+    else {
+        return;
+    };
+    if origin != antecedent_origin || !target.references_tracked_set() {
+        return;
+    }
+    *cur = Effect::ChangeZoneAll {
+        actor: actor.clone(),
+        origin: Some(*origin),
+        destination: *destination,
+        target: population.clone(),
+        enters_under: enters_under.clone(),
+        enter_tapped: *enter_tapped,
+        enters_attacking: *enters_attacking,
+        enter_with_counters: std::mem::take(enter_with_counters),
+        conditional_enter_with_counters: std::mem::take(conditional_enter_with_counters),
+        face_down_profile: face_down_profile.take(),
+        library_position: None,
+        library_shuffle: LibraryShuffleMode::PerObject,
+        random_order: false,
+        host_restriction: None,
+    };
 }
 
 /// CR 111.1 + CR 707.10: If `cur` is an `Unimplemented` "create N of those

@@ -62429,6 +62429,10 @@ fn attach_die_result_branches_to_roll_before_finalization(
                 &mut rest[0].effect.effect,
                 &above[row - 1].effect.effect,
             );
+            lower::rewrite_those_cards_from_antecedent(
+                &mut rest[0].effect.effect,
+                &above[row - 1].effect.effect,
+            );
         }
         super::oracle::refresh_die_row_exile_demand(def, false, false);
     }

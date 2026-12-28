@@ -22387,6 +22387,11 @@ pub(crate) fn try_parse_roll_die_with_modifier(
     let value = nom_quantity::parse_quantity_ref_complete(modifier_text)
         .ok()
         .map(|(_, qty)| qty)
+        // CR 706.2: a modifier counting a typed population with a history
+        // qualifier ("the number of creature cards in your graveyard that were
+        // put there from the battlefield this turn", Revivify) goes through the
+        // semantic quantity authority, as the same phrase does after "equal to".
+        .or_else(|| crate::parser::oracle_quantity::parse_quantity_ref(modifier_text))
         .or_else(|| {
             let binding = bare_card?;
             let (rest, qty) =

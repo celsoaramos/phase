@@ -39968,3 +39968,131 @@ fn overseer_of_vault_76_counts_small_creatures_entering() {
     settle(&mut runner);
     assert_eq!(counters_of(&runner, overseer, &quest()), 2);
 }
+
+const REVIVIFY: &str = "Roll a d20 and add the number of creature cards in your graveyard that were put there from the battlefield this turn.\n1—14 | Return all creature cards in your graveyard that were put there from the battlefield this turn to your hand.\n15+ | Return those cards from your graveyard to the battlefield.";
+
+/// A resolved Revivify: P0's "Urso" and "Lince" and P1's "Raposa" died this
+/// turn to "Destroy all creatures."; P0 milled "Afogado" (a creature card,
+/// from the library) and has had "Antigo" in the graveyard since before this
+/// turn. `natural` and `result` are the die's natural and final results.
+struct RevivifyTable {
+    runner: GameRunner,
+    natural: u8,
+    result: u8,
+    urso: ObjectId,
+    lince: ObjectId,
+    raposa: ObjectId,
+    afogado: ObjectId,
+    antigo: ObjectId,
+}
+
+/// Builds the Revivify table with the game rng seeded by `seed` and resolves
+/// Revivify.
+fn revivify_table(seed: u64) -> RevivifyTable {
+    use engine::types::events::GameEvent;
+    use engine::types::game_state::GameRng;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let urso = s.add_creature(P0, "Urso", 2, 2).id();
+    let lince = s.add_creature(P0, "Lince", 2, 1).id();
+    let raposa = s.add_creature(P1, "Raposa", 1, 1).id();
+    let antigo = s.add_creature_to_graveyard(P0, "Antigo", 3, 3).id();
+    let afogado = s.add_creature_to_library_top(P0, "Afogado", 4, 4).id();
+    s.add_card_to_library_top(P0, "Ilha");
+    let wrath = s
+        .add_spell_to_hand_from_oracle(P0, "Ira", false, "Destroy all creatures.")
+        .with_mana_cost(free())
+        .id();
+    let mill = s
+        .add_spell_to_hand_from_oracle(P0, "Moinho", false, "Mill two cards.")
+        .with_mana_cost(free())
+        .id();
+    let revivify = s
+        .add_spell_to_hand_from_oracle(P0, "Revivify", true, REVIVIFY)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    runner
+        .cast(wrath)
+        .resolve()
+        .assert_zone(&[urso, lince, raposa], Zone::Graveyard);
+    runner
+        .cast(mill)
+        .resolve()
+        .assert_zone(&[afogado], Zone::Graveyard);
+    runner.state_mut().rng = GameRng::seed_from_u64(seed);
+    let outcome = runner.cast(revivify).resolve();
+    let (natural, result) = outcome
+        .events()
+        .iter()
+        .find_map(|event| match event {
+            GameEvent::DieRolled {
+                result: Some(result),
+                natural: Some(natural),
+                ..
+            } => Some((*natural, *result)),
+            _ => None,
+        })
+        .expect("Revivify rolls a d20");
+    RevivifyTable {
+        runner,
+        natural,
+        result,
+        urso,
+        lince,
+        raposa,
+        afogado,
+        antigo,
+    }
+}
+
+/// The first seeded Revivify whose final result lands in `range`.
+fn revivify_with_result(range: std::ops::RangeInclusive<u8>) -> RevivifyTable {
+    (0..200)
+        .map(revivify_table)
+        .find(|table| range.contains(&table.result))
+        .expect("some seed rolls into the range")
+}
+
+fn zone_of(runner: &GameRunner, id: ObjectId) -> Zone {
+    runner.state().objects[&id].zone
+}
+
+/// CR 706.2: the modifier counts the creature cards put into P0's graveyard
+/// from the battlefield this turn (not the opponent's creature, the milled
+/// card or the older one), so the final result is the natural roll plus two.
+#[test]
+fn revivify_adds_this_turns_dead_creatures_to_the_roll() {
+    for seed in 0..20 {
+        let table = revivify_table(seed);
+        assert_eq!(table.result, table.natural + 2, "seed {seed}");
+    }
+}
+
+/// CR 706.3a: a final result of 1–14 returns exactly those creature cards to
+/// P0's hand.
+#[test]
+fn revivify_low_roll_returns_this_turns_dead_creatures_to_hand() {
+    let table = revivify_with_result(3..=14);
+    let runner = &table.runner;
+    assert_eq!(zone_of(runner, table.urso), Zone::Hand);
+    assert_eq!(zone_of(runner, table.lince), Zone::Hand);
+    assert_eq!(zone_of(runner, table.raposa), Zone::Graveyard);
+    assert_eq!(zone_of(runner, table.afogado), Zone::Graveyard);
+    assert_eq!(zone_of(runner, table.antigo), Zone::Graveyard);
+}
+
+/// CR 706.3a + CR 706.3b: on 15 or more, "those cards" are the same creature
+/// cards, and they return to the battlefield; the other graveyard cards stay.
+#[test]
+fn revivify_high_roll_returns_those_cards_to_the_battlefield() {
+    let table = revivify_with_result(15..=22);
+    let runner = &table.runner;
+    for id in [table.urso, table.lince] {
+        assert_eq!(zone_of(runner, id), Zone::Battlefield);
+        assert_eq!(runner.state().objects[&id].controller, P0);
+    }
+    assert_eq!(zone_of(runner, table.raposa), Zone::Graveyard);
+    assert_eq!(zone_of(runner, table.afogado), Zone::Graveyard);
+    assert_eq!(zone_of(runner, table.antigo), Zone::Graveyard);
+}
