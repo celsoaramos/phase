@@ -1344,3 +1344,114 @@ fn jolene_rewards_attacks_on_your_opponents() {
 fn jolene_ignores_attacks_on_its_controller() {
     assert_eq!(jolene_treasures(P1, P1), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Hunting Wilds
+// ---------------------------------------------------------------------------
+
+const HUNTING_WILDS: &str = "Kicker {3}{G} (You may pay an additional {3}{G} as you cast this \
+spell.)\n\
+Search your library for up to two Forest cards, put them onto the battlefield tapped, then \
+shuffle.\n\
+If this spell was kicked, untap all Forests put onto the battlefield this way. They become 3/3 \
+green creatures with haste that are still lands.";
+
+/// Casts Hunting Wilds (kicked or not) with a tapped Forest already on the
+/// battlefield; returns (searched Forests, old Forest, state).
+fn hunting_wilds(
+    kicked: bool,
+) -> (
+    Vec<ObjectId>,
+    ObjectId,
+    engine::types::game_state::GameState,
+) {
+    let mut sc = GameScenario::new_n_player(3, 49);
+    sc.at_phase(Phase::PreCombatMain);
+    let old = sc
+        .add_land(P0, "Floresta Antiga")
+        .with_subtypes(vec!["Forest"])
+        .id();
+    let found: Vec<ObjectId> = (0..2)
+        .map(|i| {
+            sc.add_land_to_library_top(P0, &format!("Floresta {i}"))
+                .with_subtypes(vec!["Forest"])
+                .id()
+        })
+        .collect();
+    sc.with_library_top(P0, &["Outra"]);
+    let wilds = sc
+        .add_spell_to_hand_from_oracle(P0, "Hunting Wilds", false, HUNTING_WILDS)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    sc.with_mana_pool(P0, mana(ManaType::Green, 4));
+    let mut runner = sc.build();
+    runner.state_mut().objects.get_mut(&old).unwrap().tapped = true;
+    let card_id = runner.state().objects[&wilds].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: wilds,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::OptionalCostChoice { .. } => act(
+                &mut runner,
+                GameAction::DecideOptionalCost {
+                    index: if kicked { 0 } else { 1 },
+                },
+            ),
+            WaitingFor::SearchChoice { .. } => act(
+                &mut runner,
+                GameAction::SelectCards {
+                    cards: found.clone(),
+                },
+            ),
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(&mut runner, action);
+            }
+        }
+    }
+    (found, old, runner.state().clone())
+}
+
+/// CR 608.2c + CR 400.7: kicked, Hunting Wilds untaps and animates only the
+/// Forests it put onto the battlefield; a Forest already there stays tapped.
+#[test]
+fn hunting_wilds_kicked_animates_only_the_forests_it_found() {
+    let (found, old, state) = hunting_wilds(true);
+    for id in &found {
+        let obj = &state.objects[id];
+        assert_eq!(obj.zone, Zone::Battlefield);
+        assert!(!obj.tapped, "{} is untapped", obj.name);
+        assert!(obj.card_types.core_types.contains(&CoreType::Creature));
+        assert_eq!((obj.power, obj.toughness), (Some(3), Some(3)));
+    }
+    let old = &state.objects[&old];
+    assert!(
+        old.tapped,
+        "the Forest already on the battlefield stays tapped"
+    );
+    assert!(!old.card_types.core_types.contains(&CoreType::Creature));
+}
+
+/// CR 702.33d: unkicked, the found Forests stay tapped lands.
+#[test]
+fn hunting_wilds_unkicked_leaves_the_forests_tapped() {
+    let (found, _, state) = hunting_wilds(false);
+    for id in &found {
+        let obj = &state.objects[id];
+        assert_eq!(obj.zone, Zone::Battlefield);
+        assert!(obj.tapped);
+        assert!(!obj.card_types.core_types.contains(&CoreType::Creature));
+    }
+}

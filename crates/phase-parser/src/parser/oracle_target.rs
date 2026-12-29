@@ -6339,6 +6339,26 @@ fn parse_type_phrase_folding_unbound<'a>(
         pos += counters_offset + (remaining_counters.len() - rest.len());
     }
 
+    // CR 608.2c + CR 400.7: "<type> put onto the battlefield this way" (Hunting
+    // Wilds: "untap all Forests put onto the battlefield this way") names the
+    // members the preceding instruction put onto the battlefield, not every
+    // object of the type. The producer stamps them `ThisWayCause::Returned`.
+    let mut put_onto_battlefield_this_way = false;
+    let remaining_put = lower[pos..].trim_start();
+    let put_offset = lower[pos..].len() - remaining_put.len();
+    if let Ok((rest, _)) = (
+        opt(alt((
+            tag::<_, _, OracleError<'_>>("that were "),
+            tag("that was "),
+        ))),
+        tag("put onto the battlefield this way"),
+    )
+        .parse(remaining_put)
+    {
+        put_onto_battlefield_this_way = true;
+        pos += put_offset + (remaining_put.len() - rest.len());
+    }
+
     // CR 201.2a + CR 201.4: "<type-phrase> with the chosen name" / "<type-phrase>
     // with a name chosen for ~" — restrict the object class to objects whose name
     // equals the source's ChosenAttribute::CardName (bound by a preceding
@@ -6782,6 +6802,16 @@ fn parse_type_phrase_folding_unbound<'a>(
             // "counters put this way" names objects that received counters but
             // did not change zones — a selection set with no zone binding.
             caused_by: None,
+        }
+    } else {
+        filter
+    };
+
+    let filter = if put_onto_battlefield_this_way {
+        TargetFilter::TrackedSetFiltered {
+            id: TrackedSetId(0),
+            filter: Box::new(filter),
+            caused_by: Some(ThisWayCause::Returned),
         }
     } else {
         filter
@@ -21349,6 +21379,31 @@ mod tests {
             "plural head must attach HasManaAbility, got {:?} (rest: '{rest}')",
             tf.properties
         );
+    }
+
+    /// CR 608.2c + CR 400.7: "Forests put onto the battlefield this way" (Hunting
+    /// Wilds) is the tracked set the earlier put produced, not every Forest.
+    #[test]
+    fn type_phrase_reads_put_onto_battlefield_this_way() {
+        for text in [
+            "forests put onto the battlefield this way",
+            "forests that were put onto the battlefield this way",
+        ] {
+            let (f, rest) = parse_type_phrase_folding(text);
+            assert!(rest.trim().is_empty(), "{text}: remainder '{rest}'");
+            let TargetFilter::TrackedSetFiltered {
+                filter, caused_by, ..
+            } = f
+            else {
+                panic!("{text}: expected TrackedSetFiltered, got {f:?}");
+            };
+            assert_eq!(caused_by, Some(ThisWayCause::Returned), "{text}");
+            assert!(
+                matches!(*filter, TargetFilter::Typed(ref t)
+                    if t.type_filters.contains(&TypeFilter::Subtype("Forest".to_string()))),
+                "{text}: {filter:?}"
+            );
+        }
     }
 
     /// CR 105.4: "of the chosen color" (Sudden Demise, Paradise Plume) reads the

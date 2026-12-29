@@ -6077,6 +6077,66 @@ pub(super) fn relink_gated_tracked_set_consumers(defs: &mut [AbilityDefinition])
     }
 }
 
+/// CR 608.2c: Re-link the clause whose pronoun names the set a GATED
+/// instruction acted on, so it is skipped together with its gate.
+///
+/// "If this spell was kicked, untap all Forests put onto the battlefield this
+/// way. They become 3/3 green creatures with haste that are still lands."
+/// (Hunting Wilds). "They" is introduced only by the gated sentence, so when the
+/// spell wasn't kicked there is nothing for it to name and the Forests stay
+/// lands. Left a `SequentialSibling`, the resolver's condition-false descent
+/// resolves the animation anyway and its `ParentTarget` binds the searched
+/// Forests.
+///
+/// Narrow by construction: the gated publisher acts on a set this resolution
+/// defined (`TrackedSet` / `TrackedSetFiltered` — "… this way"), the consumer
+/// has no gate of its own and reads only that publisher's objects through
+/// `ParentTarget`, and [`gated_instruction_reaches`] holds. A chosen target
+/// ("If …, tap target creature. Put a stun counter on it.") is not a set this
+/// resolution defined, so it keeps its linkage.
+pub(super) fn relink_gated_this_way_set_consumers(defs: &mut [AbilityDefinition]) {
+    fn acts_on_this_way_set(effect: &Effect) -> bool {
+        effect
+            .target_filter()
+            .or_else(|| crate::types::ability::mass_all_target_filter(effect))
+            .is_some_and(|filter| {
+                matches!(
+                    filter,
+                    TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. }
+                )
+            })
+    }
+    fn reads_parent_target(def: &AbilityDefinition) -> bool {
+        match &*def.effect {
+            Effect::GenericEffect {
+                static_abilities, ..
+            } => {
+                !static_abilities.is_empty()
+                    && static_abilities
+                        .iter()
+                        .all(|s| matches!(s.affected, Some(TargetFilter::ParentTarget)))
+            }
+            effect => matches!(effect.target_filter(), Some(TargetFilter::ParentTarget)),
+        }
+    }
+    for i in 1..defs.len() {
+        let publisher = &defs[i - 1];
+        if publisher.condition.is_none() || !acts_on_this_way_set(&publisher.effect) {
+            continue;
+        }
+        if !gated_instruction_reaches(&defs[i - 1..i]) {
+            continue;
+        }
+        let consumer = &defs[i];
+        if consumer.sub_link == SubAbilityLink::SequentialSibling
+            && consumer.condition.is_none()
+            && reads_parent_target(consumer)
+        {
+            defs[i].sub_link = SubAbilityLink::ContinuationStep;
+        }
+    }
+}
+
 /// CR 608.2c: Is the clause following `slice` still inside the gated
 /// publisher's own instruction?
 ///
