@@ -32971,13 +32971,18 @@ fn resolve_chain_body(
 
         // CR 101.4 + CR 608.2f: collect every choice before delivering any
         // discard. An optional discard's detached tail reads the settled batch;
-        // a mandatory one's reads the delivered batch, unless it asks for a
-        // per-seat "that many", which only the per-seat route counts.
+        // a mandatory one's reads the delivered batch when it is one
+        // instruction read once (Cait, Cage Brawler: "Put two +1/+1 counters
+        // on Cait if you discarded ..."). A tail that asks for a per-seat
+        // "that many", or that goes over the players again ("Each player who
+        // discarded a card with the greatest mana value among cards discarded
+        // this way loses life ..." — Scythe Specter), reads the per-seat
+        // results that only the per-seat route publishes.
         if (after_scope.is_none()
             || scoped_template.optional
             || after_scope
                 .as_deref()
-                .is_some_and(|tail| !tail_reads_effect_count(tail)))
+                .is_some_and(|tail| tail.player_scope.is_none() && !tail_reads_effect_count(tail)))
             && scoped_discard::should_collect_player_scope_choices(&scoped_template)
         {
             progress = scoped_discard::start_player_scope_choices(
