@@ -1508,22 +1508,70 @@ fn parse_craft_keyword_line(text: &str) -> Option<Keyword> {
     let (rest, _) = tag::<_, _, OracleError<'_>>("craft with ")
         .parse(text)
         .ok()?;
-    let (rest, (materials, count)) = parse_craft_materials(rest)?;
+    let (rest, (materials, count, constraint)) = parse_craft_materials(rest)?;
     let cost = crate::types::mana::parse_mtgjson_mana_cost(rest.trim());
     Some(Keyword::Craft {
         cost,
         materials,
         count,
+        constraint,
     })
+}
+
+/// CR 702.167b: "a Dinosaur, a Merfolk, a Pirate, and a Vampire" — a list of
+/// two or more single materials, one exiled for each.
+fn parse_craft_material_list(input: &str) -> OracleResult<'_, Vec<TargetFilter>> {
+    nom::combinator::verify(
+        nom::multi::separated_list1(
+            alt((tag(", and "), tag(", "), tag(" and "))),
+            preceded(
+                alt((tag("a "), tag("an "))),
+                super::oracle_nom::target::parse_type_phrase,
+            ),
+        ),
+        |filters: &Vec<TargetFilter>| filters.len() > 1,
+    )
+    .parse(input)
 }
 
 /// CR 702.167b: Parse the materials clause of a craft line into
 /// `(filter, count, remainder)`. The remainder is the trailing mana-cost text.
-fn parse_craft_materials(input: &str) -> Option<(&str, (TargetFilter, CostObjectCount))> {
+type CraftMaterials = (
+    TargetFilter,
+    CostObjectCount,
+    Option<crate::types::ability::ChooseFromZoneConstraint>,
+);
+
+fn parse_craft_materials(input: &str) -> Option<(&str, CraftMaterials)> {
     let (cost_text, materials_text) = take_until::<_, _, OracleError<'_>>("{").parse(input).ok()?;
     let materials_text = materials_text.trim();
     if parse_craft_unmodeled_material_clause(materials_text).is_ok() {
         return None;
+    }
+    // CR 702.167b + CR 601.2h: a listed set of materials is one exiled object
+    // for each entry — the count is the list's length and each object must
+    // match a different entry (a perfect matching). The materials filter owns
+    // where a material may come from and whose it is; each entry of the
+    // matching is the printed class alone, judged on objects already eligible.
+    if let Ok((_, entries)) = all_consuming(parse_craft_material_list).parse(materials_text) {
+        let materials = entries
+            .iter()
+            .cloned()
+            .map(craft_materials_from_filter)
+            .collect::<Option<Vec<_>>>()?;
+        let count = CostObjectCount::exactly(u32::try_from(entries.len()).ok()?);
+        return Some((
+            cost_text,
+            (
+                TargetFilter::Or { filters: materials },
+                count,
+                Some(
+                    crate::types::ability::ChooseFromZoneConstraint::MatchEachFilter {
+                        filters: entries,
+                    },
+                ),
+            ),
+        ));
     }
     let (materials_text, count) = parse_craft_material_count(materials_text)?;
     let materials_text = materials_text.trim();
@@ -1542,7 +1590,7 @@ fn parse_craft_materials(input: &str) -> Option<(&str, (TargetFilter, CostObject
         }
         craft_materials_from_filter(filter)?
     };
-    Some((cost_text, (materials, count)))
+    Some((cost_text, (materials, count, None)))
 }
 
 fn parse_craft_relative_material_clause(input: &str) -> nom::IResult<&str, (), OracleError<'_>> {
@@ -6630,6 +6678,54 @@ mod tests {
         ));
     }
 
+    /// CR 702.167b + CR 601.2h: Throne of the Grim Captain — "Craft with a
+    /// Dinosaur, a Merfolk, a Pirate, and a Vampire" exiles four materials,
+    /// one matching each listed subtype.
+    #[test]
+    fn parse_craft_material_list_needs_one_of_each() {
+        let keyword = parse_granted_keyword_fragment(
+            "craft with a dinosaur, a merfolk, a pirate, and a vampire {4}",
+        )
+        .expect("craft keyword should parse");
+        let Keyword::Craft {
+            materials,
+            count,
+            constraint:
+                Some(crate::types::ability::ChooseFromZoneConstraint::MatchEachFilter { filters }),
+            ..
+        } = keyword
+        else {
+            panic!("expected a craft with one material for each entry, got {keyword:?}");
+        };
+        assert_eq!(count, CostObjectCount::exactly(4));
+        assert_eq!(filters.len(), 4);
+        for (filter, subtype) in filters
+            .iter()
+            .zip(["Dinosaur", "Merfolk", "Pirate", "Vampire"])
+        {
+            let wanted = TypeFilter::Subtype(subtype.to_string());
+            assert!(craft_filter_has_type(filter, &wanted), "{filter:?}");
+            assert!(craft_filter_has_type(&materials, &wanted));
+            // The entry is the printed class alone: whose and where stay on
+            // the materials filter, so the matching needs no player context.
+            assert!(
+                matches!(filter, TargetFilter::Typed(typed)
+                    if typed.controller.is_none() && typed.properties.is_empty()),
+                "{filter:?}"
+            );
+        }
+        // Reach-guard: a single material keeps no constraint.
+        let single = parse_granted_keyword_fragment("craft with two creatures {5}{b}")
+            .expect("craft keyword should parse");
+        assert!(matches!(
+            single,
+            Keyword::Craft {
+                constraint: None,
+                ..
+            }
+        ));
+    }
+
     #[test]
     fn parse_craft_materials_supports_unqualified_one_or_more() {
         let (materials, count) = craft_keyword("craft with one or more {5}");
@@ -6674,10 +6770,10 @@ mod tests {
 
     #[test]
     fn parse_craft_materials_refuses_unmodeled_selection_constraints() {
-        for text in [
-            "craft with two that share a card type {6}",
-            "craft with a dinosaur, a merfolk, a pirate, and a vampire {4}",
-        ] {
+        // Fork: "craft with a dinosaur, a merfolk, a pirate, and a vampire {4}"
+        // left this list — the one-of-each matching now models it (see
+        // `parse_craft_material_list_needs_one_of_each`).
+        for text in ["craft with two that share a card type {6}"] {
             let parsed = parse_granted_keyword_fragment(text);
             assert!(
                 parsed.is_none(),

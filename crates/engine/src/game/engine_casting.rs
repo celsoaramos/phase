@@ -2217,10 +2217,12 @@ pub(super) fn handle_exile_permanent_for_cost(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn handle_exile_materials_for_cost(
     state: &mut GameState,
     player: PlayerId,
     materials: TargetFilter,
+    constraint: Option<&crate::types::ability::ChooseFromZoneConstraint>,
     pending_cast: PendingCast,
     bounds: (usize, usize),
     legal_cards: &[ObjectId],
@@ -2231,6 +2233,7 @@ pub(super) fn handle_exile_materials_for_cost(
         state,
         player,
         materials,
+        constraint,
         pending_cast,
         bounds,
         legal_cards,

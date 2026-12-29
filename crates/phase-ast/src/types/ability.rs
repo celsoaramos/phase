@@ -23722,6 +23722,11 @@ pub enum AbilityCost {
         materials: TargetFilter,
         #[serde(default)]
         count: CostObjectCount,
+        /// CR 702.167b + CR 601.2h: a relation the exiled materials must have
+        /// to one another (one for each listed material), checked against the
+        /// whole chosen set. `None` when `materials` alone constrains each one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        constraint: Option<ChooseFromZoneConstraint>,
     },
     /// CR 701.59a / CR 702.163a: Exile cards from your graveyard with total mana value
     /// at least N as a collect evidence cost.

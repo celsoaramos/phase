@@ -2592,6 +2592,26 @@ pub fn candidate_actions_broad_with_probe(
             min_count,
             ..
         } => bounded_select_card_candidates(*player, choices, *min_count..=*count),
+        // CR 702.167b + CR 601.2h: craft materials with a whole-set constraint
+        // offer only the selections that satisfy it.
+        WaitingFor::PayCost {
+            player,
+            kind:
+                PayCostKind::ExileMaterials {
+                    constraint: Some(constraint),
+                    ..
+                },
+            choices,
+            count,
+            min_count,
+            ..
+        } => constrained_select_card_candidates(
+            state,
+            *player,
+            choices,
+            *min_count..=*count,
+            Some(constraint.as_ref()),
+        ),
         // CR 601.2f + CR 208.1: The aggregate Crew/Saddle/Teamwork tap cost is
         // paid by ANY creature subset whose summed current power satisfies the
         // advertised comparator — not a fixed cardinality. Enumerate minimal-cover

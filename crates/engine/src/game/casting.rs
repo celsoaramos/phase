@@ -33492,9 +33492,17 @@ pub(super) fn find_collect_evidence_activation_cost(cost: &AbilityCost) -> Optio
 /// `Composite[Mana, Exile{SelfRef}, ExileMaterials]`).
 pub(super) fn find_craft_materials_cost(
     cost: &AbilityCost,
-) -> Option<(CostObjectCount, &TargetFilter)> {
+) -> Option<(
+    CostObjectCount,
+    &TargetFilter,
+    Option<&crate::types::ability::ChooseFromZoneConstraint>,
+)> {
     match cost {
-        AbilityCost::ExileMaterials { materials, count } => Some((*count, materials)),
+        AbilityCost::ExileMaterials {
+            materials,
+            count,
+            constraint,
+        } => Some((*count, materials, constraint.as_ref())),
         AbilityCost::Composite { costs } => costs.iter().find_map(find_craft_materials_cost),
         _ => None,
     }
@@ -38890,7 +38898,7 @@ fn activate_with_cost_carrier(
             // `push_activated_ability_to_stack` after the selection completes
             // (CR 601.2h: remaining costs paid in any order). Mirrors the non-self
             // exile detour above.
-            if let Some((count, materials)) = find_craft_materials_cost(cost) {
+            if let Some((count, materials, constraint)) = find_craft_materials_cost(cost) {
                 let eligible = super::cost_payability::eligible_craft_materials(
                     state, player, source_id, materials,
                 );
@@ -38915,6 +38923,7 @@ fn activate_with_cost_carrier(
                     player,
                     kind: PayCostKind::ExileMaterials {
                         materials: materials.clone(),
+                        constraint: constraint.cloned().map(Box::new),
                     },
                     choices: eligible,
                     count: max_count,

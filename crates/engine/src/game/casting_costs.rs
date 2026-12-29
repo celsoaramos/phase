@@ -10369,16 +10369,27 @@ pub(crate) fn handle_exile_aggregate_for_cost(
 /// resume the pending activation (whose remaining Mana + self-exile sub-costs
 /// are paid by `push_activated_ability_to_stack`).
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_exile_materials_for_cost(
     state: &mut GameState,
     player: PlayerId,
     materials: TargetFilter,
+    constraint: Option<&crate::types::ability::ChooseFromZoneConstraint>,
     pending: PendingCast,
     bounds: (usize, usize),
     legal_cards: &[ObjectId],
     chosen: &[ObjectId],
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
+    // CR 702.167b + CR 601.2h: a whole-set constraint ("a Dinosaur, a Merfolk,
+    // a Pirate, and a Vampire" — one for each) is checked against the chosen
+    // materials together; a set that breaks it doesn't pay the cost.
+    if !super::effects::choose_from_zone::selection_satisfies_constraint(state, chosen, constraint)
+    {
+        return Err(EngineError::InvalidAction(
+            "Selected materials do not satisfy the craft constraint".into(),
+        ));
+    }
     let still_eligible = super::cost_payability::eligible_craft_materials(
         state,
         player,
@@ -11116,7 +11127,7 @@ fn surface_next_interactive_activation_cost_leg(
         }));
     }
 
-    if let Some((count, materials)) = super::casting::find_craft_materials_cost(cost) {
+    if let Some((count, materials, constraint)) = super::casting::find_craft_materials_cost(cost) {
         let eligible =
             super::cost_payability::eligible_craft_materials(state, player, source_id, materials);
         let min_count = count.min_count();
@@ -11138,6 +11149,7 @@ fn surface_next_interactive_activation_cost_leg(
             player,
             kind: PayCostKind::ExileMaterials {
                 materials: materials.clone(),
+                constraint: constraint.cloned().map(Box::new),
             },
             choices: eligible,
             count: max_count,
@@ -40137,6 +40149,7 @@ its replicate cost was paid.)\nDraw a card.";
                 AbilityCost::ExileMaterials {
                     materials: creature.clone(),
                     count: CostObjectCount::exactly(1),
+                    constraint: None,
                 },
             ),
             (

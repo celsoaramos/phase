@@ -5349,6 +5349,7 @@ mod tests {
             AbilityCost::ExileMaterials { .. } => AbilityCost::ExileMaterials {
                 materials: TargetFilter::Any,
                 count: CostObjectCount::default(),
+                constraint: None,
             },
             AbilityCost::CollectEvidence { .. } => AbilityCost::CollectEvidence { amount: 1 },
             AbilityCost::ExileWithAggregate { .. } => AbilityCost::ExileWithAggregate {
@@ -5476,6 +5477,7 @@ mod tests {
             AbilityCost::ExileMaterials {
                 materials: TargetFilter::Any,
                 count: CostObjectCount::default(),
+                constraint: None,
             },
             AbilityCost::CollectEvidence { amount: 0 },
             AbilityCost::ExileWithAggregate {

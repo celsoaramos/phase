@@ -394,3 +394,186 @@ fn chefs_kiss_keeps_the_target_when_nothing_else_is_legal() {
     resolve_stack(&mut runner);
     assert_eq!(runner.state().objects[&mine].zone, Zone::Graveyard);
 }
+
+// ---------------------------------------------------------------------------
+// Throne of the Grim Captain
+// ---------------------------------------------------------------------------
+
+const THRONE_OF_THE_GRIM_CAPTAIN: &str = "{T}: Mill two cards.\nCraft with a Dinosaur, a \
+Merfolk, a Pirate, and a Vampire {4} ({4}, Exile this artifact, Exile the four from among \
+permanents you control and/or cards in your graveyard: Return this card transformed under its \
+owner's control. Craft only as a sorcery.)";
+
+/// Three players, P0's main phase with {4} floating. P0 controls the Throne,
+/// a Dinosaur, two Merfolk and a Vampire; a Pirate card sits in P0's
+/// graveyard when `pirate`. Returns the runner, the Throne and the materials
+/// `[dinosaur, merfolk, merfolk2, vampire, pirate?]`.
+fn grim_throne(pirate: bool) -> (GameRunner, ObjectId, Vec<ObjectId>) {
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut sc = GameScenario::new_n_player(3, 37);
+    sc.at_phase(Phase::PreCombatMain);
+    let throne = sc
+        .add_artifact_from_oracle(P0, "Throne of the Grim Captain", THRONE_OF_THE_GRIM_CAPTAIN)
+        .id();
+    let mut materials: Vec<ObjectId> = [
+        ("Dino", "Dinosaur"),
+        ("Tritão", "Merfolk"),
+        ("Tritão 2", "Merfolk"),
+        ("Vampira", "Vampire"),
+    ]
+    .into_iter()
+    .map(|(name, subtype)| {
+        sc.add_creature(P0, name, 2, 2)
+            .with_subtypes(vec![subtype])
+            .id()
+    })
+    .collect();
+    if pirate {
+        let mut b = sc.add_creature_to_graveyard(P0, "Pirata", 2, 2);
+        b.with_subtypes(vec!["Pirate"]);
+        materials.push(b.id());
+    }
+    sc.add_creature(P1, "Pirata de P1", 2, 2)
+        .with_subtypes(vec!["Pirate"]);
+    sc.with_mana_pool(
+        P0,
+        (0..4)
+            .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = sc.build();
+    // CR 702.167a: craft returns the card transformed, so the test object
+    // carries the Throne's back face.
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&throne)
+        .unwrap()
+        .back_face = Some(grim_captain_face());
+    (runner, throne, materials)
+}
+
+fn grim_captain_face() -> engine::game::game_object::BackFaceData {
+    use engine::types::card_type::{CardType, CoreType};
+    engine::game::game_object::BackFaceData {
+        is_swap_snapshot: false,
+        trigger_printed_origins: Vec::new(),
+        name: "The Grim Captain".to_string(),
+        power: Some(7),
+        toughness: Some(7),
+        loyalty: None,
+        printed_loyalty: None,
+        defense: None,
+        card_types: CardType {
+            supertypes: vec![],
+            core_types: vec![CoreType::Artifact, CoreType::Creature],
+            subtypes: vec![],
+        },
+        mana_cost: ManaCost::default(),
+        keywords: vec![],
+        abilities: vec![],
+        trigger_definitions: Default::default(),
+        replacement_definitions: Default::default(),
+        static_definitions: Default::default(),
+        color: vec![],
+        printed_ref: None,
+        modal: None,
+        additional_cost: None,
+        strive_cost: None,
+        casting_restrictions: vec![],
+        casting_options: vec![],
+        layout_kind: None,
+        parse_warnings: vec![],
+    }
+}
+
+fn craft_ability_index(runner: &GameRunner, throne: ObjectId) -> usize {
+    runner.state().objects[&throne]
+        .abilities
+        .iter()
+        .position(|ability| {
+            ability
+                .cost
+                .as_ref()
+                .is_some_and(|cost| format!("{cost:?}").contains("ExileMaterials"))
+        })
+        .expect("the craft ability")
+}
+
+/// CR 702.167a/b + CR 601.2h: crafting exiles exactly one Dinosaur, one
+/// Merfolk, one Pirate and one Vampire, from the battlefield and the
+/// graveyard; a set with two Merfolk and no Pirate is refused.
+#[test]
+fn throne_of_the_grim_captain_crafts_with_one_of_each() {
+    let (mut runner, throne, m) = grim_throne(true);
+    let index = craft_ability_index(&runner, throne);
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: throne,
+            ability_index: index,
+            payment_mode: Default::default(),
+        },
+    );
+    match &runner.state().waiting_for {
+        WaitingFor::PayCost {
+            choices,
+            count,
+            min_count,
+            ..
+        } => {
+            assert_eq!((*count, *min_count), (4, 4));
+            for id in &m {
+                assert!(choices.contains(id), "every material is offered");
+            }
+        }
+        other => panic!("expected the materials prompt, got {other:?}"),
+    }
+    let two_merfolk = vec![m[0], m[1], m[2], m[3]];
+    assert!(
+        runner
+            .act(GameAction::SelectCards { cards: two_merfolk })
+            .is_err(),
+        "two Merfolk and no Pirate is not one of each"
+    );
+    act(
+        &mut runner,
+        GameAction::SelectCards {
+            cards: vec![m[0], m[1], m[3], m[4]],
+        },
+    );
+    runner.advance_until_stack_empty();
+    let state = runner.state();
+    for id in [m[0], m[1], m[3], m[4]] {
+        assert_eq!(
+            state.objects[&id].zone,
+            Zone::Exile,
+            "the material is exiled"
+        );
+    }
+    assert_eq!(state.objects[&m[2]].zone, Zone::Battlefield);
+    assert_eq!(
+        state.objects[&throne].zone,
+        Zone::Battlefield,
+        "the Throne returns"
+    );
+    assert_eq!(
+        state.objects[&throne].name, "The Grim Captain",
+        "transformed"
+    );
+}
+
+/// Control case: with no Pirate of P0's anywhere (P1's Pirate doesn't count),
+/// the craft can't be paid.
+#[test]
+fn throne_of_the_grim_captain_cannot_craft_without_a_pirate() {
+    let (mut runner, throne, _) = grim_throne(false);
+    let index = craft_ability_index(&runner, throne);
+    let attempt = runner.act(GameAction::ActivateAbility {
+        source_id: throne,
+        ability_index: index,
+        payment_mode: Default::default(),
+    });
+    assert!(attempt.is_err(), "the materials can't be paid");
+    assert_eq!(runner.state().objects[&throne].zone, Zone::Battlefield);
+}

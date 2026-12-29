@@ -8942,6 +8942,7 @@ fn scan_keyword(kw: &Keyword, mode: ScanMode) -> Axes<'_> {
             cost: _,
             materials,
             count: _,
+            constraint: _,
         } => Axes::CONSERVATIVE.or(scan_target_filter(
             materials,
             FilterReadContext::LiveBoardCensus,

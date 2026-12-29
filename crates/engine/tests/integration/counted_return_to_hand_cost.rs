@@ -610,6 +610,7 @@ fn craft_mixed_zone_materials_do_not_cross_stamp_graveyard_card() {
                     AbilityCost::ExileMaterials {
                         materials: craft_with_creature_materials(),
                         count: CostObjectCount::exactly(2),
+                        constraint: None,
                     },
                 ],
             })

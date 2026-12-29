@@ -787,6 +787,7 @@ pub fn synthesize_craft(face: &mut CardFace) {
             cost,
             materials,
             count,
+            constraint,
         } = kw
         else {
             continue;
@@ -828,6 +829,7 @@ pub fn synthesize_craft(face: &mut CardFace) {
                     AbilityCost::ExileMaterials {
                         materials: materials.clone(),
                         count: *count,
+                        constraint: constraint.clone(),
                     },
                 ],
             })
