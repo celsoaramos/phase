@@ -846,6 +846,13 @@ pub(crate) enum ContinuationAst {
         /// mana value 4 or less"), bound to the first-keep Dig by the patch arm.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         constraint: Option<crate::types::ability::ChooseFromZoneConstraint>,
+        /// CR 608.2d + CR 701.20e: "a random <filter> from among them" — the game
+        /// picks the kept cards; `Chosen` everywhere else.
+        #[serde(
+            default,
+            skip_serializing_if = "crate::types::ability::CardSelectionMode::is_chosen"
+        )]
+        selection: crate::types::ability::CardSelectionMode,
     },
     /// A bounded selection filter could not be read completely.
     DigFromAmongFilterUnreadable { fragment: String },

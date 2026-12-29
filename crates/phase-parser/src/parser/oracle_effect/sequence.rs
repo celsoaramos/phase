@@ -36,15 +36,15 @@ use crate::parser::oracle_quantity::{
 };
 use crate::types::ability::{
     AbilityCondition, AbilityDefinition, AbilityKind, AttachCardinality, AttachSelection,
-    CastingPermission, ChoiceAssignmentSide, ChoiceType, ChooseFromZoneConstraint, Chooser,
-    ChosenGroupId, Comparator, ContinuousModification, ControllerRef, CopyRetargetPermission,
-    CounterSourceRider, DigRestOrder, DigRestRemainder, DigSecondKeep, DigSecondKeepGate,
-    DigSource, Duration, Effect, EffectScope, ExcessRecipient, ExileConcealment, FaceDownBody,
-    FaceDownProfile, FilterProp, ForEachCategoryAction, LibraryPosition, ManaSpendRestriction,
-    MultiTargetSpec, ObjectScope, PermissionGrantee, PlayerFilter, PtValue, QuantityExpr,
-    QuantityRef, RevealUntilDisposition, SpellStackToGraveyardReplacement, StaticDefinition,
-    SubAbilityLink, TargetChoiceTiming, TargetFilter, ThisWayCause, TokenAttackDestination,
-    TypeFilter, TypedFilter,
+    CardSelectionMode, CastingPermission, ChoiceAssignmentSide, ChoiceType,
+    ChooseFromZoneConstraint, Chooser, ChosenGroupId, Comparator, ContinuousModification,
+    ControllerRef, CopyRetargetPermission, CounterSourceRider, DigRestOrder, DigRestRemainder,
+    DigSecondKeep, DigSecondKeepGate, DigSource, Duration, Effect, EffectScope, ExcessRecipient,
+    ExileConcealment, FaceDownBody, FaceDownProfile, FilterProp, ForEachCategoryAction,
+    LibraryPosition, ManaSpendRestriction, MultiTargetSpec, ObjectScope, PermissionGrantee,
+    PlayerFilter, PtValue, QuantityExpr, QuantityRef, RandomReselectScope, RevealUntilDisposition,
+    SpellStackToGraveyardReplacement, StaticDefinition, SubAbilityLink, TargetChoiceTiming,
+    TargetFilter, ThisWayCause, TokenAttackDestination, TypeFilter, TypedFilter,
 };
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterType;
@@ -8537,6 +8537,7 @@ pub(super) fn apply_clause_continuation(
             caused_by,
             enter_with_counters,
             constraint: budget,
+            selection,
         } => {
             // CR 608.2c: the "from among those cards" continuation patches the
             // earlier "look at the top N" instruction. When a transparent
@@ -8626,6 +8627,12 @@ pub(super) fn apply_clause_continuation(
                     let sac_pos = dig_intervening_cost_host(env, defs, dig_pos);
 
                     if let Some(sac_pos) = sac_pos {
+                        // CR 608.2d: the prior-look keep behind an intervening
+                        // cost has no random-selection carrier; fail closed.
+                        if selection.is_random() {
+                            *defs[dig_pos].effect = unsupported_random_keep_effect();
+                            return;
+                        }
                         // CR 608.2d: no printed card budgets a keep behind an
                         // intervening optional cost (Birthing Ritual, the one
                         // printed shape, bounds each card's mana value, not the
@@ -8714,6 +8721,7 @@ pub(super) fn apply_clause_continuation(
                                 enter_with_counters: vec![],
                                 second_keep: None,
                                 constraint: None,
+                                selection: Default::default(),
                                 conditional_enter_with_counters: Vec::new(),
                             },
                         );
@@ -8743,6 +8751,7 @@ pub(super) fn apply_clause_continuation(
                                 enter_with_counters,
                                 second_keep: None,
                                 constraint: None,
+                                selection: Default::default(),
                                 conditional_enter_with_counters: Vec::new(),
                             },
                         );
@@ -8797,6 +8806,7 @@ pub(super) fn apply_clause_continuation(
                 enter_with_counters: dig_enter_with_counters,
                 second_keep,
                 constraint,
+                selection: dig_selection,
                 ..
             } = &mut *previous.effect
             {
@@ -8852,6 +8862,11 @@ pub(super) fn apply_clause_continuation(
                     if budget.is_some() {
                         unsupported_budget = true;
                     }
+                    // CR 608.2d: `DigSecondKeep` is always the player's choice;
+                    // a random second keep fails closed.
+                    if selection.is_random() {
+                        unsupported_double_keep = true;
+                    }
                 }
                 if !unsupported_double_keep {
                     if is_second_keep {
@@ -8889,6 +8904,9 @@ pub(super) fn apply_clause_continuation(
                         *dig_enters_attacking = enters_attacking;
                         *dig_enter_with_counters = enter_with_counters;
                         *constraint = budget;
+                        // CR 608.2d + CR 701.20e: "a random <filter> from among
+                        // them" — the game picks the kept cards.
+                        *dig_selection = selection;
                     }
                     // CR 701.20a vs 701.20e: a "reveal ... from among them" clause is
                     // public, so promote to reveal:true even when the kept card routes
@@ -8987,6 +9005,14 @@ pub(super) fn apply_clause_continuation(
                     def.condition = gated_by.cloned();
                     def
                 };
+                // CR 608.2d: the milled-set selection has no random carrier.
+                if selection.is_random() {
+                    defs.push(AbilityDefinition::new(
+                        kind,
+                        unsupported_random_keep_effect(),
+                    ));
+                    return;
+                }
                 // CR 608.2d: the milled-set selection has no budget carrier.
                 if budget.is_some() {
                     defs.push(AbilityDefinition::new(
@@ -10521,6 +10547,18 @@ pub(super) fn unsupported_budgeted_keep(
 /// The strict unsupported receipt for [`unsupported_budgeted_keep`] shapes and
 /// for a budget on a keep with no carrier (a second keep, the PriorLook choice,
 /// the milled set).
+const RANDOM_KEEP_UNSUPPORTED_SHAPE: &str = "random_keep_unsupported_shape";
+
+/// CR 608.2d: only a first-keep `Dig` carries a random keep ("a random
+/// creature card from among them"); any other host fails closed rather than
+/// turning the game's pick into the player's.
+fn unsupported_random_keep_effect() -> Effect {
+    Effect::unimplemented(
+        RANDOM_KEEP_UNSUPPORTED_SHAPE,
+        "a random keep this selection cannot make",
+    )
+}
+
 pub(super) fn unsupported_budgeted_keep_effect() -> Effect {
     Effect::unimplemented(
         BUDGETED_KEEP_UNSUPPORTED_SHAPE,
@@ -10940,6 +10978,19 @@ pub(super) fn parse_intrinsic_continuation_ast(
     }
 }
 
+/// CR 608.2d: the count of a keep the game picks — "a random " (one) or
+/// "<N> random " ("two random creature cards from among them").
+fn parse_random_keep_count(input: &str) -> OracleResult<'_, u32> {
+    terminated(
+        alt((
+            value(1, nom_primitives::parse_article),
+            terminated(nom_primitives::parse_number, tag(" ")),
+        )),
+        tag("random "),
+    )
+    .parse(input)
+}
+
 /// CR 608.2c + CR 608.2k: Parse a Dig continuation's reveal/put filter with
 /// the enclosing context, so anaphoric references bind to a triggering subject
 /// when one exists.
@@ -11236,6 +11287,7 @@ pub(super) fn parse_dig_from_among(
             caused_by: Some(ThisWayCause::Milled),
             enter_with_counters,
             constraint: None,
+            selection: Default::default(),
         });
     }
 
@@ -11279,8 +11331,14 @@ pub(super) fn parse_dig_from_among(
 
         // Parse "up to N" or "a/an" or just a number
         // Delegate to nom combinator (input already lowercase from lower).
+        let mut selection = CardSelectionMode::Chosen;
         let (quantity, filter_text) = if mass {
             (PutCount::All, after_put_q)
+        } else if let Ok((rest, count)) = parse_random_keep_count(after_put) {
+            // CR 608.2d + CR 701.20e: "a random creature card from among them" —
+            // the game picks, so the keep is mandatory whenever a card matches.
+            selection = CardSelectionMode::Random;
+            (PutCount::exactly(count), rest)
         } else if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("up to ").parse(after_put) {
             if let Ok((remainder, n)) = nom_primitives::parse_number.parse(rest) {
                 (PutCount::up(n), remainder.trim())
@@ -11333,6 +11391,14 @@ pub(super) fn parse_dig_from_among(
         // CR 107.3c: fail honestly instead of fabricating a raw-text placeholder.
         let filter =
             apply_where_x_to_filter(filter, WhereXBinding::bare(where_x_expression.as_deref()))?;
+        // CR 608.2d: a random pick is a delivery the game makes; the reveal-only
+        // form (no destination) leaves its kept cards to later instructions and
+        // has no random carrier.
+        if selection.is_random() && destination.is_none() {
+            return Some(ContinuationAst::DigFromAmongFilterUnreadable {
+                fragment: original.to_owned(),
+            });
+        }
 
         // CR 110.2a + CR 708.2a/708.3: detect "under your control" / "face down" on
         // the full clause for the from-among put-step.
@@ -11378,6 +11444,7 @@ pub(super) fn parse_dig_from_among(
             caused_by: None,
             enter_with_counters,
             constraint,
+            selection,
         });
     }
 
@@ -11470,6 +11537,7 @@ pub(super) fn parse_dig_from_among(
                 caused_by: None,
                 enter_with_counters,
                 constraint: None,
+                selection: Default::default(),
             });
         }
     }
@@ -11542,6 +11610,7 @@ pub(super) fn parse_dig_override_keep(
         caused_by: None,
         enter_with_counters: Vec::new(),
         constraint: None,
+        selection: Default::default(),
     })
 }
 
@@ -13308,6 +13377,7 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                 caused_by: None,
                 enter_with_counters: vec![],
                 constraint: None,
+                selection: Default::default(),
             })
         }
         // "You may put one of those cards back on top of your library" after
@@ -13334,6 +13404,7 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                 caused_by: None,
                 enter_with_counters: vec![],
                 constraint: None,
+                selection: Default::default(),
             })
         }
         // "put them back in any order" after Dig means all looked-at cards
@@ -18359,6 +18430,7 @@ mod tests {
             enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
+            selection: Default::default(),
             conditional_enter_with_counters: Vec::new(),
         }
     }
@@ -19051,6 +19123,7 @@ mod tests {
             result,
             Some(ContinuationAst::DigFromAmong {
                 constraint: None,
+                selection: Default::default(),
                 quantity: PutCount::exactly(2),
                 filter: TargetFilter::Any,
                 destination: Some(Zone::Hand),
@@ -19069,6 +19142,48 @@ mod tests {
         );
     }
 
+    /// CR 608.2d + CR 701.20e: "a random <filter>" / "<N> random <filter>"
+    /// from among the looked-at cards is a mandatory keep the game picks.
+    #[test]
+    fn random_keep_from_among_them_is_the_games_pick() {
+        for (text, count) in [
+            (
+                "Put a random creature card from among them onto the battlefield.",
+                1,
+            ),
+            (
+                "Put two random land cards from among them into your hand.",
+                2,
+            ),
+        ] {
+            let Some(ContinuationAst::DigFromAmong {
+                quantity,
+                selection,
+                destination,
+                ..
+            }) = parse_followup_continuation_ast(
+                text,
+                &make_dig_effect(),
+                &mut ParseContext::default(),
+            )
+            else {
+                panic!("expected a from-among keep for {text}");
+            };
+            assert_eq!(quantity, PutCount::exactly(count), "{text}");
+            assert_eq!(selection, CardSelectionMode::Random, "{text}");
+            assert!(destination.is_some(), "{text}");
+        }
+        // The chosen form is unchanged.
+        let Some(ContinuationAst::DigFromAmong { selection, .. }) = parse_followup_continuation_ast(
+            "Put a creature card from among them onto the battlefield.",
+            &make_dig_effect(),
+            &mut ParseContext::default(),
+        ) else {
+            panic!("expected a from-among keep");
+        };
+        assert_eq!(selection, CardSelectionMode::Chosen);
+    }
+
     #[test]
     fn put_one_of_them_into_hand_with_rest_on_bottom() {
         // Impulse / Anticipate pattern.
@@ -19082,6 +19197,7 @@ mod tests {
             result,
             Some(ContinuationAst::DigFromAmong {
                 constraint: None,
+                selection: Default::default(),
                 quantity: PutCount::exactly(1),
                 filter: TargetFilter::Any,
                 destination: Some(Zone::Hand),
@@ -19118,6 +19234,7 @@ mod tests {
             result,
             Some(ContinuationAst::DigFromAmong {
                 constraint: None,
+                selection: Default::default(),
                 quantity: PutCount::exactly(1),
                 filter: TargetFilter::Any,
                 destination: Some(Zone::Hand),
@@ -19148,6 +19265,7 @@ mod tests {
             result,
             Some(ContinuationAst::DigFromAmong {
                 constraint: None,
+                selection: Default::default(),
                 quantity: PutCount::exactly(2),
                 filter: TargetFilter::Any,
                 destination: Some(Zone::Hand),
@@ -19178,6 +19296,7 @@ mod tests {
             result,
             Some(ContinuationAst::DigFromAmong {
                 constraint: None,
+                selection: Default::default(),
                 quantity: PutCount::AnyNumber,
                 filter: TargetFilter::Any,
                 destination: Some(Zone::Hand),
@@ -19210,6 +19329,7 @@ mod tests {
                 result,
                 Some(ContinuationAst::DigFromAmong {
                     constraint: None,
+                    selection: Default::default(),
                     quantity: PutCount::All,
                     filter: TargetFilter::Any,
                     destination: Some(Zone::Hand),
@@ -19519,6 +19639,7 @@ mod tests {
             &mut defs,
             ContinuationAst::DigFromAmong {
                 constraint: None,
+                selection: Default::default(),
                 quantity: PutCount::AnyNumber,
                 filter: TargetFilter::Any,
                 destination: Some(Zone::Hand),
@@ -19615,6 +19736,7 @@ mod tests {
     fn dig_from_among_patch(destination: Option<Zone>, quantity: PutCount) -> ContinuationAst {
         ContinuationAst::DigFromAmong {
             constraint: None,
+            selection: Default::default(),
             quantity,
             filter: TargetFilter::Any,
             destination,
@@ -20381,6 +20503,7 @@ mod tests {
             &mut defs,
             ContinuationAst::DigFromAmong {
                 constraint: None,
+                selection: Default::default(),
                 quantity: PutCount::All,
                 filter: TargetFilter::Typed(TypedFilter::creature()),
                 destination: Some(Zone::Hand),
@@ -20438,6 +20561,7 @@ mod tests {
             &mut defs,
             ContinuationAst::DigFromAmong {
                 constraint: None,
+                selection: Default::default(),
                 quantity: PutCount::AnyNumber,
                 filter: TargetFilter::Typed(TypedFilter::creature()),
                 destination: Some(Zone::Hand),
@@ -20513,6 +20637,7 @@ mod tests {
             &mut defs,
             ContinuationAst::DigFromAmong {
                 constraint: None,
+                selection: Default::default(),
                 quantity: PutCount::up(1),
                 filter: or_filter.clone(),
                 destination: Some(Zone::Hand),
@@ -21847,6 +21972,7 @@ mod tests {
             result,
             Some(ContinuationAst::DigFromAmong {
                 constraint: None,
+                selection: Default::default(),
                 quantity: PutCount::up(1),
                 filter: TargetFilter::Typed(TypedFilter::default().properties(vec![
                     FilterProp::NameMatchesAnyPermanent { controller: None },
@@ -23589,6 +23715,7 @@ mod tests {
             enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
+            selection: Default::default(),
             conditional_enter_with_counters: Vec::new(),
         }
     }

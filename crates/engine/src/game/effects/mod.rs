@@ -47186,6 +47186,7 @@ mod tests {
             enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
+            selection: Default::default(),
             conditional_enter_with_counters: Vec::new(),
         };
         let reveal_top = |player: TargetFilter| Effect::RevealTop { player, count: 1 };
@@ -69021,6 +69022,7 @@ mod tests {
                     enter_with_counters: vec![],
                     second_keep: None,
                     constraint: None,
+                    selection: Default::default(),
                     conditional_enter_with_counters: Vec::new(),
                 }),
             ),
@@ -70379,6 +70381,7 @@ mod tests {
                     enter_with_counters: vec![],
                     second_keep: None,
                     constraint: None,
+                    selection: Default::default(),
                     conditional_enter_with_counters: Vec::new(),
                 })),
             ),
@@ -79016,6 +79019,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
                 conditional_enter_with_counters: Vec::new(),
             },
         )
@@ -80477,6 +80481,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
                 conditional_enter_with_counters: Vec::new(),
             },
         )
@@ -86189,6 +86194,7 @@ mod parser_oracle_effect_tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
                 conditional_enter_with_counters: Vec::new(),
             },
             Effect::ExileHaunting {

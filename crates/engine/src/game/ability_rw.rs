@@ -6231,6 +6231,7 @@ fn rw_effect(
             // The whole-set keep constraint is a fixed printed bound over the
             // looked-at cards (like `filter`); it reads no quantity.
             constraint: _,
+            selection: _,
             conditional_enter_with_counters,
         } => {
             let mut p = ext_write(StateKind::SetMembership);

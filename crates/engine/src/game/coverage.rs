@@ -4250,6 +4250,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             enter_with_counters,
             second_keep,
             constraint,
+            selection,
             // The remaining fields are bound with leading underscores rather
             // than projected; the pattern is fully destructured (no `..`) so a
             // newly added parser field is a compile error, not a silent
@@ -4307,6 +4308,11 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             // byte-identical.
             if let Some(constraint) = constraint {
                 d.push(("constraint".into(), format!("{constraint:?}")));
+            }
+            // A random keep ("a random creature card from among them") is
+            // parser-alterable; the chosen default emits no row.
+            if selection.is_random() {
+                d.push(("selection".into(), "random".into()));
             }
             // The second from-among selection (Wakanda Forever!'s hand
             // keep, Choco's land keep) projects one row per active sub-field
@@ -22209,6 +22215,7 @@ mod tests {
                 enter_with_counters: counters,
                 second_keep: None,
                 constraint: None,
+                selection: Default::default(),
                 conditional_enter_with_counters: Vec::new(),
             })
         };
@@ -22324,6 +22331,7 @@ mod tests {
                 )],
                 second_keep: second,
                 constraint: None,
+                selection: Default::default(),
                 conditional_enter_with_counters: Vec::new(),
             })
         };
@@ -22407,6 +22415,7 @@ mod tests {
             enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
+            selection: Default::default(),
             conditional_enter_with_counters: Vec::new(),
         });
         // Reach-guard: the arm fired (a gutted arm fails here, not
@@ -22474,6 +22483,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: Some(second),
                 constraint: None,
+                selection: Default::default(),
                 conditional_enter_with_counters: Vec::new(),
             })
         };

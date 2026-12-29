@@ -28470,6 +28470,13 @@ pub enum Effect {
         /// has no whole-set constraint.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         constraint: Option<ChooseFromZoneConstraint>,
+        /// CR 608.2d + CR 701.20e: who picks the kept cards. `Chosen` (the
+        /// default) prompts the looking player; `Random` ("put a random
+        /// creature card from among them …") has the game pick the kept cards
+        /// uniformly from the matching ones, with no prompt — the analogue of
+        /// CR 701.9b's random discard.
+        #[serde(default, skip_serializing_if = "CardSelectionMode::is_chosen")]
+        selection: CardSelectionMode,
     },
     GainControl {
         #[serde(default = "default_target_filter_any")]

@@ -1353,6 +1353,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             enter_with_counters,
             second_keep,
             constraint: _,
+            selection: _,
             conditional_enter_with_counters,
         } => {
             let mut acc = Axes::NONE;

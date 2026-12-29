@@ -10217,6 +10217,7 @@ pub(crate) fn try_parse_dig_instead_alternative(
         second_keep: prev_second_keep.clone(),
         constraint: None,
         conditional_enter_with_counters: Vec::new(),
+        selection: Default::default(),
     };
     // CR 608.2d: no printed "instead" alternative carries a budget; fail
     // closed rather than accept a shape no card exercises.
