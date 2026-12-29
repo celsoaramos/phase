@@ -121,6 +121,7 @@ mod mf_flags_1227;
 mod mf_flags_1227c;
 mod mf_flags_1227d;
 mod mf_flags_1228c;
+mod mf_flags_1229;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -658,6 +659,10 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // the only creature, Academic Dispute in the end step. Proof-backed; both fail open.
     if let Some(decision) = mf_flags_1224d::assess_cantrip_for_the_only_body(ctx)
         .or_else(|| mf_flags_1224d::assess_combat_requirement_after_combat(ctx))
+        // 28/12/2026 (flag f56b7c0c): Academic Dispute on the opponent's creature in its
+        // own turn. Flag 3d154ab2: Blessed Respite (a Fog) with no attacker declared.
+        .or_else(|| mf_flags_1229::assess_block_requirement_on_the_attacker(ctx))
+        .or_else(|| mf_flags_1229::assess_fog_without_attackers(ctx))
     {
         return decision;
     }

@@ -25,7 +25,7 @@ use crate::policies::context::PolicyContext;
 /// Mana value from which a creature is worth more than two fresh cards.
 const REAL_BODY_MANA_VALUE: u32 = 3;
 
-fn cast_on_an_empty_stack(ctx: &PolicyContext<'_>) -> bool {
+pub(super) fn cast_on_an_empty_stack(ctx: &PolicyContext<'_>) -> bool {
     matches!(ctx.candidate.action, GameAction::CastSpell { .. })
         && matches!(ctx.decision.waiting_for, WaitingFor::Priority { .. })
         && ctx.state.stack.is_empty()
@@ -107,21 +107,25 @@ pub(super) fn assess_combat_requirement_after_combat(
     {
         return None;
     }
+    if !is_only_a_combat_requirement(ctx) || rewards_a_cast_after_combat(ctx.state, ctx.ai_player) {
+        return None;
+    }
+    Some(GateDecision::Reject)
+}
+
+/// The spell only makes a creature block, grants until-end-of-turn keywords and learns
+/// with no Lesson to find.
+pub(super) fn is_only_a_combat_requirement(ctx: &PolicyContext<'_>) -> bool {
     let effects = ctx.effects();
-    if !effects
+    effects
         .iter()
         .any(|effect| matches!(effect, Effect::ForceBlock { .. }))
-        || !effects.iter().all(|effect| match effect {
+        && effects.iter().all(|effect| match effect {
             Effect::ForceBlock { .. } | Effect::Learn => true,
             Effect::GenericEffect { duration, .. } => *duration == Some(Duration::UntilEndOfTurn),
             _ => false,
         })
-        || owns_an_outside_lesson(ctx.state, ctx.ai_player)
-        || rewards_a_cast_after_combat(ctx.state, ctx.ai_player)
-    {
-        return None;
-    }
-    Some(GateDecision::Reject)
+        && !owns_an_outside_lesson(ctx.state, ctx.ai_player)
 }
 
 fn owns_an_outside_lesson(state: &GameState, player: PlayerId) -> bool {
