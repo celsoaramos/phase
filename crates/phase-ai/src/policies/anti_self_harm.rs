@@ -1145,8 +1145,6 @@ fn is_counter_gift(effects: &[&Effect]) -> bool {
                 out.push(effect);
                 true
             }
-            // Only declares the target of "put your choice of counter on target creature".
-            Effect::TargetOnly { .. } => true,
             Effect::ChooseOneOf { branches, .. } => branches.iter().all(|branch| {
                 collect_definition_effects(branch)
                     .into_iter()
@@ -1155,11 +1153,17 @@ fn is_counter_gift(effects: &[&Effect]) -> bool {
             _ => false,
         }
     }
+    // "Put your choice of counter on target creature" declares its target in a node of its
+    // own, ahead of the choice. Other target-only chains stay with the soft score.
+    let offers_a_choice = effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::ChooseOneOf { .. }));
     let mut counters = Vec::new();
     if effects.is_empty()
-        || !effects
-            .iter()
-            .all(|effect| placements(effect, &mut counters))
+        || !effects.iter().all(|effect| {
+            (offers_a_choice && matches!(effect, Effect::TargetOnly { .. }))
+                || placements(effect, &mut counters)
+        })
     {
         return false;
     }
