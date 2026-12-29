@@ -11543,3 +11543,144 @@ fn shared_fate_replaces_the_draw_step_draw() {
     assert_eq!(state.objects[&other_top].zone, Zone::Library);
     assert_eq!(state.players[0].hand.len(), hand_before);
 }
+
+// ---- Nahiri's Wrath --------------------------------------------------------
+
+const NAHIRIS_WRATH: &str = "As an additional cost to cast this spell, discard X cards.\nNahiri's Wrath deals damage equal to the total mana value of the discarded cards to each of up to X target creatures and/or planeswalkers.";
+
+/// Three players: P0 casts Nahiri's Wrath with X = 2, discarding a card of
+/// mana value 3 and one of mana value 2. The damage is their total (5), dealt
+/// to each target: P1's 5/5 dies and P2's planeswalker drops from 6 to 1
+/// loyalty. The untargeted creature and the card kept in hand are untouched.
+#[test]
+fn nahiris_wrath_deals_the_discarded_cards_total_mana_value_to_each_target() {
+    use engine::types::mana::{ManaType, ManaUnit};
+    use engine::types::player::PlayerId;
+    let p2 = PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 41);
+    sc.at_phase(Phase::PreCombatMain);
+    let wrath = sc
+        .add_spell_to_hand_from_oracle(P0, "Nahiri's Wrath", false, NAHIRIS_WRATH)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 2,
+        })
+        .id();
+    let three = sc
+        .add_creature_to_hand(P0, "Discarded Three", 3, 3)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 2,
+        })
+        .id();
+    let two = sc
+        .add_creature_to_hand(P0, "Discarded Two", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        })
+        .id();
+    let kept = sc
+        .add_creature_to_hand(P0, "Kept Seven", 7, 7)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 6,
+        })
+        .id();
+    let big = sc.add_creature(P1, "Wrath Target", 5, 5).id();
+    let walker = sc
+        .add_planeswalker_from_oracle(p2, "Wrath Walker", "Nahiri", 6, "+1: You gain 1 life.")
+        .id();
+    let bystander = sc.add_creature(P1, "Untargeted Bear", 2, 2).id();
+    sc.with_mana_pool(
+        P0,
+        [ManaType::Red, ManaType::Colorless, ManaType::Colorless]
+            .iter()
+            .map(|&kind| ManaUnit::new(kind, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = sc.build();
+
+    let outcome = runner
+        .cast(wrath)
+        .x(2)
+        .target_objects(&[big, walker])
+        .pay_cost_with(&[three, two])
+        .resolve();
+
+    assert_eq!(outcome.zone_of(three), Zone::Graveyard);
+    assert_eq!(outcome.zone_of(two), Zone::Graveyard);
+    assert_eq!(
+        outcome.zone_of(kept),
+        Zone::Hand,
+        "only X cards are discarded"
+    );
+    assert_eq!(
+        outcome.zone_of(big),
+        Zone::Graveyard,
+        "5 damage kills the 5/5"
+    );
+    let state = outcome.state();
+    assert_eq!(state.objects[&walker].zone, Zone::Battlefield);
+    assert_eq!(
+        state.objects[&walker].loyalty,
+        Some(1),
+        "5 damage removes 5 of 6 loyalty"
+    );
+    assert_eq!(state.objects[&bystander].damage_marked, 0);
+}
+
+/// "up to X": with X = 2 a single target is legal, and it still takes the
+/// whole total (here 3 + 2 = 5).
+#[test]
+fn nahiris_wrath_may_target_fewer_than_x() {
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut sc = GameScenario::new_n_player(3, 42);
+    sc.at_phase(Phase::PreCombatMain);
+    let wrath = sc
+        .add_spell_to_hand_from_oracle(P0, "Nahiri's Wrath", false, NAHIRIS_WRATH)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 2,
+        })
+        .id();
+    let three = sc
+        .add_creature_to_hand(P0, "Discarded Three", 3, 3)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 2,
+        })
+        .id();
+    let two = sc
+        .add_creature_to_hand(P0, "Discarded Two", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        })
+        .id();
+    let target = sc.add_creature(P1, "Lone Target", 4, 6).id();
+    sc.with_mana_pool(
+        P0,
+        [ManaType::Red, ManaType::Colorless, ManaType::Colorless]
+            .iter()
+            .map(|&kind| ManaUnit::new(kind, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = sc.build();
+
+    let outcome = runner
+        .cast(wrath)
+        .x(2)
+        .target_objects(&[target])
+        .pay_cost_with(&[three, two])
+        .resolve();
+
+    assert_eq!(outcome.zone_of(target), Zone::Battlefield);
+    assert_eq!(outcome.state().objects[&target].damage_marked, 5);
+}
+
+#[test]
+fn nahiris_wrath_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Nahiri's Wrath", &[], &["Sorcery"], &[], NAHIRIS_WRATH);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
