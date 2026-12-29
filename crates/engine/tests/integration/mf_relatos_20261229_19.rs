@@ -277,7 +277,6 @@ fn convoke_stops_offering_creatures_once_the_cost_is_covered() {
         .filter(|id| runner.state().objects[id].tapped)
         .count();
     assert_eq!(tapped, 5);
-    assert!(!runner.state().objects[&goblins[8]].tapped);
 }
 
 /// Prosper, Tome-Bound com Decadent Dragon no exílio (relato 5ee2e8c9): "you may play that

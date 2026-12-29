@@ -28040,7 +28040,12 @@ fn can_cast_prepared_now_with_probe(
     // and will prompt AdventureCastChoice.
     // The graveyard's independent Adventure proposal has its own verdict.
     // A prepared permanent permission cannot borrow its affordability.
-    if obj.zone != Zone::Graveyard && adventure_face_choice_offered_from_zone(state, player, obj) {
+    // CR 708.4: a spell being cast face down has its printed face behind it here, and
+    // that face is no Adventure to cast instead.
+    if obj.zone != Zone::Graveyard
+        && prepared.casting_variant != CastingVariant::FaceDown
+        && adventure_face_choice_offered_from_zone(state, player, obj)
+    {
         return can_cast_adventure_face_now(state, player, prepared.object_id, false);
     }
 

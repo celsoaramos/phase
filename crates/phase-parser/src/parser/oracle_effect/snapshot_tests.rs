@@ -312,6 +312,7 @@ fn assert_uncommitted_battlefield_search(search: &ClauseIr, put: &ClauseIr, shuf
             followup: None,
             intrinsic: Some(ContinuationAst::SearchDestination {
                 destination: Zone::Battlefield,
+                or_destination: None,
                 enters_under: EntersUnderSpec::Default,
                 enter_tapped: true,
                 reveal: false,
@@ -1732,6 +1733,7 @@ fn search_result_guard_source_relation_refuses_intervening_or_guarded_authority(
     let hand = || {
         Some(ContinuationAst::SearchDestination {
             destination: Zone::Hand,
+            or_destination: None,
             enter_tapped: false,
             enters_under: Default::default(),
             reveal: false,
