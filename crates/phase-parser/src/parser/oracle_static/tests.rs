@@ -36212,6 +36212,31 @@ fn thats_a_subject_no_controller() {
     }
 }
 
+/// CR 601.2f + CR 115.1: Monastery Siege — "Spells your opponents cast that
+/// target you or a permanent you control cost {2} more to cast" keeps both
+/// target legs instead of taxing every opponent spell.
+#[test]
+fn cost_modifier_that_target_you_or_a_permanent() {
+    let def = parse_static_line(
+        "Spells your opponents cast that target you or a permanent you control cost {2} more to cast.",
+    )
+    .expect("parses");
+    let StaticMode::ModifyCost { spell_filter, .. } = &def.mode else {
+        panic!("expected ModifyCost, got {:?}", def.mode);
+    };
+    let rendered = format!("{spell_filter:?}");
+    assert!(rendered.contains("Targets"), "{rendered}");
+    assert!(rendered.contains("Controller"), "{rendered}");
+    assert!(rendered.contains("Permanent"), "{rendered}");
+    let def =
+        parse_static_line("Spells your opponents cast that target you cost {1} more to cast.")
+            .expect("parses");
+    let StaticMode::ModifyCost { spell_filter, .. } = &def.mode else {
+        panic!("expected ModifyCost");
+    };
+    assert!(format!("{spell_filter:?}").contains("Controller"));
+}
+
 /// CR 205.3m + CR 111.1: a subject's relative clause keeps every leg. "that's a
 /// Zombie or a token" used to keep only "Zombie"; "that are Zombies and/or
 /// tokens" (On Wings of Gold) used to drop the clause entirely.

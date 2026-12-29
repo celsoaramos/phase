@@ -1888,3 +1888,96 @@ fn glint_raker_keeps_one_revealed_artifact_and_mills_the_rest() {
     assert_eq!(state.objects[&plain].zone, Zone::Graveyard);
     assert_eq!(state.objects[&below].zone, Zone::Library);
 }
+
+// ---------------------------------------------------------------------------
+// Monastery Siege
+// ---------------------------------------------------------------------------
+
+const MONASTERY_SIEGE: &str = "As this enchantment enters, choose Khans or Dragons.\n\
+• Khans — At the beginning of your draw step, draw an additional card, then discard a card.\n\
+• Dragons — Spells your opponents cast that target you or a permanent you control cost {2} more \
+to cast.";
+
+/// P0 casts Monastery Siege choosing Dragons; then P1 (with three red mana)
+/// casts a {R} spell at `target`. Returns how much mana P1 spent.
+fn monastery_siege_spent(target: fn(ObjectId) -> TargetRef) -> usize {
+    let mut sc = GameScenario::new_n_player(3, 56);
+    sc.at_phase(Phase::PreCombatMain);
+    let siege = sc
+        .add_enchantment_to_hand_from_oracle(P0, "Monastery Siege", MONASTERY_SIEGE)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let bear = sc.add_creature(P0, "Urso de P0", 2, 2).id();
+    let shock = sc
+        .add_spell_to_hand_from_oracle(P1, "Faísca", true, "Faísca deals 1 damage to any target.")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![engine::types::mana::ManaCostShard::Red],
+            generic: 0,
+        })
+        .id();
+    sc.with_mana_pool(P1, mana(ManaType::Red, 3));
+    let mut runner = sc.build();
+    runner.cast(siege).commit();
+    let mut seen = Vec::new();
+    drive_naming(&mut runner, "Dragons", &mut seen);
+    assert_eq!(runner.state().objects[&siege].zone, Zone::Battlefield);
+    runner.state_mut().active_player = P1;
+    runner.state_mut().priority_player = P1;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P1 };
+    let card_id = runner.state().objects[&shock].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: shock,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let chosen = target(bear);
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => act(
+                &mut runner,
+                GameAction::SelectTargets {
+                    targets: vec![chosen.clone()],
+                },
+            ),
+            WaitingFor::Priority { .. } => break,
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(&mut runner, action);
+            }
+        }
+    }
+    assert!(
+        runner.state().stack.iter().any(|entry| entry.id == shock),
+        "Faísca is on the stack: {seen:?}"
+    );
+    3 - runner.state().players[1].mana_pool.units().count()
+}
+
+/// CR 601.2f + CR 115.1: with Dragons chosen, a spell an opponent casts that
+/// targets Monastery Siege's controller or a permanent they control costs {2}
+/// more; a spell aimed at another player does not.
+#[test]
+fn monastery_siege_dragons_taxes_spells_that_target_you_or_your_permanents() {
+    assert_eq!(
+        monastery_siege_spent(|_| TargetRef::Player(P0)),
+        3,
+        "targets you"
+    );
+    assert_eq!(
+        monastery_siege_spent(TargetRef::Object),
+        3,
+        "targets your creature"
+    );
+    assert_eq!(
+        monastery_siege_spent(|_| TargetRef::Player(P2)),
+        1,
+        "targets another player"
+    );
+}
