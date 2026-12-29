@@ -891,3 +891,60 @@ fn midnight_arsonist_destroys_only_artifacts_without_mana_abilities() {
     assert_eq!(state.objects[&idol].zone, Zone::Graveyard);
     assert_eq!(state.objects[&rock].zone, Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------------------
+// Void Winnower
+// ---------------------------------------------------------------------------
+
+const VOID_WINNOWER: &str = "Your opponents can't cast spells with even mana values. (Zero is \
+even.)\nYour opponents can't block with creatures with even mana values.";
+
+/// P0 attacks P1; reports whether P1's creature of the given mana value may
+/// block while `winnower` controls Void Winnower.
+fn void_winnower_block(winnower: PlayerId, mana_value: u32) -> bool {
+    let mut sc = GameScenario::new_n_player(3, 41);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_from_oracle(winnower, "Void Winnower", 11, 9, VOID_WINNOWER);
+    let attacker = sc.add_creature(P0, "Atacante", 2, 2).id();
+    let blocker = sc
+        .add_creature(P1, "Bloqueador", 1, 4)
+        .with_mana_cost(ManaCost::generic(mana_value))
+        .id();
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&attacker)
+        .unwrap()
+        .summoning_sick = false;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
+        .expect("P0 attacks P1");
+    for _ in 0..10 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => break,
+            _ => act(&mut runner, GameAction::PassPriority),
+        }
+    }
+    runner.declare_blockers(&[(blocker, attacker)]).is_ok()
+}
+
+/// CR 509.1b + CR 202.3: an opponent of Void Winnower's controller can't block
+/// with a creature of even mana value (zero included) but can with an odd one.
+#[test]
+fn void_winnower_stops_opponents_blocking_with_even_mana_values() {
+    assert!(!void_winnower_block(P0, 2), "mana value 2 is even");
+    assert!(!void_winnower_block(P0, 0), "zero is even");
+    assert!(void_winnower_block(P0, 3), "mana value 3 is odd");
+    assert!(
+        !void_winnower_block(P2, 2),
+        "P1 is also P2's opponent under Winnower"
+    );
+}
+
+/// CR 109.5: "your opponents" — Void Winnower's own controller blocks freely.
+#[test]
+fn void_winnower_does_not_restrict_its_controller() {
+    assert!(void_winnower_block(P1, 2));
+}

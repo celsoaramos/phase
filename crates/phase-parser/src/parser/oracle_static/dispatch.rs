@@ -125,6 +125,42 @@ fn try_parse_inverted_self_restriction(
 /// permanent itself, gated on the persistent escape marker (CR 702.138b: the
 /// permanent escaped if the spell that became it was cast with escape), which
 /// is not turn-scoped.
+/// CR 509.1b + CR 109.5: "your opponents can't block with creatures with even
+/// mana values" (Void Winnower) — a block restriction on the creatures the
+/// named players control that match the object phrase.
+fn parse_players_cant_block_with(
+    original: &str,
+    lower: &str,
+    text: &str,
+) -> Option<StaticDefinition> {
+    let (rest, controller) = terminated(
+        alt((
+            value(
+                ControllerRef::Opponent,
+                alt((
+                    tag::<_, _, OracleError<'_>>("your opponents"),
+                    tag("each opponent"),
+                )),
+            ),
+            value(ControllerRef::You, tag("you")),
+        )),
+        alt((tag(" can't block with "), tag(" cannot block with "))),
+    )
+    .parse(lower)
+    .ok()?;
+    let object = &original[original.len() - rest.len()..];
+    let (filter, remainder) = parse_type_phrase_folding(object);
+    if !matches!(remainder.trim(), "" | ".") || matches!(filter, TargetFilter::Any) {
+        return None;
+    }
+    let filter = crate::parser::oracle_nom::condition::inject_controller(filter, controller);
+    Some(
+        StaticDefinition::new(StaticMode::CantBlock)
+            .affected(filter)
+            .description(text.to_string()),
+    )
+}
+
 fn parse_escapes_with_quoted_ability(text: &str, lower: &str) -> Option<StaticDefinition> {
     let (rest, _) = (
         parse_self_reference_subject,
@@ -3466,6 +3502,13 @@ pub(crate) fn parse_static_line_inner(
             }
             return Some(def);
         }
+    }
+
+    // CR 509.1b: "<players> can't block with <creatures>" (Void Winnower) —
+    // the restriction falls on the matching creatures those players control,
+    // not on this permanent.
+    if let Some(def) = parse_players_cant_block_with(tp.original, tp.lower, &text) {
+        return Some(def);
     }
 
     // --- "~ can't block" ---
