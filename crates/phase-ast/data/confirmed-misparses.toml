@@ -133,7 +133,6 @@ face = [
   { key = "auxiliary boosters", class = "missing_effect", clauses = ["When this Equipment enters, create a 2/2 colorless Robot artifact creature token and attach this Equipment to it."] },
   { key = "avacyn, guardian angel", class = "dropped_qualifier", clauses = ["{1}{W}: Prevent all damage that would be dealt to another target creature this turn by sources of the color of your choice.", "{5}{W}{W}: Prevent all damage that would be dealt to target player or planeswalker this turn by sources of the color of your choice."] },
   { key = "avatar destiny", class = "wrong_zone", clauses = ["Return this card to its owner's hand", "and up to one creature card milled this way to the battlefield under your control."] },
-  { key = "avatar of fury", class = "condition_wrong", clauses = ["If an opponent controls seven or more lands, this spell costs {6} less to cast."] },
   { key = "avengers assemble!", class = "condition_wrong", clauses = ["At the beginning of each end step, if you attacked with a Hero this turn or a Hero entered the battlefield under your control this turn, draw a card."] },
   { key = "awaken the ancient", class = "missing_effect", clauses = ["Enchanted Mountain is a 7/7 red Giant creature with haste.", "It's still a land."] },
   { key = "axgard armory", class = "wrong_count", clauses = ["{1}{R}{R}{W}, {T}, Sacrifice this land: Search your library for an Aura card and/or an Equipment card, reveal them, put them into your hand, then shuffle."] },

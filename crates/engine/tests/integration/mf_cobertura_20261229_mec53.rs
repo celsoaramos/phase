@@ -1057,3 +1057,69 @@ fn yennett_draws_an_even_mana_value_card() {
     assert_eq!(zone, Zone::Hand, "the uncast card is drawn");
     assert_eq!(drawn, 1);
 }
+
+// ---------------------------------------------------------------------------
+// Avatar of Fury — "an opponent controls N or more lands" is
+// checked one opponent at a time, never as the sum across opponents.
+// ---------------------------------------------------------------------------
+
+const AVATAR_OF_FURY: &str = "If an opponent controls seven or more lands, this spell costs {6} less to cast.\nFlying\n{R}: This creature gets +1/+0 until end of turn.";
+
+fn lands(scenario: &mut GameScenario, player: PlayerId, n: usize) -> Vec<ObjectId> {
+    (0..n)
+        .map(|i| {
+            scenario
+                .add_land(player, &format!("Land {}-{i}", player.0))
+                .id()
+        })
+        .collect()
+}
+
+/// P0's Avatar of Fury in hand; P1 and P2 control `p1` and `p2` lands.
+fn avatar_cost(p1: usize, p2: usize) -> engine::types::mana::ManaCost {
+    use engine::types::mana::{ManaCost, ManaCostShard};
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let avatar = {
+        let mut builder = scenario.add_creature_to_hand(P0, "Avatar of Fury", 6, 6);
+        builder
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::Red, ManaCostShard::Red],
+                generic: 6,
+            })
+            .from_oracle_text_with_keywords(&["Flying"], AVATAR_OF_FURY);
+        builder.id()
+    };
+    lands(&mut scenario, P1, p1);
+    lands(&mut scenario, P2, p2);
+    let runner = scenario.build();
+    engine::game::casting::effective_spell_cost(runner.state(), P0, avatar)
+        .expect("Avatar of Fury cost computes")
+}
+
+/// CR 102.3 + CR 601.2f: one opponent with seven lands takes {6} off.
+#[test]
+fn avatar_of_fury_discounted_by_one_opponent_with_seven_lands() {
+    use engine::types::mana::{ManaCost, ManaCostShard};
+    assert_eq!(
+        avatar_cost(7, 0),
+        ManaCost::Cost {
+            shards: vec![ManaCostShard::Red, ManaCostShard::Red],
+            generic: 0,
+        }
+    );
+}
+
+/// Control: four and four lands across two opponents is eight in total, but
+/// no single opponent controls seven, so the full cost stays.
+#[test]
+fn avatar_of_fury_not_discounted_by_lands_split_across_opponents() {
+    use engine::types::mana::{ManaCost, ManaCostShard};
+    assert_eq!(
+        avatar_cost(4, 4),
+        ManaCost::Cost {
+            shards: vec![ManaCostShard::Red, ManaCostShard::Red],
+            generic: 6,
+        }
+    );
+}
