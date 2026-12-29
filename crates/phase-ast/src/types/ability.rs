@@ -3124,6 +3124,13 @@ pub enum DamageRedirectTarget {
     /// "...to ~ instead" / "...dealt to this creature instead" — the replacement
     /// source object itself (Beacon of Destiny).
     SourceObject,
+    /// CR 614.9 + CR 109.4: "All damage that would be dealt to enchanted
+    /// creature is dealt to its controller instead" — the controller of the
+    /// permanent the replaced damage would have been dealt to, read when the
+    /// damage event is replaced (Treacherous Link). The recipient-side
+    /// counterpart of `DamageSourceController`; meaningful only when the
+    /// replaced damage is dealt to a permanent.
+    DamageRecipientController,
     /// CR 614.9: "...that creature deals that damage to itself instead" — the
     /// prospective damage source object, read when the damage event is
     /// replaced (Shield Dancer). The object counterpart of

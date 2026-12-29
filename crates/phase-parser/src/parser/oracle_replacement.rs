@@ -12470,6 +12470,7 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str, ctx: &ParseContext) 
             DamageRedirectTarget::Controller
             | DamageRedirectTarget::SourceOwner
             | DamageRedirectTarget::DamageSourceController
+            | DamageRedirectTarget::DamageRecipientController
             | DamageRedirectTarget::DamageSource
             | DamageRedirectTarget::SourceObject
             | DamageRedirectTarget::AttachedToSource => None,
@@ -18502,6 +18503,11 @@ pub fn parse_durable_redirect_recipient_filter(input: &str) -> OracleResult<'_, 
         // its two tags; `parse_damage_source_subject_filter` already uses the same
         // helper for the SOURCE side of this grammar, so both sides agree.
         parse_attached_host_subject,
+        // CR 614.9 + CR 109.4: "its controller" — the controller of the permanent
+        // the damage would be dealt to (Treacherous Link). Its antecedent is the
+        // victim, so `parse_redirection_spine` accepts it only after an object
+        // victim.
+        value(TargetFilter::EventTargetController, tag("its controller")),
     ))
     .parse(input)
 }
@@ -18514,6 +18520,10 @@ struct RedirectionSpine {
     /// CR 614.9: whose damage is replaced ("to you", "to you and creatures you
     /// control", ...).
     victim: DamageTargetFilter,
+    /// CR 303.4b + CR 301.5a: the one permanent a victim like "enchanted
+    /// creature" names, as the shield's `valid_card`; `None` for a victim the
+    /// `DamageTargetFilter` alone describes.
+    victim_object: Option<TargetFilter>,
     /// CR 509.1h: optional " by <source>" scope restriction.
     source_filter: Option<TargetFilter>,
     /// CR 614.9: the new recipient. REQUIRED — never `Option`.
@@ -18541,17 +18551,32 @@ struct RedirectionSpine {
 /// token (their victim parses, then the required `tag(" is dealt to ")` meets
 /// " this turn"); the other duration-bearing cards decline earlier — Heroic
 /// Sacrifice / Captain's Maneuver / Carom / Martyrdom at the damage-noun anchor,
-/// Sivvi's Valor ("to target creature") and Treacherous Link ("to enchanted
-/// creature") inside `parse_damage_target_phrase`. No card-type flag is plumbed
-/// into the parser; the grammar alone does the work.
+/// Sivvi's Valor ("to target creature") inside `parse_damage_target_phrase`. No
+/// card-type flag is plumbed into the parser; the grammar alone does the work.
+///
+/// CR 303.4b + CR 301.5a: the victim may also be the attached host ("to
+/// enchanted creature" — Treacherous Link), carried as the shield's `valid_card`
+/// over a creature-only damage scope. The anaphoric recipient "its controller"
+/// names that victim's controller, so it is accepted only after such a victim.
 fn parse_redirection_spine(input: &str) -> OracleResult<'_, RedirectionSpine> {
     let (input, _) = opt(tag::<_, _, OracleError<'_>>("all ")).parse(input)?;
     let (input, combat_scope) = parse_damage_noun_with_scope(input)?;
     let (input, _) = tag(" that would be dealt ").parse(input)?;
-    let (input, victim) = parse_damage_target_phrase(input)?;
+    let (input, (victim, victim_object)) = alt((
+        map(parse_damage_target_phrase, |victim| (victim, None)),
+        map(preceded(tag("to "), parse_attached_host_subject), |host| {
+            (DamageTargetFilter::CreatureOnly, Some(host))
+        }),
+    ))
+    .parse(input)?;
     let (input, source_filter) = opt(parse_damage_redirection_source_slot).parse(input)?;
     let (input, _) = tag(" is dealt to ").parse(input)?;
-    let (input, recipient) = parse_durable_redirect_recipient_filter(input)?;
+    let (recipient_rest, recipient) = parse_durable_redirect_recipient_filter(input)?;
+    // CR 109.4: "its controller" needs a permanent victim to be its antecedent.
+    if matches!(recipient, TargetFilter::EventTargetController) && victim_object.is_none() {
+        return Err(oracle_err(input));
+    }
+    let input = recipient_rest;
     let (input, _) = tag(" instead").parse(input)?;
     // `strip_reminder_text` can leave " ." where a parenthetical stood, so the
     // sentence-final period may be detached from the preceding word.
@@ -18564,6 +18589,7 @@ fn parse_redirection_spine(input: &str) -> OracleResult<'_, RedirectionSpine> {
         RedirectionSpine {
             combat_scope,
             victim,
+            victim_object,
             source_filter,
             recipient,
         },
@@ -18653,6 +18679,11 @@ fn parse_damage_redirection_replacement(
         }
         if let Some(cs) = spine.combat_scope {
             def = def.combat_scope(cs);
+        }
+        // CR 303.4b + CR 301.5a: an attached-host victim watches only damage to
+        // that permanent.
+        if let Some(host) = spine.victim_object {
+            def = def.valid_card(host);
         }
         return Some(def);
     }
@@ -35241,6 +35272,37 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         );
     }
 
+    /// CR 614.9 + CR 303.4b + CR 109.4: an attached-host victim ("to enchanted
+    /// creature") watches only that permanent, and "its controller" redirects
+    /// the damage to that permanent's controller (Treacherous Link).
+    #[test]
+    fn redirection_spine_reads_an_attached_host_victim_and_its_controller() {
+        let def = parse_replacement_line(
+            "All damage that would be dealt to enchanted creature is dealt to its controller instead.",
+            "Treacherous Link",
+        )
+        .expect("Treacherous Link's redirection must parse");
+        assert_eq!(def.event, ReplacementEvent::DamageDone);
+        assert_eq!(def.valid_card, Some(TargetFilter::AttachedTo));
+        assert_eq!(
+            def.damage_target_filter,
+            Some(DamageTargetFilter::CreatureOnly)
+        );
+        assert_eq!(
+            def.redirect_target,
+            Some(TargetFilter::EventTargetController)
+        );
+        // Control: the attached host as the RECIPIENT keeps Pariah's reading,
+        // with no victim object.
+        let pariah = parse_replacement_line(
+            "All damage that would be dealt to you is dealt to enchanted creature instead.",
+            "Pariah",
+        )
+        .expect("Pariah parses");
+        assert_eq!(pariah.valid_card, None);
+        assert_eq!(pariah.redirect_target, Some(TargetFilter::AttachedTo));
+    }
+
     #[test]
     fn redirection_spine_rejects_trailing_text_after_the_clause() {
         // The end-of-input guard. SYNTHETIC fixture: no corpus card reaches this
@@ -35278,7 +35340,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         // `parse_durable_redirect_recipient_filter`'s error branch.
         //
         // The remaining entries are verbatim corpus lines that decline EARLIER
-        // (Sivvi's Valor / Treacherous Link inside `parse_damage_target_phrase`;
+        // (Sivvi's Valor inside `parse_damage_target_phrase`;
         // Turn the Tables / Mirror Strike at the required `tag(" is dealt to ")`,
         // meeting " this turn"), plus one SYNTHETIC adjacent-grammar line. The
         // assertion is deliberately about the OUTCOME, so the test stays honest
@@ -35291,10 +35353,6 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             (
                 "Sivvi's Valor",
                 "All damage that would be dealt to target creature this turn is dealt to you instead.",
-            ),
-            (
-                "Treacherous Link",
-                "All damage that would be dealt to enchanted creature is dealt to its controller instead.",
             ),
             (
                 "Turn the Tables",
@@ -35313,6 +35371,12 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             (
                 "Synthetic Any Target",
                 "All damage that would be dealt to you is dealt to any target instead.",
+            ),
+            // SYNTHETIC: "its controller" with a player victim has no permanent
+            // for "its" to name, so it must decline (CR 109.4).
+            (
+                "Synthetic Player Victim",
+                "All damage that would be dealt to you is dealt to its controller instead.",
             ),
         ] {
             match parse_replacement_line(text, name) {

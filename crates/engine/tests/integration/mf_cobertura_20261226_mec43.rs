@@ -12396,3 +12396,114 @@ fn the_five_doctors_reads_without_gaps() {
         Vec::<String>::new()
     );
 }
+
+const TREACHEROUS_LINK: &str = "Enchant creature\nAll damage that would be dealt to enchanted creature is dealt to its controller instead.";
+
+/// Three players: P0's Treacherous Link enchants P1's 2/20 creature beside a
+/// plain P1 creature; P2's 3/3 is the damage source. Returns the runner and
+/// `[host, plain, aura, source]`.
+fn treacherous_link_board() -> (GameRunner, [ObjectId; 4]) {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let host = scenario.add_creature(P1, "Linked Bear", 2, 20).id();
+    let plain = scenario.add_creature(P1, "Plain Bear", 2, 20).id();
+    let aura = scenario
+        .add_enchantment_from_oracle(P0, "Treacherous Link", TREACHEROUS_LINK)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let source = scenario
+        .add_creature(engine::types::player::PlayerId(2), "Damage Source", 3, 3)
+        .id();
+    let mut runner = scenario.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), aura, host);
+    assert_eq!(
+        runner.state().objects[&aura].attached_to,
+        Some(engine::game::game_object::AttachTarget::Object(host))
+    );
+    (runner, [host, plain, aura, source])
+}
+
+fn deal(runner: &mut GameRunner, source: ObjectId, target: engine::types::ability::TargetRef) {
+    use engine::types::ability::{Effect, QuantityExpr, ResolvedAbility, TargetFilter};
+    let controller = runner.state().objects[&source].controller;
+    let ability = ResolvedAbility::new(
+        Effect::DealDamage {
+            amount: QuantityExpr::Fixed { value: 3 },
+            target: TargetFilter::Any,
+            damage_source: None,
+            excess: None,
+        },
+        vec![target],
+        source,
+        controller,
+    );
+    let mut events = Vec::new();
+    engine::game::effects::deal_damage::resolve(runner.state_mut(), &ability, &mut events)
+        .expect("the damage resolves");
+}
+
+/// Treacherous Link: damage that would be dealt to the enchanted creature is
+/// dealt to that creature's controller instead (CR 614.9 + CR 109.4) — P1, not
+/// the Aura's controller P0 nor the source's controller P2.
+#[test]
+fn treacherous_link_deals_the_enchanted_creatures_damage_to_its_controller() {
+    use engine::types::ability::TargetRef;
+    let (mut runner, [host, _, _, source]) = treacherous_link_board();
+    let lives = |r: &GameRunner| {
+        [
+            r.life(P0),
+            r.life(P1),
+            r.life(engine::types::player::PlayerId(2)),
+        ]
+    };
+    let before = lives(&runner);
+    deal(&mut runner, source, TargetRef::Object(host));
+    assert_eq!(runner.state().objects[&host].damage_marked, 0);
+    assert_eq!(lives(&runner), [before[0], before[1] - 3, before[2]]);
+}
+
+/// Control: damage to P1's other creature and to P1 itself is dealt as usual.
+#[test]
+fn treacherous_link_leaves_other_damage_alone() {
+    use engine::types::ability::TargetRef;
+    let (mut runner, [_, plain, _, source]) = treacherous_link_board();
+    let p1_life = runner.life(P1);
+    deal(&mut runner, source, TargetRef::Object(plain));
+    assert_eq!(runner.state().objects[&plain].damage_marked, 3);
+    assert_eq!(runner.life(P1), p1_life);
+    deal(&mut runner, source, TargetRef::Player(P1));
+    assert_eq!(runner.life(P1), p1_life - 3);
+}
+
+/// The recipient is read when the damage is replaced: after P0 gains control
+/// of the enchanted creature, its damage goes to P0 (CR 109.4).
+#[test]
+fn treacherous_link_follows_the_enchanted_creatures_current_controller() {
+    use engine::types::ability::TargetRef;
+    let (mut runner, [host, _, _, source]) = treacherous_link_board();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&host)
+        .unwrap()
+        .controller = P0;
+    let (p0_life, p1_life) = (runner.life(P0), runner.life(P1));
+    deal(&mut runner, source, TargetRef::Object(host));
+    assert_eq!(runner.life(P0), p0_life - 3);
+    assert_eq!(runner.life(P1), p1_life);
+    assert_eq!(runner.state().objects[&host].damage_marked, 0);
+}
+
+#[test]
+fn treacherous_link_reads_without_gaps() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Treacherous Link",
+            &[],
+            &["Enchantment"],
+            &["Aura"],
+            TREACHEROUS_LINK
+        ),
+        Vec::<String>::new()
+    );
+}

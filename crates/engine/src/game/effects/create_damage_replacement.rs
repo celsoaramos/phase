@@ -404,6 +404,7 @@ pub fn resolve(
                 ),
                 // These destinations retain their existing damage-time identities.
                 DamageRedirectTarget::DamageSourceController
+                | DamageRedirectTarget::DamageRecipientController
                 | DamageRedirectTarget::DamageSource
                 | DamageRedirectTarget::SourceObject
                 | DamageRedirectTarget::AttachedToSource => (recipient, None),
@@ -576,6 +577,7 @@ pub(crate) fn resolve_redirect_recipient(
     recipient: DamageRedirectTarget,
     replacement_host_id: ObjectId,
     prospective_damage_source_id: ObjectId,
+    original_recipient: &TargetRef,
     chosen: Option<TargetRef>,
 ) -> Option<TargetRef> {
     match recipient {
@@ -599,6 +601,16 @@ pub(crate) fn resolve_redirect_recipient(
         // deals that damage to itself instead"); `redirect_recipient_is_legal`
         // rechecks that it is still a creature, planeswalker or battle.
         DamageRedirectTarget::DamageSource => Some(TargetRef::Object(prospective_damage_source_id)),
+        // CR 614.9 + CR 109.4: the live controller of the permanent the damage
+        // would have been dealt to (Treacherous Link). Damage to a player has
+        // no such controller, so the redirection does nothing.
+        DamageRedirectTarget::DamageRecipientController => match original_recipient {
+            TargetRef::Object(id) => state
+                .objects
+                .get(id)
+                .map(|obj| TargetRef::Player(obj.controller)),
+            TargetRef::Player(_) => None,
+        },
         DamageRedirectTarget::SourceObject => Some(TargetRef::Object(replacement_host_id)),
         // CR 614.9: the latched object or player; `redirect_recipient_is_legal`
         // rechecks it live on every damage event.
@@ -683,6 +695,7 @@ mod tests {
                 DamageRedirectTarget::DamageSourceController,
                 replacement_host,
                 damage_source,
+                &TargetRef::Player(PlayerId(0)),
                 None,
             ),
             Some(TargetRef::Player(PlayerId(1))),
@@ -694,6 +707,7 @@ mod tests {
                 DamageRedirectTarget::Controller,
                 replacement_host,
                 damage_source,
+                &TargetRef::Player(PlayerId(0)),
                 None,
             ),
             Some(TargetRef::Player(PlayerId(0))),
@@ -711,6 +725,7 @@ mod tests {
                     recipient,
                     replacement_host,
                     damage_source,
+                    &TargetRef::Player(PlayerId(0)),
                     None,
                 ),
                 Some(TargetRef::Player(expected)),

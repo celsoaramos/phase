@@ -3689,6 +3689,12 @@ fn durable_redirect_route_for_filter(filter: &TargetFilter) -> PreventionShieldR
         TargetFilter::AttachedTo => {
             PreventionShieldRoute::Redirect(DamageRedirectTarget::AttachedToSource)
         }
+        // CR 614.9 + CR 109.4: "...is dealt to its controller instead" after an
+        // attached-host victim — the controller of the permanent the damage
+        // would have been dealt to (Treacherous Link).
+        TargetFilter::EventTargetController => {
+            PreventionShieldRoute::Redirect(DamageRedirectTarget::DamageRecipientController)
+        }
         // CR 614.9: a concrete object recipient belongs exclusively to the
         // EFFECT-CREATED path — `create_damage_replacement::resolve` writes
         // `SpecificObject { id }` alongside a `ShieldKind::Redirection` (of
@@ -3820,7 +3826,7 @@ fn redirect_damage_event(
 
     let chosen = redirect_chosen_target_for_rid(state, rid);
     let new_recipient = super::effects::create_damage_replacement::resolve_redirect_recipient(
-        state, recipient, rid.source, source_id, chosen,
+        state, recipient, rid.source, source_id, &target, chosen,
     )
     .filter(|new_target| {
         super::effects::create_damage_replacement::redirect_recipient_is_legal(state, new_target)
@@ -23112,6 +23118,10 @@ mod tests {
             ("~", DamageRedirectTarget::SourceObject),
             ("equipped creature", DamageRedirectTarget::AttachedToSource),
             ("enchanted creature", DamageRedirectTarget::AttachedToSource),
+            (
+                "its controller",
+                DamageRedirectTarget::DamageRecipientController,
+            ),
         ];
         for (phrase, expected) in phrasings {
             let (rest, filter) = parse_durable_redirect_recipient_filter(phrase)
