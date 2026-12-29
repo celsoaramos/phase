@@ -839,10 +839,10 @@
   },
   {
    "carta": "Pick the Brain",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 93,
-   "motivo": "a busca em cemitério, mão e grimório por cards de mesmo nome já existe (Surgical Extraction), mas aqui o nome vem do card escolhido da mão revelada e exilado, que não é alvo: o filtro de mesmo nome só lê o primeiro alvo (o oponente) e o leitor recusa \"that player's\" com \"any number\"",
-   "branch": "card/mf-cobertura-20261224-jog15"
+   "motivo": "com delirium, a busca por cartas de mesmo nome lê o nome da carta exilada; teste com 3 jogadores, sem delirium como controle e a cópia de outro jogador fica",
+   "branch": "card/mf-cobertura-20261229-jog30"
   },
   {
    "carta": "Void",
@@ -1145,10 +1145,10 @@
   },
   {
    "carta": "Transmutation Font",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 140,
-   "motivo": "o custo \"Sacrifice three artifact tokens with different names\" fica Unimplemented: o custo de sacrifício não tem restrição de nomes diferentes (nem na checagem de poder pagar nem na escolha)",
-   "branch": "card/mf-cobertura-20261224-jog15"
+   "motivo": "o custo exige três fichas de artefato com nomes diferentes e a busca põe o artefato no campo; teste com 3 jogadores, duas fichas de mesmo nome são recusadas",
+   "branch": "card/mf-cobertura-20261229-jog30"
   },
   {
    "carta": "Assemble the Team",
@@ -1596,10 +1596,10 @@
   },
   {
    "carta": "Mana Clash",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 206,
-   "motivo": "cada um joga moeda, dano em quem tirar coroa, repetir até os dois tirarem cara juntos: o motor não tem moeda por jogador com repetição condicional (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "a cada rodada os dois jogam moeda, cada coroa dá 1 de dano, e repete até as duas darem cara juntas; teste com 3 jogadores, o terceiro nunca joga",
+   "branch": "card/mf-cobertura-20261229-jog30"
   },
   {
    "carta": "Explosion of Riches",
@@ -2412,10 +2412,10 @@
   },
   {
    "carta": "Undercellar Sweep",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 325,
-   "motivo": "a condição de iniciativa só cobre o controlador; não há escopo \"um jogador que você está atacando\"",
-   "branch": "card/mf-cobertura-20261224-jog15"
+   "motivo": "a condição lê a iniciativa ou a monarquia de quem controla ou do jogador atacado; teste com 3 jogadores, jogador não atacado não dispara",
+   "branch": "card/mf-cobertura-20261229-jog30"
   },
   {
    "carta": "Island Sanctuary",
@@ -2905,10 +2905,10 @@
   },
   {
    "carta": "Chef's Kiss",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 411,
-   "motivo": "\"Copy it, then reselect the targets at random for the spell and the copy. The new targets can't be you or a permanent you control.\" — o parser engole a reseleção como CopySpell com KeepOriginalTargets e a restrição vira Unimplemented. O engine não tem reseleção aleatória de alvos (RetargetScope só tem Single/All/ForcedTo, sempre escolhidos por um jogador) nem um filtro de exclusão para os novos alvos da mágica e da cópia (CR 115.7, CR 707.10). (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel9"
+   "motivo": "a mágica e a cópia recebem cada uma um alvo novo sorteado que não é você nem permanente seu; teste com 3 jogadores, com o próprio alvo como controle",
+   "branch": "card/mf-cobertura-20261229-jog30"
   },
   {
    "carta": "Cairn Wanderer",
@@ -4078,10 +4078,10 @@
   },
   {
    "carta": "Throne of the Grim Captain",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 337,
-   "motivo": "\"Craft with a Dinosaur, a Merfolk, a Pirate, and a Vampire\" fica Unimplemented (o Craft não aceita um material por subtipo), e na face de trás \"an exiled creature card used to craft\" vira qualquer criatura no exílio",
-   "branch": "card/mf-cobertura-20261224-jog15"
+   "motivo": "o craft exila exatamente um de cada tipo (Dinossauro, Tritão, Pirata, Vampiro) do campo e do cemitério; teste com 3 jogadores, dois Tritões sem Pirata é recusado e o Pirata de outro jogador não conta",
+   "branch": "card/mf-cobertura-20261229-jog30"
   },
   {
    "carta": "The Enigma Jewel",
@@ -9357,9 +9357,9 @@
   },
   {
    "carta": "Getaway Barrel",
-   "estado": "bloqueada",
-   "motivo": "\"Put a random creature card from among them onto the battlefield\": a escavação (Effect::Dig) só tem escolha do jogador, sem seleção aleatória entre as cartas reveladas",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "o jogo sorteia a carta de criatura entre as treze, sem escolha, e o resto vai para o fundo; teste com 3 jogadores e grimório sem criatura como controle",
+   "branch": "card/mf-cobertura-20261229-jog30"
   },
   {
    "carta": "Erg Raiders",
@@ -9541,9 +9541,9 @@
   },
   {
    "carta": "Ballroom Brawlers",
-   "estado": "bloqueada",
-   "motivo": "\"this creature and up to one other target creature you control both gain your choice of first strike or lifelink\": o sujeito composto (a fonte + um alvo) com \"both\" não é lido, e uma única escolha de palavra-chave valendo para as duas criaturas não é representável (dividir em duas cláusulas daria duas escolhas independentes)",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "uma só escolha de palavra-chave vale para as duas criaturas; teste com 3 jogadores, com e sem a segunda criatura",
+   "branch": "card/mf-cobertura-20261229-jog30"
   },
   {
    "carta": "Portent Tracker",
@@ -9790,9 +9790,9 @@
   },
   {
    "carta": "Retraced Image",
-   "estado": "bloqueada",
-   "motivo": "\"Reveal a card in your hand\" vira RevealHand sem escolha, e a condição \"if it has the same name as a permanent\" não tem leitor",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "revela uma carta da mão e só a põe se uma permanente tem o mesmo nome; teste com 3 jogadores, carta sem xará fica na mão",
+   "branch": "card/mf-cobertura-20261229-jog30"
   },
   {
    "carta": "Public Enemy",
@@ -9965,9 +9965,9 @@
   },
   {
    "carta": "Spiteful Repossession",
-   "estado": "bloqueada",
-   "motivo": "\"deals damage to each opponent who controls more lands than you equal to the difference. Then create a number of Treasure tokens equal to the damage dealt this way\": dano por oponente filtrado por comparação de terrenos, na quantidade da diferença por oponente, não é lido",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "só o oponente com mais terrenos leva dano, igual à diferença dele; teste com 3 jogadores, os Tesouros batem",
+   "branch": "card/mf-cobertura-20261229-jog30"
   },
   {
    "carta": "Zevlor, Elturel Exile",
@@ -10222,9 +10222,9 @@
   },
   {
    "carta": "Dimir Strandcatcher",
-   "estado": "bloqueada",
-   "motivo": "duas lacunas: \"the number of opponents being attacked\" não é uma quantidade reconhecida, e \"cards put into your graveyard from anywhere other than the battlefield this turn\" precisa excluir a origem campo na contagem de mudanças de zona (ZoneChangeCountThisTurn só aceita uma origem positiva).",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "conta os oponentes atacados e as cartas postas no cemitério de fora do campo; teste com 3 jogadores, criaturas morrendo como controle",
+   "branch": "card/mf-cobertura-20261229-jog30"
   },
   {
    "carta": "Arni Brokenbrow",
@@ -10285,9 +10285,9 @@
   },
   {
    "carta": "Selective Adaptation",
-   "estado": "bloqueada",
-   "motivo": "a disposição divide os escolhidos em três destinos (um dos escolhidos para o campo, os outros escolhidos para a mão, o resto revelado para o cemitério); o motor só repassa duas metades de uma escolha (escolhidos/resto) e o canal de resultado de escolha (ChoiceResult) só aceita coletores por jogador, então uma segunda escolha dentro dos escolhidos perde o resto; além disso a frase \"put one of the chosen cards onto the battlefield, the other chosen cards into your hand, and the rest into your graveyard\" hoje é engolida como uma única ida ao campo e precisa falhar fechada",
-   "branch": "card/mf-cobertura-20261228-jog29"
+   "estado": "corrigida",
+   "motivo": "uma carta por palavra-chave e a divisão em campo, mão e cemitério; teste com 3 jogadores, segundo voador e carta sem palavra-chave recusados",
+   "branch": "card/mf-cobertura-20261229-jog30"
   },
   {
    "carta": "Winter's Chill",
@@ -11003,9 +11003,9 @@
   },
   {
    "carta": "Darigaaz, the Igniter",
-   "estado": "bloqueada",
-   "motivo": "\"choose a color, then that player reveals their hand and ~ deals damage … equal to the number of cards of that color revealed this way\": falta a contagem por cor escolhida entre as cartas reveladas",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "conta só as cartas reveladas da cor escolhida; teste com 3 jogadores, vermelho dá dois de dano a mais com duas cartas vermelhas, azul dá um",
+   "branch": "card/mf-cobertura-20261229-jog30"
   },
   {
    "carta": "Dawn Evangel",
@@ -14558,6 +14558,294 @@
    "carta": "Soulflayer",
    "estado": "bloqueada",
    "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Ganha todas as palavras-chave sem condição; falta checar as criaturas exiladas pelo delve."
+  },
+  {
+   "carta": "Angel of Serenity",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; \"and/or creature cards from graveyards\" volta a valer: até três alvos entre criaturas no campo e cartas de criatura nos cemitérios; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Izzet Chemister",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; conjura qualquer número de cartas exiladas com ela, mesmo depois de sacrificada; teste com 3 jogadores, carta exilada por outra fonte fica",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Rankle, Master of Pranks",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; \"choose any number\" aceita escolher nenhum modo (CR 700.2); teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Abstruse Archaic",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; copia só habilidade sua de fonte incolor; teste com 3 jogadores, habilidade de fonte colorida não é alvo",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Azure Fleet Admiral",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; \"can't be blocked by creatures the monarch controls\" lê o monarca; teste com 3 jogadores, criatura de quem não é monarca bloqueia",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Loot, Exuberant Explorer",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; o resto vai para o fundo em ordem aleatória; teste com 3 jogadores, criatura de valor de mana alto não é oferecida",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Quandrix Cultivator",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; \"basic Forest and/or Island\" exige básica nas duas pernas; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Don Andres, the Renegade",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; o gatilho lê \"noncreature\" e \"you don't own\" juntos; teste com 3 jogadores, mágica de criatura alheia não dispara",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Midnight Arsonist",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; destrói só artefatos sem habilidades de mana; teste com 3 jogadores, artefato de mana fica",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Void Winnower",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; os oponentes não bloqueiam com criaturas de valor de mana par; teste com 3 jogadores, ímpar bloqueia",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Iridian Maelstrom",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; destrói cada criatura que não é de todas as cores; teste com 3 jogadores, criatura pentacolor fica",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Sudden Demise",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; dano só nas criaturas da cor escolhida; teste com 3 jogadores, outra cor não leva",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Paradise Plume",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; o gatilho só conta mágica da cor escolhida; teste com 3 jogadores, outra cor não dá vida",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "On Wings of Gold",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; \"that are Zombies and/or tokens\" mantém as duas pernas; teste com 3 jogadores, criatura sem nenhuma das duas não ganha",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Mirko, Obsessive Theorist",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; o alvo do cemitério exige poder menor que o do Mirko; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Jolene, the Plunder Queen",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; o gatilho só vale quando um jogador ataca um ou mais dos seus oponentes; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Hunting Wilds",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; só com o kicker as Florestas achadas viram criaturas e desviram; teste com 3 jogadores, sem kicker como controle",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Ethereal Forager",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; \"exiled with this creature\" vale para mágica instantânea e feitiço; teste com 3 jogadores, carta exilada por outra fonte fica",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Hedonist's Trove",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; pode jogar terrenos e conjurar mágicas dentre as exiladas; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Cloud's Limit Break",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; Blade Beam exige alvos de controladores diferentes; teste com 3 jogadores, dois alvos do mesmo controlador recusados",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Empty the Laboratory",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; revela até achar tantos Zumbis quanto os sacrificados; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Fell Shepherd",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; devolve cartas de criatura postas no cemitério vindas do campo neste turno; teste com 3 jogadores, carta descartada fica",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Glint Raker",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; fica com um artefato revelado e o resto vai ao cemitério; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Monastery Siege",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; Dragons encarece só mágica de oponente que mira você ou permanente sua; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Gonti, Canny Acquisitor",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; reduz só mágicas que você conjura e não possui; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Grime Gorger",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; exila até uma carta de cada tipo do cemitério do jogador defensor; teste com 3 jogadores, cemitério de outro jogador fica",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Sproutback Trudge",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; o gatilho funciona do cemitério e conjura a própria carta; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Nascent Metamorph",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; vira cópia da criatura onde a revelação parou e as reveladas vão ao fundo; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Plargg, Dean of Chaos // Augusta, Dean of Order",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; pode conjurar a carta onde a revelação parou e as não conjuradas vão ao fundo em ordem aleatória; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Neera, Wild Mage",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; conjura a carta revelada no lugar da mágica que foi ao fundo; recusar deixa a mágica resolver; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Dragonhawk, Fate's Tempest",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; dano igual às cartas ainda exiladas; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Snort",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; dano só em cada oponente que descartou a mão; teste com 3 jogadores, quem recusou não leva",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Armored Skyhunter",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; anexa o Equipamento e o resto vai ao fundo em ordem aleatória; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Velomachus Lorehold",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; conjura dentre as sete e o resto vai ao fundo; teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Cavalier of Thorns",
+   "estado": "corrigida",
+   "motivo": "a triagem achou jogando; o terreno revelado é posto no campo (sem opção de recusar); teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Lonis, Cryptozoologist",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando; a escavação não guarda quem controla a carta que entra (\"onto the battlefield under your control\" com a revelação de outro jogador); o parser agora deixa a lacuna honesta (dig_from_among_entry_control). Precisa de campo de controle de entrada no Dig, com mudança de protocolo",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Doomsday Confluence",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando; \"Choose X\" exige anunciar X antes dos modos (CR 601.2b); o fluxo de conjuração escolhe os modos antes do X, então a contagem de modos sairia 0",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Night Soil",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando; o custo exila duas criaturas de qualquer cemitério; o custo de exílio não tem restrição de grupo (\"from a single graveyard\")",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Hofri Ghostforge",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando; o gatilho concedido à ficha precisa ligar a carta exilada pelo gatilho pai (CR 607); o conjunto rastreado não persiste até lá",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Faerie Artisans",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando; \"tokens created with this creature\": o objeto não registra a fonte que o criou; precisa de campo novo e filtro",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "One with the Multiverse",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando; a conjuração grátis só percorre a mão; \"or the top of your library\" precisa de origem mão-ou-topo no fluxo inteiro",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Zimone's Hypothesis",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando; \"with power of the chosen quality\" some: falta um predicado de paridade de poder no filtro",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Bag of Devouring",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando; \"from among cards exiled with this artifact\" vira qualquer carta no exílio",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Calix, Destiny's Hand",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando; o −3 perde o segundo alvo e a duração \"until target enchantment you control leaves the battlefield\" (exílio preso a outra permanente)",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Cass, Hand of Vengeance",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando; as Auras voltam de qualquer origem (sem \"that were attached to it\") e os Equipamentos são lidos como presos à Cass, não à criatura que morreu",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Gollum, Obsessed Stalker",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando; \"dealt combat damage this game by a creature named Gollum\" some: falta histórico de dano de combate por nome no jogo",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Phyrexian Revoker",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando; a escolha de nome não carrega \"nonland\" (CR 201.4a)",
+   "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Vault 21: House Gambit",
+   "estado": "bloqueada",
+   "motivo": "a triagem achou jogando; \"up to five nonland cards\" e \"same mana value as another card revealed this way\" somem",
+   "branch": "card/mf-cobertura-20261229-jog30"
   }
  ]
 }
