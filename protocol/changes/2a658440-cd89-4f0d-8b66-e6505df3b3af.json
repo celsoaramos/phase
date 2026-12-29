@@ -3,5 +3,5 @@
     "full",
     "wire"
   ],
-  "reason": "RepeatContinuation::ControllerChoice becomes PlayerChoice { decider }: a repeat decision can belong to a named player (Trade Secrets)"
+  "reason": "RepeatContinuation can name the player who decides a repeat (Trade Secrets), written as PlayerChoice { decider }; the controller's decision keeps the ControllerChoice form"
 }

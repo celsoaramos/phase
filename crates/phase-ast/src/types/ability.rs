@@ -45163,17 +45163,14 @@ impl RepeatForTiming {
 /// `WhileCondition` loop depends on are shared with `UntilStopConditions` via
 /// the repeat-until frame resume path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "data")]
+#[serde(from = "RepeatContinuationWire", into = "RepeatContinuationWire")]
 pub enum RepeatContinuation {
     /// CR 107.1c: "you may repeat this process [any number of times]" — after
     /// each iteration fully resolves, a player is prompted
     /// (`WaitingFor::RepeatDecision`) to repeat or stop. `decider` names that
     /// player ("That opponent may repeat this process as many times as they
     /// choose" — Trade Secrets); `None` is the ability's controller.
-    PlayerChoice {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        decider: Option<TargetFilter>,
-    },
+    PlayerChoice { decider: Option<TargetFilter> },
     /// CR 107.1c + CR 608.2c: "As many times as you choose, <instruction>" —
     /// the repetition covers THIS instruction alone, and the controller decides
     /// before every run, the first included (zero runs is a legal choice), whether
@@ -45204,9 +45201,83 @@ pub enum RepeatContinuation {
     /// than you, repeat this process once").
     WhileCondition {
         condition: Box<AbilityCondition>,
+        max_iterations: Option<u32>,
+    },
+}
+
+/// The serialized form of [`RepeatContinuation`]. The controller's decision
+/// keeps the payload-less `ControllerChoice` it had before a decider could be
+/// named, so saved games and card data written earlier load unchanged; only a
+/// named decider is written as `PlayerChoice`.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", content = "data")]
+enum RepeatContinuationWire {
+    ControllerChoice,
+    PlayerChoice {
+        decider: TargetFilter,
+    },
+    AsManyTimesAsChosen,
+    UntilStopConditions {
+        stop_on_put_to_hand: bool,
+        stop_on_duplicate_exiled_names: bool,
+    },
+    WhileCondition {
+        condition: Box<AbilityCondition>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_iterations: Option<u32>,
     },
+}
+
+impl From<RepeatContinuationWire> for RepeatContinuation {
+    fn from(wire: RepeatContinuationWire) -> Self {
+        match wire {
+            RepeatContinuationWire::ControllerChoice => Self::PlayerChoice { decider: None },
+            RepeatContinuationWire::PlayerChoice { decider } => Self::PlayerChoice {
+                decider: Some(decider),
+            },
+            RepeatContinuationWire::AsManyTimesAsChosen => Self::AsManyTimesAsChosen,
+            RepeatContinuationWire::UntilStopConditions {
+                stop_on_put_to_hand,
+                stop_on_duplicate_exiled_names,
+            } => Self::UntilStopConditions {
+                stop_on_put_to_hand,
+                stop_on_duplicate_exiled_names,
+            },
+            RepeatContinuationWire::WhileCondition {
+                condition,
+                max_iterations,
+            } => Self::WhileCondition {
+                condition,
+                max_iterations,
+            },
+        }
+    }
+}
+
+impl From<RepeatContinuation> for RepeatContinuationWire {
+    fn from(continuation: RepeatContinuation) -> Self {
+        match continuation {
+            RepeatContinuation::PlayerChoice { decider: None } => Self::ControllerChoice,
+            RepeatContinuation::PlayerChoice {
+                decider: Some(decider),
+            } => Self::PlayerChoice { decider },
+            RepeatContinuation::AsManyTimesAsChosen => Self::AsManyTimesAsChosen,
+            RepeatContinuation::UntilStopConditions {
+                stop_on_put_to_hand,
+                stop_on_duplicate_exiled_names,
+            } => Self::UntilStopConditions {
+                stop_on_put_to_hand,
+                stop_on_duplicate_exiled_names,
+            },
+            RepeatContinuation::WhileCondition {
+                condition,
+                max_iterations,
+            } => Self::WhileCondition {
+                condition,
+                max_iterations,
+            },
+        }
+    }
 }
 
 /// CR 608.2c + CR 122.1: tags a `ChooseOneOf` branch whose effect must be
