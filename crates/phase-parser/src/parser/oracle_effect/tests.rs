@@ -55931,6 +55931,54 @@ fn reveal_until_nascent_metamorph_does_not_fold_across_intervening_instruction()
     assert!(*random_order);
 }
 
+/// CR 701.20a + CR 601.2a + CR 401.4: "You may cast that card without paying
+/// its mana cost. Put all revealed cards not cast this way on the bottom of
+/// your library in a random order." (Plargg, Dean of Chaos; Neera, Wild
+/// Mage). The reveal leaves the hit in the library for the cast; the
+/// remainder is the revealed cards still there.
+#[test]
+fn reveal_until_then_cast_bottoms_revealed_cards_not_cast() {
+    for prefix in ["", "Then "] {
+        let text = format!(
+            "Reveal cards from the top of your library until you reveal a nonland card. You may cast that card without paying its mana cost. {prefix}put all revealed cards not cast this way on the bottom of your library in a random order."
+        );
+        let def = parse_effect_chain(&text, AbilityKind::Spell);
+        let Effect::RevealUntil {
+            matched_disposition,
+            kept_destination,
+            ..
+        } = &*def.effect
+        else {
+            panic!("expected RevealUntil, got {:?}", def.effect);
+        };
+        assert_eq!(*matched_disposition, RevealUntilDisposition::RevealOnly);
+        assert_eq!(*kept_destination, Zone::Library);
+        let cast = def.sub_ability.as_deref().expect("cast");
+        assert!(matches!(
+            &*cast.effect,
+            Effect::CastFromZone {
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ));
+        let pile = cast.sub_ability.as_deref().expect("pile placement");
+        let Effect::ChangeZoneAll {
+            origin,
+            destination,
+            target,
+            random_order,
+            ..
+        } = &*pile.effect
+        else {
+            panic!("expected ChangeZoneAll, got {:?}", pile.effect);
+        };
+        assert_eq!(*origin, Some(Zone::Library));
+        assert_eq!(*destination, Zone::Library);
+        assert_eq!(*target, TargetFilter::LastRevealed);
+        assert!(*random_order);
+    }
+}
+
 /// CR 608.2c / CR 701.20a: Thought Dissector — "{X}, {T}: Target opponent reveals
 /// cards from the top of their library until an artifact card or X cards are revealed,
 /// whichever comes first. If an artifact card is revealed this way, put it onto the

@@ -1455,6 +1455,9 @@ fn parse_reveal_until_whole_pile_ref(input: &str) -> OracleResult<'_, &str> {
     alt((
         tag::<_, _, E>("all cards revealed this way"),
         tag("all cards revealed in this way"),
+        // CR 601.2a: the revealed cards a during-resolution cast left in the
+        // library (Plargg, Dean of Chaos).
+        tag("all revealed cards not cast this way"),
         tag("those cards"),
     ))
     .parse(input)
@@ -1749,6 +1752,14 @@ pub(super) fn clause_preserves_reveal_population(effect: &Effect) -> bool {
     // cards from the top of your library until you reveal a card of the chosen
     // kind"), and the replaced draw never happens, so the later remainder would
     // read that replacement's population instead of the original reveal's.
+    //
+    // CR 707.2 + CR 613.2a: becoming a copy of the revealed card (Nascent
+    // Metamorph) reads that card's copiable values and moves nothing.
+    //
+    // CR 601.2a + CR 608.2g: casting the revealed card itself while the
+    // ability resolves (Plargg, Dean of Chaos; Neera, Wild Mage) moves only
+    // that card, to the stack; the cards "not cast this way" are exactly the
+    // revealed cards still in the library.
     matches!(
         effect,
         Effect::GainLife { .. }
@@ -1756,6 +1767,11 @@ pub(super) fn clause_preserves_reveal_population(effect: &Effect) -> bool {
             | Effect::DealDamage { .. }
             | Effect::GenericEffect { .. }
             | Effect::BecomeCopy { .. }
+            | Effect::CastFromZone {
+                target: TargetFilter::ParentTarget,
+                driver: crate::types::ability::CastFromZoneDriver::DuringResolution,
+                ..
+            }
     )
 }
 

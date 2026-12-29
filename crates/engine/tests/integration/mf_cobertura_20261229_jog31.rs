@@ -2267,3 +2267,223 @@ fn nascent_metamorph_copies_the_revealed_creature_and_bottoms_the_pile() {
     assert_eq!(state.players[2].library.front(), Some(&p2_top));
     assert!(state.players[1].hand.iter().all(|id| *id != giant));
 }
+
+// ---------------------------------------------------------------------------
+// Plargg, Dean of Chaos
+// ---------------------------------------------------------------------------
+
+const PLARGG: &str = "{T}, Discard a card: Draw a card.\n\
+{4}{R}, {T}: Reveal cards from the top of your library until you reveal a nonlegendary, nonland \
+card with mana value 3 or less. You may cast that card without paying its mana cost. Put all \
+revealed cards not cast this way on the bottom of your library in a random order.";
+
+/// P0's library is (top first) a legendary 2-drop, a land, a nonlegendary
+/// "You gain 4 life." sorcery with mana value 2, and two more cards. P0
+/// activates Plargg's second ability and casts (or declines) the sorcery.
+/// Returns (P0's life, library top-first, sorcery's zone, ids).
+fn plargg(cast: bool) -> (i32, Vec<ObjectId>, Zone, [ObjectId; 5]) {
+    let two = ManaCost::Cost {
+        shards: vec![],
+        generic: 2,
+    };
+    let mut sc = GameScenario::new_n_player(3, 61);
+    sc.at_phase(Phase::PreCombatMain);
+    let plargg = sc
+        .add_creature_from_oracle(P0, "Plargg, Dean of Chaos", 2, 2, PLARGG)
+        .id();
+    let below1 = sc.add_card_to_library_top(P0, "Fundo 1");
+    let below0 = sc.add_card_to_library_top(P0, "Fundo 0");
+    let sorcery = sc
+        .add_spell_to_library_top(P0, "Vigor", false)
+        .from_oracle_text("You gain 4 life.")
+        .with_mana_cost(two.clone())
+        .id();
+    let land = sc.add_land_to_library_top(P0, "Terreno").id();
+    let legend = sc
+        .add_spell_to_library_top(P0, "Lenda", false)
+        .from_oracle_text("You gain 9 life.")
+        .with_mana_cost(two)
+        .as_legendary()
+        .id();
+    sc.with_mana_pool(P0, red_mana(5));
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&plargg)
+        .unwrap()
+        .summoning_sick = false;
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: plargg,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::OptionalEffectChoice { .. } => act(
+                &mut runner,
+                GameAction::DecideOptionalEffect { accept: cast },
+            ),
+            WaitingFor::CastOffer {
+                kind: CastOfferKind::FreeCastWindow { candidates, .. },
+                ..
+            } => act(
+                &mut runner,
+                GameAction::FreeCastWindowChoice {
+                    selection: candidates.iter().copied().find(|id| cast && *id == sorcery),
+                },
+            ),
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(&mut runner, action);
+            }
+        }
+    }
+    let state = runner.state();
+    (
+        state.players[0].life,
+        state.players[0].library.iter().copied().collect(),
+        state.objects[&sorcery].zone,
+        [legend, land, sorcery, below0, below1],
+    )
+}
+
+/// CR 701.20a + CR 608.2g + CR 401.4: Plargg skips the legendary card and the
+/// land, casts the sorcery for free, and puts the two skipped cards on the
+/// bottom; the cards below the sorcery are now on top.
+#[test]
+fn plargg_casts_the_revealed_card_and_bottoms_the_rest() {
+    let (life, library, zone, [legend, land, _, below0, below1]) = plargg(true);
+    assert_eq!(life, 24, "the sorcery resolved");
+    assert_eq!(zone, Zone::Graveyard);
+    assert_eq!(&library[..2], &[below0, below1]);
+    let mut bottom = library[2..].to_vec();
+    bottom.sort();
+    let mut skipped = vec![legend, land];
+    skipped.sort();
+    assert_eq!(bottom, skipped);
+}
+
+/// CR 401.4: declining the cast sends the sorcery to the bottom with the rest.
+#[test]
+fn plargg_declined_cast_bottoms_every_revealed_card() {
+    let (life, library, zone, [legend, land, sorcery, below0, below1]) = plargg(false);
+    assert_eq!(life, 20);
+    assert_eq!(zone, Zone::Library);
+    assert_eq!(&library[..2], &[below0, below1]);
+    let mut bottom = library[2..].to_vec();
+    bottom.sort();
+    let mut revealed = vec![legend, land, sorcery];
+    revealed.sort();
+    assert_eq!(bottom, revealed);
+}
+
+// ---------------------------------------------------------------------------
+// Neera, Wild Mage
+// ---------------------------------------------------------------------------
+
+const NEERA: &str = "Whenever you cast a spell, you may put it on the bottom of its owner's \
+library. If you do, reveal cards from the top of your library until you reveal a nonland card. \
+You may cast that card without paying its mana cost. Then put all revealed cards not cast this \
+way on the bottom of your library in a random order. This ability triggers only once each turn.";
+
+/// P0 controls Neera and casts "Faísca" ("You gain 1 life."); P0's library is
+/// (top first) a land, a "You gain 4 life." sorcery with mana value 2, and two
+/// more cards. Every optional choice is answered with `accept`. Returns (P0's
+/// life, P0's library top-first, ids [spark, land, sorcery, below0, below1]).
+fn neera(accept: bool) -> (i32, Vec<ObjectId>, [ObjectId; 5]) {
+    let mut sc = GameScenario::new_n_player(3, 67);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_from_oracle(P0, "Neera, Wild Mage", 2, 7, NEERA);
+    let below1 = sc.add_card_to_library_top(P0, "Fundo 1");
+    let below0 = sc.add_card_to_library_top(P0, "Fundo 0");
+    let sorcery = sc
+        .add_spell_to_library_top(P0, "Vigor", false)
+        .from_oracle_text("You gain 4 life.")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 2,
+        })
+        .id();
+    let land = sc.add_land_to_library_top(P0, "Terreno").id();
+    let spark = sc
+        .add_spell_to_hand_from_oracle(P0, "Faísca", false, "You gain 1 life.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spark].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spark,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::OptionalEffectChoice { .. } => {
+                act(&mut runner, GameAction::DecideOptionalEffect { accept })
+            }
+            WaitingFor::CastOffer {
+                kind: CastOfferKind::FreeCastWindow { candidates, .. },
+                ..
+            } => act(
+                &mut runner,
+                GameAction::FreeCastWindowChoice {
+                    selection: candidates
+                        .iter()
+                        .copied()
+                        .find(|id| accept && *id == sorcery),
+                },
+            ),
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(&mut runner, action);
+            }
+        }
+    }
+    let state = runner.state();
+    (
+        state.players[0].life,
+        state.players[0].library.iter().copied().collect(),
+        [spark, land, sorcery, below0, below1],
+    )
+}
+
+/// CR 701.20a + CR 608.2g + CR 401.4: Neera puts the cast spell on the bottom,
+/// reveals the land and the sorcery, casts the sorcery for free, and puts the
+/// land on the bottom; the spell put on the bottom never resolves.
+#[test]
+fn neera_casts_the_revealed_card_instead_of_the_bottomed_spell() {
+    let (life, library, [spark, land, _, below0, below1]) = neera(true);
+    assert_eq!(life, 24, "only the revealed sorcery resolved");
+    assert_eq!(&library[..2], &[below0, below1]);
+    let mut bottom = library[2..].to_vec();
+    bottom.sort();
+    let mut expected = vec![spark, land];
+    expected.sort();
+    assert_eq!(bottom, expected);
+}
+
+/// CR 603.5: declining leaves the spell to resolve and reveals nothing.
+#[test]
+fn neera_declined_lets_the_spell_resolve() {
+    let (life, library, [_, land, sorcery, below0, below1]) = neera(false);
+    assert_eq!(life, 21);
+    assert_eq!(library, vec![land, sorcery, below0, below1]);
+}

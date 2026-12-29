@@ -16099,6 +16099,12 @@ pub(crate) fn inject_last_revealed_targets(
         // Clone Shell). Composed filters remain intact so their concrete
         // restrictions are still evaluated.
         if matches!(filter, TargetFilter::ParentTarget) {
+            // CR 701.20b + CR 608.2c: after a reveal-only `RevealUntil`, "that
+            // card" is the card it stopped on (Plargg, Dean of Chaos), not
+            // every card it revealed.
+            if let Some(hit) = reveal_only_hit(state, parent_ability) {
+                return vec![TargetRef::Object(hit)];
+            }
             return crate::game::filter::last_revealed_ids_matching(
                 state,
                 &TargetFilter::LastRevealed,
