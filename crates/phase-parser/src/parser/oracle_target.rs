@@ -14029,6 +14029,10 @@ pub(crate) fn parse_that_clause_suffix<'a>(
         return Some(parsed);
     }
 
+    if let Some(parsed) = parse_all_colors_relative_clause_suffix(trimmed, leading_ws) {
+        return Some(parsed);
+    }
+
     if let Some(parsed) = parse_historic_relative_clause_suffix(trimmed, leading_ws) {
         return Some(parsed);
     }
@@ -14696,6 +14700,36 @@ fn parse_supertype_relative_clause_suffix(
     } else {
         FilterProp::HasSupertype { value: supertype }
     };
+    Some((vec![prop], consumed))
+}
+
+/// CR 105.1 + CR 105.2: "that's all colors" / "that isn't all colors"
+/// (Iridian Maelstrom: "Destroy each creature that isn't all colors") — an
+/// object is all colors when it is each of the five, so the predicate is a
+/// five-color count, negated by the negative intros.
+fn parse_all_colors_relative_clause_suffix(
+    trimmed: &str,
+    leading_ws: usize,
+) -> Option<(Vec<FilterProp>, usize)> {
+    let (after_intro, intro_len, negated) = parse_relative_clause_intro(trimmed)?;
+    let (rest, _) = terminated(
+        tag::<_, _, OracleError<'_>>("all colors"),
+        not(satisfy(|c: char| c.is_alphanumeric())),
+    )
+    .parse(after_intro)
+    .ok()?;
+    let prop = FilterProp::ColorCount {
+        comparator: Comparator::EQ,
+        count: 5,
+    };
+    let prop = if negated {
+        FilterProp::Not {
+            prop: Box::new(prop),
+        }
+    } else {
+        prop
+    };
+    let consumed = leading_ws + intro_len + after_intro.len() - rest.len();
     Some((vec![prop], consumed))
 }
 
@@ -21294,6 +21328,33 @@ mod tests {
             "plural head must attach HasManaAbility, got {:?} (rest: '{rest}')",
             tf.properties
         );
+    }
+
+    /// CR 105.2: Iridian Maelstrom — "creature that isn't all colors" keeps
+    /// the five-color predicate, negated; "that's all colors" is the positive.
+    #[test]
+    fn type_phrase_reads_all_colors_relative_clause() {
+        let five = FilterProp::ColorCount {
+            comparator: Comparator::EQ,
+            count: 5,
+        };
+        for (text, prop) in [
+            (
+                "creature that isn't all colors",
+                FilterProp::Not {
+                    prop: Box::new(five.clone()),
+                },
+            ),
+            ("creature that's all colors", five.clone()),
+        ] {
+            let (f, rest) = parse_type_phrase_folding(text);
+            assert!(rest.trim().is_empty(), "{text}: remainder '{rest}'");
+            let TargetFilter::Typed(tf) = f else {
+                panic!("expected Typed filter, got {f:?}");
+            };
+            assert_eq!(tf.type_filters, vec![TypeFilter::Creature], "{text}");
+            assert_eq!(tf.properties, vec![prop], "{text}");
+        }
     }
 
     /// CR 605.1a: "without mana abilities" (Midnight Arsonist) negates the

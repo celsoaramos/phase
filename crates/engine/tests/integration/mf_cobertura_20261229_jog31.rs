@@ -948,3 +948,64 @@ fn void_winnower_stops_opponents_blocking_with_even_mana_values() {
 fn void_winnower_does_not_restrict_its_controller() {
     assert!(void_winnower_block(P1, 2));
 }
+
+// ---------------------------------------------------------------------------
+// Iridian Maelstrom
+// ---------------------------------------------------------------------------
+
+/// CR 105.2 + CR 701.8a: Iridian Maelstrom destroys every creature that isn't
+/// all five colors, whoever controls it; a five-color creature survives.
+#[test]
+fn iridian_maelstrom_spares_only_creatures_that_are_all_colors() {
+    use engine::types::mana::ManaColor;
+    let mut sc = GameScenario::new_n_player(3, 42);
+    sc.at_phase(Phase::PreCombatMain);
+    let all = vec![
+        ManaColor::White,
+        ManaColor::Blue,
+        ManaColor::Black,
+        ManaColor::Red,
+        ManaColor::Green,
+    ];
+    let rainbow = sc
+        .add_creature(P1, "Cinco Cores", 2, 2)
+        .with_color(all.clone())
+        .id();
+    let four = sc
+        .add_creature(P2, "Quatro Cores", 2, 2)
+        .with_color(all[..4].to_vec())
+        .id();
+    let red = sc
+        .add_creature(P0, "Vermelha", 2, 2)
+        .with_color(vec![ManaColor::Red])
+        .id();
+    let colorless = sc.add_creature(P2, "Incolor", 2, 2).id();
+    let maelstrom = sc
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Iridian Maelstrom",
+            false,
+            "Destroy each creature that isn't all colors.",
+        )
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    runner.cast(maelstrom).commit();
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    let state = runner.state();
+    assert_eq!(state.objects[&rainbow].zone, Zone::Battlefield);
+    for id in [four, red, colorless] {
+        assert_eq!(
+            state.objects[&id].zone,
+            Zone::Graveyard,
+            "{}",
+            state.objects[&id].name
+        );
+    }
+}
