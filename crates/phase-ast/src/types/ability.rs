@@ -12059,6 +12059,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
@@ -12083,6 +12084,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -13014,6 +13016,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
@@ -13038,6 +13041,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -13901,6 +13905,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -15801,6 +15806,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -15836,7 +15842,8 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::BendTypesThisTurn
         | QuantityRef::TurnsTaken
         | QuantityRef::EventContextSourceCostX
-        | QuantityRef::EventContextSourceModesChosen => false,
+        | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. } => false,
     }
 }
 
@@ -16980,6 +16987,13 @@ pub enum QuantityRef {
     /// 0 outside cost/trigger resolution, whereas this one is correct any time
     /// the resolver has a `source_id` (cost payment, ability resolution, etc.).
     SelfManaValue,
+    /// CR 607.2e + CR 400.7: the numbers noted for the source this turn by its
+    /// linked noting ability (`StaticMode::NoteAsPutInto`), reduced by
+    /// `function` — "the greatest number noted for it this turn" (Bell Borca,
+    /// Spectral Sergeant) is `Max`. 0 when nothing was noted for it this turn,
+    /// or when the source is not the battlefield object the numbers were noted
+    /// for.
+    NotedForSourceThisTurn { function: AggregateFunction },
     /// CR 702.140: The number of times the source permanent has mutated —
     /// "where X is the number of times this creature has mutated" (Auspicious
     /// Starrix, Archipelagore, Huntmaster Liger, Insatiable Hemophage). Read
@@ -17403,6 +17417,11 @@ pub enum QuantityRef {
     /// choose up to X, where X is the number of times you chose a mode for that
     /// spell" (Riku of Many Paths).
     EventContextSourceModesChosen,
+    /// CR 602.2b + CR 603.4: how much of `payment` the triggering activation's
+    /// own cost paid, read from that activation's `AbilityActivated` event
+    /// ("you may pay that much life again" — Verrak, Warped Sengir). 0 when no
+    /// activation event is in scope or its tally is unknown.
+    EventContextActivationPayment { payment: ActivationPayment },
     /// CR 117.1: Number of spells cast in `window` by players in `scope`,
     /// optionally filtered by spell characteristics. `None` = all spells.
     ///
@@ -18049,6 +18068,7 @@ impl QuantityRef {
             | QuantityRef::ObjectKeywordKindCount { .. }
             | QuantityRef::ManaSymbolsInManaCost { .. }
             | QuantityRef::SelfManaValue
+            | QuantityRef::NotedForSourceThisTurn { .. }
             | QuantityRef::TimesMutated
             | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::Devoured { .. }
@@ -18079,6 +18099,7 @@ impl QuantityRef {
             | QuantityRef::AttachmentsOnLeavingObject { .. }
             | QuantityRef::EventContextSourceCostX
             | QuantityRef::EventContextSourceModesChosen
+            | QuantityRef::EventContextActivationPayment { .. }
             | QuantityRef::SpellsCast { .. }
             | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
             | QuantityRef::EnteredThisTurn { .. }
@@ -18233,6 +18254,7 @@ impl QuantityRef {
             | QuantityRef::TargetControllerCounter { .. }
             | QuantityRef::Variable { .. }
             | QuantityRef::SelfManaValue
+            | QuantityRef::NotedForSourceThisTurn { .. }
             | QuantityRef::TimesMutated
             | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::TargetZoneCardCount { .. }
@@ -18260,6 +18282,7 @@ impl QuantityRef {
             | QuantityRef::AttachmentsOnLeavingObject { .. }
             | QuantityRef::EventContextSourceCostX
             | QuantityRef::EventContextSourceModesChosen
+            | QuantityRef::EventContextActivationPayment { .. }
             | QuantityRef::CrimesCommittedThisTurn
             | QuantityRef::RingTemptCount
             | QuantityRef::EnergyPaidOrLostThisTurn
@@ -18363,6 +18386,7 @@ impl QuantityRef {
             | QuantityRef::ObjectKeywordKindCount { .. }
             | QuantityRef::ManaSymbolsInManaCost { .. }
             | QuantityRef::SelfManaValue
+            | QuantityRef::NotedForSourceThisTurn { .. }
             | QuantityRef::TimesMutated
             | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::Devoured { .. }
@@ -18393,6 +18417,7 @@ impl QuantityRef {
             | QuantityRef::AttachmentsOnLeavingObject { .. }
             | QuantityRef::EventContextSourceCostX
             | QuantityRef::EventContextSourceModesChosen
+            | QuantityRef::EventContextActivationPayment { .. }
             | QuantityRef::SpellsCast { .. }
             | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
             | QuantityRef::EnteredThisTurn { .. }
@@ -19487,6 +19512,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::TargetCount { .. }
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -19532,6 +19558,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::EventContextAmount | QuantityRef::EventContextSourceCostX
         | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceModesChosen | QuantityRef::CrimesCommittedThisTurn
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
         | QuantityRef::ControllerEnergy
@@ -19756,6 +19783,7 @@ impl Effect {
             | Effect::ChooseDamageSource { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -20076,6 +20104,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -29820,6 +29849,19 @@ pub enum Effect {
         #[serde(default = "default_effect_scope_single")]
         scope: EffectScope,
     },
+    /// CR 701.15a + CR 701.15b: end the goaded designation ("each creature you
+    /// control is no longer goaded" — Serene Sleuth). Goaded is a designation
+    /// (CR 701.15b) a creature keeps until the goading player's next turn
+    /// (CR 701.15a); this clears every player's goad on each subject (CR 701.15c:
+    /// a creature can be goaded by several players). Idempotent on an ungoaded
+    /// creature. `scope` mirrors [`Effect::Unsuspect`]: `Single` reads the
+    /// announced/anaphoric target, `All` enumerates the battlefield population.
+    Ungoad {
+        #[serde(default = "default_target_filter_any")]
+        target: TargetFilter,
+        #[serde(default = "default_effect_scope_single")]
+        scope: EffectScope,
+    },
     /// CR 701.50a: Target creature connives (draw a card, then discard a card;
     /// if a nonland card is discarded, put a +1/+1 counter on it).
     /// CR 701.50d: "Connive N" draws N, discards N, counters per nonland.
@@ -34298,6 +34340,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -34317,6 +34360,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -37950,6 +37994,7 @@ impl Effect {
             | Effect::ChooseDamageSource { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -38211,6 +38256,7 @@ impl Effect {
             | Effect::ChooseDamageSource { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -38784,12 +38830,20 @@ impl Effect {
             | Effect::Unsuspect {
                 scope: EffectScope::Single,
                 target,
+            }
+            | Effect::Ungoad {
+                scope: EffectScope::Single,
+                target,
             } => Some(target),
             Effect::Suspect {
                 scope: EffectScope::All,
                 ..
             }
             | Effect::Unsuspect {
+                scope: EffectScope::All,
+                ..
+            }
+            | Effect::Ungoad {
                 scope: EffectScope::All,
                 ..
             }
@@ -39385,12 +39439,20 @@ impl Effect {
             | Effect::Unsuspect {
                 scope: EffectScope::Single,
                 target,
+            }
+            | Effect::Ungoad {
+                scope: EffectScope::Single,
+                target,
             } => Some(target),
             Effect::Suspect {
                 scope: EffectScope::All,
                 ..
             }
             | Effect::Unsuspect {
+                scope: EffectScope::All,
+                ..
+            }
+            | Effect::Ungoad {
                 scope: EffectScope::All,
                 ..
             }
@@ -40274,6 +40336,7 @@ impl Effect {
             | Effect::TurnFaceUp { .. }
             | Effect::UnattachAll { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::ReproduceEventCounters { .. }
             | Effect::GameIsDraw
             | Effect::WinTheGame { .. } => false,
@@ -40572,6 +40635,7 @@ impl Effect {
             | Effect::UnattachAll { .. }
             | Effect::Unimplemented { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::VentureInto { .. }
             | Effect::VentureIntoDungeon
             | Effect::GameIsDraw
@@ -41228,6 +41292,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::ChooseDamageSource { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
             | Effect::ForceBlock { .. }
@@ -41570,6 +41635,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::ChooseDamageSource { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -41880,6 +41946,7 @@ impl Effect {
             | Effect::TargetOnly { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -42162,6 +42229,7 @@ impl Effect {
             | Effect::TargetOnly { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -42407,6 +42475,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::ChooseDamageSource { .. } => "ChooseDamageSource",
         Effect::Suspect { .. } => "Suspect",
         Effect::Unsuspect { .. } => "Unsuspect",
+        Effect::Ungoad { .. } => "Ungoad",
         Effect::Connive { .. } => "Connive",
         Effect::PhaseOut { .. } => "PhaseOut",
         Effect::PhaseIn { .. } => "PhaseIn",
@@ -42676,6 +42745,7 @@ pub enum EffectKind {
     ChooseDamageSource,
     Suspect,
     Unsuspect,
+    Ungoad,
     Connive,
     PhaseOut,
     PhaseIn,
@@ -42969,6 +43039,7 @@ impl From<&Effect> for EffectKind {
             Effect::ChooseDamageSource { .. } => EffectKind::ChooseDamageSource,
             Effect::Suspect { .. } => EffectKind::Suspect,
             Effect::Unsuspect { .. } => EffectKind::Unsuspect,
+            Effect::Ungoad { .. } => EffectKind::Ungoad,
             Effect::Connive { .. } => EffectKind::Connive,
             Effect::PhaseOut { .. } => EffectKind::PhaseOut,
             Effect::PhaseIn { .. } => EffectKind::PhaseIn,
@@ -47600,15 +47671,16 @@ pub enum TriggerCondition {
     /// CR 605.1a + CR 603.4: Event qualifier for "that isn't a mana ability"
     /// on activated-ability trigger events.
     ActivatedAbilityIsNonMana,
-    /// CR 606.4 + CR 603.4: "if you removed N or more loyalty counters to activate it".
-    /// Reads the actual loyalty-only removal from that activation's event snapshot.
-    LoyaltyCountersRemovedAtLeast { minimum: u32 },
-    /// CR 602.2b + CR 701.21a + CR 603.4: "if one or more permanents were
-    /// sacrificed to activate it". Reads how many permanents the activation's own
-    /// cost sacrificed, from that activation's event snapshot. A permanent
-    /// sacrificed to pay a mana ability's cost while paying for the activation is
-    /// that mana ability's payment, not this one's (CR 605.3b), so it never counts.
-    PermanentsSacrificedToActivateAtLeast { minimum: u32 },
+    /// CR 602.2b + CR 603.4: "if you removed N or more loyalty counters to
+    /// activate it" / "if one or more permanents were sacrificed to activate it"
+    /// / "if life was paid to activate it". Reads how much of `payment` the
+    /// activation's own cost paid, from that activation's event snapshot. What a
+    /// mana ability activated while paying for the activation paid is that mana
+    /// ability's payment, not this one's (CR 605.3b), so it never counts.
+    PaidToActivateAtLeast {
+        payment: ActivationPayment,
+        minimum: u32,
+    },
 
     /// CR 700.4 + CR 120.1: "a creature dealt damage by ~ this turn dies" — death trigger
     /// gated on the dying creature having been dealt damage by the trigger source this turn.
@@ -48129,6 +48201,19 @@ impl CoAttackerScope {
     }
 }
 
+/// CR 602.2b: a resource an activated ability's own cost paid, as the
+/// activation's event records it ("… to activate it").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ActivationPayment {
+    /// CR 606.4: loyalty counters removed to activate a loyalty ability.
+    LoyaltyCountersRemoved,
+    /// CR 701.21a: permanents sacrificed.
+    PermanentsSacrificed,
+    /// CR 119.4 + CR 107.4f: life paid, including the 2 life paid for each
+    /// Phyrexian mana symbol paid with life.
+    LifePaid,
+}
+
 /// CR 603.4: what must resolve before a leaf is answerable at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TriggerConditionAnchor<'a> {
@@ -48142,11 +48227,9 @@ pub enum TriggerConditionAnchor<'a> {
     PlayerPair(&'a PlayerScope, &'a PlayerScope),
     /// CR 607.1c + CR 113.2c: the exact trigger occurrence the leaf is linked to.
     OwnTriggerDefinition,
-    /// CR 603.4: the exact loyalty activation event and its completed payment result.
-    LoyaltyActivationEvent,
-    /// CR 602.2b + CR 603.4: the exact activation event and the count of
-    /// permanents its completed payment sacrificed.
-    SacrificeActivationEvent,
+    /// CR 602.2b + CR 603.4: the exact activation event and the tally of
+    /// `ActivationPayment` its completed payment recorded.
+    ActivationPaymentEvent(ActivationPayment),
     /// CR 506.6 + CR 508.1b + CR 603.4: a same-attack-target co-attacker leaf
     /// requires active combat AND a resolvable `AttackTarget` for the excluded
     /// attacking creature; without both, the leaf is unanswerable (never false),
@@ -48217,8 +48300,7 @@ impl TriggerCondition {
             | TriggerCondition::CastVariantPaid { .. }
             | TriggerCondition::CastVariantPaidPersistent { .. }
             | TriggerCondition::ActivatedAbilityIsNonMana
-            | TriggerCondition::LoyaltyCountersRemovedAtLeast { .. }
-            | TriggerCondition::PermanentsSacrificedToActivateAtLeast { .. }
+            | TriggerCondition::PaidToActivateAtLeast { .. }
             | TriggerCondition::DealtDamageBySourceThisTurn
             | TriggerCondition::DealtDamageThisTurnBySource { .. }
             | TriggerCondition::FirstTimeObjectTappedThisTurn
@@ -48339,11 +48421,8 @@ impl TriggerCondition {
             TriggerCondition::AddedManaWithThisAbilityThisTurn => {
                 Some(TriggerConditionAnchor::OwnTriggerDefinition)
             }
-            TriggerCondition::LoyaltyCountersRemovedAtLeast { .. } => {
-                Some(TriggerConditionAnchor::LoyaltyActivationEvent)
-            }
-            TriggerCondition::PermanentsSacrificedToActivateAtLeast { .. } => {
-                Some(TriggerConditionAnchor::SacrificeActivationEvent)
+            TriggerCondition::PaidToActivateAtLeast { payment, .. } => {
+                Some(TriggerConditionAnchor::ActivationPaymentEvent(*payment))
             }
             TriggerCondition::MinCoAttackers {
                 scope: CoAttackerScope::SameAttackTarget,
@@ -49094,6 +49173,12 @@ pub struct ZoneChangeClause {
     /// Filter the moved card must satisfy for this clause to match.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub valid_card: Option<TargetFilter>,
+    /// CR 609.1 + CR 608.2c: "a spell or ability [player] controls exiles /
+    /// causes ..." — the move must have been carried out by a resolving spell
+    /// or ability controlled by this player, relative to the trigger's
+    /// controller (Hero of Bretagard, Sacred Ground). `None`: any cause, or none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caused_by: Option<ControllerRef>,
 }
 
 /// Filter for counter-related trigger modes (CounterAdded, CounterRemoved).

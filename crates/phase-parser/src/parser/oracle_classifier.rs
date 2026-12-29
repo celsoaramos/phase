@@ -744,6 +744,12 @@ pub(crate) fn is_static_pattern(lower: &str) -> bool {
         return true;
     }
 
+    // CR 604.1 + CR 607.2e: "Note the [property] of each [card] as it's put
+    // into [zone]" (Bell Borca, Spectral Sergeant) is a static ability.
+    if super::oracle_static::is_note_as_put_into_static(lower) {
+        return true;
+    }
+
     if super::oracle_static::is_unspent_mana_loss_causes_life_loss_static(lower) {
         return true;
     }

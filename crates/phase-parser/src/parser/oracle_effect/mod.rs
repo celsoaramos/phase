@@ -9605,9 +9605,9 @@ fn compose_chosen_type_next_spell_filter(
     })
 }
 
-/// CR 601.2f: "the next A spell and the next B spell you cast this turn have
-/// [keyword]" (Võx, Child of the Collective) — two independent next-spell
-/// grants sharing one predicate. Each lowers through the single-grant grammar
+/// CR 601.2f: "the next A spell and the next B spell you cast this turn [each]
+/// have [keyword]" (Võx, Child of the Collective; Smoldering Stagecoach) — two
+/// independent next-spell grants sharing one predicate. Each lowers through the single-grant grammar
 /// (`try_parse_grant_next_spell_ability`) on its own "the next X spell you cast
 /// this turn has …" sentence, so a filter or ability the single form refuses is
 /// refused here too (fail-closed). The second grant rides the first as a
@@ -9626,7 +9626,13 @@ fn try_parse_paired_next_spell_grant(rest: &str) -> Option<ParsedEffectClause> {
     let (predicate, _) = tag::<_, _, OracleError<'_>>(" spell ")
         .parse(predicate)
         .ok()?;
-    let (ability, _) = tag::<_, _, OracleError<'_>>("you cast this turn have ")
+    // "… you cast this turn have X" / "… each have X" (Smoldering Stagecoach):
+    // the distributive "each" names the same two independent grants.
+    let (ability, _) = (
+        tag::<_, _, OracleError<'_>>("you cast this turn "),
+        opt(tag("each ")),
+        tag("have "),
+    )
         .parse(predicate)
         .ok()?;
     let single = |filter: &str| {
@@ -10722,6 +10728,7 @@ fn parse_standing_top_library_permission(input: &str) -> OracleResult<'_, Effect
                         mana_spend_permission: None,
                         enters_modifications: Default::default(),
                         enters_with_counter: None,
+                        when_used: None,
                     },
                     target,
                 )
@@ -23351,6 +23358,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -23375,6 +23383,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::SpellsCast { .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::EnteredThisTurn { .. }
@@ -30706,22 +30715,25 @@ fn peel_library_placement_cardinality(input: &str) -> (LibraryPlacementCardinali
     (LibraryPlacementCardinality::Unstated, input)
 }
 
-/// CR 608.2c: the noun phrase a positional bottom-of-library placement puts,
-/// read from the instruction around it. The verb may follow a conditional or
+/// CR 608.2c: the noun phrase a positional top- or bottom-of-library placement
+/// puts, read from the instruction around it. The verb may follow a conditional or
 /// optional prefix ("If you don't, put …", "You may put …"), so it is located
 /// structurally rather than required at byte 0. The cardinality itself is NOT
 /// re-derived here — the caller hands this phrase to the shared
 /// `peel_library_placement_cardinality` authority.
-fn bottom_library_placement_noun_phrase(text_lower: &str) -> Option<&str> {
+fn library_placement_noun_phrase(text_lower: &str) -> Option<&str> {
     // `take_until` yields `(remaining_at_the_terminator, taken_prefix)`, so the
     // verb is consumed by pairing the scan with its own `tag` rather than by a
     // post-hoc prefix strip.
     let (after_verb, _) = preceded(take_until::<_, _, OracleError<'_>>("put "), tag("put "))
         .parse(text_lower)
         .ok()?;
-    let (_, noun_phrase) = take_until::<_, _, OracleError<'_>>(" on the bottom of")
-        .parse(after_verb)
-        .ok()?;
+    let (_, noun_phrase) = alt((
+        take_until::<_, _, OracleError<'_>>(" on the bottom of"),
+        take_until(" on top"),
+    ))
+    .parse(after_verb)
+    .ok()?;
     Some(noun_phrase)
 }
 
@@ -30737,7 +30749,7 @@ fn bottom_library_placement_noun_phrase(text_lower: &str) -> Option<&str> {
 /// in front": a quantified phrase the peel does not recognize ("up to two of
 /// those cards") is a subset and is refused here too.
 pub(super) fn library_placement_puts_whole_noun_phrase_set(text_lower: &str) -> bool {
-    let Some(noun_phrase) = bottom_library_placement_noun_phrase(text_lower) else {
+    let Some(noun_phrase) = library_placement_noun_phrase(text_lower) else {
         return false;
     };
     let (LibraryPlacementCardinality::Unstated, rest) =
@@ -30746,11 +30758,29 @@ pub(super) fn library_placement_puts_whole_noun_phrase_set(text_lower: &str) -> 
         return false;
     };
     all_consuming(terminated(
-        alt((tag::<_, _, OracleError<'_>>("those cards"), tag("them"))),
+        alt((
+            tag::<_, _, OracleError<'_>>("those cards"),
+            tag("them"),
+            recognize(parse_looked_at_set_anaphor),
+        )),
         multispace0,
     ))
     .parse(rest)
     .is_ok()
+}
+
+/// CR 701.20e + CR 608.2c: "the [last ]cards you looked at this way" — the whole
+/// set an earlier look in this resolution showed the player (Lim-Dûl's Vault).
+pub(super) fn parse_looked_at_set_anaphor(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            tag("the "),
+            opt(tag("last ")),
+            tag("cards you looked at this way"),
+        ),
+    )
+    .parse(input)
 }
 
 /// CR 115.1 + CR 601.2c: does a positional placement's noun phrase name its
@@ -30883,6 +30913,7 @@ fn placement_names_plural_set_anaphor(noun_phrase: &str) -> bool {
         tag::<_, _, OracleError<'_>>("those cards"),
         tag("these cards"),
         tag("them"),
+        recognize(parse_looked_at_set_anaphor),
     )))
     .parse(noun_phrase.trim_end())
     .is_ok()
@@ -31023,6 +31054,7 @@ fn refine_put_at_library_position(
                 take_until(" on the bottom of"),
                 take_until(" into "),
                 take_until(" on the bottom"),
+                take_until(" on top"),
             ))
             .parse(after_put)
             .ok()?;
@@ -31033,6 +31065,16 @@ fn refine_put_at_library_position(
             // rather than defaulting to `ParentTarget`. `parse_target`
             // spins up a fresh empty context, which loses that antecedent.
             let (filter, _) = parse_target_with_ctx(after_count, ctx);
+            // CR 608.2c: the bare "… on top" form names only a set an earlier
+            // instruction published ("put the last cards you looked at this way
+            // on top in any order"); a tutor's "put that card on top" keeps the
+            // found-card reading its search chain gives it.
+            let bare_top = pair(tag::<_, _, OracleError<'_>>(" on top"), not(tag(" of")))
+                .parse(placement_tail)
+                .is_ok();
+            if bare_top && !matches!(filter, TargetFilter::TrackedSet { .. }) {
+                return None;
+            }
             let new_target = if matches!(filter, TargetFilter::Any) {
                 None
             } else {
@@ -34896,6 +34938,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::ObjectKeywordKindCount { .. }
             | QuantityRef::ManaSymbolsInManaCost { .. }
             | QuantityRef::SelfManaValue
+            | QuantityRef::NotedForSourceThisTurn { .. }
             | QuantityRef::TimesMutated
             | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::Devoured { .. }
@@ -34929,6 +34972,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::AttachmentsOnLeavingObject { .. }
             | QuantityRef::EventContextSourceCostX
             | QuantityRef::EventContextSourceModesChosen
+            | QuantityRef::EventContextActivationPayment { .. }
             | QuantityRef::SpellsCast { .. }
             | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
             | QuantityRef::EnteredThisTurn { .. }
@@ -41658,6 +41702,21 @@ fn target_filter_announces_opponent(target: &TargetFilter) -> bool {
 /// - a newer non-targeted `Choose` (the controller's own choice shadows),
 /// - an object-typed `TargetOnly` or any other typed referent ("that player"
 ///   cannot name a chosen object — falls back to the event).
+/// CR 603.12 + CR 608.2c: whether the nearest earlier clause is a "for each
+/// <player>, <action>" instruction, whose instances a following "When you do"
+/// reflexive keys off one by one (Nihiloor).
+fn chain_reflexive_follows_player_iteration(clauses: &[ClauseIr]) -> bool {
+    clauses.last().is_some_and(|clause| {
+        clause.repeat_timing == RepeatForTiming::SimultaneousInstances
+            && matches!(
+                clause.repeat_for,
+                Some(QuantityExpr::Ref {
+                    qty: QuantityRef::PlayerCount { .. }
+                })
+            )
+    })
+}
+
 fn chain_prior_targeted_player(clauses: &[ClauseIr]) -> bool {
     for prev in clauses.iter().rev() {
         if let Some(cond) = &prev.condition {
@@ -48844,6 +48903,7 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
         | Effect::ForceAttack { target, .. }
         | Effect::Suspect { target, .. }
         | Effect::Unsuspect { target, .. }
+        | Effect::Ungoad { target, .. }
         | Effect::Goad { target }
         | Effect::Mill { target, .. }
         | Effect::Discard { target, .. }
@@ -58547,6 +58607,7 @@ pub fn each_target_filter_mut(effect: &mut Effect, f: &mut impl FnMut(&mut Targe
         // expose its filter so anaphor rewrites ("it's no longer suspected",
         // "~ is no longer suspected") reach it.
         | Effect::Unsuspect { target, .. }
+        | Effect::Ungoad { target, .. }
         | Effect::TargetOnly { target, .. } => f(target),
         // CR 608.2c: a named subject that performs the exile is a player slot
         // like the library owner, so an anaphor rewrite reaches both alike.
@@ -60389,6 +60450,7 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -71130,6 +71192,16 @@ fn parse_effect_chain_ir_body(
             // player controls" anaphor binds to the most recent choice.
             relative_player_scope: unless_payer_scope
                 .clone()
+                // CR 603.12 + CR 608.2c: a "When you do" reflexive keyed off
+                // each instance of a "for each <player>, <action>" instruction
+                // names that instance's player as "that player".
+                .or_else(|| {
+                    (condition
+                        .as_ref()
+                        .is_some_and(AbilityCondition::has_when_you_do_marker)
+                        && chain_reflexive_follows_player_iteration(builder.clauses()))
+                    .then_some(ControllerRef::ScopedPlayer)
+                })
                 // CR 608.2c: the bare reflexive connector proves the unless
                 // payer is the decliner, so the payer outranks every other
                 // third-person rung (nearest introduction wins; zero

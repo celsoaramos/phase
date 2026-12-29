@@ -1683,6 +1683,7 @@ fn apply_redirected_copy_batch(
                 entry_choices: Vec::new(),
                 resulting_next_object_id: state.next_object_id,
                 entry_zone: Some(zone),
+                zone_change_cause: crate::game::zones::current_zone_change_cause(state),
                 cause,
             };
             state
@@ -2338,6 +2339,7 @@ fn apply_copy_token_batch_on_board(
                 entry_choices,
                 resulting_next_object_id: state.next_object_id,
                 entry_zone: None,
+                zone_change_cause: crate::game::zones::current_zone_change_cause(state),
                 cause,
             };
             state
@@ -2854,6 +2856,7 @@ pub(crate) fn continue_copy_token_after_entry_payment(
                     entry_choices: vec![ChosenAttribute::Number(answer)],
                     resulting_next_object_id: state.next_object_id,
                     entry_zone: None,
+                    zone_change_cause: crate::game::zones::current_zone_change_cause(state),
                     cause,
                 };
                 state

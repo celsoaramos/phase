@@ -4938,9 +4938,9 @@ fn collect_matching_triggers_inner(
                 // non-batched triggers and for other batched triggers without
                 // a concrete `valid_card` filter.
                 let subject_match_count = if groups_simultaneous_occurrences(trig_def) {
-                    super::trigger_matchers::count_trigger_subjects_in_batch(
+                    super::trigger_matchers::count_batched_trigger_subjects(
                         state,
-                        trig_def.valid_card.as_ref(),
+                        trig_def,
                         &match_context,
                         &trigger_events,
                     )
@@ -8450,9 +8450,9 @@ fn collect_latched_batched_zone_triggers(
             .as_ref()
             .map(|execute| (execute.modal.clone(), execute.mode_abilities.clone()))
             .unwrap_or_default();
-        let subject_match_count = super::trigger_matchers::count_trigger_subjects_in_batch(
+        let subject_match_count = super::trigger_matchers::count_batched_trigger_subjects(
             state,
-            latched.definition.valid_card.as_ref(),
+            &latched.definition,
             source_context,
             &trigger_events,
         );
@@ -15578,6 +15578,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::ChooseDamageSource { .. }
                 | Effect::Suspect { .. }
                 | Effect::Unsuspect { .. }
+                | Effect::Ungoad { .. }
                 | Effect::Connive { .. }
                 | Effect::PhaseOut { .. }
                 | Effect::PhaseIn { .. }
@@ -21075,6 +21076,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::EventContextPlayerCount { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::TriggeringScryLookCount
@@ -21099,6 +21101,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::PlayerEnergy { .. }
         | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -22407,9 +22410,9 @@ fn delayed_trigger_to_context(
             ..
         } if groups_simultaneous_occurrences(definition) => {
             trigger.ability.trigger_source.as_ref().and_then(|source| {
-                super::trigger_matchers::count_trigger_subjects_in_batch(
+                super::trigger_matchers::count_batched_trigger_subjects(
                     state,
-                    definition.valid_card.as_ref(),
+                    definition,
                     source,
                     &trigger_events,
                 )
@@ -24928,26 +24931,10 @@ fn trigger_condition_anchors_resolvable(
         Some(TriggerConditionAnchor::OwnTriggerDefinition) => {
             return trigger_definition.is_some();
         }
-        Some(TriggerConditionAnchor::LoyaltyActivationEvent) => {
-            return matches!(
-                trigger_event,
-                Some(GameEvent::AbilityActivated {
-                    kind: crate::types::events::ActivatedAbilityKind::Loyalty,
-                    loyalty_counters_removed: Some(_),
-                    ..
-                })
-            );
-        }
         // CR 602.2b + CR 603.4: unanswerable without the activation event and
-        // its tracked sacrifice count (never false under `Not`).
-        Some(TriggerConditionAnchor::SacrificeActivationEvent) => {
-            return matches!(
-                trigger_event,
-                Some(GameEvent::AbilityActivated {
-                    permanents_sacrificed: Some(_),
-                    ..
-                })
-            );
+        // its tracked tally of that payment (never false under `Not`).
+        Some(TriggerConditionAnchor::ActivationPaymentEvent(payment)) => {
+            return trigger_event.is_some_and(|event| event.activation_payment(payment).is_some());
         }
         // CR 506.6 + CR 508.1b + CR 603.4: a same-attack-target co-attacker leaf
         // needs active combat and a resolvable `AttackTarget` for the excluded
@@ -25443,24 +25430,13 @@ fn evaluate_trigger_condition_with_source(
         },
         // CR 606.4 + CR 603.4: use the completed payment result attached to
         // this exact activation event at both the trigger and resolution checks.
-        TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum } => matches!(
-            trigger_event,
-            Some(GameEvent::AbilityActivated {
-                kind: crate::types::events::ActivatedAbilityKind::Loyalty,
-                loyalty_counters_removed: Some(removed),
-                ..
-            }) if removed >= minimum
-        ),
-        // CR 602.2b + CR 701.21a + CR 603.4: the count of permanents the
-        // activation's own cost sacrificed, as attached to this exact
-        // activation event, at both the trigger and resolution checks.
-        TriggerCondition::PermanentsSacrificedToActivateAtLeast { minimum } => matches!(
-            trigger_event,
-            Some(GameEvent::AbilityActivated {
-                permanents_sacrificed: Some(sacrificed),
-                ..
-            }) if sacrificed >= minimum
-        ),
+        // CR 602.2b + CR 603.4: how much of the payment the activation's own
+        // cost paid (loyalty counters removed, CR 606.4; permanents sacrificed,
+        // CR 701.21a; life paid, CR 119.4), as attached to this exact activation
+        // event, at both the trigger and resolution checks.
+        TriggerCondition::PaidToActivateAtLeast { payment, minimum } => trigger_event
+            .and_then(|event| event.activation_payment(*payment))
+            .is_some_and(|paid| paid >= *minimum),
         // CR 700.4 + CR 120.1: True when the dying creature was dealt damage by the
         // trigger source this turn.
         TriggerCondition::DealtDamageBySourceThisTurn => match source_context {
@@ -30509,6 +30485,7 @@ pub mod tests {
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
             permanents_sacrificed: None,
+            life_paid: None,
         };
         let seed = |effect: Effect| {
             let mut ability = ResolvedAbility::new(effect, vec![], source, PlayerId(0));
@@ -33035,6 +33012,7 @@ pub mod tests {
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
             permanents_sacrificed: None,
+            life_paid: None,
         };
         assert!(check_trigger_condition(
             &state,
@@ -33053,6 +33031,7 @@ pub mod tests {
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
             permanents_sacrificed: None,
+            life_paid: None,
         };
         assert!(!check_trigger_condition(
             &state,
@@ -69763,7 +69742,10 @@ pub mod tests {
     #[test]
     fn loyalty_removal_anchor_is_bound_to_the_exact_event_under_not() {
         let mut state = setup();
-        let threshold = TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum: 2 };
+        let threshold = TriggerCondition::PaidToActivateAtLeast {
+            payment: crate::types::ability::ActivationPayment::LoyaltyCountersRemoved,
+            minimum: 2,
+        };
         let negated = TriggerCondition::Not {
             condition: Box::new(threshold.clone()),
         };
@@ -69777,6 +69759,7 @@ pub mod tests {
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed,
             permanents_sacrificed: None,
+            life_paid: None,
         };
         let positive = event(ActivatedAbilityKind::Loyalty, Some(3));
         assert!(

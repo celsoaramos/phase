@@ -3750,6 +3750,15 @@ fn split_comma_clause_boundary(current: &str, remainder: &str) -> Option<(Clause
         return Some((ClauseBoundary::Comma, whitespace_len));
     }
 
+    // CR 107.1c + CR 608.2c: once the loop prefix's own comma is behind, the
+    // repeated sentence is an ordinary list of instructions ("As many times as
+    // you choose, you may pay 1 life, put those cards on the bottom of your
+    // library in any order, then look at the top five cards of your library" —
+    // Lim-Dûl's Vault), split like any other sentence. Only the prefix's own
+    // comma stays latched.
+    if let Some(body_start) = as_many_times_loop_body_start(&current_lower) {
+        return split_comma_clause_boundary(&current.trim()[body_start..], remainder);
+    }
     if starts_prefix_clause(&current_lower) {
         return None;
     }
@@ -4301,6 +4310,18 @@ fn continues_inline_delayed_body(body_lower: &str, remainder_lower: &str) -> boo
     (opens_with_subject_anaphor || reads_body_option)
         && !nom_primitives::scan_contains(next_sentence, "at the beginning of ")
         && !nom_primitives::scan_contains(next_sentence, "at end of combat")
+}
+
+/// CR 107.1c + CR 608.2c: the byte offset of the repeated sentence's body when
+/// `current_lower` runs past the "As many times as you choose, " prefix.
+fn as_many_times_loop_body_start(current_lower: &str) -> Option<usize> {
+    let (body, _) = pair(
+        tag::<_, _, OracleError<'_>>("as many times as you choose"),
+        tag(", "),
+    )
+    .parse(current_lower)
+    .ok()?;
+    (!body.trim().is_empty()).then(|| current_lower.len() - body.len())
 }
 
 fn starts_prefix_clause(current_lower: &str) -> bool {
@@ -12265,6 +12286,7 @@ pub(super) fn clause_is_dig_lookback_transparent(effect: &Effect) -> bool {
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }

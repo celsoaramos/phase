@@ -673,6 +673,11 @@ fn effect_requires_targets(effect: &Effect) -> bool {
             scope: EffectScope::Single,
             target,
             ..
+        }
+        | Effect::Ungoad {
+            scope: EffectScope::Single,
+            target,
+            ..
         } => !matches!(target, TargetFilter::None),
         _ => false,
     }

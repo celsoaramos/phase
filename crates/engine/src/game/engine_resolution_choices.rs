@@ -2817,7 +2817,7 @@ pub(crate) fn route_rest_split_then(
 ///   was never a decision) skips straight to the owner's
 ///   [`DigRestSplitScope::OrderOnly`] prompt.
 #[allow(clippy::too_many_arguments)]
-fn split_rest_pile_or_park(
+pub(crate) fn split_rest_pile_or_park(
     state: &mut GameState,
     player: crate::types::player::PlayerId,
     pile: &[ObjectId],

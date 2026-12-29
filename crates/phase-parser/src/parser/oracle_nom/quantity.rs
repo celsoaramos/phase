@@ -1340,6 +1340,31 @@ fn parse_noted_number_ref(input: &str) -> OracleResult<'_, QuantityRef> {
     value(QuantityRef::NotedNumber, tag("the noted number")).parse(input)
 }
 
+/// CR 607.2e: "the greatest number noted for it this turn" (Bell Borca,
+/// Spectral Sergeant) — the numbers the source's linked noting ability noted
+/// for it this turn, reduced by the superlative.
+fn parse_noted_for_source_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = tag("the ").parse(input)?;
+    let (rest, function) = alt((
+        value(
+            AggregateFunction::Max,
+            alt((tag("greatest"), tag("highest"), tag("largest"))),
+        ),
+        value(
+            AggregateFunction::Min,
+            alt((tag("least"), tag("lowest"), tag("smallest"))),
+        ),
+    ))
+    .parse(rest)?;
+    let (rest, _) = (
+        tag(" number noted for "),
+        alt((tag("it"), tag("~"))),
+        tag(" this turn"),
+    )
+        .parse(rest)?;
+    Ok((rest, QuantityRef::NotedForSourceThisTurn { function }))
+}
+
 /// CR 608.2c: The amount of energy paid in the immediately preceding
 /// resolution-time payment, because resolving instructions follow their written
 /// order.
@@ -1591,6 +1616,7 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             parse_chosen_number_ref,
             parse_life_paid_as_entered_ref,
             parse_noted_number_ref,
+            parse_noted_for_source_ref,
             parse_paid_energy_this_way_ref,
             parse_energy_you_have_ref,
             parse_intensity_ref,

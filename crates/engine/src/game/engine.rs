@@ -1889,6 +1889,9 @@ fn apply_action_boundary_core(
         let reversal = result.waiting_for.clone();
         *state = boundary_snapshot.as_ref().clone();
         state.waiting_for = reversal;
+        // CR 602.2b + CR 733.1: the reversed activation's in-flight life tally,
+        // armed at its announcement, is reversed with it.
+        state.activation_life_paid = None;
         super::visibility::finish_foreign_library_look_boundary(state, &result);
         return Ok(RawActionApplication {
             result,
@@ -13832,23 +13835,31 @@ pub(super) fn ripple_resolution_cast_in_flight(state: &GameState) -> bool {
 /// not keep the window open. A new top-level resolution also ends it
 /// (`effects::reset_top_level_resolution_state`).
 fn private_look_outlives_action_boundary(state: &GameState) -> bool {
-    matches!(
-        state.waiting_for,
-        WaitingFor::OptionalEffectChoice { .. } | WaitingFor::RevealChoice { .. }
-    ) || state
-        .resolution_stack
-        .ability_continuations()
-        .any(|parked| {
-            triggers::any_reachable_link(&parked.chain, &|link| {
-                matches!(
-                    link.effect,
-                    Effect::Dig {
-                        source: DigSource::PriorLook,
-                        ..
-                    }
-                )
-            })
-        })
+    let reads_prior_look = |link: &ResolvedAbility| {
+        matches!(
+            link.effect,
+            Effect::Dig {
+                source: DigSource::PriorLook,
+                ..
+            }
+        )
+    };
+    let prompt_owns_look = match &state.waiting_for {
+        WaitingFor::OptionalEffectChoice { .. } | WaitingFor::RevealChoice { .. } => true,
+        // CR 107.1c + CR 701.20e: a repeated process that places the cards
+        // looked at ("As many times as you choose, … put those cards on the
+        // bottom …" — Lim-Dûl's Vault) still owns the look while its controller
+        // decides whether to run it again.
+        WaitingFor::RepeatDecision { ability, .. } => {
+            triggers::any_reachable_link(ability, &reads_prior_look)
+        }
+        _ => false,
+    };
+    prompt_owns_look
+        || state
+            .resolution_stack
+            .ability_continuations()
+            .any(|parked| triggers::any_reachable_link(&parked.chain, &reads_prior_look))
 }
 
 fn filter_operates_on_revealed_cards(state: &GameState, filter: &TargetFilter) -> bool {
@@ -22246,6 +22257,15 @@ fn record_top_of_library_land_permission(
     }
 }
 
+/// CR 305.1 + CR 401.5: the top-of-library permission a land play was elected
+/// under, captured before the land leaves the library.
+struct LibraryLandPlayAuthority {
+    source: ObjectId,
+    frequency: CastFrequency,
+    /// CR 607.2h: the permission's linked "When you do" ability.
+    when_used: Option<Box<crate::types::ability::AbilityDefinition>>,
+}
+
 /// CR 305.1 + CR 116.2a: Finalize a land play once its zone change has
 /// committed. A paused delivery tail may still require a choice, but the land
 /// is already on the battlefield and no continuation retains the selected play
@@ -22258,7 +22278,7 @@ fn finalize_committed_land_play(
     origin_zone: Zone,
     graveyard_permission_grant: Option<casting::GraveyardLandPlayGrant>,
     exile_play_authorization: Option<casting::ExileLandPlayAuthorization>,
-    library_permission_source: Option<(ObjectId, CastFrequency)>,
+    library_permission_source: Option<LibraryLandPlayAuthority>,
 ) {
     state.lands_played_this_turn += 1;
     record_land_played_from_zone(state, player, object_id, origin_zone);
@@ -22286,8 +22306,23 @@ fn finalize_committed_land_play(
         }
     }
     record_exile_play_permission(state, exile_play_authorization);
-    if let Some((source_id, frequency)) = library_permission_source {
-        record_top_of_library_land_permission(state, source_id, frequency);
+    if let Some(authority) = library_permission_source {
+        record_top_of_library_land_permission(state, authority.source, authority.frequency);
+        // CR 607.2h + CR 305.1: the land was played through the permission, so
+        // its linked "When you do" ability triggers (The Fourth Doctor).
+        if let Some(when_used) = authority.when_used {
+            casting::queue_permission_use_trigger(
+                state,
+                authority.source,
+                &when_used,
+                GameEvent::LandPlayed {
+                    object_id,
+                    player_id: player,
+                    from_zone: origin_zone,
+                    linked_exile: Vec::new(),
+                },
+            );
+        }
     }
     let player_data = state
         .players
@@ -22681,7 +22716,11 @@ fn handle_play_land(
         object_id,
         crate::types::ability::CardPlayMode::Play,
     )
-    .map(|grant| (grant.source, grant.frequency));
+    .map(|grant| LibraryLandPlayAuthority {
+        source: grant.source,
+        frequency: grant.frequency,
+        when_used: grant.when_used.cloned().map(Box::new),
+    });
     let in_library_with_permission = library_permission_src.is_some();
     // CR 116.2a: a land is put onto the battlefield "from the zone it was in", so
     // the play authority is elected by ZONE ELIGIBILITY, not by the exile zone
@@ -22853,7 +22892,7 @@ fn commit_land_play(
     origin_zone: Zone,
     gy_permission_grant: Option<casting::GraveyardLandPlayGrant>,
     exile_play_authorization: Option<casting::ExileLandPlayAuthorization>,
-    library_permission_src: Option<(ObjectId, CastFrequency)>,
+    library_permission_src: Option<LibraryLandPlayAuthority>,
     events: &mut Vec<GameEvent>,
 ) -> LandPlayCommit {
     let land_played = GameEvent::LandPlayed {

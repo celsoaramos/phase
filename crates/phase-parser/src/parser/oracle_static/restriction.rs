@@ -5556,6 +5556,7 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
             alt_cost,
             enters_modifications,
             enters_with_counter,
+            when_used: None,
         })
         .affected(TargetFilter::Any)
         .description(text.to_string());
@@ -5610,6 +5611,7 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
             // rider (no printed object-form card carries one).
             enters_modifications: Default::default(),
             enters_with_counter: None,
+            when_used: None,
         })
         .affected(TargetFilter::Any)
         .description(text.to_string());
@@ -5656,6 +5658,7 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
         alt_cost,
         enters_modifications,
         enters_with_counter,
+        when_used: None,
     })
     .affected(filter)
     .description(text.to_string());
@@ -6001,6 +6004,7 @@ fn try_parse_disjunctive_top_of_library_cast_permission(
         alt_cost,
         enters_modifications,
         enters_with_counter,
+        when_used: None,
     })
     .affected(affected)
     .description(text.to_string());

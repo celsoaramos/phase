@@ -1921,6 +1921,46 @@ fn split_dual_cant_clause<'a>(line: &'a str, lower: &str) -> Option<(&'a str, &'
     Some((subject, p1, p2))
 }
 
+/// CR 207.2c + CR 401.5 + CR 607.2h + CR 603.2: "<permission>. When you do,
+/// <effect>." — a top-of-library play/cast permission whose paragraph also
+/// prints a triggered ability. Per CR 607.2h the trigger is linked to the
+/// permission and refers only to plays made through it, so its effect rides
+/// on the permission as `when_used` and the engine queues it where a play
+/// spends the permission. An effect the chain parser cannot read keeps the
+/// permission and reports the trigger as an honest `Unknown` gap. The rider
+/// is parsed in a fresh context so its subject cannot leak into later lines.
+#[inline(never)]
+fn try_parse_top_of_library_permission_with_when_you_do(
+    line: &str,
+) -> Option<(StaticDefinition, Option<TriggerDefinition>)> {
+    let permission_line = strip_ability_word(line).unwrap_or_else(|| line.to_string());
+    let permission_lower = permission_line.to_lowercase();
+    let (perm_text, rider_text) =
+        split_once_on_lower(&permission_line, &permission_lower, ". when you do, ")?;
+    let perm_lower = perm_text.to_lowercase();
+    let mut static_def = try_parse_top_of_library_cast_permission(perm_text, &perm_lower)?
+        .description(line.to_string());
+    let mut ctx = ParseContext::default();
+    let rider = crate::parser::oracle_effect::parse_effect_chain_with_context_ability_root(
+        rider_text,
+        AbilityKind::Spell,
+        &mut ctx,
+    );
+    let rider_reads =
+        !std::iter::successors(Some(&rider), |ability| ability.sub_ability.as_deref())
+            .any(|ability| matches!(ability.effect.as_ref(), Effect::Unimplemented { .. }));
+    if rider_reads {
+        if let StaticMode::TopOfLibraryCastPermission { when_used, .. } = &mut static_def.mode {
+            let description = format!("When you do, {}", rider_text.trim());
+            *when_used = Some(Box::new(rider.description(description)));
+            return Some((static_def, None));
+        }
+    }
+    let rider_gap = TriggerDefinition::new(TriggerMode::Unknown("when you do".to_string()))
+        .description(line.to_string());
+    Some((static_def, Some(rider_gap)))
+}
+
 /// CR 701.26b + CR 614.6: Split `<continuous grant or restriction> and can't
 /// become untapped` / `and can't be untapped` across parser layers — the
 /// first conjunct stays whatever `parse_static_line_multi` recognizes it as
@@ -3170,6 +3210,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
@@ -3193,6 +3234,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -10288,48 +10330,22 @@ fn parse_normalized_oracle_ir(
             continue;
         }
 
-        // CR 207.2c + CR 401.5 + CR 601.1a + CR 603.12: an (optionally
-        // ability-word-prefixed) top-of-library play/cast permission carrying a
-        // reflexive "When you do, <effect>" rider (The Fourth Doctor). Emits
-        // the permission static so play-from-library works, and marks the rider
-        // as an honest unsupported gap (TriggerMode::Unknown) — the reflexive
-        // trigger cannot be correctly scoped until the casting/land-play
-        // pipeline records which permission authorized each play (CR 603.12
-        // provenance limitation: a global PlayCard trigger cannot distinguish
-        // WHICH permission authorized a given play). Must precede Priority 7
-        // (the static-only path would silently drop the rider, hiding the gap).
+        // CR 207.2c + CR 401.5 + CR 607.2h: an (optionally ability-word-prefixed)
+        // top-of-library play/cast permission followed by "When you do, <effect>"
+        // in the same paragraph (The Fourth Doctor). The triggered ability is
+        // linked to the permission and rides on it. Must precede Priority 7
+        // (the static-only path would silently drop the rider).
+        if let Some((static_def, rider_gap)) =
+            try_parse_top_of_library_permission_with_when_you_do(&line)
         {
-            let permission_line = strip_ability_word(&line).unwrap_or_else(|| line.clone());
-            let permission_lower = permission_line.to_lowercase();
-            if let Some((perm_text, _)) =
-                split_once_on_lower(&permission_line, &permission_lower, ". when you do, ")
-            {
-                let perm_lower = perm_text.to_lowercase();
-                if let Some(static_def) =
-                    try_parse_top_of_library_cast_permission(perm_text, &perm_lower)
-                {
-                    // CR 603.12 (deferred): emit TriggerMode::Unknown so the
-                    // rider gap is visible in coverage instead of approximating
-                    // incorrect provenance with a rules-incorrect PlayCard
-                    // trigger. No context mutation: we do not parse the rider
-                    // body here (avoids ctx.subject/actor leakage into
-                    // subsequent lines).
-                    let rider_gap =
-                        TriggerDefinition::new(TriggerMode::Unknown("when you do".to_string()))
-                            .description(line.to_string());
-                    emitter.static_ir_at(
-                        item_line,
-                        StaticIr::from_definition(&line, static_def.description(line.to_string())),
-                    );
-                    // Same `&line` the sibling static above passes: both halves
-                    // of this sentence were recognized from the whole printed
-                    // line, before the `". when you do, "` split.
-                    emitter
-                        .trigger_ir_at(item_line, TriggerNodeIr::from_definition(&line, rider_gap));
-                    i += 1;
-                    continue;
-                }
+            emitter.static_ir_at(item_line, StaticIr::from_definition(&line, static_def));
+            // Same `&line` the sibling static above passes: both halves of this
+            // sentence were recognized from the whole printed line.
+            if let Some(rider_gap) = rider_gap {
+                emitter.trigger_ir_at(item_line, TriggerNodeIr::from_definition(&line, rider_gap));
             }
+            i += 1;
+            continue;
         }
 
         // CR 702.34a: Flashback em-dash / compound self-spell cost-reduction lines.
@@ -13536,6 +13552,7 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -14755,6 +14772,7 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }

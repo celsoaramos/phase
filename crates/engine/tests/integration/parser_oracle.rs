@@ -798,7 +798,9 @@ fn render_net_effect_carrier_census() {
     // `description`, so no RENDER_DESCEND arm.
     // 248: + `Effect::ExchangeStat` (CR 701.12a; Serene Master). Two `TargetFilter`s and a
     // `PtStat`, none of which reaches a `description`, so no RENDER_DESCEND arm.
-    const EFFECT_VARIANT_PIN: usize = 248;
+    // 249: + `Effect::Ungoad` (CR 701.15c; Serene Sleuth). A `TargetFilter` and an
+    // `EffectScope`, neither of which reaches a `description`, so no RENDER_DESCEND arm.
+    const EFFECT_VARIANT_PIN: usize = 249;
     /// `(enum header, pinned variant count, the ONE variant the net destructures)`.
     const PAYLOAD_ENUM_PINS: &[(&str, usize, &str)] = &[
         ("pub enum CastingPermission {", 7, "ExileWithAltCost"),

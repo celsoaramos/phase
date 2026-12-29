@@ -1528,6 +1528,14 @@ pub enum GameEvent {
         /// predating the field); a tracked zero is `Some(0)`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         permanents_sacrificed: Option<u32>,
+        /// CR 602.2b + CR 119.4 + CR 107.4f: life paid for this activation's own
+        /// cost, including 2 life for each Phyrexian mana symbol paid with life.
+        /// Life paid for a mana ability activated while paying is that mana
+        /// ability's cost (CR 605.3b) and is not counted. `None` is unknown or
+        /// inapplicable (a mana ability, or an event predating the field); a
+        /// tracked zero is `Some(0)`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        life_paid: Option<u32>,
     },
     /// CR 603.6a: Enters-the-battlefield and zone-change triggers fire on this
     /// event. `from` is `None` when an object is created directly in a zone
@@ -2833,6 +2841,35 @@ pub enum GameEvent {
 }
 
 impl GameEvent {
+    /// CR 602.2b + CR 603.4: how much of `payment` an `AbilityActivated` event
+    /// records its activation's own cost paying. `None` for any other event, an
+    /// unknown tally, and loyalty counters of a non-loyalty activation.
+    pub fn activation_payment(
+        &self,
+        payment: crate::types::ability::ActivationPayment,
+    ) -> Option<u32> {
+        use crate::types::ability::ActivationPayment;
+        let GameEvent::AbilityActivated {
+            kind,
+            loyalty_counters_removed,
+            permanents_sacrificed,
+            life_paid,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        match payment {
+            // CR 606.4: only a loyalty ability's cost removes loyalty counters
+            // as the loyalty cost.
+            ActivationPayment::LoyaltyCountersRemoved => (*kind == ActivatedAbilityKind::Loyalty)
+                .then_some(*loyalty_counters_removed)
+                .flatten(),
+            ActivationPayment::PermanentsSacrificed => *permanents_sacrificed,
+            ActivationPayment::LifePaid => *life_paid,
+        }
+    }
+
     /// Widen operands before subtraction: every difference of i32 readings is exact.
     pub(crate) fn power_toughness_change(
         object_id: ObjectId,
@@ -3170,6 +3207,7 @@ mod tests {
                 activation_cost: BoundActivationCost::Unknown,
                 loyalty_counters_removed: None,
                 permanents_sacrificed: None,
+                life_paid: None,
             };
             let json = serde_json::to_value(&event).unwrap();
             let back: GameEvent = serde_json::from_value(json).unwrap();
@@ -3192,6 +3230,7 @@ mod tests {
             activation_cost: BoundActivationCost::Unknown,
             loyalty_counters_removed,
             permanents_sacrificed: None,
+            life_paid: None,
         };
         for count in [Some(0), Some(3)] {
             let original = event(count);
@@ -3228,6 +3267,7 @@ mod tests {
             activation_cost: BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
             permanents_sacrificed: None,
+            life_paid: None,
         };
         let named = event(Some(ObjectId(42)));
         let json = serde_json::to_value(&named).unwrap();
@@ -3257,6 +3297,7 @@ mod tests {
             activation_cost,
             loyalty_counters_removed: None,
             permanents_sacrificed: None,
+            life_paid: None,
         };
         let x_cost = AbilityCost::Composite {
             costs: vec![
@@ -3315,6 +3356,7 @@ mod tests {
             })),
             loyalty_counters_removed: None,
             permanents_sacrificed: None,
+            life_paid: None,
         };
         let json = serde_json::to_value(&original).unwrap();
         assert_eq!(json["data"]["activation_cost"]["Cost"]["count"], 2);

@@ -119,6 +119,7 @@ fn set_etb_event(state: &mut GameState, entering: ObjectId) {
             co_departed: Vec::new(),
             co_entered: Vec::new(),
             instruction_lead: None,
+            cause: None,
             attached_to: None,
             entered_incarnation: None,
             turn_zone_change_index: 0,

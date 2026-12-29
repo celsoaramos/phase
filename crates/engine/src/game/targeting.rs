@@ -11257,6 +11257,7 @@ mod tests {
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
             permanents_sacrificed: None,
+            life_paid: None,
         };
 
         state.current_trigger_event = Some(activation(Some(ObjectId(100))));
@@ -11422,6 +11423,7 @@ mod tests {
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
             permanents_sacrificed: None,
+            life_paid: None,
         };
         assert_eq!(extract_player_from_event(&event, &state), Some(PlayerId(1)));
     }

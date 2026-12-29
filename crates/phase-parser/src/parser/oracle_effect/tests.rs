@@ -85022,6 +85022,7 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -91395,6 +91396,10 @@ fn library_placement_whole_set_admission_requires_whole_set_grammar() {
         "you may put those cards on the bottom of your library in any order",
         "put those cards on the bottom of your library in a random order.",
         "if you don't, put those cards on the bottom of your library",
+        // A top placement of the whole set is whole-set grammar too; the
+        // binder decides from the effect's position where the set goes.
+        "put those cards on top of your library",
+        "then shuffle and put the last cards you looked at this way on top in any order",
     ] {
         assert!(
             library_placement_puts_whole_noun_phrase_set(whole),
@@ -91407,7 +91412,7 @@ fn library_placement_whole_set_admission_requires_whole_set_grammar() {
         "put x of those cards on the bottom of your library",
         "put any number of those cards on the bottom of your library",
         "put up to two of those cards on the bottom of your library",
-        "put those cards on top of your library",
+        "put one of those cards on top of your library",
     ] {
         assert!(
             !library_placement_puts_whole_noun_phrase_set(subset),
@@ -116473,7 +116478,7 @@ fn put_one_back_on_top_without_a_rest_clause_keeps_the_others_in_the_library() {
 ///   `PutAtLibraryPosition` over the tracked set, placing every card
 ///   (`TrackedSetSize`) rather than the `Fixed(1)` default;
 /// - a bare private look (Petals of Insight) is bound by the assembly authority
-///   `bind_those_cards_bottom_to_prior_look`, which re-anchors the whole-set
+///   `bind_those_cards_placement_to_prior_look`, which re-anchors the whole-set
 ///   placement to a `DigSource::PriorLook` Dig that routes the looked-at ledger
 ///   to the bottom (CR 701.20e).
 #[test]

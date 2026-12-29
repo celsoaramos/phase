@@ -2564,6 +2564,13 @@ pub struct ZoneChangeRecord {
     /// which case the departure-window arm does not observe it (fail-closed).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction_lead: Option<InstructionLead>,
+    /// CR 609.1 + CR 608.2c: the resolving spell or ability whose instruction
+    /// moved this object ("a spell or ability you control exiles ..."). Written
+    /// once, when the move is recorded, from the innermost open instruction
+    /// scope; `None` for a move no resolving instruction carried out (a cost,
+    /// a state-based action, a turn-based action, a special action).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<ZoneChangeCause>,
     /// CR 400.7: the entrant's incarnation captured AFTER its battlefield-entry
     /// bump, so a later leave + re-entry (same ObjectId, higher incarnation) is
     /// distinguishable from the original entrant at intervening-if recheck.
@@ -2717,6 +2724,8 @@ struct ZoneChangeRecordWire {
     co_entered: Vec<ObjectId>,
     instruction_lead: Option<InstructionLead>,
     #[serde(default)]
+    cause: Option<ZoneChangeCause>,
+    #[serde(default)]
     entered_incarnation: Option<u64>,
     #[serde(default)]
     attached_to: Option<AttachTarget>,
@@ -2766,6 +2775,7 @@ impl From<ZoneChangeRecordWire> for ZoneChangeRecord {
             co_departed,
             co_entered,
             instruction_lead,
+            cause,
             entered_incarnation,
             attached_to,
             turn_zone_change_index,
@@ -2806,6 +2816,7 @@ impl From<ZoneChangeRecordWire> for ZoneChangeRecord {
             co_departed,
             co_entered,
             instruction_lead,
+            cause,
             entered_incarnation,
             attached_to,
             turn_zone_change_index,
@@ -2825,6 +2836,17 @@ impl From<ZoneChangeRecordWire> for ZoneChangeRecord {
 #[serde(transparent)]
 pub struct InstructionLead(pub usize);
 
+/// CR 609.1 + CR 608.2c: the spell or ability whose resolving instruction
+/// carried out a zone change — its source and its controller as it resolved
+/// (CR 113.8: an ability's controller can differ from its source's current
+/// controller). Read by "a spell or ability [player] controls exiles / causes
+/// ..." triggers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ZoneChangeCause {
+    pub source: ObjectId,
+    pub controller: PlayerId,
+}
+
 impl InstructionLead {
     /// The index at which the instruction began, given the departure's index
     /// in the same list. Saturates at 0 for a lead larger than the index.
@@ -2841,6 +2863,9 @@ impl InstructionLead {
 pub struct OpenInstruction {
     pub start: usize,
     pub watch: InstructionWatch,
+    /// CR 609.1: the spell or ability carrying this instruction out, inherited
+    /// by nested scopes that name no effect node of their own.
+    pub cause: Option<ZoneChangeCause>,
 }
 
 /// CR 608.2c + CR 603.10: whether departures inside an open instruction carry
@@ -3435,6 +3460,7 @@ impl ZoneChangeRecord {
             co_departed: Vec::new(),
             co_entered: Vec::new(),
             instruction_lead: None,
+            cause: None,
             attached_to: None,
             entered_incarnation: None,
             turn_zone_change_index: 0,
@@ -18773,6 +18799,10 @@ pub struct TopOfLibraryCastLatch {
     /// kept from announcement (Mikey & Don, Party Planners).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enters_with_counter: Option<crate::types::ability::PendingEntersCounter>,
+    /// CR 607.2h + CR 603.2: the elected permission's linked "When you do"
+    /// trigger, kept from announcement (The Fourth Doctor).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when_used: Option<Box<crate::types::ability::AbilityDefinition>>,
 }
 
 /// CR 601.2f + CR 601.2h + CR 614.1c: a graveyard permission's terms as they
@@ -35903,6 +35933,17 @@ declare_game_state! {
     #[serde(serialize_with = "crate::types::deterministic_serde::hash_map")]
     pub abilities_activated_this_turn_by_player:
         Box<HashMap<PlayerId, im::Vector<AbilityActivationRecord>>>,
+    /// CR 602.2b + CR 119.4 + CR 107.4f: life paid so far for the cost of the
+    /// non-mana activation now being announced and paid: a life cost, 2 life
+    /// for each Phyrexian symbol paid with life, and colored mana a permission
+    /// lets the player pay with life. Armed (`Some(0)`) when the activation is
+    /// announced, credited by the activation-cost life payment as each payment
+    /// is made, across every action of a paused payment, and taken onto the
+    /// activation when it is placed on the stack. A mana ability's own life
+    /// payment goes through its own entry point (CR 605.3b) and is never
+    /// credited. `None` outside such a payment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activation_life_paid: Option<u32>,
     /// CR 601.2a: Tracks once-per-turn `PlayFromExile` permission sources
     /// consumed this turn. Keyed by the granting source's ObjectId.
     /// CR 400.7: a source's entry also ends when that source leaves the
@@ -47603,6 +47644,7 @@ impl GameState {
             hand_cast_free_permissions_used: HashSet::new(),
             alt_cost_grant_permissions_used: HashSet::new(),
             abilities_activated_this_turn_by_player: Box::default(),
+            activation_life_paid: None,
             exile_play_permissions_used: HashSet::new(),
             exile_play_single_use_consumed: HashSet::new(),
             exile_cast_card_type_budgets: BTreeMap::new(),
@@ -50252,6 +50294,7 @@ impl GameState {
                 co_departed: _,
                 co_entered: _,
                 instruction_lead: _,
+                cause: _,
                 entered_incarnation: _,
                 attached_to: _,
                 turn_zone_change_index: _,
@@ -51995,6 +52038,7 @@ impl GameState {
             hand_cast_free_permissions_used: _,
             alt_cost_grant_permissions_used: _,
             abilities_activated_this_turn_by_player: _,
+            activation_life_paid: _,
             exile_play_permissions_used: _,
             exile_play_single_use_consumed: _,
             exile_cast_card_type_budgets: _,
@@ -53408,6 +53452,7 @@ pub(crate) fn object_content_eq(x: &GameObject, y: &GameObject) -> bool {
         // live battlefield/exile objects.
         && x.chosen_attributes == y.chosen_attributes // CR 205.2 remember/choose accumulator
         && x.goaded_by == y.goaded_by // CR 701.15c goad set
+        && x.noted_values == y.noted_values // CR 607.2e noted numbers
         && x.detained_by == y.detained_by // CR 701.35a detain set
         && x.casting_permissions == y.casting_permissions // CR 715.3d exile-grant Vec
         && x.exiled_by == y.exiled_by // CR 406.6 + CR 607.2b exiling player
@@ -53687,6 +53732,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         hand_cast_free_permissions_used: _,
         alt_cost_grant_permissions_used: _,
         abilities_activated_this_turn_by_player: _,
+        activation_life_paid: _,
         exile_play_permissions_used: _,
         exile_play_single_use_consumed: _,
         exile_cast_card_type_budgets: _,
@@ -54439,6 +54485,7 @@ impl PartialEq for GameState {
             && self.alt_cost_grant_permissions_used == other.alt_cost_grant_permissions_used
             && self.abilities_activated_this_turn_by_player
                 == other.abilities_activated_this_turn_by_player
+            && self.activation_life_paid == other.activation_life_paid
             && self.exile_play_permissions_used == other.exile_play_permissions_used
             && self.exile_play_single_use_consumed == other.exile_play_single_use_consumed
             && self.exile_cast_card_type_budgets == other.exile_cast_card_type_budgets
@@ -72328,6 +72375,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                     activation_cost: BoundActivationCost::Unknown,
                     loyalty_counters_removed: None,
                     permanents_sacrificed: None,
+                    life_paid: None,
                 }),
                 description: None,
                 source_name: String::new(),

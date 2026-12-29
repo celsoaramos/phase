@@ -900,6 +900,14 @@ impl CastOrigin {
     }
 }
 
+/// CR 607.2e: one number noted for a battlefield object by its noting ability,
+/// with the turn it was noted on ("the greatest number noted for it this turn").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotedValue {
+    pub turn: u32,
+    pub value: i32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GameObject {
     pub id: ObjectId,
@@ -1848,6 +1856,14 @@ pub struct GameObject {
     )]
     pub goaded_by: std::collections::HashSet<PlayerId>,
 
+    /// CR 607.2e + CR 400.7: the numbers noted for this battlefield object by
+    /// its noting ability (`StaticMode::NoteAsPutInto`, Bell Borca), each with
+    /// the turn it was noted on. Read by its linked ability through
+    /// `QuantityRef::NotedForSourceThisTurn`; cleared when the object leaves
+    /// the battlefield, since a new object has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub noted_values: Vec<NotedValue>,
+
     /// CR 701.35a: Which players have detained this permanent. A detained permanent
     /// can't attack or block and its activated abilities can't be activated until the
     /// detaining player's next turn. Cleared during layer evaluation like goaded_by.
@@ -2368,6 +2384,7 @@ fn _gameobject_partition_is_total(o: &GameObject) {
         pregame_chosen_colors: _,
         secret_chosen_names: _,
         goaded_by: _,
+        noted_values: _,
         detained_by: _,
         is_suspected: _,
         monstrous: _,
@@ -3528,6 +3545,7 @@ impl GameObject {
             co_departed: Vec::new(),
             co_entered: Vec::new(),
             instruction_lead: None,
+            cause: None,
             attached_to: self.attached_to,
             // CR 400.7: filled in by `move_to_zone` from the live object AFTER the
             // battlefield-entry incarnation bump; `None` here (pre-entry snapshot).
@@ -3807,6 +3825,7 @@ impl GameObject {
             pregame_chosen_colors: Vec::new(),
             secret_chosen_names: Vec::new(),
             goaded_by: std::collections::HashSet::new(),
+            noted_values: Vec::new(),
             detained_by: std::collections::HashSet::new(),
             is_suspected: false,
             monstrous: false,
@@ -4588,6 +4607,9 @@ impl GameObject {
         // CR 701.15a / CR 701.35a: Goad and detain are battlefield-only designations.
         self.goaded_by.clear();
         self.detained_by.clear();
+        // CR 400.7 + CR 607.2e: the numbers noted for the departing battlefield
+        // object are not noted for the new object.
+        self.noted_values.clear();
         // CR 701.60a / CR 702.112b: Suspect and renowned are battlefield designations.
         self.is_suspected = false;
         self.is_renowned = false;

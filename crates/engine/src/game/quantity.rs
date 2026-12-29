@@ -2782,6 +2782,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -2813,6 +2814,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::SpellsCast { .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::SacrificedThisTurn { .. }
@@ -3199,6 +3201,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -3220,6 +3223,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::SpellsCast { .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::SacrificedThisTurn { .. }
@@ -3508,6 +3512,9 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::SelfManaValue => CharacteristicKinds::MANA_COST,
         // CR 730.2: the merge structure is not a characteristic.
         QuantityRef::TimesMutated => CharacteristicKinds::EMPTY,
+        // CR 607.2e: the noted numbers are a record on the source, not one of
+        // its characteristics.
+        QuantityRef::NotedForSourceThisTurn { .. } => CharacteristicKinds::EMPTY,
         QuantityRef::CrewHistoryCount { .. } => CharacteristicKinds::EMPTY,
         // CR 702.82b + CR 400.7: the devour records are sacrifice-time
         // snapshots, so no live characteristic is read.
@@ -3580,6 +3587,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         // CR 117.1: spell-cast journals store each spell's cast-time
         // characteristics.
         | QuantityRef::SpellsCast { .. }
@@ -3896,6 +3904,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -3917,6 +3926,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::SpellsCast { .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::SacrificedThisTurn { .. }
@@ -5307,7 +5317,11 @@ pub(crate) fn aggregate_property_over(
     reduce_property_values(values, function)
 }
 
-fn object_property_value(state: &GameState, id: ObjectId, property: ObjectProperty) -> Option<i32> {
+pub(crate) fn object_property_value(
+    state: &GameState,
+    id: ObjectId,
+    property: ObjectProperty,
+) -> Option<i32> {
     let live = state.objects.get(&id).and_then(|obj| match property {
         ObjectProperty::Power => obj.power,
         ObjectProperty::Toughness => obj.toughness,
@@ -5329,7 +5343,10 @@ fn object_property_value(state: &GameState, id: ObjectId, property: ObjectProper
     })
 }
 
-fn reduce_property_values(values: impl Iterator<Item = i32>, function: AggregateFunction) -> i32 {
+pub(crate) fn reduce_property_values(
+    values: impl Iterator<Item = i32>,
+    function: AggregateFunction,
+) -> i32 {
     match function {
         // `DistinctCardTypes` is answered by `aggregate_property_over` before any
         // per-object value is read; a bare value stream degrades to `Max`.
@@ -6833,6 +6850,21 @@ fn resolve_ref(
                 })
                 .unwrap_or(0)
         }
+        // CR 607.2e: the numbers the source's linked noting ability noted for
+        // it this turn, reduced by `function`; with none noted the value is 0
+        // (Bell Borca, Spectral Sergeant's ruling).
+        QuantityRef::NotedForSourceThisTurn { function } => {
+            source_object_for_context(state, ctx.source, ctx.trigger_source.as_ref())
+                .map(|object| {
+                    let noted = object
+                        .noted_values
+                        .iter()
+                        .filter(|noted| noted.turn == state.turn_number)
+                        .map(|noted| noted.value);
+                    reduce_property_values(noted, *function)
+                })
+                .unwrap_or(0)
+        }
         // CR 702.140 + CR 730.2: number of times the source has mutated. The
         // merged permanent lists itself plus one component per mutation; the
         // trigger may also run from a component's id, so look up the merged
@@ -7648,6 +7680,18 @@ fn resolve_ref(
             .and_then(crate::game::targeting::extract_source_from_event)
             .and_then(|id| state.objects.get(&id))
             .map(|obj| usize_to_i32_saturating(obj.chosen_modes.len()))
+            .unwrap_or(0),
+        // CR 602.2b + CR 603.4: what the triggering activation's own cost paid
+        // ("pay that much life again" — Verrak), from the activation's event.
+        QuantityRef::EventContextActivationPayment { payment } => DETECTION_TRIGGER_EVENT
+            .with(|slot| {
+                let detection = slot.borrow();
+                detection
+                    .as_ref()
+                    .or(state.current_trigger_event.as_ref())
+                    .and_then(|event| event.activation_payment(*payment))
+            })
+            .map(u32_to_i32_saturating)
             .unwrap_or(0),
         // CR 106.3 + CR 601.2h: Mana spent to cast a spell, parameterized by
         // scope and metric. Source-qualified metrics read one payment-time

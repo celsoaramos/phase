@@ -176,6 +176,10 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // CR 701.20e + CR 401.5: Owner-parameterized look in the shared
             // identity projection (visibility.rs).
             | StaticMode::MayLookAtTopOfLibrary { .. }
+            // CR 607.2e: zone and property ride the mode, the noted objects ride
+            // `affected`. Runtime enforcement is
+            // restrictions.rs::note_object_put_into_zone.
+            | StaticMode::NoteAsPutInto { .. }
             // CR 702.170a grant + CR 702.170f permission: the two nullary
             // plot-from-library markers (Fblthp's L3 "has plot" grant and L4
             // "you may plot nonland cards" permission). The nonland scope is the
@@ -2214,6 +2218,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             }
         }
         QuantityRef::SelfManaValue => "self mana value".into(),
+        QuantityRef::NotedForSourceThisTurn { function } => {
+            format!("{function:?} of the numbers noted for it this turn")
+        }
         QuantityRef::TimesMutated => "times this creature has mutated".into(),
         QuantityRef::CrewHistoryCount { relation } => match relation {
             crate::types::ability::CrewRelation::CrewedSource => {
@@ -2674,6 +2681,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::EventContextSourceCostX => "X of triggering spell".into(),
         QuantityRef::EventContextSourceModesChosen => {
             "modes chosen for the triggering spell".into()
+        }
+        QuantityRef::EventContextActivationPayment { payment } => {
+            format!("{payment:?} to activate the triggering ability")
         }
         QuantityRef::ColorsInCommandersColorIdentity => {
             "# of colors in commander's color identity".into()
@@ -3683,6 +3693,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         | Effect::GainActivatedAbilitiesOfTarget { target, .. }
         | Effect::Suspect { target, .. }
         | Effect::Unsuspect { target, .. }
+        | Effect::Ungoad { target, .. }
         | Effect::Connive { target, .. }
         | Effect::PhaseOut { target }
         | Effect::PhaseIn { target }
@@ -6020,11 +6031,8 @@ fn fmt_trigger_condition(
         TC::CastVariantPaid { .. } => "cast variant was paid".into(),
         TC::CastVariantPaidPersistent { .. } => "cast variant was paid (persistent)".into(),
         TC::ActivatedAbilityIsNonMana => "activated ability is not a mana ability".into(),
-        TC::LoyaltyCountersRemovedAtLeast { minimum } => {
-            format!("loyalty counters removed ≥ {minimum}")
-        }
-        TC::PermanentsSacrificedToActivateAtLeast { minimum } => {
-            format!("permanents sacrificed to activate it ≥ {minimum}")
+        TC::PaidToActivateAtLeast { payment, minimum } => {
+            format!("{payment:?} to activate it ≥ {minimum}")
         }
         TC::DealtDamageBySourceThisTurn => "dealt damage by source this turn".into(),
         TC::DealtDamageThisTurnBySource { source } => {
@@ -13227,8 +13235,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::CastVariantPaid { .. }
         | TriggerCondition::CastVariantPaidPersistent { .. }
         | TriggerCondition::ActivatedAbilityIsNonMana
-        | TriggerCondition::LoyaltyCountersRemovedAtLeast { .. }
-        | TriggerCondition::PermanentsSacrificedToActivateAtLeast { .. }
+        | TriggerCondition::PaidToActivateAtLeast { .. }
         | TriggerCondition::DealtDamageBySourceThisTurn
         | TriggerCondition::DealtDamageThisTurnBySource { .. }
         | TriggerCondition::FirstTimeObjectTappedThisTurn
@@ -13401,6 +13408,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -13432,6 +13440,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::EnteredThisTurn { .. }
         | QuantityRef::SacrificedThisTurn { .. }
@@ -14042,6 +14051,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ObjectScope::SpecificObject { .. } => ("SpecificObjectManaSymbolsInManaCost", Handled),
         },
         QuantityRef::SelfManaValue => ("SelfManaValue", Handled),
+        QuantityRef::NotedForSourceThisTurn { .. } => ("NotedForSourceThisTurn", Handled),
         QuantityRef::TimesMutated => ("TimesMutated", Handled),
         QuantityRef::CrewHistoryCount { .. } => ("CrewHistoryCount", Handled),
         QuantityRef::Devoured { .. } => ("Devoured", Handled),
@@ -14199,6 +14209,9 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::ManaSpentToCast { .. } => ("ManaSpentToCast", Handled),
         QuantityRef::EventContextSourceCostX => ("EventContextSourceCostX", Handled),
         QuantityRef::EventContextSourceModesChosen => ("EventContextSourceModesChosen", Handled),
+        QuantityRef::EventContextActivationPayment { .. } => {
+            ("EventContextActivationPayment", Handled)
+        }
         QuantityRef::ColorsInCommandersColorIdentity => {
             ("ColorsInCommandersColorIdentity", Handled)
         }

@@ -3496,6 +3496,7 @@ mod tests {
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
             permanents_sacrificed: None,
+            life_paid: None,
         });
 
         let copy_effect = ResolvedAbility::new(
@@ -3654,6 +3655,7 @@ mod tests {
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
             permanents_sacrificed: None,
+            life_paid: None,
         });
 
         let copy_effect = ResolvedAbility::new(
@@ -3733,6 +3735,7 @@ mod tests {
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
             permanents_sacrificed: None,
+            life_paid: None,
         });
 
         let copy_effect = ResolvedAbility::new(
@@ -3816,6 +3819,7 @@ mod tests {
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
             permanents_sacrificed: None,
+            life_paid: None,
         };
         let copy_that_ability = ResolvedAbility::new(
             Effect::CopySpell {
