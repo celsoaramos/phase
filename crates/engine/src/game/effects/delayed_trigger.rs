@@ -1265,6 +1265,11 @@ pub fn resolve(
         },
         events,
     );
+    crate::game::triggers::match_new_reflexive_with_earlier_actions(
+        state,
+        events,
+        ability.controller,
+    );
 
     events.push(GameEvent::EffectResolved {
         kind: EffectKind::CreateDelayedTrigger,

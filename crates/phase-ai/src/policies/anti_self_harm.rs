@@ -1136,7 +1136,8 @@ fn doubles_counters_for_holder(effects: &[&Effect], target: &GameObject) -> bool
 /// A pure counter placement on the target: every effect puts counters (a
 /// `ChooseOneOf` counts by its branches), none of them harmful, and at least
 /// one beneficial. "Your choice of a +1/+1 counter or two charge counters"
-/// (Inspirit, Flagship Vessel) is a gift to whoever controls the target.
+/// (Inspirit, Flagship Vessel) is a gift to whoever controls the target. Flag ff9ae7e0:
+/// the robot paid a card to put Dwarven Armorer's +0/+1 counter on the opponent's commander.
 fn is_counter_gift(effects: &[&Effect]) -> bool {
     fn placements<'e>(effect: &'e Effect, out: &mut Vec<&'e Effect>) -> bool {
         match effect {
@@ -1152,11 +1153,17 @@ fn is_counter_gift(effects: &[&Effect]) -> bool {
             _ => false,
         }
     }
+    // "Put your choice of counter on target creature" declares its target in a node of its
+    // own, ahead of the choice. Other target-only chains stay with the soft score.
+    let offers_a_choice = effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::ChooseOneOf { .. }));
     let mut counters = Vec::new();
     if effects.is_empty()
-        || !effects
-            .iter()
-            .all(|effect| placements(effect, &mut counters))
+        || !effects.iter().all(|effect| {
+            (offers_a_choice && matches!(effect, Effect::TargetOnly { .. }))
+                || placements(effect, &mut counters)
+        })
     {
         return false;
     }
