@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Effect::CreateDamageReplacement gains redirect_amount_dynamic (the announced X as the cap of a next-N damage redirection)"
+}

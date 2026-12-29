@@ -4110,31 +4110,29 @@ fn drain_active_repeat_for(state: &mut GameState, events: &mut Vec<GameEvent>) {
             if member.is_none() && kind.is_none() {
                 settle_entries_before_repeat_occurrence(state, events, &ability);
             }
-            let iter_effective: &ResolvedAbility = if member.is_some()
-                || kind.is_some()
-                || player_member.is_some()
-            {
-                iter_ability = (*ability).clone();
-                // CR 608.2c + CR 109.5: the resumed repetition's player.
-                if let Some(player) = player_member {
-                    iter_ability.set_scoped_player_recursive(player);
-                }
-                if per_object {
-                    // CR 608.2c: each repetition resolves the choice alone —
-                    // the following instruction belongs to the end of the
-                    // repetition, and the member keys the answer, not a
-                    // parent target.
-                    iter_ability.sub_ability = None;
-                } else if let Some(member) = member {
-                    bind_iteration_member(&mut iter_ability, member);
-                }
-                if let Some(kind) = kind {
-                    rebind_iterated_counter_kind(state, &mut iter_ability, kind);
-                }
-                &iter_ability
-            } else {
-                &ability
-            };
+            let iter_effective: &ResolvedAbility =
+                if member.is_some() || kind.is_some() || player_member.is_some() {
+                    iter_ability = (*ability).clone();
+                    // CR 608.2c + CR 109.5: the resumed repetition's player.
+                    if let Some(player) = player_member {
+                        iter_ability.set_scoped_player_recursive(player);
+                    }
+                    if per_object {
+                        // CR 608.2c: each repetition resolves the choice alone —
+                        // the following instruction belongs to the end of the
+                        // repetition, and the member keys the answer, not a
+                        // parent target.
+                        iter_ability.sub_ability = None;
+                    } else if let Some(member) = member {
+                        bind_iteration_member(&mut iter_ability, member);
+                    }
+                    if let Some(kind) = kind {
+                        rebind_iterated_counter_kind(state, &mut iter_ability, kind);
+                    }
+                    &iter_ability
+                } else {
+                    &ability
+                };
             let stack_depth_before_iteration = state.resolution_stack.capture_child_boundary();
             // CR 608.2c + CR 109.5: Drive the FULL chain (parent effect +
             // sub_ability + line-1660 continuation wiring) for each resumed
@@ -23721,16 +23719,13 @@ fn iterated_player_members(
     else {
         return None;
     };
-    let names_iterated_player = std::iter::successors(Some(effective), |node| {
-        node.sub_ability.as_deref()
-    })
-    .any(node_references_scoped_player);
+    let names_iterated_player =
+        std::iter::successors(Some(effective), |node| node.sub_ability.as_deref())
+            .any(node_references_scoped_player);
     if ability.player_scope.is_some() || !names_iterated_player {
         return None;
     }
-    Some(crate::game::quantity::player_count_matching_ids_for_ability(
-        state, filter, effective,
-    ))
+    Some(crate::game::quantity::player_count_matching_ids_for_ability(state, filter, effective))
 }
 
 /// CR 608.2c: whether the repeated chain reads the iterated target — in its
@@ -24689,8 +24684,7 @@ fn optional_instruction_is_infeasible(
                 // CR 608.2d: an untargeted free public-zone pick with nothing
                 // castable is impossible whatever follows it, so an "If you do"
                 // rider (Jarsyl, Dark Age Scion) does not run on a no-op.
-                if let Some(true) = cast_from_zone::public_pick_eligible_is_empty(state, ability)
-                {
+                if let Some(true) = cast_from_zone::public_pick_eligible_is_empty(state, ability) {
                     return true;
                 }
                 // CR 406.6 + CR 607.2a + CR 608.2d (issue #10325): "the exiled card" with
@@ -70137,6 +70131,7 @@ mod tests {
                     }),
                     redirect_to: None,
                     redirect_amount: None,
+                    redirect_amount_dynamic: None,
                     redirect_object_filter: None,
                     recipient_object_filter: None,
                     redirect_lifetime: RedirectionLifetime::OneOpportunity,

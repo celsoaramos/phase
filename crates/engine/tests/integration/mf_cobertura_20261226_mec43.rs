@@ -12015,3 +12015,107 @@ fn atalya_reads_without_gaps() {
         Vec::<String>::new()
     );
 }
+
+const HAZDUHR: &str = "{X}, {T}: The next X damage that would be dealt this turn to target white creature you control is dealt to Hazduhr instead.";
+
+/// Answers X, the declared target and priority until the stack is empty.
+fn drive_x_and_target(runner: &mut GameRunner, x: u32, target: ObjectId) -> Vec<ObjectId> {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut offered = Vec::new();
+    for _ in 0..20 {
+        let state = runner.state();
+        let action = match &state.waiting_for {
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: x },
+            WaitingFor::TargetSelection { target_slots, .. } => {
+                offered = target_slots
+                    .iter()
+                    .flat_map(|slot| slot.legal_targets.iter())
+                    .filter_map(|t| match t {
+                        TargetRef::Object(o) => Some(*o),
+                        TargetRef::Player(_) => None,
+                    })
+                    .collect();
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(target)),
+                }
+            }
+            WaitingFor::Priority { .. } if state.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    offered
+}
+
+/// P0 controls Hazduhr (2/5), two white creatures and a red 2/4; it activates
+/// Hazduhr for X = 2 on the white creature, then Lightning Bolts it.
+/// Returns (runner, Hazduhr, white, red, objects offered as targets).
+fn hazduhr_run(x: u32) -> (GameRunner, ObjectId, ObjectId, ObjectId, Vec<ObjectId>) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::CastPaymentMode;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let hazduhr = sc
+        .add_creature_from_oracle(P0, "Hazduhr the Abbot", 2, 5, HAZDUHR)
+        .id();
+    let white = sc
+        .add_creature(P0, "White Acolyte", 2, 4)
+        .with_color(vec![ManaColor::White])
+        .id();
+    let red = sc
+        .add_creature(P0, "Red Grunt", 2, 4)
+        .with_color(vec![ManaColor::Red])
+        .id();
+    // A second white creature keeps the target choice a real prompt.
+    sc.add_creature(P0, "White Squire", 1, 1)
+        .with_color(vec![ManaColor::White]);
+    let bolt = sc.add_bolt_to_hand(P0);
+    sc.with_mana_pool(P0, colorless_pool(x as usize));
+    let mut runner = sc.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: hazduhr,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Hazduhr activated");
+    let offered = drive_x_and_target(&mut runner, x, white);
+    let card_id = runner.state().objects[&bolt].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: bolt,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Bolt cast");
+    drive_x_and_target(&mut runner, 0, white);
+    (runner, hazduhr, white, red, offered)
+}
+
+/// CR 614.9 + CR 107.3a: X = 2 — of the Bolt's 3 damage to the white
+/// creature, the next 2 are dealt to Hazduhr and the third stays.
+#[test]
+fn hazduhr_takes_the_next_x_damage_dealt_to_the_white_creature() {
+    let (runner, hazduhr, white, red, offered) = hazduhr_run(2);
+    assert!(offered.contains(&white));
+    assert!(
+        !offered.contains(&red),
+        "a nonwhite creature is not a legal target"
+    );
+    let state = runner.state();
+    assert_eq!(state.objects[&hazduhr].damage_marked, 2);
+    assert_eq!(state.objects[&white].damage_marked, 1);
+}
+
+#[test]
+fn hazduhr_with_x_zero_redirects_nothing() {
+    // Control: X = 0 leaves all 3 damage on the white creature.
+    let (runner, hazduhr, white, _, _) = hazduhr_run(0);
+    let state = runner.state();
+    assert_eq!(state.objects[&hazduhr].damage_marked, 0);
+    assert_eq!(state.objects[&white].damage_marked, 3);
+}

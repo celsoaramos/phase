@@ -2,6 +2,7 @@ use crate::game::ability_utils::damage_replacement_target_role_legality;
 use crate::game::effects::choose_damage_source;
 use crate::game::effects::prevent_damage::resolve_source_filter;
 use crate::game::game_object::AttachTarget;
+use crate::game::quantity::resolve_quantity_with_targets;
 use crate::game::targeting;
 use crate::types::ability::{
     damage_replacement_target_roles, DamageRedirectTarget, DamageReplacementTargetRole, Effect,
@@ -43,6 +44,7 @@ pub fn resolve(
         modification,
         redirect_to,
         redirect_amount,
+        redirect_amount_dynamic,
         recipient_object_filter,
         redirect_lifetime,
         mode,
@@ -54,6 +56,7 @@ pub fn resolve(
             modification,
             redirect_to,
             redirect_amount,
+            redirect_amount_dynamic,
             // `redirect_object_filter` is consumed by the targeting layer
             // (`ability_utils::collect_target_slots`), not the resolver — the
             // resolved object arrives via `ability.targets`.
@@ -68,6 +71,7 @@ pub fn resolve(
             modification.clone(),
             *redirect_to,
             *redirect_amount,
+            redirect_amount_dynamic.clone(),
             recipient_object_filter.clone(),
             *redirect_lifetime,
             mode.clone(),
@@ -395,6 +399,18 @@ pub fn resolve(
             };
             // CR 614.5 vs CR 611.2a: preserve the amount and lifetime while
             // storing the concrete destination for the damage-time applier.
+            // CR 614.9 + CR 107.3a: a variable cap ("the next X damage") is
+            // snapshotted now, from the announced X, into a static `Next(n)`
+            // depleting cap — the same reading as `PreventDamage`'s dynamic
+            // shield. `resolve_quantity_with_targets` is the resolver that
+            // reads the ability's announced X.
+            let redirect_amount = match &redirect_amount_dynamic {
+                Some(expr) => {
+                    let n = resolve_quantity_with_targets(state, expr, ability);
+                    Some(PreventionAmount::Next(u32::try_from(n.max(0)).unwrap_or(0)))
+                }
+                None => redirect_amount,
+            };
             shield = shield.redirection_shield(
                 runtime_recipient,
                 redirect_amount.unwrap_or(PreventionAmount::All),
@@ -700,6 +716,7 @@ mod tests {
                 modification: Some(DamageModification::Double),
                 redirect_to: None,
                 redirect_amount: None,
+                redirect_amount_dynamic: None,
                 redirect_object_filter: None,
                 recipient_object_filter: None,
             },
@@ -812,6 +829,7 @@ mod tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::Controller),
                 redirect_amount: None,
+                redirect_amount_dynamic: None,
                 redirect_object_filter: None,
                 recipient_object_filter: None,
             },
@@ -865,6 +883,7 @@ mod tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::Controller),
                 redirect_amount: None,
+                redirect_amount_dynamic: None,
                 redirect_object_filter: None,
                 recipient_object_filter: None,
             },
@@ -923,6 +942,7 @@ mod tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::Controller),
                 redirect_amount: None,
+                redirect_amount_dynamic: None,
                 redirect_object_filter: None,
                 recipient_object_filter: None,
             },
@@ -991,6 +1011,7 @@ mod tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::Controller),
                 redirect_amount: None,
+                redirect_amount_dynamic: None,
                 redirect_object_filter: None,
                 recipient_object_filter: None,
             },
@@ -1064,6 +1085,7 @@ mod tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::ChosenTarget),
                 redirect_amount: Some(PreventionAmount::Next(1)),
+                redirect_amount_dynamic: None,
                 redirect_object_filter: Some(TargetFilter::Typed(
                     crate::types::ability::TypedFilter::creature(),
                 )),
@@ -1193,6 +1215,7 @@ mod tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::ChosenTarget),
                 redirect_amount: None,
+                redirect_amount_dynamic: None,
                 redirect_object_filter: None,
                 recipient_object_filter: None,
             },
@@ -1342,6 +1365,7 @@ mod tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::ChosenTarget),
                 redirect_amount: None,
+                redirect_amount_dynamic: None,
                 redirect_object_filter: None,
                 recipient_object_filter: None,
             },
@@ -1391,6 +1415,7 @@ mod tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::Controller),
                 redirect_amount: None,
+                redirect_amount_dynamic: None,
                 redirect_object_filter: None,
                 recipient_object_filter: None,
             },
@@ -1439,6 +1464,7 @@ mod tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::ChosenTarget),
                 redirect_amount: None,
+                redirect_amount_dynamic: None,
                 redirect_object_filter: Some(TargetFilter::Typed(
                     crate::types::ability::TypedFilter::default()
                         .with_type(crate::types::ability::TypeFilter::Creature),
@@ -1501,6 +1527,7 @@ mod tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::ChosenTarget),
                 redirect_amount: Some(PreventionAmount::Next(1)),
+                redirect_amount_dynamic: None,
                 redirect_object_filter: Some(TargetFilter::Typed(
                     crate::types::ability::TypedFilter::creature(),
                 )),
@@ -1591,6 +1618,7 @@ mod tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::Controller),
                 redirect_amount: None,
+                redirect_amount_dynamic: None,
                 redirect_object_filter: None,
                 recipient_object_filter: None,
             },
@@ -1712,6 +1740,7 @@ mod tests {
                 modification: Some(DamageModification::Double),
                 redirect_to: None,
                 redirect_amount: None,
+                redirect_amount_dynamic: None,
                 redirect_object_filter: None,
                 recipient_object_filter: None,
             },
@@ -1792,6 +1821,7 @@ mod tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::ChosenTarget),
                 redirect_amount: None,
+                redirect_amount_dynamic: None,
                 redirect_object_filter: Some(TargetFilter::Typed(
                     crate::types::ability::TypedFilter::default()
                         .with_type(crate::types::ability::TypeFilter::Creature),
@@ -1858,6 +1888,7 @@ mod tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::ChosenTarget),
                 redirect_amount: Some(PreventionAmount::Next(2)),
+                redirect_amount_dynamic: None,
                 redirect_object_filter: Some(TargetFilter::Any),
                 recipient_object_filter: None,
             },
@@ -1991,6 +2022,7 @@ mod tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::Controller),
                 redirect_amount: None,
+                redirect_amount_dynamic: None,
                 redirect_object_filter: None,
                 recipient_object_filter: Some(TargetFilter::Typed(
                     crate::types::ability::TypedFilter::default()
@@ -2107,6 +2139,7 @@ mod tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::ChosenTarget),
                 redirect_amount: Some(PreventionAmount::Next(2)),
+                redirect_amount_dynamic: None,
                 redirect_object_filter: Some(TargetFilter::Typed(
                     crate::types::ability::TypedFilter::creature(),
                 )),

@@ -2378,23 +2378,30 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             modification,
             redirect_to: _,
             redirect_amount: _,
+            redirect_amount_dynamic,
             redirect_object_filter,
             recipient_object_filter,
             redirect_lifetime: _,
             mode: _,
-        } => [
-            source_filter,
-            redirect_object_filter,
-            recipient_object_filter,
-        ]
-        .into_iter()
-        .flatten()
-        .fold(
-            modification.as_ref().map_or(Axes::CONSERVATIVE, |m| {
-                Axes::CONSERVATIVE.or(scan_damage_modification(m, mode))
-            }),
-            |acc, f| acc.or(scan_target_filter(f, target_ctx, mode)),
-        ),
+        } => {
+            let acc = [
+                source_filter,
+                redirect_object_filter,
+                recipient_object_filter,
+            ]
+            .into_iter()
+            .flatten()
+            .fold(
+                modification.as_ref().map_or(Axes::CONSERVATIVE, |m| {
+                    Axes::CONSERVATIVE.or(scan_damage_modification(m, mode))
+                }),
+                |acc, f| acc.or(scan_target_filter(f, target_ctx, mode)),
+            );
+            match redirect_amount_dynamic {
+                Some(x) => acc.or(scan_quantity_expr(x, mode)),
+                None => acc,
+            }
+        }
         Effect::CreateDrawReplacement {
             replacement_effect, ..
         } => ability_definition_axes(replacement_effect, mode),

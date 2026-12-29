@@ -30416,6 +30416,14 @@ pub enum Effect {
         /// matching event, leaving the remainder on the original recipient.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         redirect_amount: Option<PreventionAmount>,
+        /// CR 614.9 + CR 107.3a: a variable redirect cap ("the next X damage
+        /// that would be dealt … is dealt to … instead" — Hazduhr the Abbot).
+        /// When set, it is resolved as the effect is created and overrides the
+        /// placeholder in `redirect_amount` with a static `Next(n)` cap,
+        /// mirroring `PreventDamage::amount_dynamic`. `None` for fixed and
+        /// whole-event redirections.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        redirect_amount_dynamic: Option<QuantityExpr>,
         /// CR 115.1: The redirect recipient's target filter for the
         /// `ChosenTarget` form ("...deals that damage to target creature
         /// instead" — Soltari Guerrillas; "...is dealt to any target instead" —

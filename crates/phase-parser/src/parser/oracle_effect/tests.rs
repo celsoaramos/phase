@@ -96445,6 +96445,7 @@ fn chain_reader_walk_finds_population_family_readers() {
             modification: None,
             redirect_to: Some(crate::types::ability::DamageRedirectTarget::ChosenTarget),
             redirect_amount: None,
+            redirect_amount_dynamic: None,
             redirect_object_filter: None,
             recipient_object_filter: None,
             redirect_lifetime: Default::default(),
