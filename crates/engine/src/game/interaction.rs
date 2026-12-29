@@ -2632,6 +2632,10 @@ fn mana_payment_direct_actions(
                 ConvokeMode::Waterbend => super::casting::waterbend_taps_remaining(state, player),
                 ConvokeMode::Convoke | ConvokeMode::Improvise | ConvokeMode::Delve => 0,
             };
+            // CR 702.51a + CR 702.126a: no tap past the mana the cost asks for.
+            let pays =
+                |mana_type| super::casting::convoke_tap_has_mana_to_pay(state, player, mana_type);
+            let generic_left = pays(ManaType::Colorless);
             for object_id in &state.battlefield {
                 let Some(object) = state.objects.get(object_id) else {
                     continue;
@@ -2648,14 +2652,17 @@ fn mana_payment_direct_actions(
                             ConvokeMode::Convoke,
                         ) =>
                     {
-                        actions.push(GameAction::TapForConvoke {
-                            object_id: *object_id,
-                            mana_type: ManaType::Colorless,
-                        });
+                        if generic_left {
+                            actions.push(GameAction::TapForConvoke {
+                                object_id: *object_id,
+                                mana_type: ManaType::Colorless,
+                            });
+                        }
                         actions.extend(object.color.iter().filter_map(|color| {
                             if cost_shards.is_some_and(|shards| {
                                 !shards.iter().any(|shard| shard.contributes_to(*color))
-                            }) {
+                            }) || !pays(super::mana_sources::mana_color_to_type(color))
+                            {
                                 None
                             } else {
                                 Some(GameAction::TapForConvoke {
@@ -2685,7 +2692,7 @@ fn mana_payment_direct_actions(
                             object,
                             player,
                             ConvokeMode::Improvise,
-                        ) =>
+                        ) && generic_left =>
                     {
                         actions.push(GameAction::TapForConvoke {
                             object_id: *object_id,

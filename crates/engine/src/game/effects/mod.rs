@@ -13430,6 +13430,7 @@ fn effect_fields_read_filter_population(
                     EachDamageRecipient::OtherBatchSource { source_filters } => {
                         source_filters.iter().any(|filter| has_filter(filter))
                     }
+                    EachDamageRecipient::Players(players) => has_player(players),
                     EachDamageRecipient::EachController => false,
                 }
         }

@@ -4572,24 +4572,53 @@ fn has_exile_cast_permission(
 fn own_exile_cast_permission(state: &GameState, obj: &GameObject, player: PlayerId) -> bool {
     obj.zone == Zone::Exile
         && obj.owner == player
-        && active_static_definitions(state, obj).any(|definition| {
-            matches!(
-                definition.mode,
-                StaticMode::GraveyardCastPermission {
-                    play_mode: CardPlayMode::Cast,
-                    frequency: CastFrequency::Unlimited,
-                    extra_cost: None,
-                    enters_with_counter: None,
-                    enter_tapped: crate::types::zones::EtbTapState::Unspecified,
-                    graveyard_destination_replacement: None,
-                    required_cast_keyword: None,
-                    pool: GraveyardPermissionPool::OwnGraveyard,
-                    cast_limit: PermissionCastLimit::Unlimited,
-                    mana_spend_permission: None,
-                    ref enters_modifications,
-                } if enters_modifications.is_empty()
-            ) && matches!(definition.affected, Some(TargetFilter::SelfRef))
-        })
+        && (active_static_definitions(state, obj).any(is_own_exile_cast_static)
+            || granted_own_exile_cast_static(state, obj, player))
+}
+
+fn is_own_exile_cast_static(definition: &StaticDefinition) -> bool {
+    matches!(
+        definition.mode,
+        StaticMode::GraveyardCastPermission {
+            play_mode: CardPlayMode::Cast,
+            frequency: CastFrequency::Unlimited,
+            extra_cost: None,
+            enters_with_counter: None,
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+            graveyard_destination_replacement: None,
+            required_cast_keyword: None,
+            pool: GraveyardPermissionPool::OwnGraveyard,
+            cast_limit: PermissionCastLimit::Unlimited,
+            mana_spend_permission: None,
+            ref enters_modifications,
+        } if enters_modifications.is_empty()
+    ) && matches!(definition.affected, Some(TargetFilter::SelfRef))
+}
+
+/// CR 611.2a + CR 611.2c: the same ability gained from a resolved effect ("Creature
+/// cards exiled this way gain \"You may cast this card from exile as long as you
+/// control a Lukka planeswalker.\""). The layer pass installs no ability on a card in
+/// exile, so the grant is read from its continuous effect, for the card it was made to
+/// (CR 400.7) and while its own condition holds (CR 109.5: "you" is the card's owner).
+fn granted_own_exile_cast_static(state: &GameState, obj: &GameObject, player: PlayerId) -> bool {
+    state.transient_continuous_effects.iter().any(|effect| {
+        matches!(effect.affected, TargetFilter::SpecificObject { id } if id == obj.id)
+            && super::layers::transient_effect_is_live(state, effect)
+            && effect.affected_recipient.is_some_and(|recipient| {
+                recipient == crate::types::identifiers::ObjectIncarnationRef::from_object(obj)
+            })
+            && effect.modifications.iter().any(|modification| {
+                matches!(
+                    modification,
+                    ContinuousModification::GrantStaticAbility { definition }
+                        if is_own_exile_cast_static(definition)
+                            && definition.active_zones.contains(&Zone::Exile)
+                            && definition.condition.as_ref().is_none_or(|condition| {
+                                super::layers::evaluate_condition(state, condition, player, obj.id)
+                            })
+                )
+            })
+    })
 }
 
 /// CR 305.9 + CR 300.2a: an object that is both a land and another card type can be
@@ -20231,6 +20260,19 @@ fn adventure_face_choice_offered_from_zone(
     }
     cast_face_choice_offered_from_zone(state, obj)
         || graveyard_adventure_face_offered(state, obj, player)
+        // CR 715.3 + CR 601.2a: "you may play that card" from exile (Prosper,
+        // Tome-Bound) lets the player cast the card as either face. A card exiled by
+        // its own resolved Adventure carries no such permission and stays a
+        // permanent spell only (CR 715.3d).
+        || (obj.zone == Zone::Exile
+            && play_from_exile_permission_source(
+                state,
+                obj,
+                player,
+                state.turn_number,
+                Some(CardPlayMode::Cast),
+            )
+            .is_some())
         || (obj.zone == Zone::Library
             && (top_of_library_grant_for_object(state, player, obj.id, CardPlayMode::Cast)
                 .is_some()
@@ -31656,6 +31698,55 @@ pub(crate) fn waterbend_taps_remaining(state: &GameState, player: PlayerId) -> u
             p.mana_pool.count_where(|unit| unit.is_convoke_payment())
         });
     generic.saturating_sub(u32::try_from(markers).unwrap_or(u32::MAX))
+}
+
+/// CR 702.51a + CR 702.126a: a permanent is tapped "for each" mana of the spell's
+/// total cost — generic mana for a colorless marker, a colored pip for a marker of
+/// its color — so a tap past what the cost asks for pays nothing and isn't allowed.
+/// `true` when one more marker of `mana_type` still has mana to stand in for. An
+/// unlocked cost (an unchosen X, or no mana cost at hand) caps nothing.
+pub(crate) fn convoke_tap_has_mana_to_pay(
+    state: &GameState,
+    player: PlayerId,
+    mana_type: ManaType,
+) -> bool {
+    let Some(ManaCost::Cost { shards, generic }) =
+        state.pending_cast.as_deref().map(|pending| &pending.cost)
+    else {
+        return true;
+    };
+    if shards.contains(&ManaCostShard::X) {
+        return true;
+    }
+    let capacity = match super::mana_sources::mana_type_to_color(mana_type) {
+        Some(color) => shards
+            .iter()
+            .filter(|shard| shard.contributes_to(color))
+            .count(),
+        // CR 107.4e: a two-brid pip can be paid with two generic mana.
+        None => {
+            let two_brid = |shard: &&ManaCostShard| {
+                matches!(
+                    shard,
+                    ManaCostShard::TwoWhite
+                        | ManaCostShard::TwoBlue
+                        | ManaCostShard::TwoBlack
+                        | ManaCostShard::TwoRed
+                        | ManaCostShard::TwoGreen
+                )
+            };
+            *generic as usize + 2 * shards.iter().filter(two_brid).count()
+        }
+    };
+    let markers = state
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .map_or(0, |p| {
+            p.mana_pool
+                .count_where(|unit| unit.is_convoke_payment() && unit.color == mana_type)
+        });
+    markers < capacity
 }
 
 /// CR 701.67a + CR 118.3a: Remove the markers whose taps paid part of an

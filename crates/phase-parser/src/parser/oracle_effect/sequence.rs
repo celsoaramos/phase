@@ -7761,6 +7761,7 @@ pub(super) fn apply_clause_continuation(
     match continuation {
         ContinuationAst::SearchDestination {
             destination,
+            or_destination,
             enter_tapped,
             enters_under,
             reveal,
@@ -7843,6 +7844,15 @@ pub(super) fn apply_clause_continuation(
                 face_down_profile: None,
                 enters_modified_if: None,
             };
+            // CR 608.2d: "put it into your hand or graveyard" — the zone is chosen
+            // while the ability resolves, after the card is found and revealed.
+            if let Some(alternative) = or_destination {
+                defs.push(AbilityDefinition::new(
+                    kind,
+                    search_delivery_choice(kind, put_effect, [destination, alternative]),
+                ));
+                return;
+            }
             let mut change_zone = AbilityDefinition::new(kind, put_effect);
             if let Some(host) = attach_host {
                 change_zone.forward_result = true;
@@ -10411,6 +10421,39 @@ fn append_counter_riders_sub_abilities(
     cursor.sub_ability = Some(chain);
 }
 
+/// CR 608.2d + CR 701.23a: the found card's delivery as a choice between two
+/// zones. Each branch moves the card the search handed on (`ParentTarget`), so a
+/// search that found nothing offers no choice.
+fn search_delivery_choice(kind: AbilityKind, put: Effect, zones: [Zone; 2]) -> Effect {
+    let branches = zones
+        .into_iter()
+        .map(|zone| {
+            let mut put = put.clone();
+            if let Effect::ChangeZone {
+                destination,
+                target,
+                ..
+            } = &mut put
+            {
+                *destination = zone;
+                *target = TargetFilter::ParentTarget;
+            }
+            let mut branch = AbilityDefinition::new(kind, put);
+            branch.description = Some(match zone {
+                Zone::Hand => "Put it into your hand".to_string(),
+                Zone::Graveyard => "Put it into your graveyard".to_string(),
+                other => format!("Put it into {other:?}"),
+            });
+            branch
+        })
+        .collect();
+    Effect::ChooseOneOf {
+        chooser: PlayerFilter::Controller,
+        branches,
+        kind: crate::types::ability::ChooseOneOfKind::Ordinary,
+    }
+}
+
 fn apply_search_destination_to_ability_chain(
     ability: &mut AbilityDefinition,
     destination: Zone,
@@ -10979,6 +11022,7 @@ pub(super) fn parse_intrinsic_continuation_ast(
             let destination = super::search::parse_search_delivery_destination(&full_lower)?;
             Some(ContinuationAst::SearchDestination {
                 destination,
+                or_destination: super::search::parse_search_or_destination(&full_lower),
                 enter_tapped,
                 // CR 110.2a: the SAME span (`full_lower`) as the
                 // single-literal `scan_contains` this replaces — no widening.

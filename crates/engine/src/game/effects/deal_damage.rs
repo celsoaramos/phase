@@ -7979,7 +7979,9 @@ fn resolve_each_source_deals_damage_portions(
                 .then_some(*id)
             })
             .collect(),
-        EachDamageRecipient::Shared(_) | EachDamageRecipient::EachController => {
+        EachDamageRecipient::Shared(_)
+        | EachDamageRecipient::EachController
+        | EachDamageRecipient::Players(_) => {
             let resolved_sources =
                 crate::game::effects::resolved_object_filter(state, ability, sources);
             let filter_ctx = filter::FilterContext::from_ability(ability);
@@ -8000,6 +8002,19 @@ fn resolve_each_source_deals_damage_portions(
     let shared_recipients = match recipient {
         EachDamageRecipient::Shared(filter) => {
             resolve_effect_recipients(state, ability, filter, false)
+        }
+        // CR 120.1 + CR 616.1: "each opponent" is read once for the whole batch,
+        // in APNAP order so simultaneous replacement choices are asked that way.
+        EachDamageRecipient::Players(player_filter) => {
+            let named = crate::game::effects::speed_effects::players_for_filter(
+                state,
+                player_filter,
+                ability,
+            );
+            players_in_apnap_order(state)
+                .filter(|player| !player.is_eliminated && named.contains(&player.id))
+                .map(|player| TargetRef::Player(player.id))
+                .collect()
         }
         EachDamageRecipient::EachController | EachDamageRecipient::OtherBatchSource { .. } => {
             Vec::new()
@@ -8036,7 +8051,7 @@ fn resolve_each_source_deals_damage_portions(
             &ability.trigger_source,
         );
         match recipient {
-            EachDamageRecipient::Shared(_) => {
+            EachDamageRecipient::Shared(_) | EachDamageRecipient::Players(_) => {
                 for recip in &shared_recipients {
                     entries.push((source_id, ctx.clone(), recip.clone(), amt));
                 }
