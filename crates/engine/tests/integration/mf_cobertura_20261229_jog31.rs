@@ -2770,3 +2770,87 @@ fn armored_skyhunter_declined_put_bottoms_all_six() {
     assert_eq!(library.len(), 7);
     assert_eq!(library.first(), Some(&seventh));
 }
+
+// ---------------------------------------------------------------------------
+// Velomachus Lorehold
+// ---------------------------------------------------------------------------
+
+const VELOMACHUS: &str = "Flying, vigilance, haste\n\
+Whenever Velomachus Lorehold attacks, look at the top seven cards of your library. You may cast \
+an instant or sorcery spell with mana value less than or equal to Velomachus Lorehold's power \
+from among them without paying its mana cost. Put the rest on the bottom of your library in a \
+random order.";
+
+/// P0's library is (top first) a mana value 3 "You gain 3 life." instant, six
+/// more cards and an eighth card. Velomachus (5/5) attacks; P0 casts the
+/// instant (if `cast`). Returns (P0's life, library, the eighth card).
+fn velomachus(cast: bool) -> (i32, Vec<ObjectId>, ObjectId) {
+    let mut sc = GameScenario::new_n_player(3, 65);
+    sc.at_phase(Phase::PreCombatMain);
+    let velomachus = sc
+        .add_creature(P0, "Velomachus Lorehold", 5, 5)
+        .from_oracle_text_with_keywords(&["flying", "vigilance", "haste"], VELOMACHUS)
+        .id();
+    let eighth = sc.add_card_to_library_top(P0, "Oitava");
+    for i in 0..6 {
+        sc.add_card_to_library_top(P0, &format!("Carta {i}"));
+    }
+    let instant = sc
+        .add_spell_to_library_top(P0, "Alívio", true)
+        .with_mana_cost(ManaCost::generic(3))
+        .from_oracle_text("You gain 3 life.")
+        .id();
+    let mut runner = sc.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(velomachus, AttackTarget::Player(P1))])
+        .expect("P0 attacks");
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::OptionalEffectChoice { .. } => act(
+                &mut runner,
+                GameAction::DecideOptionalEffect { accept: cast },
+            ),
+            WaitingFor::EffectZoneChoice { .. } => act(
+                &mut runner,
+                GameAction::SelectCards {
+                    cards: if cast { vec![instant] } else { vec![] },
+                },
+            ),
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(&mut runner, action);
+            }
+        }
+    }
+    let state = runner.state();
+    (
+        state.players[0].life,
+        state.players[0].library.iter().copied().collect(),
+        eighth,
+    )
+}
+
+/// CR 608.2g + CR 401.4: the instant is cast and resolves; the six other
+/// looked-at cards go to the bottom, so the eighth card is now on top.
+#[test]
+fn velomachus_casts_from_among_the_seven_and_bottoms_the_rest() {
+    let (life, library, eighth) = velomachus(true);
+    assert_eq!(life, 23);
+    assert_eq!(library.len(), 7);
+    assert_eq!(library.first(), Some(&eighth));
+}
+
+/// CR 401.4: declining the cast sends all seven looked-at cards to the bottom.
+#[test]
+fn velomachus_declined_cast_bottoms_all_seven() {
+    let (life, library, eighth) = velomachus(false);
+    assert_eq!(life, 20);
+    assert_eq!(library.len(), 8);
+    assert_eq!(library.first(), Some(&eighth));
+}
