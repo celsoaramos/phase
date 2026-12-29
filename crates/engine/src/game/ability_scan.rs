@@ -5009,6 +5009,7 @@ fn scan_ability_condition(x: &AbilityCondition, mode: ScanMode) -> Axes<'_> {
             that_player: false,
         },
         AbilityCondition::SourceLacksKeyword { keyword: _ } => Axes::NONE,
+        AbilityCondition::SourceStatBecameThisWay { stat: _, value: _ } => Axes::NONE,
         AbilityCondition::ScopedPlayerMatches { filter } => {
             let mut acc = Axes::THAT_PLAYER;
             acc = acc.or(scan_player_filter(filter, mode));

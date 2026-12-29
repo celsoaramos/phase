@@ -119,6 +119,8 @@ mod mf_flags_1226d;
 mod mf_flags_1226e;
 mod mf_flags_1227;
 mod mf_flags_1227c;
+mod mf_flags_1227d;
+mod mf_flags_1228c;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -348,6 +350,11 @@ fn assess_candidate(ctx: &PolicyContext<'_>) -> GateDecision {
         GameAction::ChooseTarget {
             target: Some(target),
         } => {
+            // 28/12/2026 ("jogada ruim do robô" 62112580): an optional fight that only
+            // loses the robot's creature. Proof-backed; fails open.
+            if mf_flags_1228c::throws_the_fighter_away(ctx, target) {
+                return GateDecision::Reject;
+            }
             if let Some(rejection) = reject_futile_target(ctx, target) {
                 return rejection;
             }
@@ -1796,6 +1803,11 @@ fn reject_futile_target(ctx: &PolicyContext<'_>, target: &TargetRef) -> Option<G
     }
     // 27/12/2026 (flag 3d54d9de): the same for Skullclamp, while another host gains.
     if mf_flags_1227c::reject_target(ctx, target) {
+        return Some(GateDecision::Reject);
+    }
+    // 27/12/2026 (flag bbde4f0d): the weakest creature named as the source of a one-sided
+    // fight while another legal source kills something worth more.
+    if mf_flags_1227d::reject_source(ctx, target) {
         return Some(GateDecision::Reject);
     }
     // 09/12/2026 (flag 2e46b33e): a copied pure creature boon retargeted onto
