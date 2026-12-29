@@ -3940,7 +3940,10 @@ pub(super) fn try_parse_moved_card_subtype_attach_followup(
 }
 
 /// CR 705.2 + CR 608.2c: The head of an inline coin-flip outcome, "if you win
-/// the flip, " / "if you lose the flip, ", on lowercase text.
+/// the flip, " / "if you lose the flip, ", on lowercase text. The subject is the
+/// player who flipped: "you" when the controller flips, "they" when the flip
+/// was handed to another player ("that player flips a coin. If they lose the
+/// flip, ..." — Planar Chaos). Either way the outcome is that flip's result.
 ///
 /// This is the single grammar for that head. The chain splitter reads it to keep
 /// an outcome's whole sentence in one chunk, the chunk-loop coin fold reads it
@@ -3949,7 +3952,7 @@ pub(super) fn try_parse_moved_card_subtype_attach_followup(
 /// the three can never disagree about what opens an outcome.
 pub(super) fn parse_coin_flip_branch_head(input: &str) -> OracleResult<'_, CoinFlipResult> {
     delimited(
-        tag("if you "),
+        (tag("if "), alt((tag("you "), tag("they ")))),
         alt((
             value(CoinFlipResult::Won, tag("win the flip")),
             value(CoinFlipResult::Lost, tag("lose the flip")),

@@ -75925,6 +75925,16 @@ fn coin_flip_branch_head_grammar() {
         parse_coin_flip_branch_head("if you lose the flip, x"),
         Ok(("x", CoinFlipResult::Lost))
     );
+    // The flip handed to another player ("that player flips a coin") names its
+    // flipper "they" (Planar Chaos).
+    assert_eq!(
+        parse_coin_flip_branch_head("if they lose the flip, x"),
+        Ok(("x", CoinFlipResult::Lost))
+    );
+    assert_eq!(
+        parse_coin_flip_branch_head("if they win the flip, x"),
+        Ok(("x", CoinFlipResult::Won))
+    );
     assert_eq!(
         try_parse_coin_flip_branch("If You Win The Flip, Exile ~"),
         Some((CoinFlipResult::Won, "Exile ~"))
@@ -75935,6 +75945,7 @@ fn coin_flip_branch_head_grammar() {
         "when you win the flip, x",
         "if you win the flip x",
         "if you won the flip, x",
+        "if that player loses the flip, x",
     ] {
         assert!(
             parse_coin_flip_branch_head(rejected).is_err(),
