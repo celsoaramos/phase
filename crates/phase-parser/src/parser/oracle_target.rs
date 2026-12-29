@@ -8002,6 +8002,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -23355,27 +23356,19 @@ mod tests {
     fn singular_creature_card_exiled_this_way_composes_exiled_by_source() {
         let (f, rest) = parse_target("target creature card exiled this way");
         assert_eq!(rest, "");
+        // CR 115.1 + CR 607.2a: the exile link is kept as the declared target's
+        // predicate, in exile, so the target is a card exiled this way.
         assert!(
-            f.references_exiled_by_source(),
-            "bare \"exiled this way\" must attach ExiledBySource, got {f:?}"
+            !f.is_context_ref(),
+            "a printed target is declared, got {f:?}"
         );
-        match f {
-            TargetFilter::And { filters } => {
-                assert!(
-                    filters.contains(&TargetFilter::ExiledBySource),
-                    "And must include ExiledBySource, got {filters:?}"
-                );
-                assert!(
-                    filters.iter().any(|inner| matches!(
-                        inner,
-                        TargetFilter::Typed(tf)
-                            if tf.type_filters.contains(&TypeFilter::Creature)
-                    )),
-                    "And must include a Typed creature filter, got {filters:?}"
-                );
-            }
-            other => panic!("expected And {{ Typed, ExiledBySource }}, got {other:?}"),
-        }
+        assert_eq!(
+            f,
+            TargetFilter::Typed(TypedFilter::creature().properties(vec![
+                FilterProp::InZone { zone: Zone::Exile },
+                FilterProp::ExiledWithSource,
+            ]))
+        );
     }
 
     // ── HasChosenName suffix (CR 201.2a + CR 201.4) ──
@@ -23512,14 +23505,14 @@ mod tests {
         // CR 406.6: Singular targeted form — composes typed filter with the
         // exile-link constraint via TargetFilter::And.
         let (f, rest) = parse_target("target creature card exiled with ~");
+        // CR 115.1 + CR 607.2a: under a printed "target" the exile link is
+        // the declared target's predicate, not the pile reference.
         assert_eq!(
             f,
-            TargetFilter::And {
-                filters: vec![
-                    TargetFilter::Typed(TypedFilter::creature()),
-                    TargetFilter::ExiledBySource,
-                ],
-            }
+            TargetFilter::Typed(TypedFilter::creature().properties(vec![
+                FilterProp::InZone { zone: Zone::Exile },
+                FilterProp::ExiledWithSource,
+            ]))
         );
         assert_eq!(rest.trim(), "");
     }
@@ -23561,14 +23554,14 @@ mod tests {
     #[test]
     fn target_creature_card_exiled_with_this_creature_produces_and_filter() {
         let (f, rest) = parse_target("target creature card exiled with this creature");
+        // CR 115.1 + CR 607.2a: under a printed "target" the exile link is
+        // the declared target's predicate, not the pile reference.
         assert_eq!(
             f,
-            TargetFilter::And {
-                filters: vec![
-                    TargetFilter::Typed(TypedFilter::creature()),
-                    TargetFilter::ExiledBySource,
-                ],
-            }
+            TargetFilter::Typed(TypedFilter::creature().properties(vec![
+                FilterProp::InZone { zone: Zone::Exile },
+                FilterProp::ExiledWithSource,
+            ]))
         );
         assert_eq!(rest.trim(), "");
     }

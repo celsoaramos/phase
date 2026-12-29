@@ -445,6 +445,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::IsCommander
         // CR 205.3m: reads the controller's COMMANDER, not whole-board population;
         // another object entering or leaving cannot change the commander's types.
@@ -1153,6 +1154,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::IsCommander
         // Unparsed leaf: evaluates fail-closed `false` for every object, so its
         // verdict can never be flipped by any layer.
+        | FilterProp::ExiledWithSource
         | FilterProp::Other { .. } => CharacteristicKinds::EMPTY,
     }
 }
@@ -1456,6 +1458,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::IsCommander
         // CR 205.3m: an entering object cannot perturb this — the commander's
         // creature types come from the deck-pool registration, not the board.
@@ -3581,6 +3584,7 @@ fn filter_prop_contains_input(
             | FilterProp::SameName
             | FilterProp::SameNameAsParentTarget
             | FilterProp::SameNameAsExiledBySource
+            | FilterProp::ExiledWithSource
             | FilterProp::NameMatchesAnyPermanent { .. }
             | FilterProp::IsCommander
             | FilterProp::SharesCreatureTypeWithCommander
@@ -4464,6 +4468,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
         | FilterProp::PrepareSpell
@@ -5092,6 +5097,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -7955,6 +7961,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -11382,6 +11389,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::SameName
             | FilterProp::SameNameAsParentTarget
             | FilterProp::SameNameAsExiledBySource
+            | FilterProp::ExiledWithSource
             | FilterProp::NameMatchesAnyPermanent { .. }
             | FilterProp::IsCommander
             | FilterProp::SharesCreatureTypeWithCommander
@@ -12050,6 +12058,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::NameMatchesAnyPermanent { .. }
         // CR 903.3d: An effect about casting a commander refers to a spell that is
         // a commander, but the spell-cast record path is not currently plumbed with
@@ -15992,6 +16001,10 @@ fn zone_change_record_matches_property(
         // over battlefield objects; a zone-change snapshot is not consulted for
         // "chosen this way" / "the rest" filters. Fail closed.
         | FilterProp::InTrackedSet { .. }
+        // CR 607.2a + CR 400.7: membership in the source's linked exile pile is
+        // a live link-store read of a card in exile; a zone-change snapshot does
+        // not carry it. Fail closed.
+        | FilterProp::ExiledWithSource
         | FilterProp::Other { .. } => false,
     }
 }
@@ -32884,6 +32897,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::SameName
             | FilterProp::SameNameAsParentTarget
             | FilterProp::SameNameAsExiledBySource
+            | FilterProp::ExiledWithSource
             | FilterProp::IsCommander
             | FilterProp::SharesCreatureTypeWithCommander
             | FilterProp::Other { .. } => false,

@@ -43556,3 +43556,242 @@ fn thought_stalker_otherwise_makes_the_opponent_discard() {
 fn thought_stalker_lost_life_discards_exactly_one_card() {
     assert_eq!(thought_stalker(true), (1, 2));
 }
+
+const DINO_DNA: &str = "Imprint — {1}, {T}: Exile target creature card from a graveyard. Activate only as a sorcery.\n{6}: Create a token that's a copy of target creature card exiled with this artifact, except it's a 6/6 green Dinosaur creature with trample. Activate only as a sorcery.";
+
+struct DinoBoard {
+    runner: GameRunner,
+    dna: ObjectId,
+    bear: ObjectId,
+    wolf: ObjectId,
+    stranger: ObjectId,
+}
+
+/// Dino DNA de P0; Urso e Lobo no cemitério de P1 são exilados pelo Imprint
+/// (duas ativações); "Estranho" está no exílio por outro motivo.
+fn dino_board() -> DinoBoard {
+    let mut s = GameScenario::new_n_player(2, 7);
+    s.at_phase(Phase::PreCombatMain);
+    let dna = s
+        .add_artifact_from_oracle(P0, "Dino DNA", DINO_DNA)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 3,
+        })
+        .id();
+    let bear = s.add_creature_to_graveyard(P1, "Urso", 2, 2).id();
+    let wolf = s.add_creature_to_graveyard(P1, "Lobo", 3, 3).id();
+    let stranger = s.add_creature_to_graveyard(P1, "Estranho", 4, 4).id();
+    let mut runner = s.build();
+    {
+        let st = runner.state_mut();
+        let mut events = Vec::new();
+        engine::game::zones::move_to_zone(st, stranger, Zone::Exile, &mut events);
+    }
+    for card in [bear, wolf] {
+        runner.state_mut().objects.get_mut(&dna).unwrap().tapped = false;
+        give_mana(&mut runner, 0, &[ManaType::Colorless]);
+        activate_choosing(&mut runner, dna, 0, card).expect("Imprint");
+        resolve_stack(&mut runner);
+        assert_eq!(runner.state().objects[&card].zone, Zone::Exile);
+    }
+    DinoBoard {
+        runner,
+        dna,
+        bear,
+        wolf,
+        stranger,
+    }
+}
+
+/// Ativa a habilidade `index` de `source` e escolhe `target` quando o motor
+/// pede o alvo; devolve os alvos legais oferecidos.
+fn activate_choosing(
+    runner: &mut GameRunner,
+    source: ObjectId,
+    index: usize,
+    target: ObjectId,
+) -> Result<Vec<TargetRef>, String> {
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index: index,
+            payment_mode: Default::default(),
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    let mut offered = Vec::new();
+    while let WaitingFor::TargetSelection { selection, .. } = &runner.state().waiting_for {
+        offered = selection.current_legal_targets.clone();
+        let wanted = TargetRef::Object(target);
+        if !offered.contains(&wanted) {
+            return Err(format!("alvo {target:?} ilegal: {offered:?}"));
+        }
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(wanted),
+            })
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    Ok(offered)
+}
+
+fn six_mana(runner: &mut GameRunner) {
+    give_mana(runner, 0, &[ManaType::Colorless; 6]);
+}
+
+fn dinosaur_tokens(runner: &GameRunner) -> Vec<(String, i32, i32)> {
+    let st = runner.state();
+    st.battlefield
+        .iter()
+        .map(|id| &st.objects[id])
+        .filter(|o| o.is_token)
+        .map(|o| {
+            (
+                o.name.clone(),
+                o.power.unwrap_or(0),
+                o.toughness.unwrap_or(0),
+            )
+        })
+        .collect()
+}
+
+/// CR 115.1 + CR 607.2a: o alvo de "target creature card exiled with this
+/// artifact" é escolhido ao ativar, entre os cards que o Dino DNA exilou (não o
+/// card exilado por outro motivo), e a ficha copia o card escolhido.
+#[test]
+fn dino_dna_targets_a_card_it_exiled_and_copies_that_card() {
+    let DinoBoard {
+        mut runner,
+        dna,
+        bear,
+        wolf,
+        stranger,
+    } = dino_board();
+    six_mana(&mut runner);
+    let offered = activate_choosing(&mut runner, dna, 1, wolf).expect("{6}");
+    assert!(offered.contains(&TargetRef::Object(bear)), "{offered:?}");
+    assert!(
+        !offered.contains(&TargetRef::Object(stranger)),
+        "{offered:?}"
+    );
+    resolve_stack(&mut runner);
+    assert_eq!(dinosaur_tokens(&runner), vec![("Lobo".to_string(), 6, 6)]);
+    let st = runner.state();
+    let token = st
+        .battlefield
+        .iter()
+        .map(|id| &st.objects[id])
+        .find(|o| o.is_token)
+        .expect("ficha");
+    assert!(token
+        .keywords
+        .contains(&engine::types::keywords::Keyword::Trample));
+}
+
+/// CR 608.2b: se o alvo deixa o exílio antes da resolução, a habilidade não
+/// faz nada (nenhum outro card exilado é copiado no lugar dele).
+#[test]
+fn dino_dna_does_nothing_when_its_target_left_exile() {
+    let DinoBoard {
+        mut runner,
+        dna,
+        bear,
+        wolf,
+        ..
+    } = dino_board();
+    six_mana(&mut runner);
+    activate_choosing(&mut runner, dna, 1, bear).expect("{6}");
+    {
+        let st = runner.state_mut();
+        let mut events = Vec::new();
+        engine::game::zones::move_to_zone(st, bear, Zone::Graveyard, &mut events);
+    }
+    resolve_stack(&mut runner);
+    assert!(dinosaur_tokens(&runner).is_empty());
+    assert_eq!(runner.state().objects[&wolf].zone, Zone::Exile);
+}
+
+const ESPERS_TO_MAGICITE: &str = "Exile each opponent's graveyard. When you do, choose up to one target creature card exiled this way. Create a token that's a copy of that card, except it's an artifact and it loses all other card types.";
+
+/// Três jogadores. P0 conjura Espers to Magicite; Urso (de P1) e Lobo (de P2)
+/// estão nos cemitérios e "Antigo" já estava no exílio por outro motivo. O
+/// gatilho reflexivo escolhe `pick` como alvo (se oferecido) e devolve os alvos
+/// oferecidos e as fichas criadas (nome, é criatura, é artefato).
+fn espers_to_magicite(pick: Option<&str>) -> (Vec<String>, Vec<(String, bool, bool)>) {
+    use engine::types::card_type::CoreType;
+    let mut s = GameScenario::new_n_player(3, 5);
+    s.at_phase(Phase::PreCombatMain);
+    let espers = s
+        .add_spell_to_hand_from_oracle(P0, "Espers to Magicite", true, ESPERS_TO_MAGICITE)
+        .with_mana_cost(free())
+        .id();
+    s.add_creature_to_graveyard(P1, "Urso", 2, 2);
+    s.add_creature_to_graveyard(P2, "Lobo", 3, 3);
+    let old = s.add_creature_to_graveyard(P1, "Antigo", 4, 4).id();
+    let mut runner = s.build();
+    {
+        let st = runner.state_mut();
+        let mut events = Vec::new();
+        engine::game::zones::move_to_zone(st, old, Zone::Exile, &mut events);
+    }
+    assert!(try_cast(&mut runner, espers), "conjura");
+    let mut offered = Vec::new();
+    for _ in 0..40 {
+        let st = runner.state();
+        let action = match st.waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { selection, .. }
+            | WaitingFor::TargetSelection { selection, .. } => {
+                offered = selection
+                    .current_legal_targets
+                    .iter()
+                    .filter_map(|t| match t {
+                        TargetRef::Object(id) => Some(st.objects[id].name.clone()),
+                        TargetRef::Player(_) => None,
+                    })
+                    .collect();
+                let chosen = pick.and_then(|name| {
+                    selection
+                        .current_legal_targets
+                        .iter()
+                        .find(|t| matches!(t, TargetRef::Object(id) if st.objects[id].name == name))
+                });
+                GameAction::ChooseTarget {
+                    target: chosen.cloned(),
+                }
+            }
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let tokens = st
+        .battlefield
+        .iter()
+        .map(|id| &st.objects[id])
+        .filter(|o| o.is_token)
+        .map(|o| {
+            (
+                o.name.clone(),
+                o.card_types.core_types.contains(&CoreType::Creature),
+                o.card_types.core_types.contains(&CoreType::Artifact),
+            )
+        })
+        .collect();
+    offered.sort();
+    (offered, tokens)
+}
+
+/// CR 603.12 + CR 115.1: o alvo do "When you do" é escolhido entre os cards
+/// exilados por esta mágica, não o card que já estava no exílio. (A ficha de
+/// "that card" ainda não sai: o "that card" lê o lote exilado, não o alvo; a
+/// carta segue parcial por isso.)
+#[test]
+fn espers_to_magicite_offers_only_cards_exiled_this_way() {
+    let (offered, _) = espers_to_magicite(Some("Lobo"));
+    assert_eq!(offered, vec!["Lobo".to_string(), "Urso".to_string()]);
+}

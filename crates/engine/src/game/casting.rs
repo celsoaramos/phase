@@ -1489,6 +1489,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -17788,6 +17789,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::SameName
                 | FilterProp::SameNameAsParentTarget
                 | FilterProp::SameNameAsExiledBySource
+                | FilterProp::ExiledWithSource
                 | FilterProp::NameMatchesAnyPermanent { .. }
                 | FilterProp::IsCommander
                 | FilterProp::SharesCreatureTypeWithCommander
@@ -41279,6 +41281,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
         | FilterProp::Other { .. } => false,

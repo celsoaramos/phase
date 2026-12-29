@@ -7431,3 +7431,49 @@ fn living_breakthrough_bans_the_mana_value_of_the_cast_spell() {
     );
     assert!(execute.sub_ability.is_none(), "{execute:#?}");
 }
+
+/// CR 115.1 + CR 607.2a: Dino DNA — "target creature card exiled with this
+/// artifact" is chosen as the ability is put on the stack: a typed target in
+/// exile restricted to the source's linked pile, not the pile reference read at
+/// resolution.
+#[test]
+fn dino_dna_targets_a_creature_card_exiled_with_it() {
+    use crate::types::ability::FilterProp;
+    use crate::types::zones::Zone;
+    let parsed = parse(
+        "Imprint — {1}, {T}: Exile target creature card from a graveyard. Activate only as a sorcery.\n{6}: Create a token that's a copy of target creature card exiled with this artifact, except it's a 6/6 green Dinosaur creature with trample. Activate only as a sorcery.",
+        "Dino DNA",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    assert_eq!(parsed.abilities.len(), 2, "{parsed:#?}");
+    let Effect::CopyTokenOf { target, .. } = &*parsed.abilities[1].effect else {
+        panic!("expected CopyTokenOf, got {:?}", parsed.abilities[1].effect);
+    };
+    assert!(!target.is_context_ref(), "{target:?}");
+    let TargetFilter::Typed(typed) = target else {
+        panic!("expected a typed target, got {target:?}");
+    };
+    assert!(typed.properties.contains(&FilterProp::ExiledWithSource));
+    assert!(typed
+        .properties
+        .contains(&FilterProp::InZone { zone: Zone::Exile }));
+}
+
+/// Control (Reflection Net): "a creature card exiled with this artifact" names
+/// no target, so it stays the pile reference chosen at resolution.
+#[test]
+fn reflection_net_copy_source_stays_a_resolution_choice() {
+    let parsed = parse(
+        "Flash\nWhen this artifact enters, exile target creature until this artifact leaves the battlefield.\n{2}: Target creature you control becomes a copy of a creature card exiled with this artifact. Activate only as a sorcery and only once.",
+        "Reflection Net",
+        &[crate::types::keywords::Keyword::Flash],
+        &["Artifact"],
+        &[],
+    );
+    let ability = parsed.abilities.last().expect("the copy ability");
+    let text = format!("{:?}", ability.effect);
+    assert!(text.contains("ExiledBySource"), "{text}");
+    assert!(!text.contains("ExiledWithSource"), "{text}");
+}
