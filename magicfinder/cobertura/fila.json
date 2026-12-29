@@ -1805,10 +1805,10 @@
   },
   {
    "carta": "Leori, Sparktouched Hunter",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 237,
-   "motivo": "Escolher um tipo de planeswalker e copiar habilidades de planeswalkers desse tipo até o fim do turno não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "lido e jogado: ao causar dano de combate a um jogador, escolhe um tipo de planeswalker; até o fim do turno, cada habilidade ativada de um planeswalker desse tipo é copiada; testes leori_copies_an_ability_of_a_planeswalker_of_the_chosen_type e leori_leaves_other_planeswalker_types_alone",
+   "branch": "card/mf-cobertura-20261229-cel59"
   },
   {
    "carta": "Dreams of Steel and Oil",
@@ -2147,10 +2147,10 @@
   },
   {
    "carta": "Mysterious Stranger",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 286,
-   "motivo": "'for each graveyard with an instant or sorcery card in it, exile target ...' (alvos por cemitério) e cópia aleatória não existem.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "lido e jogado: ao entrar, para cada cemitério com mágica instantânea ou feitiço, exila uma delas como alvo; se exilou duas ou mais, uma das exiladas é escolhida ao acaso, copiada e a cópia pode ser conjurada de graça (só a escolhida); testes mysterious_stranger_exiles_one_spell_per_graveyard_and_casts_a_random_copy e mysterious_stranger_copies_nothing_when_only_one_card_is_exiled",
+   "branch": "card/mf-cobertura-20261229-cel59"
   },
   {
    "carta": "Heirloom Epic",
@@ -2161,10 +2161,10 @@
   },
   {
    "carta": "Arna Kennerüd, Skycaptain",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 288,
-   "motivo": "Criar cópias de cada permanente anexado e anexá-las à criatura não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "lido e jogado: quando uma criatura modificada ataca, dobra cada tipo de marcador nela e, para cada permanente não ficha anexado, cria uma ficha cópia já anexada a ela; testes arna_doubles_counters_and_copies_each_attached_permanent e arna_copies_only_nontoken_attachments",
+   "branch": "card/mf-cobertura-20261229-cel59"
   },
   {
    "carta": "Feather, Radiant Arbiter",
@@ -5951,10 +5951,10 @@
   },
   {
    "carta": "Gandalf, Westward Voyager",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 17,
-   "motivo": "o escopo \"each opponent\" cobre a cadeia inteira (a cópia aconteceria por oponente), \"each opponent draws\" e \"choose new targets\" se perdem, além do quantificador sobre as cartas reveladas e do Otherwise; várias peças para uma carta",
-   "branch": "card/mf-cobertura-20261225-cel48"
+   "motivo": "lido e jogado: cada oponente revela o card do topo; se algum dos revelados tem um tipo de card em comum com a mágica, ela é copiada (pode escolher novos alvos) e cada oponente compra um card; senão o controlador compra um card, uma vez só; o Otherwise passa a ficar na primeira ação do resultado composto, regra que vale para todo \"If X, A and B. Otherwise, C.\"; testes gandalf_copies_the_spell_when_a_revealed_card_shares_its_type e gandalf_draws_one_card_when_no_revealed_card_shares_a_type",
+   "branch": "card/mf-cobertura-20261229-cel59"
   },
   {
    "carta": "Bounty of the Luxa",
@@ -7563,8 +7563,9 @@
   },
   {
    "carta": "Necromancy",
-   "estado": "bloqueada",
-   "motivo": "precisa de peça de motor: lembrar se a mágica foi conjurada fora do tempo de feitiço (sacrifício na próxima limpeza) e o encantamento que vira Aura com 'enchant creature put onto the battlefield with ~' ao entrar"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: conjurável como se tivesse lampejo; ao entrar vira Aura e devolve uma criatura de qualquer cemitério sob o controle de quem conjurou, anexada a ela; se sair, a criatura é sacrificada; conjurada fora do tempo de feitiço, é sacrificada no começo da limpeza seguinte; testes necromancy_at_sorcery_speed_keeps_the_creature, necromancy_at_instant_speed_is_sacrificed_at_the_next_cleanup e necromancy_leaving_takes_the_creature_with_it",
+   "branch": "card/mf-cobertura-20261229-cel59"
   },
   {
    "carta": "Chronicle of Victory",
@@ -7984,8 +7985,9 @@
   },
   {
    "carta": "Lightning Runner",
-   "estado": "bloqueada",
-   "motivo": "o upstream mantém a lacuna de propósito (teste lightning_runner_full_oracle_keeps_payment_compound_unsupported)"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: ao atacar ganha {E}{E}; pode pagar oito {E}; se pagar, desvira todas as criaturas e ganha uma fase de combate adicional depois desta; nada acontece se não pagar. A leitura do \"If you pay\" e a divisão em \", and after this phase\" vieram da mf-relatos-20261216-00, mesclada nesta branch; este bloco acrescenta os testes de motor lightning_runner_paid_energy_untaps_and_adds_a_combat_phase, lightning_runner_declined_payment_keeps_the_energy_and_the_turn e lightning_runner_without_eight_energy_adds_nothing",
+   "branch": "card/mf-cobertura-20261229-cel59"
   },
   {
    "carta": "Tangled Colony",
@@ -9633,9 +9635,9 @@
   },
   {
    "carta": "Living Breakthrough",
-   "estado": "bloqueada",
-   "motivo": "\"your opponents can't cast spells with the same mana value as that spell\": \"that spell\" é a mágica do gatilho, mas o parser liga a frase ao alvo da habilidade (que não existe), e o valor de mana precisa ser fixado quando a restrição é criada (CR 611.2c); só esta carta usa a construção",
-   "branch": "card/mf-cobertura-20261225-cel50"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: ao conjurar uma mágica, os oponentes não conjuram mágicas com o valor de mana dela até o próximo turno do controlador; \"that spell\" lê a mágica do gatilho e o valor é fixado quando a restrição é criada (CR 608.2h), valendo mesmo depois que a criatura sai do campo; testes living_breakthrough_bans_opponents_from_the_cast_spells_mana_value e living_breakthrough_ban_outlives_its_source",
+   "branch": "card/mf-cobertura-20261229-cel59"
   },
   {
    "carta": "Lich's Mirror",
@@ -10055,9 +10057,9 @@
   },
   {
    "carta": "Crooked Scales",
-   "estado": "bloqueada",
-   "motivo": "\"repeat this process\" junto do pagamento opcional de {3} a cada volta não é modelado: falta o laço com pagamento por volta",
-   "branch": "card/mf-cobertura-20261225-cel50"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: joga a moeda; se ganhar, destrói a criatura alvo do oponente; se perder, a criatura alvo do controlador é destruída, a não ser que ele pague {3} e repita o processo, a cada volta; testes crooked_scales_printed_text_lost_flip_repeats_while_the_payment_is_made, crooked_scales_paid_unless_cost_repeats_the_whole_flip e coin_outcome_and_repeat_this_process_closes_the_outcome",
+   "branch": "card/mf-cobertura-20261229-cel59"
   },
   {
    "carta": "Heart of Kiran",
