@@ -2580,7 +2580,9 @@ fn mark_independent_type_gated_counter_placements(defs: &mut [AbilityDefinition]
 /// instruction showed the player (CR 701.20e: a looked-at card is shown only to
 /// the specified player). The placement lowers as an imperative
 /// `PutAtLibraryPosition` over a `TrackedSet`; rebind it to a `DigSource::PriorLook`
-/// Dig that routes the looked-at set to the bottom via the shared ledger.
+/// Dig that routes the looked-at set to the bottom via the shared ledger. A top
+/// placement ("Then shuffle and put the last cards you looked at this way on top
+/// in any order") rebinds the same way, as the all-top split of that set.
 ///
 /// ADMISSION: only a WHOLE-SET instruction is rebound. The rewrite routes the
 /// entire private-look ledger to the rest destination, so it is faithful only
@@ -2602,14 +2604,14 @@ fn mark_independent_type_gated_counter_placements(defs: &mut [AbilityDefinition]
 /// rebound, the def's other fields are untouched.
 ///
 /// Returns true when the placement was rebound.
-fn bind_those_cards_bottom_to_prior_look(
+fn bind_those_cards_placement_to_prior_look(
     current: &mut AbilityDefinition,
     defs: &[AbilityDefinition],
     clause_text_lower: &str,
     env: &AssemblyEnv,
 ) -> bool {
     let Effect::PutAtLibraryPosition {
-        position: LibraryPosition::Bottom,
+        position: position @ (LibraryPosition::Top | LibraryPosition::Bottom),
         target: TargetFilter::TrackedSet { .. },
         arranger,
         ..
@@ -2617,6 +2619,7 @@ fn bind_those_cards_bottom_to_prior_look(
     else {
         return false;
     };
+    let to_top = *position == LibraryPosition::Top;
     // CR 608.2c + CR 701.20e: the rewrite places the WHOLE looked-at set, so it
     // is admitted only for whole-set grammar. See the ADMISSION note above.
     if !super::library_placement_puts_whole_noun_phrase_set(clause_text_lower) {
@@ -2642,20 +2645,27 @@ fn bind_those_cards_bottom_to_prior_look(
     // CR 608.2c: instructions are followed in the order written. A clause that
     // resolves between the look and this placement either is lookback-transparent
     // or breaks the anaphor's anchor.
-    if !defs[bound_index + 1..]
-        .iter()
-        .all(|d| clause_is_dig_lookback_transparent(&d.effect))
-    {
+    // CR 701.24b: "Then shuffle and put the last cards you looked at this way
+    // on top" (Lim-Dûl's Vault) shuffles every other card of that library and
+    // leaves the named cards to the placement, so the shuffle keeps them named.
+    if !defs[bound_index + 1..].iter().all(|d| {
+        clause_is_dig_lookback_transparent(&d.effect)
+            || (to_top && matches!(&*d.effect, Effect::Shuffle { .. }))
+    }) {
         return false;
     }
     let Effect::Dig {
         player: producer_player,
         source: DigSource::Library,
+        count: producer_count,
         ..
     } = &*defs[bound_index].effect
     else {
         return false;
     };
+    // CR 401.4 + CR 701.20e: a top placement is the degenerate all-top split of
+    // the looked-at pile, arranged by the player as the instruction says.
+    let rest_split_top_count = to_top.then(|| producer_count.clone());
     *current.effect = Effect::Dig {
         player: producer_player.clone(),
         count: QuantityExpr::Fixed { value: 0 },
@@ -2666,7 +2676,7 @@ fn bind_those_cards_bottom_to_prior_look(
         destination: None,
         rest_destination: Some(Zone::Library),
         rest_remainder: DigRestRemainder::Route,
-        rest_split_top_count: None,
+        rest_split_top_count,
         rest_order,
         reveal: false,
         enter_tapped: false,
@@ -2678,8 +2688,10 @@ fn bind_those_cards_bottom_to_prior_look(
         conditional_enter_with_counters: Vec::new(),
     };
     if current.description.is_none() {
-        current.description =
-            Some("Put those cards on the bottom of your library in any order".to_string());
+        let position = if to_top { "on top" } else { "on the bottom" };
+        current.description = Some(format!(
+            "Put those cards {position} of your library in any order"
+        ));
     }
     true
 }
@@ -4214,6 +4226,25 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         // boundary→link authority (`oracle_ir::ast::sub_link_after_boundary`),
         // which the referent walk in `oracle_effect::mod` also consults.
         def.sub_link = clause_ir.incoming_link(prev_boundary);
+        // CR 603.12 + CR 608.2c: each instance of a "for each <count>,
+        // <action>" instruction is its own action, so a "When you do"
+        // reflexive printed right after it triggers once per instance ("for
+        // each opponent, tap up to one untapped creature you control. When you
+        // do, gain control of target creature that player controls" — one
+        // trigger per creature tapped). It belongs to the repeated process.
+        if def.sub_link == SubAbilityLink::SequentialSibling
+            && clause_ir
+                .condition
+                .as_ref()
+                .is_some_and(AbilityCondition::has_when_you_do_marker)
+            && defs.last().is_some_and(|prev| {
+                prev.repeat_for.is_some()
+                    && prev.repeat_timing
+                        == crate::types::ability::RepeatForTiming::SimultaneousInstances
+            })
+        {
+            def.sub_link = SubAbilityLink::ContinuationStep;
+        }
         def.sibling_condition = clause_ir.sibling_condition;
         // CR 608.2c: a chunk the chunk loop stamped as a further target slot,
         // or a repeat of an earlier instruction for another subject, keeps
@@ -5501,9 +5532,20 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             // cards on the bottom of your library" to the look instruction that
             // showed them. This runs while the consumer's own clause is being
             // assembled, so the producer is selected from written order alone.
-            if scan_contains_phrase(&source_text_lower, "those cards") {
+            if scan_contains_phrase(&source_text_lower, "those cards")
+                || crate::parser::oracle_nom::primitives::scan_at_word_boundaries(
+                    &source_text_lower,
+                    super::parse_looked_at_set_anaphor,
+                )
+                .is_some()
+            {
                 for current in &mut current_defs {
-                    bind_those_cards_bottom_to_prior_look(current, &defs, &source_text_lower, &env);
+                    bind_those_cards_placement_to_prior_look(
+                        current,
+                        &defs,
+                        &source_text_lower,
+                        &env,
+                    );
                 }
             }
 

@@ -42444,3 +42444,283 @@ fn fourth_doctor_makes_no_food_for_plays_from_your_hand() {
     assert_eq!(runner.state().objects[&thopter].zone, Zone::Battlefield);
     assert_eq!(foods_of(&runner, P0), 0, "nada saiu do topo");
 }
+
+// ---------------------------------------------------------------------------
+// Lim-Dûl's Vault: "As many times as you choose" repete a frase inteira (pagar
+// 1 de vida, pôr as cinco embaixo, olhar as cinco do topo); no fim, embaralha o
+// resto e devolve as últimas cinco olhadas ao topo na ordem escolhida.
+// ---------------------------------------------------------------------------
+
+const LIM_DULS_VAULT: &str = "Look at the top five cards of your library. As many times as you choose, you may pay 1 life, put those cards on the bottom of your library in any order, then look at the top five cards of your library. Then shuffle and put the last cards you looked at this way on top in any order.";
+
+struct VaultOutcome {
+    top_five: Vec<String>,
+    arranged: Vec<String>,
+    life: i32,
+    library_size: usize,
+    repeat_prompts: usize,
+}
+
+/// Joga a Vault pagando vida `pays` vezes. Cada pilha vai para o fundo na ordem
+/// oferecida; a pilha final volta ao topo na ordem inversa da oferecida.
+fn lim_duls_vault(pays: usize) -> VaultOutcome {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for n in (1..=12).rev() {
+        s.add_card_to_library_top(P0, &format!("C{n:02}"));
+    }
+    let vault = s
+        .add_spell_to_hand_from_oracle(P0, "Lim-Dûl's Vault", true, LIM_DULS_VAULT)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue, ManaCostShard::Black],
+            generic: 0,
+        })
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Blue, ManaType::Black]);
+    assert!(try_cast(&mut runner, vault), "conjura Lim-Dûl's Vault");
+    let name_of = |runner: &GameRunner, id: &ObjectId| runner.state().objects[id].name.clone();
+    let (mut paid, mut repeat_prompts, mut arranged) = (0, 0, Vec::new());
+    for _ in 0..40 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::RepeatDecision { player, .. } => {
+                assert_eq!(*player, P0);
+                repeat_prompts += 1;
+                let accept = paid < pays;
+                paid += usize::from(accept);
+                GameAction::DecideOptionalEffect { accept }
+            }
+            WaitingFor::DigBottomOrder { cards, .. } => GameAction::SelectCards {
+                cards: cards.clone(),
+            },
+            WaitingFor::DigRestSplitChoice {
+                player,
+                cards,
+                top_count,
+                ..
+            } => {
+                assert_eq!(*player, P0);
+                assert_eq!(*top_count, cards.len(), "todas voltam ao topo");
+                let order: Vec<ObjectId> = cards.iter().rev().copied().collect();
+                arranged = order.iter().map(|id| name_of(&runner, id)).collect();
+                GameAction::SelectCards { cards: order }
+            }
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("pedido inesperado: {}", other.variant_name()),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let library = &st.players[0].library;
+    VaultOutcome {
+        top_five: library
+            .iter()
+            .take(5)
+            .map(|id| name_of(&runner, id))
+            .collect(),
+        arranged,
+        life: life(&runner, P0),
+        library_size: library.len(),
+        repeat_prompts,
+    }
+}
+
+fn names(list: &[&str]) -> Vec<String> {
+    list.iter().map(|name| name.to_string()).collect()
+}
+
+/// CR 107.1c + CR 701.24b + CR 401.4: sem pagar vida, as cinco primeiras olhadas
+/// voltam ao topo na ordem escolhida, depois de embaralhado o resto.
+#[test]
+fn lim_duls_vault_without_paying_keeps_the_first_five_on_top_in_the_chosen_order() {
+    let out = lim_duls_vault(0);
+    assert_eq!(
+        out.repeat_prompts, 1,
+        "a primeira decisão vem antes de pagar"
+    );
+    assert_eq!(out.life, 20);
+    assert_eq!(out.arranged, names(&["C05", "C04", "C03", "C02", "C01"]));
+    assert_eq!(out.top_five, out.arranged);
+    assert_eq!(out.library_size, 12);
+}
+
+/// CR 107.1c: cada pagamento põe as cinco olhadas embaixo e mostra as cinco
+/// seguintes; as últimas olhadas são as que voltam ao topo.
+#[test]
+fn lim_duls_vault_each_payment_bottoms_the_five_and_looks_at_the_next_five() {
+    let once = lim_duls_vault(1);
+    assert_eq!(once.repeat_prompts, 2);
+    assert_eq!(once.life, 19);
+    assert_eq!(once.arranged, names(&["C10", "C09", "C08", "C07", "C06"]));
+    assert_eq!(once.top_five, once.arranged);
+    assert_eq!(once.library_size, 12);
+
+    let twice = lim_duls_vault(2);
+    assert_eq!(twice.repeat_prompts, 3);
+    assert_eq!(twice.life, 18);
+    assert_eq!(twice.arranged, names(&["C03", "C02", "C01", "C12", "C11"]));
+    assert_eq!(twice.top_five, twice.arranged);
+    assert_eq!(twice.library_size, 12);
+}
+
+// ---------------------------------------------------------------------------
+// Nihiloor: "Whenever you attack with a creature an opponent owns, you gain 2
+// life and that player loses 2 life." Um gatilho por criatura (CR 508.3c), e
+// "that player" é o dono dessa criatura.
+// ---------------------------------------------------------------------------
+
+const NIHILOOR: &str = "When Nihiloor enters, for each opponent, tap up to one untapped creature you control. When you do, gain control of target creature that player controls with power less than or equal to the tapped creature's power for as long as you control Nihiloor.\nWhenever you attack with a creature an opponent owns, you gain 2 life and that player loses 2 life.";
+
+/// Quatro jogadores; P0 controla Nihiloor, uma criatura própria e uma criatura de
+/// cada dono listado em `stolen_from`. Todas atacam P1. Devolve as vidas.
+fn nihiloor_attack(stolen_from: &[PlayerId]) -> [i32; 4] {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new_n_player(4, 7);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Nihiloor", 3, 5, NIHILOOR);
+    let own = s.add_creature(P0, "Própria", 2, 2).id();
+    let stolen: Vec<ObjectId> = stolen_from
+        .iter()
+        .map(|&owner| s.add_creature(owner, "Roubada", 2, 2).id())
+        .collect();
+    let mut runner = s.build();
+    let turn = runner.state().turn_number;
+    for &id in std::iter::once(&own).chain(&stolen) {
+        let obj = runner.state_mut().objects.get_mut(&id).unwrap();
+        obj.controller = P0;
+        obj.base_controller = Some(P0);
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner.advance_to_combat();
+    let attacks: Vec<_> = std::iter::once(own)
+        .chain(stolen)
+        .map(|id| (id, AttackTarget::Player(P1)))
+        .collect();
+    runner
+        .declare_attackers(&attacks)
+        .expect("ataque declarado");
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pedido inesperado: {}", other.variant_name()),
+        }
+    }
+    [P0, P1, P2, P3].map(|p| life(&runner, p))
+}
+
+/// CR 508.3c + CR 108.3: cada criatura de um oponente que ataca dispara uma vez,
+/// e quem perde vida é o dono dela, mesmo que não seja o jogador atacado.
+#[test]
+fn nihiloor_drains_the_owner_of_each_attacking_creature_an_opponent_owns() {
+    assert_eq!(nihiloor_attack(&[P2]), [22, 20, 18, 20]);
+    assert_eq!(nihiloor_attack(&[P2, P3]), [24, 20, 18, 18]);
+}
+
+/// Controle: atacar só com criaturas próprias não dispara nada.
+#[test]
+fn nihiloor_ignores_attackers_you_own() {
+    assert_eq!(nihiloor_attack(&[]), [20, 20, 20, 20]);
+}
+
+/// CR 603.12 + CR 608.2c: Nihiloor's enters trigger. For each opponent, P0 taps
+/// up to one untapped creature; each creature tapped makes its own reflexive
+/// trigger, whose target is a creature that opponent controls with power no
+/// greater than the tapped creature's power.
+#[test]
+fn nihiloor_takes_one_creature_from_each_opponent_per_creature_tapped() {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new_n_player(3, 11);
+    s.at_phase(Phase::PreCombatMain);
+    let nihiloor = s
+        .add_creature_to_hand_from_oracle(P0, "Nihiloor", 3, 5, NIHILOOR)
+        .id();
+    let big = s.add_creature(P0, "Grande", 4, 4).id();
+    let small = s.add_creature(P0, "Pequena", 2, 2).id();
+    let p1_fit = s.add_creature(P1, "Alvo de P1", 3, 3).id();
+    let p1_strong = s.add_creature(P1, "Forte de P1", 5, 5).id();
+    let p2_fit = s.add_creature(P2, "Alvo de P2", 2, 2).id();
+    let p2_strong = s.add_creature(P2, "Forte de P2", 3, 3).id();
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::White,
+            ManaType::Blue,
+            ManaType::Black,
+            ManaType::White,
+            ManaType::White,
+        ],
+    );
+    assert!(try_cast(&mut runner, nihiloor), "conjura Nihiloor");
+    let mut tap_picks = vec![big, small].into_iter();
+    let mut offered: Vec<Vec<ObjectId>> = Vec::new();
+    let objects = |targets: &[TargetRef]| -> Vec<ObjectId> {
+        let mut ids: Vec<ObjectId> = targets
+            .iter()
+            .filter_map(|t| match t {
+                TargetRef::Object(id) => Some(*id),
+                TargetRef::Player(_) => None,
+            })
+            .collect();
+        ids.sort();
+        ids
+    };
+    for _ in 0..80 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { target_slots, .. } => {
+                let legal = objects(&target_slots[0].legal_targets);
+                offered.push(legal.clone());
+                let pick = legal
+                    .iter()
+                    .copied()
+                    .find(|id| [p1_fit, p2_fit].contains(id));
+                GameAction::ChooseTarget {
+                    target: pick.map(TargetRef::Object),
+                }
+            }
+            WaitingFor::EffectZoneChoice { cards, up_to, .. } => {
+                assert!(up_to, "até uma criatura");
+                // Nihiloor itself is also an untapped creature P0 controls.
+                assert!(
+                    cards
+                        .iter()
+                        .all(|id| runner.state().objects[id].controller == P0
+                            && !runner.state().objects[id].tapped),
+                    "só criaturas desviradas de P0: {cards:?}"
+                );
+                GameAction::SelectCards {
+                    cards: tap_picks.next().into_iter().collect(),
+                }
+            }
+            WaitingFor::OrderTriggers { .. } => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("ordem dos gatilhos"),
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("pedido inesperado: {}", other.variant_name()),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    offered.sort();
+    let mut expected = vec![vec![p1_fit], vec![p2_fit]];
+    expected.sort();
+    assert_eq!(
+        offered, expected,
+        "cada gatilho mira só o oponente da sua iteração"
+    );
+    let controller = |id: ObjectId| runner.state().objects[&id].controller;
+    assert_eq!(controller(p1_fit), P0);
+    assert_eq!(controller(p2_fit), P0);
+    assert_eq!(controller(p1_strong), P1);
+    assert_eq!(controller(p2_strong), P2);
+    assert!(runner.state().objects[&big].tapped && runner.state().objects[&small].tapped);
+}
