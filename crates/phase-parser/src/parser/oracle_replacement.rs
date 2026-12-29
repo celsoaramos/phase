@@ -13518,10 +13518,13 @@ fn parse_oneshot_next_time_damage_dealt_redirect(norm_lower: &str) -> Option<Eff
     })
 }
 
-/// CR 614.1a + CR 614.5 + CR 115.1: one-shot substitution of the whole next
-/// damage event dealt to a declared target — "the next time damage would be
-/// dealt to target creature this turn, `<effect>` instead" (Kill-Suit
-/// Cultist: "destroy that creature instead").
+/// CR 614.1a + CR 614.5 + CR 115.1: one-shot substitution of the next event
+/// that happens to a declared target — "the next time damage would be dealt to
+/// target creature this turn, `<effect>` instead" (Kill-Suit Cultist: "destroy
+/// that creature instead") or "the next time target land would be destroyed
+/// this turn, `<effect>` instead" (Pyramids: "remove all damage marked on it
+/// instead"). The destruction form is not regeneration (CR 701.19a names that
+/// keyword action): it neither taps the permanent nor removes it from combat.
 ///
 /// The shield is installed on the chosen object, so the recipient scope is
 /// that object (`valid_card: SelfRef`, the shape a printed "if damage would be
@@ -13535,22 +13538,32 @@ fn parse_oneshot_next_time_damage_dealt_redirect(norm_lower: &str) -> Option<Eff
 ///
 /// Returns the declared recipient and the shield; the caller declares the
 /// target and installs the shield on it as a `ParentTarget` rider.
-pub(crate) fn parse_oneshot_next_time_damage_dealt_substitute(
+pub(crate) fn parse_oneshot_next_time_target_event_substitute(
     norm_lower: &str,
 ) -> Option<(TargetFilter, ReplacementDefinition)> {
-    let (rest, _) = tag::<_, _, OracleError<'_>>("the next time damage would be dealt to ")
+    let (rest, _) = tag::<_, _, OracleError<'_>>("the next time ")
         .parse(norm_lower)
         .ok()?;
-    let (rest, recipient_text) = take_until::<_, _, OracleError<'_>>(" this turn, ")
-        .parse(rest)
-        .ok()?;
+    // The replaced event and the declared object it happens to: damage dealt
+    // to it (CR 120) or its destruction (CR 701.8).
+    let (rest, (event, recipient_text)) = alt((
+        preceded(
+            tag::<_, _, OracleError<'_>>("damage would be dealt to "),
+            terminated(take_until(" this turn, "), tag(" this turn, ")),
+        )
+        .map(|recipient| (ReplacementEvent::DamageDone, recipient)),
+        terminated(
+            take_until(" would be destroyed this turn, "),
+            tag(" would be destroyed this turn, "),
+        )
+        .map(|recipient| (ReplacementEvent::Destroy, recipient)),
+    ))
+    .parse(rest)
+    .ok()?;
     let (recipient, leftover) = crate::parser::oracle_target::parse_target(recipient_text);
     if !leftover.trim().is_empty() || !matches!(recipient, TargetFilter::Typed(_)) {
         return None;
     }
-    let (rest, _) = tag::<_, _, OracleError<'_>>(" this turn, ")
-        .parse(rest)
-        .ok()?;
     if tag::<_, _, OracleError<'_>>("that damage ")
         .parse(rest)
         .is_ok()
@@ -13577,7 +13590,7 @@ pub(crate) fn parse_oneshot_next_time_damage_dealt_substitute(
     if matches!(substitute.effect.as_ref(), Effect::Unimplemented { .. }) {
         return None;
     }
-    let mut replacement = ReplacementDefinition::new(ReplacementEvent::DamageDone)
+    let mut replacement = ReplacementDefinition::new(event)
         .execute(substitute)
         .valid_card(TargetFilter::SelfRef);
     // CR 614.5: "the next time" — spent by the single event it replaces.
@@ -35493,7 +35506,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
     /// a one-shot, this-turn shield scoped to the object it is installed on.
     #[test]
     fn next_time_damage_to_a_target_reads_the_substitute() {
-        let (recipient, shield) = parse_oneshot_next_time_damage_dealt_substitute(
+        let (recipient, shield) = parse_oneshot_next_time_target_event_substitute(
             "the next time damage would be dealt to target creature this turn, destroy that creature instead.",
         )
         .expect("the substitute form parses");
@@ -35509,6 +35522,18 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             shield.execute.as_deref().map(|e| e.effect.as_ref()),
             Some(Effect::Destroy { .. })
         ));
+        // CR 701.8: the destruction form reads the same shield on `Destroy`.
+        let (recipient, shield) = parse_oneshot_next_time_target_event_substitute(
+            "the next time target land would be destroyed this turn, remove all damage marked on it instead.",
+        )
+        .expect("the destruction form parses");
+        assert!(matches!(recipient, TargetFilter::Typed(_)));
+        assert_eq!(shield.event, ReplacementEvent::Destroy);
+        assert!(shield.consume_on_apply);
+        assert!(matches!(
+            shield.execute.as_deref().map(|e| e.effect.as_ref()),
+            Some(Effect::RemoveAllDamage { .. })
+        ));
         // Control cases: a redirect body belongs to the Mirrorwood Treefolk
         // production, the source itself is not a declared target, and an
         // unparsed substitute declines rather than install a blank shield.
@@ -35516,9 +35541,10 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             "the next time damage would be dealt to target creature this turn, that damage is dealt to ~ instead.",
             "the next time damage would be dealt to ~ this turn, destroy it instead.",
             "the next time damage would be dealt to target creature this turn, frobnicate it instead.",
+            "the next time ~ would be destroyed this turn, remove all damage marked on it instead.",
         ] {
             assert!(
-                parse_oneshot_next_time_damage_dealt_substitute(text).is_none(),
+                parse_oneshot_next_time_target_event_substitute(text).is_none(),
                 "{text}"
             );
         }

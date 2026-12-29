@@ -129537,3 +129537,32 @@ fn whenever_drawn_this_way_is_a_reflexive_watcher_installed_first() {
     };
     assert_eq!(*expiry, WheneverEventExpiry::EndOfTurn);
 }
+
+/// CR 120.6: "remove all damage [marked] on/from <object>" is the one-shot
+/// removal of marked damage, read for a declared target and an anaphor; an
+/// unrecognized object declines to the generic gap.
+#[test]
+fn remove_all_damage_reads_its_object() {
+    let def = parse_effect_chain(
+        "Remove all damage marked on target creature.",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(
+        &*def.effect,
+        Effect::RemoveAllDamage {
+            target: TargetFilter::Typed(_)
+        }
+    ));
+    let def = parse_effect_chain("remove all damage from it", AbilityKind::Spell);
+    assert_eq!(
+        *def.effect,
+        Effect::RemoveAllDamage {
+            target: TargetFilter::ParentTarget
+        }
+    );
+    let def = parse_effect_chain(
+        "remove all damage marked on the frobnicated thing",
+        AbilityKind::Spell,
+    );
+    assert!(!matches!(&*def.effect, Effect::RemoveAllDamage { .. }));
+}

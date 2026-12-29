@@ -8266,16 +8266,15 @@ fn try_parse_token_controller_redirect(lower: &str) -> Option<Effect> {
 }
 
 /// CR 614.1a + CR 115.1 + CR 608.2b: "the next time damage would be dealt to
-/// target creature this turn, `<effect>` instead" (Kill-Suit Cultist). The
+/// target creature this turn, `<effect>` instead" (Kill-Suit Cultist) and
+/// "the next time target land would be destroyed this turn, …" (Pyramids). The
 /// target is declared by a `TargetOnly` head and the one-shot shield is
 /// installed on it by a `ParentTarget` rider, so an illegal target at
 /// resolution installs nothing.
 #[inline(never)]
-fn try_parse_next_time_damage_dealt_to_target_substitute(
-    lower: &str,
-) -> Option<ParsedEffectClause> {
+fn try_parse_next_time_target_event_substitute(lower: &str) -> Option<ParsedEffectClause> {
     let (target, replacement) =
-        crate::parser::oracle_replacement::parse_oneshot_next_time_damage_dealt_substitute(lower)?;
+        crate::parser::oracle_replacement::parse_oneshot_next_time_target_event_substitute(lower)?;
     let mut clause = parsed_clause(Effect::TargetOnly { target });
     clause.sub_ability = Some(Box::new(AbilityDefinition::new(
         AbilityKind::Spell,
@@ -18865,7 +18864,7 @@ fn parse_effect_clause_inner_with_damage_context(
     if let Some(effect) = try_parse_next_time_source_damage_replacement(&lower) {
         return parsed_clause(effect);
     }
-    if let Some(clause) = try_parse_next_time_damage_dealt_to_target_substitute(&lower) {
+    if let Some(clause) = try_parse_next_time_target_event_substitute(&lower) {
         return clause;
     }
     if let Some(effect) = try_parse_leave_battlefield_exile_replacement(&lower) {

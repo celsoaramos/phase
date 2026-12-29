@@ -14130,6 +14130,30 @@ fn parse_no_longer_suspected_ast(lower: &str) -> Option<Effect> {
 /// CR 506.4: Parse "remove [target] from combat" patterns.
 /// Matches: "remove it from combat", "remove ~ from combat",
 /// "remove target [creature] from combat", "remove that creature from combat".
+/// CR 120.6 + CR 514.2: "remove all damage [marked] on/from `<object>`" is the
+/// one-shot removal of the damage marked on a permanent (Pyramids: "remove all
+/// damage marked on it instead"; "remove all damage from target creature").
+/// The object is a declared target, the source (`~`) or an anaphor, read by the
+/// shared target parser; an unrecognized object declines.
+#[inline(never)]
+fn parse_remove_all_damage_ast(lower: &str, ctx: &mut ParseContext) -> Option<ImperativeFamilyAst> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("remove all damage "),
+        opt(tag("marked ")),
+        alt((tag("on "), tag("from "))),
+    )
+        .parse(lower)
+        .ok()?;
+    let object = rest.trim_end_matches('.');
+    let (target, leftover) = parse_target_with_ctx(object, &mut ctx.clone_player_antecedents());
+    if !leftover.trim().is_empty() || matches!(target, TargetFilter::Any) {
+        return None;
+    }
+    Some(ImperativeFamilyAst::GainKeyword(Effect::RemoveAllDamage {
+        target,
+    }))
+}
+
 fn parse_remove_from_combat_ast(
     lower: &str,
     ctx: &mut ParseContext,
@@ -21404,6 +21428,7 @@ pub(super) fn parse_imperative_family_ast(
                     })
                 })
             })
+            .or_else(|| parse_remove_all_damage_ast(lower, ctx))
             .or_else(|| {
                 parse_zone_counter_family_ast(text, lower, ctx)
             }),

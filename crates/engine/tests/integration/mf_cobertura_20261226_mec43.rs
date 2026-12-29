@@ -12759,3 +12759,104 @@ fn kill_suit_cultist_reads_without_gaps() {
         Vec::<String>::new()
     );
 }
+
+const PYRAMIDS: &str = "{2}: Choose one —\n• Destroy target Aura attached to a land.\n• The next time target land would be destroyed this turn, remove all damage marked on it instead.";
+
+/// Pyramids on P0's side and P2's "Victim Land" with 2 damage marked. P0
+/// activates the second mode targeting the land and the stack resolves.
+fn pyramids_board() -> (GameRunner, ObjectId) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut scenario = GameScenario::new_n_player(3, 11);
+    scenario.at_phase(Phase::PreCombatMain);
+    let pyramids = scenario
+        .add_artifact_from_oracle(P0, "Pyramids", PYRAMIDS)
+        .id();
+    let land = scenario
+        .add_land(engine::types::player::PlayerId(2), "Victim Land")
+        .id();
+    scenario.add_land(P1, "Other Land");
+    scenario.with_mana_pool(
+        P0,
+        [ManaType::Colorless, ManaType::Colorless]
+            .into_iter()
+            .map(|t| ManaUnit::new(t, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&land)
+        .unwrap()
+        .damage_marked = 2;
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: pyramids,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("P0 activates Pyramids");
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::AbilityModeChoice { .. } => GameAction::SelectModes { indices: vec![1] },
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(land)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    (runner, land)
+}
+
+fn destroy(runner: &mut GameRunner, target: ObjectId, cant_regenerate: bool) {
+    use engine::types::ability::{Effect, ResolvedAbility, TargetFilter, TargetRef};
+    let ability = ResolvedAbility::new(
+        Effect::Destroy {
+            target: TargetFilter::Any,
+            cant_regenerate,
+        },
+        vec![TargetRef::Object(target)],
+        target,
+        P1,
+    );
+    let mut events = Vec::new();
+    engine::game::effects::destroy::resolve(runner.state_mut(), &ability, &mut events)
+        .expect("the destruction resolves");
+}
+
+/// Pyramids: the next destruction of the target land is replaced by removing
+/// the damage marked on it (CR 614.1a); the shield is then spent (CR 614.5) and
+/// the next destruction happens.
+#[test]
+fn pyramids_replaces_the_next_destruction_of_the_land() {
+    let (mut runner, land) = pyramids_board();
+    destroy(&mut runner, land, false);
+    assert_eq!(runner.state().objects[&land].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&land].damage_marked, 0);
+    destroy(&mut runner, land, false);
+    assert_eq!(runner.state().objects[&land].zone, Zone::Graveyard);
+}
+
+/// The shield is not regeneration (CR 701.19c): destruction that "can't be
+/// regenerated" is still replaced.
+#[test]
+fn pyramids_is_not_stopped_by_cant_be_regenerated() {
+    let (mut runner, land) = pyramids_board();
+    destroy(&mut runner, land, true);
+    assert_eq!(runner.state().objects[&land].zone, Zone::Battlefield);
+    assert!(!runner.state().objects[&land].tapped, "it is not tapped");
+}
+
+#[test]
+fn pyramids_reads_without_gaps() {
+    assert_eq!(
+        gaps_with_subtypes("Pyramids", &[], &["Artifact"], &[], PYRAMIDS),
+        Vec::<String>::new()
+    );
+}
