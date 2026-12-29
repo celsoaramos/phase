@@ -7380,6 +7380,33 @@ fn keyword_choice_branch(
     branch
 }
 
+/// CR 608.2d: the keyword-choice menu of a subject-less predicate ("gain your
+/// choice of first strike or lifelink"), every branch granting to the source
+/// (`SelfRef`) so a compound subject can rebind each half to its own member
+/// while both share the one choice (Ballroom Brawlers).
+pub(super) fn subjectless_keyword_choice(
+    predicate: &str,
+    ctx: &ParseContext,
+) -> Option<AbilityDefinition> {
+    let normalized = deconjugate_verb(&predicate.to_lowercase());
+    let (operation, keywords, inline) = parse_keyword_choice(&normalized)?;
+    let duration = resolve_choice_grant_duration(inline, ctx.stated_clause_duration.clone(), false);
+    let branches = keywords
+        .into_iter()
+        .map(|kw| {
+            keyword_choice_branch(kw, operation, TargetFilter::SelfRef, None, duration.clone())
+        })
+        .collect();
+    Some(AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::ChooseOneOf {
+            chooser: PlayerFilter::Controller,
+            branches,
+            kind: ChooseOneOfKind::Ordinary,
+        },
+    ))
+}
+
 fn build_keyword_choice_clause(
     application: &SubjectApplication,
     predicate: &str,

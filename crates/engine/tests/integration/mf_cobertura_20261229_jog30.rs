@@ -818,3 +818,102 @@ fn undercellar_sweep_fires_for_you_or_the_attacked_player() {
 fn undercellar_sweep_ignores_a_player_you_are_not_attacking() {
     assert_eq!(undercellar_sweep(P2), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Ballroom Brawlers
+// ---------------------------------------------------------------------------
+
+const BALLROOM_BRAWLERS: &str = "Whenever this creature attacks, this creature and up to one \
+other target creature you control both gain your choice of first strike or lifelink until end \
+of turn.";
+
+/// P0 attacks P1 with Ballroom Brawlers alone; the trigger targets `target`
+/// (or nobody) and P0 picks the branch whose label names `keyword`. Returns
+/// the runner, the Brawlers, the targeted ally and a third creature nobody
+/// targeted, plus how many branch prompts were shown.
+fn ballroom_brawlers(
+    target: bool,
+    keyword: &str,
+) -> (GameRunner, ObjectId, ObjectId, ObjectId, usize) {
+    let mut sc = GameScenario::new_n_player(3, 31);
+    sc.at_phase(Phase::PreCombatMain);
+    let brawlers = sc
+        .add_creature_from_oracle(P0, "Ballroom Brawlers", 3, 3, BALLROOM_BRAWLERS)
+        .id();
+    let ally = sc.add_creature(P0, "Aliado", 2, 2).id();
+    let bystander = sc.add_creature(P0, "Espectador", 1, 1).id();
+    let mut runner = sc.build();
+    for id in [brawlers, ally, bystander] {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&id)
+            .unwrap()
+            .summoning_sick = false;
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(brawlers, AttackTarget::Player(P1))])
+        .expect("the Brawlers attack P1");
+    let mut prompts = 0;
+    for _ in 0..40 {
+        let state = runner.state();
+        if state.stack.is_empty() && matches!(state.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match state.waiting_for.clone() {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TriggerTargetSelection { .. } => GameAction::ChooseTarget {
+                target: target.then_some(TargetRef::Object(ally)),
+            },
+            WaitingFor::ChooseOneOfBranch {
+                branch_descriptions,
+                ..
+            } => {
+                prompts += 1;
+                let index = branch_descriptions
+                    .iter()
+                    .position(|label| label.to_lowercase().contains(keyword))
+                    .unwrap_or_else(|| panic!("no {keyword} branch in {branch_descriptions:?}"));
+                GameAction::ChooseBranch { index }
+            }
+            other => panic!("ballroom: {other:?}"),
+        };
+        act(&mut runner, action);
+    }
+    (runner, brawlers, ally, bystander, prompts)
+}
+
+fn has(runner: &GameRunner, id: ObjectId, keyword: &engine::types::keywords::Keyword) -> bool {
+    engine::game::keywords::has_keyword(&runner.state().objects[&id], keyword)
+}
+
+/// CR 608.2d: the choice is made once and both creatures gain the chosen
+/// keyword; the other keyword and the untargeted creature are untouched.
+#[test]
+fn ballroom_brawlers_one_choice_for_both_creatures() {
+    use engine::types::keywords::Keyword;
+    let (runner, brawlers, ally, bystander, prompts) = ballroom_brawlers(true, "first strike");
+    assert_eq!(prompts, 1, "one choice for both creatures");
+    assert!(has(&runner, brawlers, &Keyword::FirstStrike));
+    assert!(has(&runner, ally, &Keyword::FirstStrike));
+    assert!(!has(&runner, brawlers, &Keyword::Lifelink));
+    assert!(!has(&runner, ally, &Keyword::Lifelink));
+    assert!(!has(&runner, bystander, &Keyword::FirstStrike));
+
+    let (runner, brawlers, ally, _, _) = ballroom_brawlers(true, "lifelink");
+    assert!(has(&runner, brawlers, &Keyword::Lifelink));
+    assert!(has(&runner, ally, &Keyword::Lifelink));
+    assert!(!has(&runner, ally, &Keyword::FirstStrike));
+}
+
+/// Control case: with no other target chosen ("up to one"), only the Brawlers
+/// gain the keyword.
+#[test]
+fn ballroom_brawlers_without_a_target_grants_only_itself() {
+    use engine::types::keywords::Keyword;
+    let (runner, brawlers, ally, _, prompts) = ballroom_brawlers(false, "lifelink");
+    assert_eq!(prompts, 1);
+    assert!(has(&runner, brawlers, &Keyword::Lifelink));
+    assert!(!has(&runner, ally, &Keyword::Lifelink));
+}

@@ -35209,4 +35209,37 @@ mod attached_set_trigger_tests {
             "{execute:?}"
         );
     }
+
+    /// CR 608.2d + CR 115.1d: Ballroom Brawlers — one choice applies to the
+    /// source and the declared "up to one other target creature you control".
+    #[test]
+    fn source_and_target_both_gain_one_keyword_choice() {
+        let trigger = parse_trigger_line(
+            "Whenever this creature attacks, this creature and up to one other target creature \
+             you control both gain your choice of first strike or lifelink until end of turn.",
+            "Ballroom Brawlers",
+        );
+        let execute = trigger.execute.expect("the grant");
+        assert!(
+            matches!(*execute.effect, Effect::TargetOnly { .. }),
+            "{execute:?}"
+        );
+        assert!(execute.multi_target.is_some(), "up to one target");
+        let choice = execute.sub_ability.as_deref().expect("the choice");
+        let Effect::ChooseOneOf { branches, .. } = &*choice.effect else {
+            panic!("expected one choice, got {choice:?}");
+        };
+        assert_eq!(branches.len(), 2);
+        for branch in branches {
+            let Effect::GenericEffect { target, .. } = &*branch.effect else {
+                panic!("{branch:?}");
+            };
+            assert_eq!(*target, Some(TargetFilter::SelfRef));
+            let second = branch.sub_ability.as_deref().expect("the ally half");
+            let Effect::GenericEffect { target, .. } = &*second.effect else {
+                panic!("{second:?}");
+            };
+            assert_eq!(*target, Some(TargetFilter::ParentTarget));
+        }
+    }
 }

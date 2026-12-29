@@ -37410,7 +37410,11 @@ fn parse_declared_target_compound_subject_prefix(lower: &str) -> Option<Compound
     if !matches!(second, TargetFilter::Typed(_)) {
         return None;
     }
-    let body = after_target.trim_start();
+    // "<~> and target <filter> both <plural verb>" (Ballroom Brawlers): "both"
+    // only restates the two-member subject, like the bare plural verb.
+    let (body, _) = opt(tag::<_, _, OracleError<'_>>("both "))
+        .parse(after_target.trim_start())
+        .ok()?;
     // "each" bodies belong to the axes above; "can't"/"cannot" bodies are the
     // conjoined restriction class (`try_parse_source_and_other_restriction_clause`).
     // CR 702.26a: phasing bodies ("it and up to one target creature you control
@@ -37773,11 +37777,34 @@ fn try_parse_compound_subject_each(
         _ => second_filter,
     };
 
+    // CR 608.2d: "<A> and <B> both gain your choice of X or Y" — the bare
+    // keyword-choice predicate has no subject of its own, so its menu is built
+    // here for the compound subject to distribute below.
+    let parsed_body = if matches!(*parsed_body.effect, Effect::Unimplemented { .. }) {
+        subject::subjectless_keyword_choice(body_text, ctx).unwrap_or(parsed_body)
+    } else {
+        parsed_body
+    };
     // Reject Unimplemented bodies — distribution is meaningless when the body
     // didn't parse, and the caller's fallback (Unimplemented + diagnostic)
     // is more informative than silently emitting two Unimplemented halves.
     if matches!(*parsed_body.effect, Effect::Unimplemented { .. }) {
         return None;
+    }
+
+    // CR 608.2d + CR 115.1d: "<A> and <B> both gain your choice of X or Y" — the
+    // choice is made once as the ability resolves and both conjuncts gain the
+    // chosen option (Ballroom Brawlers ruling). Distribute inside each branch
+    // of the one `ChooseOneOf`; cloning the prompt per conjunct would ask twice.
+    if matches!(*parsed_body.effect, Effect::ChooseOneOf { .. }) {
+        return distribute_compound_subject_over_choice(
+            parsed_body,
+            body_history,
+            &first_filter,
+            second_filter,
+            second_multi_target,
+            owner_text,
+        );
     }
 
     // Build the two halves. Each half is a clone of the parsed body with its
@@ -37864,6 +37891,77 @@ fn try_parse_compound_subject_each(
         history,
         crate::parser::oracle_ir::history_provenance::InstructionStep::SubAbility,
     );
+    Some(clause)
+}
+
+/// CR 608.2d + CR 115.1d: Distribute a compound subject over the branches of a
+/// single choice prompt (see `try_parse_compound_subject_each`). Each branch
+/// applies to the first conjunct, then to the second. A declared second target
+/// ("up to one other target creature you control") is announced once by a
+/// leading `Effect::TargetOnly` carrying its own count, and every branch reaches
+/// it through `ParentTarget` — the same head-over-choice shape as "target
+/// creature gains your choice of …". Returns `None` (the caller's gap) when a
+/// branch has no recipient slot to rebind.
+fn distribute_compound_subject_over_choice(
+    mut parsed_body: AbilityDefinition,
+    body_history: Vec<crate::parser::oracle_ir::history_provenance::HistoryProvenance>,
+    first_filter: &TargetFilter,
+    second_filter: TargetFilter,
+    second_multi_target: Option<MultiTargetSpec>,
+    owner_text: String,
+) -> Option<ParsedEffectClause> {
+    if parsed_body.sub_ability.is_some() {
+        return None;
+    }
+    let declared = second_multi_target.is_some();
+    let second_recipient = if declared {
+        TargetFilter::ParentTarget
+    } else {
+        second_filter.clone()
+    };
+    let Effect::ChooseOneOf { branches, .. } = parsed_body.effect.as_mut() else {
+        return None;
+    };
+    for branch in branches.iter_mut() {
+        if branch.sub_ability.is_some() {
+            return None;
+        }
+        let mut second_half = branch.clone();
+        if !rewrite_recipient_chain(branch, first_filter)
+            || !rewrite_recipient_chain(&mut second_half, &second_recipient)
+        {
+            return None;
+        }
+        branch.sub_ability = Some(Box::new(second_half));
+    }
+    let history = body_history
+        .into_iter()
+        .map(|record| {
+            let mut pending =
+                crate::parser::oracle_ir::history_provenance::PendingHistory::relocated(record);
+            if declared {
+                pending.prepend(
+                    crate::parser::oracle_ir::history_provenance::InstructionStep::SubAbility,
+                );
+            }
+            pending
+        })
+        .collect();
+    if !declared {
+        let mut clause = parsed_clause(*parsed_body.effect);
+        clause.duration = parsed_body.duration;
+        clause.condition = parsed_body.condition;
+        clause.head_text = Some(owner_text);
+        clause.history = history;
+        return Some(clause);
+    }
+    let mut clause = parsed_clause(Effect::TargetOnly {
+        target: second_filter,
+    });
+    clause.multi_target = second_multi_target;
+    clause.head_text = Some(owner_text);
+    clause.sub_ability = Some(Box::new(parsed_body));
+    clause.history = history;
     Some(clause)
 }
 
