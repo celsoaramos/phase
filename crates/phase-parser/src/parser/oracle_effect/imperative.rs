@@ -11796,6 +11796,16 @@ fn parse_copy_stack_ability_target(input: &str) -> Option<(TargetFilter, &str)> 
     let (input, kind) = nom_target::parse_ability_kind(input).ok()?;
     let (input, _) = nom::character::complete::multispace0::<_, OracleError<'_>>(input).ok()?;
     if let Ok((rem, _)) = tag::<_, _, OracleError<'_>>("you control").parse(input) {
+        // CR 113.7 + CR 115.1: a source qualifier after the controller ("… you
+        // control from a colorless source", Abstruse Archaic) narrows the legal
+        // set; `parse_stack_object_target` owns that axis, so decline here
+        // rather than drop it.
+        if peek(tag::<_, _, OracleError<'_>>(" from "))
+            .parse(rem)
+            .is_ok()
+        {
+            return None;
+        }
         return Some((
             TargetFilter::StackAbility {
                 controller: Some(ControllerRef::You),
@@ -36362,24 +36372,15 @@ mod tests {
         }
     }
 
-    /// The source restriction stays in the remainder, byte-identical to
-    /// pre-delegation behavior — delegating the kind axis must not change which
-    /// bytes the combinator consumes.
+    /// CR 113.7 + CR 115.1: a source restriction after "you control" is not
+    /// this combinator's to model; it declines so `parse_stack_object_target`
+    /// keeps the qualifier (Abstruse Archaic: "from a colorless source").
     #[test]
-    fn copy_stack_ability_target_remainder_survives_source_restriction() {
-        let (filter, rem) = parse_copy_stack_ability_target(
+    fn copy_stack_ability_target_defers_source_restriction() {
+        assert!(parse_copy_stack_ability_target(
             "target activated or triggered ability you control from an artifact source",
         )
-        .expect("source-restricted phrase should still parse its prefix");
-        assert_eq!(rem, " from an artifact source");
-        assert_eq!(
-            filter,
-            TargetFilter::StackAbility {
-                controller: Some(ControllerRef::You),
-                tag: None,
-                kind: None,
-            }
-        );
+        .is_none());
     }
 
     /// Return the Favor must NOT be hijacked by the widened copy combinator —

@@ -368,3 +368,116 @@ fn rankle_applies_each_chosen_mode_to_every_player() {
     let (_, _, creatures, _) = rankle(&[2]);
     assert_eq!(creatures, [1, 0, 0], "each player sacrifices a creature");
 }
+
+// ---------------------------------------------------------------------------
+// Abstruse Archaic
+// ---------------------------------------------------------------------------
+
+const ABSTRUSE_ARCHAIC: &str = "Vigilance\n\
+{1}, {T}: Copy target activated or triggered ability you control from a colorless source. \
+You may choose new targets for the copy. (Mana abilities can't be targeted.)";
+
+/// CR 113.7 + CR 115.1 + CR 707.10: Abstruse Archaic copies only an ability
+/// whose source is colorless; an ability of a colored source on the stack is
+/// not a legal target.
+#[test]
+fn abstruse_archaic_copies_only_abilities_from_colorless_sources() {
+    use engine::types::mana::ManaColor;
+    let mut sc = GameScenario::new_n_player(3, 34);
+    sc.at_phase(Phase::PreCombatMain);
+    let archaic = sc
+        .add_creature_from_oracle(P0, "Abstruse Archaic", 3, 3, ABSTRUSE_ARCHAIC)
+        .id();
+    let relic = sc
+        .add_artifact_from_oracle(P0, "Relíquia", "{T}: You gain 1 life.")
+        .id();
+    let elf = sc
+        .add_creature_from_oracle(P0, "Elfo", 1, 1, "{T}: You gain 2 life.")
+        .with_color(vec![ManaColor::Green])
+        .id();
+    sc.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            false,
+            vec![],
+        )],
+    );
+    let mut runner = sc.build();
+    for id in [archaic, elf] {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&id)
+            .unwrap()
+            .summoning_sick = false;
+    }
+    for source_id in [relic, elf] {
+        act(
+            &mut runner,
+            GameAction::ActivateAbility {
+                source_id,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            },
+        );
+    }
+    assert_eq!(runner.state().stack.len(), 2);
+    let entry_of = |runner: &GameRunner, source: ObjectId| {
+        runner
+            .state()
+            .stack
+            .iter()
+            .find(|entry| entry.source_id == source)
+            .map(|entry| entry.id)
+            .expect("the ability is on the stack")
+    };
+    let relic_entry = entry_of(&runner, relic);
+    let elf_entry = entry_of(&runner, elf);
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: archaic,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    // CR 115.1: the relic's ability is the only legal target, so the engine
+    // declares it without a prompt; a prompt would have to exclude the elf's.
+    if let WaitingFor::TargetSelection { target_slots, .. } = runner.state().waiting_for.clone() {
+        let legal = &target_slots[0].legal_targets;
+        assert!(
+            legal.contains(&TargetRef::Object(relic_entry)),
+            "the colorless artifact's ability is a legal target: {legal:?}"
+        );
+        assert!(
+            !legal.contains(&TargetRef::Object(elf_entry)),
+            "the green creature's ability is not"
+        );
+        act(
+            &mut runner,
+            GameAction::SelectTargets {
+                targets: vec![TargetRef::Object(relic_entry)],
+            },
+        );
+    }
+    let copy_targets = runner
+        .state()
+        .stack
+        .iter()
+        .find_map(|entry| match &entry.kind {
+            StackEntryKind::ActivatedAbility { source_id, ability } if *source_id == archaic => {
+                Some(ability.targets.clone())
+            }
+            _ => None,
+        })
+        .expect("Abstruse Archaic's ability is on the stack");
+    assert_eq!(copy_targets, vec![TargetRef::Object(relic_entry)]);
+    resolve_all(&mut runner);
+    assert_eq!(
+        runner.state().players[0].life,
+        20 + 1 + 1 + 2,
+        "the relic's ability resolved twice, the elf's once"
+    );
+}
