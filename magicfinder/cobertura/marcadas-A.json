@@ -1,0 +1,1154 @@
+{
+ "sobre": "Triagem da faixa A: cartas dos decks pré-construídos com marca em crates/phase-ast/data/confirmed-misparses.toml (censo por modelo, sem revisão humana; a marca pode ser falsa ou antiga) e fora da fila.json. O medidor não as acusa. Ordem: de cima para baixo.",
+ "como": [
+  "Conferir a leitura atual da carta contra o texto Oracle, olhando primeiro os trechos citados, e jogar a carta no motor, em mesa de 3 quando o texto fala em jogador ou oponente.",
+  "resultado: \"pendente\", \"certa\", \"defeito\" ou \"corrigida\"; uma linha em \"nota\" dizendo o que foi visto.",
+  "Certa: não precisa de código. Defeito: entra na fila.json (estado bloqueada, com motivo) e é corrigida no bloco seguinte, apagando a linha dela no confirmed-misparses.toml."
+ ],
+ "cartas": [
+  {
+   "carta": "Steel Hellkite",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "{X}: Destroy each nonland permanent with mana value X whose controller was dealt combat damage by this creature this turn."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Necromantic Selection",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "then return a creature card put into a graveyard this way to the battlefield under your control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Angel of Serenity",
+   "marca": "wrong_zone",
+   "trechos": [
+    "When this creature enters, you may exile up to three other target creatures from the battlefield and/or creature cards from graveyards."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Citadel Siege",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Dragons — At the beginning of combat on each opponent's turn, tap target creature that player controls."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Tectonic Giant",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Whenever this creature attacks or becomes the target of a spell an opponent controls, choose one —",
+    "Choose one of them."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Champion of Stray Souls",
+   "marca": "wrong_count",
+   "trechos": [
+    "{3}{B}{B}, {T}, Sacrifice X other creatures: Return X target creature cards from your graveyard to the battlefield.",
+    "{5}{B}{B}: Put this card from your graveyard on top of your library."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Izzet Chemister",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "{1}{R}, {T}, Sacrifice this creature: Cast any number of cards exiled with this creature without paying their mana costs."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Murkfiend Liege",
+   "marca": "wrong_duration",
+   "trechos": [
+    "Untap all green and/or blue creatures you control during each other player's untap step."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Prophetic Bolt",
+   "marca": "wrong_zone",
+   "trechos": [
+    "Put one of those cards into your hand and the rest on the bottom of your library in any order."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Rain of Riches",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "The first spell you cast each turn that mana from a Treasure was spent to cast has cascade."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Territorial Hellkite",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "At the beginning of combat on your turn, choose an opponent at random that this creature didn't attack during your last combat.",
+    "If you can't choose an opponent this way, tap this creature."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "TARDIS",
+   "marca": "wrong_duration",
+   "trechos": [
+    "Whenever this Vehicle attacks, if you control a Time Lord, the next spell you cast this turn has cascade and you may planeswalk."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Deflecting Palm",
+   "marca": "wrong_duration",
+   "trechos": [
+    "The next time a source of your choice would deal damage to you this turn, prevent that damage."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Hostility",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "If a spell you control would deal damage to an opponent, prevent that damage."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Kheru Spellsnatcher",
+   "marca": "wrong_zone",
+   "trechos": [
+    "If that spell is countered this way, exile it instead of putting it into its owner's graveyard.",
+    "You may cast that card without paying its mana cost for as long as it remains exiled."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Massacre Girl",
+   "marca": "wrong_duration",
+   "trechos": [
+    "Whenever a creature dies this turn, each creature other than Massacre Girl gets -1/-1 until end of turn."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Mirror Match",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "For each creature attacking you or a planeswalker you control, create a token that's a copy of that creature and that's blocking that creature."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Moldgraf Monstrosity",
+   "marca": "wrong_count",
+   "trechos": [
+    "When this creature dies, exile it, then return two creature cards at random from your graveyard to the battlefield."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Oona, Queen of the Fae",
+   "marca": "wrong_count",
+   "trechos": [
+    "For each card of the chosen color exiled this way, create a 1/1 blue and black Faerie Rogue creature token with flying."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Rankle, Master of Pranks",
+   "marca": "wrong_count",
+   "trechos": [
+    "Whenever Rankle deals combat damage to a player, choose any number —"
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Sunforger",
+   "marca": "wrong_zone",
+   "trechos": [
+    "{R}{W}, Unattach this Equipment: Search your library for a red or white instant card with mana value 4 or less and cast that card without paying its mana cost."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Theoretical Duplication",
+   "marca": "wrong_duration",
+   "trechos": [
+    "Whenever a nontoken creature an opponent controls enters this turn, create a token that's a copy of that creature."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Thieving Amalgam",
+   "marca": "wrong_zone",
+   "trechos": [
+    "At the beginning of each opponent's upkeep, you manifest the top card of that player's library."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Zimone's Hypothesis",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Return each creature with power of the chosen quality to its owner's hand."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Ghastly Conscription",
+   "marca": "wrong_count",
+   "trechos": [
+    "Exile all creature cards from target player's graveyard in a face-down pile",
+    "then manifest those cards."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Jeskai Infiltrator",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "When this creature deals combat damage to a player, exile it and the top card of your library in a face-down pile, shuffle that pile, then manifest those cards."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Replicating Ring",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Then if it has eight or more night counters on it, remove all of them and create eight colorless snow artifact tokens named Replicated Ring with \"{T}: Add one mana of any color.\""
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Abstruse Archaic",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "{1}, {T}: Copy target activated or triggered ability you control from a colorless source."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Armored Skyhunter",
+   "marca": "wrong_count",
+   "trechos": [
+    "Put the rest of those cards on the bottom of your library in a random order."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Azure Fleet Admiral",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "This creature can't be blocked by creatures the monarch controls."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Bag of Devouring",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Return up to X cards from among cards exiled with this artifact to their owners' hands, where X is the result."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Bane of Bala Ged",
+   "marca": "wrong_count",
+   "trechos": [
+    "Whenever this creature attacks, defending player exiles two permanents they control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Become the Pilot",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Enchant noncommander creature",
+    "and can't be blocked unless it's attacking its owner or a permanent its owner controls."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Belisarius Cawl",
+   "marca": "wrong_count",
+   "trechos": [
+    "Put the rest on the bottom of your library in a random order."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Bigger on the Inside",
+   "marca": "wrong_duration",
+   "trechos": [
+    "The next spell they cast this turn has cascade.\""
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Blaster Hulk",
+   "marca": "wrong_count",
+   "trechos": [
+    "This spell costs {1} less to cast for each {E} (energy counter) you've paid or lost this turn.",
+    "When you do, this creature deals 8 damage divided as you choose among up to eight targets."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Bloodthirster",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "This creature can't attack a player it has already attacked this turn."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Blue Mage's Cane",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Whenever this creature attacks, exile up to one target instant or sorcery card from defending player's graveyard.",
+    "You may cast the copy by paying {3} rather than paying its mana cost."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Brenard, Ginger Sculptor",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Each creature you control that's a Food or a Golem gets +2/+2 and has trample."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Calix, Destiny's Hand",
+   "marca": "wrong_duration",
+   "trechos": [
+    "Put the rest on the bottom of your library in a random order.",
+    "[−3]: Exile target creature or enchantment you don't control until target enchantment you control leaves the battlefield."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Captain Kirk, Boldly Going",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Spacecraft creatures you control get +3/+3.",
+    "If you search your library this way, shuffle."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Cass, Hand of Vengeance",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "return any number of Aura cards that were attached to it from your graveyard to the battlefield attached to target creature",
+    "then attach any number of Equipment that were attached to it to that creature."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Cavalier of Thorns",
+   "marca": "wrong_count",
+   "trechos": [
+    "Put a land card from among them onto the battlefield and the rest into your graveyard."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Chaos Mutation",
+   "marca": "wrong_zone",
+   "trechos": [
+    "For each creature exiled this way, its controller reveals cards from the top of their library until they reveal a creature card, puts that card onto the battlefield, then puts the rest on the bottom of their library in a random order."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Cloud's Limit Break",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Blade Beam — {1} — Destroy any number of target tapped creatures with different controllers."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Desert Warfare",
+   "marca": "wrong_count",
+   "trechos": [
+    "At the beginning of combat on your turn, if you control five or more Deserts, create that many 1/1 red, green, and white Sand Warrior creature tokens."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Don Andres, the Renegade",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Whenever you cast a noncreature spell you don't own, create two tapped Treasure tokens."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Dragonhawk, Fate's Tempest",
+   "marca": "wrong_count",
+   "trechos": [
+    "At the beginning of your next end step, Dragonhawk deals 2 damage to each opponent for each of those cards that are still exiled."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Empty the Laboratory",
+   "marca": "wrong_count",
+   "trechos": [
+    "then reveal cards from the top of your library until you reveal a number of Zombie creature cards equal to the number of Zombies sacrificed this way.",
+    "Put those cards onto the battlefield and the rest on the bottom of your library in a random order."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Ethereal Forager",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Whenever this creature attacks, you may return an instant or sorcery card exiled with this creature to its owner's hand."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Experimental Augury",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Put one of them into your hand and the rest on the bottom of your library in any order."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Faerie Artisans",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Then exile all other tokens created with this creature."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Felix Five-Boots",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "If a creature you control dealing combat damage to a player causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Fell Shepherd",
+   "marca": "wrong_zone",
+   "trechos": [
+    "Whenever this creature deals combat damage to a player, you may return to your hand all creature cards that were put into your graveyard from the battlefield this turn."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Foreboding Steamboat",
+   "marca": "wrong_count",
+   "trechos": [
+    "When this Vehicle enters, each player chooses two nontoken, non-Vehicle creatures they control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Fortune Teller's Talent",
+   "marca": "wrong_zone",
+   "trechos": [
+    "You may look at the top card of your library any time."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Glint Raker",
+   "marca": "wrong_count",
+   "trechos": [
+    "Put an artifact card revealed this way into your hand and the rest into your graveyard."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Gollum, Obsessed Stalker",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "At the beginning of your end step, each opponent dealt combat damage this game by a creature named Gollum, Obsessed Stalker loses life equal to the amount of life you gained this turn."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Gonti, Canny Acquisitor",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Spells you cast but don't own cost {1} less to cast.",
+    "Whenever one or more creatures you control deal combat damage to a player, look at the top card of that player's library, then exile it face down."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Green Slime",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "When this creature enters, counter target activated or triggered ability from an artifact or enchantment source."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Grime Gorger",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Whenever this creature attacks, exile up to one card of each card type from defending player's graveyard."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Gyrus, Waker of Corpses",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Whenever Gyrus attacks, you may exile target creature card with lesser power from your graveyard."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Hedonist's Trove",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "When this enchantment enters, exile target opponent's graveyard.",
+    "You may play lands from among cards exiled with this enchantment.",
+    "You can't cast more than one spell this way each turn."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Herald of Amity",
+   "marca": "wrong_count",
+   "trechos": [
+    "Then put the rest on the bottom of your library in a random order."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Hofri Ghostforge",
+   "marca": "wrong_zone",
+   "trechos": [
+    "and it has \"When this token leaves the battlefield, return the exiled card to its owner's graveyard.\""
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Hunting Wilds",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "If this spell was kicked, untap all Forests put onto the battlefield this way.",
+    "They become 3/3 green creatures with haste that are still lands."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Indulge // Excess",
+   "marca": "wrong_duration",
+   "trechos": [
+    "Whenever a creature you control attacks this turn, create a 1/1 green and white Citizen creature token that's tapped and attacking."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Iridian Maelstrom",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Destroy each creature that isn't all colors."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Jolene, the Plunder Queen",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Whenever a player attacks one or more of your opponents, that attacking player creates a Treasure token."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Krang, the All-Powerful",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "If a player drawing a card causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Lifestream's Blessing",
+   "marca": "wrong_count",
+   "trechos": [
+    "Draw X cards, where X is the greatest power among creatures you controlled as you cast this spell."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Loot, Exuberant Explorer",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Put the rest on the bottom in a random order."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Midnight Arsonist",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "When this creature enters, destroy up to X target artifacts without mana abilities, where X is the number of Vampires you control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Mirko, Obsessive Theorist",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "At the beginning of your end step, you may return target creature card with power less than Mirko's from your graveyard to the battlefield with a finality counter on it."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Monastery Siege",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Dragons — Spells your opponents cast that target you or a permanent you control cost {2} more to cast."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Nascent Metamorph",
+   "marca": "wrong_zone",
+   "trechos": [
+    "Whenever this creature attacks or blocks, target opponent reveals cards from the top of their library until they reveal a creature card.",
+    "Then that player puts all cards revealed this way on the bottom of their library in a random order."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Neriv, Crackling Vanguard",
+   "marca": "wrong_duration",
+   "trechos": [
+    "During any turn you attacked with a commander, you may play those cards."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Nethroi, Apex of Death",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Whenever this creature mutates, return any number of target creature cards with total power 10 or less from your graveyard to the battlefield."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Night Soil",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "{1}, Exile two creature cards from a single graveyard:"
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "On Wings of Gold",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Creatures you control that are Zombies and/or tokens get +1/+1 and have flying."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "One with the Multiverse",
+   "marca": "wrong_zone",
+   "trechos": [
+    "Once during each of your turns, you may cast a spell from your hand or the top of your library without paying its mana cost."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Panoptic Projektor",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "{T}: The next face-down creature spell you cast this turn costs {3} less to cast.",
+    "If turning a face-down permanent face up causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Paradise Plume",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Whenever a player casts a spell of the chosen color, you may gain 1 life."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Phyrexian Revoker",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "As this creature enters, choose a nonland card name."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Plargg, Dean of Chaos // Augusta, Dean of Order",
+   "marca": "wrong_zone",
+   "trechos": [
+    "{4}{R}, {T}: Reveal cards from the top of your library until you reveal a nonlegendary, nonland card with mana value 3 or less.",
+    "Put all revealed cards not cast this way on the bottom of your library in a random order."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Port Razer",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "This creature can't attack a player it has already attacked this turn."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Primaris Chaplain",
+   "marca": "wrong_duration",
+   "trechos": [
+    "Battle cry"
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Quandrix Cultivator",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "When this creature enters, you may search your library for a basic Forest or Island card, put it onto the battlefield, then shuffle."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Raffine's Guidance",
+   "marca": "wrong_zone",
+   "trechos": [
+    "You may cast this card from your graveyard by paying {2}{W} rather than paying its mana cost."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Raven Familiar",
+   "marca": "wrong_zone",
+   "trechos": [
+    "Put one of them into your hand and the rest on the bottom of your library in any order."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Saheeli, the Gifted",
+   "marca": "wrong_duration",
+   "trechos": [
+    "[+1]: The next spell you cast this turn has affinity for artifacts."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Seal of the Guildpact",
+   "marca": "wrong_count",
+   "trechos": [
+    "Each spell you cast costs {1} less to cast for each of the chosen colors it is."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Search for Azcanta // Azcanta, the Sunken Ruin",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Put the rest on the bottom of your library in any order."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Sinister Concierge",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Each card exiled this way that doesn't have suspend gains suspend."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Sinister Waltz",
+   "marca": "wrong_count",
+   "trechos": [
+    "Return two of them at random to the battlefield"
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Skyclave Shade",
+   "marca": "wrong_zone",
+   "trechos": [
+    "Landfall — Whenever a land you control enters, if this card is in your graveyard and it's your turn, you may cast it from your graveyard this turn."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Snort",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Then Snort deals 5 damage to each opponent who discarded their hand this way."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Spellbinding Soprano",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Whenever this creature attacks, instant and sorcery spells you cast this turn cost {1} less to cast."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Sproutback Trudge",
+   "marca": "wrong_zone",
+   "trechos": [
+    "At the beginning of your end step, if you gained life this turn, you may cast this creature from your graveyard."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Sudden Demise",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Sudden Demise deals X damage to each creature of the chosen color."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Summon: Good King Mog XII",
+   "marca": "wrong_duration",
+   "trechos": [
+    "II, III — Whenever you cast a noncreature spell this turn, create a token that's a copy of a non-Saga token you control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Tato Farmer",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "{T}: Put target land card in a graveyard that was milled this turn onto the battlefield tapped under your control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "The Day of the Doctor",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Put the rest of those exiled cards on the bottom of your library in a random order."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "The Master, Transcendent",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "{T}: Put target creature card in a graveyard that was milled this turn onto the battlefield under your control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "The War Doctor",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "If a creature dealt damage this way would die this turn, exile it instead."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Ulamog's Nullifier",
+   "marca": "wrong_count",
+   "trechos": [
+    "When this creature enters, you may put two cards your opponents own from exile into their owners' graveyards."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Ulasht, the Hate Seed",
+   "marca": "wrong_count",
+   "trechos": [
+    "Ulasht enters with a +1/+1 counter on it for each other red creature you control and a +1/+1 counter on it for each other green creature you control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Urianger Augurelt",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "You may exile it face down."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Vault 101: Birthday Party",
+   "marca": "wrong_zone",
+   "trechos": [
+    "II, III — You may put an Aura or Equipment card from your hand or graveyard onto the battlefield."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Vault 21: House Gambit",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "III — Reveal up to five nonland cards from your hand.",
+    "For each of those cards that has the same mana value as another card revealed this way, create a Treasure token."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Velomachus Lorehold",
+   "marca": "wrong_zone",
+   "trechos": [
+    "You may cast an instant or sorcery spell with mana value less than or equal to Velomachus Lorehold's power from among them without paying its mana cost.",
+    "Put the rest on the bottom of your library in a random order."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Vivien, Champion of the Wilds",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Exile one face down",
+    "and put the rest on the bottom of your library in any order.",
+    "For as long as it remains exiled, you may cast it if it's a creature spell."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Vizkopa Guildmage",
+   "marca": "wrong_duration",
+   "trechos": [
+    "{1}{W}{B}: Whenever you gain life this turn, each opponent loses that much life."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Wondrous Crucible",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Copy it. You may cast the copy without paying its mana cost."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Wulfgar of Icewind Dale",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Melee",
+    "If a creature you control attacking causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Yuna's Decision",
+   "marca": "wrong_count",
+   "trechos": [
+    "then you may put a creature card and/or a land card from your hand onto the battlefield."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Zara, Renegade Recruiter",
+   "marca": "wrong_zone",
+   "trechos": [
+    "Whenever Zara attacks, look at defending player's hand.",
+    "You may put a creature card from it onto the battlefield under your control tapped and attacking that player or a planeswalker they control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Doomsday Confluence",
+   "marca": "wrong_count",
+   "trechos": [
+    "Choose X. You may choose the same mode more than once."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Lonis, Cryptozoologist",
+   "marca": "wrong_count",
+   "trechos": [
+    "{T}, Sacrifice X Clues: Target opponent reveals the top X cards of their library.",
+    "You may put a nonland permanent card with mana value X or less from among them onto the battlefield under your control.",
+    "That player puts the rest on the bottom of their library in a random order."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Showdown of the Skalds",
+   "marca": "wrong_duration",
+   "trechos": [
+    "II, III — Whenever you cast a spell this turn, put a +1/+1 counter on target creature you control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Skyhunter Strike Force",
+   "marca": "wrong_duration",
+   "trechos": [
+    "Melee"
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Temporal Cleansing",
+   "marca": "wrong_zone",
+   "trechos": [
+    "The owner of target nonland permanent puts it into their library second from the top or on the bottom."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "The Master, Multiplied",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Triggered abilities you control can't cause you to sacrifice or exile creature tokens you control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Void Winnower",
+   "marca": "dropped_qualifier",
+   "trechos": [
+    "Your opponents can't cast spells with even mana values.",
+    "Your opponents can't block with creatures with even mana values."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  }
+ ]
+}
