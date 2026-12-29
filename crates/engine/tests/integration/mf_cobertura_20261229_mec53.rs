@@ -1059,11 +1059,12 @@ fn yennett_draws_an_even_mana_value_card() {
 }
 
 // ---------------------------------------------------------------------------
-// Avatar of Fury — "an opponent controls N or more lands" is
+// Avatar of Fury / Tectonic Edge — "an opponent controls N or more lands" is
 // checked one opponent at a time, never as the sum across opponents.
 // ---------------------------------------------------------------------------
 
 const AVATAR_OF_FURY: &str = "If an opponent controls seven or more lands, this spell costs {6} less to cast.\nFlying\n{R}: This creature gets +1/+0 until end of turn.";
+const TECTONIC_EDGE: &str = "{T}: Add {C}.\n{1}, {T}, Sacrifice this land: Destroy target nonbasic land. Activate only if an opponent controls four or more lands.";
 
 fn lands(scenario: &mut GameScenario, player: PlayerId, n: usize) -> Vec<ObjectId> {
     (0..n)
@@ -1122,4 +1123,46 @@ fn avatar_of_fury_not_discounted_by_lands_split_across_opponents() {
             generic: 6,
         }
     );
+}
+
+/// P0's Tectonic Edge with {1} floating; P1 and P2 control `p1` and `p2`
+/// lands, P1's first one nonbasic. Returns whether the sacrifice ability
+/// could be activated.
+fn tectonic_edge_activates(p1: usize, p2: usize) -> bool {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let edge = scenario
+        .add_land_from_oracle(P0, "Tectonic Edge", TECTONIC_EDGE)
+        .id();
+    lands(&mut scenario, P1, p1);
+    lands(&mut scenario, P2, p2);
+    scenario.with_mana_pool(P0, colorless(1));
+    let mut runner = scenario.build();
+    let index = runner.state().objects[&edge]
+        .abilities
+        .iter()
+        .position(|a| {
+            matches!(a.cost, Some(ref cost) if !matches!(cost, engine::types::ability::AbilityCost::Tap))
+        })
+        .expect("the sacrifice ability");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: edge,
+            ability_index: index,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .is_ok()
+}
+
+/// CR 602.1b + CR 102.3: an opponent with four lands allows the activation.
+#[test]
+fn tectonic_edge_activates_against_one_opponent_with_four_lands() {
+    assert!(tectonic_edge_activates(4, 0));
+}
+
+/// Control: two and two lands across two opponents is four in total, but no
+/// single opponent controls four, so the activation is refused.
+#[test]
+fn tectonic_edge_refused_when_lands_are_split_across_opponents() {
+    assert!(!tectonic_edge_activates(2, 2));
 }
