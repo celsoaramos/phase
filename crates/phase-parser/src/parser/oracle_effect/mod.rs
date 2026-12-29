@@ -46520,6 +46520,7 @@ fn is_targeted_player_conjunct(second: &TargetFilter) -> bool {
 fn seat_order_is_unobservable(body: &AbilityDefinition) -> bool {
     let lone_link = body.sub_ability.is_none();
     std::iter::successors(Some(body), |link| link.sub_ability.as_deref()).all(|link| {
+        let last_link = link.sub_ability.is_none();
         match &*link.effect {
             // Links that ask their seat no choice. CR 701.17a: mill; CR 705.1:
             // a coin flip.
@@ -46532,8 +46533,12 @@ fn seat_order_is_unobservable(body: &AbilityDefinition) -> bool {
             // A single coin flip keeps its pre-merge membership (no modelled choice); a
             // multi-flip or until-loss run keeps its pre-merge fail-closed `false`.
             Effect::FlipCoins { flips, .. } => flips.is_single_flip(),
-            // CR 701.9b: a random discard asks no choice.
-            Effect::Discard { selection, .. } => selection.is_random(),
+            // CR 701.9b: a random discard asks no choice. CR 101.4: a chosen
+            // discard closing the body ("you and defending player each draw a
+            // card, then discard a card" — Cait, Cage Brawler) is its own
+            // fan-out, whose coordinator takes every seat's choice in APNAP
+            // order before any card is discarded.
+            Effect::Discard { selection, .. } => selection.is_random() || last_link,
             // CR 101.4 + CR 608.2e: a lone choice is the seat's whole action, so
             // recording it seat by seat is the APNAP choice sequence; a secret
             // number stays private until revealed. Any other link in the body
@@ -84975,5 +84980,48 @@ mod shifted_attach_operand_tests {
         );
         let sub = single.sub_ability.as_deref().expect("the discard");
         assert_eq!(sub.sub_link, SubAbilityLink::ContinuationStep, "{single:?}");
+    }
+}
+
+#[cfg(test)]
+mod coordinated_closing_discard_tests {
+    use super::*;
+
+    fn links(def: &AbilityDefinition) -> Vec<&Effect> {
+        std::iter::successors(Some(def), |link| link.sub_ability.as_deref())
+            .map(|link| &*link.effect)
+            .collect()
+    }
+
+    /// CR 101.4 + CR 608.2c: a chosen discard closing a coordinated body is
+    /// read, each seat choosing in turn.
+    #[test]
+    fn closing_chosen_discard_is_read_for_each_seat() {
+        let def = parse_effect_chain(
+            "You and target opponent each draw a card, then discard a card.",
+            AbilityKind::Spell,
+        );
+        let effects = links(&def);
+        assert!(
+            effects.iter().any(|e| matches!(e, Effect::Discard { .. })),
+            "{def:?}"
+        );
+        assert!(
+            !effects
+                .iter()
+                .any(|e| matches!(e, Effect::Unimplemented { .. })),
+            "{def:?}"
+        );
+        // Reach guard: a chosen discard with a link after it stays unread.
+        let opening = parse_effect_chain(
+            "You and target opponent each discard a card, then draw a card.",
+            AbilityKind::Spell,
+        );
+        assert!(
+            links(&opening)
+                .iter()
+                .any(|e| matches!(e, Effect::Unimplemented { .. })),
+            "{opening:?}"
+        );
     }
 }

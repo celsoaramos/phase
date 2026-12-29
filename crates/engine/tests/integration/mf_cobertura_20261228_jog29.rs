@@ -635,3 +635,137 @@ fn bruna_declined_moves_nothing() {
     assert_eq!(run.pt, (5, 5));
     assert_eq!(table.runner.state().players[1].life, 15);
 }
+
+const CAIT: &str = "During your turn, Cait has indestructible.\nWhenever Cait attacks, you and \
+defending player each draw a card, then discard a card. Put two +1/+1 counters on Cait if you \
+discarded the card with the greatest mana value among those cards or tied for greatest.";
+
+/// What Cait's attack left behind.
+#[derive(Debug, PartialEq)]
+struct CaitRun {
+    /// Who chose a discard, in order.
+    choosers: Vec<PlayerId>,
+    /// Cait's +1/+1 counters.
+    counters: u32,
+    /// Each player's hand size afterwards.
+    hands: [usize; 3],
+    /// Each player's graveyard size afterwards.
+    graveyards: [usize; 3],
+}
+
+/// Three players. P0 holds a mana value 5 card and a 4, P1 a 3, P2 a 2; their
+/// libraries have a 1 (P0), a 4 (P1) and a 6 (P2) on top. Cait (P0) attacks P1;
+/// P0 discards the card named `p0_pick` and P1 the one named `p1_pick`.
+fn cait_attacks(p0_pick: &str, p1_pick: &str) -> CaitRun {
+    use engine::types::mana::ManaCost;
+    let mut sc = GameScenario::new_n_player(3, 28);
+    sc.at_phase(Phase::PreCombatMain);
+    let cait = {
+        let mut card = sc.add_creature(P0, "Cait, Cage Brawler", 1, 1);
+        card.as_legendary()
+            .with_subtypes(vec!["Human", "Warrior"])
+            .from_oracle_text(CAIT);
+        card.id()
+    };
+    for (player, name, mv, zone) in [
+        (P0, "Cinco", 5, Zone::Hand),
+        (P0, "Quatro de P0", 4, Zone::Hand),
+        (P1, "Tres", 3, Zone::Hand),
+        (P2, "Dois", 2, Zone::Hand),
+        (P0, "Um", 1, Zone::Library),
+        (P1, "Quatro de P1", 4, Zone::Library),
+        (P2, "Seis", 6, Zone::Library),
+    ] {
+        let mut card = if zone == Zone::Hand {
+            sc.add_spell_to_hand(player, name, false)
+        } else {
+            sc.add_spell_to_library_top(player, name, false)
+        };
+        card.with_mana_cost(ManaCost::generic(mv));
+    }
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&cait)
+        .unwrap()
+        .summoning_sick = false;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(cait, AttackTarget::Player(P1))])
+        .expect("Cait attacks P1");
+    let mut choosers = Vec::new();
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+        {
+            break;
+        }
+        let action = match st.waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("no blocks");
+                continue;
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DiscardChoice { player, cards, .. } => {
+                // CR 101.4: every choice is made before any card is discarded.
+                assert!(
+                    st.players.iter().all(|seat| seat.graveyard.is_empty()),
+                    "no discard happens before {player:?} chooses"
+                );
+                choosers.push(player);
+                let name = if player == P0 { p0_pick } else { p1_pick };
+                let pick = cards
+                    .iter()
+                    .copied()
+                    .find(|id| st.objects[id].name == name)
+                    .unwrap_or_else(|| panic!("{name} is offered to {player:?}"));
+                GameAction::SelectCards { cards: vec![pick] }
+            }
+            other => panic!("Cait combat: {other:?}"),
+        };
+        act(&mut runner, action);
+    }
+    let state = runner.state();
+    let plus = CounterType::Plus1Plus1;
+    CaitRun {
+        choosers,
+        counters: state.objects[&cait]
+            .counters
+            .get(&plus)
+            .copied()
+            .unwrap_or(0),
+        hands: [0, 1, 2].map(|i| state.players[i].hand.len()),
+        graveyards: [0, 1, 2].map(|i| state.players[i].graveyard.len()),
+    }
+}
+
+/// CR 508.1m + CR 101.4 + CR 202.3: P0 discards the 5, the greatest of the
+/// two discards: Cait gets two counters. P2, not the defending player, neither
+/// draws nor discards.
+#[test]
+fn cait_grows_when_its_controller_discards_the_greatest_card() {
+    let run = cait_attacks("Cinco", "Quatro de P1");
+    assert_eq!(run.choosers, vec![P0, P1]);
+    assert_eq!(run.counters, 2);
+    assert_eq!(run.hands, [2, 1, 1]);
+    assert_eq!(run.graveyards, [1, 1, 0]);
+}
+
+/// CR 202.3: a tie for the greatest counts.
+#[test]
+fn cait_grows_on_a_tie_for_greatest() {
+    let run = cait_attacks("Quatro de P0", "Quatro de P1");
+    assert_eq!(run.counters, 2);
+}
+
+/// Control: P1 discards the greater card, so Cait gets nothing.
+#[test]
+fn cait_stays_small_when_the_defender_discards_the_greater_card() {
+    let run = cait_attacks("Um", "Quatro de P1");
+    assert_eq!(run.choosers, vec![P0, P1]);
+    assert_eq!(run.counters, 0);
+    assert_eq!(run.graveyards, [1, 1, 0]);
+}

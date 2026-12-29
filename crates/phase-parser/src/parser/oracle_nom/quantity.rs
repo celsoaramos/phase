@@ -5258,14 +5258,7 @@ fn parse_exile_link_self_ref(input: &str) -> OracleResult<'_, &str> {
 /// CR 608.2c + CR 205.2a: "\<verb\> this way" → the cause-filtered chain tracked
 /// set. Called with the shared `cards ` prefix already consumed.
 fn parse_tracked_set_this_way_source(input: &str) -> OracleResult<'_, CardTypeSetSource> {
-    let (rest, cause) = alt((
-        value(ThisWayCause::Discarded, tag("discarded")),
-        value(ThisWayCause::Exiled, tag("exiled")),
-        value(ThisWayCause::Milled, tag("milled")),
-        value(ThisWayCause::Destroyed, tag("destroyed")),
-        value(ThisWayCause::Sacrificed, tag("sacrificed")),
-    ))
-    .parse(input)?;
+    let (rest, cause) = parse_this_way_cause_participle(input)?;
     let (rest, _) = tag(" this way").parse(rest)?;
     Ok((
         rest,
@@ -5275,6 +5268,19 @@ fn parse_tracked_set_this_way_source(input: &str) -> OracleResult<'_, CardTypeSe
             filter: None,
         },
     ))
+}
+
+/// CR 608.2c: the participle naming how the members of a chain set got there
+/// ("discarded", "exiled", ...) — the cause a "this way" reference reads.
+pub(crate) fn parse_this_way_cause_participle(input: &str) -> OracleResult<'_, ThisWayCause> {
+    alt((
+        value(ThisWayCause::Discarded, tag("discarded")),
+        value(ThisWayCause::Exiled, tag("exiled")),
+        value(ThisWayCause::Milled, tag("milled")),
+        value(ThisWayCause::Destroyed, tag("destroyed")),
+        value(ThisWayCause::Sacrificed, tag("sacrificed")),
+    ))
+    .parse(input)
 }
 
 /// CR 608.2c: "of the <participle> cards" — a definite reference to the cards

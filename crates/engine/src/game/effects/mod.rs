@@ -16396,7 +16396,15 @@ fn is_player_scope_local_continuation(
     // iteration (so their recipients rebind together) — never detached as the
     // unscoped tail. Detecting via recipient filter rather than effect kind
     // keeps the rule generic across body families (Token, Draw, etc.).
-    if effect_has_iteration_bound_recipient(parent) && effect_has_iteration_bound_recipient(child) {
+    // CR 101.4 + CR 608.2e: EXCEPT a chosen discard ("you and defending player
+    // each draw a card, then discard a card" — Cait, Cage Brawler). Run inside
+    // the seat, one seat would discard before the next one chooses; detached,
+    // it is its own fan-out, whose coordinator takes every seat's choice in
+    // APNAP order before any card is discarded.
+    if effect_has_iteration_bound_recipient(parent)
+        && effect_has_iteration_bound_recipient(child)
+        && !matches!(child, Effect::Discard { selection, .. } if selection.is_chosen())
+    {
         return true;
     }
     let generic_local_continuation = matches!(
@@ -32917,8 +32925,14 @@ fn resolve_chain_body(
         }
 
         // CR 101.4 + CR 608.2f: collect every choice before delivering any
-        // discard. An optional discard's detached tail reads the settled batch.
-        if (after_scope.is_none() || scoped_template.optional)
+        // discard. An optional discard's detached tail reads the settled batch;
+        // a mandatory one's reads the delivered batch, unless it asks for a
+        // per-seat "that many", which only the per-seat route counts.
+        if (after_scope.is_none()
+            || scoped_template.optional
+            || after_scope
+                .as_deref()
+                .is_some_and(|tail| !tail_reads_effect_count(tail)))
             && scoped_discard::should_collect_player_scope_choices(&scoped_template)
         {
             progress = scoped_discard::start_player_scope_choices(

@@ -106070,59 +106070,62 @@ fn assert_coordinated_decline(def: &AbilityDefinition, text: &str) {
     );
 }
 
-/// CR 101.4 + CR 101.4a + CR 101.4b + CR 608.2e: "you and defending player each
-/// draw a card, then discard a card" makes each player CHOOSE a card to discard.
-/// The fan-out would process one seat's discard before the next seat chooses,
-/// exposing the discarded card (CR 101.4a lets it stay face down while chosen),
-/// so the coordinated body fails closed at the subject, with or without the
-/// article.
-///
-/// Paired positive reach guard: the same body with a RANDOM discard asks no
-/// choice (CR 701.9b) and binds — only the discard's selection differs, so the
-/// pair isolates the per-seat choice decline from the mapper and the grammar.
-/// It is also the shape of Zurzoth, Chaos Rider's body.
+/// CR 101.4 + CR 101.4a + CR 608.2e: "you and defending player each draw a
+/// card, then discard a card" (Cait, Cage Brawler) makes each player CHOOSE a
+/// card to discard. The discard closes the body, so it resolves as its own
+/// fan-out, whose coordinator takes every seat's choice in APNAP order before
+/// any card is discarded (CR 101.4a lets the picks stay face down); the body
+/// binds with or without the article, and a random discard (CR 701.9b, the
+/// shape of Zurzoth, Chaos Rider's body) binds the same way.
 #[test]
-fn compound_subject_each_with_a_chosen_discard_fails_closed() {
-    for text in [
-        "you and defending player each draw a card, then discard a card",
-        "you and the defending player each draw a card, then discard a card",
+fn compound_subject_each_with_a_closing_discard_binds() {
+    for (text, selection) in [
+        (
+            "you and defending player each draw a card, then discard a card",
+            CardSelectionMode::Chosen,
+        ),
+        (
+            "you and the defending player each draw a card, then discard a card",
+            CardSelectionMode::Chosen,
+        ),
+        (
+            "you and defending player each draw a card, then discard a card at random",
+            CardSelectionMode::Random,
+        ),
     ] {
-        assert_coordinated_decline(&parse_effect_chain(text, AbilityKind::Spell), text);
-    }
-
-    let text = "you and defending player each draw a card, then discard a card at random";
-    let def = parse_effect_chain(text, AbilityKind::Spell);
-    let links = coordinated_chain_links(&def);
-    assert_eq!(links.len(), 2, "{text:?}: {def:#?}");
-    assert!(
-        matches!(
-            &*links[0].effect,
-            Effect::Draw {
-                target: TargetFilter::ScopedPlayer,
-                ..
-            }
-        ),
-        "{text:?}: {:#?}",
-        links[0].effect
-    );
-    assert!(
-        matches!(
-            &*links[1].effect,
-            Effect::Discard {
-                target: TargetFilter::ScopedPlayer,
-                selection: CardSelectionMode::Random,
-                ..
-            }
-        ),
-        "{text:?}: {:#?}",
-        links[1].effect
-    );
-    for link in links {
-        assert_eq!(
-            link.player_scope,
-            coordinated_set(PlayerFilter::DefendingPlayer),
-            "{text:?}: every body link carries the set"
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let links = coordinated_chain_links(&def);
+        assert_eq!(links.len(), 2, "{text:?}: {def:#?}");
+        assert!(
+            matches!(
+                &*links[0].effect,
+                Effect::Draw {
+                    target: TargetFilter::ScopedPlayer,
+                    ..
+                }
+            ),
+            "{text:?}: {:#?}",
+            links[0].effect
         );
+        assert!(
+            matches!(
+                &*links[1].effect,
+                Effect::Discard {
+                    target: TargetFilter::ScopedPlayer,
+                    selection: found,
+                    ..
+                } if *found == selection
+            ),
+            "{text:?}: {:#?}",
+            links[1].effect
+        );
+        for link in links {
+            assert_eq!(
+                link.player_scope,
+                coordinated_set(PlayerFilter::DefendingPlayer),
+                "{text:?}: every body link carries the set"
+            );
+        }
     }
 }
 
@@ -106576,7 +106579,9 @@ fn coordinated_body_with_an_observable_seat_order_fails_closed() {
     };
     for text in [
         "you and defending player each discard a card or sacrifice a permanent",
-        "you and defending player each draw a card, then discard a card",
+        // A chosen discard with a link after it: that link would run for one
+        // seat between the seats' choices.
+        "you and defending player each discard a card, then draw a card",
     ] {
         assert_coordinated_decline(&parse_effect_chain(text, AbilityKind::Spell), text);
     }
