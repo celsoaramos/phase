@@ -19726,6 +19726,61 @@ pub(crate) fn collect_delayed_trigger_contexts_into_deferred(
     state.deferred_triggers.extend(pending);
 }
 
+/// CR 603.12: "When you search your library this way, …" (Prishe's Wanderings)
+/// looks back at the whole creating resolution. When the instruction paused for
+/// a choice (CR 701.23a: a search that found a card), the player action was
+/// emitted in an earlier batch than the one that creates the trigger, and the
+/// batch check would discard the trigger as unmatched.
+///
+/// `state.player_actions_this_way` still holds the resolution's actions, so the
+/// just-installed reflexive is matched against those of its controller that
+/// `events` does not carry. Only that trigger is offered the replayed action:
+/// any other watcher already saw it when it happened.
+pub(crate) fn match_new_reflexive_with_earlier_actions(
+    state: &mut GameState,
+    events: &[GameEvent],
+    controller: PlayerId,
+) {
+    if !state
+        .delayed_triggers
+        .last()
+        .is_some_and(|delayed| is_reflexive_lifetime(&delayed.condition))
+    {
+        return;
+    }
+    let earlier: Vec<GameEvent> = state
+        .player_actions_this_way
+        .iter()
+        .filter(|(player, action)| {
+            *player == controller
+                && !events.iter().any(|event| {
+                    matches!(
+                        event,
+                        GameEvent::PlayerPerformedAction { player_id, action: seen, .. }
+                            if player_id == player && seen == action
+                    )
+                })
+        })
+        .map(|&(player_id, action)| GameEvent::PlayerPerformedAction {
+            player_id,
+            action,
+            look_count: None,
+            scry_bottom_count: None,
+            scry_top_count: None,
+            source_id: None,
+        })
+        .collect();
+    if earlier.is_empty() {
+        return;
+    }
+    let newest = state.delayed_triggers.len() - 1;
+    let mut watchers = std::mem::take(&mut state.delayed_triggers);
+    state.delayed_triggers = watchers.split_off(newest);
+    collect_delayed_trigger_contexts_into_deferred(state, &earlier);
+    watchers.append(&mut state.delayed_triggers);
+    state.delayed_triggers = watchers;
+}
+
 /// Delayed counterpart to [`collect_parked_triggers_into_deferred_observing`].
 pub(crate) fn collect_parked_delayed_triggers_into_deferred(
     state: &mut GameState,
