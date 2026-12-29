@@ -14826,6 +14826,40 @@ fn trigger_you_cast_instant_or_sorcery_spell_you_dont_own() {
         .as_ref()
         .expect("instant or sorcery spell you don't own must carry valid_card");
     assert_not_owned_by_you(valid_card);
+    // CR 205.2a: the type phrase before the ownership qualifier survives.
+    let TargetFilter::Or { filters } = valid_card else {
+        panic!("expected an instant-or-sorcery disjunction, got {valid_card:?}");
+    };
+    let types: Vec<_> = filters
+        .iter()
+        .map(|filter| match filter {
+            TargetFilter::Typed(typed) => typed.type_filters.clone(),
+            other => panic!("expected typed legs, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        types,
+        vec![vec![TypeFilter::Instant], vec![TypeFilter::Sorcery]]
+    );
+}
+
+/// CR 205.2a + CR 108.3: Don Andres, the Renegade — the "noncreature" qualifier
+/// stays on the spell filter beside the ownership qualifier.
+#[test]
+fn trigger_you_cast_noncreature_spell_you_dont_own_keeps_the_type() {
+    let def = parse_trigger_line(
+        "Whenever you cast a noncreature spell you don't own, create two tapped Treasure tokens.",
+        "Don Andres, the Renegade",
+    );
+    let valid_card = def.valid_card.as_ref().expect("valid_card");
+    assert_not_owned_by_you(valid_card);
+    let TargetFilter::Typed(typed) = valid_card else {
+        panic!("expected a typed filter, got {valid_card:?}");
+    };
+    assert_eq!(
+        typed.type_filters,
+        vec![TypeFilter::Non(Box::new(TypeFilter::Creature))]
+    );
 }
 
 #[test]

@@ -157,7 +157,9 @@ fn strip_spell_not_owned_qualifier(payload: &str) -> (&str, bool) {
     ));
     parser
         .parse(payload)
-        .map(|(body, _)| (body.trim(), true))
+        // nom yields `(remainder, output)`: the type phrase is the output
+        // before the qualifier, not the remainder after it.
+        .map(|(_, body)| (body.trim(), true))
         .unwrap_or((payload, false))
 }
 
@@ -173,7 +175,9 @@ fn strip_spell_they_dont_own_qualifier(payload: &str) -> (&str, bool) {
     ));
     parser
         .parse(payload)
-        .map(|(body, _)| (body.trim(), true))
+        // nom yields `(remainder, output)`: the type phrase is the output
+        // before the qualifier, not the remainder after it.
+        .map(|(_, body)| (body.trim(), true))
         .unwrap_or((payload, false))
 }
 

@@ -739,3 +739,86 @@ fn quandrix_cultivator_finds_only_basic_forests_and_islands() {
     }
     assert_eq!(runner.state().objects[&lands[0].0].zone, Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------------------
+// Don Andres, the Renegade
+// ---------------------------------------------------------------------------
+
+const DON_ANDRES: &str = "Each creature you control but don't own gets +2/+2, has menace and \
+deathtouch, and is a Pirate in addition to its other types.\n\
+Whenever you cast a noncreature spell you don't own, create two tapped Treasure tokens.";
+
+fn grant_cast_from_exile(runner: &mut GameRunner, card: ObjectId, player: PlayerId) {
+    let permission = serde_json::from_value(serde_json::json!({
+        "type": "PlayFromExile",
+        "duration": "UntilEndOfTurn",
+        "granted_to": player.0,
+    }))
+    .expect("a play-from-exile permission");
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&card)
+        .unwrap()
+        .casting_permissions
+        .push(permission);
+}
+
+fn treasures(runner: &GameRunner, player: PlayerId) -> Vec<bool> {
+    let state = runner.state();
+    state
+        .battlefield
+        .iter()
+        .map(|id| &state.objects[id])
+        .filter(|object| object.controller == player && object.name == "Treasure")
+        .map(|object| object.tapped)
+        .collect()
+}
+
+/// CR 108.3 + CR 205.2a: Don Andres triggers on a noncreature spell its
+/// controller casts but does not own — not on a creature spell they don't own,
+/// and not on a noncreature spell they own.
+fn don_andres(owner: PlayerId, creature: bool) -> Vec<bool> {
+    let mut sc = GameScenario::new_n_player(3, 39);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_from_oracle(P0, "Don Andres, the Renegade", 3, 3, DON_ANDRES);
+    let spell = if creature {
+        sc.add_creature_to_exile(owner, "Criatura Alheia", 2, 2)
+            .with_mana_cost(ManaCost::zero())
+            .id()
+    } else {
+        sc.add_spell_to_exile(owner, "Feitiço", false)
+            .from_oracle_text("You gain 1 life.")
+            .with_mana_cost(ManaCost::zero())
+            .id()
+    };
+    let mut runner = sc.build();
+    grant_cast_from_exile(&mut runner, spell, P0);
+    runner.cast(spell).commit();
+    for _ in 0..30 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(&mut runner, action);
+            }
+        }
+    }
+    treasures(&runner, P0)
+}
+
+#[test]
+fn don_andres_makes_two_tapped_treasures_for_a_noncreature_spell_you_dont_own() {
+    assert_eq!(don_andres(P1, false), vec![true, true]);
+    assert_eq!(don_andres(P2, false), vec![true, true]);
+}
+
+#[test]
+fn don_andres_ignores_creature_spells_and_spells_you_own() {
+    assert_eq!(don_andres(P1, true), Vec::<bool>::new());
+    assert_eq!(don_andres(P0, false), Vec::<bool>::new());
+}
