@@ -1389,7 +1389,19 @@ fn apply_shared_leading_search_properties(
     filter_region: &str,
     filter: TargetFilter,
 ) -> TargetFilter {
-    if !filter_region.as_bytes().contains(&b',') {
+    // CR 205.4a: a leading supertype is shared by every leg of the noun phrase
+    // it opens — a comma series, or a bare "or" pair whose legs share one
+    // trailing noun ("a basic Forest or Island card", Quandrix Cultivator). A
+    // leg that carries its own noun ("a basic Plains card or an Island card")
+    // is its own phrase and does not inherit it.
+    let shares_one_noun = || {
+        let segments = split_filter_disjunctions(filter_region);
+        segments.len() >= 2
+            && segments[..segments.len() - 1]
+                .iter()
+                .all(|segment| !nom_primitives::scan_contains(segment, "card"))
+    };
+    if !filter_region.as_bytes().contains(&b',') && !shares_one_noun() {
         return filter;
     }
 

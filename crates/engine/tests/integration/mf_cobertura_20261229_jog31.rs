@@ -663,3 +663,79 @@ fn loot_puts_a_creature_onto_the_battlefield_and_randomizes_the_rest() {
         "the rest went to the bottom"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Quandrix Cultivator
+// ---------------------------------------------------------------------------
+
+const QUANDRIX_CULTIVATOR: &str = "When this creature enters, you may search your library for a \
+basic Forest or Island card, put it onto the battlefield, then shuffle.";
+
+/// CR 205.4a + CR 701.23a: "a basic Forest or Island card" — "basic" applies to
+/// both subtypes, so a nonbasic Island is not a legal find.
+#[test]
+fn quandrix_cultivator_finds_only_basic_forests_and_islands() {
+    use engine::types::Supertype;
+    let mut sc = GameScenario::new_n_player(3, 38);
+    sc.at_phase(Phase::PreCombatMain);
+    let lands: Vec<(ObjectId, bool)> = [
+        ("Ilha Básica", "Island", true),
+        ("Ilha Não Básica", "Island", false),
+        ("Floresta Básica", "Forest", true),
+        ("Floresta Não Básica", "Forest", false),
+    ]
+    .into_iter()
+    .map(|(name, subtype, basic)| {
+        let id = sc
+            .add_land_to_library_top(P0, name)
+            .with_subtypes(vec![subtype])
+            .id();
+        (id, basic)
+    })
+    .collect();
+    let cultivator = sc
+        .add_creature_to_hand_from_oracle(P0, "Quandrix Cultivator", 3, 4, QUANDRIX_CULTIVATOR)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    for (id, basic) in &lands {
+        if *basic {
+            let object = runner.state_mut().objects.get_mut(id).unwrap();
+            object.card_types.supertypes.push(Supertype::Basic);
+            object.base_card_types = object.card_types.clone();
+        }
+    }
+    runner.cast(cultivator).commit();
+    let mut offered = None;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::OptionalEffectChoice { .. } => act(
+                &mut runner,
+                GameAction::DecideOptionalEffect { accept: true },
+            ),
+            WaitingFor::SearchChoice { cards, .. } => {
+                offered = Some(cards.clone());
+                act(
+                    &mut runner,
+                    GameAction::SelectCards {
+                        cards: vec![lands[0].0],
+                    },
+                );
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(&mut runner, action);
+            }
+        }
+    }
+    let offered = offered.expect("the search is offered");
+    for (id, basic) in &lands {
+        assert_eq!(offered.contains(id), *basic, "{id:?} basic={basic}");
+    }
+    assert_eq!(runner.state().objects[&lands[0].0].zone, Zone::Battlefield);
+}
