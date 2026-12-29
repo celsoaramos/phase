@@ -12941,12 +12941,11 @@ fn aladdins_lamp_draws_the_chosen_card_of_the_top_x() {
     runner
         .act(GameAction::SelectCards { cards: vec![c] })
         .expect("P0 keeps C");
-    for _ in 0..10 {
-        match &runner.state().waiting_for {
-            WaitingFor::Priority { .. } => break,
-            other => panic!("unexpected prompt {other:?}"),
-        }
-    }
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+        "unexpected prompt {:?}",
+        runner.state().waiting_for
+    );
     let state = runner.state();
     assert_eq!(state.objects[&c].zone, Zone::Hand, "the kept card is drawn");
     assert_eq!(state.objects[&a].zone, Zone::Library);
