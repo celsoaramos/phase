@@ -3447,6 +3447,34 @@ fn parse_filtered_among_those_cards(lower: &str) -> Option<QuantityRef> {
     })
 }
 
+/// CR 400.7 + CR 608.2c: "of those cards that are still exiled" (Dragonhawk,
+/// Fate's Tempest) — the members of the set an earlier instruction exiled
+/// that are still in exile. A card played or cast from exile has left it and
+/// is a new object, so it is not counted.
+fn parse_those_cards_still_exiled(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = preceded(
+        tag::<_, _, OracleError<'_>>("of "),
+        nom_quantity::parse_bare_card_set_anaphor,
+    )
+    .parse(input)?;
+    let (rest, _) = (
+        opt(tag::<_, _, OracleError<'_>>(" that are")),
+        tag(" still "),
+        alt((tag::<_, _, OracleError<'_>>("exiled"), tag("in exile"))),
+    )
+        .parse(rest)?;
+    Ok((
+        rest,
+        QuantityRef::FilteredTrackedSetSize {
+            filter: Box::new(TargetFilter::Typed(
+                TypedFilter::card().properties(vec![FilterProp::InZone { zone: Zone::Exile }]),
+            )),
+            caused_by: None,
+            destination: None,
+        },
+    ))
+}
+
 fn parse_filtered_destroyed_this_way(lower: &str) -> Option<QuantityRef> {
     match parse_destroyed_or_sacrificed_this_way_filter(lower)? {
         (Some(filter), cause) if filter_is_nontrivial_for_tracked_set(&filter) => {
@@ -4715,6 +4743,10 @@ fn parse_for_each_clause_with_they_controller(
     }
 
     if let Ok((_, qty)) = nom_quantity::parse_of_the_moved_cards(&lower) {
+        return Some(qty);
+    }
+
+    if let Ok((_, qty)) = all_consuming(parse_those_cards_still_exiled).parse(lower.as_str()) {
         return Some(qty);
     }
 
@@ -10469,6 +10501,35 @@ mod tests {
                     metric: crate::types::ability::CastManaSpentMetric::Total
                 }
             })
+        );
+    }
+
+    /// CR 400.7 + CR 608.2c: "for each of those cards that are still exiled"
+    /// (Dragonhawk, Fate's Tempest) counts the published set's members still in
+    /// exile; the shorter spellings read the same.
+    #[test]
+    fn for_each_of_those_cards_still_exiled() {
+        for clause in [
+            "of those cards that are still exiled",
+            "of those cards still in exile",
+            "of those cards that are still in exile",
+        ] {
+            assert_eq!(
+                parse_for_each_clause(clause),
+                Some(QuantityRef::FilteredTrackedSetSize {
+                    filter: Box::new(TargetFilter::Typed(
+                        TypedFilter::card()
+                            .properties(vec![FilterProp::InZone { zone: Zone::Exile }]),
+                    )),
+                    caused_by: None,
+                    destination: None,
+                }),
+                "{clause}"
+            );
+        }
+        assert_eq!(
+            parse_for_each_clause("of those cards that are still blue"),
+            None
         );
     }
 

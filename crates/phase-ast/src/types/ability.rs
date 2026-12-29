@@ -37788,7 +37788,17 @@ impl AbilityDefinition {
                 .or_else(|| mass_all_target_filter(effect))
                 .is_some_and(|f| f.delayed_set_operand(false)),
         };
+        // CR 603.7c + CR 608.2c: a count of the creating resolution's set ("deals
+        // 2 damage to each opponent for each of those cards that are still
+        // exiled" — Dragonhawk, Fate's Tempest) names those objects as well, so
+        // the delayed ability binds the set when it is created.
+        let mut counts_set = false;
+        effect.for_each_quantity_expr(&mut |expr| {
+            counts_set |=
+                crate::types::tracked_set_refs::quantity_expr_references_tracked_set(expr);
+        });
         reads
+            || counts_set
             || self
                 .else_ability
                 .as_deref()

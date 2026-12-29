@@ -2487,3 +2487,108 @@ fn neera_declined_lets_the_spell_resolve() {
     assert_eq!(life, 21);
     assert_eq!(library, vec![land, sorcery, below0, below1]);
 }
+
+// ---------------------------------------------------------------------------
+// Dragonhawk, Fate's Tempest
+// ---------------------------------------------------------------------------
+
+const DRAGONHAWK: &str = "Flying\n\
+Whenever Dragonhawk enters or attacks, exile the top X cards of your library, where X is the \
+number of creatures you control with power 4 or greater. You may play those cards until your \
+next end step. At the beginning of your next end step, Dragonhawk deals 2 damage to each \
+opponent for each of those cards that are still exiled.";
+
+/// Drives prompts and priority until the stack empties.
+fn settle(runner: &mut GameRunner) {
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => act(runner, GameAction::PassPriority),
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(runner, action);
+            }
+        }
+    }
+}
+
+/// P0's Dragonhawk (5/5) and a 4/4 attack trigger exiles the top two cards (a
+/// land and a sorcery). If `play_land`, P0 plays the land from exile in the
+/// second main phase. Returns P2's life after P0's end step trigger.
+fn dragonhawk(play_land: bool) -> i32 {
+    let mut sc = GameScenario::new_n_player(3, 62);
+    sc.at_phase(Phase::PreCombatMain);
+    let hawk = sc
+        .add_creature_from_oracle(P0, "Dragonhawk, Fate's Tempest", 5, 5, DRAGONHAWK)
+        .id();
+    sc.add_creature(P0, "Brutamontes", 4, 4);
+    sc.add_creature(P0, "Pequeno", 3, 3);
+    sc.add_card_to_library_top(P0, "Resto");
+    sc.add_spell_to_library_top(P0, "Feitiço Caro", false)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 9,
+        });
+    let land = sc.add_land_to_library_top(P0, "Ermo").id();
+    let mut runner = sc.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(hawk, AttackTarget::Player(P1))])
+        .expect("P0 attacks");
+    settle(&mut runner);
+    assert_eq!(runner.state().objects[&land].zone, Zone::Exile);
+    assert_eq!(
+        runner.state().players[0].library.len(),
+        1,
+        "X = 2: only the 5/5 and the 4/4 count"
+    );
+    // P1 has no creatures, so the blocker declaration and the damage step
+    // need no choice; pass until the second main phase.
+    for _ in 0..40 {
+        if runner.state().phase == Phase::PostCombatMain {
+            break;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(&mut runner, action);
+            }
+        }
+    }
+    assert_eq!(runner.state().phase, Phase::PostCombatMain);
+    if play_land {
+        let card_id = runner.state().objects[&land].card_id;
+        act(
+            &mut runner,
+            GameAction::PlayLand {
+                object_id: land,
+                card_id,
+            },
+        );
+        assert_eq!(runner.state().objects[&land].zone, Zone::Battlefield);
+    }
+    runner.advance_to_end_step();
+    settle(&mut runner);
+    runner.state().players[2].life
+}
+
+/// CR 603.7 + CR 400.7: two cards still exiled at the end step — 4 damage to
+/// each opponent.
+#[test]
+fn dragonhawk_deals_two_damage_for_each_card_still_exiled() {
+    assert_eq!(dragonhawk(false), 16);
+}
+
+/// CR 400.7: a card played from exile is no longer one of "those cards that
+/// are still exiled" — 2 damage.
+#[test]
+fn dragonhawk_does_not_count_a_card_played_from_exile() {
+    assert_eq!(dragonhawk(true), 18);
+}
