@@ -259,8 +259,8 @@
    "carta": "Spry and Mighty",
    "estado": "bloqueada",
    "grupo": 5,
-   "motivo": "faltam quatro peças ao mesmo tempo: a escolha \"exactly two\" (o leitor de escolha só aceita a/an/another/up to/any number); dividir \"You draw X cards and the chosen creatures get +X/+X and gain trample\" em duas instruções que dividem o mesmo \"where X\" (hoje o leitor de compra recusa a cauda e nada a divide); a quantidade \"diferença entre os poderes das criaturas escolhidas\" (maior menos menor poder do conjunto escolhido); e a regra oficial de que, com menos de duas criaturas, a mágica não faz nada (o resolvedor faz o máximo possível, CR 609.3).",
-   "branch": "card/mf-cobertura-20261223-jog14"
+   "motivo": "\"exactly two\" se perde e falta a diferença de poder do par escolhido",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Riders of Gavony",
@@ -398,8 +398,8 @@
    "carta": "Riddles in the Dark",
    "estado": "bloqueada",
    "grupo": 25,
-   "motivo": "o motor já separa em pilhas (SeparateIntoPiles, CR 700.3, como em Fact or Fiction), mas só com as cartas reveladas; aqui as cartas são só olhadas e uma pilha fica virada para baixo, escondida do oponente que escolhe, e o motor não tem pilha escondida nem pilhas montadas a partir de cartas olhadas.",
-   "branch": "card/mf-cobertura-20261223-jog12"
+   "motivo": "pilhas com cartas viradas para baixo/para cima ainda sem representação",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Mythos of Snapdax",
@@ -504,10 +504,10 @@
   },
   {
    "carta": "Trap the Trespassers",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 41,
-   "motivo": "o motor já tem votação, inclusive secreta e em objetos (CR 701.38), mas o voto em objetos só sabe resolver \"o mais votado\"; \"For each creature with one or more votes, put that many stun counters on it, then tap it\" pede um desfecho por objeto votado com a contagem de votos daquele objeto (\"that many\"), que não existe.",
-   "branch": "card/mf-cobertura-20261223-jog11"
+   "motivo": "conselho secreto: cada jogador vota em segredo numa criatura que você não controla; cada criatura com um ou mais votos recebe, de uma vez, tantos marcadores de atordoamento quantos votos recebeu e é virada (CR 701.38b + CR 608.2c) (teste: 3 jogadores, 2 votos numa criatura e 1 noutra; controle: criatura sem votos e as suas próprias ficam intactas)",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Extract Brain",
@@ -539,10 +539,10 @@
   },
   {
    "carta": "Elrond of the White Council",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 46,
-   "motivo": "a votação secreta e o voto aid já são lidos; falta o voto fellowship: pela regra da carta, todos os votantes de fellowship escolhem uma criatura que controlam e só depois o controlador ganha o controle de todas de uma vez (CR 701.38, CR 608.2c), mas o motor roda o corpo inteiro a cada voto, e \"the voter chooses a creature they control\" não é lido.",
-   "branch": "card/mf-cobertura-20261223-jog11"
+   "motivo": "conselho secreto: cada jogador vota em segredo em fellowship ou aid; cada votante de fellowship escolhe, na resolução, uma criatura que controla, e você ganha o controle dela, que passa a não poder atacar o dono; depois, cada voto aid põe um marcador +1/+1 em cada criatura que você controla (CR 701.38a + CR 608.2d)",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Círdan the Shipwright",
@@ -659,8 +659,8 @@
    "carta": "Bamboozling Beeble",
    "estado": "bloqueada",
    "grupo": 63,
-   "motivo": "Substituição 'the next time target player would roll one or more dice this turn, instead they roll that many dice plus one and you choose one to ignore' não existe. (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"instead they roll that many dice plus one and you choose one of those rolls to ignore\": quem escolhe o dado ignorado é o controlador da habilidade, não quem rola, e o ignorar é livre (não o menor); WaitingFor::DieKeepChoice tem um só jogador que rola e ignora, e a regra de ignorar só conhece Lowest/AllButHighest",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Mirror of Fate",
@@ -680,8 +680,8 @@
    "carta": "Magar of the Magic Strings",
    "estado": "bloqueada",
    "grupo": 66,
-   "motivo": "anotar o nome de um card e pô-lo virado para baixo como 3/3 com habilidades: o motor não guarda nome anotado nem cria permanente virada para baixo a partir de mágica (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "\"Note the name of target instant or sorcery card\" não existe (nome anotado ligado à habilidade), e o permanente virado para baixo precisaria receber uma habilidade disparada que cria cópia do card com o nome anotado e uma substituição de sair do campo",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Fractured Powerstone",
@@ -980,8 +980,8 @@
    "carta": "Ertai's Meddling",
    "estado": "bloqueada",
    "grupo": 113,
-   "motivo": "Marcadores de atraso no feitiço exilado e retorno à pilha não existem. (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"the player puts it onto the stack as a copy of the original spell\": colocar o card exilado na pilha como cópia do mágica original (com as escolhas dele) não existe, nem o disparo de manutenção atrelado ao card exilado com contadores de atraso",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Ingenious Mastery",
@@ -1043,8 +1043,8 @@
    "carta": "Hostile Negotiations",
    "estado": "bloqueada",
    "grupo": 123,
-   "motivo": "a separação em pilhas existe, mas não com duas pilhas exiladas viradas para baixo, a escolha de qual pilha virar para cima e a escolha do oponente entre elas; o exílio do topo em duas pilhas também não existe. (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261222-jog4"
+   "motivo": "pilhas com cartas viradas para baixo/para cima ainda sem representação",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Abstract Performance",
@@ -1057,8 +1057,8 @@
    "carta": "Monitor Monitor",
    "estado": "bloqueada",
    "grupo": 125,
-   "motivo": "Rerolar dados pagando {1} uma vez por turno não existe. (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"Once each turn, you may pay {1} to reroll one or more dice you rolled\" é um modificador de rolagem por rerrolagem com custo (CR 706.2a/706.2b); o motor não tem janela depois da rolagem para rerrolar dados",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Verrak, Warped Sengir",
@@ -1187,10 +1187,10 @@
   },
   {
    "carta": "Olórin's Searing Light",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 148,
-   "motivo": "a criatura exilada não leva restrição de jogador escopado e o dano pelo poder liga duas habilidades",
-   "branch": "card/mf-cobertura-20261224-jog15"
+   "motivo": "cada oponente exila uma criatura de maior poder entre as que ele controla (só as dele são oferecidas, CR 109.5); com spell mastery, o dano a cada oponente é igual ao poder da criatura que ele exilou, e as escolhas de todos os oponentes formam um só conjunto (CR 101.4 + CR 608.2c) (teste: 3 jogadores, com e sem spell mastery)",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Arcanum Wings",
@@ -1674,8 +1674,8 @@
    "carta": "Turtle Tracks",
    "estado": "bloqueada",
    "grupo": 217,
-   "motivo": "o \"under their control\" e a colocação já dão para ler (testado: na continuação da busca, \"their\" vira o dono da carta achada, que é quem tem aquela biblioteca, CR 400.3 + CR 108.3; e \"put it onto the battlefield under their control\" é a mesma entrega da busca), e no motor cada jogador-alvo procura na própria biblioteca e a terra entra sob o controle dele; falta o \"may\": com sujeito de vários jogadores-alvo (\"Any number of target players may …\", também em \"Two target players may each draw a card\") o parser descarta o \"may\" sem aviso, e o motor precisaria perguntar a cada jogador da repetição por alvo se ele procura (quem recusa não procura nem embaralha)",
-   "branch": "card/mf-cobertura-20261225-jog18"
+   "motivo": "\"under their control\" depois de busca por alvo/cada jogador fica sem vínculo (change_zone_enters_under_anaphor)",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Curse of Surveillance",
@@ -1744,8 +1744,8 @@
    "carta": "Averna, the Chaos Bloom",
    "estado": "bloqueada",
    "grupo": 228,
-   "motivo": "'As you cascade, you may put a land card from among the exiled cards onto the battlefield tapped' (modificar a cascata) não existe. (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"As you cascade, you may put a land card from among the exiled cards onto the battlefield tapped\" exige um passo de escolha opcional dentro da cascata, antes da oferta de conjuração (CR 702.85a), que ainda não existe",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Vision Charm",
@@ -1814,8 +1814,8 @@
    "carta": "Dreams of Steel and Oil",
    "estado": "bloqueada",
    "grupo": 238,
-   "motivo": "o parser já pode ler as duas escolhas (testado: \"their graveyard\" vira o cemitério do oponente-alvo quando a cadeia anunciou esse jogador no RevealHand, e o ChooseFromZone acha o jogador-alvo pelo anúncio da raiz quando a escolha da mão trocou os alvos da cadeia pela carta escolhida), mas \"Exile the chosen cards\" só exila a carta do cemitério: a segunda escolha abre um conjunto rastreado novo no lugar do da mão. Falta a escolha com prompt honrar o papel de juntar (ZoneChoiceGatherRole::Joins), hoje recusado fora da escolha do topo e da aleatória, e para isso o prompt WaitingFor::ChooseFromZoneChoice precisa levar o papel (mudança de protocolo)",
-   "branch": "card/mf-cobertura-20261225-jog18"
+   "motivo": "\"Exile the chosen cards\": a carta escolhida da mão revelada (RevealChoice) só passa como alvo da continuação e não entra em conjunto rastreado, e a escolha do cemitério com prompt publica um conjunto novo (o papel de juntar, ZoneChoiceGatherRole::Joins, só vale na escolha do topo e na aleatória); o exílio pegaria só a carta do cemitério. Falta a escolha com prompt levar o papel de juntar (mudança de protocolo em WaitingFor::ChooseFromZoneChoice) e a escolha da mão abrir o conjunto",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Queen Kayla bin-Kroog",
@@ -1981,8 +1981,8 @@
    "carta": "Game of Chaos",
    "estado": "bloqueada",
    "grupo": 262,
-   "motivo": "Repetir lançamentos de moeda com apostas dobradas e decisão de continuar por jogador não existe. (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"Double the life stakes with each flip\" pede uma quantidade que dobra a cada repetição (não há referência ao número da repetição), e quem decide repetir muda com o resultado do cara ou coroa (você se ganhou, o oponente se perdeu)",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Sudden Salvation",
@@ -1993,10 +1993,10 @@
   },
   {
    "carta": "Biomantic Mastery",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 264,
-   "motivo": "a referência por slot de jogador-alvo já existe (ControllerRef::DeclaredPlayer com grupo declarado, como em \"Target player draws a card, then another target player draws a card\"); falta a quantidade \"for each creature another target player controls\" declarar um segundo jogador-alvo distinto do primeiro (CR 115.3) e contar pelos permanentes desse grupo, e a primeira frase gera um TargetOnly de filtro vazio em vez de um alvo jogador com grupo.",
-   "branch": "card/mf-cobertura-20261224-jog17"
+   "motivo": "ja_joga: teste (cada contagem lê o seu jogador-alvo: 2 + 3 criaturas dão 5 cartas; controle: o outro alvo pode ser você, e aí são 2 + 1 = 3)",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Mindstorm Crown",
@@ -2490,8 +2490,8 @@
    "carta": "Scrambleverse",
    "estado": "bloqueada",
    "grupo": 337,
-   "motivo": "o jogador sorteado não fica ligado a cada permanente: vira 'cada jogador ganha o controle de todas as permanentes' (terrenos inclusive), sem o sorteio por permanente. (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel8"
+   "motivo": "\"For each nonland permanent, choose a player at random. Then each player gains control of each permanent for which they were chosen\": o laço \"para cada permanente\" sobre o campo (não uma população publicada) não guarda a atribuição objeto→jogador de uma escolha aleatória entre as iterações; só a escolha interativa sobre população publicada registra a atribuição",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Varchild's War-Riders",
@@ -2653,10 +2653,10 @@
   },
   {
    "carta": "Bruna, Light of Alabaster",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 370,
-   "motivo": "pôr no campo anexadas a ela quaisquer Auras do cemitério e/ou da mão que possam encantá-la: falta a escolha de várias Auras em duas zonas com o anexo na entrada (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "attach com hospedeiro antes do anexo, put com cartas deslocadas e hospedeiro próprio, restrição \"could enchant it\" e segundo \"you may\" independente; testado atacando, bloqueando e recusando",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Brightflame",
@@ -2690,8 +2690,8 @@
    "carta": "Plague of Vermin",
    "estado": "bloqueada",
    "grupo": 376,
-   "motivo": "cada jogador paga qualquer quantia de vida, repetindo até ninguém pagar: o motor não tem esse laço de pagamentos (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "rodadas repetidas \"Repeat this process until no one pays life\" com valor livre escolhido por jogador e o total de vida paga por cada jogador em todas as rodadas (sem quantidade correspondente no motor)",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Hypergenesis",
@@ -3198,8 +3198,8 @@
    "carta": "Creeping Dread",
    "estado": "bloqueada",
    "grupo": 456,
-   "motivo": "\"each opponent who discarded a card that shares a card type with the card you discarded\" pede escopo de jogador pela posse do card descartado comparado com o card descartado pelo controlador; o escopo de quem descartou desta forma não leva filtro relacional",
-   "branch": "card/mf-cobertura-20261224-jog15"
+   "motivo": "\"Each opponent who discarded a card that shares a card type with the card you discarded loses 3 life\": o filtro de jogador \"que descartou desta forma\" (PlayerFilter::ZoneChangedThisWay) não leva filtro de carta nem relação, e não há referência a \"a carta que você descartou\" para comparar tipos; os oponentes ficam sem o recorte e a perda de vida ficaria sem sujeito",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Scythe Specter",
@@ -3519,8 +3519,8 @@
    "carta": "Sigarda's Splendor",
    "estado": "bloqueada",
    "grupo": 6,
-   "motivo": "\"note your life total\" por fonte e a comparação com o total anotado não existem; só há o número anotado do jogador (lacuna confirmada no parser atual)",
-   "branch": "card/mf-cobertura-20261219-cel2"
+   "motivo": "precisa de um total de vida anotado por objeto (\"As ~ enters, note your life total\" + \"the last noted life total for ~\"); NoteNumber atual é por jogador",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Scriv, the Obligator",
@@ -3592,10 +3592,10 @@
   },
   {
    "carta": "Cait, Cage Brawler",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 26,
-   "motivo": "duas peças: (1) \"you and defending player each draw a card, then discard a card\" é recusado de propósito (seat_order_is_unobservable): a descarte escolhida feita jogador por jogador deixa o segundo ver a carta do primeiro antes de escolher, e CR 101.4 pede as escolhas em ordem APNAP e as descartas juntas; só o sacrifício sozinho tem esse coordenador; (2) \"the card with the greatest mana value among those cards or tied\" pede comparar as cartas descartadas por cada jogador",
-   "branch": "card/mf-cobertura-20261224-jog17"
+   "motivo": "descarte escolhido no fim do corpo \"you and defending player each\" vira fan-out próprio com escolhas em ordem APNAP antes de descartar; condição \"greatest mana value among those cards or tied\" compara os descartes do controlador com todos",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Custodi Squire",
@@ -3674,8 +3674,8 @@
    "carta": "Eumidian Wastewaker",
    "estado": "bloqueada",
    "grupo": 76,
-   "motivo": "\"you and defending player each discard a card or sacrifice a permanent\" precisa de um coordenador de escolha simultânea (CR 101.4): você e o jogador defensor, em ordem APNAP, escolhem descartar ou sacrificar e o objeto, e só então os dois agem ao mesmo tempo, guardando os terrenos que foram ao cemitério \"this way\"; hoje a escolha entre duas ações resolve jogador por jogador",
-   "branch": "card/mf-cobertura-20261227-jog28"
+   "motivo": "\"you and defending player each discard a card or sacrifice a permanent\" pede que cada jogador escolha, em ordem APNAP, o ramo (descartar ou sacrificar) e o objeto antes de qualquer ação, e que tudo aconteça junto (CR 101.4); o motor só coordena escolhas simultâneas de um descarte sozinho ou de um sacrifício sozinho, e o ramo \"ou\" (ChooseOneOf) roda assento por assento, o que revela o descarte de um jogador antes de o outro escolher (CR 101.4a); falta um coordenador próprio para escolha de ramo com entrega conjunta",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Reins of Power",
@@ -4244,8 +4244,8 @@
   {
    "carta": "Thran Portal",
    "estado": "bloqueada",
-   "motivo": "\"Mana abilities of this land cost an additional 1 life to activate\": o custo adicional imposto só vale para conjurar; cobrar vida nas habilidades de mana precisaria passar também pelo pagamento automático de mana",
-   "branch": "card/mf-cobertura-20261225-jog21",
+   "motivo": "\"Mana abilities of ~ cost an additional 1 life to activate\" exige pagamento de vida dentro da ativação de habilidade de mana, inclusive no pagamento automático",
+   "branch": "card/mf-cobertura-20261228-jog29",
    "grupo": 461
   },
   {
@@ -5656,8 +5656,8 @@
    "carta": "Mana Short",
    "estado": "bloqueada",
    "grupo": 581,
-   "motivo": "\"that player loses all unspent mana\" precisa esvaziar a reserva por efeito passando pelo mesmo caminho do esvaziamento de fim de etapa (CR 106.4: substituições como a de Kruphix, perda de vida tipo Yurlok, mana burn), e esse caminho hoje só existe preso à troca de fase (pausa e retomada guardadas na transição de fase); o mesmo trecho trava Drain Power e Worldpurge.",
-   "branch": "card/mf-cobertura-20261223-jog14"
+   "motivo": "\"loses all unspent mana\" por efeito precisa passar pelas substituições \"If you would lose unspent mana, that mana becomes X instead\" (CR 614.1a + CR 616.1); só existe o caminho do fim de etapa",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Omarthis, Ghostfire Initiate",
@@ -7224,16 +7224,17 @@
   },
   {
    "carta": "Jace, Architect of Thought",
-   "estado": "parcial",
+   "estado": "corrigida",
    "grupo": 183,
-   "motivo": "−2 já joga; o −8 jogado no motor erra em dois pontos: na repetição por jogador (CR 101.4) quem procura é o jogador da vez, e não você (\"search that player's library\", CR 701.23a), e cada volta da repetição abre um conjunto novo de cartas exiladas, então \"those cards\" (CR 608.2c) só oferece a carta exilada na última volta; falta um conjunto exilado que junte as voltas da repetição.",
-   "branch": "card/mf-cobertura-20261223-jog12"
+   "motivo": "o −8 agora joga: você procura no grimório de cada jogador (CR 701.23a + CR 109.5), nenhum jogador é pulado, e as cartas exiladas por todos formam um único conjunto, que você pode lançar de graça durante a resolução, em qualquer ordem (CR 608.2c + CR 608.2g) (teste: 3 jogadores, as três criaturas exiladas são lançadas e ficam com você; controle: recusando, as três ficam no exílio)",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Brilliant Ultimatum",
    "estado": "bloqueada",
    "grupo": 183,
-   "motivo": "a pilha escolhida vira permissão de jogar de graça; o primitivo SeparateIntoPiles só move cartas (lacuna confirmada no parser atual)"
+   "motivo": "\"You may play any number of lands and cast any number of spells from that pile without paying their mana costs\": jogar terrenos e lançar mágicas de uma pilha durante a resolução não existe — a jogada durante a resolução (CastFromZone DuringResolution) aceita uma carta só, a janela de lançamento gratuito (ResolutionWindow) não deixa jogar terreno, e o efeito da pilha escolhida é aplicado carta a carta",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Windshaper Planetar",
@@ -7781,8 +7782,9 @@
   },
   {
    "carta": "Aminatou, the Fateshifter",
-   "estado": "bloqueada",
-   "motivo": "−6 'Choose left or right. Each player gains control of all nonland permanents … controlled by the next player in the chosen direction': o motor não tem direção de assento nem troca de controle em massa para o vizinho (fan_out_control_boundary) (lacuna confirmada no parser atual)"
+   "estado": "corrigida",
+   "motivo": "o −6 escolhe esquerda ou direita e faz uma única troca de controle (CR 608.2e + CR 613.1b): cada permanente não terreno, exceto a Aminatou, vai para o jogador cujo próximo jogador na direção escolhida o controla, com os destinatários fixados antes de qualquer troca, então nenhuma permanente troca de mãos duas vezes (teste: 3 jogadores, esquerda e direita; terrenos e a Aminatou ficam onde estão; em Two-Headed Giant só o ganho de um adversário conta para a Zidane)",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Ao, the Dawn Sky",
@@ -7896,8 +7898,8 @@
   {
    "carta": "Wand of Wonder",
    "estado": "bloqueada",
-   "motivo": "três peças: a tabela do d20 define o X lido por \"cast up to X … spells\" (resultado de dado que fixa uma variável de outra instrução); \"Each opponent exiles … until\" sai como o controlador; e o teto de conjurações de \"up to X … from among cards exiled this way\" não existe.",
-   "branch": "card/mf-cobertura-20261222-jog3"
+   "motivo": "X fixado pela tabela do d20 (\"X is one/two/three\"), limite dinâmico \"up to X\" na conjuração e a pilha exilada \"the rest\" embaralhada de volta (CR 701.24c) ainda sem representação",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Perch Protection",
@@ -9056,8 +9058,8 @@
   {
    "carta": "Bargaining Table",
    "estado": "bloqueada",
-   "motivo": "\"X is the number of cards in an opponent's hand\": pela regra da carta o oponente é escolhido ao ativar, antes de fixar o X; o motor não tem escolha de jogador no anúncio de uma ativação (CR 602.2b + CR 601.2b) para ligar o custo {X} à mão dele",
-   "branch": "card/mf-cobertura-20261226-jog23"
+   "motivo": "\"X is the number of cards in an opponent's hand\": pela regra da carta o oponente é escolhido no anúncio (sem ser alvo) antes de fixar X; a ativação não tem escolha de jogador no anúncio que alimente o custo, e fixar X pelo menor número de cards tiraria uma escolha legal",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Shape of the Wiitigo",
@@ -9157,8 +9159,8 @@
   {
    "carta": "Power Sink",
    "estado": "bloqueada",
-   "motivo": "\"lose all unspent mana\" por efeito não existe: o motor só esvazia a reserva de mana no fim de etapa/fase, pela via de substituição própria (CR 106.4, CR 500.4); o próprio leitor mantém o trecho como lacuna de propósito",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "motivo": "\"lose all unspent mana\" por efeito precisa passar pelas substituições \"If you would lose unspent mana, that mana becomes X instead\" (CR 614.1a, escolha CR 616.1 quando há tipos diferentes); o motor só tem esse caminho no esvaziamento de fim de etapa",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Surgical Extraction",
@@ -9300,8 +9302,8 @@
   {
    "carta": "Teferi, Temporal Pilgrim",
    "estado": "bloqueada",
-   "motivo": "−12 \"Target opponent chooses a permanent they control and returns it to its owner's hand. Then they shuffle each nonland permanent they control into its owner's library\": o oponente-alvo vira alvo de permanente (recusado de propósito); a forma vizinha \"target opponent returns a permanent they control\" deixa o controlador escolher a permanente e liga o \"they\" do embaralhamento ao dono da permanente devolvida; o embaralhar em massa \"each ... into its owner's library\" está estacionado como lacuna",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "motivo": "o −12 exige escolha do permanente pelo oponente-alvo na resolução (hoje o conjurador escolhe e mira) e \"shuffle each nonland permanent they control into its owner's library\" em massa ainda não existe",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Revel in Silence",
@@ -9479,9 +9481,9 @@
   },
   {
    "carta": "Over the Top",
-   "estado": "bloqueada",
-   "motivo": "a contagem \"a number of cards … equal to\" já é lida; falta a revelação por jogador: \"puts all permanent cards they revealed this way onto the battlefield, and puts the rest into their graveyard\" só trata o primeiro jogador e manda o resto com origem exílio, então as cartas reveladas que não são permanentes ficam no grimório (o mesmo vale para \"reveals the top three cards\")",
-   "branch": "card/mf-cobertura-20261225-jog18"
+   "estado": "corrigida",
+   "motivo": "cada jogador revela do próprio grimório tantas cartas quantas permanentes não terreno controla; põe as permanentes reveladas no campo e o resto no cemitério, e \"the rest\" lê só as cartas reveladas que ficaram, não as que foram para o campo (CR 608.2c + CR 701.20b) (teste: 3 jogadores com contagens diferentes; as cartas não reveladas ficam no grimório)",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Kaldring, the Rimestaff",
@@ -9509,9 +9511,9 @@
   },
   {
    "carta": "Rip, Spawn Hunter",
-   "estado": "bloqueada",
-   "motivo": "\"Put any number of creature and/or Vehicle cards with different powers from among them into your hand\": a restrição de conjunto \"with different powers\" (poderes distintos entre as escolhidas) não existe entre as restrições de escolha, e a escolha do Dig recusa restrições de conjunto que não consegue validar",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "\"with different powers\" vira restrição de conjunto da escolha do Dig (nenhum par de cartas mantidas com o mesmo poder, CR 608.2c); a terra não é oferecida, duas cartas de poder 2 juntas são recusadas, as escolhidas vão para a mão e o resto para o fundo (teste com controle: Rip desvirado não faz nada)",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Locus of Enlightenment",
@@ -9550,8 +9552,8 @@
   {
    "carta": "Mind Funeral",
    "estado": "bloqueada",
-   "motivo": "\"puts all cards revealed this way into their graveyard\": várias cartas indo juntas ao cemitério pedem a escolha de ordem do dono (CR 404.3), que o motor não oferece para esse movimento em massa; o parser deixa a lacuna de propósito em vez de usar uma ordem arbitrária",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "motivo": "o motor recusa ordem arbitrária no cemitério para o resto revelado (CR 404.3)",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "V.A.T.S.",
@@ -9668,8 +9670,8 @@
   {
    "carta": "Intrude on the Mind",
    "estado": "bloqueada",
-   "motivo": "\"Reveal the top five cards of your library and separate them into two piles\": a separação feita pelo controlador lê a pilha como \"cartas exiladas por este efeito\" (forma de Split the Spoils), então depois de um simples revelar a pilha sai vazia; e o Thopter com \"a +1/+1 counter on it for each card put into your graveyard this way\" depende de a pilha não escolhida publicar o conjunto posto no cemitério, o que não existe",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "motivo": "\"Reveal the top five cards of your library and separate them into two piles. An opponent chooses one of those piles\": a pilha de cartas reveladas do topo (PileSource::RevealedFromLibraryTop) só conhece o oponente separando e você escolhendo; aqui é você quem separa e um oponente quem escolhe, a revelação vem na mesma frase da separação, e o leitor de pilhas no meio da cadeia consome o resto do texto, então o Thopter com \"+1/+1 counter on it for each card put into your graveyard this way\" ficaria sem leitura",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Spoils of the Vault",
@@ -10111,8 +10113,8 @@
   {
    "carta": "Thromok the Insatiable",
    "estado": "bloqueada",
-   "motivo": "\"Devour X, where X is the number of creatures devoured this way\": Devour só guarda um multiplicador fixo; o X igual ao número de criaturas devoradas (resultado quadrático) não é representável",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "motivo": "Devour X com X = número de criaturas devoradas dá X² marcadores: Keyword::Devour guarda n como u32 constante e QuantityExpr::Multiply só aceita fator constante; falta um multiplicador de devour variável e um produto de duas quantidades dinâmicas (mudança de wire em keyword e quantidade)",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "The Five Doctors",
@@ -10282,8 +10284,8 @@
   {
    "carta": "Selective Adaptation",
    "estado": "bloqueada",
-   "motivo": "\"Choose from among them a card with flying, a card with first strike, and so on …\": a escolha de uma carta por palavra-chave de uma lista e a divisão das escolhidas entre campo e mão não são representáveis",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "motivo": "a disposição divide os escolhidos em três destinos (um dos escolhidos para o campo, os outros escolhidos para a mão, o resto revelado para o cemitério); o motor só repassa duas metades de uma escolha (escolhidos/resto) e o canal de resultado de escolha (ChoiceResult) só aceita coletores por jogador, então uma segunda escolha dentro dos escolhidos perde o resto; além disso a frase \"put one of the chosen cards onto the battlefield, the other chosen cards into your hand, and the rest into your graveyard\" hoje é engolida como uma única ida ao campo e precisa falhar fechada",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Winter's Chill",
@@ -10918,9 +10920,9 @@
   },
   {
    "carta": "Turf War",
-   "estado": "bloqueada",
-   "motivo": "\"for each player, put a contested counter on target land that player controls\" e \"gains control of one of those lands of their choice\": um alvo por jogador para os marcadores e a troca de controle de um terreno marcado não existem",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "ao entrar, um marcador contested num terreno-alvo de cada jogador (um alvo obrigatório por jogador); quando uma criatura causa dano de combate a um jogador que controla terreno com marcador contested, o controlador da criatura escolhe um desses terrenos na resolução, ganha o controle dele e o desvira (CR 603.4 + CR 608.2d + CR 613.1b)",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Katara, Seeking Revenge",
@@ -13846,9 +13848,9 @@
   },
   {
    "carta": "Trade Secrets",
-   "estado": "bloqueada",
-   "motivo": "\"That opponent may repeat this process as many times as they choose\": repetir por escolha do oponente não existe",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "\"That opponent may repeat this process as many times as they choose\" vira repetição decidida pelo oponente-alvo (RepeatContinuation::PlayerChoice com decisor); testado com 3 jogadores: o oponente-alvo é quem responde cada repetição, o terceiro jogador não é perguntado nem compra, e você pode comprar menos de quatro",
+   "branch": "card/mf-cobertura-20261228-jog29"
   },
   {
    "carta": "Adriana's Valor",
