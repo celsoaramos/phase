@@ -1,0 +1,1153 @@
+{
+ "sobre": "Triagem da faixa B: cartas dos decks pré-construídos com marca em crates/phase-ast/data/confirmed-misparses.toml (censo por modelo, sem revisão humana; a marca pode ser falsa ou antiga) e fora da fila.json. O medidor não as acusa. Ordem: de cima para baixo.",
+ "como": [
+  "Conferir a leitura atual da carta contra o texto Oracle, olhando primeiro os trechos citados, e jogar a carta no motor, em mesa de 3 quando o texto fala em jogador ou oponente.",
+  "resultado: \"pendente\", \"certa\", \"defeito\" ou \"corrigida\"; uma linha em \"nota\" dizendo o que foi visto.",
+  "Certa: não precisa de código. Defeito: entra na fila.json (estado bloqueada, com motivo) e é corrigida no bloco seguinte, apagando a linha dela no confirmed-misparses.toml."
+ ],
+ "cartas": [
+  {
+   "carta": "Crackling Doom",
+   "marca": "wrong_player",
+   "trechos": [
+    "Each opponent sacrifices a creature with the greatest power among creatures that player controls."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Orim's Thunder",
+   "marca": "target_wrong",
+   "trechos": [
+    "If this spell was kicked, it deals damage equal to that permanent's mana value to target creature."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Wild Ricochet",
+   "marca": "wrong_object",
+   "trechos": [
+    "Then copy that spell."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Aethermage's Touch",
+   "marca": "wrong_object",
+   "trechos": [
+    "It gains \"At the beginning of your end step, return this creature to its owner's hand.\"",
+    "Then put the rest of the cards revealed this way on the bottom of your library in any order."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Sunbird's Invocation",
+   "marca": "wrong_object",
+   "trechos": [
+    "You may cast a spell with mana value X or less from among cards revealed this way without paying its mana cost.",
+    "Put the rest on the bottom of your library in a random order."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Wildfire Devils",
+   "marca": "wrong_player",
+   "trechos": [
+    "That player exiles an instant or sorcery card from their graveyard.",
+    "You may cast the copy without paying its mana cost."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Adarkar Valkyrie",
+   "marca": "target_wrong",
+   "trechos": [
+    "{T}: When target creature other than this creature dies this turn, return that card to the battlefield under your control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Bloodspore Thrinax",
+   "marca": "wrong_object",
+   "trechos": [
+    "Each other creature you control enters with an additional X +1/+1 counters on it, where X is the number of +1/+1 counters on this creature."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Cobra Trap",
+   "marca": "cost_wrong",
+   "trechos": [
+    "If a noncreature permanent under your control was destroyed this turn by a spell or ability an opponent controlled, you may pay {G} rather than pay this spell's mana cost."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Death's Presence",
+   "marca": "wrong_object",
+   "trechos": [
+    "Whenever a creature you control dies, put X +1/+1 counters on target creature you control, where X is the power of the creature that died."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Divine Reckoning",
+   "marca": "wrong_object",
+   "trechos": [
+    "Destroy the rest."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Gavel of the Righteous",
+   "marca": "wrong_object",
+   "trechos": [
+    "As long as this Equipment has four or more counters on it, equipped creature has double strike."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Halo Fountain",
+   "marca": "cost_wrong",
+   "trechos": [
+    "{W}{W}, {T}, Untap two tapped creatures you control: Draw a card.",
+    "{W}{W}{W}{W}{W}, {T}, Untap fifteen tapped creatures you control: You win the game."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Shield Broker",
+   "marca": "target_wrong",
+   "trechos": [
+    "When this creature enters, put a shield counter on target noncommander creature you don't control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Spectacular Showdown",
+   "marca": "wrong_object",
+   "trechos": [
+    "then goad each creature that had a double strike counter put on it this way."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Stranglehold",
+   "marca": "wrong_player",
+   "trechos": [
+    "If an opponent would begin an extra turn, that player skips that turn instead."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Tariel, Reckoner of Souls",
+   "marca": "target_wrong",
+   "trechos": [
+    "{T}: Choose a creature card at random from target opponent's graveyard."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Thieving Skydiver",
+   "marca": "wrong_object",
+   "trechos": [
+    "X can't be 0.",
+    "If that artifact is an Equipment, attach it to this creature."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Wave of Reckoning",
+   "marca": "wrong_object",
+   "trechos": [
+    "Each creature deals damage to itself equal to its power."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Aerial Extortionist",
+   "marca": "wrong_player",
+   "trechos": [
+    "Whenever another player casts a spell from anywhere other than their hand, draw a card."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Inscription of Abundance",
+   "marca": "wrong_player",
+   "trechos": [
+    "Choose one. If this spell was kicked, choose any number instead.",
+    "Target player gains X life, where X is the greatest power among creatures they control.",
+    "Target creature you control fights target creature you don't control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Hungry Lynx",
+   "marca": "wrong_object",
+   "trechos": [
+    "Cats you control have protection from Rats."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Vial Smasher the Fierce",
+   "marca": "wrong_player",
+   "trechos": [
+    "Vial Smasher deals damage equal to that spell's mana value to that player or a planeswalker that player controls."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Arcane Artisan",
+   "marca": "wrong_object",
+   "trechos": [
+    "When this creature leaves the battlefield, exile all tokens created with it at the beginning of the next end step."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Aspiring Champion",
+   "marca": "wrong_object",
+   "trechos": [
+    "If that creature is a Demon, it deals damage equal to its power to each opponent."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Behemoth of Vault 0",
+   "marca": "cost_wrong",
+   "trechos": [
+    "When this creature dies, you may pay an amount of {E} equal to target nonland permanent's mana value. When you do, destroy that permanent."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Bladegriff Prototype",
+   "marca": "target_wrong",
+   "trechos": [
+    "Whenever this creature deals combat damage to a player, destroy target nonland permanent of that player's choice that one of your opponents controls."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Boltbender",
+   "marca": "wrong_object",
+   "trechos": [
+    "When this creature is turned face up, you may choose new targets for any number of other spells and/or abilities."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Breathkeeper Seraph",
+   "marca": "wrong_player",
+   "trechos": [
+    "As long as Breathkeeper Seraph is paired with another creature, each of those creatures has \"When this creature dies, you may return it to the battlefield under its owner's control at the beginning of your next upkeep.\""
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Chandra, Awakened Inferno",
+   "marca": "cost_wrong",
+   "trechos": [
+    "[−X]: Chandra deals X damage to target creature or planeswalker.",
+    "If a permanent dealt damage this way would die this turn, exile it instead."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Counterflux",
+   "marca": "target_wrong",
+   "trechos": [
+    "Counter target spell you don't control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Cream of the Crop",
+   "marca": "wrong_object",
+   "trechos": [
+    "Whenever a creature you control enters, you may look at the top X cards of your library, where X is that creature's power.",
+    "If you do, put one of those cards on top of your library and the rest on the bottom of your library in any order."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Decoy Gambit",
+   "marca": "target_wrong",
+   "trechos": [
+    "For each opponent, choose up to one target creature that player controls"
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Dennick, Pious Apprentice // Dennick, Pious Apparition",
+   "marca": "wrong_object",
+   "trechos": [
+    "Cards in graveyards can't be the targets of spells or abilities."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Disorienting Choice",
+   "marca": "wrong_player",
+   "trechos": [
+    "For each opponent, choose up to one target artifact or enchantment that player controls.",
+    "For each permanent chosen this way, its controller may exile it.",
+    "Then if one or more of the chosen permanents are still on the battlefield, you search your library for up to that many land cards, put them onto the battlefield tapped, then shuffle."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Drach'Nyen",
+   "marca": "wrong_object",
+   "trechos": [
+    "Daemon Sword — Equipped creature has menace and gets +X/+0, where X is the exiled card's power."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Durnan of the Yawning Portal",
+   "marca": "wrong_object",
+   "trechos": [
+    "You may exile a creature card from among them.",
+    "Put the rest on the bottom of your library in any order.",
+    "For as long as that card remains exiled, you may cast it.",
+    "That spell has undaunted."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Dusk Mangler",
+   "marca": "cost_wrong",
+   "trechos": [
+    "As an additional cost to cast this spell, sacrifice a creature, discard a card, or pay 4 life."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Endless Detour",
+   "marca": "target_wrong",
+   "trechos": [
+    "The owner of target spell, nonland permanent, or card in a graveyard puts it on their choice of the top or bottom of their library."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Experimental Lab // Staff Room",
+   "marca": "wrong_object",
+   "trechos": [
+    "then put two +1/+1 counters and a trample counter on that creature."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Finest Hour",
+   "marca": "target_wrong",
+   "trechos": [
+    "Whenever a creature you control attacks alone, if it's the first combat phase of the turn, untap that creature."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "First Responder",
+   "marca": "wrong_object",
+   "trechos": [
+    "then put a number of +1/+1 counters equal to that creature's power on this creature."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Fool's Demise",
+   "marca": "target_wrong",
+   "trechos": [
+    "When this Aura is put into a graveyard from the battlefield, return it to its owner's hand."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Goblin Cadets",
+   "marca": "wrong_player",
+   "trechos": [
+    "target opponent gains control of it."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Gomazoa",
+   "marca": "wrong_object",
+   "trechos": [
+    "{T}: Put this creature and each creature it's blocking on top of their owners' libraries, then those players shuffle."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Gorma, the Gullet",
+   "marca": "wrong_object",
+   "trechos": [
+    "Nontoken creatures you control enter with an additional +1/+1 counter on them for each creature that died under your control this turn."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Grave Peril",
+   "marca": "wrong_object",
+   "trechos": [
+    "If you do, destroy that creature."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Ground Seal",
+   "marca": "wrong_object",
+   "trechos": [
+    "Cards in graveyards can't be the targets of spells or abilities."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Hadana's Climb // Winged Temple of Orazca",
+   "marca": "wrong_object",
+   "trechos": [
+    "{1}{G}{U}, {T}: Target creature you control gains flying and gets +X/+X until end of turn, where X is its power."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Hourglass of the Lost",
+   "marca": "cost_wrong",
+   "trechos": [
+    "{T}, Remove X time counters from this artifact and exile it: Return each nonland permanent card with mana value X from your graveyard to the battlefield."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Hraesvelgr of the First Brood",
+   "marca": "wrong_object",
+   "trechos": [
+    "Shiva's Aid — When Hraesvelgr enters and whenever you cast a noncreature spell, target creature gets +1/+0 until end of turn and can't be blocked this turn."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Immoral Bargain",
+   "marca": "cost_wrong",
+   "trechos": [
+    "As an additional cost to cast this spell, sacrifice X creatures."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Indulgent Tormentor",
+   "marca": "cost_wrong",
+   "trechos": [
+    "At the beginning of your upkeep, draw a card unless target opponent sacrifices a creature of their choice or pays 3 life."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Into the Pit",
+   "marca": "cost_wrong",
+   "trechos": [
+    "You may cast spells from the top of your library by sacrificing a nonland permanent in addition to paying their other costs."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Ior Ruin Expedition",
+   "marca": "cost_wrong",
+   "trechos": [
+    "Remove three quest counters from this enchantment and sacrifice it: Draw two cards."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Jailbreak",
+   "marca": "wrong_object",
+   "trechos": [
+    "When that permanent enters, return up to one target permanent card with equal or lesser mana value from your graveyard to the battlefield."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Lavabrink Floodgates",
+   "marca": "wrong_player",
+   "trechos": [
+    "At the beginning of each player's upkeep, that player may put a doom counter on this artifact or remove a doom counter from it."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Lorcan, Warlock Collector",
+   "marca": "wrong_object",
+   "trechos": [
+    "If a Warlock you control would die, exile it instead."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Ludevic, Necrogenius // Olag, Ludevic's Hubris",
+   "marca": "cost_wrong",
+   "trechos": [
+    "{X}{U}{U}{B}{B}, Exile X creature cards from your graveyard: Transform Ludevic."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Maddening Hex",
+   "marca": "target_wrong",
+   "trechos": [
+    "Then attach this Aura to another one of your opponents chosen at random."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Magus of the Arena",
+   "marca": "wrong_player",
+   "trechos": [
+    "and target creature of an opponent's choice they control.",
+    "Those creatures fight each other."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Mandate of Abaddon",
+   "marca": "wrong_object",
+   "trechos": [
+    "Destroy all creatures with power less than that creature's power."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Master of Death",
+   "marca": "wrong_object",
+   "trechos": [
+    "At the beginning of your upkeep, if this card is in your graveyard, you may pay 1 life. If you do, return it to your hand."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Mawloc",
+   "marca": "target_wrong",
+   "trechos": [
+    "If that creature would die this turn, exile it instead."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Mogis, God of Slaughter",
+   "marca": "wrong_player",
+   "trechos": [
+    "At the beginning of each opponent's upkeep, Mogis deals 2 damage to that player unless they sacrifice a creature of their choice."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Moonlight Bargain",
+   "marca": "wrong_object",
+   "trechos": [
+    "For each card, put that card into your graveyard unless you pay 2 life.",
+    "Then put the rest into your hand."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Mystifying Maze",
+   "marca": "wrong_player",
+   "trechos": [
+    "At the beginning of the next end step, return it to the battlefield tapped under its owner's control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Naktamun Lorespinner // Wheel of Fortune",
+   "marca": "wrong_player",
+   "trechos": [
+    "At the beginning of your upkeep, if a player has one or fewer cards in hand, this creature becomes prepared."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Nissa, Vastwood Seer // Nissa, Sage Animist",
+   "marca": "wrong_object",
+   "trechos": [
+    "They're still lands."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Nurgle's Conscription",
+   "marca": "wrong_object",
+   "trechos": [
+    "then exile that player's graveyard."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Ominous Seas",
+   "marca": "cost_wrong",
+   "trechos": [
+    "Remove eight foreshadow counters from this enchantment: Create an 8/8 blue Kraken creature token."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "One with the Kami",
+   "marca": "wrong_object",
+   "trechos": [
+    "Whenever enchanted creature or another modified creature you control dies, create X 1/1 colorless Spirit creature tokens, where X is that creature's power."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Oona's Blackguard",
+   "marca": "wrong_object",
+   "trechos": [
+    "Each other Rogue creature you control enters with an additional +1/+1 counter on it."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Ordeal of Nylea",
+   "marca": "wrong_object",
+   "trechos": [
+    "Then if it has three or more +1/+1 counters on it, sacrifice this Aura."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Parnesse, the Subtle Brush",
+   "marca": "target_wrong",
+   "trechos": [
+    "Whenever you copy a spell, up to one target opponent may also copy that spell.",
+    "They may choose new targets for that copy."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Peel from Reality",
+   "marca": "wrong_player",
+   "trechos": [
+    "Return target creature you control and target creature you don't control to their owners' hands."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Perception Bobblehead",
+   "marca": "wrong_object",
+   "trechos": [
+    "You may cast a spell with mana value 3 or less from among them without paying its mana cost.",
+    "Put the rest on the bottom of your library in a random order."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Phantom Steed",
+   "marca": "wrong_object",
+   "trechos": [
+    "Whenever this creature attacks, create a tapped and attacking token that's a copy of the exiled card, except it's an Illusion in addition to its other types."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Pollen Lullaby",
+   "marca": "wrong_player",
+   "trechos": [
+    "If you win, creatures that player controls don't untap during the player's next untap step."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Ravenous Slime",
+   "marca": "wrong_object",
+   "trechos": [
+    "If a creature an opponent controls would die, instead exile it and put a number of +1/+1 counters equal to that creature's power on this creature."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Rayami, First of the Fallen",
+   "marca": "wrong_object",
+   "trechos": [
+    "If a nontoken creature would die, exile that card with a blood counter on it instead.",
+    "The same is true for first strike, double strike, deathtouch, haste, hexproof, indestructible, lifelink, menace, protection, reach, trample, and vigilance."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Reincarnation",
+   "marca": "wrong_player",
+   "trechos": [
+    "When that creature dies this turn,",
+    "return a creature card from its owner's graveyard to the battlefield under the control of that creature's owner."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "River Song's Diary",
+   "marca": "wrong_object",
+   "trechos": [
+    "At the beginning of your upkeep, if there are four or more cards exiled with this artifact, choose one of them at random."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Rooting Moloch",
+   "marca": "target_wrong",
+   "trechos": [
+    "When this creature enters, exile target card with a cycling ability from your graveyard."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Runic Repetition",
+   "marca": "target_wrong",
+   "trechos": [
+    "Return target exiled card with flashback you own to your hand."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Scion of the Ur-Dragon",
+   "marca": "wrong_object",
+   "trechos": [
+    "{2}: Search your library for a Dragon permanent card and put it into your graveyard.",
+    "If you do, Scion of the Ur-Dragon becomes a copy of that card until end of turn."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Shellshock",
+   "marca": "wrong_player",
+   "trechos": [
+    "For each opponent, choose up to one target creature that player controls."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Silver Shroud Costume",
+   "marca": "wrong_object",
+   "trechos": [
+    "When this Equipment enters, attach it to target creature you control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Sizzling Soloist",
+   "marca": "wrong_player",
+   "trechos": [
+    "If this is the second time this ability has resolved this turn, that creature attacks during its controller's next combat phase if able."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Sorin, Lord of Innistrad",
+   "marca": "wrong_object",
+   "trechos": [
+    "[−6]: Destroy up to three target creatures and/or other planeswalkers.",
+    "Return each card put into a graveyard this way to the battlefield under your control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Spirit of Resilience",
+   "marca": "target_wrong",
+   "trechos": [
+    "then you may have this creature become a copy of an artifact or creature card from among those cards until end of turn."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Steam Augury",
+   "marca": "wrong_object",
+   "trechos": [
+    "and separate them into two piles.",
+    "An opponent chooses one of those piles.",
+    "Put that pile into your hand and the other into your graveyard."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Stumpsquall Hydra",
+   "marca": "wrong_object",
+   "trechos": [
+    "When this creature enters, distribute X +1/+1 counters among it and any number of commanders."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Summons of Saruman",
+   "marca": "wrong_object",
+   "trechos": [
+    "You may cast an instant or sorcery spell with mana value X or less from among them without paying its mana cost.",
+    "Flashback—{3}{U}{R}, Exile X cards from your graveyard."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Tawnos, Urza's Apprentice",
+   "marca": "target_wrong",
+   "trechos": [
+    "{U}{R}, {T}: Copy target activated or triggered ability you control from an artifact source."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Tenza, Godo's Maul",
+   "marca": "wrong_object",
+   "trechos": [
+    "As long as it's legendary, it gets an additional +2/+2.",
+    "As long as it's red, it has trample."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "The Black Gate",
+   "marca": "wrong_player",
+   "trechos": [
+    "{1}{B}, {T}: Choose a player with the most life or tied for most life.",
+    "Target creature can't be blocked by creatures that player controls this turn."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "The Peregrine Dynamo",
+   "marca": "target_wrong",
+   "trechos": [
+    "{1}, {T}: Copy target activated or triggered ability you control from another legendary source that's not a commander."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Transforming Flourish",
+   "marca": "cost_wrong",
+   "trechos": [
+    "Destroy target artifact or creature you don't control.",
+    "then they may cast that card without paying its mana cost."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Trouble in Pairs",
+   "marca": "wrong_player",
+   "trechos": [
+    "If an opponent would begin an extra turn, that player skips that turn instead."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Vanish into Memory",
+   "marca": "wrong_player",
+   "trechos": [
+    "At the beginning of your next upkeep, return that card to the battlefield under its owner's control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Varchild, Betrayer of Kjeldor",
+   "marca": "wrong_object",
+   "trechos": [
+    "Survivors your opponents control can't block",
+    "and they can't attack you or planeswalkers you control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Vrondiss, Rage of Ancients",
+   "marca": "wrong_object",
+   "trechos": [
+    "Whenever you roll one or more dice, you may have Vrondiss deal 1 damage to itself."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Waker of the Wilds",
+   "marca": "wrong_object",
+   "trechos": [
+    "It's still a land."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Wall of Stolen Identity",
+   "marca": "wrong_object",
+   "trechos": [
+    "When you do, tap the copied creature",
+    "and it doesn't untap during its controller's untap step for as long as you control this creature."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "War Cadence",
+   "marca": "wrong_player",
+   "trechos": [
+    "{X}{R}: This turn, creatures can't block unless their controller pays {X} for each blocking creature they control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Warbriar Blessing",
+   "marca": "target_wrong",
+   "trechos": [
+    "When this Aura enters, enchanted creature fights up to one target creature you don't control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Whip of Erebos",
+   "marca": "wrong_object",
+   "trechos": [
+    "If it would leave the battlefield, exile it instead of putting it anywhere else."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Zombie Master",
+   "marca": "wrong_object",
+   "trechos": [
+    "Other Zombies have \"{B}: Regenerate this permanent.\""
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Angel of Salvation",
+   "marca": "target_wrong",
+   "trechos": [
+    "When this creature enters, prevent the next 5 damage that would be dealt this turn to any number of targets, divided as you choose."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Arwen, Weaver of Hope",
+   "marca": "wrong_object",
+   "trechos": [
+    "Each other creature you control enters with a number of additional +1/+1 counters on it equal to Arwen's toughness."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Blink",
+   "marca": "wrong_object",
+   "trechos": [
+    "Its owner shuffles it into their library, then investigates.",
+    "II, IV — Create a 2/2 black Alien Angel artifact creature token with first strike, vigilance, and \"Whenever an opponent casts a creature spell, this token isn't a creature until end of turn.\""
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Dalek Drone",
+   "marca": "wrong_player",
+   "trechos": [
+    "That player loses 3 life."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Dromoka's Command",
+   "marca": "target_wrong",
+   "trechos": [
+    "Prevent all damage target instant or sorcery spell would deal this turn.",
+    "Target creature you control fights target creature you don't control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Ensnared by the Mara",
+   "marca": "wrong_player",
+   "trechos": [
+    "Each opponent faces a villainous choice",
+    "or that player exiles the top four cards of their library"
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Genesis of the Daleks",
+   "marca": "target_wrong",
+   "trechos": [
+    "IV — Target opponent faces a villainous choice — Destroy all Dalek creatures and each of your opponents loses life equal to the total power of Daleks that died this turn, or destroy all non-Dalek creatures."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Goblin Kaboomist",
+   "marca": "wrong_object",
+   "trechos": [
+    "If you lose the flip, this creature deals 2 damage to itself."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Mogg Assassin",
+   "marca": "wrong_object",
+   "trechos": [
+    "If you win the flip, destroy the creature you chose. If you lose the flip, destroy the creature your opponent chose."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Pack Leader",
+   "marca": "wrong_object",
+   "trechos": [
+    "Whenever this creature attacks, prevent all combat damage that would be dealt this turn to Dogs you control."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Planeswalker's Mischief",
+   "marca": "wrong_object",
+   "trechos": [
+    "If it's an instant or sorcery card, exile it.",
+    "You may cast it without paying its mana cost for as long as it remains exiled.",
+    "At the beginning of the next end step, if you haven't cast it, return it to its owner's hand."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "The Curse of Fenric",
+   "marca": "wrong_player",
+   "trechos": [
+    "For each creature destroyed this way, its controller creates a 3/3 green Mutant creature token with deathtouch."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "The Dalek Emperor",
+   "marca": "wrong_player",
+   "trechos": [
+    "Other Daleks you control have haste.",
+    "At the beginning of combat on your turn, each opponent faces a villainous choice — That player sacrifices a creature of their choice, or you create a 3/3 black Dalek artifact creature token with menace."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  },
+  {
+   "carta": "Yannik, Scavenging Sentinel",
+   "marca": "wrong_object",
+   "trechos": [
+    "When you do, distribute X +1/+1 counters among any number of target creatures, where X is the exiled creature's power."
+   ],
+   "resultado": "pendente",
+   "nota": ""
+  }
+ ]
+}
