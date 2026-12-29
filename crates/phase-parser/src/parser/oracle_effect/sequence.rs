@@ -1941,12 +1941,20 @@ fn parse_put_chosen_cards_into_hand_line(input: &str) -> OracleResult<'_, ()> {
 fn parse_rest_on_bottom_tail(input: &str) -> OracleResult<'_, DigRestOrder> {
     let (input, _) = (
         tag("the rest "),
-        // "put the rest of the cards on the bottom" (Winota) is the same pile.
-        opt(alt((tag("of the cards "), tag("of them ")))),
-        tag("on the bottom of "),
-        alt((
-            value((), tag("that library")),
-            value((), (parse_partition_owner_possessive, tag("library"))),
+        // "put the rest of the cards on the bottom" (Winota) and "put the rest
+        // of those cards on the bottom" (Armored Skyhunter) are the same pile.
+        opt(alt((
+            tag("of the cards "),
+            tag("of those cards "),
+            tag("of them "),
+        ))),
+        tag("on the bottom"),
+        opt(preceded(
+            tag(" of "),
+            alt((
+                value((), tag("that library")),
+                value((), (parse_partition_owner_possessive, tag("library"))),
+            )),
         )),
     )
         .parse(input)?;
@@ -12651,6 +12659,15 @@ pub(super) fn clause_is_dig_lookback_transparent(effect: &Effect) -> bool {
         // folds the rider into the Dig's entry counters.
         Effect::PutCounter {
             target: TargetFilter::ParentTarget,
+            ..
+        } => true,
+        // CR 701.3a + CR 608.2c: attaching the card just put from among the
+        // looked-at cards ("If an Equipment is put onto the battlefield this
+        // way, you may attach it to a creature you control" — Armored
+        // Skyhunter) moves only that permanent, so a later "put the rest …"
+        // still patches the Dig.
+        Effect::Attach {
+            attachment: TargetFilter::ParentTarget,
             ..
         } => true,
         // CR 406.3: turning the exiled card face up is its own resolving effect,

@@ -72153,6 +72153,25 @@ fn attach_just_moved_armored_skyhunter_dig_with_zone_changed_this_way() {
         },
         other => panic!("expected ZoneChangedThisWay condition on Attach, got {other:?}"),
     }
+    // CR 401.4 + CR 608.2c: the attach moves only the kept permanent, so the
+    // trailing "put the rest of those cards on the bottom … in a random order"
+    // is the Dig's own remainder, not a one-card placement after the attach.
+    match &*def.effect {
+        Effect::Dig {
+            rest_destination,
+            rest_order,
+            ..
+        } => {
+            assert_eq!(*rest_destination, Some(Zone::Library));
+            assert_eq!(*rest_order, DigRestOrder::Random);
+        }
+        other => panic!("expected outer Dig, got {other:?}"),
+    }
+    assert!(
+        attach.sub_ability.is_none(),
+        "no trailing placement after the attach, got {:?}",
+        attach.sub_ability
+    );
 }
 
 /// The Invincible Iron Man (issue #4796): "you may put an artifact card from

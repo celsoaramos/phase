@@ -2667,3 +2667,106 @@ fn snort_damages_only_opponents_who_discarded_their_hand() {
         (20, 15, 20)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Armored Skyhunter
+// ---------------------------------------------------------------------------
+
+const ARMORED_SKYHUNTER: &str = "Flying\n\
+Whenever this creature attacks, look at the top six cards of your library. You may put an Aura or \
+Equipment card from among them onto the battlefield. If an Equipment is put onto the battlefield \
+this way, you may attach it to a creature you control. Put the rest of those cards on the bottom \
+of your library in a random order.";
+
+/// P0's library is (top first) an Equipment, five plain cards and a seventh
+/// card. Armored Skyhunter attacks; P0 puts the Equipment onto the
+/// battlefield (if `take`). Returns (Equipment zone, what it is attached to,
+/// P0's library, the seventh card, P0's creatures).
+fn armored_skyhunter(
+    take: bool,
+) -> (
+    Zone,
+    Option<ObjectId>,
+    Vec<ObjectId>,
+    ObjectId,
+    Vec<ObjectId>,
+) {
+    let mut sc = GameScenario::new_n_player(3, 64);
+    sc.at_phase(Phase::PreCombatMain);
+    let hunter = sc
+        .add_creature_from_oracle(P0, "Armored Skyhunter", 3, 3, ARMORED_SKYHUNTER)
+        .id();
+    let squire = sc.add_creature(P0, "Escudeiro", 1, 1).id();
+    let seventh = sc.add_card_to_library_top(P0, "Sétima");
+    for i in 0..5 {
+        sc.add_card_to_library_top(P0, &format!("Carta {i}"));
+    }
+    let equipment = sc.add_card_to_library_top(P0, "Lâmina");
+    let mut runner = sc.build();
+    {
+        let obj = runner.state_mut().objects.get_mut(&equipment).unwrap();
+        obj.card_types.core_types = vec![CoreType::Artifact];
+        obj.card_types.subtypes = vec!["Equipment".to_string()];
+        obj.base_card_types = obj.card_types.clone();
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(hunter, AttackTarget::Player(P1))])
+        .expect("P0 attacks");
+    for _ in 0..30 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::DigChoice { .. } => act(
+                &mut runner,
+                GameAction::SelectCards {
+                    cards: if take { vec![equipment] } else { vec![] },
+                },
+            ),
+            WaitingFor::OptionalEffectChoice { .. } => act(
+                &mut runner,
+                GameAction::DecideOptionalEffect { accept: true },
+            ),
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(&mut runner, action);
+            }
+        }
+    }
+    let state = runner.state();
+    let equip = &state.objects[&equipment];
+    (
+        equip.zone,
+        equip.attached_to.and_then(|t| t.as_object()),
+        state.players[0].library.iter().copied().collect(),
+        seventh,
+        vec![hunter, squire],
+    )
+}
+
+/// CR 701.3a + CR 401.4: the Equipment enters and is attached to a creature
+/// P0 controls; the five other looked-at cards go to the bottom, so the
+/// seventh card is now on top.
+#[test]
+fn armored_skyhunter_attaches_the_equipment_and_bottoms_the_rest() {
+    let (zone, host, library, seventh, creatures) = armored_skyhunter(true);
+    assert_eq!(zone, Zone::Battlefield);
+    assert!(
+        host.is_some_and(|h| creatures.contains(&h)),
+        "attached to {host:?}"
+    );
+    assert_eq!(library.len(), 6);
+    assert_eq!(library.first(), Some(&seventh));
+}
+
+/// CR 401.4: declining the put sends all six looked-at cards to the bottom.
+#[test]
+fn armored_skyhunter_declined_put_bottoms_all_six() {
+    let (zone, _, library, seventh, _) = armored_skyhunter(false);
+    assert_eq!(zone, Zone::Library);
+    assert_eq!(library.len(), 7);
+    assert_eq!(library.first(), Some(&seventh));
+}
