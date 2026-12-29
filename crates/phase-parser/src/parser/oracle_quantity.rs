@@ -3390,9 +3390,24 @@ fn parse_filtered_revealed_this_way(lower: &str) -> Option<QuantityRef> {
         if let Ok(("", filter_phrase)) = result {
             let (filter, remainder) =
                 crate::parser::oracle_target::parse_type_phrase_folding(filter_phrase.trim());
-            if !remainder.trim().is_empty() {
-                continue;
-            }
+            // CR 105.4 + CR 608.2c: "cards of that color revealed this way"
+            // (Darigaaz, the Igniter) narrows the revealed set by the chosen
+            // color; the type phrase stops at the qualifier.
+            let filter = if remainder.trim().is_empty() {
+                filter
+            } else {
+                match (
+                    filter,
+                    all_consuming(nom_quantity::parse_pre_controller_chosen_filter_suffix)
+                        .parse(remainder.trim_end()),
+                ) {
+                    (TargetFilter::Typed(mut typed), Ok((_, prop))) => {
+                        typed.properties.push(prop);
+                        TargetFilter::Typed(typed)
+                    }
+                    _ => continue,
+                }
+            };
             if filter_is_nontrivial_for_tracked_set(&filter) {
                 return Some(QuantityRef::FilteredTrackedSetSize {
                     filter: Box::new(filter),

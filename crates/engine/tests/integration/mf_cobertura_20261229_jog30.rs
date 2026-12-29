@@ -917,3 +917,98 @@ fn ballroom_brawlers_without_a_target_grants_only_itself() {
     assert!(has(&runner, brawlers, &Keyword::Lifelink));
     assert!(!has(&runner, ally, &Keyword::Lifelink));
 }
+
+// ---------------------------------------------------------------------------
+// Darigaaz, the Igniter
+// ---------------------------------------------------------------------------
+
+const DARIGAAZ_THE_IGNITER: &str = "Flying\nWhenever Darigaaz deals combat damage to a player, \
+you may pay {2}{R}. If you do, choose a color, then that player reveals their hand and Darigaaz \
+deals damage to the player equal to the number of cards of that color revealed this way.";
+
+/// Three players; Darigaaz (6/6) hits P1, whose hand holds two red cards and a
+/// blue one. P0 pays {2}{R} and names `color`. Returns P1's and P2's life.
+fn darigaaz(color: &str) -> (i32, i32) {
+    use engine::types::mana::{ManaColor, ManaType, ManaUnit};
+    let mut sc = GameScenario::new_n_player(3, 43);
+    sc.at_phase(Phase::PreCombatMain);
+    let darigaaz = sc
+        .add_creature_from_oracle(P0, "Darigaaz, the Igniter", 6, 6, DARIGAAZ_THE_IGNITER)
+        .as_legendary()
+        .id();
+    for name in ["Vermelha 1", "Vermelha 2"] {
+        sc.add_spell_to_hand(P1, name, true)
+            .with_color(vec![ManaColor::Red]);
+    }
+    sc.add_spell_to_hand(P1, "Azul", true)
+        .with_color(vec![ManaColor::Blue]);
+    sc.add_spell_to_hand(P2, "Vermelha de P2", true)
+        .with_color(vec![ManaColor::Red]);
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&darigaaz)
+        .unwrap()
+        .summoning_sick = false;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(darigaaz, AttackTarget::Player(P1))])
+        .expect("Darigaaz attacks P1");
+    let mut paid_mana = false;
+    for _ in 0..80 {
+        // CR 500.5: mana empties between steps, so P0's {2}{R} floats in the
+        // combat damage step while the trigger waits on the stack.
+        if !paid_mana
+            && runner.state().phase == Phase::CombatDamage
+            && !runner.state().stack.is_empty()
+        {
+            paid_mana = true;
+            let pool = &mut runner.state_mut().players[0].mana_pool;
+            for mana in [ManaType::Red, ManaType::Colorless, ManaType::Colorless] {
+                pool.add(ManaUnit::new(mana, ObjectId(0), false, vec![]));
+            }
+        }
+        let state = runner.state();
+        if state.phase == Phase::PostCombatMain
+            && state.stack.is_empty()
+            && matches!(state.waiting_for, WaitingFor::Priority { .. })
+        {
+            break;
+        }
+        let action = match state.waiting_for.clone() {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("no blocks");
+                continue;
+            }
+            WaitingFor::NamedChoice { .. } => GameAction::ChooseOption {
+                choice: color.to_string(),
+            },
+            other => {
+                let actions = engine::ai_support::legal_actions(state);
+                actions
+                    .iter()
+                    .find(|a| {
+                        let text = format!("{a:?}");
+                        text.contains("true") || text.contains("Accept") || text.contains("Pay")
+                    })
+                    .or(actions.first())
+                    .cloned()
+                    .unwrap_or_else(|| panic!("darigaaz: {other:?}"))
+            }
+        };
+        act(&mut runner, action);
+    }
+    let state = runner.state();
+    (state.players[1].life, state.players[2].life)
+}
+
+/// CR 105.4 + CR 608.2c: the extra damage counts only the revealed cards of the
+/// chosen color.
+#[test]
+fn darigaaz_counts_revealed_cards_of_the_chosen_color() {
+    assert_eq!(darigaaz("Red"), (20 - 6 - 2, 20), "two red cards");
+    // Control: naming blue counts the one blue card only.
+    assert_eq!(darigaaz("Blue"), (20 - 6 - 1, 20), "one blue card");
+}

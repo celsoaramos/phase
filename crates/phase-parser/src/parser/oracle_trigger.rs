@@ -35242,4 +35242,34 @@ mod attached_set_trigger_tests {
             assert_eq!(*target, Some(TargetFilter::ParentTarget));
         }
     }
+
+    /// CR 105.4 + CR 608.2c: Darigaaz, the Igniter — "the number of cards of that
+    /// color revealed this way" counts the revealed cards of the chosen color.
+    #[test]
+    fn revealed_cards_of_the_chosen_color_count() {
+        let trigger = parse_trigger_line(
+            "Whenever Darigaaz deals combat damage to a player, you may pay {2}{R}. If you do, \
+             choose a color, then that player reveals their hand and Darigaaz deals damage to the \
+             player equal to the number of cards of that color revealed this way.",
+            "Darigaaz, the Igniter",
+        );
+        let mut node = trigger.execute.as_deref();
+        let mut amount = None;
+        while let Some(def) = node {
+            if let Effect::DealDamage { amount: a, .. } = &*def.effect {
+                amount = Some(a.clone());
+            }
+            node = def.sub_ability.as_deref();
+        }
+        let Some(QuantityExpr::Ref {
+            qty: QuantityRef::FilteredTrackedSetSize { filter, .. },
+        }) = amount
+        else {
+            panic!("expected a filtered revealed count, got {amount:?}");
+        };
+        let TargetFilter::Typed(typed) = *filter else {
+            panic!("{filter:?}");
+        };
+        assert!(typed.properties.contains(&FilterProp::IsChosenColor));
+    }
 }
