@@ -11289,6 +11289,55 @@ fn extract_if_condition_with_card_name(
         );
     }
 
+    // CR 506.2 + CR 726.1 + CR 603.4: "if you or a player you're attacking has
+    // the initiative" (Undercellar Sweep) — the controller holds the
+    // designation, or one of the attackers attacks the player who does. The
+    // "you or" disjunct is optional; "is the monarch" is the same axis.
+    let attacking_designation_holder: OracleResult<'_, TriggerCondition> = map(
+        delimited(
+            tag("if "),
+            (
+                opt(tag("you or ")),
+                preceded(
+                    alt((
+                        tag("a player you're attacking"),
+                        tag("a player you are attacking"),
+                    )),
+                    alt((
+                        value(Designation::Initiative, tag(" has the initiative")),
+                        value(Designation::Monarch, tag(" is the monarch")),
+                    )),
+                ),
+            ),
+            peek(tag(", ")),
+        ),
+        |(you, designation)| {
+            let attacked = TriggerCondition::AttackingDesignationHolder { designation };
+            match you {
+                None => attacked,
+                Some(_) => TriggerCondition::Or {
+                    conditions: vec![
+                        match designation {
+                            Designation::Initiative => TriggerCondition::IsInitiative,
+                            Designation::Monarch => TriggerCondition::IsMonarch {
+                                player: PlayerScope::Controller,
+                            },
+                        },
+                        attacked,
+                    ],
+                },
+            }
+        },
+    )
+    .parse(&lower[leading_if_start..]);
+    if let Ok((rest, condition)) = attacking_designation_holder {
+        let consumed = lower.len() - leading_if_start - rest.len();
+        return IfExtraction::hoisted(
+            strip_condition_clause(text, leading_if_start, consumed),
+            condition,
+        );
+    }
+
     // CR 725.1 + CR 500.1 + CR 603.4: "if you were the monarch as the turn
     // began" (Knights of the Black Rose) reads the designation latched as the
     // turn began, not the live one — the triggering event itself (an opponent
@@ -35131,5 +35180,33 @@ mod attached_set_trigger_tests {
                 to: AttachmentReferent::Host { filter }
             } if **filter == TargetFilter::Typed(TypedFilter::creature())
         ));
+    }
+
+    /// CR 506.2 + CR 726.1 + CR 603.4: Undercellar Sweep — "if you or a player
+    /// you're attacking has the initiative" hoists to the trigger condition as
+    /// "you have it" OR "an attacked player has it".
+    #[test]
+    fn you_or_attacked_player_has_the_initiative_hoists() {
+        let trigger = parse_trigger_line(
+            "Whenever you attack, if you or a player you're attacking has the initiative, you \
+             create two 1/1 white Soldier creature tokens that are tapped and attacking.",
+            "Undercellar Sweep",
+        );
+        assert_eq!(
+            trigger.condition,
+            Some(TriggerCondition::Or {
+                conditions: vec![
+                    TriggerCondition::IsInitiative,
+                    TriggerCondition::AttackingDesignationHolder {
+                        designation: Designation::Initiative,
+                    },
+                ],
+            })
+        );
+        let execute = trigger.execute.expect("the token instruction");
+        assert!(
+            matches!(*execute.effect, Effect::Token { .. }),
+            "{execute:?}"
+        );
     }
 }

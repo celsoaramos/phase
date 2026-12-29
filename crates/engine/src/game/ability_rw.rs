@@ -2139,6 +2139,7 @@ fn legacy_trigger_condition(x: &TriggerCondition) -> bool {
         | TriggerCondition::IsDefendingPlayer { .. }
         | TriggerCondition::HasBoon { .. }
         | TriggerCondition::IsInitiative
+        | TriggerCondition::AttackingDesignationHolder { .. }
         | TriggerCondition::NoMonarch
         | TriggerCondition::HasCityBlessing
         | TriggerCondition::HasEnduringStory
@@ -8349,6 +8350,7 @@ fn rw_trigger_condition(x: &TriggerCondition) -> RwProfile {
         | TriggerCondition::FirstCombatPhaseOfTurn
         | TriggerCondition::HasMaxSpeed
         | TriggerCondition::IsInitiative
+        | TriggerCondition::AttackingDesignationHolder { .. }
         | TriggerCondition::NoMonarch
         | TriggerCondition::HasCityBlessing
         | TriggerCondition::HasEnduringStory

@@ -749,3 +749,72 @@ fn pick_the_brain_without_delirium_exiles_only_the_chosen_card() {
     assert_eq!(state.objects[&graveyard].zone, Zone::Graveyard);
     assert_eq!(state.objects[&other].zone, Zone::Hand);
 }
+
+// ---------------------------------------------------------------------------
+// Undercellar Sweep
+// ---------------------------------------------------------------------------
+
+const UNDERCELLAR_SWEEP: &str = "When this enchantment enters, you take the initiative.\n\
+Whenever you attack, if you or a player you're attacking has the initiative, you create two 1/1 \
+white Soldier creature tokens that are tapped and attacking.";
+
+/// Three players, P0's turn with Undercellar Sweep already in play and
+/// `holder` holding the initiative. P0's 2/2 attacks P1; returns how many
+/// Soldier tokens P0 controls after the attack trigger has resolved.
+fn undercellar_sweep(holder: PlayerId) -> usize {
+    let mut sc = GameScenario::new_n_player(3, 29);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_enchantment_from_oracle(P0, "Undercellar Sweep", UNDERCELLAR_SWEEP);
+    let bear = sc.add_creature(P0, "Urso", 2, 2).id();
+    let mut runner = sc.build();
+    {
+        let state = runner.state_mut();
+        state.initiative = Some(holder);
+        state.objects.get_mut(&bear).unwrap().summoning_sick = false;
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bear, AttackTarget::Player(P1))])
+        .expect("the 2/2 attacks P1");
+    for _ in 0..40 {
+        let state = runner.state();
+        if state.stack.is_empty() && matches!(state.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match state.waiting_for.clone() {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(state)
+                .first()
+                .cloned()
+                .expect("a legal action"),
+        };
+        act(&mut runner, action);
+    }
+    let state = runner.state();
+    state
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let obj = &state.objects[*id];
+            obj.is_token && obj.controller == P0 && obj.name.contains("Soldier")
+        })
+        .count()
+}
+
+/// CR 506.2 + CR 726.1 + CR 603.4: the trigger fires when you have the
+/// initiative or when the player you're attacking has it.
+#[test]
+fn undercellar_sweep_fires_for_you_or_the_attacked_player() {
+    assert_eq!(undercellar_sweep(P0), 2, "you have the initiative");
+    assert_eq!(
+        undercellar_sweep(P1),
+        2,
+        "the player you're attacking has it"
+    );
+}
+
+/// Control case: the initiative held by a player you're not attacking.
+#[test]
+fn undercellar_sweep_ignores_a_player_you_are_not_attacking() {
+    assert_eq!(undercellar_sweep(P2), 0);
+}

@@ -48055,6 +48055,14 @@ pub enum TriggerCondition {
         )]
         player: PlayerScope,
     },
+    /// CR 506.2 + CR 508.1 + CR 725.1 + CR 726.1: "if … a player you're
+    /// attacking has the initiative / is the monarch" (Undercellar Sweep) —
+    /// true when one of the controller's attackers in the triggering
+    /// declaration attacks the player who now holds `designation`. Attacking a
+    /// planeswalker or battle that player controls is not attacking the
+    /// player. Read from the trigger event at fire time and again as the
+    /// ability resolves (CR 603.4).
+    AttackingDesignationHolder { designation: Designation },
     /// Digital-only Alchemy (no CR entry): "if you have a boon" is true when
     /// `player` holds at least one unconsumed one-time boon (a
     /// `DelayedTriggerKind::Boon` entry they control). Checked at fire time
@@ -48540,6 +48548,7 @@ impl TriggerCondition {
             | TriggerCondition::IsDefendingPlayer { .. }
             | TriggerCondition::HasBoon { .. }
             | TriggerCondition::IsInitiative
+            | TriggerCondition::AttackingDesignationHolder { .. }
             | TriggerCondition::NoMonarch
             | TriggerCondition::WasStartingPlayer { .. }
             | TriggerCondition::SpellCastWithVariantThisTurn { .. }
@@ -48694,6 +48703,7 @@ impl TriggerCondition {
             | TriggerCondition::QuantityQuality { .. }
             | TriggerCondition::HasMaxSpeed
             | TriggerCondition::IsInitiative
+            | TriggerCondition::AttackingDesignationHolder { .. }
             | TriggerCondition::NoMonarch
             | TriggerCondition::WasStartingPlayer { .. }
             | TriggerCondition::SpellCastWithVariantThisTurn { .. }

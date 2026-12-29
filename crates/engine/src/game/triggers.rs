@@ -26143,6 +26143,23 @@ fn evaluate_trigger_condition_with_source(
         }
         // CR 726.3: True when the controller has the initiative.
         TriggerCondition::IsInitiative => eval_is_initiative(state, controller),
+        // CR 506.2 + CR 508.1 + CR 726.1: one of the controller's attackers in
+        // the triggering declaration attacks the designation's holder itself.
+        TriggerCondition::AttackingDesignationHolder { designation } => state
+            .designation_holder(*designation)
+            .is_some_and(|holder| {
+                matches!(
+                    trigger_event,
+                    Some(GameEvent::AttackersDeclared { attacks, .. })
+                        if attacks.iter().any(|(attacker, target)| {
+                            *target == crate::game::combat::AttackTarget::Player(holder)
+                                && state
+                                    .objects
+                                    .get(attacker)
+                                    .is_some_and(|obj| obj.controller == controller)
+                        })
+                )
+            }),
         // CR 725.1: True when no player holds the monarch designation.
         TriggerCondition::NoMonarch => eval_no_monarch(state),
         // CR 702.131a: True when the controller has the city's blessing.

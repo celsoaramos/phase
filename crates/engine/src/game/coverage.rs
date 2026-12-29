@@ -6123,6 +6123,9 @@ fn fmt_trigger_condition(
         } => "has a boon".into(),
         TC::HasBoon { .. } => "that player has a boon".into(),
         TC::IsInitiative => "has the initiative".into(),
+        TC::AttackingDesignationHolder { designation } => {
+            format!("a player you're attacking holds the {designation:?}")
+        }
         TC::NoMonarch => "no monarch".into(),
         TC::WasStartingPlayer { .. } => "was the starting player".into(),
         TC::SpellCastWithVariantThisTurn { .. } => {
@@ -13274,6 +13277,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::IsDefendingPlayer { .. }
         | TriggerCondition::HasBoon { .. }
         | TriggerCondition::IsInitiative
+        | TriggerCondition::AttackingDesignationHolder { .. }
         | TriggerCondition::NoMonarch
         | TriggerCondition::WasStartingPlayer { .. }
         | TriggerCondition::SpellCastWithVariantThisTurn { .. }

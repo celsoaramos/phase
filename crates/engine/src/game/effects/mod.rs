@@ -14840,6 +14840,7 @@ fn trigger_condition_reads_filter_population(
         | TriggerCondition::IsDefendingPlayer { .. }
         | TriggerCondition::HasBoon { .. }
         | TriggerCondition::IsInitiative
+        | TriggerCondition::AttackingDesignationHolder { .. }
         | TriggerCondition::NoMonarch
         | TriggerCondition::WasStartingPlayer { .. }
         | TriggerCondition::SpellCastWithVariantThisTurn { .. }
