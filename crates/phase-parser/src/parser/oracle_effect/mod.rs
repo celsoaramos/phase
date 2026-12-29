@@ -15464,6 +15464,54 @@ fn try_lower_mutual_gain_control_all(
     Some(clause)
 }
 
+/// CR 101.4 + CR 103.1 + CR 613.1b + CR 608.2e: "each player gains control of
+/// all <type-phrase> controlled by the next player in the chosen direction"
+/// (Aminatou, the Fateshifter's −6). Every player takes from the player next to
+/// them in the direction chosen earlier in the resolution, so each matching
+/// permanent goes to the player seated against that direction from its
+/// controller. It is one instruction: every permanent changes hands at once,
+/// each recipient read from the controller before any change, so a permanent
+/// handed to one player is never handed on again. Read whole before the "each
+/// player" subject would fan the change out seat by seat.
+pub(super) fn try_parse_each_player_gains_all_from_chosen_neighbor(
+    text: &str,
+) -> Option<ParsedEffectClause> {
+    type E<'a> = OracleError<'a>;
+    let lower = text.to_lowercase();
+    let (rest, _) = tag::<_, _, E>("each player gains control of all ")
+        .parse(lower.trim())
+        .ok()?;
+    let neighbor_clause = |i| {
+        preceded(
+            tag::<_, _, E>(" controlled by the next player in "),
+            alt((tag("the chosen direction"), tag("that direction"))),
+        )
+        .parse(i)
+    };
+    let (rest, population) = recognize(many_till(anychar, peek(neighbor_clause)))
+        .parse(rest)
+        .ok()?;
+    let (rest, (_, _, _)) = (neighbor_clause, opt(tag(".")), space0).parse(rest).ok()?;
+    if !rest.is_empty() {
+        return None;
+    }
+    let (target, leftover) = crate::parser::oracle_target::parse_type_phrase_folding(population);
+    let names_a_type = matches!(&target, TargetFilter::Typed(typed)
+        if !typed.type_filters.is_empty() && typed.controller.is_none());
+    if !leftover.trim().is_empty() || !names_a_type {
+        return None;
+    }
+    Some(parsed_clause(Effect::GainControlAll {
+        target,
+        recipient: TargetFilter::Neighbor {
+            direction: crate::types::ability::NeighborDirection::Chosen {
+                sense: crate::types::ability::ChosenDirectionSense::Against,
+            },
+            anchor: crate::types::ability::NeighborAnchor::HandedObjectController,
+        },
+    }))
+}
+
 fn parse_effect_clause_with_damage_context_inner(
     text: &str,
     ctx: &mut ParseContext,
@@ -18750,6 +18798,9 @@ fn parse_effect_clause_inner_with_damage_context(
     // dispatch in `parse_clause_ast` so the bare "you" first word is not
     // matched by the imperative "you may" arm or fall through to
     // `Effect::Unimplemented`.
+    if let Some(clause) = try_parse_each_player_gains_all_from_chosen_neighbor(text) {
+        return clause;
+    }
     if let Some(clause) = try_parse_compound_subject_each(text, ctx) {
         return clause;
     }
@@ -56691,7 +56742,7 @@ macro_rules! mass_population_filter_arms {
     ($effect:expr) => {
         match $effect {
             Effect::CounterAll { target }
-            | Effect::GainControlAll { target }
+            | Effect::GainControlAll { target, .. }
             | Effect::MutualGainControlAll { target, .. } => Some(target),
             Effect::PumpAll { target, .. }
             | Effect::DamageAll { target, .. }

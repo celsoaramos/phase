@@ -32,21 +32,21 @@ use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, AbilityKind, AbilityUseTally,
     ActivationRestriction, AdditionalCost, AggregateFunction, AttachmentReferent, AttackSubject,
     AttackedYouScope, AttackerBlockStatus, AttackersDeclaredCountSubject, CardTypeSetSource,
-    ChoiceAssignmentSide, ChoiceType, CoAttackerScope, CoinFlipResult, CoinFlipRun,
-    CombatHistoryScope, CommanderOwnership, Comparator, ContinuousEffectOnset,
+    ChoiceAssignmentSide, ChoiceType, ChosenDirectionSense, CoAttackerScope, CoinFlipResult,
+    CoinFlipRun, CombatHistoryScope, CommanderOwnership, Comparator, ContinuousEffectOnset,
     ContinuousModification, ControllerRef, CountScope, CounterKindChooser, CounterKindDomain,
     CounterSourceRider, DamageSource, DelayedTriggerCondition, DelayedTriggerLifetime,
     DieRollModifier, DoublePTMode, Duration, EachDamageRecipient, Effect, EffectOutcomeSignal,
     EffectScope, FilterProp, ForEachCategoryAction, GameRestriction, LetterQuery, LibraryPosition,
-    LibraryShuffleMode, ManaProduction, NameStickerSet, NeighborAnchor, NumberQuality,
-    ObjectProperty, ObjectScope, ObjectSelectionCardinality, ObjectSelectionEligibility, Parity,
-    ParsedCondition, PerpetualModification, PlayerFilter, PlayerRelation, PlayerScope,
-    ProhibitedActivity, ProtectionSourceRead, PtStat, PtValue, PtValueScope, QuantityExpr,
-    QuantityRef, ReplacementCondition, ReplacementDefinition, ReplacementMode, SeatDirection,
-    SharedQuality, SharedQualityRelation, SourceExclusion, SpeedDelta, SpellCastingOption,
-    SpellCastingOptionKind, SpellStackToGraveyardReplacement, StackAbilityKind, StaticCondition,
-    StaticDefinition, TapStateChange, TargetFilter, TriggerCondition, TriggerDefinition,
-    TypeFilter, TypedFilter, ZoneRef,
+    LibraryShuffleMode, ManaProduction, NameStickerSet, NeighborAnchor, NeighborDirection,
+    NumberQuality, ObjectProperty, ObjectScope, ObjectSelectionCardinality,
+    ObjectSelectionEligibility, Parity, ParsedCondition, PerpetualModification, PlayerFilter,
+    PlayerRelation, PlayerScope, ProhibitedActivity, ProtectionSourceRead, PtStat, PtValue,
+    PtValueScope, QuantityExpr, QuantityRef, ReplacementCondition, ReplacementDefinition,
+    ReplacementMode, SharedQuality, SharedQualityRelation, SourceExclusion, SpeedDelta,
+    SpellCastingOption, SpellCastingOptionKind, SpellStackToGraveyardReplacement, StackAbilityKind,
+    StaticCondition, StaticDefinition, TapStateChange, TargetFilter, TriggerCondition,
+    TriggerDefinition, TypeFilter, TypedFilter, ZoneRef,
 };
 use crate::types::ability::{CastFromZoneDriver, LingeringCastBudget};
 use crate::types::ability_visit::{ability_tree_any, visit_direct_effect_ability_payloads};
@@ -967,20 +967,32 @@ fn fmt_target(filter: &TargetFilter) -> String {
         TargetFilter::PlayerMatching { player } => {
             format!("player matching {}", fmt_player_filter(player))
         }
-        TargetFilter::Neighbor {
-            direction,
-            anchor: NeighborAnchor::Controller,
-        } => match direction {
-            SeatDirection::Left => "player to your left".into(),
-            SeatDirection::Right => "player to your right".into(),
-        },
-        TargetFilter::Neighbor {
-            direction,
-            anchor: NeighborAnchor::HandedObjectController,
-        } => match direction {
-            SeatDirection::Left => "player to the left of each object's controller".into(),
-            SeatDirection::Right => "player to the right of each object's controller".into(),
-        },
+        TargetFilter::Neighbor { direction, anchor } => {
+            let side = match direction {
+                NeighborDirection::Left => "to the left",
+                NeighborDirection::Right => "to the right",
+                NeighborDirection::Chosen {
+                    sense: ChosenDirectionSense::Along,
+                } => "next in the chosen direction",
+                NeighborDirection::Chosen {
+                    sense: ChosenDirectionSense::Against,
+                } => "next against the chosen direction",
+            };
+            match (anchor, direction) {
+                (NeighborAnchor::Controller, NeighborDirection::Left) => {
+                    "player to your left".into()
+                }
+                (NeighborAnchor::Controller, NeighborDirection::Right) => {
+                    "player to your right".into()
+                }
+                (NeighborAnchor::Controller, NeighborDirection::Chosen { .. }) => {
+                    format!("player {side} from you")
+                }
+                (NeighborAnchor::HandedObjectController, _) => {
+                    format!("player {side} of each object's controller")
+                }
+            }
+        }
         TargetFilter::TrackedSet { id } => format!("tracked set #{}", id.0),
         TargetFilter::TrackedSetFiltered { id, filter, .. } => {
             format!("tracked set #{} matching {}", id.0, fmt_target(filter))
@@ -17923,7 +17935,7 @@ mod tests {
                     Some(FanOutControlBoundary::Head),
                     "{name}: its scoped control action is the template's head"
                 );
-                if let crate::types::ability::Effect::GainControlAll { target } = &*def.effect {
+                if let crate::types::ability::Effect::GainControlAll { target, .. } = &*def.effect {
                     seen.push(target.clone());
                 }
                 assert!(
@@ -17953,32 +17965,22 @@ mod tests {
     /// CR 611.2c + CR 608.2e: the printed scoped producers whose seat template
     /// isn't an allowlisted shape (a per-seat choice, a retained following
     /// node, a single-object control head, or a population that drops the
-    /// selected recipient: Aminatou's chosen direction, Scrambleverse's random
-    /// choice) fail closed: coverage marks them unsupported, and Zidane doesn't
-    /// trigger on their changes.
+    /// selected recipient: Scrambleverse's random choice) fail closed: coverage
+    /// marks them unsupported, and Zidane doesn't trigger on their changes.
     #[test]
     fn printed_scoped_producers_off_the_allowlist_are_unsupported() {
         // Inniaz, the Gale Force left this list: its handoff now parses as one
         // per-player choice by the controller followed by a single `GiveControl`
         // to each object's seat neighbor, with no player-scoped fan-out.
-        for (name, types, text) in [
-            (
-                "Aminatou, the Fateshifter",
-                "Planeswalker",
-                "+1: Draw a card, then put a card from your hand on top of your library.\n\
-                 \u{2212}1: Exile another target permanent you own, then return it to the \
-                 battlefield under your control.\n\u{2212}6: Choose left or right. Each player \
-                 gains control of all nonland permanents other than Aminatou controlled by the \
-                 next player in the chosen direction.\nAminatou, the Fateshifter can be your \
-                 commander.",
-            ),
-            (
-                "Scrambleverse",
-                "Sorcery",
-                "For each nonland permanent, choose a player at random. Then each player gains \
+        // Aminatou, the Fateshifter left it too: its −6 parses as one mass
+        // control change whose recipient is each permanent's seat neighbor
+        // against the chosen direction.
+        for (name, types, text) in [(
+            "Scrambleverse",
+            "Sorcery",
+            "For each nonland permanent, choose a player at random. Then each player gains \
                  control of each permanent for which they were chosen. Untap those permanents.",
-            ),
-        ] {
+        )] {
             let parsed =
                 crate::parser::parse_oracle_text(text, name, &[], &[types.to_string()], &[]);
             let mut missing = Vec::new();
@@ -18217,8 +18219,14 @@ mod tests {
             ]))
         };
         let head = |target: TargetFilter| {
-            AbilityDefinition::new(AbilityKind::Spell, Effect::GainControlAll { target })
-                .player_scope(PlayerFilter::All)
+            AbilityDefinition::new(
+                AbilityKind::Spell,
+                Effect::GainControlAll {
+                    target,
+                    recipient: TargetFilter::Controller,
+                },
+            )
+            .player_scope(PlayerFilter::All)
         };
         let allowlisted = || head(owned_by(ControllerRef::ScopedPlayer));
         let boundary = |def: &AbilityDefinition| {
@@ -18412,6 +18420,7 @@ mod tests {
                             controller: crate::types::ability::ControllerRef::ScopedPlayer,
                         },
                     ])),
+                    recipient: TargetFilter::Controller,
                 },
                 vec![],
                 crate::types::identifiers::ObjectId(1),
@@ -18489,6 +18498,7 @@ mod tests {
                         },
                     ]),
                 ),
+                recipient: TargetFilter::Controller,
             },
         )
         .player_scope(PlayerFilter::All);

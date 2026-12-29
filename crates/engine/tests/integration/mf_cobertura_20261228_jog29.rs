@@ -1354,3 +1354,88 @@ fn over_the_top_each_player_reveals_their_own_count() {
 }
 
 // ---------------------------------------------------------------------------
+// Aminatou, the Fateshifter
+// ---------------------------------------------------------------------------
+
+const AMINATOU: &str = "+1: Draw a card, then put a card from your hand on top of your library.\n\
+\u{2212}1: Exile another target permanent you own, then return it to the battlefield under your control.\n\
+\u{2212}6: Choose left or right. Each player gains control of all nonland permanents other than \
+Aminatou controlled by the next player in the chosen direction.\n\
+Aminatou, the Fateshifter can be your commander.";
+
+/// Three players. P0 controls Aminatou (loyalty 6), a creature and a land; P1
+/// and P2 each control a creature, an artifact and a land. P0 activates the −6
+/// and chooses `direction`. Returns who controls each permanent, by name.
+fn aminatou_ultimate(direction: &str) -> Vec<(&'static str, PlayerId)> {
+    let mut sc = GameScenario::new_n_player(3, 29);
+    sc.at_phase(Phase::PreCombatMain);
+    let aminatou = sc
+        .add_planeswalker_from_oracle(P0, "Aminatou, the Fateshifter", "Aminatou", 6, AMINATOU)
+        .id();
+    let mut named: Vec<(&'static str, ObjectId)> = vec![("Aminatou", aminatou)];
+    named.push(("Urso de P0", sc.add_creature(P0, "Urso de P0", 2, 2).id()));
+    named.push(("Forest de P0", sc.add_land(P0, "Forest").id()));
+    named.push(("Urso de P1", sc.add_creature(P1, "Urso de P1", 2, 2).id()));
+    named.push((
+        "Anel de P1",
+        sc.add_artifact_from_oracle(P1, "Anel de P1", "").id(),
+    ));
+    named.push(("Island de P1", sc.add_land(P1, "Island").id()));
+    named.push(("Urso de P2", sc.add_creature(P2, "Urso de P2", 2, 2).id()));
+    named.push((
+        "Anel de P2",
+        sc.add_artifact_from_oracle(P2, "Anel de P2", "").id(),
+    ));
+    named.push(("Swamp de P2", sc.add_land(P2, "Swamp").id()));
+    let mut runner = sc.build();
+    runner
+        .activate(aminatou, 2)
+        .choose_option(direction)
+        .resolve();
+    named
+        .iter()
+        .map(|(name, id)| (*name, runner.state().objects[id].controller))
+        .collect()
+}
+
+/// CR 613.1b + CR 608.2e: choosing left, each player takes the nonland
+/// permanents of the player to their left (the next player in turn order, CR
+/// 101.4): P0 takes P1's, P1 takes P2's, P2 takes P0's. Aminatou and every land
+/// stay where they were, and nothing is handed on a second time.
+#[test]
+fn aminatou_left_each_player_takes_from_the_player_to_their_left() {
+    assert_eq!(
+        aminatou_ultimate("Left"),
+        vec![
+            ("Aminatou", P0),
+            ("Urso de P0", P2),
+            ("Forest de P0", P0),
+            ("Urso de P1", P0),
+            ("Anel de P1", P0),
+            ("Island de P1", P1),
+            ("Urso de P2", P1),
+            ("Anel de P2", P1),
+            ("Swamp de P2", P2),
+        ]
+    );
+}
+
+/// Control case: choosing right turns the rotation the other way.
+#[test]
+fn aminatou_right_each_player_takes_from_the_player_to_their_right() {
+    assert_eq!(
+        aminatou_ultimate("Right"),
+        vec![
+            ("Aminatou", P0),
+            ("Urso de P0", P1),
+            ("Forest de P0", P0),
+            ("Urso de P1", P2),
+            ("Anel de P1", P2),
+            ("Island de P1", P1),
+            ("Urso de P2", P0),
+            ("Anel de P2", P0),
+            ("Swamp de P2", P2),
+        ]
+    );
+}
+

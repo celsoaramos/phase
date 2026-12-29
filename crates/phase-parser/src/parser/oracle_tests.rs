@@ -46420,7 +46420,7 @@ fn each_player_gains_neighbor_permanent_parses_as_choice_then_handoff() {
                 "each player gains control of a nonland permanent of your choice controlled by the player to their {side}."
             )),
             TargetFilter::Neighbor {
-                direction,
+                direction: direction.into(),
                 anchor: NeighborAnchor::HandedObjectController,
             }
         );

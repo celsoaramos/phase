@@ -72236,7 +72236,7 @@ fn plural_anaphor_attachment_after_mass_control_attaches_the_tracked_set() {
         .sub_ability
         .as_deref()
         .expect("the gain-control clause must follow the bounce");
-    let Effect::GainControlAll { target } = &*gain.effect else {
+    let Effect::GainControlAll { target, .. } = &*gain.effect else {
         panic!(
             "the gain-control clause must lower to GainControlAll with its declared-slot \
              attachment prop, got {:?}",
@@ -74939,7 +74939,7 @@ fn each_player_gains_control_of_creatures_they_own_parses_with_ownership() {
     // (effects/mod.rs sets `ability.controller = scoped_player` per player),
     // each player gains control of the creatures matching the ScopedPlayer
     // ownership filter — i.e. their own — which is what Homeward Path does.
-    let Effect::GainControlAll { target } = &*def.effect else {
+    let Effect::GainControlAll { target, .. } = &*def.effect else {
         panic!("expected GainControlAll, got {:#?}", def.effect);
     };
 
@@ -78156,6 +78156,7 @@ fn hot_pursuit_building_blocks_lower_typed() {
     );
     let Effect::GainControlAll {
         target: TargetFilter::Or { filters },
+        ..
     } = &*chain.effect
     else {
         panic!("{:?}", chain.effect);
@@ -104502,7 +104503,7 @@ fn attached_to_mass_leg_unbound_referent_fails_closed() {
         .into_iter()
         .find(|d| matches!(&*d.effect, Effect::GainControlAll { .. }))
         .unwrap_or_else(|| panic!("expected GainControlAll, got {def:#?}"));
-    let Effect::GainControlAll { target } = &*gain.effect else {
+    let Effect::GainControlAll { target, .. } = &*gain.effect else {
         unreachable!()
     };
     assert_eq!(
@@ -104805,7 +104806,7 @@ fn p6_d2_binds_declared_slot_and_gauntlets_declines() {
             .into_iter()
             .find(|d| matches!(&*d.effect, Effect::GainControlAll { .. }))
             .unwrap_or_else(|| panic!("{name}: expected GainControlAll, got {def:#?}"));
-        let Effect::GainControlAll { target } = &*gain.effect else {
+        let Effect::GainControlAll { target, .. } = &*gain.effect else {
             unreachable!()
         };
         assert_eq!(
@@ -122966,7 +122967,8 @@ fn scoped_player_bare_choice_is_made_at_resolution_by_that_player() {
         Effect::GainControlAll {
             target: TargetFilter::TrackedSet {
                 id: crate::types::identifiers::TrackedSetId(0)
-            }
+            },
+            recipient: TargetFilter::Controller,
         }
     );
 

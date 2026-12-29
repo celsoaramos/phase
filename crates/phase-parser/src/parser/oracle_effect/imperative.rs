@@ -4593,7 +4593,10 @@ pub(super) fn lower_targeted_action_ast(ast: TargetedImperativeAst) -> Effect {
         ),
         TargetedImperativeAst::GainControl { target, all, .. } => {
             if all {
-                Effect::GainControlAll { target }
+                Effect::GainControlAll {
+                    target,
+                    recipient: TargetFilter::Controller,
+                }
             } else {
                 Effect::GainControl { target }
             }
@@ -9431,7 +9434,7 @@ pub(super) fn parse_each_player_gains_neighbor_permanent(
             id: crate::types::identifiers::TrackedSetId(0),
         },
         recipient: TargetFilter::Neighbor {
-            direction: direction.opposite(),
+            direction: direction.opposite().into(),
             anchor: crate::types::ability::NeighborAnchor::HandedObjectController,
         },
     };
@@ -29708,7 +29711,7 @@ mod tests {
         let ast = parse_targeted_action_ast(text, &lower, &mut ParseContext::default())
             .expect("mass gain control should parse");
         match lower_targeted_action_ast(ast) {
-            Effect::GainControlAll { target } => match target {
+            Effect::GainControlAll { target, .. } => match target {
                 TargetFilter::Typed(tf) => {
                     assert!(
                         tf.type_filters.contains(&TypeFilter::Artifact),

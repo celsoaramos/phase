@@ -13689,9 +13689,8 @@ fn effect_fields_read_filter_population(
                 })
         }
         Effect::GainControl { target } => has_filter(target),
-        Effect::GainControlAll { target } | Effect::MutualGainControlAll { target, .. } => {
-            has_filter(target)
-        }
+        Effect::GainControlAll { target, recipient } => has_filter(target) || has_filter(recipient),
+        Effect::MutualGainControlAll { target, .. } => has_filter(target),
         Effect::ControlNextTurn { target, .. } => has_filter(target),
         Effect::Attach {
             attachment, target, ..
@@ -17234,10 +17233,10 @@ pub(crate) fn fan_out_control_boundary(template: &ResolvedAbility) -> FanOutCont
 /// Each entry partitions the action's members by recipient on its own (each
 /// seat takes what that seat owns), so a seat's population is exactly what the
 /// printed text hands that seat. A population that drops the selected
-/// recipient (Aminatou's −6 "controlled by the next player in the chosen
-/// direction", Scrambleverse's "for which they were chosen") would publish
-/// changes no printed instruction makes, so those producers stay unsupported
-/// (CR 608.2c, CR 608.2e).
+/// recipient (Scrambleverse's "for which they were chosen") would publish
+/// changes no printed instruction makes, so such producers stay unsupported
+/// (CR 608.2c, CR 608.2e). Aminatou's −6 is not a fan-out: it parses as one
+/// mass change with a per-object recipient.
 pub(crate) fn allowlisted_fan_out_control_populations() -> [TargetFilter; 4] {
     use crate::types::ability::{ControllerRef, FilterProp, TypedFilter};
     let owned_by_seat = || FilterProp::Owned {
@@ -17365,10 +17364,11 @@ fn fan_out_head_is_allowlisted(head: &ResolvedAbility) -> bool {
         announced_usage_key: _,
         control_change_instruction: _, // the carrier this classification stamps
     } = head;
-    let Effect::GainControlAll { target } = effect else {
+    let Effect::GainControlAll { target, recipient } = effect else {
         return false;
     };
     allowlisted_fan_out_control_populations().contains(target)
+        && *recipient == TargetFilter::Controller
         && sub_ability.is_none()
         && else_ability.is_none()
         && coin_branches.is_none()
@@ -21000,7 +21000,7 @@ fn affected_objects_from_events(
         // whole population, including members its controller already
         // controlled (those emit no `ControllerChanged`), so publish the
         // resolver's own population after the changed members.
-        Effect::GainControlAll { target } => {
+        Effect::GainControlAll { target, .. } => {
             let mut members: Vec<ObjectId> = events
                 .iter()
                 .filter_map(|event| match event {
@@ -60911,6 +60911,7 @@ mod tests {
                 target: TargetFilter::Typed(
                     TypedFilter::creature().controller(ControllerRef::TargetPlayer),
                 ),
+                recipient: TargetFilter::Controller,
             },
             vec![TargetRef::Player(PlayerId(1))],
             source,

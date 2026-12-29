@@ -10615,7 +10615,7 @@ pub enum TargetFilter {
     /// resolver (`game::players::neighbor`), never selected as an interactive
     /// target slot.
     Neighbor {
-        direction: SeatDirection,
+        direction: NeighborDirection,
         #[serde(default, skip_serializing_if = "NeighborAnchor::is_controller")]
         anchor: NeighborAnchor,
     },
@@ -18587,6 +18587,77 @@ impl SeatDirection {
         match self {
             Self::Left => Self::Right,
             Self::Right => Self::Left,
+        }
+    }
+}
+
+/// CR 101.4 + CR 103.1: which way a [`TargetFilter::Neighbor`] walks from its
+/// anchor: a printed side of the table, or the direction a player chose earlier
+/// in the same resolution ("Choose left or right") and the source recorded.
+/// `Left`/`Right` keep [`SeatDirection`]'s wire form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum NeighborDirection {
+    Left,
+    Right,
+    /// CR 101.4 + CR 103.1: the direction recorded on the source, walked
+    /// `Along` it ("the next player in the chosen direction") or `Against` it.
+    /// With no direction recorded there is no such player.
+    Chosen {
+        sense: ChosenDirectionSense,
+    },
+}
+
+/// CR 103.1: whether a [`NeighborDirection::Chosen`] walk follows the chosen
+/// direction or goes the other way around the table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ChosenDirectionSense {
+    Along,
+    Against,
+}
+
+impl From<SeatDirection> for NeighborDirection {
+    fn from(direction: SeatDirection) -> Self {
+        match direction {
+            SeatDirection::Left => Self::Left,
+            SeatDirection::Right => Self::Right,
+        }
+    }
+}
+
+impl NeighborDirection {
+    /// CR 103.1: the other way around the table.
+    pub fn opposite(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+            Self::Chosen {
+                sense: ChosenDirectionSense::Along,
+            } => Self::Chosen {
+                sense: ChosenDirectionSense::Against,
+            },
+            Self::Chosen {
+                sense: ChosenDirectionSense::Against,
+            } => Self::Chosen {
+                sense: ChosenDirectionSense::Along,
+            },
+        }
+    }
+
+    /// CR 101.4 + CR 103.1: the side of the table this walk takes, given the
+    /// direction the source recorded (`chosen`). `None` for a chosen walk with
+    /// nothing recorded.
+    pub fn resolve(self, chosen: Option<SeatDirection>) -> Option<SeatDirection> {
+        match self {
+            Self::Left => Some(SeatDirection::Left),
+            Self::Right => Some(SeatDirection::Right),
+            Self::Chosen {
+                sense: ChosenDirectionSense::Along,
+            } => chosen,
+            Self::Chosen {
+                sense: ChosenDirectionSense::Against,
+            } => chosen.map(SeatDirection::opposite),
         }
     }
 }
@@ -28328,9 +28399,21 @@ pub enum Effect {
     /// `target` is enumerated against the battlefield at resolution; a
     /// `controller: TargetPlayer` filter binds to the effect's player target
     /// (e.g. the player dealt combat damage).
+    ///
+    /// CR 110.2 + CR 613.1b: `recipient` is who takes each matching permanent:
+    /// the ability's controller ("gain control of all …", the default), or a
+    /// per-object recipient read from each permanent's controller before any
+    /// changes hands ("each player gains control of all nonland permanents …
+    /// controlled by the next player in the chosen direction", Aminatou, the
+    /// Fateshifter).
     GainControlAll {
         #[serde(default = "default_target_filter_none")]
         target: TargetFilter,
+        #[serde(
+            default = "default_target_filter_controller",
+            skip_serializing_if = "is_target_filter_controller"
+        )]
+        recipient: TargetFilter,
     },
     /// CR 613.1b + CR 608.2e: Mutual mass control-change — "you and <other>
     /// each gain control of all <filter> the other controls" (Reins of Power).
@@ -35803,7 +35886,7 @@ impl TargetFilter {
     /// CR 102.1 + CR 103.1: the player seated to the controller's left/right.
     pub fn neighbor(direction: SeatDirection) -> Self {
         Self::Neighbor {
-            direction,
+            direction: direction.into(),
             anchor: NeighborAnchor::Controller,
         }
     }

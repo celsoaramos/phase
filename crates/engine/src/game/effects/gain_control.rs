@@ -346,14 +346,19 @@ pub fn resolve_all(
 ) -> Result<(), EffectError> {
     let duration = ability.duration.clone().unwrap_or(Duration::Permanent);
 
-    let Effect::GainControlAll { target } = &ability.effect else {
+    let Effect::GainControlAll { target, recipient } = &ability.effect else {
         return Err(EffectError::InvalidParam(
             "expected GainControlAll effect".to_string(),
         ));
     };
 
-    // "you gain control" — the ability's controller takes control.
-    let new_controller = ability.controller;
+    // CR 110.2: "you gain control" — the ability's controller takes control;
+    // any other recipient is read through the handoff's recipient authority.
+    let recipient = if *recipient == TargetFilter::Controller {
+        ControlRecipient::Single(ability.controller)
+    } else {
+        give_control_recipient(state, ability, recipient)?
+    };
 
     // CR 608.2e + CR 603.10d: the instruction's boundary. Settle once at its
     // entrance so matching and the captured prior controllers read post-layer
@@ -365,8 +370,16 @@ pub fn resolve_all(
     let (boundary, matching) = instruction_boundary(state, ability, |state| {
         gain_control_all_population(state, ability, target)
     });
+    // CR 613.1b + CR 608.2e: every matching permanent changes hands at once, so
+    // a recipient read from a permanent's controller is read before any change.
+    let recipient = recipient.fixed_for(state, &matching);
 
     for obj_id in matching {
+        // CR 609.3 + CR 800.4b: no recipient for this permanent (no direction
+        // was chosen, or that player left the game) — it stays where it is.
+        let Some(new_controller) = recipient.for_object(state, obj_id) else {
+            continue;
+        };
         let member = instruction_member(state, &boundary, obj_id);
         // CR 613.1b: register a Layer 2 (Control) transient continuous effect.
         // CR 611.2b: one whose duration never starts (The Wretched after its
@@ -656,6 +669,15 @@ impl ControlRecipient<'_> {
     }
 }
 
+/// CR 101.4 + CR 103.1: the direction this ability's source recorded with
+/// "Choose left or right", if any.
+fn source_chosen_direction(state: &GameState, ability: &ResolvedAbility) -> Option<SeatDirection> {
+    state
+        .objects
+        .get(&ability.source_id)
+        .and_then(|source| source.chosen_direction())
+}
+
 /// CR 110.2 + CR 608.2c: the recipient authority of `GiveControl`.
 ///
 /// The per-object reference (`ChoiceAssignment { side: PlayerForObject }`) is
@@ -683,7 +705,14 @@ fn give_control_recipient<'a>(
         anchor: NeighborAnchor::HandedObjectController,
     } = recipient
     {
-        return Ok(ControlRecipient::NeighborOfController(*direction));
+        // CR 101.4 + CR 103.1: a walk in the chosen direction reads the
+        // direction the source recorded; with none recorded nobody receives.
+        return Ok(
+            match direction.resolve(source_chosen_direction(state, ability)) {
+                Some(direction) => ControlRecipient::NeighborOfController(direction),
+                None => ControlRecipient::Assigned(Vec::new()),
+            },
+        );
     }
 
     // CR 608.2c: an event anaphor ("that creature's controller",
@@ -959,11 +988,14 @@ fn unique_recipient_from_filter(
     // the generic ambiguity loop below.
     if let TargetFilter::Neighbor { direction, anchor } = filter {
         return match anchor {
-            NeighborAnchor::Controller => Ok(crate::game::players::neighbor(
-                state,
-                source_controller,
-                *direction,
-            )),
+            NeighborAnchor::Controller => direction
+                .resolve(source_chosen_direction(state, ability))
+                .map(|direction| {
+                    crate::game::players::neighbor(state, source_controller, direction)
+                })
+                .ok_or_else(|| {
+                    EffectError::MissingParam("GiveControl chosen direction".to_string())
+                }),
             // A per-object recipient is answered by `give_control_recipient`;
             // there is no single player to name here.
             NeighborAnchor::HandedObjectController => Err(EffectError::MissingParam(
@@ -1281,6 +1313,7 @@ mod tests {
                     controller: Some(ControllerRef::TargetPlayer),
                     properties: vec![],
                 }),
+                recipient: TargetFilter::Controller,
             },
             vec![TargetRef::Player(PlayerId(1))],
             hellkite,
