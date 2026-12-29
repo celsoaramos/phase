@@ -129793,3 +129793,54 @@ fn pick_the_brain_search_reads_the_exiled_cards_name() {
     )
     .is_none());
 }
+
+/// CR 120.3 + CR 608.2c: Spiteful Repossession — the relative clause narrows
+/// the recipients and "the difference" is read per recipient.
+#[test]
+fn damage_each_opponent_who_controls_more_lands_equal_to_the_difference() {
+    let def = parse_effect_chain(
+        "Spiteful Repossession deals damage to each opponent who controls more lands than you \
+         equal to the difference. Then create a number of Treasure tokens equal to the damage \
+         dealt this way.",
+        AbilityKind::Spell,
+    );
+    let Effect::DamageEachPlayer {
+        amount,
+        player_filter,
+        ..
+    } = &*def.effect
+    else {
+        panic!("{def:?}");
+    };
+    assert!(
+        matches!(
+            player_filter,
+            PlayerFilter::ControlsCount {
+                comparator: Comparator::GT,
+                ..
+            }
+        ),
+        "{player_filter:?}"
+    );
+    assert!(
+        matches!(amount, QuantityExpr::Difference { .. }),
+        "{amount:?}"
+    );
+}
+
+/// CR 120.3 + CR 102.1: a fixed amount keeps the relative clause too — "each
+/// opponent who controls more lands than you" is not every opponent.
+#[test]
+fn fixed_damage_to_each_opponent_keeps_the_relative_clause() {
+    let def = parse_effect_chain(
+        "This spell deals 2 damage to each opponent who controls more lands than you.",
+        AbilityKind::Spell,
+    );
+    let Effect::DamageEachPlayer { player_filter, .. } = &*def.effect else {
+        panic!("{def:?}");
+    };
+    assert!(
+        matches!(player_filter, PlayerFilter::ControlsCount { .. }),
+        "{player_filter:?}"
+    );
+}

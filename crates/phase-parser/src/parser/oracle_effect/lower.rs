@@ -10534,6 +10534,67 @@ fn strip_linked_exile_owner_subject(text: &str) -> (Option<PlayerFilter>, String
 /// Parse the player noun used by damage-to-players phrases.
 /// Shared by simple `each player/opponent` damage routing and compound
 /// `each opponent and each creature ...` damage clauses.
+/// The `PlayerRelation` a bare damage-recipient scope names, for composing a
+/// `who`-headed relative clause onto it (`parse_player_relative_clause`).
+fn damage_player_relation(scope: &PlayerFilter) -> Option<crate::types::ability::PlayerRelation> {
+    use crate::types::ability::PlayerRelation;
+    match scope {
+        PlayerFilter::Opponent => Some(PlayerRelation::Opponent),
+        PlayerFilter::All => Some(PlayerRelation::All),
+        _ => None,
+    }
+}
+
+/// CR 120.3 + CR 608.2c: "damage to each opponent who controls more lands than
+/// you equal to the difference" (Spiteful Repossession). The recipients are the
+/// players the relative clause admits, and "the difference" is read per
+/// recipient as the two sides of that comparison: what the recipient controls
+/// minus the count it is compared against. Only the "controls more <type> than"
+/// comparison names such a difference; any other relative clause declines.
+fn parse_damage_each_relative_player_difference(
+    target_phrase: &str,
+    amount_phrase: &str,
+    ctx: &mut ParseContext,
+) -> Option<Effect> {
+    all_consuming(tag::<_, _, OracleError<'_>>("the difference"))
+        .parse(amount_phrase)
+        .ok()?;
+    let (rest, base) = preceded(
+        tag::<_, _, OracleError<'_>>("each "),
+        parse_damage_player_scope,
+    )
+    .parse(target_phrase)
+    .ok()?;
+    let relation = damage_player_relation(&base)?;
+    let (_, player_filter) = all_consuming(preceded(tag(" "), |input| {
+        super::parse_player_relative_clause(input, relation, ctx)
+    }))
+    .parse(rest)
+    .ok()?;
+    let PlayerFilter::ControlsCount {
+        filter: TargetFilter::Typed(typed),
+        comparator: crate::types::ability::Comparator::GT,
+        count,
+        ..
+    } = &player_filter
+    else {
+        return None;
+    };
+    let amount = QuantityExpr::Difference {
+        left: Box::new(QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: TargetFilter::Typed(typed.clone().controller(ControllerRef::ScopedPlayer)),
+            },
+        }),
+        right: count.clone(),
+    };
+    Some(Effect::DamageEachPlayer {
+        amount,
+        player_filter,
+        damage_source: None,
+    })
+}
+
 pub(super) fn parse_damage_player_scope(
     input: &str,
 ) -> nom::IResult<&str, PlayerFilter, OracleError<'_>> {
@@ -14927,6 +14988,11 @@ fn try_parse_damage_with_remainder_body<'a>(
                 parse_event_context_quantity_with_context(amount_phrase, amount_ctx)
                     .or_else(|| parse_cda_quantity_with_context(amount_phrase, amount_ctx))
             };
+            if let Some(effect) =
+                parse_damage_each_relative_player_difference(target_phrase, amount_phrase, ctx)
+            {
+                return Some((effect, ""));
+            }
             let qty = recipient_zone_count
                 .or_else(|| match scope {
                     Some(scope) => ctx.with_player_scope(scope, parse_amount),
@@ -15297,6 +15363,40 @@ fn try_parse_damage_with_remainder_body<'a>(
             after_to_for_classification,
             ctx.chain_prior_targeted_player,
         ) {
+            // CR 120.3 + CR 102.1: "to each opponent who controls more lands than
+            // you" — the relative clause narrows the recipients. It must be read
+            // or the clause fails closed; handing it back to the chain loop would
+            // widen the damage to every opponent.
+            if peek(preceded(multispace0::<_, OracleError<'_>>, tag("who ")))
+                .parse(rem)
+                .is_ok()
+            {
+                let narrowed = damage_player_relation(&player_filter).and_then(|relation| {
+                    all_consuming(terminated(
+                        preceded(multispace0, |input| {
+                            super::parse_player_relative_clause(input, relation, ctx)
+                        }),
+                        opt(tag(".")),
+                    ))
+                    .parse(rem)
+                    .ok()
+                    .map(|(_, narrowed)| narrowed)
+                });
+                return Some(match narrowed {
+                    Some(player_filter) => (
+                        Effect::DamageEachPlayer {
+                            amount,
+                            player_filter,
+                            damage_source: None,
+                        },
+                        "",
+                    ),
+                    None => (
+                        Effect::unimplemented("damage_player_relative_clause", after_to),
+                        "",
+                    ),
+                });
+            }
             let consumed = after_to_for_classification.len() - rem.len();
             let rem_full = &after_to[consumed..];
             return Some((

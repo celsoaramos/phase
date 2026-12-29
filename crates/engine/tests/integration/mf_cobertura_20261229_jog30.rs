@@ -1012,3 +1012,47 @@ fn darigaaz_counts_revealed_cards_of_the_chosen_color() {
     // Control: naming blue counts the one blue card only.
     assert_eq!(darigaaz("Blue"), (20 - 6 - 1, 20), "one blue card");
 }
+
+// ---------------------------------------------------------------------------
+// Spiteful Repossession
+// ---------------------------------------------------------------------------
+
+const SPITEFUL_REPOSSESSION: &str = "Spiteful Repossession deals damage to each opponent who \
+controls more lands than you equal to the difference. Then create a number of Treasure tokens \
+equal to the damage dealt this way.";
+
+/// CR 120.3 + CR 608.2c: three players. P0 controls two lands, P1 five and P2
+/// one. Only P1 controls more lands than P0, so only P1 is dealt damage, equal
+/// to the difference (3), and P0 creates that many Treasures.
+#[test]
+fn spiteful_repossession_damages_by_the_land_difference() {
+    use engine::types::mana::ManaCost;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..2 {
+        sc.add_land(P0, "Montanha");
+    }
+    for _ in 0..5 {
+        sc.add_land(P1, "Ilha");
+    }
+    sc.add_land(P2, "Pântano");
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Spiteful Repossession", false, SPITEFUL_REPOSSESSION)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    runner.cast(spell).resolve();
+    let state = runner.state();
+    assert_eq!(state.players[1].life, 17, "five lands against two");
+    // Control: P2 controls fewer lands than P0 and is not dealt damage.
+    assert_eq!(state.players[2].life, 20);
+    let treasures = state
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let obj = &state.objects[*id];
+            obj.controller == P0 && obj.is_token && obj.name.contains("Treasure")
+        })
+        .count();
+    assert_eq!(treasures, 3, "one Treasure per damage dealt");
+}
