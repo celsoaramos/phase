@@ -462,6 +462,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
             | PlayerFilter::ScopedPlayer
             | PlayerFilter::DeclaredPlayers { .. }
             | PlayerFilter::GrantingObjectCaster
+            | PlayerFilter::GrantingEffectController { .. }
             | PlayerFilter::OpponentDealtDamage { .. }
             | PlayerFilter::ControlsCount { .. }
             | PlayerFilter::TrackedSetPossessor { .. }

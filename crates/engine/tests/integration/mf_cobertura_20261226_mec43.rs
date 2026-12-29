@@ -11919,3 +11919,1125 @@ fn without_shield_dancer_activation_the_dancer_takes_the_damage() {
     assert_eq!(state.objects[&run.big].damage_marked, 1);
     assert_eq!(state.players[0].life, run.p0_life_before - 2);
 }
+
+const ATALYA: &str = "{X}, {T}: Choose one —\n• Prevent the next X damage that would be dealt to target creature this turn. Spend only white mana on X.\n• You gain X life. Spend only white mana on X.";
+
+/// Activates Atalya for X = 2 in `mode` with two units of `mana` in the pool;
+/// the mode-0 target is a 2/2 of P0. Returns (put on the stack and resolved,
+/// P0 life).
+fn atalya_for_two(mana: engine::types::mana::ManaType, mode: usize) -> (bool, i32) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::mana::ManaUnit;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let atalya = sc
+        .add_creature_from_oracle(P0, "Atalya, Samite Master", 2, 3, ATALYA)
+        .id();
+    let bear = sc.add_creature(P0, "Bear", 2, 2).id();
+    let mut runner = sc.build();
+    for index in 0..2u64 {
+        runner.state_mut().players[0].mana_pool.add(ManaUnit::new(
+            mana,
+            ObjectId(20_000 + index),
+            false,
+            vec![],
+        ));
+    }
+    let mut accepted = runner
+        .act(GameAction::ActivateAbility {
+            source_id: atalya,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .is_ok();
+    let mut put_on_stack = false;
+    for _ in 0..20 {
+        if !accepted {
+            break;
+        }
+        let state = runner.state();
+        let action = match &state.waiting_for {
+            WaitingFor::AbilityModeChoice { .. } => GameAction::SelectModes {
+                indices: vec![mode],
+            },
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: 2 },
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(bear)),
+            },
+            WaitingFor::Priority { .. } if state.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                put_on_stack = true;
+                GameAction::PassPriority
+            }
+            _ => break,
+        };
+        accepted = runner.act(action).is_ok();
+    }
+    (accepted && put_on_stack, runner.state().players[0].life)
+}
+
+/// CR 107.3 + CR 601.2h: both modes say "Spend only white mana on X", so X is
+/// paid only with white mana whichever mode is chosen.
+#[test]
+fn atalya_gains_x_life_paid_with_white_mana() {
+    use engine::types::mana::ManaType;
+    let (accepted, life) = atalya_for_two(ManaType::White, 1);
+    assert!(accepted, "two white mana pay X = 2");
+    assert_eq!(life, 22);
+    let (accepted, life) = atalya_for_two(ManaType::White, 0);
+    assert!(accepted, "white mana also pays X in the prevention mode");
+    assert_eq!(life, 20);
+}
+
+#[test]
+fn atalya_x_cannot_be_paid_with_red_mana() {
+    // Control: red mana cannot pay X in either mode.
+    use engine::types::mana::ManaType;
+    for mode in [0, 1] {
+        let (accepted, life) = atalya_for_two(ManaType::Red, mode);
+        assert!(!accepted, "red mana must not pay Atalya's X (mode {mode})");
+        assert_eq!(life, 20);
+    }
+}
+
+#[test]
+fn atalya_reads_without_gaps() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Atalya, Samite Master",
+            &[],
+            &["Legendary", "Creature"],
+            &["Human", "Cleric"],
+            ATALYA
+        ),
+        Vec::<String>::new()
+    );
+}
+
+const HAZDUHR: &str = "{X}, {T}: The next X damage that would be dealt this turn to target white creature you control is dealt to Hazduhr instead.";
+
+/// Answers X, the declared target and priority until the stack is empty.
+fn drive_x_and_target(runner: &mut GameRunner, x: u32, target: ObjectId) -> Vec<ObjectId> {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut offered = Vec::new();
+    for _ in 0..20 {
+        let state = runner.state();
+        let action = match &state.waiting_for {
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: x },
+            WaitingFor::TargetSelection { target_slots, .. } => {
+                offered = target_slots
+                    .iter()
+                    .flat_map(|slot| slot.legal_targets.iter())
+                    .filter_map(|t| match t {
+                        TargetRef::Object(o) => Some(*o),
+                        TargetRef::Player(_) => None,
+                    })
+                    .collect();
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(target)),
+                }
+            }
+            WaitingFor::Priority { .. } if state.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    offered
+}
+
+/// P0 controls Hazduhr (2/5), two white creatures and a red 2/4; it activates
+/// Hazduhr for X = 2 on the white creature, then Lightning Bolts it.
+/// Returns (runner, Hazduhr, white, red, objects offered as targets).
+fn hazduhr_run(x: u32) -> (GameRunner, ObjectId, ObjectId, ObjectId, Vec<ObjectId>) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::CastPaymentMode;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let hazduhr = sc
+        .add_creature_from_oracle(P0, "Hazduhr the Abbot", 2, 5, HAZDUHR)
+        .id();
+    let white = sc
+        .add_creature(P0, "White Acolyte", 2, 4)
+        .with_color(vec![ManaColor::White])
+        .id();
+    let red = sc
+        .add_creature(P0, "Red Grunt", 2, 4)
+        .with_color(vec![ManaColor::Red])
+        .id();
+    // A second white creature keeps the target choice a real prompt.
+    sc.add_creature(P0, "White Squire", 1, 1)
+        .with_color(vec![ManaColor::White]);
+    let bolt = sc.add_bolt_to_hand(P0);
+    sc.with_mana_pool(P0, colorless_pool(x as usize));
+    let mut runner = sc.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: hazduhr,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Hazduhr activated");
+    let offered = drive_x_and_target(&mut runner, x, white);
+    let card_id = runner.state().objects[&bolt].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: bolt,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Bolt cast");
+    drive_x_and_target(&mut runner, 0, white);
+    (runner, hazduhr, white, red, offered)
+}
+
+/// CR 614.9 + CR 107.3a: X = 2 — of the Bolt's 3 damage to the white
+/// creature, the next 2 are dealt to Hazduhr and the third stays.
+#[test]
+fn hazduhr_takes_the_next_x_damage_dealt_to_the_white_creature() {
+    let (runner, hazduhr, white, red, offered) = hazduhr_run(2);
+    assert!(offered.contains(&white));
+    assert!(
+        !offered.contains(&red),
+        "a nonwhite creature is not a legal target"
+    );
+    let state = runner.state();
+    assert_eq!(state.objects[&hazduhr].damage_marked, 2);
+    assert_eq!(state.objects[&white].damage_marked, 1);
+}
+
+#[test]
+fn hazduhr_with_x_zero_redirects_nothing() {
+    // Control: X = 0 leaves all 3 damage on the white creature.
+    let (runner, hazduhr, white, _, _) = hazduhr_run(0);
+    let state = runner.state();
+    assert_eq!(state.objects[&hazduhr].damage_marked, 0);
+    assert_eq!(state.objects[&white].damage_marked, 3);
+}
+
+const PERSONAL_INCARNATION: &str = "{0}: The next 1 damage that would be dealt to this creature this turn is dealt to its owner instead. Only this creature's owner may activate this ability.\nWhen this creature dies, its owner loses half their life, rounded up.";
+
+/// Personal Incarnation (6/6) owned by P0 but controlled by P1, three players,
+/// plus P0's free "deal 3 damage" and "destroy" spells.
+fn personal_incarnation_board() -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    let mut sc = GameScenario::new_n_player(3, 20);
+    sc.at_phase(Phase::PreCombatMain);
+    let avatar = sc
+        .add_creature_from_oracle(P0, "Personal Incarnation", 6, 6, PERSONAL_INCARNATION)
+        .id();
+    let shock = sc
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Probe Shock",
+            true,
+            "This spell deals 3 damage to target creature.",
+        )
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let blade = sc
+        .add_spell_to_hand_from_oracle(P0, "Doom Blade", true, DOOM_BLADE)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&avatar)
+        .unwrap()
+        .controller = P1;
+    engine::game::layers::flush_layers(runner.state_mut());
+    (runner, avatar, shock, blade)
+}
+
+fn activate_as(
+    runner: &mut GameRunner,
+    player: engine::types::player::PlayerId,
+    source: ObjectId,
+) -> Result<(), String> {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    let st = runner.state_mut();
+    st.priority_player = player;
+    st.waiting_for = WaitingFor::Priority { player };
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .map(|_| ())
+        .map_err(|e| format!("{e:?}"))
+}
+
+/// CR 602.2 + CR 108.3 + CR 614.9: only the owner may activate it, even while
+/// an opponent controls it, and the next 1 damage to it goes to the owner.
+#[test]
+fn personal_incarnation_owner_activates_and_takes_the_next_damage() {
+    let (mut runner, avatar, shock, _) = personal_incarnation_board();
+    assert!(
+        activate_as(&mut runner, P1, avatar).is_err(),
+        "the controller who does not own it may not activate it"
+    );
+    activate_as(&mut runner, P0, avatar).expect("the owner activates");
+    runner.resolve_top();
+    runner.cast(shock).target_objects(&[avatar]).resolve();
+    let st = runner.state();
+    assert_eq!(st.players[0].life, 19, "the owner takes the next 1 damage");
+    assert_eq!(st.players[1].life, 20, "the controller takes none");
+    assert_eq!(st.objects[&avatar].damage_marked, 2);
+}
+
+#[test]
+fn without_activation_personal_incarnation_keeps_all_the_damage() {
+    // Control: no activation, the 3 damage stays on the creature.
+    let (mut runner, avatar, shock, _) = personal_incarnation_board();
+    runner.cast(shock).target_objects(&[avatar]).resolve();
+    let st = runner.state();
+    assert_eq!(st.players[0].life, 20);
+    assert_eq!(st.objects[&avatar].damage_marked, 3);
+}
+
+/// CR 107.1a: when it dies, its owner (not its controller) loses half their
+/// life, rounded up — 15 life loses 8.
+#[test]
+fn personal_incarnation_dying_costs_its_owner_half_their_life() {
+    let (mut runner, avatar, _, blade) = personal_incarnation_board();
+    runner.state_mut().players[0].life = 15;
+    runner.cast(blade).target_objects(&[avatar]).resolve();
+    while !runner.state().stack.is_empty() {
+        runner.resolve_top();
+    }
+    let st = runner.state();
+    assert_eq!(st.objects[&avatar].zone, Zone::Graveyard);
+    assert_eq!(st.players[0].life, 7, "the owner loses 8 of 15");
+    assert_eq!(st.players[1].life, 20, "the controller loses nothing");
+}
+
+#[test]
+fn personal_incarnation_reads_without_gaps() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Personal Incarnation",
+            &[],
+            &["Creature"],
+            &["Avatar", "Incarnation"],
+            PERSONAL_INCARNATION
+        ),
+        Vec::<String>::new()
+    );
+}
+
+const THE_FIVE_DOCTORS: &str = "Kicker {5}\nSearch your library and/or graveyard for up to five Doctor cards, reveal them, and put them into your hand. If you search your library this way, shuffle. If this spell was kicked, put those cards onto the battlefield instead of putting them into your hand.";
+
+/// What a cast of The Five Doctors did: the library and graveyard Doctors, the
+/// cards the search offered, the zone elections asked and the shuffles made.
+struct FiveDoctorsRun {
+    runner: GameRunner,
+    found: [ObjectId; 2],
+    offered: Vec<ObjectId>,
+    elections: usize,
+    shuffles: usize,
+    /// Every object the resolution put into a hand.
+    to_hand: Vec<ObjectId>,
+}
+
+/// Casts The Five Doctors with or without its kicker, answers the zone election
+/// (CR 608.2d) with or without the library, and picks every Doctor offered.
+fn five_doctors(kicked: bool, with_library: bool) -> FiveDoctorsRun {
+    use engine::types::actions::GameAction;
+    use engine::types::events::{GameEvent, PlayerActionKind};
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "The Five Doctors", false, THE_FIVE_DOCTORS)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 5,
+            shards: vec![ManaCostShard::Green],
+        })
+        .from_oracle_text_with_keywords(&["Kicker"], THE_FIVE_DOCTORS)
+        .id();
+    let in_library = scenario
+        .add_creature_to_library_top(P0, "Library Doctor", 2, 2)
+        .with_subtypes(vec!["Time Lord", "Doctor"])
+        .id();
+    let in_graveyard = scenario
+        .add_creature_to_graveyard(P0, "Graveyard Doctor", 3, 3)
+        .with_subtypes(vec!["Time Lord", "Doctor"])
+        .id();
+    scenario.add_creature_to_library_top(P0, "Not a Doctor", 1, 1);
+    for _ in 0..11 {
+        scenario.add_basic_land(P0, ManaColor::Green);
+    }
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast The Five Doctors");
+    let (mut offered, mut elections, mut shuffles) = (Vec::new(), 0, 0);
+    let mut to_hand = Vec::new();
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::OptionalCostChoice { player: P0, .. } => GameAction::DecideOptionalCost {
+                index: usize::from(!kicked),
+            },
+            WaitingFor::ChooseOneOfBranch { player: P0, .. } => {
+                elections += 1;
+                GameAction::ChooseBranch {
+                    index: usize::from(!with_library),
+                }
+            }
+            WaitingFor::SearchChoice { cards, .. } => {
+                offered = cards.clone();
+                GameAction::SelectCards {
+                    cards: cards.clone(),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        let result = runner.act(action).expect("the step is legal");
+        shuffles += result
+            .events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    GameEvent::PlayerPerformedAction {
+                        player_id: P0,
+                        action: PlayerActionKind::ShuffledLibrary,
+                        ..
+                    }
+                )
+            })
+            .count();
+        to_hand.extend(result.events.iter().filter_map(|event| match event {
+            GameEvent::ZoneChanged {
+                object_id,
+                to: Zone::Hand,
+                ..
+            } => Some(*object_id),
+            _ => None,
+        }));
+    }
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Graveyard);
+    assert!(runner.state().resolution_stack.is_empty());
+    FiveDoctorsRun {
+        runner,
+        found: [in_library, in_graveyard],
+        offered,
+        elections,
+        shuffles,
+        to_hand,
+    }
+}
+
+#[test]
+fn the_five_doctors_kicked_puts_the_found_doctors_onto_the_battlefield() {
+    let run = five_doctors(true, true);
+    assert_eq!(run.elections, 1);
+    assert_eq!(run.offered.len(), 2, "only Doctors are offered");
+    for id in run.found {
+        let object = &run.runner.state().objects[&id];
+        assert_eq!(object.zone, Zone::Battlefield);
+        assert_eq!(object.controller, P0);
+        // CR 614.1a: "instead" replaces the hand delivery; the cards never
+        // pass through the hand on their way to the battlefield.
+        assert!(!run.to_hand.contains(&id), "{id:?} went through the hand");
+    }
+    assert_eq!(run.shuffles, 1, "the library was searched");
+}
+
+#[test]
+fn the_five_doctors_unkicked_puts_the_found_doctors_into_hand() {
+    // Control: without the kicker the printed delivery stands.
+    let run = five_doctors(false, true);
+    assert_eq!(run.offered.len(), 2);
+    for id in run.found {
+        assert_eq!(run.runner.state().objects[&id].zone, Zone::Hand);
+    }
+    assert_eq!(run.shuffles, 1);
+}
+
+#[test]
+fn the_five_doctors_searching_only_the_graveyard_does_not_shuffle() {
+    // CR 608.2d + CR 701.24a: electing not to search the library offers only the
+    // graveyard Doctor, and "if you search your library this way" is false.
+    let run = five_doctors(false, false);
+    let [in_library, in_graveyard] = run.found;
+    assert_eq!(run.elections, 1);
+    assert_eq!(run.offered, vec![in_graveyard]);
+    assert_eq!(run.runner.state().objects[&in_graveyard].zone, Zone::Hand);
+    assert_eq!(run.runner.state().objects[&in_library].zone, Zone::Library);
+    assert_eq!(run.shuffles, 0);
+}
+
+#[test]
+fn the_five_doctors_reads_without_gaps() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "The Five Doctors",
+            &["Kicker"],
+            &["Sorcery"],
+            &[],
+            THE_FIVE_DOCTORS
+        ),
+        Vec::<String>::new()
+    );
+}
+
+const TREACHEROUS_LINK: &str = "Enchant creature\nAll damage that would be dealt to enchanted creature is dealt to its controller instead.";
+
+/// Three players: P0's Treacherous Link enchants P1's 2/20 creature beside a
+/// plain P1 creature; P2's 3/3 is the damage source. Returns the runner and
+/// `[host, plain, aura, source]`.
+fn treacherous_link_board() -> (GameRunner, [ObjectId; 4]) {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let host = scenario.add_creature(P1, "Linked Bear", 2, 20).id();
+    let plain = scenario.add_creature(P1, "Plain Bear", 2, 20).id();
+    let aura = scenario
+        .add_enchantment_from_oracle(P0, "Treacherous Link", TREACHEROUS_LINK)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let source = scenario
+        .add_creature(engine::types::player::PlayerId(2), "Damage Source", 3, 3)
+        .id();
+    let mut runner = scenario.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), aura, host);
+    assert_eq!(
+        runner.state().objects[&aura].attached_to,
+        Some(engine::game::game_object::AttachTarget::Object(host))
+    );
+    (runner, [host, plain, aura, source])
+}
+
+fn deal(runner: &mut GameRunner, source: ObjectId, target: engine::types::ability::TargetRef) {
+    use engine::types::ability::{Effect, QuantityExpr, ResolvedAbility, TargetFilter};
+    let controller = runner.state().objects[&source].controller;
+    let ability = ResolvedAbility::new(
+        Effect::DealDamage {
+            amount: QuantityExpr::Fixed { value: 3 },
+            target: TargetFilter::Any,
+            damage_source: None,
+            excess: None,
+        },
+        vec![target],
+        source,
+        controller,
+    );
+    let mut events = Vec::new();
+    engine::game::effects::deal_damage::resolve(runner.state_mut(), &ability, &mut events)
+        .expect("the damage resolves");
+}
+
+/// Treacherous Link: damage that would be dealt to the enchanted creature is
+/// dealt to that creature's controller instead (CR 614.9 + CR 109.4) — P1, not
+/// the Aura's controller P0 nor the source's controller P2.
+#[test]
+fn treacherous_link_deals_the_enchanted_creatures_damage_to_its_controller() {
+    use engine::types::ability::TargetRef;
+    let (mut runner, [host, _, _, source]) = treacherous_link_board();
+    let lives = |r: &GameRunner| {
+        [
+            r.life(P0),
+            r.life(P1),
+            r.life(engine::types::player::PlayerId(2)),
+        ]
+    };
+    let before = lives(&runner);
+    deal(&mut runner, source, TargetRef::Object(host));
+    assert_eq!(runner.state().objects[&host].damage_marked, 0);
+    assert_eq!(lives(&runner), [before[0], before[1] - 3, before[2]]);
+}
+
+/// Control: damage to P1's other creature and to P1 itself is dealt as usual.
+#[test]
+fn treacherous_link_leaves_other_damage_alone() {
+    use engine::types::ability::TargetRef;
+    let (mut runner, [_, plain, _, source]) = treacherous_link_board();
+    let p1_life = runner.life(P1);
+    deal(&mut runner, source, TargetRef::Object(plain));
+    assert_eq!(runner.state().objects[&plain].damage_marked, 3);
+    assert_eq!(runner.life(P1), p1_life);
+    deal(&mut runner, source, TargetRef::Player(P1));
+    assert_eq!(runner.life(P1), p1_life - 3);
+}
+
+/// The recipient is read when the damage is replaced: after P0 gains control
+/// of the enchanted creature, its damage goes to P0 (CR 109.4).
+#[test]
+fn treacherous_link_follows_the_enchanted_creatures_current_controller() {
+    use engine::types::ability::TargetRef;
+    let (mut runner, [host, _, _, source]) = treacherous_link_board();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&host)
+        .unwrap()
+        .controller = P0;
+    let (p0_life, p1_life) = (runner.life(P0), runner.life(P1));
+    deal(&mut runner, source, TargetRef::Object(host));
+    assert_eq!(runner.life(P0), p0_life - 3);
+    assert_eq!(runner.life(P1), p1_life);
+    assert_eq!(runner.state().objects[&host].damage_marked, 0);
+}
+
+#[test]
+fn treacherous_link_reads_without_gaps() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Treacherous Link",
+            &[],
+            &["Enchantment"],
+            &["Aura"],
+            TREACHEROUS_LINK
+        ),
+        Vec::<String>::new()
+    );
+}
+
+const MARTYRDOM: &str = "Until end of turn, target creature you control gains \"{0}: The next 1 damage that would be dealt to target creature, planeswalker, or player this turn is dealt to this creature instead.\" Only you may activate this ability.";
+/// The same grant without its closing sentence: the default CR 602.2 permission.
+const MARTYRDOM_WITHOUT_ACTIVATOR: &str = "Until end of turn, target creature you control gains \"{0}: The next 1 damage that would be dealt to target creature, planeswalker, or player this turn is dealt to this creature instead.\"";
+
+/// Three players: P0 casts `oracle` on its own 2/20 creature, then the creature
+/// passes to P1's control. Returns the runner and `[creature, damage source]`.
+fn martyrdom_board(oracle: &str) -> (GameRunner, [ObjectId; 2]) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut scenario = GameScenario::new_n_player(3, 11);
+    scenario.at_phase(Phase::PreCombatMain);
+    let martyr = scenario.add_creature(P0, "Martyr Bear", 2, 20).id();
+    let source = scenario
+        .add_creature(engine::types::player::PlayerId(2), "Damage Source", 3, 3)
+        .id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Martyrdom", true, oracle)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White, ManaCostShard::White],
+            generic: 1,
+        })
+        .id();
+    scenario.with_mana_pool(
+        P0,
+        [ManaType::White, ManaType::White, ManaType::Colorless]
+            .into_iter()
+            .map(|t| ManaUnit::new(t, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Martyrdom is cast");
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(martyr)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Graveyard);
+    let granted = runner.state().objects[&martyr].abilities.len();
+    assert_eq!(granted, 1, "the creature has the granted ability");
+    // CR 108.4 + CR 613.1b: the creature changes control after the grant.
+    let obj = runner.state_mut().objects.get_mut(&martyr).unwrap();
+    obj.controller = P1;
+    obj.base_controller = Some(P1);
+    (runner, [martyr, source])
+}
+
+/// Martyrdom: "Only you may activate this ability" is the spell's own text, so
+/// its "you" is Martyrdom's controller (CR 109.5). The permission stays with P0
+/// after P1 gains control of the creature (CR 602.2): P0 activates it and the
+/// next 1 damage to P0 is dealt to the creature instead; P1 may not.
+#[test]
+fn martyrdom_keeps_the_granted_ability_for_its_caster_after_a_control_change() {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    let (mut runner, [martyr, source]) = martyrdom_board(MARTYRDOM);
+    assert!(engine::game::casting::can_activate_ability_now(
+        runner.state(),
+        P0,
+        martyr,
+        0
+    ));
+    assert!(!engine::game::casting::can_activate_ability_now(
+        runner.state(),
+        P1,
+        martyr,
+        0
+    ));
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: martyr,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("P0 activates the granted ability");
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Player(P0)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    let life = runner.life(P0);
+    deal(&mut runner, source, TargetRef::Player(P0));
+    assert_eq!(runner.life(P0), life - 2, "1 of the 3 damage is redirected");
+    assert_eq!(runner.state().objects[&martyr].damage_marked, 1);
+}
+
+/// Control case: without the closing sentence the granted ability follows the
+/// creature's controller (CR 602.2) — P1 may activate it, P0 no longer may.
+#[test]
+fn a_grant_without_the_activator_sentence_follows_the_creatures_controller() {
+    let (runner, [martyr, _]) = martyrdom_board(MARTYRDOM_WITHOUT_ACTIVATOR);
+    assert!(!engine::game::casting::can_activate_ability_now(
+        runner.state(),
+        P0,
+        martyr,
+        0
+    ));
+    assert!(
+        !engine::game::casting::object_permits_non_controller_activation(
+            runner.state(),
+            P0,
+            &runner.state().objects[&martyr]
+        )
+    );
+    let (runner, [martyr, _]) = martyrdom_board(MARTYRDOM);
+    assert!(
+        engine::game::casting::object_permits_non_controller_activation(
+            runner.state(),
+            P0,
+            &runner.state().objects[&martyr]
+        )
+    );
+}
+
+#[test]
+fn martyrdom_reads_without_gaps() {
+    assert_eq!(
+        gaps_with_subtypes("Martyrdom", &[], &["Instant"], &[], MARTYRDOM),
+        Vec::<String>::new()
+    );
+}
+
+const KILL_SUIT_CULTIST: &str = "This creature attacks each combat if able.\n{B}, Sacrifice this creature: The next time damage would be dealt to target creature this turn, destroy that creature instead.";
+
+/// Kill-Suit Cultist on P0's side, P2's "Victim" (2/5) and P1's "Bystander"
+/// (2/5) as possible recipients, and P1's "Damage Source". P0 activates the
+/// Cultist's ability targeting the Victim and the stack resolves.
+fn kill_suit_board(victim_indestructible: bool) -> (GameRunner, [ObjectId; 4]) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut scenario = GameScenario::new_n_player(3, 11);
+    scenario.at_phase(Phase::PreCombatMain);
+    let cultist = scenario
+        .add_creature_from_oracle(P0, "Kill-Suit Cultist", 1, 1, KILL_SUIT_CULTIST)
+        .id();
+    let mut victim = scenario.add_creature(engine::types::player::PlayerId(2), "Victim", 2, 5);
+    if victim_indestructible {
+        victim.with_keyword(Keyword::Indestructible);
+    }
+    let victim = victim.id();
+    let bystander = scenario.add_creature(P1, "Bystander", 2, 5).id();
+    let source = scenario.add_creature(P1, "Damage Source", 3, 3).id();
+    scenario.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(ManaType::Black, ObjectId(0), false, vec![])],
+    );
+    let mut runner = scenario.build();
+    let index = runner.state().objects[&cultist]
+        .abilities
+        .iter()
+        .position(|a| a.kind == engine::types::ability::AbilityKind::Activated)
+        .expect("the Cultist has its activated ability");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: cultist,
+            ability_index: index,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("P0 activates the Cultist");
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(victim)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    assert_eq!(
+        runner.state().objects[&cultist].zone,
+        Zone::Graveyard,
+        "the Cultist was sacrificed as a cost"
+    );
+    (runner, [cultist, victim, bystander, source])
+}
+
+/// Kill-Suit Cultist: the next damage to the target is replaced by its
+/// destruction (CR 614.1a) — 3 damage to a 2/5 destroys it. Damage to another
+/// creature is untouched.
+#[test]
+fn kill_suit_cultist_destroys_the_target_instead_of_damaging_it() {
+    use engine::types::ability::TargetRef;
+    let (mut runner, [_, victim, bystander, source]) = kill_suit_board(false);
+    deal(&mut runner, source, TargetRef::Object(bystander));
+    assert_eq!(runner.state().objects[&bystander].damage_marked, 3);
+    assert_eq!(runner.state().objects[&bystander].zone, Zone::Battlefield);
+    deal(&mut runner, source, TargetRef::Object(victim));
+    assert_eq!(
+        runner.state().objects[&victim].zone,
+        Zone::Graveyard,
+        "the damage is replaced by destroying the creature"
+    );
+}
+
+/// The substitute replaces the damage rather than adding to it (CR 614.6): an
+/// indestructible target survives the destruction and has no damage marked.
+/// The shield is spent by that one event (CR 614.5): the next damage is dealt.
+#[test]
+fn kill_suit_cultist_replaces_the_damage_once() {
+    use engine::types::ability::TargetRef;
+    let (mut runner, [_, victim, _, source]) = kill_suit_board(true);
+    deal(&mut runner, source, TargetRef::Object(victim));
+    assert_eq!(runner.state().objects[&victim].zone, Zone::Battlefield);
+    assert_eq!(
+        runner.state().objects[&victim].damage_marked,
+        0,
+        "no damage was dealt"
+    );
+    deal(&mut runner, source, TargetRef::Object(victim));
+    assert_eq!(runner.state().objects[&victim].damage_marked, 3);
+}
+
+#[test]
+fn kill_suit_cultist_reads_without_gaps() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Kill-Suit Cultist",
+            &[],
+            &["Creature"],
+            &["Goblin", "Berserker"],
+            KILL_SUIT_CULTIST
+        ),
+        Vec::<String>::new()
+    );
+}
+
+const PYRAMIDS: &str = "{2}: Choose one —\n• Destroy target Aura attached to a land.\n• The next time target land would be destroyed this turn, remove all damage marked on it instead.";
+
+/// Pyramids on P0's side and P2's "Victim Land" with 2 damage marked. P0
+/// activates the second mode targeting the land and the stack resolves.
+fn pyramids_board() -> (GameRunner, ObjectId) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut scenario = GameScenario::new_n_player(3, 11);
+    scenario.at_phase(Phase::PreCombatMain);
+    let pyramids = scenario
+        .add_artifact_from_oracle(P0, "Pyramids", PYRAMIDS)
+        .id();
+    let land = scenario
+        .add_land(engine::types::player::PlayerId(2), "Victim Land")
+        .id();
+    scenario.add_land(P1, "Other Land");
+    scenario.with_mana_pool(
+        P0,
+        [ManaType::Colorless, ManaType::Colorless]
+            .into_iter()
+            .map(|t| ManaUnit::new(t, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&land)
+        .unwrap()
+        .damage_marked = 2;
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: pyramids,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("P0 activates Pyramids");
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::AbilityModeChoice { .. } => GameAction::SelectModes { indices: vec![1] },
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(land)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    (runner, land)
+}
+
+fn destroy(runner: &mut GameRunner, target: ObjectId, cant_regenerate: bool) {
+    use engine::types::ability::{Effect, ResolvedAbility, TargetFilter, TargetRef};
+    let ability = ResolvedAbility::new(
+        Effect::Destroy {
+            target: TargetFilter::Any,
+            cant_regenerate,
+        },
+        vec![TargetRef::Object(target)],
+        target,
+        P1,
+    );
+    let mut events = Vec::new();
+    engine::game::effects::destroy::resolve(runner.state_mut(), &ability, &mut events)
+        .expect("the destruction resolves");
+}
+
+/// Pyramids: the next destruction of the target land is replaced by removing
+/// the damage marked on it (CR 614.1a); the shield is then spent (CR 614.5) and
+/// the next destruction happens.
+#[test]
+fn pyramids_replaces_the_next_destruction_of_the_land() {
+    let (mut runner, land) = pyramids_board();
+    destroy(&mut runner, land, false);
+    assert_eq!(runner.state().objects[&land].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&land].damage_marked, 0);
+    destroy(&mut runner, land, false);
+    assert_eq!(runner.state().objects[&land].zone, Zone::Graveyard);
+}
+
+/// The shield is not regeneration (CR 701.19c): destruction that "can't be
+/// regenerated" is still replaced.
+#[test]
+fn pyramids_is_not_stopped_by_cant_be_regenerated() {
+    let (mut runner, land) = pyramids_board();
+    destroy(&mut runner, land, true);
+    assert_eq!(runner.state().objects[&land].zone, Zone::Battlefield);
+    assert!(!runner.state().objects[&land].tapped, "it is not tapped");
+}
+
+#[test]
+fn pyramids_reads_without_gaps() {
+    assert_eq!(
+        gaps_with_subtypes("Pyramids", &[], &["Artifact"], &[], PYRAMIDS),
+        Vec::<String>::new()
+    );
+}
+
+const ALADDINS_LAMP: &str = "{X}, {T}: The next time you would draw a card this turn, instead look at the top X cards of your library, put all but one of them on the bottom of your library in a random order, then draw a card. X can't be 0.";
+
+/// Aladdin's Lamp on P0's side with library (top first) A, B, C, D, E. P0
+/// activates it with X = 3 and the stack resolves.
+fn aladdins_lamp_board() -> (GameRunner, [ObjectId; 5]) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut scenario = GameScenario::new_n_player(3, 11);
+    scenario.at_phase(Phase::PreCombatMain);
+    let lamp = scenario
+        .add_artifact_from_oracle(P0, "Aladdin's Lamp", ALADDINS_LAMP)
+        .id();
+    let mut cards = [ObjectId(0); 5];
+    for (slot, name) in ["E", "D", "C", "B", "A"].into_iter().enumerate() {
+        cards[4 - slot] = scenario.add_card_to_library_top(P0, name);
+    }
+    scenario.with_mana_pool(
+        P0,
+        [ManaType::Colorless; 3]
+            .into_iter()
+            .map(|t| ManaUnit::new(t, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = scenario.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: lamp,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("P0 activates the Lamp");
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: 3 },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    (runner, cards)
+}
+
+fn draw_one(runner: &mut GameRunner) {
+    use engine::types::ability::{Effect, QuantityExpr, ResolvedAbility, TargetFilter, TargetRef};
+    let ability = ResolvedAbility::new(
+        Effect::Draw {
+            count: QuantityExpr::Fixed { value: 1 },
+            target: TargetFilter::Player,
+        },
+        vec![TargetRef::Player(P0)],
+        ObjectId(0),
+        P0,
+    );
+    let mut events = Vec::new();
+    engine::game::effects::draw::resolve(runner.state_mut(), &ability, &mut events)
+        .expect("the draw resolves");
+}
+
+/// Aladdin's Lamp: the next draw looks at the top X = 3 cards (CR 701.20e),
+/// keeps the chosen one on top, puts the other two on the bottom (CR 401.4),
+/// then draws it. The shield is spent (CR 614.5): the next draw is normal.
+#[test]
+fn aladdins_lamp_draws_the_chosen_card_of_the_top_x() {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let (mut runner, [a, b, c, d, e]) = aladdins_lamp_board();
+    draw_one(&mut runner);
+    let WaitingFor::DigChoice { cards, .. } = &runner.state().waiting_for else {
+        panic!("expected the look, got {:?}", runner.state().waiting_for);
+    };
+    let mut seen = cards.clone();
+    seen.sort();
+    let mut top_three = vec![a, b, c];
+    top_three.sort();
+    assert_eq!(seen, top_three, "X = 3 cards are looked at");
+    runner
+        .act(GameAction::SelectCards { cards: vec![c] })
+        .expect("P0 keeps C");
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+        "unexpected prompt {:?}",
+        runner.state().waiting_for
+    );
+    let state = runner.state();
+    assert_eq!(state.objects[&c].zone, Zone::Hand, "the kept card is drawn");
+    assert_eq!(state.objects[&a].zone, Zone::Library);
+    assert_eq!(state.objects[&b].zone, Zone::Library);
+    let library: Vec<ObjectId> = state.players[0].library.iter().copied().collect();
+    assert_eq!(&library[..2], &[d, e], "D is now on top");
+    let mut bottom = library[2..].to_vec();
+    bottom.sort();
+    let mut ab = vec![a, b];
+    ab.sort();
+    assert_eq!(bottom, ab, "A and B went to the bottom");
+    draw_one(&mut runner);
+    assert_eq!(runner.state().objects[&d].zone, Zone::Hand);
+}
+
+#[test]
+fn aladdins_lamp_reads_without_gaps() {
+    assert_eq!(
+        gaps_with_subtypes("Aladdin's Lamp", &[], &["Artifact"], &[], ALADDINS_LAMP),
+        Vec::<String>::new()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Bewitching Leechcraft — "Enchanted creature has 'If this creature would
+// untap during your untap step, remove a +1/+1 counter from it instead. If you
+// do, untap it.' (Otherwise, it doesn't untap.)"
+// ---------------------------------------------------------------------------
+
+const BEWITCHING_LEECHCRAFT: &str = "Enchant creature\nWhen this Aura enters, tap enchanted creature.\nEnchanted creature has \"If this creature would untap during your untap step, remove a +1/+1 counter from it instead. If you do, untap it.\" (Otherwise, it doesn't untap.)";
+
+/// Three players; P0 controls a tapped enchanted creature with `counters`
+/// +1/+1 counters and a tapped bystander, then runs P0's untap step.
+/// Returns (enchanted creature, bystander) after the untap step.
+fn leechcraft_untap(counters: u32) -> (GameRunner, ObjectId, ObjectId) {
+    let mut sc = GameScenario::new_n_player(3, 20);
+    let host = sc.add_creature(P0, "Leeched Bear", 2, 2).id();
+    let bystander = sc.add_creature(P0, "Free Bear", 2, 2).id();
+    let aura = sc
+        .add_enchantment_from_oracle(P1, "Bewitching Leechcraft", BEWITCHING_LEECHCRAFT)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    if counters > 0 {
+        sc.with_counter(host, CounterType::Plus1Plus1, counters);
+    }
+    let mut runner = sc.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), aura, host);
+    {
+        let st = runner.state_mut();
+        st.objects.get_mut(&host).unwrap().tapped = true;
+        st.objects.get_mut(&bystander).unwrap().tapped = true;
+        st.active_player = P0;
+        st.phase = Phase::Untap;
+    }
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let mut events = Vec::new();
+    engine::game::turns::execute_untap(runner.state_mut(), &mut events);
+    (runner, host, bystander)
+}
+
+/// CR 614.6 + CR 614.5: one counter comes off and the creature untaps; the
+/// untap the replacement performs is not replaced again, so only one counter
+/// is removed.
+#[test]
+fn bewitching_leechcraft_trades_one_counter_for_the_untap() {
+    let (runner, host, bystander) = leechcraft_untap(2);
+    assert!(!runner.state().objects[&host].tapped);
+    assert_eq!(plus_counters(&runner, host), 1);
+    assert!(!runner.state().objects[&bystander].tapped);
+}
+
+/// CR 608.2c: with no +1/+1 counter to remove, it doesn't untap.
+#[test]
+fn bewitching_leechcraft_without_a_counter_keeps_it_tapped() {
+    let (runner, host, bystander) = leechcraft_untap(0);
+    assert!(runner.state().objects[&host].tapped);
+    assert!(
+        !runner.state().objects[&bystander].tapped,
+        "a creature without the granted ability untaps normally"
+    );
+}
+
+#[test]
+fn bewitching_leechcraft_reads_without_gaps() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Bewitching Leechcraft",
+            &[],
+            &["Enchantment"],
+            &["Aura"],
+            BEWITCHING_LEECHCRAFT
+        ),
+        Vec::<String>::new()
+    );
+}

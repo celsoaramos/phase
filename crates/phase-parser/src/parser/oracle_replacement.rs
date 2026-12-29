@@ -11799,6 +11799,7 @@ fn parse_continuous_fixed_damage_threshold(norm_lower: &str) -> Option<Effect> {
         }),
         redirect_to: None,
         redirect_amount: None,
+        redirect_amount_dynamic: None,
         redirect_object_filter: None,
         recipient_object_filter: None,
         redirect_lifetime: RedirectionLifetime::Continuous,
@@ -12415,6 +12416,7 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str, ctx: &ParseContext) 
             modification: Some(modification),
             redirect_to: None,
             redirect_amount: None,
+            redirect_amount_dynamic: None,
             redirect_object_filter: None,
             recipient_object_filter,
             // CR 614.5: "the next time …" is spent by its single event.
@@ -12466,7 +12468,9 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str, ctx: &ParseContext) 
             // `parse_continuous_all_damage_redirect` is where that recipient
             // lives, and it likewise declares no slot.
             DamageRedirectTarget::Controller
+            | DamageRedirectTarget::SourceOwner
             | DamageRedirectTarget::DamageSourceController
+            | DamageRedirectTarget::DamageRecipientController
             | DamageRedirectTarget::DamageSource
             | DamageRedirectTarget::SourceObject
             | DamageRedirectTarget::AttachedToSource => None,
@@ -12478,6 +12482,7 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str, ctx: &ParseContext) 
             modification: None,
             redirect_to: Some(redirect_to),
             redirect_amount: None,
+            redirect_amount_dynamic: None,
             redirect_object_filter,
             recipient_object_filter,
             // CR 614.5: "the next time …" is spent by its single event.
@@ -12505,6 +12510,7 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str, ctx: &ParseContext) 
                     modification: Some(DamageModification::PreventionMinus { value }),
                     redirect_to: None,
                     redirect_amount: None,
+                    redirect_amount_dynamic: None,
                     redirect_object_filter: None,
                     recipient_object_filter,
                     redirect_lifetime: RedirectionLifetime::OneOpportunity,
@@ -13266,6 +13272,30 @@ pub(crate) fn parse_planar_die_planeswalk_replacement(norm_lower: &str) -> Optio
     })
 }
 
+/// CR 615.7 + CR 107.3a + CR 614.9: the cap of a passive "the next <N> damage
+/// … is dealt to … instead" redirection. A literal is the static `Next(n)`
+/// cap; any other count from the shared count grammar ("the next X damage" —
+/// Hazduhr the Abbot, Captain's Maneuver) is carried as the dynamic cap, which
+/// the resolver snapshots into `Next(n)` when the effect is created, with
+/// `Next(1)` as the static placeholder (the `PreventDamage` convention).
+/// Like the count grammar it delegates to, it consumes the space after the
+/// count, so the caller's next tag starts at the following word.
+fn parse_next_n_redirect_amount(
+    input: &str,
+) -> OracleResult<'_, (PreventionAmount, Option<QuantityExpr>)> {
+    let (rest, quantity) = crate::parser::oracle_util::parse_count_expr_combinator(input)?;
+    Ok((
+        rest,
+        match quantity {
+            QuantityExpr::Fixed { value } => (
+                PreventionAmount::Next(u32::try_from(value).unwrap_or(0)),
+                None,
+            ),
+            dynamic => (PreventionAmount::Next(1), Some(dynamic)),
+        },
+    ))
+}
+
 /// CR 614.9 + CR 614.5: Parse the en-Kor cycle's one-shot redirection —
 /// "the next N damage that would be dealt to ~ this turn is dealt to target
 /// creature you control instead" (Nomads / Lancers / Outrider / Shaman / Spirit
@@ -13282,10 +13312,10 @@ pub(crate) fn parse_planar_die_planeswalk_replacement(norm_lower: &str) -> Optio
 /// encoded as the context-ref `recipient_object_filter: AttachedTo`, which the
 /// resolver binds to the host at resolution and hosts the shield on.
 fn parse_oneshot_next_n_damage_to_self_redirect(norm_lower: &str) -> Option<Effect> {
-    let (rest, (_, amount, _, recipient, _)) = (
+    let (rest, (_, (redirect_amount, redirect_amount_dynamic), _, recipient, _)) = (
         tag::<_, _, OracleError<'_>>("the next "),
-        nom_primitives::parse_number,
-        tag::<_, _, OracleError<'_>>(" damage that would be dealt to "),
+        parse_next_n_redirect_amount,
+        tag::<_, _, OracleError<'_>>("damage that would be dealt to "),
         alt((
             value(TargetFilter::SelfRef, tag::<_, _, OracleError<'_>>("~")),
             value(
@@ -13303,19 +13333,27 @@ fn parse_oneshot_next_n_damage_to_self_redirect(norm_lower: &str) -> Option<Effe
     // CR 614.9 + CR 115.4: an "any target" recipient may be a player, creature,
     // planeswalker or battle; the domain is enforced by the targeting authority
     // (ability_utils::effect_slot_denotes_damage_any_target).
-    let (rest, redirect_object_filter) = alt((
-        value(
-            inject_controller(
-                TargetFilter::Typed(TypedFilter::creature()),
-                ControllerRef::You,
-            ),
-            tag::<_, _, OracleError<'_>>("target creature you control"),
+    // CR 108.3 + CR 614.9: or the source's owner ("its owner" — Personal
+    // Incarnation), a player read off the source that surfaces no slot.
+    let (rest, (redirect_to, redirect_object_filter)) = alt((
+        map(
+            alt((
+                value(
+                    inject_controller(
+                        TargetFilter::Typed(TypedFilter::creature()),
+                        ControllerRef::You,
+                    ),
+                    tag::<_, _, OracleError<'_>>("target creature you control"),
+                ),
+                value(
+                    TargetFilter::Typed(TypedFilter::creature()),
+                    tag("target creature"),
+                ),
+                value(TargetFilter::Any, tag("any target")),
+            )),
+            |filter| (DamageRedirectTarget::ChosenTarget, Some(filter)),
         ),
-        value(
-            TargetFilter::Typed(TypedFilter::creature()),
-            tag("target creature"),
-        ),
-        value(TargetFilter::Any, tag("any target")),
+        value((DamageRedirectTarget::SourceOwner, None), tag("its owner")),
     ))
     .parse(rest)
     .ok()?;
@@ -13331,9 +13369,10 @@ fn parse_oneshot_next_n_damage_to_self_redirect(norm_lower: &str) -> Option<Effe
         combat_scope: None,
         target_filter: None,
         modification: None,
-        redirect_to: Some(DamageRedirectTarget::ChosenTarget),
-        redirect_amount: Some(PreventionAmount::Next(amount)),
-        redirect_object_filter: Some(redirect_object_filter),
+        redirect_to: Some(redirect_to),
+        redirect_amount: Some(redirect_amount),
+        redirect_amount_dynamic,
+        redirect_object_filter,
         recipient_object_filter: Some(recipient),
         // CR 615.7: a depleting "next N damage" shield is spent as it depletes.
         redirect_lifetime: RedirectionLifetime::OneOpportunity,
@@ -13354,20 +13393,28 @@ fn parse_oneshot_next_n_damage_to_self_redirect(norm_lower: &str) -> Option<Effe
 /// shared with the active-voice sibling through
 /// [`parse_next_n_redirect_destination`].
 fn parse_oneshot_next_n_damage_to_target_redirect(norm_lower: &str) -> Option<Effect> {
-    let (rest, (_, amount, _)) = (
+    let (rest, (_, (redirect_amount, redirect_amount_dynamic), _)) = (
         tag::<_, _, OracleError<'_>>("the next "),
-        nom_primitives::parse_number,
-        tag::<_, _, OracleError<'_>>(" damage that would be dealt to "),
+        parse_next_n_redirect_amount,
+        tag::<_, _, OracleError<'_>>("damage that would be dealt "),
     )
         .parse(norm_lower)
         .ok()?;
 
     // CR 115.1: the original recipient is a chosen object target ("target white
-    // creature", "target legendary creature you control", …). Capture the target
-    // phrase up to the " this turn is dealt to " spine.
-    let (rest, recipient_text) = take_until::<_, _, OracleError<'_>>(" this turn is dealt to ")
-        .parse(rest)
-        .ok()?;
+    // creature", "target legendary creature you control", …). The duration sits
+    // after it ("dealt to <target> this turn is dealt to") or, in older
+    // templating, before it ("dealt this turn to <target> is dealt to" —
+    // Hazduhr the Abbot); both spines end at the redirection's " is dealt to ".
+    let (rest, recipient_text) = alt((
+        preceded(
+            tag::<_, _, OracleError<'_>>("to "),
+            terminated(take_until(" this turn is dealt to "), tag(" this turn")),
+        ),
+        preceded(tag("this turn to "), take_until(" is dealt to ")),
+    ))
+    .parse(rest)
+    .ok()?;
     // CR 115.1: the original recipient must be an explicit chosen target
     // ("target white creature", "target legendary creature you control"). Gate on
     // the `target` keyword via a combinator — the en-Kor `~` recipient (owned by
@@ -13383,7 +13430,7 @@ fn parse_oneshot_next_n_damage_to_target_redirect(norm_lower: &str) -> Option<Ef
         return None;
     }
 
-    let (rest, _) = tag::<_, _, OracleError<'_>>(" this turn is dealt to ")
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" is dealt to ")
         .parse(rest)
         .ok()?;
 
@@ -13414,7 +13461,8 @@ fn parse_oneshot_next_n_damage_to_target_redirect(norm_lower: &str) -> Option<Ef
         target_filter: None,
         modification: None,
         redirect_to: Some(redirect_to),
-        redirect_amount: Some(PreventionAmount::Next(amount)),
+        redirect_amount: Some(redirect_amount),
+        redirect_amount_dynamic,
         redirect_object_filter,
         recipient_object_filter: Some(recipient_filter),
         redirect_lifetime: RedirectionLifetime::OneOpportunity,
@@ -13461,12 +13509,95 @@ fn parse_oneshot_next_time_damage_dealt_redirect(norm_lower: &str) -> Option<Eff
         modification: None,
         redirect_to: Some(redirect_to),
         redirect_amount: None,
+        redirect_amount_dynamic: None,
         redirect_object_filter,
         recipient_object_filter: Some(recipient),
         // CR 614.5: "the next time …" is spent by its single event.
         redirect_lifetime: RedirectionLifetime::OneOpportunity,
         mode: crate::types::ability::ReplacementMode::Mandatory,
     })
+}
+
+/// CR 614.1a + CR 614.5 + CR 115.1: one-shot substitution of the next event
+/// that happens to a declared target — "the next time damage would be dealt to
+/// target creature this turn, `<effect>` instead" (Kill-Suit Cultist: "destroy
+/// that creature instead") or "the next time target land would be destroyed
+/// this turn, `<effect>` instead" (Pyramids: "remove all damage marked on it
+/// instead"). The destruction form is not regeneration (CR 701.19a names that
+/// keyword action): it neither taps the permanent nor removes it from combat.
+///
+/// The shield is installed on the chosen object, so the recipient scope is
+/// that object (`valid_card: SelfRef`, the shape a printed "if damage would be
+/// dealt to ~, `<effect>` instead" uses) and the substitute's anaphor ("that
+/// creature" / "it") names it. It is spent by the single event it replaces
+/// (CR 614.5) and lapses at cleanup if unused (CR 514.2). The substitute is a
+/// replacement, not a prevention effect (CR 615.1a): no damage is dealt and
+/// none is prevented. A recipient that is not a declared object target, or a
+/// redirect body ("that damage is dealt to …", the Mirrorwood Treefolk
+/// production) declines.
+///
+/// Returns the declared recipient and the shield; the caller declares the
+/// target and installs the shield on it as a `ParentTarget` rider.
+pub(crate) fn parse_oneshot_next_time_target_event_substitute(
+    norm_lower: &str,
+) -> Option<(TargetFilter, ReplacementDefinition)> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("the next time ")
+        .parse(norm_lower)
+        .ok()?;
+    // The replaced event and the declared object it happens to: damage dealt
+    // to it (CR 120) or its destruction (CR 701.8).
+    let (rest, (event, recipient_text)) = alt((
+        preceded(
+            tag::<_, _, OracleError<'_>>("damage would be dealt to "),
+            terminated(take_until(" this turn, "), tag(" this turn, ")),
+        )
+        .map(|recipient| (ReplacementEvent::DamageDone, recipient)),
+        terminated(
+            take_until(" would be destroyed this turn, "),
+            tag(" would be destroyed this turn, "),
+        )
+        .map(|recipient| (ReplacementEvent::Destroy, recipient)),
+    ))
+    .parse(rest)
+    .ok()?;
+    let (recipient, leftover) = crate::parser::oracle_target::parse_target(recipient_text);
+    if !leftover.trim().is_empty() || !matches!(recipient, TargetFilter::Typed(_)) {
+        return None;
+    }
+    if tag::<_, _, OracleError<'_>>("that damage ")
+        .parse(rest)
+        .is_ok()
+    {
+        return None;
+    }
+    let (rest, body) = take_until::<_, _, OracleError<'_>>(" instead")
+        .parse(rest)
+        .ok()?;
+    let _ = (
+        tag::<_, _, OracleError<'_>>(" instead"),
+        opt(char('.')),
+        eof,
+    )
+        .parse(rest)
+        .ok()?;
+    let mut ctx = ParseContext {
+        subject: Some(TargetFilter::SelfRef),
+        in_replacement: true,
+        ..ParseContext::default()
+    };
+    let substitute =
+        parse_effect_chain_with_context_and_provenance(body, AbilityKind::Spell, &mut ctx).value;
+    if matches!(substitute.effect.as_ref(), Effect::Unimplemented { .. }) {
+        return None;
+    }
+    let mut replacement = ReplacementDefinition::new(event)
+        .execute(substitute)
+        .valid_card(TargetFilter::SelfRef);
+    // CR 614.5: "the next time" — spent by the single event it replaces.
+    replacement.consume_on_apply = true;
+    // CR 514.2: "this turn" — an unused shield ends at cleanup.
+    replacement.expiry = Some(crate::types::ability::RestrictionExpiry::EndOfTurn);
+    Some((recipient, replacement))
 }
 
 /// CR 614.9 + CR 115.4: the redirect destination of the "the next N damage …
@@ -13578,6 +13709,7 @@ fn parse_oneshot_next_n_source_damage_redirect(norm_lower: &str) -> Option<Effec
         modification: None,
         redirect_to: Some(redirect_to),
         redirect_amount: Some(PreventionAmount::Next(amount)),
+        redirect_amount_dynamic: None,
         redirect_object_filter,
         recipient_object_filter: None,
         // CR 614.5: a depleting "next N damage" redirection is spent as it depletes.
@@ -13666,6 +13798,7 @@ fn parse_continuous_chosen_source_target_redirect(
         modification: None,
         redirect_to: Some(redirect_to),
         redirect_amount: None,
+        redirect_amount_dynamic: None,
         redirect_object_filter,
         recipient_object_filter: Some(recipient_filter),
         redirect_lifetime: RedirectionLifetime::Continuous,
@@ -13816,6 +13949,7 @@ fn parse_continuous_all_damage_redirect(norm_lower: &str) -> Option<Effect> {
         redirect_to: Some(redirect_to),
         // `None` → `PreventionAmount::All`: the whole event moves, every time.
         redirect_amount: None,
+        redirect_amount_dynamic: None,
         // CR 115.1: a chosen-permanent recipient reuses the slot the parent
         // "Choose …" instruction already declared; an attachment host is read
         // from the shield host's live `attached_to`; a fresh "target …"
@@ -13866,6 +14000,7 @@ fn parse_continuous_optional_damage_redirect(norm_lower: &str) -> Option<Effect>
         modification: None,
         redirect_to: Some(DamageRedirectTarget::Controller),
         redirect_amount: None,
+        redirect_amount_dynamic: None,
         redirect_object_filter: None,
         recipient_object_filter: None,
         redirect_lifetime: RedirectionLifetime::Continuous,
@@ -14196,6 +14331,7 @@ fn parse_continuous_source_damage_redirect(norm_lower: &str) -> Option<Effect> {
         modification: None,
         redirect_to: Some(redirect_to),
         redirect_amount: None,
+        redirect_amount_dynamic: None,
         redirect_object_filter: None,
         recipient_object_filter: None,
         redirect_lifetime: RedirectionLifetime::Continuous,
@@ -16386,20 +16522,30 @@ fn parse_untap_step_replacement_with_provenance(
 
     // Subject filter: between "if " and " would untap during".
     let (head, after_would) = split_once_on_lower(original_text, lower, " would untap during ")?;
-    // Self-reference untap clauses ("~ would untap") are handled elsewhere.
-    if head.contains('~') {
-        return None;
-    }
     // CR 614.1a: consume the leading "if " with a `tag` combinator, then parse
     // the subject as a typed filter (lowercase, as `parse_type_phrase_folding` expects).
     let head_lc = head.trim().to_ascii_lowercase();
     let (subject_lc, _) = tag::<_, _, OracleError<'_>>("if ")
         .parse(head_lc.as_str())
         .ok()?;
-    let (filter, subject_rest) = parse_type_phrase_folding(subject_lc.trim());
-    if matches!(&filter, TargetFilter::Any) || !subject_rest.trim().is_empty() {
-        return None;
-    }
+    // CR 614.1a + CR 109.5: "If ~ would untap" — the permanent's own untap
+    // (Bewitching Leechcraft's granted "If this creature would untap during
+    // your untap step, …").
+    let filter = if all_consuming(tag::<_, _, OracleError<'_>>("~"))
+        .parse(subject_lc.trim())
+        .is_ok()
+    {
+        TargetFilter::SelfRef
+    } else {
+        let (filter, subject_rest) = parse_type_phrase_folding(subject_lc.trim());
+        if matches!(&filter, TargetFilter::Any)
+            || !subject_rest.trim().is_empty()
+            || subject_lc.contains('~')
+        {
+            return None;
+        }
+        filter
+    };
 
     // Preserve the printed step-owner restriction before "untap step".
     let after_would_trimmed = after_would.trim_start();
@@ -16410,14 +16556,23 @@ fn parse_untap_step_replacement_with_provenance(
 
     // Effect is the text before " instead".
     let after_step_lc = after_step.to_ascii_lowercase();
-    let (effect_text, _) = split_once_on_lower(after_step, &after_step_lc, "instead")?;
+    let (effect_text, after_instead) = split_once_on_lower(after_step, &after_step_lc, "instead")?;
     let effect_text = effect_text.trim().trim_end_matches([',', ' ']);
     if effect_text.is_empty() {
         return None;
     }
+    // CR 614.6: sentences after "instead" continue the replacement's own
+    // instructions ("remove a +1/+1 counter from it instead. If you do, untap
+    // it."), so they join the alternative effect rather than being dropped.
+    let tail = after_instead.trim().trim_start_matches('.').trim();
+    let effect_text = if tail.is_empty() {
+        effect_text.to_string()
+    } else {
+        format!("{effect_text}. {tail}")
+    };
 
     let lowered =
-        super::oracle_effect::parse_effect_chain_with_provenance(effect_text, AbilityKind::Spell);
+        super::oracle_effect::parse_effect_chain_with_provenance(&effect_text, AbilityKind::Spell);
     Some(Lowered {
         value: ReplacementDefinition::new(ReplacementEvent::Untap)
             .valid_card(filter)
@@ -18449,6 +18604,11 @@ pub fn parse_durable_redirect_recipient_filter(input: &str) -> OracleResult<'_, 
         // its two tags; `parse_damage_source_subject_filter` already uses the same
         // helper for the SOURCE side of this grammar, so both sides agree.
         parse_attached_host_subject,
+        // CR 614.9 + CR 109.4: "its controller" — the controller of the permanent
+        // the damage would be dealt to (Treacherous Link). Its antecedent is the
+        // victim, so `parse_redirection_spine` accepts it only after an object
+        // victim.
+        value(TargetFilter::EventTargetController, tag("its controller")),
     ))
     .parse(input)
 }
@@ -18461,6 +18621,10 @@ struct RedirectionSpine {
     /// CR 614.9: whose damage is replaced ("to you", "to you and creatures you
     /// control", ...).
     victim: DamageTargetFilter,
+    /// CR 303.4b + CR 301.5a: the one permanent a victim like "enchanted
+    /// creature" names, as the shield's `valid_card`; `None` for a victim the
+    /// `DamageTargetFilter` alone describes.
+    victim_object: Option<TargetFilter>,
     /// CR 509.1h: optional " by <source>" scope restriction.
     source_filter: Option<TargetFilter>,
     /// CR 614.9: the new recipient. REQUIRED — never `Option`.
@@ -18488,17 +18652,32 @@ struct RedirectionSpine {
 /// token (their victim parses, then the required `tag(" is dealt to ")` meets
 /// " this turn"); the other duration-bearing cards decline earlier — Heroic
 /// Sacrifice / Captain's Maneuver / Carom / Martyrdom at the damage-noun anchor,
-/// Sivvi's Valor ("to target creature") and Treacherous Link ("to enchanted
-/// creature") inside `parse_damage_target_phrase`. No card-type flag is plumbed
-/// into the parser; the grammar alone does the work.
+/// Sivvi's Valor ("to target creature") inside `parse_damage_target_phrase`. No
+/// card-type flag is plumbed into the parser; the grammar alone does the work.
+///
+/// CR 303.4b + CR 301.5a: the victim may also be the attached host ("to
+/// enchanted creature" — Treacherous Link), carried as the shield's `valid_card`
+/// over a creature-only damage scope. The anaphoric recipient "its controller"
+/// names that victim's controller, so it is accepted only after such a victim.
 fn parse_redirection_spine(input: &str) -> OracleResult<'_, RedirectionSpine> {
     let (input, _) = opt(tag::<_, _, OracleError<'_>>("all ")).parse(input)?;
     let (input, combat_scope) = parse_damage_noun_with_scope(input)?;
     let (input, _) = tag(" that would be dealt ").parse(input)?;
-    let (input, victim) = parse_damage_target_phrase(input)?;
+    let (input, (victim, victim_object)) = alt((
+        map(parse_damage_target_phrase, |victim| (victim, None)),
+        map(preceded(tag("to "), parse_attached_host_subject), |host| {
+            (DamageTargetFilter::CreatureOnly, Some(host))
+        }),
+    ))
+    .parse(input)?;
     let (input, source_filter) = opt(parse_damage_redirection_source_slot).parse(input)?;
     let (input, _) = tag(" is dealt to ").parse(input)?;
-    let (input, recipient) = parse_durable_redirect_recipient_filter(input)?;
+    let (recipient_rest, recipient) = parse_durable_redirect_recipient_filter(input)?;
+    // CR 109.4: "its controller" needs a permanent victim to be its antecedent.
+    if matches!(recipient, TargetFilter::EventTargetController) && victim_object.is_none() {
+        return Err(oracle_err(input));
+    }
+    let input = recipient_rest;
     let (input, _) = tag(" instead").parse(input)?;
     // `strip_reminder_text` can leave " ." where a parenthetical stood, so the
     // sentence-final period may be detached from the preceding word.
@@ -18511,6 +18690,7 @@ fn parse_redirection_spine(input: &str) -> OracleResult<'_, RedirectionSpine> {
         RedirectionSpine {
             combat_scope,
             victim,
+            victim_object,
             source_filter,
             recipient,
         },
@@ -18600,6 +18780,11 @@ fn parse_damage_redirection_replacement(
         }
         if let Some(cs) = spine.combat_scope {
             def = def.combat_scope(cs);
+        }
+        // CR 303.4b + CR 301.5a: an attached-host victim watches only damage to
+        // that permanent.
+        if let Some(host) = spine.victim_object {
+            def = def.valid_card(host);
         }
         return Some(def);
     }
@@ -34879,6 +35064,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             target_filter,
             redirect_to,
             redirect_amount,
+            redirect_amount_dynamic: _,
             redirect_lifetime,
             redirect_object_filter,
             recipient_object_filter,
@@ -35187,6 +35373,37 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         );
     }
 
+    /// CR 614.9 + CR 303.4b + CR 109.4: an attached-host victim ("to enchanted
+    /// creature") watches only that permanent, and "its controller" redirects
+    /// the damage to that permanent's controller (Treacherous Link).
+    #[test]
+    fn redirection_spine_reads_an_attached_host_victim_and_its_controller() {
+        let def = parse_replacement_line(
+            "All damage that would be dealt to enchanted creature is dealt to its controller instead.",
+            "Treacherous Link",
+        )
+        .expect("Treacherous Link's redirection must parse");
+        assert_eq!(def.event, ReplacementEvent::DamageDone);
+        assert_eq!(def.valid_card, Some(TargetFilter::AttachedTo));
+        assert_eq!(
+            def.damage_target_filter,
+            Some(DamageTargetFilter::CreatureOnly)
+        );
+        assert_eq!(
+            def.redirect_target,
+            Some(TargetFilter::EventTargetController)
+        );
+        // Control: the attached host as the RECIPIENT keeps Pariah's reading,
+        // with no victim object.
+        let pariah = parse_replacement_line(
+            "All damage that would be dealt to you is dealt to enchanted creature instead.",
+            "Pariah",
+        )
+        .expect("Pariah parses");
+        assert_eq!(pariah.valid_card, None);
+        assert_eq!(pariah.redirect_target, Some(TargetFilter::AttachedTo));
+    }
+
     #[test]
     fn redirection_spine_rejects_trailing_text_after_the_clause() {
         // The end-of-input guard. SYNTHETIC fixture: no corpus card reaches this
@@ -35224,7 +35441,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         // `parse_durable_redirect_recipient_filter`'s error branch.
         //
         // The remaining entries are verbatim corpus lines that decline EARLIER
-        // (Sivvi's Valor / Treacherous Link inside `parse_damage_target_phrase`;
+        // (Sivvi's Valor inside `parse_damage_target_phrase`;
         // Turn the Tables / Mirror Strike at the required `tag(" is dealt to ")`,
         // meeting " this turn"), plus one SYNTHETIC adjacent-grammar line. The
         // assertion is deliberately about the OUTCOME, so the test stays honest
@@ -35237,10 +35454,6 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             (
                 "Sivvi's Valor",
                 "All damage that would be dealt to target creature this turn is dealt to you instead.",
-            ),
-            (
-                "Treacherous Link",
-                "All damage that would be dealt to enchanted creature is dealt to its controller instead.",
             ),
             (
                 "Turn the Tables",
@@ -35259,6 +35472,12 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             (
                 "Synthetic Any Target",
                 "All damage that would be dealt to you is dealt to any target instead.",
+            ),
+            // SYNTHETIC: "its controller" with a player victim has no permanent
+            // for "its" to name, so it must decline (CR 109.4).
+            (
+                "Synthetic Player Victim",
+                "All damage that would be dealt to you is dealt to its controller instead.",
             ),
         ] {
             match parse_replacement_line(text, name) {
@@ -35299,6 +35518,90 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             "the next time damage would be dealt to ~ and/or you this turn, that damage is dealt to any target instead."
         )
         .is_none());
+    }
+
+    /// CR 614.1a + CR 614.6: "If ~ would untap during your untap step, …
+    /// instead. If you do, untap it." scopes the replacement to the permanent
+    /// itself and keeps the sentence after "instead" as part of its effect; a
+    /// typed subject keeps its own filter.
+    #[test]
+    fn self_untap_step_replacement_keeps_the_sentence_after_instead() {
+        let def = parse_replacement_line(
+            "If ~ would untap during your untap step, remove a +1/+1 counter from it instead. If you do, untap it.",
+            "~",
+        )
+        .expect("self untap-step replacement parses");
+        assert_eq!(def.event, ReplacementEvent::Untap);
+        assert_eq!(def.valid_card, Some(TargetFilter::SelfRef));
+        let execute = def.execute.expect("alternative effect");
+        assert!(matches!(*execute.effect, Effect::RemoveCounter { .. }));
+        let tail = execute.sub_ability.expect("if-you-do tail");
+        assert!(matches!(*tail.effect, Effect::SetTapState { .. }));
+        assert!(tail
+            .condition
+            .as_ref()
+            .is_some_and(|c| c.is_optional_effect_performed()));
+
+        let def = parse_replacement_line(
+            "If a creature you control would untap during your untap step, put two +1/+1 counters on it instead.",
+            "Edge of Malacol",
+        )
+        .expect("typed untap-step replacement parses");
+        assert!(matches!(def.valid_card, Some(TargetFilter::Typed(_))));
+        assert!(def
+            .execute
+            .expect("alternative effect")
+            .sub_ability
+            .is_none());
+    }
+
+    /// CR 614.1a + CR 614.5: "the next time damage would be dealt to target
+    /// creature this turn, `<effect>` instead" reads the declared recipient and
+    /// a one-shot, this-turn shield scoped to the object it is installed on.
+    #[test]
+    fn next_time_damage_to_a_target_reads_the_substitute() {
+        let (recipient, shield) = parse_oneshot_next_time_target_event_substitute(
+            "the next time damage would be dealt to target creature this turn, destroy that creature instead.",
+        )
+        .expect("the substitute form parses");
+        assert!(matches!(recipient, TargetFilter::Typed(_)));
+        assert_eq!(shield.event, ReplacementEvent::DamageDone);
+        assert_eq!(shield.valid_card, Some(TargetFilter::SelfRef));
+        assert!(shield.consume_on_apply);
+        assert_eq!(
+            shield.expiry,
+            Some(crate::types::ability::RestrictionExpiry::EndOfTurn)
+        );
+        assert!(matches!(
+            shield.execute.as_deref().map(|e| e.effect.as_ref()),
+            Some(Effect::Destroy { .. })
+        ));
+        // CR 701.8: the destruction form reads the same shield on `Destroy`.
+        let (recipient, shield) = parse_oneshot_next_time_target_event_substitute(
+            "the next time target land would be destroyed this turn, remove all damage marked on it instead.",
+        )
+        .expect("the destruction form parses");
+        assert!(matches!(recipient, TargetFilter::Typed(_)));
+        assert_eq!(shield.event, ReplacementEvent::Destroy);
+        assert!(shield.consume_on_apply);
+        assert!(matches!(
+            shield.execute.as_deref().map(|e| e.effect.as_ref()),
+            Some(Effect::RemoveAllDamage { .. })
+        ));
+        // Control cases: a redirect body belongs to the Mirrorwood Treefolk
+        // production, the source itself is not a declared target, and an
+        // unparsed substitute declines rather than install a blank shield.
+        for text in [
+            "the next time damage would be dealt to target creature this turn, that damage is dealt to ~ instead.",
+            "the next time damage would be dealt to ~ this turn, destroy it instead.",
+            "the next time damage would be dealt to target creature this turn, frobnicate it instead.",
+            "the next time ~ would be destroyed this turn, remove all damage marked on it instead.",
+        ] {
+            assert!(
+                parse_oneshot_next_time_target_event_substitute(text).is_none(),
+                "{text}"
+            );
+        }
     }
 
     #[test]
@@ -43089,6 +43392,7 @@ mod snapshot_tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::ChosenTarget),
                 redirect_amount: None,
+                redirect_amount_dynamic: None,
                 source_filter: Some(TargetFilter::SelfRef),
                 combat_scope: Some(CombatDamageScope::CombatOnly),
                 target_filter: Some(DamageTargetFilter::Player { .. }),
@@ -43120,6 +43424,7 @@ mod snapshot_tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::ChosenTarget),
                 redirect_amount: Some(PreventionAmount::Next(1)),
+                redirect_amount_dynamic: None,
                 // CR 614.9: the recipient is the source itself (`~`), encoded as
                 // SelfRef so the resolver hosts the shield on the source.
                 recipient_object_filter: Some(TargetFilter::SelfRef),
@@ -43735,6 +44040,7 @@ mod snapshot_tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::SourceObject),
                 redirect_amount: Some(PreventionAmount::Next(1)),
+                redirect_amount_dynamic: None,
                 // CR 115.1: the protected creature is a chosen original-recipient
                 // target (surfaces the recipient slot), not a broad scope.
                 recipient_object_filter: Some(TargetFilter::Typed(_)),
@@ -43763,6 +44069,7 @@ mod snapshot_tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::Controller),
                 redirect_amount: Some(PreventionAmount::Next(1)),
+                redirect_amount_dynamic: None,
                 recipient_object_filter: Some(TargetFilter::Typed(_)),
                 redirect_object_filter: None,
                 source_filter: None,
@@ -43812,6 +44119,7 @@ mod snapshot_tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::ChosenTarget),
                 redirect_amount: Some(PreventionAmount::Next(3)),
+                redirect_amount_dynamic: None,
                 recipient_object_filter: Some(TargetFilter::Typed(_)),
                 // CR 115.1: the "another target creature" redirect surfaces its
                 // own chosen-object slot.
@@ -43888,6 +44196,7 @@ mod snapshot_tests {
                     modification: None,
                     redirect_to: Some(DamageRedirectTarget::ChosenTarget),
                     redirect_amount: Some(PreventionAmount::Next(2)),
+                    redirect_amount_dynamic: None,
                     redirect_object_filter: Some(TargetFilter::Any),
                     recipient_object_filter: None,
                     redirect_lifetime: RedirectionLifetime::OneOpportunity,
@@ -44682,6 +44991,77 @@ mod snapshot_tests {
             .is_none(),
             "an itself tail without a captured source must decline"
         );
+    }
+
+    /// CR 108.3 + CR 614.9: "…is dealt to its owner instead" redirects to the
+    /// source's owner and declares no redirect slot (Personal Incarnation).
+    #[test]
+    fn next_n_self_redirect_to_its_owner() {
+        let Some(Effect::CreateDamageReplacement {
+            redirect_to,
+            redirect_object_filter,
+            recipient_object_filter,
+            redirect_amount,
+            ..
+        }) = parse_oneshot_damage_replacement(
+            "the next 1 damage that would be dealt to ~ this turn is dealt to its owner instead.",
+            &ParseContext::default(),
+        )
+        else {
+            panic!("must parse");
+        };
+        assert_eq!(redirect_to, Some(DamageRedirectTarget::SourceOwner));
+        assert_eq!(redirect_object_filter, None);
+        assert_eq!(recipient_object_filter, Some(TargetFilter::SelfRef));
+        assert_eq!(redirect_amount, Some(PreventionAmount::Next(1)));
+    }
+
+    /// CR 614.9 + CR 107.3a: the passive next-N redirection with the announced
+    /// X as its cap carries the count as the dynamic cap; the duration may sit
+    /// before the chosen recipient ("dealt this turn to target …" — Hazduhr the
+    /// Abbot) as well as after it, and a literal keeps the static `Next(n)`.
+    #[test]
+    fn next_x_redirect_carries_a_dynamic_cap_in_either_duration_position() {
+        for text in [
+            "the next x damage that would be dealt this turn to target white creature you control is dealt to ~ instead.",
+            "the next x damage that would be dealt to target white creature you control this turn is dealt to ~ instead.",
+        ] {
+            let effect = parse_oneshot_damage_replacement(text, &ParseContext::default())
+                .unwrap_or_else(|| panic!("must parse: {text}"));
+            let Effect::CreateDamageReplacement {
+                redirect_to,
+                redirect_amount,
+                redirect_amount_dynamic,
+                recipient_object_filter,
+                ..
+            } = effect
+            else {
+                panic!("expected CreateDamageReplacement");
+            };
+            assert_eq!(redirect_to, Some(DamageRedirectTarget::SourceObject));
+            assert_eq!(redirect_amount, Some(PreventionAmount::Next(1)));
+            assert!(matches!(
+                redirect_amount_dynamic,
+                Some(QuantityExpr::Ref {
+                    qty: QuantityRef::Variable { .. }
+                })
+            ));
+            assert!(matches!(recipient_object_filter, Some(TargetFilter::Typed(_))));
+        }
+
+        let Some(Effect::CreateDamageReplacement {
+            redirect_amount,
+            redirect_amount_dynamic,
+            ..
+        }) = parse_oneshot_damage_replacement(
+            "the next 2 damage that would be dealt to target creature this turn is dealt to you instead.",
+            &ParseContext::default(),
+        )
+        else {
+            panic!("the literal form must still parse");
+        };
+        assert_eq!(redirect_amount, Some(PreventionAmount::Next(2)));
+        assert_eq!(redirect_amount_dynamic, None);
     }
 
     /// Ria Ivor, Bane of Bladehold — the one-shot prevention lives in a

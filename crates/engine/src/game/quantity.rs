@@ -12778,6 +12778,7 @@ pub(crate) fn player_count_matching_ids(
                     | PlayerFilter::ScopedPlayer
                     | PlayerFilter::DeclaredPlayers { .. }
                     | PlayerFilter::GrantingObjectCaster
+                    | PlayerFilter::GrantingEffectController { .. }
                     | PlayerFilter::ChosenPlayer { .. } => false,
                     // CR 109.4 + CR 109.5: "each [player class] who controls
                     // [comparator] [count] [filter]" — count candidates that

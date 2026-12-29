@@ -346,7 +346,9 @@ pub(crate) fn players_for_filter(
             .into_iter()
             .collect(),
         // CR 201.5a: an unlatched caster names nobody.
-        PlayerFilter::GrantingObjectCaster => Vec::new(),
+        PlayerFilter::GrantingObjectCaster | PlayerFilter::GrantingEffectController { .. } => {
+            Vec::new()
+        }
         // CR 102.1 + CR 608.2c: the union of the members, each resolved by its
         // own ability-aware verdict here. The union never adds a player no
         // member names; first-seen order is kept and duplicates are dropped.

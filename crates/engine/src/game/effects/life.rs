@@ -1520,7 +1520,18 @@ fn loss_amount(
     // CR 508.5 + CR 608.2h: a local possessive in the defending player's
     // loss amount reads that same player. Keep the ability controller so
     // explicit "you" reads still name the source controller.
-    if matches!(target, Some(TargetFilter::DefendingPlayer { .. })) {
+    // CR 119.3 + CR 608.2c: likewise for any recipient named by context rather
+    // than by a target — "its owner loses half their life" (Personal
+    // Incarnation), "its controller …", "that player …".
+    if matches!(
+        target,
+        Some(
+            TargetFilter::DefendingPlayer { .. }
+                | TargetFilter::ParentTargetOwner
+                | TargetFilter::ParentTargetController
+                | TargetFilter::TriggeringPlayer
+        )
+    ) {
         let mut scoped = ability.clone();
         scoped.scoped_player = Some(recipient);
         return resolve_quantity_with_targets(state, amount, &scoped).max(0) as u32;

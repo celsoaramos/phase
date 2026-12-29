@@ -30765,6 +30765,7 @@ mod tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::ChosenTarget),
                 redirect_amount: None,
+                redirect_amount_dynamic: None,
                 redirect_object_filter: Some(creature_filter()),
                 recipient_object_filter: None,
             },
@@ -30825,6 +30826,7 @@ mod tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::Controller),
                 redirect_amount: None,
+                redirect_amount_dynamic: None,
                 redirect_object_filter: None,
                 recipient_object_filter: Some(creature_filter()),
             },
@@ -30880,6 +30882,7 @@ mod tests {
                 modification: None,
                 redirect_to: Some(DamageRedirectTarget::ChosenTarget),
                 redirect_amount: None,
+                redirect_amount_dynamic: None,
                 redirect_object_filter: Some(creature_filter()),
                 recipient_object_filter: Some(creature_filter()),
             },
@@ -30957,6 +30960,7 @@ mod tests {
             modification: None,
             redirect_to: Some(DamageRedirectTarget::ChosenTarget),
             redirect_amount: Some(PreventionAmount::Next(2)),
+            redirect_amount_dynamic: None,
             redirect_object_filter: Some(TargetFilter::Any),
             recipient_object_filter: None,
         };
@@ -31029,6 +31033,7 @@ mod tests {
             modification: None,
             redirect_to: Some(DamageRedirectTarget::ChosenTarget),
             redirect_amount: Some(PreventionAmount::Next(1)),
+            redirect_amount_dynamic: None,
             redirect_object_filter: Some(creature_filter()),
             recipient_object_filter: Some(TargetFilter::Any),
         }
@@ -31262,6 +31267,7 @@ mod tests {
             modification: None,
             redirect_to: Some(DamageRedirectTarget::ChosenTarget),
             redirect_amount: Some(PreventionAmount::Next(1)),
+            redirect_amount_dynamic: None,
             redirect_object_filter: Some(TargetFilter::Any),
             recipient_object_filter: None,
         };
