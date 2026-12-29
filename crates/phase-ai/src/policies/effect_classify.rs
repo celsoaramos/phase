@@ -1924,6 +1924,58 @@ pub(crate) fn aura_polarity(source: &GameObject) -> EffectPolarity {
     EffectPolarity::Contextual
 }
 
+/// The polarity of an unconditional phase trigger tied to the host's controller whose whole
+/// effect lands on "that player". A closed list; anything else is `None`.
+fn upkeep_polarity_for_host_controller(
+    trigger: &engine::types::ability::TriggerDefinition,
+) -> Option<EffectPolarity> {
+    if trigger.mode != TriggerMode::Phase
+        || trigger.valid_target != Some(TargetFilter::ParentTargetController)
+        || trigger.condition.is_some()
+        || trigger.optional
+    {
+        return None;
+    }
+    let execute = trigger.execute.as_deref()?;
+    if execute.optional || execute.condition.is_some() || execute.sub_ability.is_some() {
+        return None;
+    }
+    match &*execute.effect {
+        Effect::Draw {
+            target: TargetFilter::TriggeringPlayer,
+            ..
+        }
+        | Effect::GainLife {
+            player: TargetFilter::TriggeringPlayer,
+            ..
+        } => Some(EffectPolarity::Beneficial),
+        Effect::LoseLife {
+            target: Some(TargetFilter::TriggeringPlayer),
+            ..
+        }
+        | Effect::DealDamage {
+            target: TargetFilter::TriggeringPlayer,
+            ..
+        } => Some(EffectPolarity::Harmful),
+        _ => None,
+    }
+}
+
+/// An Aura with no statics and no abilities of its own, whose every trigger only pays the
+/// controller of the creature wearing it (Super Intelligence).
+pub(crate) fn aura_only_pays_the_host_controller(aura: &GameObject) -> bool {
+    let mut triggers = aura.trigger_definitions.iter_unchecked().peekable();
+    triggers.peek().is_some()
+        && aura.static_definitions.iter_unchecked().next().is_none()
+        && aura.abilities.is_empty()
+        && triggers.all(|entry| {
+            matches!(
+                upkeep_polarity_for_host_controller(&entry.definition),
+                Some(EffectPolarity::Beneficial)
+            )
+        })
+}
+
 /// Classify a trigger on an Aura as beneficial/harmful to the *enchanted
 /// permanent's controller* (the host's controller — not the aura's controller).
 /// Used by `aura_polarity` to flag auras whose value accrues to the host owner
@@ -1961,6 +2013,12 @@ fn trigger_mode_polarity_for_host(
         }
     ) {
         return EffectPolarity::Harmful;
+    }
+    // CR 303.4 + CR 503.1a: "At the beginning of the upkeep of enchanted creature's
+    // controller, that player draws a card" (Super Intelligence): the trigger watches the
+    // host's controller, so "that player" is whoever wears the Aura.
+    if let Some(polarity) = upkeep_polarity_for_host_controller(trigger) {
+        return polarity;
     }
     match trigger.mode {
         // "Whenever enchanted land is tapped for mana, its controller adds …"
@@ -6938,6 +6996,28 @@ mod host_trigger_aura_polarity_tests {
                 "Forced Adaptation"
             ),
             EffectPolarity::Beneficial
+        );
+    }
+
+    /// Flag 261651cd: the upkeep belongs to the host's controller, and so does the card.
+    #[test]
+    fn upkeep_of_the_host_controller_reads_for_that_player() {
+        for (text, expected) in [
+            ("that player draws a card.", EffectPolarity::Beneficial),
+            ("that player loses 1 life.", EffectPolarity::Harmful),
+        ] {
+            let text = format!(
+                "Enchant creature\nAt the beginning of the upkeep of enchanted creature's controller, {text}"
+            );
+            assert_eq!(aura(&text, "Upkeep Test"), expected, "{text}");
+        }
+        // The Aura's own controller draws: nothing is said about who should wear it.
+        assert_eq!(
+            aura(
+                "Enchant creature\nAt the beginning of your upkeep, draw a card.",
+                "Own Upkeep Test"
+            ),
+            EffectPolarity::Contextual
         );
     }
 

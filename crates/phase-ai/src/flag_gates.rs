@@ -49,7 +49,9 @@ use engine::types::zones::Zone;
 
 use crate::cast_facts::collect_definition_effects;
 use crate::policies::context::PolicyContext;
-use crate::policies::effect_classify::{effect_polarity, extract_target_filter, EffectPolarity};
+use crate::policies::effect_classify::{
+    aura_only_pays_the_host_controller, effect_polarity, extract_target_filter, EffectPolarity,
+};
 use crate::zone_eval::available_mana;
 
 /// True when one of the field-report vetoes proves the candidate useless or
@@ -736,6 +738,11 @@ fn aura_is_boon_to_enchanted_creature(aura: &GameObject) -> bool {
     });
     if !enchants_creature {
         return false;
+    }
+    // Super Intelligence (flag 261651cd, 29/12): no static at all, and the card goes to the
+    // enchanted creature's controller each upkeep.
+    if aura_only_pays_the_host_controller(aura) {
+        return true;
     }
     // "Enchanted creature gets…" parses as the typed filter with the
     // `EnchantedBy` property; the bare `AttachedTo` form is kept for parity.
