@@ -548,3 +548,118 @@ fn azure_fleet_admiral_cant_be_blocked_by_the_monarchs_creatures() {
         "with P2 the monarch, P1's creature blocks"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Loot, Exuberant Explorer
+// ---------------------------------------------------------------------------
+
+const LOOT: &str = "You may play an additional land on each of your turns.\n\
+{4}{G}{G}, {T}: Look at the top six cards of your library. You may reveal a creature card with \
+mana value less than or equal to the number of lands you control from among them and put it onto \
+the battlefield. Put the rest on the bottom in a random order.";
+
+/// CR 401.4 + CR 701.20e: Loot puts the chosen creature onto the battlefield
+/// and the other five on the bottom of its library in a random order; a
+/// creature whose mana value exceeds the lands you control is not offered.
+#[test]
+fn loot_puts_a_creature_onto_the_battlefield_and_randomizes_the_rest() {
+    use engine::types::ability::{DigRestOrder, Effect};
+    let mut sc = GameScenario::new_n_player(3, 37);
+    sc.at_phase(Phase::PreCombatMain);
+    let loot = sc
+        .add_creature_from_oracle(P0, "Loot, Exuberant Explorer", 1, 4, LOOT)
+        .id();
+    sc.add_land(P0, "Forest");
+    sc.add_land(P0, "Forest");
+    sc.with_library_top(P0, &["Fundo A", "Fundo B"]);
+    for name in ["Outra 1", "Outra 2", "Outra 3"] {
+        sc.add_card_to_library_top(P0, name);
+    }
+    let big = sc
+        .add_creature_to_library_top(P0, "Grande", 5, 5)
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    let small = sc
+        .add_creature_to_library_top(P0, "Pequena", 2, 2)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    sc.add_card_to_library_top(P0, "Topo");
+    let mut pool = vec![
+        ManaUnit::new(ManaType::Green, ObjectId(0), false, vec![]),
+        ManaUnit::new(ManaType::Green, ObjectId(0), false, vec![]),
+    ];
+    pool.extend((0..4).map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![])));
+    sc.with_mana_pool(P0, pool);
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&loot)
+        .unwrap()
+        .summoning_sick = false;
+
+    let dig = runner.state().objects[&loot]
+        .abilities
+        .iter()
+        .find_map(|ability| match &*ability.effect {
+            Effect::Dig { rest_order, .. } => Some(*rest_order),
+            _ => None,
+        });
+    assert_eq!(
+        dig,
+        Some(DigRestOrder::Random),
+        "\"in a random order\" is read"
+    );
+
+    let library_len = runner.state().players[0].library.len();
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: loot,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let mut offered = None;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::DigChoice {
+                selectable_cards, ..
+            } => {
+                offered = Some(selectable_cards.clone());
+                act(&mut runner, GameAction::SelectCards { cards: vec![small] });
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(&mut runner, action);
+            }
+        }
+    }
+    let offered = offered.expect("the dig choice is offered");
+    assert!(offered.contains(&small));
+    assert!(!offered.contains(&big), "mana value 3 exceeds two lands");
+    let state = runner.state();
+    assert_eq!(state.objects[&small].zone, Zone::Battlefield);
+    let library = &state.players[0].library;
+    assert_eq!(library.len(), library_len - 1);
+    assert!(
+        library
+            .iter()
+            .take(2)
+            .all(|id| state.objects[id].name.starts_with("Fundo")),
+        "the cards below the six stay on top: {:?}",
+        library
+            .iter()
+            .map(|id| &state.objects[id].name)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        library.iter().skip(2).any(|id| *id == big),
+        "the rest went to the bottom"
+    );
+}

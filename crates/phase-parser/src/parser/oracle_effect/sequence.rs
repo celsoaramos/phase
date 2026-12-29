@@ -1885,7 +1885,11 @@ fn parse_put_chosen_cards_into_hand_line(input: &str) -> OracleResult<'_, ()> {
     .parse(input)
 }
 
-/// "the rest [of the cards] on the bottom of <library> [in a random/any order]".
+/// "the rest [of the cards] on the bottom [of <library>] [in a random/any order]".
+///
+/// CR 401.4: the bare "on the bottom" (Loot, Exuberant Explorer: "Put the rest
+/// on the bottom in a random order") names the library the cards were looked
+/// at in, the same placement as the spelled-out "of your library".
 fn parse_rest_on_bottom_tail(input: &str) -> OracleResult<'_, DigRestOrder> {
     let (input, _) = (
         tag("the rest "),
@@ -13791,7 +13795,8 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
             if !nom_primitives::scan_contains(&lower, "you may")
                 && !nom_primitives::scan_contains(&lower, "onto the battlefield")
                 && (nom_primitives::scan_contains(&lower, "put them back")
-                    || nom_primitives::scan_contains(&lower, "put the rest")) =>
+                    || nom_primitives::scan_contains(&lower, "put the rest")
+                    || parse_put_rest_on_bottom_line(lower.trim()).is_ok()) =>
         {
             let destination = if nom_primitives::scan_contains(&lower, "into your graveyard")
                 || nom_primitives::scan_contains(&lower, "into their graveyard")
@@ -24104,6 +24109,8 @@ mod tests {
             "put the rest on the bottom of their library in a random order",
             "put the rest on the bottom of that library in a random order.",
             "put the rest on the bottom of that player's library in a random order",
+            // CR 401.4: the bare placement (Loot, Exuberant Explorer).
+            "put the rest on the bottom in a random order.",
         ] {
             assert_eq!(
                 parse_put_rest_on_bottom_line(text)
