@@ -6326,9 +6326,9 @@
   },
   {
    "carta": "Chandra, Fire of Kaladesh",
-   "estado": "corrigida",
-   "grupo": 179,
-   "branch": "card/mf-cobertura-20261216-12"
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O −7 causa 3 de dano ao controlador na hora; falta o emblema para cada jogador que recebeu dano.",
+   "grupo": 179
   },
   {
    "carta": "Cut Short",
@@ -6475,9 +6475,9 @@
   },
   {
    "carta": "Martyrdom",
-   "estado": "bloqueada",
-   "motivo": "a habilidade concedida já é lida (redireciona o próximo 1 de dano para a criatura), mas \"Only you may activate this ability\" exige fixar o conjurador do Martyrdom como único ativador da habilidade concedida; o motor só fixa o conjurador em filtros de alvo, não no filtro de ativador (CR 602.2), e a checagem de ativação trata qualquer filtro desconhecido como \"controlador\".",
-   "branch": null,
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec52): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. \"Only you may activate this ability\" fixa quem conjurou como único ativador da habilidade concedida (CR 109.5 + CR 602.2); depois da troca de controle, o novo controlador não ativa.",
+   "branch": "card/mf-cobertura-20261229-mec52",
    "grupo": 2
   },
   {
@@ -10120,9 +10120,9 @@
   },
   {
    "carta": "The Five Doctors",
-   "estado": "bloqueada",
-   "motivo": "Parcialmente resolvida no parser (a cauda \"instead of putting them into your hand\" vira marcador de substituição e a ordem fica presa à entrega da busca), mas a carta segue bloqueada por duas peças de motor: (1) \"reveal them, and put them into your hand\" no plural, depois de uma busca de quantidade fixa, ainda gera uma segunda entrega (o absorvedor plural do motor só cobre buscas \"up to X, where X is…\"); (2) \"Search your library and/or graveyard\" exige que o jogador escolha em quais zonas procura (CR 608.2d), e o motor junta as zonas numa busca só, sem essa escolha, então embaralha mesmo quando só o cemitério foi procurado. É a mesma lacuna das outras cartas \"library and/or graveyard\" marcadas condition_wrong.",
-   "branch": null
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec52): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. \"library and/or graveyard\": quem busca escolhe se o grimório entra (CR 701.23a + CR 608.2d) e só embaralha nesse caso; com kicker as cartas vão direto ao campo no lugar da mão (CR 614.1a). A mesma peça tira 27 cartas do confirmed-misparses.toml.",
+   "branch": "card/mf-cobertura-20261229-mec52"
   },
   {
    "carta": "Delightful Discovery",
@@ -10803,8 +10803,9 @@
   },
   {
    "carta": "Treacherous Link",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:replacement_structure: All damage that would be dealt to enchanted creature is dealt to its controller instead."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec52): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. O dano à criatura encantada vai para o controlador atual dela (CR 303.4b + CR 614.9 + CR 109.4); outro dano segue normal.",
+   "branch": "card/mf-cobertura-20261229-mec52"
   },
   {
    "carta": "Lava Burst",
@@ -11026,8 +11027,9 @@
   },
   {
    "carta": "Bewitching Leechcraft",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_replacement: If ~ would untap during your untap step, remove a +1/+1 counter from it instead. If you do, untap it."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec52): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. \"If this creature would untap during your untap step, remove a +1/+1 counter from it instead. If you do, untap it.\": sem marcador fica virada; com marcador sai um e desvira (CR 614.1a + CR 614.5 + CR 614.6 + CR 608.2c).",
+   "branch": "card/mf-cobertura-20261229-mec52"
   },
   {
    "carta": "Holistic Wisdom",
@@ -11037,8 +11039,9 @@
   },
   {
    "carta": "Aladdin's Lamp",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_replacement: {X}, {T}: The next time you would draw a card this turn, instead look at the top X cards of your library, put all but one of them on the bottom of your library "
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec52): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. O saque substituído olha X cartas do topo, deixa uma e põe o resto no fundo em ordem aleatória (CR 401.4 + CR 701.20e), com o X da ativação (CR 107.3a); o saque seguinte é normal (CR 614.5).",
+   "branch": "card/mf-cobertura-20261229-mec52"
   },
   {
    "carta": "Pharika's Spawn",
@@ -11459,8 +11462,9 @@
   },
   {
    "carta": "Atalya, Samite Master",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: Spend only white mana on X"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec52): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. \"Spend only white mana on X\", comum aos dois modos, vira uma restrição única do pagamento de X da habilidade (CR 107.3 + CR 601.2b + CR 601.2h); mana vermelha não paga o X.",
+   "branch": "card/mf-cobertura-20261229-mec52"
   },
   {
    "carta": "Inspired Idea",
@@ -12712,8 +12716,9 @@
   },
   {
    "carta": "Kill-Suit Cultist",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_replacement: {B}, Sacrifice ~: The next time damage would be dealt to target creature this turn, destroy that creature instead."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec52): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. \"The next time damage would be dealt to target creature this turn, destroy that creature instead\" vira escudo de um uso no alvo até o fim do turno (CR 614.1a + CR 614.5 + CR 514.2).",
+   "branch": "card/mf-cobertura-20261229-mec52"
   },
   {
    "carta": "Cyclopean Tomb",
@@ -13003,8 +13008,9 @@
   },
   {
    "carta": "Pyramids",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_replacement: The next time target land would be destroyed this turn, remove all damage marked on it instead"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec52): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. \"The next time target land would be destroyed this turn, remove all damage marked on it instead\": escudo de destruição de um uso que remove o dano (CR 701.8 + CR 614.1a + CR 120.6); não é regeneração (CR 701.19c).",
+   "branch": "card/mf-cobertura-20261229-mec52"
   },
   {
    "carta": "Floodtide Serpent",
@@ -13069,9 +13075,9 @@
   },
   {
    "carta": "Hazduhr the Abbot",
-   "estado": "bloqueada",
-   "motivo": "nesta publicação o redirecionamento \"the next X damage\" ainda só aceita número fixo; a quantidade variável (X anunciado como limite, CR 614.9 + CR 107.3a) já está pronta e testada na próxima branch da faixa C, que marca a carta como corrigida.",
-   "branch": null
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec52): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. O redirecionamento \"the next X damage\" aceita o X anunciado como limite, fixado quando o efeito é criado e esgotado ao uso (CR 614.9 + CR 107.3a + CR 615.7).",
+   "branch": "card/mf-cobertura-20261229-mec52"
   },
   {
    "carta": "Fungal Shambler",
@@ -13081,8 +13087,9 @@
   },
   {
    "carta": "Personal Incarnation",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_replacement: {0}: The next 1 damage that would be dealt to ~ this turn is dealt to its owner instead. Only ~'s owner may activate this ability."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec52): teste de motor joga a carta com o Oracle real e caso de controle, em mesa de 3 jogadores. Só o dono ativa, mesmo com outro controlador (CR 602.2 + CR 108.3); o próximo dano vai para o dono (CR 614.9); ao morrer, o dono perde metade da vida, arredondada para cima (CR 119.3 + CR 608.2c).",
+   "branch": "card/mf-cobertura-20261229-mec52"
   },
   {
    "carta": "Shadowbane",
@@ -14161,6 +14168,396 @@
    "estado": "corrigida",
    "motivo": "lança o número escolhido de moedas; compra um card por moeda ganha e sofre 2 por moeda perdida; com cinco vitórias, conjura da mão sem pagar até o fim do turno (com quatro, não)",
    "branch": "card/mf-cobertura-20261227-jog26"
+  },
+  {
+   "carta": "Arcane Lighthouse",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Só tira hexproof e shroud; falta 'não podem ter hexproof ou shroud' até o fim do turno."
+  },
+  {
+   "carta": "Assault Suit",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'não pode atacar você nem planeswalkers que você controla' na criatura equipada."
+  },
+  {
+   "carta": "Curse of Inertia",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Só vira (tap); falta a escolha entre virar e desvirar, feita pelo jogador que ataca."
+  },
+  {
+   "carta": "Deathmist Raptor",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta a opção de voltar com a face para baixo."
+  },
+  {
+   "carta": "Altered Ego",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Faltam os X marcadores +1/+1 na cópia."
+  },
+  {
+   "carta": "Bathe in Light",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Só dá proteção ao alvo; falta 'cada outra criatura que compartilha uma cor com ele'."
+  },
+  {
+   "carta": "Dimir Keyrune",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'não pode ser bloqueado neste turno'."
+  },
+  {
+   "carta": "Kaalia of the Vast",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Mesa de 3: dispara mesmo atacando um planeswalker, e a criatura que entra pode atacar qualquer jogador em vez de 'aquele oponente'."
+  },
+  {
+   "carta": "Rashmi, Eternities Crafter",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta a condição de valor de mana menor que o da mágica."
+  },
+  {
+   "carta": "Scholar of New Horizons",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Mesa de 3: a Plains vai para a mão (virada) sempre, mesmo quando o oponente tem mais terrenos."
+  },
+  {
+   "carta": "Shifting Shadow",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Não anexa a Aura à nova criatura."
+  },
+  {
+   "carta": "Sword of Hours",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta a rolagem de d12; dobra os marcadores sempre."
+  },
+  {
+   "carta": "Sword of the Paruns",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Os bônus estáticos estão certos, mas '{3}: vire ou desvire a criatura equipada' vira alvo: com Shroud a ativação é recusada."
+  },
+  {
+   "carta": "Tectonic Edge",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Mesa de 3: ativa com 2+2 terrenos em oponentes diferentes; a condição é por oponente (algum oponente com 4 ou mais)."
+  },
+  {
+   "carta": "Vizier of Many Faces",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O tipo Zumbi entra sempre; falta a parte do embalsamar (branca, sem custo de mana, Zumbi só no token)."
+  },
+  {
+   "carta": "Swift Reconfiguration",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta tripular 5 (Crew 5) na permanente encantada."
+  },
+  {
+   "carta": "Yennett, Cryptic Sovereign",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta a condição de valor de mana ímpar."
+  },
+  {
+   "carta": "Archivist of Gondor",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O gatilho da etapa final não exige que seja o turno do monarca."
+  },
+  {
+   "carta": "Archon of Coronation",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): A estática não tem efeito ('dano não faz você perder vida' enquanto é monarca)."
+  },
+  {
+   "carta": "Arterial Alchemy",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta conceder 'Equip {2}' aos Blood."
+  },
+  {
+   "carta": "Avatar of Fury",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Soma os terrenos de todos os oponentes; a condição é 'um oponente controla sete ou mais'."
+  },
+  {
+   "carta": "Bounty of Skemfar",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Só a parte do terreno; falta 'até um card de Elfo para a mão'."
+  },
+  {
+   "carta": "Brotherhood Scribe",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O gatilho de ganhar energia não exige 'durante o seu turno'."
+  },
+  {
+   "carta": "Cephalid Facetaker",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): A cópia fica 1/4, mas falta conceder 'não pode ser bloqueada'."
+  },
+  {
+   "carta": "Concerted Effort",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Landwalk fica como palavra-chave desconhecida, e a condição é contínua em vez de checada na resolução."
+  },
+  {
+   "carta": "Conspicuous Snoop",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'jogue com o card do topo revelado' e a concessão das habilidades ativadas do Goblin do topo."
+  },
+  {
+   "carta": "Contaminant Grafter",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O gatilho dispara por criatura e por qualquer dano; o texto é um gatilho só, por dano de combate a jogadores."
+  },
+  {
+   "carta": "Cosima, God of the Voyage",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Volta sem os X marcadores +1/+1, e a compra conta os marcadores de viagem do objeto novo (zero)."
+  },
+  {
+   "carta": "Dan Lewis",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta conceder Equip {1} aos artefatos."
+  },
+  {
+   "carta": "Demonic Covenant",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Sacrifica sempre; falta a condição de os dois cards moídos compartilharem todos os tipos."
+  },
+  {
+   "carta": "Dream Cache",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Só põe no topo; falta a escolha entre topo e fundo."
+  },
+  {
+   "carta": "Elsha of the Infinite",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta conjurar 'como se tivesse lampejo' as mágicas vindas do topo do grimório."
+  },
+  {
+   "carta": "Estrid's Invocation",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'entrar como cópia de um encantamento que você controla'; só sobra o gatilho concedido a si mesma."
+  },
+  {
+   "carta": "Field-Tested Frying Pan",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O +X/+X usa a vida ganha no turno inteiro, não o quanto foi ganho naquele evento."
+  },
+  {
+   "carta": "Finale of Devastation",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Mesa de 3: a busca não acha nem põe a criatura no campo (nem no grimório nem no cemitério); só o +X/+X com X≥10 funciona."
+  },
+  {
+   "carta": "Fisher's Talent",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Mesa de 3: no nível 1 cria um Octopus 8/8 na manutenção, com ou sem terreno no topo; as substituições de nível 2 e 3 valem sempre."
+  },
+  {
+   "carta": "Flesh Duplicate",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Põe Vanishing 3 sempre, mesmo se a criatura copiada já tem vanishing, e a cópia não entra com os 3 marcadores de tempo."
+  },
+  {
+   "carta": "Holy Avenger",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): A Aura entra no campo sem ficar anexada à criatura equipada."
+  },
+  {
+   "carta": "Idris, Soul of the TARDIS",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'tem todas as habilidades ativadas e desencadeadas do card exilado'; só o +X/+X está lá."
+  },
+  {
+   "carta": "Illuna, Apex of Wishes",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Só põe no campo; falta a escolha de pôr na mão."
+  },
+  {
+   "carta": "Immovable Rod",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'não pode atacar nem bloquear'; só perde as habilidades."
+  },
+  {
+   "carta": "Imposter Mech",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): A cópia vira Veículo artefato, mas perde o Crew 3: falta 'com crew 3' na exceção."
+  },
+  {
+   "carta": "Kestia, the Cultivator",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Mesa de 3: uma criatura encantada por outra Aura ataca e não compra; o filtro só aceita a criatura encantada pela própria Kestia."
+  },
+  {
+   "carta": "Kolvori, God of Kinship",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): A mana da Ringhart Crest só serve para o tipo escolhido; falta 'ou uma mágica de criatura lendária'."
+  },
+  {
+   "carta": "Mage's Attendant",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O token Wizard sai sem a habilidade de anular; o 'unless pays {1}' foi parar no gatilho de entrada."
+  },
+  {
+   "carta": "March from Velis Vel",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'e ganham ímpeto até o fim do turno'."
+  },
+  {
+   "carta": "March of the Canonized",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): A condição de devoção fica só na resolução; falta checar quando o gatilho dispara (intervening if)."
+  },
+  {
+   "carta": "Mila, Crafty Companion",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O gatilho dispara em qualquer ataque de um oponente; falta 'ataca um ou mais planeswalkers que você controla'."
+  },
+  {
+   "carta": "Molten Disaster",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Tem split second sempre; falta a condição 'se foi pago o kicker'."
+  },
+  {
+   "carta": "Moritte of the Frost",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'snow' e os dois marcadores +1/+1 a mais quando copia uma criatura."
+  },
+  {
+   "carta": "Mr. Foxglove",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Mesa de 3: sem comprar nada, aceita pôr a criatura e ela fica na mão."
+  },
+  {
+   "carta": "Nettling Nuisance",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'o token fica provocado (goad) pelo resto do jogo'."
+  },
+  {
+   "carta": "Nightshade Assassin",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta revelar X cards pretos; o −X/−X usa o X do custo (zero)."
+  },
+  {
+   "carta": "Noble Quarry",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'todas as criaturas capazes de bloqueá-la (ou a encantada) o fazem'; virou uma habilidade vazia."
+  },
+  {
+   "carta": "Picklock Prankster",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O 'pôr na mão' é opcional (até um); pelo texto, se houver instantânea, feitiço ou Fada entre os cards moídos, um deles vai para a mão."
+  },
+  {
+   "carta": "Quintorius, Loremaster",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Mesa de 3: a ativação resolve, mas o card exilado não fica conjurável; nem conjura nem vai para o fundo."
+  },
+  {
+   "carta": "Radiant Destiny",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'com a bênção da cidade elas também têm vigilância'; a estática ficou vazia."
+  },
+  {
+   "carta": "Roar of Resistance",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Só dispara nos seus ataques e só para atacantes de jogador; o texto vale para o ataque de qualquer jogador e inclui planeswalkers dos oponentes."
+  },
+  {
+   "carta": "Rory Williams",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta a condição 'conjurada de qualquer lugar menos do exílio', e o suspend concedido fica sem custo."
+  },
+  {
+   "carta": "Scattering Stroke",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Mesa de 3: anula e ganha o clash, mas a mana fica para a fase principal pré-combate do próximo turno; pula a fase principal pós-combate do mesmo turno."
+  },
+  {
+   "carta": "Struggle for Project Purity",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Mesa de 3: no modo Enclave, um ataque com duas criaturas dá 2 marcadores rad; o certo é o dobro (4)."
+  },
+  {
+   "carta": "The Eleventh Hour",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O capítulo III só troca o nome para Prisoner Zero; falta 'lendário' e o tipo Alien."
+  },
+  {
+   "carta": "The Ninth Doctor",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O gatilho dispara em qualquer desvirada; falta 'durante a sua etapa de desvirar'."
+  },
+  {
+   "carta": "The Parting of the Ways",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O capítulo II viaja no tempo uma vez só; o texto diz duas ('time travel, then time travel')."
+  },
+  {
+   "carta": "The Ruinous Powers",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): A perda de vida dispara na próxima mágica que você conjurar, qualquer uma; falta 'conjurada desta forma' (o card exilado)."
+  },
+  {
+   "carta": "Urza's Rage",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Com kicker vira uma escolha entre 10 de dano e 'dano não pode ser prevenido'; o certo é 10 de dano ao mesmo alvo, sem prevenção, no lugar dos 3."
+  },
+  {
+   "carta": "Valgavoth, Harrower of Souls",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O gatilho já só vale no turno do próprio oponente e uma vez por oponente; o que falta é o \"first time\" pela história do turno: se Valgavoth entra no turno de um oponente que já perdeu vida, a próxima perda ainda dispara (ruling da carta); o motor só conta os disparos."
+  },
+  {
+   "carta": "Venture Forth",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O terreno exilado não entra no campo; só o resto vai para o fundo."
+  },
+  {
+   "carta": "Voracious Bibliophile",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Dispara em qualquer mágica sua; falta 'com um ou mais alvos', e o número de cards não é o de alvos."
+  },
+  {
+   "carta": "Vraska the Unseen",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O +1 destrói qualquer criatura que cause dano a qualquer coisa; falta 'dano de combate à Vraska'."
+  },
+  {
+   "carta": "Waste Management",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Com kicker exila os dois alvos e também o cemitério inteiro; os tokens Rogue só saem com kicker."
+  },
+  {
+   "carta": "Winter, Cynical Opportunist",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Exila um card só; falta exilar 'qualquer número de cards com quatro ou mais tipos entre eles' antes de escolher a permanente."
+  },
+  {
+   "carta": "Armed with Proof",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta conceder Equip {2} às Clues."
+  },
+  {
+   "carta": "Death in Heaven",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): O capítulo III devolve as criaturas com a face para cima; falta 'com a face para baixo, como artefatos criatura Cyberman 2/2'."
+  },
+  {
+   "carta": "Haldir, Lórien Lieutenant",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'os outros Elfos ganham vigilância'; só o +1/+1 por marcador está lá."
+  },
+  {
+   "carta": "Nacatl War-Pride",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Falta 'deve ser bloqueada por exatamente uma criatura se possível'; virou uma habilidade vazia."
+  },
+  {
+   "carta": "Planar Chaos",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Anula a mágica sempre; falta a condição 'se perder a moeda'."
+  },
+  {
+   "carta": "Soulflayer",
+   "estado": "bloqueada",
+   "motivo": "Triagem da faixa C (marcadas-C, mesa de 3): Ganha todas as palavras-chave sem condição; falta checar as criaturas exiladas pelo delve."
   }
  ]
 }

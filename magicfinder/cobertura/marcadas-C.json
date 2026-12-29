@@ -12,8 +12,8 @@
    "trechos": [
     "{1}, {T}: Until end of turn, creatures your opponents control lose hexproof and shroud and can't have hexproof or shroud."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Só tira hexproof e shroud; falta 'não podem ter hexproof ou shroud' até o fim do turno."
   },
   {
    "carta": "Assault Suit",
@@ -21,8 +21,8 @@
    "trechos": [
     "Equipped creature gets +2/+2, has haste, can't attack you or planeswalkers you control, and can't be sacrificed."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta 'não pode atacar você nem planeswalkers que você controla' na criatura equipada."
   },
   {
    "carta": "Curse of Inertia",
@@ -30,8 +30,8 @@
    "trechos": [
     "Whenever a player attacks enchanted player with one or more creatures, that attacking player may tap or untap target permanent of their choice."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Só vira (tap); falta a escolha entre virar e desvirar, feita pelo jogador que ataca."
   },
   {
    "carta": "Hostage Taker",
@@ -39,8 +39,8 @@
    "trechos": [
     "You may cast that card for as long as it remains exiled, and mana of any type can be spent to cast that spell."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: exila a criatura de outro jogador, conjura do exílio com mana de outra cor e ela entra sob seu controle."
   },
   {
    "carta": "Deathmist Raptor",
@@ -48,8 +48,8 @@
    "trechos": [
     "Whenever a permanent you control is turned face up, you may return this card from your graveyard to the battlefield face up or face down."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta a opção de voltar com a face para baixo."
   },
   {
    "carta": "Wrexial, the Risen Deep",
@@ -57,8 +57,8 @@
    "trechos": [
     "If that spell would be put into a graveyard, exile it instead."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesma cadeia do Arcane Heist (conjurar grátis, depois exilar no lugar do cemitério), testada no motor."
   },
   {
    "carta": "Vedalken Humiliator",
@@ -66,8 +66,8 @@
    "trechos": [
     "Metalcraft — Whenever this creature attacks, if you control three or more artifacts, creatures your opponents control lose all abilities and have base power and toughness 1/1 until end of turn."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: com 3 artefatos o oponente vira 1/1 sem habilidades até o fim do turno, mesmo se um artefato sair; com 2 artefatos nada acontece."
   },
   {
    "carta": "Altered Ego",
@@ -75,8 +75,8 @@
    "trechos": [
     "You may have this creature enter as a copy of any creature on the battlefield, except it enters with X additional +1/+1 counters on it."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Faltam os X marcadores +1/+1 na cópia."
   },
   {
    "carta": "Bathe in Light",
@@ -84,8 +84,8 @@
    "trechos": [
     "Target creature and each other creature that shares a color with it gain protection from the chosen color until end of turn."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Só dá proteção ao alvo; falta 'cada outra criatura que compartilha uma cor com ele'."
   },
   {
    "carta": "Dimir Keyrune",
@@ -93,8 +93,8 @@
    "trechos": [
     "{U}{B}: This artifact becomes a 2/2 blue and black Horror artifact creature until end of turn and can't be blocked this turn."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta 'não pode ser bloqueado neste turno'."
   },
   {
    "carta": "Kaalia of the Vast",
@@ -102,8 +102,8 @@
    "trechos": [
     "Whenever Kaalia attacks an opponent, you may put an Angel, Demon, or Dragon creature card from your hand onto the battlefield tapped and attacking that opponent."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Mesa de 3: dispara mesmo atacando um planeswalker, e a criatura que entra pode atacar qualquer jogador em vez de 'aquele oponente'."
   },
   {
    "carta": "Predators' Hour",
@@ -111,8 +111,8 @@
    "trechos": [
     "You may look at and play that card for as long as it remains exiled"
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: o card exilado fica com a face para baixo, só o dono do efeito vê, e ele conjura com mana de outra cor."
   },
   {
    "carta": "Rashmi, Eternities Crafter",
@@ -120,8 +120,8 @@
    "trechos": [
     "You may cast it without paying its mana cost if it's a spell with lesser mana value."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta a condição de valor de mana menor que o da mágica."
   },
   {
    "carta": "Scholar of New Horizons",
@@ -130,8 +130,8 @@
     "If an opponent controls more lands than you, you may put that card onto the battlefield tapped.",
     "If you don't put the card onto the battlefield, put it into your hand."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Mesa de 3: a Plains vai para a mão (virada) sempre, mesmo quando o oponente tem mais terrenos."
   },
   {
    "carta": "Shifting Shadow",
@@ -140,8 +140,8 @@
     "Put that card onto the battlefield and attach Shifting Shadow to it",
     "then put all other cards revealed this way on the bottom of your library in a random order."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Não anexa a Aura à nova criatura."
   },
   {
    "carta": "Sword of Hours",
@@ -149,8 +149,8 @@
    "trechos": [
     "If the result is greater than the damage dealt or the result is 12, double the number of +1/+1 counters on that creature."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta a rolagem de d12; dobra os marcadores sempre."
   },
   {
    "carta": "Sword of the Paruns",
@@ -159,8 +159,8 @@
     "As long as equipped creature is tapped, tapped creatures you control get +2/+0.",
     "As long as equipped creature is untapped, untapped creatures you control get +0/+2."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Os bônus estáticos estão certos, mas '{3}: vire ou desvire a criatura equipada' vira alvo: com Shroud a ativação é recusada."
   },
   {
    "carta": "Tectonic Edge",
@@ -168,8 +168,8 @@
    "trechos": [
     "Activate only if an opponent controls four or more lands."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Mesa de 3: ativa com 2+2 terrenos em oponentes diferentes; a condição é por oponente (algum oponente com 4 ou mais)."
   },
   {
    "carta": "Vizier of Many Faces",
@@ -177,8 +177,8 @@
    "trechos": [
     "You may have this creature enter as a copy of any creature on the battlefield, except if this creature was embalmed, the token has no mana cost, it's white, and it's a Zombie in addition to its other types."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O tipo Zumbi entra sempre; falta a parte do embalsamar (branca, sem custo de mana, Zumbi só no token)."
   },
   {
    "carta": "Swift Reconfiguration",
@@ -186,8 +186,8 @@
    "trechos": [
     "Enchanted permanent is a Vehicle artifact with crew 5 and it loses all other card types."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta tripular 5 (Crew 5) na permanente encantada."
   },
   {
    "carta": "Yennett, Cryptic Sovereign",
@@ -195,8 +195,8 @@
    "trechos": [
     "You may cast it without paying its mana cost if its mana value is odd."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta a condição de valor de mana ímpar."
   },
   {
    "carta": "Arcane Heist",
@@ -204,8 +204,8 @@
    "trechos": [
     "If that spell would be put into their graveyard, exile it instead."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: conjura grátis a mágica do cemitério do oponente, ela resolve e vai para o exílio."
   },
   {
    "carta": "Archivist of Gondor",
@@ -213,8 +213,8 @@
    "trechos": [
     "At the beginning of the monarch's end step, that player draws a card."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O gatilho da etapa final não exige que seja o turno do monarca."
   },
   {
    "carta": "Archon of Coronation",
@@ -222,8 +222,8 @@
    "trechos": [
     "As long as you're the monarch, damage doesn't cause you to lose life."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "A estática não tem efeito ('dano não faz você perder vida' enquanto é monarca)."
   },
   {
    "carta": "Arterial Alchemy",
@@ -231,8 +231,8 @@
    "trechos": [
     "Blood tokens you control are Equipment in addition to their other types and have \"Equipped creature gets +2/+0\" and equip {2}."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta conceder 'Equip {2}' aos Blood."
   },
   {
    "carta": "Athreos, Shroud-Veiled",
@@ -240,8 +240,8 @@
    "trechos": [
     "Whenever a creature with a coin counter on it dies or is put into exile, return that card to the battlefield under your control."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: a criatura com marcador de moeda que morre volta sob seu controle; a sem marcador não."
   },
   {
    "carta": "Aurora Shifter",
@@ -249,8 +249,8 @@
    "trechos": [
     "When you do, this creature becomes a copy of another target creature you control, except it has this ability and \"Whenever this creature deals combat damage to a player, you get that many {E}.\""
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Paga {E}{E}, vira cópia da outra criatura e mantém os dois gatilhos."
   },
   {
    "carta": "Avatar of Fury",
@@ -258,8 +258,8 @@
    "trechos": [
     "If an opponent controls seven or more lands, this spell costs {6} less to cast."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Soma os terrenos de todos os oponentes; a condição é 'um oponente controla sete ou mais'."
   },
   {
    "carta": "Benthic Biomancer",
@@ -267,8 +267,8 @@
    "trechos": [
     "Whenever one or more +1/+1 counters are put on this creature, draw a card, then discard a card."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Três marcadores de uma vez disparam um gatilho só."
   },
   {
    "carta": "Bounty of Skemfar",
@@ -277,8 +277,8 @@
     "and up to one Elf card from among them into your hand.",
     "Put the rest on the bottom of your library in a random order."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Só a parte do terreno; falta 'até um card de Elfo para a mão'."
   },
   {
    "carta": "Brass Infiniscope",
@@ -286,8 +286,8 @@
    "trechos": [
     "When you next cast a spell with {X} in its mana cost this turn, you draw a card and gain half X life, rounded down."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: ao conjurar com X=4 compra 1 e ganha 2; o gatilho atrasado expira no fim do turno."
   },
   {
    "carta": "Brotherhood Scribe",
@@ -295,8 +295,8 @@
    "trechos": [
     "Whenever you get one or more {E} during your turn, creatures you control get +1/+1 until end of turn."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O gatilho de ganhar energia não exige 'durante o seu turno'."
   },
   {
    "carta": "Cephalid Facetaker",
@@ -304,8 +304,8 @@
    "trechos": [
     "At the beginning of combat on your turn, you may have this creature become a copy of another target creature until end of turn, except it's 1/4 and has \"This creature can't be blocked.\""
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "A cópia fica 1/4, mas falta conceder 'não pode ser bloqueada'."
   },
   {
    "carta": "Chandra, Fire of Kaladesh // Chandra, Roaring Flame",
@@ -313,8 +313,8 @@
    "trechos": [
     "Each player dealt damage this way gets an emblem with \"At the beginning of your upkeep, this emblem deals 3 damage to you.\""
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O −7 causa 3 de dano ao controlador na hora; falta o emblema para cada jogador que recebeu dano."
   },
   {
    "carta": "Cloudform",
@@ -322,8 +322,8 @@
    "trechos": [
     "Manifest the top card of your library and attach this enchantment to it."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Vira Aura, manifesta o card do topo e se anexa a ele; a criatura manifestada tem voar e hexproof."
   },
   {
    "carta": "Concerted Effort",
@@ -332,8 +332,8 @@
     "At the beginning of each upkeep, creatures you control gain flying until end of turn if a creature you control has flying.",
     "The same is true for fear, first strike, double strike, landwalk, protection, trample, and vigilance."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Landwalk fica como palavra-chave desconhecida, e a condição é contínua em vez de checada na resolução."
   },
   {
    "carta": "Conspicuous Snoop",
@@ -341,8 +341,8 @@
    "trechos": [
     "As long as the top card of your library is a Goblin card, this creature has all activated abilities of that card."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta 'jogue com o card do topo revelado' e a concessão das habilidades ativadas do Goblin do topo."
   },
   {
    "carta": "Contaminant Grafter",
@@ -350,8 +350,8 @@
    "trechos": [
     "Whenever one or more creatures you control deal combat damage to one or more players, proliferate."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O gatilho dispara por criatura e por qualquer dano; o texto é um gatilho só, por dano de combate a jogadores."
   },
   {
    "carta": "Cosima, God of the Voyage // The Omenkeel",
@@ -359,8 +359,8 @@
    "trechos": [
     "If you don't, return Cosima to the battlefield with X +1/+1 counters on it"
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Volta sem os X marcadores +1/+1, e a compra conta os marcadores de viagem do objeto novo (zero)."
   },
   {
    "carta": "Crosis, the Purger",
@@ -368,8 +368,8 @@
    "trechos": [
     "and discards all cards of that color."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: paga {2}{B}, escolhe vermelho e o oponente descarta só os cards vermelhos."
   },
   {
    "carta": "Dan Lewis",
@@ -377,8 +377,8 @@
    "trechos": [
     "and equip {1}."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta conceder Equip {1} aos artefatos."
   },
   {
    "carta": "Dark Salvation",
@@ -387,8 +387,8 @@
     "Target player creates X 2/2 black Zombie creature tokens",
     "then up to one target creature gets -1/-1 until end of turn for each Zombie that player controls."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: o jogador-alvo cria X Zumbis e a criatura-alvo recebe −1/−1 por Zumbi desse jogador."
   },
   {
    "carta": "Demonic Covenant",
@@ -396,8 +396,8 @@
    "trechos": [
     "If two cards that share all their card types were milled this way, sacrifice this enchantment."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Sacrifica sempre; falta a condição de os dois cards moídos compartilharem todos os tipos."
   },
   {
    "carta": "Dinosaurs on a Spaceship",
@@ -405,8 +405,8 @@
    "trechos": [
     "Whenever a time counter is removed from this card while it's exiled, create a 2/2 red and white Dinosaur creature token with flying and haste."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "No exílio, a manutenção tira um marcador de tempo e cria o token de Dinossauro."
   },
   {
    "carta": "Dream Cache",
@@ -414,8 +414,8 @@
    "trechos": [
     "then put two cards from your hand both on top of your library or both on the bottom of your library."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Só põe no topo; falta a escolha entre topo e fundo."
   },
   {
    "carta": "Dream-Thief's Bandana",
@@ -423,8 +423,8 @@
    "trechos": [
     "Whenever equipped creature deals combat damage to a player, look at the top card of their library"
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: exila com a face para baixo, só o dono do efeito vê, e ele conjura com mana de outra cor."
   },
   {
    "carta": "Elsha of the Infinite",
@@ -432,8 +432,8 @@
    "trechos": [
     "If you cast a spell this way, you may cast it as though it had flash."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta conjurar 'como se tivesse lampejo' as mágicas vindas do topo do grimório."
   },
   {
    "carta": "Embodiment of Insight",
@@ -441,8 +441,8 @@
    "trechos": [
     "It's still a land."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "O terreno-alvo vira criatura Elemental 3/3 com ímpeto e continua terreno; a cláusula a mais não muda nada."
   },
   {
    "carta": "Emet-Selch of the Third Seat",
@@ -451,8 +451,8 @@
     "If that spell would be put into your graveyard, exile it instead.",
     "Do this only once each turn."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: oponentes perdem vida, conjura a mágica do cemitério com {2} a menos e ela vai para o exílio."
   },
   {
    "carta": "Estrid's Invocation",
@@ -460,8 +460,8 @@
    "trechos": [
     "You may have this enchantment enter as a copy of an enchantment you control"
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta 'entrar como cópia de um encantamento que você controla'; só sobra o gatilho concedido a si mesma."
   },
   {
    "carta": "Field-Tested Frying Pan",
@@ -470,8 +470,8 @@
     "When this Equipment enters, create a Food token, then create a 1/1 white Halfling creature token and attach this Equipment to it.",
     "Equipped creature has \"Whenever you gain life, this creature gets +X/+X until end of turn, where X is the amount of life you gained.\""
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O +X/+X usa a vida ganha no turno inteiro, não o quanto foi ganho naquele evento."
   },
   {
    "carta": "Finale of Devastation",
@@ -479,8 +479,8 @@
    "trechos": [
     "If you search your library this way, shuffle."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Mesa de 3: a busca não acha nem põe a criatura no campo (nem no grimório nem no cemitério); só o +X/+X com X≥10 funciona."
   },
   {
    "carta": "Fisher's Talent",
@@ -489,8 +489,8 @@
     "You may reveal it if it's a land card.",
     "Create a 1/1 blue Fish creature token if you revealed it this way."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Mesa de 3: no nível 1 cria um Octopus 8/8 na manutenção, com ou sem terreno no topo; as substituições de nível 2 e 3 valem sempre."
   },
   {
    "carta": "Flawless Forgery",
@@ -498,8 +498,8 @@
    "trechos": [
     "Copy that card. You may cast the copy without paying its mana cost."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: exila a mágica do cemitério do oponente e conjura a cópia sem pagar."
   },
   {
    "carta": "Flesh Duplicate",
@@ -507,8 +507,8 @@
    "trechos": [
     "You may have this creature enter as a copy of any creature on the battlefield, except it has vanishing 3 if that creature doesn't have vanishing."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Põe Vanishing 3 sempre, mesmo se a criatura copiada já tem vanishing, e a cópia não entra com os 3 marcadores de tempo."
   },
   {
    "carta": "Fugitive of the Judoon",
@@ -517,8 +517,8 @@
     "III — You may exile a Human you control and an artifact you control.",
     "If you do, search your library for a Doctor card, put it onto the battlefield, then shuffle."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: no capítulo III exila o Humano e o artefato e o Doctor do grimório entra no campo; sem artefato não há busca."
   },
   {
    "carta": "Galea, Kindler of Hope",
@@ -526,8 +526,8 @@
    "trechos": [
     "When you cast an Equipment spell this way, it gains \"When this Equipment enters, attach it to target creature you control.\""
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Conjura o Equipamento do topo e ele entra anexado à criatura-alvo."
   },
   {
    "carta": "Gate to the Afterlife",
@@ -535,8 +535,8 @@
    "trechos": [
     "If you search your library this way, shuffle."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "Corrigida na card/mf-cobertura-20261229-mec52 (escolha de zona em \"library and/or graveyard\": só embaralha se buscou no grimório); a linha saiu do confirmed-misparses.toml. Mesa de 3: busca no grimório e no cemitério e embaralha só no primeiro caso."
   },
   {
    "carta": "Holy Avenger",
@@ -544,8 +544,8 @@
    "trechos": [
     "Whenever equipped creature deals combat damage, you may put an Aura card from your hand onto the battlefield attached to it."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "A Aura entra no campo sem ficar anexada à criatura equipada."
   },
   {
    "carta": "Idris, Soul of the TARDIS",
@@ -554,8 +554,8 @@
     "Idris has all activated and triggered abilities of the exiled card",
     "and gets +X/+X, where X is the exiled card's mana value."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta 'tem todas as habilidades ativadas e desencadeadas do card exilado'; só o +X/+X está lá."
   },
   {
    "carta": "Illuna, Apex of Wishes",
@@ -563,8 +563,8 @@
    "trechos": [
     "Put that card onto the battlefield or into your hand."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Só põe no campo; falta a escolha de pôr na mão."
   },
   {
    "carta": "Immovable Rod",
@@ -572,8 +572,8 @@
    "trechos": [
     "{3}{W}, {T}: For as long as this artifact remains tapped, another target permanent loses all abilities and can't attack or block."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta 'não pode atacar nem bloquear'; só perde as habilidades."
   },
   {
    "carta": "Imposter Mech",
@@ -581,8 +581,8 @@
    "trechos": [
     "You may have this Vehicle enter as a copy of a creature an opponent controls, except it's a Vehicle artifact with crew 3 and it loses all other card types."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "A cópia vira Veículo artefato, mas perde o Crew 3: falta 'com crew 3' na exceção."
   },
   {
    "carta": "Isolated Watchtower",
@@ -590,8 +590,8 @@
    "trechos": [
     "If a basic land card is revealed this way, put it onto the battlefield tapped."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: só ativa se um oponente tem 2 terrenos a mais; a Forest básica revelada entra virada e a não básica fica."
   },
   {
    "carta": "Ixhel, Scion of Atraxa",
@@ -599,8 +599,8 @@
    "trechos": [
     "You may look at and play those cards for as long as they remain exiled,"
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: só o oponente com 3 venenos exila o card do topo, com a face para baixo; mesma cadeia do Predators' Hour."
   },
   {
    "carta": "Jace, Vryn's Prodigy // Jace, Telepath Unbound",
@@ -608,8 +608,8 @@
    "trechos": [
     "If that spell would be put into your graveyard, exile it instead."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "O −3 deixa conjurar a mágica do cemitério neste turno; ela resolve e vai para o exílio."
   },
   {
    "carta": "Jar of Eyeballs",
@@ -617,8 +617,8 @@
    "trechos": [
     "Put one of them into your hand and the rest on the bottom of your library in any order."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Remove os 4 marcadores, olha os 4 do topo, um vai para a mão e o resto para o fundo."
   },
   {
    "carta": "Kate Stewart",
@@ -626,8 +626,8 @@
    "trechos": [
     "Whenever you put one or more time counters on a permanent you control, create a 1/1 white Soldier creature token."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Marcadores de tempo numa permanente sua criam um Soldier; na de outro jogador, não."
   },
   {
    "carta": "Kestia, the Cultivator",
@@ -635,8 +635,8 @@
    "trechos": [
     "Whenever an enchanted creature or enchantment creature you control attacks, draw a card."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Mesa de 3: uma criatura encantada por outra Aura ataca e não compra; o filtro só aceita a criatura encantada pela própria Kestia."
   },
   {
    "carta": "Kheru Mind-Eater",
@@ -645,8 +645,8 @@
     "Whenever this creature deals combat damage to a player, that player exiles a card from their hand face down.",
     "You may look at cards exiled with this creature"
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: o oponente exila um card da mão com a face para baixo; você vê e conjura esse card, e não outro card do exílio."
   },
   {
    "carta": "Kimahri, Valiant Guardian",
@@ -654,8 +654,8 @@
    "trechos": [
     "Then you may have Kimahri become a copy of that creature, except its name is Kimahri, Valiant Guardian and it has vigilance and this ability."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: ganha o marcador, vira a criatura do oponente e vira cópia dela com o próprio nome, vigilância e o gatilho."
   },
   {
    "carta": "Kolvori, God of Kinship // The Ringhart Crest",
@@ -663,8 +663,8 @@
    "trechos": [
     "Spend this mana only to cast a creature spell of the chosen type or a legendary creature spell."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "A mana da Ringhart Crest só serve para o tipo escolhido; falta 'ou uma mágica de criatura lendária'."
   },
   {
    "carta": "Lazav, Dimir Mastermind",
@@ -672,8 +672,8 @@
    "trechos": [
     "Whenever a creature card is put into an opponent's graveyard from anywhere, you may have Lazav become a copy of that card, except its name is Lazav, Dimir Mastermind, it's legendary in addition to its other types, and it has hexproof and this ability."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: a criatura do oponente morre e Lazav vira cópia dela, com o próprio nome, lendário e com hexproof."
   },
   {
    "carta": "Lightform",
@@ -681,8 +681,8 @@
    "trechos": [
     "Manifest the top card of your library and attach this enchantment to it."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesma cadeia do Cloudform, testada: vira Aura, manifesta o card do topo e se anexa a ele."
   },
   {
    "carta": "Mage's Attendant",
@@ -690,8 +690,8 @@
    "trechos": [
     "When this creature enters, create a 1/1 blue Wizard creature token with \"{1}, Sacrifice this token: Counter target noncreature spell unless its controller pays {1}.\""
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O token Wizard sai sem a habilidade de anular; o 'unless pays {1}' foi parar no gatilho de entrada."
   },
   {
    "carta": "March from Velis Vel",
@@ -700,8 +700,8 @@
     "Choose a nonbasic land type.",
     "Each land you control of that type becomes a copy of target creature you control until end of turn and gains haste until end of turn."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta 'e ganham ímpeto até o fim do turno'."
   },
   {
    "carta": "March of the Canonized",
@@ -709,8 +709,8 @@
    "trechos": [
     "At the beginning of your upkeep, if your devotion to white and black is seven or greater, create a 4/3 white and black Vampire Demon creature token with flying."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "A condição de devoção fica só na resolução; falta checar quando o gatilho dispara (intervening if)."
   },
   {
    "carta": "Mila, Crafty Companion // Lukka, Wayward Bonder",
@@ -718,8 +718,8 @@
    "trechos": [
     "Whenever an opponent attacks one or more planeswalkers you control, put a loyalty counter on each planeswalker you control."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O gatilho dispara em qualquer ataque de um oponente; falta 'ataca um ou mais planeswalkers que você controla'."
   },
   {
    "carta": "Molten Disaster",
@@ -727,8 +727,8 @@
    "trechos": [
     "If this spell was kicked, it has split second."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Tem split second sempre; falta a condição 'se foi pago o kicker'."
   },
   {
    "carta": "Moritte of the Frost",
@@ -736,8 +736,8 @@
    "trechos": [
     "You may have Moritte enter as a copy of a permanent you control, except it's legendary and snow in addition to its other types and, if it's a creature, it enters with two additional +1/+1 counters on it and has changeling."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta 'snow' e os dois marcadores +1/+1 a mais quando copia uma criatura."
   },
   {
    "carta": "Mr. Foxglove",
@@ -745,8 +745,8 @@
    "trechos": [
     "If you didn't draw cards this way, you may put a creature card from your hand onto the battlefield."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Mesa de 3: sem comprar nada, aceita pôr a criatura e ela fica na mão."
   },
   {
    "carta": "Nettling Nuisance",
@@ -754,8 +754,8 @@
    "trechos": [
     "The token is goaded for the rest of the game."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta 'o token fica provocado (goad) pelo resto do jogo'."
   },
   {
    "carta": "Nightshade Assassin",
@@ -764,8 +764,8 @@
     "When this creature enters, you may reveal X black cards in your hand.",
     "If you do, target creature gets -X/-X until end of turn."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta revelar X cards pretos; o −X/−X usa o X do custo (zero)."
   },
   {
    "carta": "Noble Quarry",
@@ -773,8 +773,8 @@
    "trechos": [
     "All creatures able to block this creature or enchanted creature do so."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta 'todas as criaturas capazes de bloqueá-la (ou a encantada) o fazem'; virou uma habilidade vazia."
   },
   {
    "carta": "Picklock Prankster // Free the Fae",
@@ -782,8 +782,8 @@
    "trechos": [
     "Then put an instant, sorcery, or Faerie card from among the milled cards into your hand."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O 'pôr na mão' é opcional (até um); pelo texto, se houver instantânea, feitiço ou Fada entre os cards moídos, um deles vai para a mão."
   },
   {
    "carta": "Quintorius, Loremaster",
@@ -791,8 +791,8 @@
    "trechos": [
     "If that spell would be put into a graveyard, put it on the bottom of its owner's library instead."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Mesa de 3: a ativação resolve, mas o card exilado não fica conjurável; nem conjura nem vai para o fundo."
   },
   {
    "carta": "Radiant Destiny",
@@ -800,8 +800,8 @@
    "trechos": [
     "As long as you have the city's blessing, they also have vigilance."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta 'com a bênção da cidade elas também têm vigilância'; a estática ficou vazia."
   },
   {
    "carta": "Roar of Resistance",
@@ -809,8 +809,8 @@
    "trechos": [
     "Whenever one or more creatures attack, you may pay {1}{R}. If you do, creatures attacking your opponents and/or planeswalkers they control get +2/+0 until end of turn."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Só dispara nos seus ataques e só para atacantes de jogador; o texto vale para o ataque de qualquer jogador e inclui planeswalkers dos oponentes."
   },
   {
    "carta": "Rory Williams",
@@ -818,8 +818,8 @@
    "trechos": [
     "The Last Centurion — When you cast this spell from anywhere other than exile, exile it with three time counters on it. It gains suspend. Then investigate."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta a condição 'conjurada de qualquer lugar menos do exílio', e o suspend concedido fica sem custo."
   },
   {
    "carta": "Sand Scout",
@@ -827,8 +827,8 @@
    "trechos": [
     "Whenever one or more land cards are put into your graveyard from anywhere, create a 1/1 red, green, and white Sand Warrior creature token."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "A leitura bate com o texto: busca Deserto se um oponente tem mais terrenos, e o token sai uma vez por turno."
   },
   {
    "carta": "Sazacap's Brew",
@@ -836,8 +836,8 @@
    "trechos": [
     "If the gift was promised, target creature you control gets +2/+0 until end of turn."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: prometendo o presente, o oponente recebe o Fish virado e sua criatura ganha +2/+0; sem presente, nada disso."
   },
   {
    "carta": "Scarlet Witch, Chaotic Avenger",
@@ -845,8 +845,8 @@
    "trechos": [
     "Then you may cast a Hero or noncreature spell from among cards exiled with Scarlet Witch without paying its mana cost."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: exila os dois do topo e oferece conjurar grátis só a mágica não criatura."
   },
   {
    "carta": "Scattering Stroke",
@@ -854,8 +854,8 @@
    "trechos": [
     "If you win, at the beginning of your next main phase, you may add an amount of {C} equal to that spell's mana value."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Mesa de 3: anula e ganha o clash, mas a mana fica para a fase principal pré-combate do próximo turno; pula a fase principal pós-combate do mesmo turno."
   },
   {
    "carta": "Shields of Velis Vel",
@@ -863,8 +863,8 @@
    "trechos": [
     "Creatures target player controls get +0/+1 and gain all creature types until end of turn."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "A leitura bate com o texto: +0/+1 e todos os tipos de criatura até o fim do turno para as criaturas do jogador-alvo."
   },
   {
    "carta": "Splinter, the Mentor",
@@ -872,8 +872,8 @@
    "trechos": [
     "Whenever Splinter or another nontoken creature you control leaves the battlefield, create a Mutagen token."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "A leitura bate com o texto: ele ou outra criatura não token sua sai do campo e cria um Mutagen (token predefinido no motor)."
   },
   {
    "carta": "Storm Fleet Negotiator",
@@ -881,8 +881,8 @@
    "trechos": [
     "For each nonland card revealed this way, you create a Map token."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: dois cards não terreno revelados viram dois Map, e cada jogador compra um."
   },
   {
    "carta": "Struggle for Project Purity",
@@ -891,8 +891,8 @@
     "You draw a card for each card drawn this way.",
     "Enclave — Whenever a player attacks you with one or more creatures, that player gets twice that many rad counters."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Mesa de 3: no modo Enclave, um ataque com duas criaturas dá 2 marcadores rad; o certo é o dobro (4)."
   },
   {
    "carta": "Summoner's Sending",
@@ -900,8 +900,8 @@
    "trechos": [
     "Put a +1/+1 counter on it if the exiled card's mana value is 4 or greater."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: exilar uma criatura de valor 3 cria o Spirit sem marcador; no turno seguinte, uma de valor 2 também não ganha (não soma com a anterior)."
   },
   {
    "carta": "Tanuki Transplanter",
@@ -909,8 +909,8 @@
    "trechos": [
     "Whenever this creature or equipped creature attacks, add an amount of {G} equal to its power."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "A criatura equipada (poder 5) ataca, gera {G}x5 e a mana fica até a fase principal pós-combate."
   },
   {
    "carta": "Tesak, Judith's Hellhound",
@@ -918,8 +918,8 @@
    "trechos": [
     "Whenever Tesak attacks, add {R} for each attacking creature."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "A leitura bate com o texto: unleash nos outros Dogs, ímpeto com marcadores e {R} por atacante."
   },
   {
    "carta": "The Eleventh Hour",
@@ -927,8 +927,8 @@
    "trechos": [
     "III — Create a token that's a copy of target creature, except it's a legendary Alien named Prisoner Zero."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O capítulo III só troca o nome para Prisoner Zero; falta 'lendário' e o tipo Alien."
   },
   {
    "carta": "The Ninth Doctor",
@@ -936,8 +936,8 @@
    "trechos": [
     "Into the TARDIS — Whenever The Ninth Doctor becomes untapped during your untap step, you get an additional upkeep step after this step."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O gatilho dispara em qualquer desvirada; falta 'durante a sua etapa de desvirar'."
   },
   {
    "carta": "The Parting of the Ways",
@@ -947,8 +947,8 @@
     "II — Time travel, then time travel.",
     "III — For each opponent, destroy up to one target artifact that player controls."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O capítulo II viaja no tempo uma vez só; o texto diz duas ('time travel, then time travel')."
   },
   {
    "carta": "The Ruinous Powers",
@@ -956,8 +956,8 @@
    "trechos": [
     "When you cast a spell this way, its owner loses life equal to its mana value."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "A perda de vida dispara na próxima mágica que você conjurar, qualquer uma; falta 'conjurada desta forma' (o card exilado)."
   },
   {
    "carta": "Tower Winder",
@@ -966,8 +966,8 @@
     "When this creature enters, search your library and/or graveyard for a card named Command Tower, reveal it, and put it into your hand.",
     "If you search your library this way, shuffle."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesma cadeia do Gate to the Afterlife, testada: busca no grimório e/ou cemitério pelo nome e embaralha só se buscou no grimório."
   },
   {
    "carta": "Undead Alchemist",
@@ -975,8 +975,8 @@
    "trechos": [
     "If a Zombie you control would deal combat damage to a player, instead that player mills that many cards."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: o Zumbi não causa dano, o oponente mói 3; a criatura moída vai para o exílio e cria um Zumbi 2/2."
   },
   {
    "carta": "Urza's Rage",
@@ -984,8 +984,8 @@
    "trechos": [
     "If this spell was kicked, instead it deals 10 damage to that permanent or player and the damage can't be prevented."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Com kicker vira uma escolha entre 10 de dano e 'dano não pode ser prevenido'; o certo é 10 de dano ao mesmo alvo, sem prevenção, no lugar dos 3."
   },
   {
    "carta": "Valgavoth, Harrower of Souls",
@@ -993,8 +993,8 @@
    "trechos": [
     "Whenever an opponent loses life for the first time during each of their turns, put a +1/+1 counter on Valgavoth and draw a card."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O gatilho já só vale no turno do próprio oponente e uma vez por oponente; o que falta é o \"first time\" pela história do turno: se Valgavoth entra no turno de um oponente que já perdeu vida, a próxima perda ainda dispara (ruling da carta); o motor só conta os disparos."
   },
   {
    "carta": "Venture Forth",
@@ -1002,8 +1002,8 @@
    "trechos": [
     "Put that card onto the battlefield and the rest on the bottom of your library in a random order."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O terreno exilado não entra no campo; só o resto vai para o fundo."
   },
   {
    "carta": "Voracious Bibliophile",
@@ -1011,8 +1011,8 @@
    "trechos": [
     "Whenever you cast a spell with one or more targets, draw that many cards."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Dispara em qualquer mágica sua; falta 'com um ou mais alvos', e o número de cards não é o de alvos."
   },
   {
    "carta": "Vraska the Unseen",
@@ -1020,8 +1020,8 @@
    "trechos": [
     "[+1]: Until your next turn, whenever a creature deals combat damage to Vraska, destroy that creature."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O +1 destrói qualquer criatura que cause dano a qualquer coisa; falta 'dano de combate à Vraska'."
   },
   {
    "carta": "Waste Management",
@@ -1029,8 +1029,8 @@
    "trechos": [
     "If this spell was kicked, instead exile target player's graveyard."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Com kicker exila os dois alvos e também o cemitério inteiro; os tokens Rogue só saem com kicker."
   },
   {
    "carta": "Well of Ideas",
@@ -1038,8 +1038,8 @@
    "trechos": [
     "At the beginning of each other player's draw step, that player draws an additional card."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: em uma rodada cada oponente compra um a mais e você compra dois a mais."
   },
   {
    "carta": "Winter, Cynical Opportunist",
@@ -1048,8 +1048,8 @@
     "At the beginning of your end step, you may exile any number of cards from your graveyard with four or more card types among them.",
     "If you do, put a permanent card from among them onto the battlefield with a finality counter on it."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Exila um card só; falta exilar 'qualquer número de cards com quatro ou mais tipos entre eles' antes de escolher a permanente."
   },
   {
    "carta": "Armed with Proof",
@@ -1057,8 +1057,8 @@
    "trechos": [
     "Clues you control are Equipment in addition to their other types and have \"Equipped creature gets +2/+0\" and equip {2}."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta conceder Equip {2} às Clues."
   },
   {
    "carta": "Battle of Hoover Dam",
@@ -1066,8 +1066,8 @@
    "trechos": [
     "NCR — At the beginning of your end step, return target creature card with mana value 3 or less from your graveyard to the battlefield with a finality counter on it."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesa de 3: no modo NCR a criatura de valor 2 volta do cemitério com marcador de finalidade."
   },
   {
    "carta": "Death in Heaven",
@@ -1076,8 +1076,8 @@
     "III — Put all creature cards exiled with this enchantment onto the battlefield face down under your control.",
     "They're 2/2 Cyberman artifact creatures."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "O capítulo III devolve as criaturas com a face para cima; falta 'com a face para baixo, como artefatos criatura Cyberman 2/2'."
   },
   {
    "carta": "Haldir, Lórien Lieutenant",
@@ -1085,8 +1085,8 @@
    "trechos": [
     "{5}{G}: Until end of turn, other Elves you control gain vigilance and get +1/+1 for each +1/+1 counter on Haldir."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta 'os outros Elfos ganham vigilância'; só o +1/+1 por marcador está lá."
   },
   {
    "carta": "Krark's Thumb // Krark's Thumb",
@@ -1094,8 +1094,8 @@
    "trechos": [
     "If you would flip a coin, instead flip two coins and ignore one."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "O motor substitui cada moeda por duas e pede para escolher qual manter (CR 614.1a + CR 705.1)."
   },
   {
    "carta": "Learn from the Past",
@@ -1103,8 +1103,8 @@
    "trechos": [
     "Target player shuffles their graveyard into their library."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "A leitura bate com o texto: o jogador-alvo embaralha o cemitério no grimório e você compra; o embaralhar a mais não muda nada."
   },
   {
    "carta": "Nacatl War-Pride",
@@ -1113,8 +1113,8 @@
     "This creature must be blocked by exactly one creature if able.",
     "Whenever this creature attacks, create X tokens that are copies of it and that are tapped and attacking, where X is the number of creatures defending player controls."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Falta 'deve ser bloqueada por exatamente uma criatura se possível'; virou uma habilidade vazia."
   },
   {
    "carta": "Planar Chaos",
@@ -1122,8 +1122,8 @@
    "trechos": [
     "If they lose the flip, counter that spell."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Anula a mágica sempre; falta a condição 'se perder a moeda'."
   },
   {
    "carta": "Soulflayer",
@@ -1132,8 +1132,8 @@
     "If a creature card with flying was exiled with this creature's delve ability, this creature has flying.",
     "The same is true for first strike, double strike, deathtouch, haste, hexproof, indestructible, lifelink, reach, trample, and vigilance."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "Ganha todas as palavras-chave sem condição; falta checar as criaturas exiladas pelo delve."
   },
   {
    "carta": "The First Doctor",
@@ -1142,8 +1142,8 @@
     "and put it into your hand.",
     "If you search your library this way, shuffle."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "certa",
+   "nota": "Mesma cadeia do Gate to the Afterlife, testada: busca TARDIS no grimório e/ou cemitério e embaralha só se buscou no grimório."
   }
  ]
 }
