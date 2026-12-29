@@ -11840,10 +11840,10 @@ fn energy_vortex_per_counter_keeps_chosen_player_payer() {
 
 /// CR 608.2c + CR 118.12a + CR 608.2h: Cyclone puts the counter, then sacrifices
 /// unless {G} is paid per wind counter (read after the counter). The unless binds to
-/// the sacrifice, not the trigger root. The "If you pay, …" continuation has no
-/// connector arm, so it fails closed instead of dealing damage unconditionally.
+/// the sacrifice, not the trigger root. The "If you pay, …" continuation names the
+/// payment's outcome exactly as "If you do" does, so it is gated on the payment.
 #[test]
-fn cyclone_paid_continuation_fails_closed() {
+fn cyclone_paid_continuation_is_gated_on_the_payment() {
     let parsed = parse_card(CYCLONE_ORACLE, "Cyclone", &[], &["Enchantment"]);
     assert_eq!(parsed.triggers.len(), 1);
     let trigger = &parsed.triggers[0];
@@ -11894,19 +11894,14 @@ fn cyclone_paid_continuation_fails_closed() {
             payer: TargetFilter::Controller,
         })
     );
-    let Effect::Unimplemented { name, description } = &*defs[2].effect else {
-        panic!(
-            "the paid continuation must fail closed: {:?}",
-            defs[2].effect
-        );
-    };
-    assert_eq!(name, "unless_paid_continuation_dropped");
+    assert!(
+        matches!(&*defs[2].effect, Effect::DamageAll { .. }),
+        "{:?}",
+        defs[2].effect
+    );
     assert_eq!(
-        description.as_deref(),
-        Some(
-            "If you pay, ~ deals damage equal to the number of wind counters on it to each \
-             creature and each player"
-        )
+        defs[2].condition,
+        Some(AbilityCondition::effect_performed())
     );
 }
 
@@ -105821,13 +105816,7 @@ fn bare_repeat_directive_needs_the_comma_joined_form() {
 /// Oracle text; no `Unimplemented` count is asserted).
 #[test]
 fn neighbouring_repeat_this_process_cards_gain_no_directive() {
-    let cards: [(&str, &str, &[&str], &[&str]); 5] = [
-        (
-            "Crooked Scales",
-            "{4}, {T}: Flip a coin. If you win the flip, destroy target creature an opponent controls. If you lose the flip, destroy target creature you control unless you pay {3} and repeat this process.",
-            &["Artifact"],
-            &[],
-        ),
+    let cards: [(&str, &str, &[&str], &[&str]); 4] = [
         (
             "Primal Surge",
             "Exile the top card of your library. If it's a permanent card, you may put it onto the battlefield. If you do, repeat this process.",

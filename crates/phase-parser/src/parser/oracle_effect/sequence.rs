@@ -5381,9 +5381,11 @@ fn starts_up_to_target_combat_clause_lower(s: &str) -> OracleResult<'_, ()> {
 /// "This process" is a back-reference to the whole ability (Crooked Scales), so
 /// the directive always stays a chain-level chunk: the bare-and splitter splits
 /// it off, and the coin-outcome guard in `split_clause_sequence` never keeps it
-/// inside an outcome body. The counted, "for <kind>" and "any number of times"
-/// shapes do not match.
-fn parse_terminal_repeat_process_directive(input: &str) -> OracleResult<'_, ()> {
+/// inside an outcome body. The chunk loop's coin fold then makes it the tail of
+/// the outcome it closes and loops the chain root
+/// (`attach_outcome_repeat_directive`). The counted, "for <kind>" and "any
+/// number of times" shapes do not match.
+pub(super) fn parse_terminal_repeat_process_directive(input: &str) -> OracleResult<'_, ()> {
     value(
         (),
         terminated(tag("repeat this process"), (opt(tag(".")), eof)),

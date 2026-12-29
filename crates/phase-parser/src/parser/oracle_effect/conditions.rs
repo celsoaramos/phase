@@ -3195,6 +3195,86 @@ fn parse_if_revealed_card_matches_conditional(text: &str) -> Option<(AbilityCond
     ))
 }
 
+/// CR 701.20a + CR 608.2c: `"If any of those cards <predicate>, …"` after a
+/// reveal (Gandalf, Westward Voyager: "each opponent reveals the top card of
+/// their library. If any of those cards shares a card type with that spell").
+/// The cards the reveal showed are the chain's tracked set, so the gate is
+/// existential over it: at least one member satisfies the predicate. The
+/// predicate is either a shared quality with a reference object ("shares a
+/// card type with that spell", CR 205.2a) or a card type ("is a land card").
+fn parse_if_any_revealed_card_conditional(text: &str) -> Option<(AbilityCondition, String)> {
+    let lower = text.to_lowercase();
+    let (member, remainder) = nom_on_lower(text, &lower, |input| {
+        let (rest, _) = (
+            tag::<_, _, OracleError<'_>>("if "),
+            alt((
+                tag("any of those cards "),
+                tag("any of the revealed cards "),
+                tag("any card revealed this way "),
+                tag("a card revealed this way "),
+            )),
+        )
+            .parse(input)?;
+        alt((
+            parse_revealed_member_shares_quality,
+            parse_revealed_member_is_type,
+        ))
+        .parse(rest)
+    })?;
+    Some((
+        AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::FilteredTrackedSetSize {
+                    filter: Box::new(TargetFilter::Typed(member)),
+                    caused_by: None,
+                    destination: None,
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        },
+        remainder_after_optional_comma(remainder).to_string(),
+    ))
+}
+
+/// "shares a <quality> with <reference>" — a revealed card sharing a quality
+/// with the object the reference names (CR 205.2a for card types).
+fn parse_revealed_member_shares_quality(input: &str) -> OracleResult<'_, TypedFilter> {
+    let (rest, _) =
+        alt((tag::<_, _, OracleError<'_>>("shares a "), tag("share a "))).parse(input)?;
+    let (rest, quality) = crate::parser::oracle_target::parse_shared_quality(rest)?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" with ").parse(rest)?;
+    let (rest, reference) = crate::parser::oracle_target::parse_shared_quality_reference(
+        rest,
+        &ParseContext::default(),
+    )?;
+    Ok((
+        rest,
+        TypedFilter::card().properties(vec![FilterProp::SharesQuality {
+            quality,
+            reference: Some(Box::new(reference)),
+            relation: crate::types::ability::SharedQualityRelation::Shares,
+        }]),
+    ))
+}
+
+/// "is a <type> card" — a revealed card of one of the listed card types.
+fn parse_revealed_member_is_type(input: &str) -> OracleResult<'_, TypedFilter> {
+    let (rest, _) = (
+        alt((tag::<_, _, OracleError<'_>>("is "), tag("are "))),
+        opt(alt((tag("an "), tag("a ")))),
+    )
+        .parse(input)?;
+    let (rest, type_filters) = nom_quantity::parse_type_filter_list(rest)?;
+    let (rest, _) = alt((tag::<_, _, OracleError<'_>>(" cards"), tag(" card"))).parse(rest)?;
+    let type_filter = match type_filters.as_slice() {
+        [] => return Err(oracle_err(input)),
+        [single] => single.clone(),
+        many => TypeFilter::AnyOf(many.to_vec()),
+    };
+    Ok((rest, TypedFilter::new(type_filter)))
+}
+
 /// Whether a parsed card description narrows the revealed cards at all: a bare
 /// "card" (or an unparsed description) would make the gate vacuous.
 fn filter_is_nontrivial_card_description(filter: &TargetFilter) -> bool {
@@ -3988,6 +4068,9 @@ pub(super) fn strip_card_type_conditional(text: &str) -> (Option<AbilityConditio
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_no_revealed_cards_type_conditional(text) {
+        return (Some(condition), remainder);
+    }
+    if let Some((condition, remainder)) = parse_if_any_revealed_card_conditional(text) {
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_revealed_card_matches_conditional(text) {

@@ -1060,21 +1060,41 @@ pub(crate) fn candidate_player_scalar_with_state(
             ))
         }
         // CR 400.1 + CR 401.3 (library) / CR 402.1 (hand) / CR 404.1 (graveyard):
-        // unfiltered count of one of the candidate's own zones, read through the
-        // storage authorities so a shared-library or shared-graveyard format
-        // counts the pile. Exile is shared (CR 400.1) and a typed/filtered count
-        // fails closed.
+        // count of one of the candidate's own zones, read through the storage
+        // authorities so a shared-library or shared-graveyard format counts the
+        // pile. A card-type list keeps only the cards of those types ("each
+        // graveyard with an instant or sorcery card in it" — Mysterious
+        // Stranger; CR 205.2a). Exile is shared (CR 400.1) and a count with an
+        // object filter fails closed.
         QuantityRef::ZoneCardCount {
             zone,
             card_types,
             filter: None,
             ..
-        } if card_types.is_empty() => {
-            let len = match zone {
-                ZoneRef::Library => state.library_of(candidate.id).len(),
-                ZoneRef::Graveyard => state.graveyard_of(candidate.id).len(),
-                ZoneRef::Hand => candidate.hand.len(),
+        } => {
+            let cards = match zone {
+                ZoneRef::Library => state.library_of(candidate.id),
+                ZoneRef::Graveyard => state.graveyard_of(candidate.id),
+                ZoneRef::Hand => &candidate.hand,
                 ZoneRef::Exile => return None,
+            };
+            let len = if card_types.is_empty() {
+                cards.len()
+            } else {
+                cards
+                    .iter()
+                    .filter_map(|id| state.objects.get(id))
+                    .filter(|obj| {
+                        obj.is_represented_by_a_card()
+                            && card_types.iter().any(|tf| {
+                                crate::game::filter::type_filter_matches(
+                                    tf,
+                                    obj,
+                                    &state.all_creature_types,
+                                )
+                            })
+                    })
+                    .count()
             };
             Some(crate::game::arithmetic::usize_to_i32_saturating(len))
         }
@@ -4110,31 +4130,29 @@ fn drain_active_repeat_for(state: &mut GameState, events: &mut Vec<GameEvent>) {
             if member.is_none() && kind.is_none() {
                 settle_entries_before_repeat_occurrence(state, events, &ability);
             }
-            let iter_effective: &ResolvedAbility = if member.is_some()
-                || kind.is_some()
-                || player_member.is_some()
-            {
-                iter_ability = (*ability).clone();
-                // CR 608.2c + CR 109.5: the resumed repetition's player.
-                if let Some(player) = player_member {
-                    iter_ability.set_scoped_player_recursive(player);
-                }
-                if per_object {
-                    // CR 608.2c: each repetition resolves the choice alone —
-                    // the following instruction belongs to the end of the
-                    // repetition, and the member keys the answer, not a
-                    // parent target.
-                    iter_ability.sub_ability = None;
-                } else if let Some(member) = member {
-                    bind_iteration_member(&mut iter_ability, member);
-                }
-                if let Some(kind) = kind {
-                    rebind_iterated_counter_kind(state, &mut iter_ability, kind);
-                }
-                &iter_ability
-            } else {
-                &ability
-            };
+            let iter_effective: &ResolvedAbility =
+                if member.is_some() || kind.is_some() || player_member.is_some() {
+                    iter_ability = (*ability).clone();
+                    // CR 608.2c + CR 109.5: the resumed repetition's player.
+                    if let Some(player) = player_member {
+                        iter_ability.set_scoped_player_recursive(player);
+                    }
+                    if per_object {
+                        // CR 608.2c: each repetition resolves the choice alone —
+                        // the following instruction belongs to the end of the
+                        // repetition, and the member keys the answer, not a
+                        // parent target.
+                        iter_ability.sub_ability = None;
+                    } else if let Some(member) = member {
+                        bind_iteration_member(&mut iter_ability, member);
+                    }
+                    if let Some(kind) = kind {
+                        rebind_iterated_counter_kind(state, &mut iter_ability, kind);
+                    }
+                    &iter_ability
+                } else {
+                    &ability
+                };
             let stack_depth_before_iteration = state.resolution_stack.capture_child_boundary();
             // CR 608.2c + CR 109.5: Drive the FULL chain (parent effect +
             // sub_ability + line-1660 continuation wiring) for each resumed
@@ -23736,16 +23754,13 @@ fn iterated_player_members(
     else {
         return None;
     };
-    let names_iterated_player = std::iter::successors(Some(effective), |node| {
-        node.sub_ability.as_deref()
-    })
-    .any(node_references_scoped_player);
+    let names_iterated_player =
+        std::iter::successors(Some(effective), |node| node.sub_ability.as_deref())
+            .any(node_references_scoped_player);
     if ability.player_scope.is_some() || !names_iterated_player {
         return None;
     }
-    Some(crate::game::quantity::player_count_matching_ids_for_ability(
-        state, filter, effective,
-    ))
+    Some(crate::game::quantity::player_count_matching_ids_for_ability(state, filter, effective))
 }
 
 /// CR 608.2c: whether the repeated chain reads the iterated target — in its
@@ -24704,8 +24719,7 @@ fn optional_instruction_is_infeasible(
                 // CR 608.2d: an untargeted free public-zone pick with nothing
                 // castable is impossible whatever follows it, so an "If you do"
                 // rider (Jarsyl, Dark Age Scion) does not run on a no-op.
-                if let Some(true) = cast_from_zone::public_pick_eligible_is_empty(state, ability)
-                {
+                if let Some(true) = cast_from_zone::public_pick_eligible_is_empty(state, ability) {
                     return true;
                 }
                 // CR 406.6 + CR 607.2a + CR 608.2d (issue #10325): "the exiled card" with

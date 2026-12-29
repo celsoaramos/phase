@@ -10230,12 +10230,30 @@ pub(crate) fn per_player_target_fanout_population(
 /// CR 102.2 + CR 102.3: a Shape A fanout seats every player, every opponent, or
 /// every player other than the controller ("for each other player, exile up to
 /// one target creature that player controls" — Kaya, Spirits' Justice).
+/// CR 404.1: it may also seat the players selected by an attribute of their
+/// own zone ("for each graveyard with an instant or sorcery card in it" —
+/// Mysterious Stranger); `per_player_fanout_players` seats only its members.
 fn is_target_fanout_population(population: &PlayerFilter) -> bool {
     match population {
         PlayerFilter::All | PlayerFilter::Opponent => true,
         PlayerFilter::AllExcept { exclude, relation } => {
             **exclude == PlayerFilter::Controller
                 && *relation == crate::types::ability::PlayerRelation::All
+        }
+        PlayerFilter::PlayerAttribute { relation, .. } => {
+            *relation == crate::types::ability::PlayerRelation::All
+        }
+        _ => false,
+    }
+}
+
+/// CR 102.1: whether a fanout population can seat the ability's controller —
+/// every player, or the players of every relation selected by an attribute.
+fn fanout_population_seats_controller(population: &PlayerFilter) -> bool {
+    match population {
+        PlayerFilter::All => true,
+        PlayerFilter::PlayerAttribute { relation, .. } => {
+            *relation == crate::types::ability::PlayerRelation::All
         }
         _ => false,
     }
@@ -10273,7 +10291,7 @@ fn per_player_fanout_players(state: &GameState, ability: &ResolvedAbility) -> Ve
     players::apnap_order_from(state, None, ability.controller)
         .into_iter()
         .filter(|&id| {
-            (*population == PlayerFilter::All || id != ability.controller)
+            (fanout_population_seats_controller(population) || id != ability.controller)
                 && members.as_ref().is_none_or(|members| members.contains(&id))
                 && players::player_exists_for_choice(state, id)
         })

@@ -1537,7 +1537,7 @@ fn parse_resolution_context_conditions(input: &str) -> OracleResult<'_, StaticCo
         parse_mana_spent_threshold,
         parse_combat_context_conditions,
         parse_put_onto_battlefield_this_way,
-        parse_passive_discarded_this_way_count,
+        parse_passive_moved_this_way_count,
         parse_exiled_this_way_count,
         parse_created_this_way_count,
         parse_unless_pay_condition,
@@ -1616,26 +1616,31 @@ fn parse_put_onto_battlefield_this_way(input: &str) -> OracleResult<'_, StaticCo
     ))
 }
 
-/// CR 608.2c + CR 701.9a: "[fewer|more] than <N> <noun> were discarded this
-/// way" — the passive twin of `parse_put_onto_battlefield_this_way`: a
-/// resolution-context comparison gating a follow-up effect on how many cards
-/// the immediately preceding effect discarded (Your Nightmares Are Delicious'
-/// "Then if fewer than three cards were discarded this way, you draw three
-/// cards."; Skull Raid's "If fewer than two cards were discarded this way, …").
-/// "Discarded" is the only verb this passive construction prints; other
-/// producer verbs stay out until a card prints them.
+/// CR 608.2c + CR 701.9a + CR 406.2: "<threshold> <noun> (were|are)
+/// (discarded|exiled) this way" — the passive twin of
+/// `parse_put_onto_battlefield_this_way`: a resolution-context comparison
+/// gating a follow-up effect on how many cards the immediately preceding effect
+/// moved (Your Nightmares Are Delicious' "Then if fewer than three cards were
+/// discarded this way, you draw three cards."; Skull Raid's "If fewer than two
+/// cards were discarded this way, …"; Mysterious Stranger's "If two or more
+/// cards are exiled this way, …").
 ///
 /// Like its twin, the noun is parsed only to consume text —
-/// `QuantityRef::TrackedSetSize` counts whatever the preceding discard
-/// published (discards publish with `ThisWayCause::Discarded`, so the set is
-/// exactly the discarded cards), with no per-noun filter.
-fn parse_passive_discarded_this_way_count(input: &str) -> OracleResult<'_, StaticCondition> {
-    let (rest, comparator) = parse_strict_comparator_prefix(input)?;
-    let (rest, n) = parse_number(rest)?;
-    let (rest, _) = tag(" ").parse(rest)?;
-    // CR 608.2c: "this way" scopes to cards discarded by this resolution.
-    let (rest, _) = take_until(" were discarded this way").parse(rest)?;
-    let (rest, _) = tag(" were discarded this way").parse(rest)?;
+/// `QuantityRef::TrackedSetSize` counts whatever the preceding move published
+/// (the set is exactly the discarded or exiled cards), with no per-noun filter.
+fn parse_passive_moved_this_way_count(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, (n, comparator)) = parse_count_threshold(input)?;
+    // CR 608.2c: "this way" scopes to cards moved by this resolution.
+    let (rest, subject) = terminated(take_until(" this way"), tag(" this way")).parse(rest)?;
+    // The subject ends in the passive verb: "<noun> (were|are) (discarded|exiled)".
+    scan_at_word_boundaries(subject, |i| {
+        all_consuming((
+            alt((tag("were "), tag("are "))),
+            alt((tag("discarded"), tag("exiled"))),
+        ))
+        .parse(i)
+    })
+    .ok_or_else(|| oracle_err(input))?;
     Ok((
         rest,
         StaticCondition::QuantityComparison {
@@ -16436,6 +16441,9 @@ fn parse_affirmative_reflexive_connector_form(
         value(OtherSubjectIf, tag("if that player does, ")),
         value(OtherSubjectIf, tag("if the player does, ")),
         value(BareControllerIf, tag("if you do, ")),
+        // CR 608.2c: "You may pay <cost>. If you pay, …" (Lightning Runner,
+        // Cyclone) names the payment just offered exactly as "if you do" does.
+        value(BareControllerIf, tag("if you pay, ")),
         parse_discard_this_way_affirmative_connector,
     ))
     .parse(input)

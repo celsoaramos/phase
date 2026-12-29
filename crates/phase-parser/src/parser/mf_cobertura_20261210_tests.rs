@@ -7103,3 +7103,331 @@ fn per_opponent_reflexive_repeats_with_its_instance_and_attack_trigger_names_the
         "{attack:#?}"
     );
 }
+
+/// CR 404.1 + CR 115.1 + CR 608.2c: Mysterious Stranger — "for each graveyard
+/// with an instant or sorcery card in it" seats one target per qualifying
+/// graveyard ("from that graveyard" is that seat's graveyard), and the "two or
+/// more … exiled this way" gate covers both the random choice and the copy.
+#[test]
+fn per_graveyard_target_fanout_gates_the_random_copy_on_two_exiled_cards() {
+    use crate::types::ability::{
+        AbilityCondition, Comparator, ControllerRef, CountScope, FilterProp, PlayerFilter,
+        PlayerRelation, QuantityExpr, QuantityRef, SubAbilityLink, ZoneRef,
+    };
+    use crate::types::zones::Zone;
+    let def = parse(
+        "Flash\nWhen this creature enters, for each graveyard with an instant or sorcery card in it, exile target instant or sorcery card from that graveyard. If two or more cards are exiled this way, choose one of them at random and copy it. You may cast the copy without paying its mana cost.",
+        "Mysterious Stranger",
+        &[crate::types::keywords::Keyword::Flash],
+        &["Creature"],
+        &["Human", "Rogue"],
+    );
+    assert!(!format!("{def:?}").contains("Unimplemented"), "{def:#?}");
+    let exile = def.triggers[0].execute.as_deref().expect("enters body");
+    let Effect::ChangeZone { target, .. } = &*exile.effect else {
+        panic!("exile: {exile:#?}");
+    };
+    let TargetFilter::Or { filters } = target else {
+        panic!("instant or sorcery card: {target:#?}");
+    };
+    assert!(
+        filters.iter().all(|branch| matches!(
+            branch,
+            TargetFilter::Typed(typed)
+                if typed.properties.contains(&FilterProp::Owned {
+                    controller: ControllerRef::TargetPlayer,
+                }) && typed.properties.contains(&FilterProp::InZone {
+                    zone: Zone::Graveyard,
+                })
+        )),
+        "a card of the seat's own graveyard: {target:#?}"
+    );
+    let max = exile
+        .multi_target
+        .as_ref()
+        .and_then(|spec| spec.max.clone());
+    let Some(QuantityExpr::Ref {
+        qty:
+            QuantityRef::PlayerCount {
+                filter:
+                    PlayerFilter::PlayerAttribute {
+                        relation: PlayerRelation::All,
+                        attr,
+                        ..
+                    },
+            },
+    }) = max
+    else {
+        panic!("one target per qualifying graveyard: {exile:#?}");
+    };
+    assert!(
+        matches!(
+            &*attr,
+            QuantityRef::ZoneCardCount {
+                zone: ZoneRef::Graveyard,
+                card_types,
+                filter: None,
+                scope: CountScope::ScopedPlayer,
+            } if card_types.len() == 2
+        ),
+        "{attr:#?}"
+    );
+
+    let choose = exile.sub_ability.as_deref().expect("random choice");
+    assert!(
+        matches!(
+            &*choose.effect,
+            Effect::ChooseFromZone {
+                selection: crate::types::ability::CardSelectionMode::Random,
+                ..
+            }
+        ),
+        "{choose:#?}"
+    );
+    assert_eq!(
+        choose.condition,
+        Some(AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::TrackedSetSize,
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 2 },
+        }),
+        "two or more cards: {choose:#?}"
+    );
+    let copy = choose.sub_ability.as_deref().expect("copy");
+    assert!(
+        matches!(&*copy.effect, Effect::CastCopyOfCard { .. }),
+        "{copy:#?}"
+    );
+    assert_eq!(
+        copy.sub_link,
+        SubAbilityLink::ContinuationStep,
+        "the copy belongs to the gated instruction"
+    );
+}
+
+/// CR 608.2c + CR 705.2 + CR 118.12a: Crooked Scales — "destroy target creature
+/// you control unless you pay {3} and repeat this process" closes the lost-flip
+/// outcome: the directive is that outcome's tail, gated on the paid unless-cost,
+/// and the whole ability loops while the directive is reached. The won outcome
+/// carries no directive.
+#[test]
+fn crooked_scales_paid_unless_cost_repeats_the_whole_flip() {
+    use crate::types::ability::{
+        AbilityCondition, AbilityDefinition, EffectOutcomeSignal, RepeatContinuation,
+    };
+    fn every_effect(def: &AbilityDefinition, out: &mut Vec<Effect>) {
+        out.push((*def.effect).clone());
+        if let Effect::FlipCoins {
+            win_effect,
+            lose_effect,
+            ..
+        } = &*def.effect
+        {
+            for branch in [win_effect, lose_effect].into_iter().flatten() {
+                every_effect(branch, out);
+            }
+        }
+        for next in [&def.sub_ability, &def.else_ability].into_iter().flatten() {
+            every_effect(next, out);
+        }
+    }
+    let parsed = parse(
+        "{4}, {T}: Flip a coin. If you win the flip, destroy target creature an opponent controls. If you lose the flip, destroy target creature you control unless you pay {3} and repeat this process.",
+        "Crooked Scales",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    assert_eq!(parsed.abilities.len(), 1, "{parsed:#?}");
+    let root = &parsed.abilities[0];
+    let mut effects = Vec::new();
+    every_effect(root, &mut effects);
+    assert!(
+        !effects
+            .iter()
+            .any(|e| matches!(e, Effect::Unimplemented { .. })),
+        "{root:#?}"
+    );
+    assert_eq!(
+        root.repeat_until,
+        Some(RepeatContinuation::WhileCondition {
+            condition: Box::new(AbilityCondition::EffectOutcome {
+                signal: EffectOutcomeSignal::RepeatDirectiveReached,
+            }),
+            max_iterations: None,
+        }),
+        "{root:#?}"
+    );
+    assert!(root.sub_ability.is_none(), "{root:#?}");
+    let Effect::FlipCoins {
+        win_effect: Some(win),
+        lose_effect: Some(lose),
+        ..
+    } = &*root.effect
+    else {
+        panic!("expected a two-outcome flip, got {:?}", root.effect);
+    };
+    assert!(matches!(*win.effect, Effect::Destroy { .. }), "{win:#?}");
+    assert!(win.sub_ability.is_none(), "{win:#?}");
+    assert!(matches!(*lose.effect, Effect::Destroy { .. }), "{lose:#?}");
+    assert!(lose.unless_pay.is_some(), "{lose:#?}");
+    let directive = lose
+        .sub_ability
+        .as_deref()
+        .expect("the lost outcome repeats");
+    assert!(directive.effect.is_repeat_directive(), "{directive:#?}");
+    assert_eq!(
+        directive.condition,
+        Some(AbilityCondition::effect_performed()),
+        "only paying repeats"
+    );
+    assert!(directive.sub_ability.is_none(), "{directive:#?}");
+}
+
+/// CR 608.2c + CR 705.2: an outcome that ends in "and repeat this process"
+/// without an unless-cost repeats whenever that outcome happens; after a
+/// sentence break the directive stays at chain level as before.
+#[test]
+fn coin_outcome_and_repeat_this_process_closes_the_outcome() {
+    use crate::types::ability::AbilityKind;
+    let joined = crate::parser::oracle_effect::parse_effect_chain(
+        "Flip a coin. If you lose the flip, draw a card and repeat this process.",
+        AbilityKind::Spell,
+    );
+    let Effect::FlipCoins {
+        lose_effect: Some(lose),
+        ..
+    } = &*joined.effect
+    else {
+        panic!("expected a flip, got {joined:#?}");
+    };
+    assert!(matches!(*lose.effect, Effect::Draw { .. }), "{lose:#?}");
+    let directive = lose.sub_ability.as_deref().expect("directive");
+    assert!(directive.effect.is_repeat_directive(), "{directive:#?}");
+    assert!(directive.condition.is_none(), "the outcome is the gate");
+    assert!(joined.repeat_until.is_some(), "{joined:#?}");
+    let separate = crate::parser::oracle_effect::parse_effect_chain(
+        "Flip a coin. If you lose the flip, draw a card. Repeat this process.",
+        AbilityKind::Spell,
+    );
+    let Effect::FlipCoins {
+        lose_effect: Some(lose),
+        ..
+    } = &*separate.effect
+    else {
+        panic!("expected a flip, got {separate:#?}");
+    };
+    assert!(lose.sub_ability.is_none(), "{lose:#?}");
+}
+
+/// CR 701.20a + CR 608.2c + CR 205.2a + CR 707.10c: Gandalf, Westward Voyager —
+/// each opponent reveals; the copy (with new targets allowed) and each
+/// opponent's draw are gated on any revealed card sharing a card type with the
+/// triggering spell, and the controller draws otherwise.
+#[test]
+fn gandalf_gates_the_copy_on_a_revealed_card_sharing_a_type_with_the_spell() {
+    let parsed = parse(
+        "Whenever you cast a spell with mana value 5 or greater, each opponent reveals the top card of their library. If any of those cards shares a card type with that spell, copy that spell, you may choose new targets for the copy, and each opponent draws a card. Otherwise, you draw a card. (A copy of a permanent spell becomes a token.)",
+        "Gandalf, Westward Voyager",
+        &[],
+        &["Creature"],
+        &["Avatar", "Wizard"],
+    );
+    let warnings = format!("{:?}", parsed.parse_warnings);
+    assert!(parsed.parse_warnings.is_empty(), "{warnings}");
+    let execute = parsed.triggers[0].execute.as_deref().expect("body");
+    assert!(matches!(*execute.effect, Effect::RevealTop { .. }));
+    assert_eq!(
+        execute.player_scope,
+        Some(crate::types::ability::PlayerFilter::Opponent)
+    );
+    let copy = execute.sub_ability.as_deref().expect("copy");
+    let Effect::CopySpell {
+        target, retarget, ..
+    } = &*copy.effect
+    else {
+        panic!("{copy:#?}");
+    };
+    assert_eq!(*target, TargetFilter::TriggeringSource);
+    assert_eq!(
+        *retarget,
+        crate::types::ability::CopyRetargetPermission::MayChooseNewTargets
+    );
+    let gate = format!("{:?}", copy.condition);
+    assert!(gate.contains("FilteredTrackedSetSize"), "{gate}");
+    assert!(gate.contains("SharesQuality"), "{gate}");
+    assert!(gate.contains("CardType"), "{gate}");
+    assert!(gate.contains("TriggeringSource"), "{gate}");
+    let draw = copy.sub_ability.as_deref().expect("opponents draw");
+    assert!(matches!(*draw.effect, Effect::Draw { .. }), "{draw:#?}");
+    assert_eq!(
+        draw.player_scope,
+        Some(crate::types::ability::PlayerFilter::Opponent)
+    );
+    assert_eq!(draw.condition, copy.condition);
+    // CR 608.2c: "Otherwise" is the alternative to the whole compound result,
+    // so it hangs on its first instruction, which a false gate skips together
+    // with the opponents' draw.
+    assert!(draw.else_ability.is_none(), "{draw:#?}");
+    let otherwise = copy.else_ability.as_deref().expect("otherwise");
+    assert!(matches!(*otherwise.effect, Effect::Draw { .. }));
+    assert_eq!(otherwise.player_scope, None);
+}
+
+/// CR 608.2k + CR 101.2: "that spell" in a cast trigger's prohibition names the
+/// spell the trigger saw, so the ban's mana value reads the event's spell.
+#[test]
+fn living_breakthrough_bans_the_mana_value_of_the_cast_spell() {
+    use crate::types::ability::{
+        Comparator, Duration, FilterProp, GameRestriction, ObjectScope, PlayerScope,
+        ProhibitedActivity, QuantityExpr, QuantityRef, RestrictionPlayerScope,
+    };
+    let parsed = parse(
+        "Flying\nWhenever you cast a spell, your opponents can't cast spells with the same mana value as that spell until your next turn.",
+        "Living Breakthrough",
+        &[crate::types::keywords::Keyword::Flying],
+        &["Enchantment", "Creature"],
+        &["Moonfolk"],
+    );
+    let warnings = format!("{:?}", parsed.parse_warnings);
+    assert!(parsed.parse_warnings.is_empty(), "{warnings}");
+    let execute = parsed.triggers[0].execute.as_deref().expect("body");
+    let Effect::AddRestriction {
+        restriction:
+            GameRestriction::ProhibitActivity {
+                affected_players,
+                activity:
+                    ProhibitedActivity::CastSpells {
+                        spell_filter: Some(TargetFilter::Typed(filter)),
+                    },
+                ..
+            },
+    } = &*execute.effect
+    else {
+        panic!("{execute:#?}");
+    };
+    assert_eq!(
+        *affected_players,
+        RestrictionPlayerScope::OpponentsOfSourceController
+    );
+    assert_eq!(
+        filter.properties,
+        vec![FilterProp::Cmc {
+            comparator: Comparator::EQ,
+            value: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectManaValue {
+                    scope: ObjectScope::EventSource,
+                },
+            },
+        }]
+    );
+    assert_eq!(
+        execute.duration,
+        Some(Duration::UntilNextTurnOf {
+            player: PlayerScope::Controller,
+        })
+    );
+    assert!(execute.sub_ability.is_none(), "{execute:#?}");
+}
