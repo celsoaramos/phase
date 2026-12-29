@@ -77775,15 +77775,17 @@ mod tests {
             read(&state, 1, &zone_count(ZoneRef::Exile, vec![], None)),
             None
         );
-        // Typed or filtered counts need object inspection — fail closed.
+        // CR 205.2a: a typed count keeps only the cards of those types; these
+        // bare ids hold no card objects, so no creature card is counted.
         assert_eq!(
             read(
                 &state,
                 1,
                 &zone_count(ZoneRef::Library, vec![TypeFilter::Creature], None)
             ),
-            None
+            Some(0)
         );
+        // An object filter needs the full filter context — fail closed.
         assert_eq!(
             read(
                 &state,
