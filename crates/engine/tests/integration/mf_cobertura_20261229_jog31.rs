@@ -1522,3 +1522,73 @@ fn ethereal_forager_returns_only_cards_it_exiled() {
         "the decoy is never offered: {seen:?}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Hedonist's Trove
+// ---------------------------------------------------------------------------
+
+const HEDONISTS_TROVE: &str = "When this enchantment enters, exile target opponent's graveyard.\n\
+You may play lands from among cards exiled with this enchantment.\n\
+You may cast spells from among cards exiled with this enchantment. You can't cast more than one \
+spell this way each turn.";
+
+/// CR 305.1 + CR 406.6: after Hedonist's Trove exiles the target opponent's
+/// graveyard, its controller may play a land from among those cards.
+#[test]
+fn hedonists_trove_lets_you_play_lands_it_exiled() {
+    let mut sc = GameScenario::new_n_player(3, 51);
+    sc.at_phase(Phase::PreCombatMain);
+    let land = sc.add_land_to_graveyard(P1, "Terra de P1").id();
+    let spell = sc
+        .add_spell_to_graveyard(P1, "Magia de P1", true)
+        .from_oracle_text("Draw a card.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let kept = sc.add_land_to_graveyard(P2, "Terra de P2").id();
+    sc.with_library_top(P0, &["A", "B"]);
+    let trove = sc
+        .add_enchantment_to_hand_from_oracle(P0, "Hedonist's Trove", HEDONISTS_TROVE)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    runner.cast(trove).commit();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => act(
+                &mut runner,
+                GameAction::SelectTargets {
+                    targets: vec![TargetRef::Player(P1)],
+                },
+            ),
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(&mut runner, action);
+            }
+        }
+    }
+    assert_eq!(runner.state().objects[&land].zone, Zone::Exile);
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Exile);
+    assert_eq!(runner.state().objects[&kept].zone, Zone::Graveyard);
+    let legal = engine::ai_support::legal_actions(runner.state());
+    assert!(
+        legal
+            .iter()
+            .any(|a| matches!(a, GameAction::PlayLand { object_id, .. } if *object_id == land)),
+        "the exiled land may be played: {legal:?}"
+    );
+    let card_id = runner.state().objects[&land].card_id;
+    act(
+        &mut runner,
+        GameAction::PlayLand {
+            object_id: land,
+            card_id,
+        },
+    );
+    assert_eq!(runner.state().objects[&land].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&land].controller, P0);
+}
