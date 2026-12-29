@@ -1251,3 +1251,106 @@ fn rip_untapped_does_nothing() {
     assert_eq!(state.players[0].library.len(), 5);
     assert!(state.players[0].hand.iter().all(|id| !cards.contains(id)));
 }
+
+const OVER_THE_TOP: &str = "Each player reveals a number of cards from the top of their library \
+equal to the number of nonland permanents they control, puts all permanent cards they revealed \
+this way onto the battlefield, and puts the rest into their graveyard.";
+
+/// Where each named card ended up, and the library sizes, after Over the Top.
+struct OverTheTop {
+    zones: Vec<(&'static str, Zone, PlayerId)>,
+    libraries: [usize; 3],
+}
+
+/// Three players. P0 controls two nonland permanents (two creatures) and a
+/// land; P1 controls one nonland permanent; P2 controls only a land. The top
+/// of each library, top first: P0 — a creature card, an instant card, a card
+/// that stays; P1 — a land card, a card that stays; P2 — a card that stays.
+fn over_the_top() -> OverTheTop {
+    let mut sc = GameScenario::new_n_player(3, 29);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature(P0, "Urso de P0", 2, 2);
+    sc.add_creature(P0, "Lobo de P0", 3, 3);
+    sc.add_land(P0, "Forest");
+    sc.add_creature(P1, "Urso de P1", 2, 2);
+    sc.add_land(P2, "Swamp");
+    let mut names: Vec<(&'static str, ObjectId)> = Vec::new();
+    // Added bottom first: the last one added is the top card.
+    names.push((
+        "Fica de P0",
+        sc.add_creature_to_library_top(P0, "Fica de P0", 1, 1).id(),
+    ));
+    names.push((
+        "Raio de P0",
+        sc.add_spell_to_library_top(P0, "Raio de P0", true).id(),
+    ));
+    names.push((
+        "Golem de P0",
+        sc.add_creature_to_library_top(P0, "Golem de P0", 4, 4).id(),
+    ));
+    names.push((
+        "Fica de P1",
+        sc.add_creature_to_library_top(P1, "Fica de P1", 1, 1).id(),
+    ));
+    names.push((
+        "Plains de P1",
+        sc.add_land_to_library_top(P1, "Plains de P1").id(),
+    ));
+    names.push((
+        "Fica de P2",
+        sc.add_creature_to_library_top(P2, "Fica de P2", 1, 1).id(),
+    ));
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Over the Top", false, OVER_THE_TOP)
+        .with_mana_cost(engine::types::mana::ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    runner.cast(spell).resolve();
+    for _ in 0..10 {
+        let st = runner.state();
+        match st.waiting_for {
+            WaitingFor::Priority { .. } if !st.stack.is_empty() => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            _ => break,
+        }
+    }
+    let state = runner.state();
+    OverTheTop {
+        zones: names
+            .iter()
+            .map(|(name, id)| {
+                let obj = &state.objects[id];
+                (*name, obj.zone, obj.controller)
+            })
+            .collect(),
+        libraries: [0, 1, 2].map(|i| state.players[i].library.len()),
+    }
+}
+
+/// CR 701.20a + CR 608.2c: each player reveals as many cards as nonland
+/// permanents they control, their own permanent cards enter under their
+/// control and their other revealed cards go to their graveyard; cards they
+/// did not reveal stay in the library.
+#[test]
+fn over_the_top_each_player_reveals_their_own_count() {
+    let run = over_the_top();
+    let zone_of = |name: &str| {
+        run.zones
+            .iter()
+            .find(|(n, ..)| *n == name)
+            .map(|(_, zone, controller)| (*zone, *controller))
+            .unwrap()
+    };
+    assert_eq!(zone_of("Golem de P0"), (Zone::Battlefield, P0));
+    assert_eq!(zone_of("Raio de P0").0, Zone::Graveyard);
+    assert_eq!(zone_of("Plains de P1"), (Zone::Battlefield, P1));
+    // Control: the cards under each revealed count stay, and P2, who
+    // controls no nonland permanent, reveals nothing.
+    assert_eq!(zone_of("Fica de P0").0, Zone::Library);
+    assert_eq!(zone_of("Fica de P1").0, Zone::Library);
+    assert_eq!(zone_of("Fica de P2").0, Zone::Library);
+    assert_eq!(run.libraries, [1, 1, 1]);
+}
+
+// ---------------------------------------------------------------------------

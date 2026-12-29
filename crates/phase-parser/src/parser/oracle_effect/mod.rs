@@ -65770,7 +65770,7 @@ pub(crate) fn pending_tracked_set_from_clause(clause: &ClauseIr) -> Option<Pendi
         Effect::RevealTop { .. }
         | Effect::Dig {
             destination: None,
-            keep_count: None,
+            keep_count: None | Some(0),
             ..
         } => Some(PendingTrackedSet {
             zone: Zone::Library,
@@ -65796,6 +65796,19 @@ pub(crate) fn pending_tracked_set_from_clause(clause: &ClauseIr) -> Option<Pendi
         }
         _ => None,
     }
+}
+
+/// CR 608.2c: whether `clause` moves only the members of the chain set that
+/// match a filter, leaving the others where they were.
+fn moves_part_of_tracked_set(clause: &ClauseIr) -> bool {
+    clause.parsed.sub_ability.is_none()
+        && matches!(
+            &clause.parsed.effect,
+            Effect::ChangeZoneAll {
+                target: TargetFilter::TrackedSetFiltered { .. },
+                ..
+            }
+        )
 }
 
 /// CR 706.3b + CR 608.2c: Returns the pending tracked-set provenance established
@@ -67124,6 +67137,10 @@ fn parse_effect_chain_ir_body(
         // header ran a destination-less library search). Skipping an adjacent
         // `SearchRevealResult` continuation ("and reveal them") keeps the
         // preceding search's library origin visible to the next consumer.
+        // CR 608.2c + CR 701.20b: a clause that moves only part of the set
+        // ("puts all permanent cards they revealed this way onto the
+        // battlefield") leaves the rest where the producer left them, so a
+        // following "puts the rest into their graveyard" still reads them there.
         let chain_pending_tracked_set = if builder.clauses().is_empty() {
             initial_pending_tracked_set
         } else {
@@ -67137,7 +67154,7 @@ fn parse_effect_chain_ir_body(
                         ClauseDisposition::Continue {
                             continuation: Some(ContinuationAst::SearchRevealResult),
                         }
-                    )
+                    ) && !moves_part_of_tracked_set(clause)
                 })
                 .and_then(pending_tracked_set_from_clause)
         };
