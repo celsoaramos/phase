@@ -1789,16 +1789,10 @@ fn parse_you_attack_player_object(rest: &str) -> OracleResult<'_, AttackTargetFi
 /// holder check is stateful and lives in `attack_target_matches`.
 fn parse_attacked_designation_holder(rest: &str) -> OracleResult<'_, AttackTargetFilter> {
     map(
-        alt((
-            value(
-                Designation::Monarch,
-                tag::<_, _, OracleError<'_>>(" the monarch"),
-            ),
-            value(
-                Designation::Initiative,
-                tag(" the player who has the initiative"),
-            ),
-        )),
+        preceded(
+            tag::<_, _, OracleError<'_>>(" "),
+            super::oracle_nom::target::parse_designation_holder,
+        ),
         |designation| AttackTargetFilter::DesignationHolder { designation },
     )
     .parse(rest)

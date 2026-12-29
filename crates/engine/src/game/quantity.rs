@@ -12656,6 +12656,10 @@ pub(crate) fn player_count_matching_ids(
                             state, p.id, controller, *relation, *function,
                         )
                     }
+                    // CR 725.1 + CR 726.1: the current holder of the designation.
+                    PlayerFilter::DesignationHolder { designation } => {
+                        state.designation_holder(*designation) == Some(p.id)
+                    }
                     PlayerFilter::HighestSpeed => {
                         let highest_speed = state
                             .players

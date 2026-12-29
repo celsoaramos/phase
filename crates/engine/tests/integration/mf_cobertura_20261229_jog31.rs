@@ -481,3 +481,70 @@ fn abstruse_archaic_copies_only_abilities_from_colorless_sources() {
         "the relic's ability resolved twice, the elf's once"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Azure Fleet Admiral
+// ---------------------------------------------------------------------------
+
+const AZURE_FLEET_ADMIRAL: &str = "When this creature enters, you become the monarch.\n\
+This creature can't be blocked by creatures the monarch controls.";
+
+/// CR 725.1: the enter trigger makes its controller the monarch.
+#[test]
+fn azure_fleet_admiral_makes_you_the_monarch() {
+    let mut sc = GameScenario::new_n_player(3, 35);
+    sc.at_phase(Phase::PreCombatMain);
+    let admiral = sc
+        .add_creature_to_hand_from_oracle(P0, "Azure Fleet Admiral", 3, 1, AZURE_FLEET_ADMIRAL)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    runner.state_mut().monarch = Some(P2);
+    runner.cast(admiral).commit();
+    resolve_all(&mut runner);
+    assert_eq!(runner.state().monarch, Some(P0));
+}
+
+/// Three players; the Admiral attacks P1 while `monarch` holds the
+/// designation. Returns whether P1's creature may block it.
+fn azure_fleet_admiral_block(monarch: PlayerId) -> bool {
+    let mut sc = GameScenario::new_n_player(3, 36);
+    sc.at_phase(Phase::PreCombatMain);
+    let admiral = sc
+        .add_creature_from_oracle(P0, "Azure Fleet Admiral", 3, 1, AZURE_FLEET_ADMIRAL)
+        .id();
+    let wall = sc.add_creature(P1, "Muralha de P1", 0, 4).id();
+    let mut runner = sc.build();
+    runner.state_mut().monarch = Some(monarch);
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&admiral)
+        .unwrap()
+        .summoning_sick = false;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(admiral, AttackTarget::Player(P1))])
+        .expect("the Admiral attacks P1");
+    for _ in 0..10 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => break,
+            _ => act(&mut runner, GameAction::PassPriority),
+        }
+    }
+    runner.declare_blockers(&[(wall, admiral)]).is_ok()
+}
+
+/// CR 509.1b + CR 725.1: a creature the monarch controls can't block the
+/// Admiral; once another player is the monarch, it can.
+#[test]
+fn azure_fleet_admiral_cant_be_blocked_by_the_monarchs_creatures() {
+    assert!(
+        !azure_fleet_admiral_block(P1),
+        "the defending monarch's creature can't block"
+    );
+    assert!(
+        azure_fleet_admiral_block(P2),
+        "with P2 the monarch, P1's creature blocks"
+    );
+}

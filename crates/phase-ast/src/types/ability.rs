@@ -11568,6 +11568,7 @@ pub fn player_filter_contains(filter: &PlayerFilter, leaf: &dyn Fn(&TargetFilter
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
@@ -11913,6 +11914,7 @@ pub fn player_filter_grammar_any(
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
@@ -12743,6 +12745,7 @@ pub fn rewrite_player_filter_props<C>(
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
@@ -15528,6 +15531,7 @@ fn player_filter_has_unsupported_selected_ref(player: &PlayerFilter) -> bool {
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
@@ -19113,6 +19117,11 @@ pub enum PlayerFilter {
     },
     /// CR 702.179f: Each player whose speed is tied for the highest speed among players.
     HighestSpeed,
+    /// CR 725.1 + CR 726.1: the player who currently holds `designation` —
+    /// "the monarch" / "the player who has the initiative" ("creatures the
+    /// monarch controls", Azure Fleet Admiral). CR 725.5: while the designation
+    /// is vacant no player matches.
+    DesignationHolder { designation: Designation },
     /// CR 706.2 + CR 608.2c: players matching `relation` whose die result this
     /// resolution is tied for the `function` (`Max` "highest" / `Min`
     /// "lowest") result among every die the resolution rolled — "if one or
@@ -34402,6 +34411,7 @@ fn quantity_ref_recipient_read_with(
             | PlayerFilter::All
             | PlayerFilter::AllExcept { .. }
             | PlayerFilter::HighestSpeed
+            | PlayerFilter::DesignationHolder { .. }
             | PlayerFilter::DieRollRankThisWay { .. }
             | PlayerFilter::ZoneChangedThisWay
             | PlayerFilter::PerformedActionThisWay { .. }

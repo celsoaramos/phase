@@ -22014,6 +22014,7 @@ pub(crate) fn player_filter_binding_diverges(player: &PlayerFilter, reader: Bind
         | PlayerFilter::All
         | PlayerFilter::HasLostTheGame
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DesignationHolder { .. }
         // CR 102.1: the active player is global game state.
         | PlayerFilter::ActivePlayer
         | PlayerFilter::DieRollRankThisWay { .. }
@@ -25884,6 +25885,7 @@ fn evaluate_trigger_condition_with_source(
             | PlayerFilter::AnyOf { .. }
             | PlayerFilter::SourceChosenPlayers { .. }
             | PlayerFilter::HighestSpeed
+            | PlayerFilter::DesignationHolder { .. }
             | PlayerFilter::DieRollRankThisWay { .. }
             | PlayerFilter::ZoneChangedThisWay
             | PlayerFilter::PerformedActionThisWay { .. }

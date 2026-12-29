@@ -10166,6 +10166,7 @@ fn strip_performed_action_this_way_clause(
         | PlayerFilter::AllExcept { .. }
         | PlayerFilter::AnyOf { .. }
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }

@@ -12356,6 +12356,28 @@ fn parse_ownership_or_controller_suffix(
         return own_ctrl_offset + (own_ctrl.len() - rest.len());
     }
 
+    // CR 725.1 + CR 726.1: "the monarch controls" / "controlled by the
+    // monarch" (Azure Fleet Admiral: "can't be blocked by creatures the monarch
+    // controls") — a controller predicate read against whoever holds the
+    // designation now; while it is vacant no object matches (CR 725.5).
+    if let Ok((rest, designation)) = alt((
+        terminated(
+            nom_target::parse_designation_holder,
+            tag::<_, _, OracleError<'_>>(" controls"),
+        ),
+        preceded(
+            tag::<_, _, OracleError<'_>>("controlled by "),
+            nom_target::parse_designation_holder,
+        ),
+    ))
+    .parse(own_ctrl)
+    {
+        properties.push(FilterProp::ControllerMatches {
+            player: Box::new(PlayerFilter::DesignationHolder { designation }),
+        });
+        return own_ctrl_offset + (own_ctrl.len() - rest.len());
+    }
+
     // CR 109.4 + CR 608.2i: "controlled by a player who <look-back> this turn" —
     // a CONTROLLER PREDICATE on the target (not a single-player controller scope),
     // so it pushes FilterProp::ControllerMatches wrapping the recognized
@@ -18214,6 +18236,36 @@ mod tests {
             let (filter, rest) = parse_target(text);
             assert_eq!(rest, "", "{text:?}");
             assert_eq!(filter, TargetFilter::Or { filters: expected }, "{text:?}");
+        }
+    }
+
+    /// CR 725.1 + CR 726.1: "the monarch controls" / "controlled by the player
+    /// who has the initiative" narrow the objects to the designation holder's.
+    #[test]
+    fn type_phrase_reads_designation_holder_controller() {
+        for (text, designation) in [
+            (
+                "creatures the monarch controls",
+                crate::types::ability::Designation::Monarch,
+            ),
+            (
+                "creatures controlled by the player who has the initiative",
+                crate::types::ability::Designation::Initiative,
+            ),
+        ] {
+            let (filter, rest) = parse_type_phrase_folding(text);
+            assert_eq!(rest, "", "{text:?}");
+            let TargetFilter::Typed(typed) = filter else {
+                panic!("{text:?}: {filter:?}");
+            };
+            assert_eq!(typed.type_filters, vec![TypeFilter::Creature], "{text:?}");
+            assert_eq!(
+                typed.properties,
+                vec![FilterProp::ControllerMatches {
+                    player: Box::new(PlayerFilter::DesignationHolder { designation }),
+                }],
+                "{text:?}"
+            );
         }
     }
 

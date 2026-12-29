@@ -23,6 +23,7 @@ use crate::parser::oracle_ir::diagnostic::{
 };
 use crate::parser::oracle_util::{apply_bracket_mode, normalize_card_name_refs, BracketMode};
 use crate::types::ability::AttackRelationReading;
+use crate::types::ability::Designation;
 use crate::types::ability::LabelChoiceRecord;
 use crate::types::ability::LinkedExileSelector;
 use crate::types::ability::{
@@ -2890,6 +2891,10 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 .join(" and ");
         }
         PlayerFilter::HighestSpeed => "each player with the highest speed",
+        PlayerFilter::DesignationHolder { designation } => match designation {
+            Designation::Monarch => "the monarch",
+            Designation::Initiative => "the player who has the initiative",
+        },
         PlayerFilter::DieRollRankThisWay { relation, function } => {
             let who = match relation {
                 PlayerRelation::Controller => "you",
@@ -14286,6 +14291,8 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
             ("OpponentAttackingEnchantedPlayer", Handled)
         }
         PlayerFilter::HighestSpeed => ("HighestSpeed", Handled),
+        // CR 725.1 + CR 726.1: `GameState::designation_holder`.
+        PlayerFilter::DesignationHolder { .. } => ("DesignationHolder", Handled),
         // CR 706.2: resolved by `players::has_die_roll_rank_this_way`.
         PlayerFilter::DieRollRankThisWay { .. } => ("DieRollRankThisWay", Handled),
         // CR 109.4: the ability's controller alone. Resolved by
