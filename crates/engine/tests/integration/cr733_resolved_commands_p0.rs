@@ -223,6 +223,23 @@ fn authority_matrix() -> Value {
             }],
             "composition_policy": "assigned at a resolution start; never carried over."
         }));
+    // The compressed P0 snapshot also predates the repeated-process passes: a
+    // process with instructions after its directive records each pass's
+    // population and hands their union to those instructions when it ends.
+    matrix["fields"]
+        .as_array_mut()
+        .expect("CR733 authority matrix must contain a fields array")
+        .push(serde_json::json!({
+            "field": "repeated_process",
+            "classification": "proposed_authority",
+            "final_authority": "crate::game::ledger::apply_resolved_ledger_edit (P2, new)",
+            "command_family": "Ledgers and once-per-* facts",
+            "command_scopes": [{
+                "family": "Ledgers and once-per-* facts",
+                "scope": "a repeated process records each pass's population until it ends."
+            }],
+            "composition_policy": "set when the process starts, taken when it ends."
+        }));
     matrix
 }
 

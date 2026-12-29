@@ -5030,6 +5030,28 @@ pub struct RepeatProcessRequest {
     pub source_id: ObjectId,
 }
 
+/// CR 608.2c: the populations a repeated process published, pass by pass,
+/// while the instructions printed after its "repeat this process" directive
+/// wait for the process to end ("…, repeat this process. ~ deals 1 damage to
+/// you for each card put into your hand this way", Demonlord Belzenlok). Those
+/// instructions run once, after the last pass, and their "this way" names
+/// everything the whole process did, so the passes' populations are united
+/// when it ends. `source_id` is the process's own source, as in
+/// [`RepeatProcessRequest`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RepeatedProcessPasses {
+    pub source_id: ObjectId,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passes: Vec<TrackedSetId>,
+    /// The player actions the passes performed, for the waiting instructions'
+    /// "if you search your library this way" (Claim Jumper).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<(PlayerId, PlayerActionKind)>,
+    /// The instructions printed after the directive, kept aside until the
+    /// process ends.
+    pub tail: Box<ResolvedAbility>,
+}
+
 /// One battlefield member announced by a logical zone-change action.
 ///
 /// Membership is captured before the first delivery and is never inferred from
@@ -36518,6 +36540,14 @@ declare_game_state! {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repeat_process_requested: Option<RepeatProcessRequest>,
 
+    /// CR 608.2c: the passes of a repeated process whose directive is followed
+    /// by instructions that run once it ends (see [`RepeatedProcessPasses`]).
+    /// Set when such a process starts and taken when it ends. Resolution-scoped
+    /// control flow like `repeat_process_requested`: not part of `PartialEq`,
+    /// and serialized only while set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeated_process: Option<Box<RepeatedProcessPasses>>,
+
     /// CR 101.4 + CR 608.2c: Per-player `ChooseFromZone { EachPlayer }`
     /// iteration paused by the current player's interactive choice. Drained
     /// alongside the vote-ballot frame, before the ability-continuation frame
@@ -47743,6 +47773,7 @@ impl GameState {
             leaving_game_departure: None,
             resolution_coin_flip: None,
             repeat_process_requested: None,
+            repeated_process: None,
             pending_player_scope_sacrifice_choice: None,
             pending_player_scope_choice: None,
             pending_cleanup_discards: None,
@@ -52126,6 +52157,7 @@ impl GameState {
             leaving_game_departure: _,
             resolution_coin_flip: _,
             repeat_process_requested: _,
+            repeated_process: _,
             un_actions: _,
             replacement_auto_choices: _,
             replacement_auto_choice_tail: _,
@@ -53832,6 +53864,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         leaving_game_departure: _,
         resolution_coin_flip: _,
         repeat_process_requested: _,
+        repeated_process: _,
         may_trigger_auto_choices: _,
         un_actions: _,
         replacement_auto_choices: _,

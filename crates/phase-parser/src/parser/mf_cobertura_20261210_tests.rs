@@ -7615,3 +7615,124 @@ fn dealt_damage_this_way_players_scope_the_following_instruction() {
         discards.effect
     );
 }
+
+/// CR 608.2c: the instructions printed after a predicate-looped process's
+/// directive run once, after its last pass. The root keeps the process's own
+/// predicate and the structural directive node marks where the process ends
+/// (Demonlord Belzenlok, Rally the Horde, Claim Jumper).
+#[test]
+fn instructions_after_a_repeated_process_follow_its_end_marker() {
+    use crate::parser::oracle_effect::parse_effect_chain;
+    use crate::types::ability::{
+        AbilityCondition, AbilityDefinition, AbilityKind, Comparator, FilterProp, QuantityExpr,
+        QuantityRef, RepeatContinuation,
+    };
+    use crate::types::card_type::CoreType;
+    use crate::types::zones::Zone;
+    fn chain(root: &AbilityDefinition) -> Vec<&AbilityDefinition> {
+        std::iter::successors(Some(root), |def| def.sub_ability.as_deref()).collect()
+    }
+    fn predicate(root: &AbilityDefinition) -> (&AbilityCondition, Option<u32>) {
+        match &root.repeat_until {
+            Some(RepeatContinuation::WhileCondition {
+                condition,
+                max_iterations,
+            }) => (condition, *max_iterations),
+            other => panic!("expected a WhileCondition loop, got {other:?}"),
+        }
+    }
+
+    let belzenlok = parse_effect_chain(
+        "exile cards from the top of your library until you exile a nonland card, then put that card into your hand. If the card's mana value is 4 or greater, repeat this process. ~ deals 1 damage to you for each card put into your hand this way.",
+        AbilityKind::Spell,
+    );
+    let (condition, cap) = predicate(&belzenlok);
+    assert_eq!(cap, None);
+    assert_eq!(
+        *condition,
+        AbilityCondition::RevealedHasCardType {
+            card_types: vec![],
+            additional_filter: Some(FilterProp::Cmc {
+                comparator: Comparator::GE,
+                value: QuantityExpr::Fixed { value: 4 },
+            }),
+            subtype_filter: None,
+        }
+    );
+    let nodes = chain(&belzenlok);
+    assert_eq!(nodes.len(), 4, "{nodes:#?}");
+    assert!(
+        nodes[2].effect.is_repeat_directive(),
+        "{:?}",
+        nodes[2].effect
+    );
+    let Effect::DealDamage { amount, .. } = &*nodes[3].effect else {
+        panic!("expected DealDamage, got {:?}", nodes[3].effect);
+    };
+    assert!(
+        matches!(
+            amount,
+            QuantityExpr::Ref {
+                qty: QuantityRef::FilteredTrackedSetSize {
+                    destination: Some(Zone::Hand),
+                    ..
+                }
+            }
+        ),
+        "{amount:?}"
+    );
+
+    let rally = parse_effect_chain(
+        "Exile the top card of your library. Exile the top card of your library. Exile the top card of your library. If the last card exiled isn't a land card, repeat this process. Create a 1/1 red Warrior creature token for each nonland card exiled this way.",
+        AbilityKind::Spell,
+    );
+    let (condition, _) = predicate(&rally);
+    assert_eq!(
+        *condition,
+        AbilityCondition::Not {
+            condition: Box::new(AbilityCondition::RevealedHasCardType {
+                card_types: vec![CoreType::Land],
+                additional_filter: None,
+                subtype_filter: None,
+            }),
+        }
+    );
+    let nodes = chain(&rally);
+    assert_eq!(nodes.len(), 5, "{nodes:#?}");
+    assert!(
+        nodes[3].effect.is_repeat_directive(),
+        "{:?}",
+        nodes[3].effect
+    );
+    assert!(
+        matches!(&*nodes[4].effect, Effect::Token { .. }),
+        "{:?}",
+        nodes[4].effect
+    );
+
+    // A process with nothing after its directive gets no end marker.
+    let bare = parse_effect_chain(
+        "Exile the top card of your library. If the exiled card is a land card, repeat this process.",
+        AbilityKind::Spell,
+    );
+    assert!(bare.repeat_until.is_some());
+    assert!(chain(&bare)
+        .iter()
+        .all(|def| !def.effect.is_repeat_directive()));
+
+    let jumper = parse_effect_chain(
+        "you may search your library for a Plains card and put it onto the battlefield tapped. Then if an opponent controls more lands than you, repeat this process once. If you search your library this way, shuffle.",
+        AbilityKind::Spell,
+    );
+    let (_, cap) = predicate(&jumper);
+    assert_eq!(cap, Some(1));
+    let nodes = chain(&jumper);
+    let marker = nodes
+        .iter()
+        .position(|def| def.effect.is_repeat_directive())
+        .expect("the end marker");
+    assert!(
+        matches!(&*nodes[marker + 1].effect, Effect::Shuffle { .. }),
+        "{nodes:#?}"
+    );
+}

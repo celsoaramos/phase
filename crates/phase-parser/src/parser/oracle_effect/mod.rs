@@ -62179,6 +62179,10 @@ fn try_parse_repeat_process_directive(
             let (card_type, rest) = strip_card_type_conditional(text);
             if card_type.is_some() {
                 (card_type, rest)
+            } else if let Some((moved, rest)) =
+                conditions::parse_if_moved_card_mana_value_conditional(text)
+            {
+                (Some(moved), rest)
             } else {
                 let (milled, rest) = strip_milled_shared_quality_conditional(text);
                 if milled.is_some() {
@@ -68897,6 +68901,29 @@ fn parse_effect_chain_ir_body(
         {
             match outcome {
                 RepeatProcessOutcome::Continuation(continuation) => {
+                    // CR 608.2c: instructions printed after the directive are
+                    // not part of the process: they run once, after its last
+                    // pass. The structural directive node marks where the
+                    // process ends; the root keeps the process's own predicate.
+                    if matches!(
+                        continuation,
+                        crate::types::ability::RepeatContinuation::WhileCondition { .. }
+                    ) && chunk_idx + 1 < chunks.len()
+                    {
+                        builder
+                            .clause(
+                                normalized_text,
+                                parsed_clause(Effect::RuntimeHandled {
+                                    handler: crate::types::ability::RuntimeHandler::RepeatProcess,
+                                }),
+                                chunk.boundary_after,
+                                ClauseDisposition::Emit {
+                                    followup: None,
+                                    intrinsic: None,
+                                },
+                            )
+                            .push();
+                    }
                     pending_repeat_until = Some(continuation);
                 }
                 // CR 608.2c: "repeat this process <q> more times" is a

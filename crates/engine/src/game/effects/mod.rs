@@ -3227,6 +3227,124 @@ fn detach_following_sentences(node: &mut ResolvedAbility) -> Option<Box<Resolved
     }
 }
 
+/// CR 608.2c: split the instructions printed after a repeated process's
+/// "repeat this process" directive off the process ("If the card's mana value
+/// is 4 or greater, repeat this process. ~ deals 1 damage to you for each card
+/// put into your hand this way", Demonlord Belzenlok). They are not part of the
+/// process, so they run once, after its last pass. `None` when the directive
+/// ends the chain.
+fn detach_repeated_process_tail(node: &mut ResolvedAbility) -> Option<Box<ResolvedAbility>> {
+    if node.effect.is_repeat_directive() {
+        return node.sub_ability.take();
+    }
+    node.sub_ability
+        .as_deref_mut()
+        .and_then(detach_repeated_process_tail)
+}
+
+/// CR 608.2c: start recording the passes of a repeated process that has
+/// instructions after it, keeping those instructions aside until it ends. A
+/// process resumed after a paused pass keeps what it already recorded.
+fn begin_repeated_process(state: &mut GameState, process: &ResolvedAbility) {
+    if state
+        .repeated_process
+        .as_ref()
+        .is_some_and(|passes| passes.source_id == process.source_id)
+    {
+        return;
+    }
+    let mut owner = process.clone();
+    let Some(tail) = detach_repeated_process_tail(&mut owner) else {
+        return;
+    };
+    state.repeated_process = Some(Box::new(crate::types::game_state::RepeatedProcessPasses {
+        source_id: process.source_id,
+        passes: Vec::new(),
+        actions: Vec::new(),
+        tail,
+    }));
+}
+
+/// CR 608.2c: record what the pass that just ended did "this way": the
+/// population it published, and the player actions it performed ("If you
+/// search your library this way, shuffle." after Claim Jumper's repeated
+/// search reads a search made on any pass).
+fn note_repeated_process_pass(state: &mut GameState, source_id: ObjectId) {
+    let set = state.chain_tracked_set_id;
+    let actions: Vec<(PlayerId, PlayerActionKind)> =
+        state.player_actions_this_way.iter().copied().collect();
+    let Some(process) = state
+        .repeated_process
+        .as_mut()
+        .filter(|process| process.source_id == source_id)
+    else {
+        return;
+    };
+    if let Some(set) = set.filter(|set| !process.passes.contains(set)) {
+        process.passes.push(set);
+    }
+    for action in actions {
+        if !process.actions.contains(&action) {
+            process.actions.push(action);
+        }
+    }
+}
+
+/// CR 608.2c: the process has ended. Its passes' populations become one
+/// population, so the instructions printed after the process read everything
+/// it did "this way" (each card Belzenlok put into your hand, each card Rally
+/// the Horde exiled); every member keeps the cause and origin its pass
+/// stamped. Then those instructions run, once. Returns `None` when the process
+/// has no instructions after it.
+fn finish_repeated_process(
+    state: &mut GameState,
+    process: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+    depth: u32,
+) -> Option<Result<ResolutionProgress, EffectError>> {
+    let crate::types::game_state::RepeatedProcessPasses {
+        passes,
+        mut actions,
+        mut tail,
+        ..
+    } = *state
+        .repeated_process
+        .take_if(|passes| passes.source_id == process.source_id)?;
+    let mut members: Vec<ObjectId> = Vec::new();
+    let mut causes = im::HashMap::new();
+    let mut origins = im::HashMap::new();
+    for set in &passes {
+        for id in state.tracked_object_sets.get(set).into_iter().flatten() {
+            if !members.contains(id) {
+                members.push(*id);
+            }
+        }
+        if let Some(set_causes) = state.tracked_set_member_causes.get(set) {
+            causes.extend(set_causes.clone());
+        }
+        if let Some(set_origins) = state.tracked_set_member_origins.get(set) {
+            origins.extend(set_origins.clone());
+        }
+    }
+    let united = publish_fresh_tracked_set(state, members);
+    if !causes.is_empty() {
+        state.tracked_set_member_causes.insert(united, causes);
+    }
+    if !origins.is_empty() {
+        state.tracked_set_member_origins.insert(united, origins);
+    }
+    if should_propagate_parent_targets(process, &tail) {
+        tail.mirror_targets_from(process);
+    }
+    apply_parent_chain_context(&mut tail, process, None, state);
+    // The handoff above replaces the instructions' context wholesale, so the
+    // passes' player actions are stamped after it, as each node's own context
+    // is what a "this way" gate reads.
+    actions.sort_unstable();
+    tail.record_performed_actions_this_way_recursive(&actions);
+    Some(resolve_ability_chain_step(state, &tail, events, depth + 1))
+}
+
 /// CR 608.2c: Resume a "repeat this process" loop that paused when
 /// an iteration's process entered an interactive `WaitingFor` state. Called by
 /// `drain_pending_continuation` once the iteration's choice (and any chained
@@ -3344,6 +3462,7 @@ fn drain_active_repeat_until(state: &mut GameState, events: &mut Vec<GameEvent>)
                 return;
             }
             let mut remaining = *max_iterations;
+            note_repeated_process_pass(state, ability.source_id);
             if should_repeat_while_condition(state, &ability, condition, &mut remaining) {
                 // Thread the decremented cap into the re-entered loop so a bounded
                 // "once" repeat is not granted an extra iteration on resume. The
@@ -3357,6 +3476,13 @@ fn drain_active_repeat_until(state: &mut GameState, events: &mut Vec<GameEvent>)
                     }
                     Ok(ResolutionProgress::Complete | ResolutionProgress::Waiting) | Err(_) => {}
                 }
+            } else if let Some(Ok(ResolutionProgress::Queued)) =
+                finish_repeated_process(state, &ability, events, 0)
+            {
+                // CR 608.2c: the process ended on this resumed pass; the
+                // instructions after it ran and queued work of their own.
+                drain_pending_continuation(state, events);
+                resume_resolution_frames(state, events);
             }
         }
         None => {}
@@ -19069,7 +19195,13 @@ fn resolution_next_needs_tracked_set(state: &GameState, producer: &ResolvedAbili
                 || state
                     .resolving_player_scope_tail
                     .as_ref()
-                    .is_some_and(|scope| scope_tail_reads_tracked_set(scope, producer))))
+                    .is_some_and(|scope| scope_tail_reads_tracked_set(scope, producer))
+                // CR 608.2c: the instructions after a repeated process wait
+                // aside until it ends and read what every pass did this way.
+                || state.repeated_process.as_ref().is_some_and(|process| {
+                    process.source_id == producer.source_id
+                        && chain_references_tracked_set(&process.tail)
+                })))
 }
 
 /// CR 608.2c + CR 608.2f: does a `player_scope` clause's detached tail, kept on
@@ -30983,6 +31115,7 @@ fn resolve_ability_chain_with_root_result(
             }) => {
                 let mut remaining = max_iterations;
                 let mut pass = ability.clone();
+                begin_repeated_process(state, &pass);
                 loop {
                     // CR 104.1: a prior pass ended the game; the chain body is
                     // terminal, so stop instead of spinning on the condition.
@@ -31028,6 +31161,9 @@ fn resolve_ability_chain_with_root_result(
                     // (or its parked frame) is the one owner of progression.
                     let mut body = pass.clone();
                     body.repeat_until = None;
+                    // CR 608.2c: the instructions after the directive are not
+                    // part of the pass (`finish_repeated_process`).
+                    let _ = detach_repeated_process_tail(&mut body);
                     let progress =
                         with_iteration_return_result_occurrence(state, &body, |state| {
                             resolve_chain_body(state, &body, events, depth, payment_choice.take())
@@ -31057,8 +31193,10 @@ fn resolve_ability_chain_with_root_result(
                         );
                         return Ok(progress);
                     }
+                    note_repeated_process_pass(state, pass.source_id);
                     if !should_repeat_while_condition(state, &pass, &condition, &mut remaining) {
-                        return Ok(ResolutionProgress::Complete);
+                        return finish_repeated_process(state, &pass, events, depth)
+                            .unwrap_or(Ok(ResolutionProgress::Complete));
                     }
                     pass = next_pass_ability(&pass, &condition, remaining);
                 }
@@ -31721,6 +31859,9 @@ fn reset_top_level_resolution_state(state: &mut GameState) {
     // top-level chain so "each opponent who searched this way" only sees
     // players who acted in the current resolution.
     state.player_actions_this_way.clear();
+    // CR 608.2c: a repeated process belongs to one resolution; one that ended
+    // the game mid-pass leaves nothing for the next resolution to read.
+    state.repeated_process = None;
     state.settled_discards_this_way = None;
     state.die_rolls_this_way = None;
     // CR 120.1 + CR 608.2c: "dealt damage this way" reads only the damage this
@@ -35828,7 +35969,14 @@ fn resolve_chain_body(
     // A step that only changes the object the preceding instruction moved (the
     // expansion of `assimilate`) is part of that instruction and keeps the
     // ledger too.
-    if !keeps_this_way_ledger_for_following_head(ability)
+    // CR 608.2c: the "repeat this process" directive is no instruction: it moves
+    // nothing, so the ledger of the process's last instruction stays in place
+    // for the loop predicate ("If the last card exiled isn't a land card"). An
+    // `ExileFromTopUntil` records its own ledger before it resolves its
+    // continuation, whose instructions then record theirs.
+    if !ability.effect.is_repeat_directive()
+        && !matches!(ability.effect, Effect::ExileFromTopUntil { .. })
+        && !keeps_this_way_ledger_for_following_head(ability)
         && !(zone_changed_ids.is_empty()
             && moved_object_step_keeps_ledger_for_this_way_head(ability))
     {

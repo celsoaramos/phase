@@ -4378,6 +4378,31 @@ fn parse_spell_history_clause(
 /// spelling names the graveyard zone; whose graveyard is fixed by the cards'
 /// owners (CR 400.3), so the possessive carries no extra restriction.
 /// Shared by every "put into <graveyard> this way" consumer.
+/// CR 400.1 + CR 608.2c: "your hand" / "its owner's hand" … — a hand named as
+/// the destination of a "put into <zone> this way" count ("for each card put
+/// into your hand this way", Demonlord Belzenlok), the hand counterpart of
+/// [`parse_graveyard_destination_phrase`].
+fn parse_hand_destination_phrase(input: &str) -> OracleResult<'_, Zone> {
+    value(
+        Zone::Hand,
+        alt((
+            preceded(
+                alt((
+                    tag("your "),
+                    tag("their "),
+                    tag("its owner's "),
+                    tag("their owner's "),
+                    tag("that player's "),
+                    tag("a player's "),
+                )),
+                tag("hand"),
+            ),
+            tag("their owners' hands"),
+        )),
+    )
+    .parse(input)
+}
+
 pub(crate) fn parse_graveyard_destination_phrase(input: &str) -> OracleResult<'_, Zone> {
     value(
         Zone::Graveyard,
@@ -4418,7 +4443,13 @@ fn parse_this_way_destination_tail(input: &str) -> Option<Option<Zone>> {
     .ok()?;
     let (rest, destination) = alt((
         map(
-            preceded(tag("put into "), parse_graveyard_destination_phrase),
+            preceded(
+                tag("put into "),
+                alt((
+                    parse_graveyard_destination_phrase,
+                    parse_hand_destination_phrase,
+                )),
+            ),
             Some,
         ),
         value(None, take_until("this way")),

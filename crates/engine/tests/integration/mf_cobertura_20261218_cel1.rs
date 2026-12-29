@@ -44106,3 +44106,214 @@ fn aggravate_binds_only_the_creatures_it_dealt_damage() {
     assert!(must_attack(urso) && must_attack(ogro));
     assert!(!must_attack(lobo), "Lobo was not dealt damage");
 }
+
+const DEMONLORD_BELZENLOK: &str = "Flying, trample\nWhen Demonlord Belzenlok enters, exile cards from the top of your library until you exile a nonland card, then put that card into your hand. If the card's mana value is 4 or greater, repeat this process. Demonlord Belzenlok deals 1 damage to you for each card put into your hand this way.";
+
+const RALLY_THE_HORDE: &str = "Exile the top card of your library. Exile the top card of your library. Exile the top card of your library. If the last card exiled isn't a land card, repeat this process. Create a 1/1 red Warrior creature token for each nonland card exiled this way.";
+
+/// Belzenlok com a biblioteca dada (do topo para baixo; `Some(n)` é uma mágica
+/// de valor de mana n, `None` um terreno). Devolve o corredor depois de a
+/// habilidade resolver, o Belzenlok e as cartas da biblioteca.
+fn belzenlok_after_trigger(library: &[Option<u32>]) -> (GameRunner, ObjectId, Vec<ObjectId>) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let mut cards = Vec::new();
+    for (i, card) in library.iter().enumerate().rev() {
+        let name = format!("Carta {i}");
+        let id = match card {
+            Some(mv) => s
+                .add_spell_to_library_top(P0, &name, false)
+                .with_mana_cost(generic(*mv))
+                .id(),
+            None => s.add_land_to_library_top(P0, &name).id(),
+        };
+        cards.insert(0, id);
+    }
+    let belzenlok = s
+        .add_creature_to_hand_from_oracle(P0, "Demonlord Belzenlok", 6, 6, DEMONLORD_BELZENLOK)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, belzenlok), "conjura");
+    resolve_stack(&mut runner);
+    (runner, belzenlok, cards)
+}
+
+/// CR 608.2c: o processo continua até sair uma carta de valor de mana 3 ou
+/// menos, e o dano vem uma vez só, contando cada carta posta na mão; os
+/// terrenos exilados ficam no exílio (rulings da carta).
+#[test]
+fn demonlord_belzenlok_repeats_until_a_cheap_card_then_deals_damage_once() {
+    let (runner, belzenlok, cards) =
+        belzenlok_after_trigger(&[None, Some(5), None, Some(4), Some(2), Some(6)]);
+    let st = runner.state();
+    let zone = |i: usize| st.objects[&cards[i]].zone;
+    assert_eq!(
+        [zone(0), zone(1), zone(2), zone(3), zone(4), zone(5)],
+        [
+            Zone::Exile,
+            Zone::Hand,
+            Zone::Exile,
+            Zone::Hand,
+            Zone::Hand,
+            Zone::Library
+        ]
+    );
+    assert_eq!(st.players[0].life, 17);
+    let hits: Vec<u32> = st
+        .damage_dealt_this_turn
+        .iter()
+        .filter(|record| record.source_id == belzenlok)
+        .map(|record| record.amount)
+        .collect();
+    assert_eq!(hits, vec![3], "um único dano de 3");
+}
+
+/// Controle: a primeira carta não terreno já custa 3 ou menos, então o processo
+/// roda uma vez e o dano é 1.
+#[test]
+fn demonlord_belzenlok_stops_after_one_card_with_low_mana_value() {
+    let (runner, _, cards) = belzenlok_after_trigger(&[None, Some(3), Some(5)]);
+    let st = runner.state();
+    assert_eq!(st.objects[&cards[1]].zone, Zone::Hand);
+    assert_eq!(st.objects[&cards[2]].zone, Zone::Library);
+    assert_eq!(st.players[0].life, 19);
+}
+
+/// CR 608.2c: sem carta não terreno para exilar, o processo termina (ruling:
+/// "fail to exile any nonland cards"); conta só a carta que foi para a mão.
+#[test]
+fn demonlord_belzenlok_stops_when_no_nonland_card_is_left() {
+    let (runner, _, cards) = belzenlok_after_trigger(&[Some(5), None]);
+    let st = runner.state();
+    assert_eq!(st.objects[&cards[0]].zone, Zone::Hand);
+    assert_eq!(st.objects[&cards[1]].zone, Zone::Exile);
+    assert_eq!(st.players[0].life, 19);
+}
+
+/// Rally the Horde com a biblioteca dada; devolve quantos Warriors P0 tem e as
+/// cartas da biblioteca.
+fn rally_the_horde(library: &[Option<u32>]) -> (usize, Vec<Zone>) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let mut cards = Vec::new();
+    for (i, card) in library.iter().enumerate().rev() {
+        let name = format!("Carta {i}");
+        let id = match card {
+            Some(mv) => s
+                .add_spell_to_library_top(P0, &name, false)
+                .with_mana_cost(generic(*mv))
+                .id(),
+            None => s.add_land_to_library_top(P0, &name).id(),
+        };
+        cards.insert(0, id);
+    }
+    let rally = s
+        .add_spell_to_hand_from_oracle(P0, "Rally the Horde", false, RALLY_THE_HORDE)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, rally), "conjura");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    let warriors = st
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let obj = &st.objects[id];
+            obj.controller == P0 && obj.card_types.subtypes.iter().any(|s| s == "Warrior")
+        })
+        .count();
+    (
+        warriors,
+        cards.iter().map(|id| st.objects[id].zone).collect(),
+    )
+}
+
+/// CR 608.2c: enquanto a última carta exilada não for terreno, os três exílios
+/// se repetem; depois, um Warrior para cada carta não terreno exilada em todas
+/// as passadas.
+#[test]
+fn rally_the_horde_repeats_and_counts_every_nonland_card_exiled() {
+    let (warriors, zones) =
+        rally_the_horde(&[Some(1), None, Some(2), Some(3), Some(4), None, Some(5)]);
+    assert_eq!(warriors, 4);
+    assert_eq!(&zones[..6], &[Zone::Exile; 6]);
+    assert_eq!(
+        zones[6],
+        Zone::Library,
+        "a terceira carta da segunda passada era terreno"
+    );
+}
+
+/// Controle: a terceira carta é terreno, então só há uma passada.
+#[test]
+fn rally_the_horde_stops_when_the_last_card_exiled_is_a_land() {
+    let (warriors, zones) = rally_the_horde(&[Some(1), Some(2), None, Some(3)]);
+    assert_eq!(warriors, 2);
+    assert_eq!(zones[3], Zone::Library);
+}
+
+const STROKE_OF_LUCK: &str = "Look at the top four cards of your library. Choose one of them and put all cards with the same name as the chosen card from among them into your hand. You lose 1 life for each card put into your hand this way. Put the rest on the bottom of your library in a random order.";
+
+/// Stroke of Luck escolhendo a carta de nome `chosen` entre as quatro do topo
+/// (Raio, Ogro, Raio, Elfo); devolve a vida de P0 e os nomes na mão.
+fn stroke_of_luck_choosing(chosen: &str) -> (i32, Vec<String>) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Raio", "Ogro", "Raio", "Elfo", "Fundo"]);
+    let stroke = s
+        .add_spell_to_hand_from_oracle(P0, "Stroke of Luck", false, STROKE_OF_LUCK)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, stroke), "conjura");
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseFromZoneChoice { cards, .. } => {
+                let pick = cards
+                    .iter()
+                    .copied()
+                    .find(|id| runner.state().objects[id].name == chosen)
+                    .expect("a carta escolhida está entre as quatro");
+                runner
+                    .act(GameAction::SelectCards { cards: vec![pick] })
+                    .expect("escolhe");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    let st = runner.state();
+    let hand = st.players[0]
+        .hand
+        .iter()
+        .map(|id| st.objects[id].name.clone())
+        .collect();
+    (st.players[0].life, hand)
+}
+
+/// CR 608.2c + CR 400.1: "for each card put into your hand this way" conta as
+/// cartas que chegaram à mão, e só elas: a vida perdida acompanha a mão.
+/// (Que as duas cartas de mesmo nome vão juntas para a mão é outra peça; aqui
+/// só se mede a contagem.)
+#[test]
+fn stroke_of_luck_loses_one_life_for_each_card_put_into_hand() {
+    for chosen in ["Raio", "Ogro"] {
+        let (life, hand) = stroke_of_luck_choosing(chosen);
+        assert!(
+            !hand.is_empty() && hand.iter().all(|name| name == chosen),
+            "{hand:?}"
+        );
+        assert_eq!(life, 20 - hand.len() as i32, "{chosen}: {hand:?}");
+    }
+}
