@@ -2,14 +2,18 @@
 //! played through the production reducer with its printed Oracle text beside a
 //! control case.
 
+use engine::game::game_object::AttachTarget;
+use engine::game::layers::evaluate_layers;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
-use engine::types::ability::TargetRef;
+use engine::types::ability::{AbilityTag, ContinuousModification, TargetRef};
 use engine::types::actions::GameAction;
 use engine::types::card_type::{CoreType, Supertype};
 use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
-use engine::types::game_state::{GameRng, RandomDraw, WaitingFor};
+use engine::types::game_state::{CastPaymentMode, GameRng, RandomDraw, WaitingFor};
 use engine::types::identifiers::ObjectId;
+use engine::types::keywords::Keyword;
+use engine::types::mana::{ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 
@@ -517,4 +521,191 @@ fn parting_of_the_ways_chapter_three_may_skip_an_opponent() {
     run_to_main(&mut runner, |waiting| pick_per_opponent(waiting, &[a2]));
     assert_eq!(runner.state().objects[&a1].zone, Zone::Battlefield);
     assert_eq!(runner.state().objects[&a2].zone, Zone::Graveyard);
+}
+
+// ---------------------------------------------------------------------------
+// Armed with Proof / Arterial Alchemy / Dan Lewis — "are Equipment in addition
+// to their other types and have "Equipped creature gets +N/+0" and equip {N}".
+// ---------------------------------------------------------------------------
+
+const ARMED_WITH_PROOF: &str = "When this enchantment enters, investigate twice. (To investigate, create a Clue token. It's an artifact with \"{2}, Sacrifice this token: Draw a card.\")\nClues you control are Equipment in addition to their other types and have \"Equipped creature gets +2/+0\" and equip {2}.";
+const ARTERIAL_ALCHEMY: &str = "When this enchantment enters, create a Blood token for each opponent you have. (It's an artifact with \"{1}, {T}, Discard a card, Sacrifice this token: Draw a card.\")\nBlood tokens you control are Equipment in addition to their other types and have \"Equipped creature gets +2/+0\" and equip {2}.";
+const DAN_LEWIS: &str = "Noncreature, non-Equipment artifacts you control are Equipment in addition to their other types and have \"Equipped creature gets +1/+0\" and equip {1}.\nDoctor's companion (You can have two commanders if the other is the Doctor.)";
+const CLUE: &str = "{2}, Sacrifice this token: Draw a card.";
+
+fn equip_index(runner: &GameRunner, id: ObjectId) -> Option<usize> {
+    runner.state().objects[&id]
+        .abilities
+        .iter()
+        .position(|a| a.ability_tag == Some(AbilityTag::Equip))
+}
+
+fn equip_count(runner: &GameRunner, id: ObjectId) -> usize {
+    runner.state().objects[&id]
+        .abilities
+        .iter()
+        .filter(|a| a.ability_tag == Some(AbilityTag::Equip))
+        .count()
+}
+
+fn is_equipment(runner: &GameRunner, id: ObjectId) -> bool {
+    runner.state().objects[&id]
+        .card_types
+        .subtypes
+        .iter()
+        .any(|s| s == "Equipment")
+}
+
+/// Activate `source`'s equip ability onto `creature` with auto payment and
+/// resolve it.
+fn equip_onto(runner: &mut GameRunner, source: ObjectId, creature: ObjectId) {
+    let index = equip_index(runner, source).expect("an equip ability");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index: index,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("equip is activatable");
+    for _ in 0..8 {
+        match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(creature)),
+                    })
+                    .expect("the creature is a legal equip target");
+            }
+            WaitingFor::Priority { .. } => break,
+            other => panic!("unexpected prompt while equipping: {other:?}"),
+        }
+    }
+    runner.advance_until_stack_empty();
+}
+
+fn colorless(n: usize) -> Vec<ManaUnit> {
+    (0..n)
+        .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+        .collect()
+}
+
+/// CR 702.6a + CR 205.1b + CR 301.5: a Clue under Armed with Proof is an
+/// Equipment with exactly one equip {2}; equipping it gives +2/+0.
+#[test]
+fn armed_with_proof_clue_equips_for_two() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_mana_pool(P0, colorless(2));
+    scenario.add_enchantment_from_oracle(P0, "Armed with Proof", ARMED_WITH_PROOF);
+    let clue = scenario
+        .add_artifact_from_oracle(P0, "Clue", CLUE)
+        .with_subtypes(vec!["Clue"])
+        .id();
+    let bear = scenario.add_creature(P0, "Bear", 2, 2).id();
+    let mut runner = scenario.build();
+    evaluate_layers(runner.state_mut());
+
+    assert!(is_equipment(&runner, clue), "the Clue is an Equipment");
+    assert_eq!(equip_count(&runner, clue), 1, "one equip ability, not two");
+    equip_onto(&mut runner, clue, bear);
+    assert_eq!(
+        runner.state().objects[&clue].attached_to,
+        Some(AttachTarget::Object(bear))
+    );
+    let obj = &runner.state().objects[&bear];
+    assert_eq!((obj.power, obj.toughness), (Some(4), Some(2)));
+}
+
+/// Control: an artifact that is not a Clue gets neither the type nor equip.
+#[test]
+fn armed_with_proof_leaves_other_artifacts_alone() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_enchantment_from_oracle(P0, "Armed with Proof", ARMED_WITH_PROOF);
+    let rock = scenario.add_artifact_from_oracle(P0, "Rock", "").id();
+    let mut runner = scenario.build();
+    evaluate_layers(runner.state_mut());
+    assert!(!is_equipment(&runner, rock));
+    assert_eq!(equip_index(&runner, rock), None);
+}
+
+/// CR 702.6a + CR 613.6: Dan Lewis's affected set is fixed when its type
+/// change applies, so a noncreature artifact that becomes an Equipment still
+/// receives the granted equip {1} and the +1/+0 static; a creature artifact
+/// does not.
+#[test]
+fn dan_lewis_artifacts_equip_for_one() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_mana_pool(P0, colorless(1));
+    scenario
+        .add_creature_from_oracle(P0, "Dan Lewis", 2, 3, DAN_LEWIS)
+        .with_subtypes(vec!["Human"]);
+    let rock = scenario.add_artifact_from_oracle(P0, "Rock", "").id();
+    let golem = scenario.add_creature(P0, "Golem", 3, 3).id();
+    let bear = scenario.add_creature(P0, "Bear", 2, 2).id();
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&golem)
+        .unwrap()
+        .card_types
+        .core_types
+        .push(CoreType::Artifact);
+    evaluate_layers(runner.state_mut());
+
+    assert!(is_equipment(&runner, rock));
+    assert_eq!(equip_count(&runner, rock), 1);
+    equip_onto(&mut runner, rock, bear);
+    let obj = &runner.state().objects[&bear];
+    assert_eq!((obj.power, obj.toughness), (Some(3), Some(2)));
+    assert_eq!(
+        equip_index(&runner, golem),
+        None,
+        "creature artifacts excluded"
+    );
+}
+
+/// Parser: each printed line grants exactly one equip ability beside the
+/// quoted static.
+#[test]
+fn equipment_grant_lines_parse_one_equip() {
+    for (name, oracle, types) in [
+        (
+            "Armed with Proof",
+            ARMED_WITH_PROOF,
+            vec!["Enchantment".to_string()],
+        ),
+        (
+            "Arterial Alchemy",
+            ARTERIAL_ALCHEMY,
+            vec!["Enchantment".to_string()],
+        ),
+        ("Dan Lewis", DAN_LEWIS, vec!["Creature".to_string()]),
+    ] {
+        let parsed = engine::parser::parse_oracle_text(oracle, name, &[], &types, &[]);
+        let grant = parsed
+            .statics
+            .iter()
+            .find(|s| {
+                s.modifications
+                    .iter()
+                    .any(|m| matches!(m, ContinuousModification::AddSubtype { subtype } if subtype == "Equipment"))
+            })
+            .unwrap_or_else(|| panic!("{name}: Equipment type grant"));
+        let equips = grant
+            .modifications
+            .iter()
+            .filter(|m| matches!(m, ContinuousModification::GrantAbility { definition } if definition.ability_tag == Some(AbilityTag::Equip)))
+            .count();
+        assert_eq!(equips, 1, "{name}: one granted equip");
+        assert!(
+            grant
+                .modifications
+                .iter()
+                .any(|m| matches!(m, ContinuousModification::GrantStaticAbility { .. })),
+            "{name}: the quoted +N/+0 static"
+        );
+    }
 }

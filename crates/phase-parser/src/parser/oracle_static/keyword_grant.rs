@@ -2054,12 +2054,25 @@ pub(super) fn parse_continuous_modifications_for(
             }
         }
     } else if let Some(keyword_text) = extract_keyword_clause(&unquoted_text) {
+        let mut granted = Vec::new();
         for part in split_keyword_list(keyword_text.trim().trim_end_matches('.')) {
             push_grant_clause_modifications(
-                &mut modifications,
+                &mut granted,
                 part.as_ref(),
                 where_x_expression.as_deref(),
             );
+        }
+        // CR 702.6a: the additive-type branch above already reads a trailing
+        // "and have equip {N}" conjunct ("are Equipment in addition to their
+        // other types and have … equip {2}"); the same clause read again here
+        // must not grant a second, identical equip ability.
+        for modification in granted {
+            if matches!(modification, ContinuousModification::GrantAbility { .. })
+                && modifications.contains(&modification)
+            {
+                continue;
+            }
+            modifications.push(modification);
         }
     }
 
@@ -2796,6 +2809,23 @@ pub(crate) fn split_keyword_list(text: &str) -> Vec<Cow<'_, str>> {
     // like "has first strike, trample, haste, and \"Whenever...\""— the connector
     // `, and` is dropped but the comma after the last bare keyword remains.
     let text = text.trim().trim_end_matches(['.', ',']).trim();
+    // A list whose FIRST member was a quoted ability keeps that member's
+    // trailing connector once `strip_quoted_segments` blanks the quote:
+    // 'have "Equipped creature gets +2/+0" and equip {2}' leaves "and equip {2}"
+    // (Armed with Proof, Arterial Alchemy, Dan Lewis). The connector joins the
+    // removed member, not a keyword, so drop it before splitting.
+    let text = opt(terminated(
+        alt((
+            tag::<_, _, OracleError<'_>>(", and"),
+            tag(", or"),
+            tag(","),
+            tag("and"),
+            tag("or"),
+        )),
+        space1,
+    ))
+    .parse(text)
+    .map_or(text, |(rest, _)| rest);
     // Split on ", and/or ", ", and ", " and ", or ", " — longest-match-first
     // ordering prevents ", and " from consuming the prefix of ", and/or ".
     let mut parts: Vec<&str> = Vec::new();

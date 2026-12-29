@@ -17583,6 +17583,39 @@ fn split_keyword_list_non_protection_and() {
     );
 }
 
+/// A quoted first member, blanked by `strip_quoted_segments`, leaves its
+/// connector at the head of the list; the connector is not a keyword.
+#[test]
+fn split_keyword_list_drops_connector_of_a_blanked_quote() {
+    assert_eq!(kw_list("   and equip {2}"), vec!["equip {2}"]);
+    assert_eq!(kw_list(", and haste"), vec!["haste"]);
+    assert_eq!(kw_list("andromeda"), vec!["andromeda"]);
+}
+
+/// CR 702.6a: 'have "<static>" and equip {N}' grants the quoted static and
+/// exactly one equip ability beside the type addition.
+#[test]
+fn quoted_static_then_equip_grants_one_equip() {
+    let mods = parse_continuous_modifications(
+        "are Equipment in addition to their other types and have \"Equipped creature gets +2/+0\" and equip {2}.",
+    );
+    let equips = mods
+        .iter()
+        .filter(|m| matches!(m, ContinuousModification::GrantAbility { .. }))
+        .count();
+    assert_eq!(equips, 1, "{mods:?}");
+    assert!(mods
+        .iter()
+        .any(|m| matches!(m, ContinuousModification::GrantStaticAbility { .. })));
+    let bare =
+        parse_continuous_modifications("have \"Equipped creature gets +1/+0\" and equip {1}.");
+    assert!(
+        bare.iter()
+            .any(|m| matches!(m, ContinuousModification::GrantAbility { .. })),
+        "{bare:?}"
+    );
+}
+
 #[test]
 fn split_keyword_list_mixed_keywords_and_protection() {
     // expand_protection_parts lowercases protection fragments
