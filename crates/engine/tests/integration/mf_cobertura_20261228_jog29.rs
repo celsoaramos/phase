@@ -1034,3 +1034,96 @@ fn jace_ultimate_declined_leaves_the_cards_exiled() {
         assert_eq!(state.objects[&spell].zone, Zone::Exile);
     }
 }
+
+const OLORINS_SEARING_LIGHT: &str = "Each opponent exiles a creature with the greatest power \
+among creatures that player controls.\nSpell mastery \u{2014} If there are two or more instant \
+and/or sorcery cards in your graveyard, Olórin's Searing Light deals damage to each opponent equal \
+to the power of the creature they exiled.";
+
+struct OlorinRun {
+    /// Each player's life total afterwards.
+    life: [i32; 3],
+    /// The names of the cards in exile, sorted.
+    exiled: Vec<String>,
+    /// Who was asked to choose a creature to exile, in order.
+    choosers: Vec<PlayerId>,
+}
+
+/// Three players. P0 controls a 5/5 and casts Olórin's Searing Light with
+/// `instants` instant cards in its graveyard. P1 controls a 3/3 and a 5/2;
+/// P2 controls two 4/4s and a 1/1, so P2 picks which 4/4 it exiles.
+fn olorins_searing_light(instants: usize) -> OlorinRun {
+    let mut sc = GameScenario::new_n_player(3, 28);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Olórin's Searing Light", true, OLORINS_SEARING_LIGHT)
+        .id();
+    for n in 0..instants {
+        sc.add_spell_to_graveyard(P0, &format!("Instante {n}"), true);
+    }
+    sc.add_creature(P0, "Leão de P0", 5, 5);
+    sc.add_creature(P1, "Urso de P1", 3, 3);
+    sc.add_creature(P1, "Lança de P1", 5, 2);
+    sc.add_creature(P2, "Golem A de P2", 4, 4);
+    sc.add_creature(P2, "Golem B de P2", 4, 4);
+    sc.add_creature(P2, "Rato de P2", 1, 1);
+    let mut runner = sc.build();
+    runner.cast(spell).commit();
+    let mut choosers = Vec::new();
+    for _ in 0..40 {
+        let st = runner.state();
+        let action = match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::EffectZoneChoice { player, cards, .. } => {
+                choosers.push(player);
+                for id in &cards {
+                    let object = &st.objects[id];
+                    assert_eq!(object.controller, player, "{} is offered", object.name);
+                    assert_eq!(object.power, Some(4), "{} is offered", object.name);
+                }
+                let pick = cards
+                    .iter()
+                    .copied()
+                    .find(|id| st.objects[id].name == "Golem B de P2")
+                    .expect("P2 may pick either 4/4");
+                GameAction::SelectCards { cards: vec![pick] }
+            }
+            other => panic!("Olórin's Searing Light: {other:?}"),
+        };
+        act(&mut runner, action);
+    }
+    let state = runner.state();
+    let mut exiled: Vec<String> = state
+        .exile
+        .iter()
+        .map(|id| state.objects[id].name.clone())
+        .collect();
+    exiled.sort();
+    OlorinRun {
+        life: [0, 1, 2].map(|i| state.players[i].life),
+        exiled,
+        choosers,
+    }
+}
+
+/// CR 608.2c + CR 109.5: each opponent exiles its own creature with the
+/// greatest power (P0's 5/5 is never theirs to exile), and spell mastery
+/// deals each opponent damage equal to the power of the creature that
+/// opponent exiled: 5 to P1, 4 to P2.
+#[test]
+fn olorins_searing_light_with_spell_mastery_burns_each_opponent_by_its_creature() {
+    let run = olorins_searing_light(2);
+    assert_eq!(run.choosers, vec![P2], "only P2 has a tie to break");
+    assert_eq!(run.exiled, vec!["Golem B de P2", "Lança de P1"]);
+    assert_eq!(run.life, [20, 15, 16]);
+}
+
+/// Control: with one instant in the graveyard, spell mastery is off, so the
+/// creatures are exiled and nobody takes damage.
+#[test]
+fn olorins_searing_light_without_spell_mastery_only_exiles() {
+    let run = olorins_searing_light(1);
+    assert_eq!(run.exiled, vec!["Golem B de P2", "Lança de P1"]);
+    assert_eq!(run.life, [20, 20, 20]);
+}

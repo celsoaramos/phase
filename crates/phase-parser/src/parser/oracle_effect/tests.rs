@@ -45379,7 +45379,8 @@ fn crackling_doom_sacrifice_preserves_greatest_power_filter() {
         panic!("expected typed creature filter, got {0:?}", target);
     };
     assert!(type_filters.contains(&TypeFilter::Creature));
-    assert_eq!(controller, &Some(ControllerRef::You));
+    // CR 109.5: the creature is one of "that player's" creatures.
+    assert_eq!(controller, &Some(ControllerRef::ScopedPlayer));
     let superlative = properties
         .iter()
         .find_map(|prop| match prop {

@@ -32926,22 +32926,31 @@ fn resolve_chain_body(
             }
             _ => None,
         };
+        // CR 608.2c: the detached tail, and not the clause's own seat chain,
+        // reads the clause's result set.
+        let remaining_seats_join_clause_set = after_scope
+            .as_deref()
+            .is_some_and(chain_references_tracked_set)
+            && !scoped_template
+                .sub_ability
+                .as_deref()
+                .is_some_and(chain_references_tracked_set);
         let after_scope_owned_by_sidecar = after_scope_needs_linked_exile
             || after_scope_needs_created_union
             || after_scope_needs_zone_change_ledger
             || seat_count_destination.is_some();
-
-        // CR 101.4 + CR 608.2c: a per-player search whose following
-        // instruction reads "those cards" names every seat's found cards, and
-        // only those: the clause starts its own set, which each seat's search
-        // extends (`finalize_standard_search_selection`).
-        if matches!(scoped_template.effect, Effect::SearchLibrary { .. })
-            && after_scope
-                .as_deref()
-                .is_some_and(chain_references_tracked_set)
-        {
-            publish_fresh_tracked_set(state, Vec::new());
-        }
+        // CR 101.4 + CR 608.2c: when that set is what each seat chooses and
+        // moves one at a time ("search that player's library for a card and
+        // exile it ... those cards", "each opponent exiles a creature ... the
+        // creature they exiled"), it names every seat's objects and only
+        // those: the clause starts its own set, which each later seat extends.
+        // A tail the sidecar carries reads the sidecar's own record instead.
+        let seats_extend_clause_set = remaining_seats_join_clause_set
+            && !after_scope_owned_by_sidecar
+            && matches!(
+                scoped_template.effect,
+                Effect::SearchLibrary { .. } | Effect::ChangeZone { .. }
+            );
 
         if should_collect_player_scope_sacrifice_choices(&scoped_template) {
             progress = start_player_scope_sacrifice_choices(
@@ -33211,6 +33220,9 @@ fn resolve_chain_body(
         } else {
             &matching_players
         };
+        if seats_extend_clause_set {
+            publish_fresh_tracked_set(state, Vec::new());
+        }
         for (i, pid) in seats.iter().enumerate() {
             // CR 608.2c + CR 101.3: Each scoped iteration is a fresh
             // sub-resolution of the scoped template — read the whole
@@ -33225,7 +33237,7 @@ fn resolve_chain_body(
             // safety: no corpus card relies on cross-iteration carry-over
             // of this flag.
             state.cost_payment_failed_flag = false;
-            let Some(scoped) = bind_seat_created_referent(
+            let Some(mut scoped) = bind_seat_created_referent(
                 state,
                 bind_scoped_seat(&scoped_template, controller, *pid),
                 *pid,
@@ -33234,6 +33246,17 @@ fn resolve_chain_body(
             .into_leg() else {
                 continue;
             };
+            // CR 101.4 + CR 608.2c: as for the parked seats below, a seat after
+            // the first repeats the instruction for another player.
+            if i > 0
+                && seats_extend_clause_set
+                && matches!(
+                    scoped.instruction_join,
+                    None | Some(crate::types::ability::InstructionJoin::Own)
+                )
+            {
+                scoped.instruction_join = Some(crate::types::ability::InstructionJoin::Repeat);
+            }
             let seat_events_before = events.len();
             progress = resolve_ability_chain_step(state, &scoped, events, depth + 1)?;
             if collects_seat_results {
@@ -33342,6 +33365,21 @@ fn resolve_chain_body(
                     // false (it ran for a player who DID perform the action), so
                     // the per-opponent fan-out is not truncated after the first.
                     remaining_scoped.sub_link = SubAbilityLink::SequentialSibling;
+                    // CR 101.4 + CR 608.2c: a later seat performs the same
+                    // instruction for another player, so when only the
+                    // following instruction reads its result ("deals damage
+                    // to each opponent equal to the power of the creature they
+                    // exiled"), the objects this seat chooses join the set the
+                    // earlier seats began.
+                    if seats_extend_clause_set
+                        && matches!(
+                            remaining_scoped.instruction_join,
+                            None | Some(crate::types::ability::InstructionJoin::Own)
+                        )
+                    {
+                        remaining_scoped.instruction_join =
+                            Some(crate::types::ability::InstructionJoin::Repeat);
+                    }
                     // CR 608.2c: a `NoReferent` leg replaces a seat that would
                     // otherwise be skipped (so what follows always ran); every
                     // route through it, the "otherwise" leg included, ends at the
