@@ -2835,6 +2835,23 @@ fn pay_ability_cost_inner(
                         return Ok(outcome);
                     }
                 }
+                // CR 118.1 + CR 705.1: "flip a coin" performed as a cost
+                // (Karplusan Minotaur's cumulative upkeep). The flip emits
+                // `CoinFlipped`, so "whenever you win/lose a coin flip" triggers
+                // see it (CR 705.2). CR 614.1a + CR 118.12: a Krark's Thumb keep
+                // choice parks the payment; the kept flip settles in
+                // `flip_coin::settle_cost_flip_keep` and the unpaid legs resume.
+                // A prevented flip (CR 614.6) is an action modified by an
+                // effect: the instruction was still carried out (CR 118.11).
+                Effect::FlipCoins { .. } => {
+                    if super::effects::flip_coin::flip_coin_as_cost(state, player, events)
+                        == super::effects::flip_coin::CostCoinFlip::AwaitingKeep
+                    {
+                        return Ok(PaymentOutcome::Paused {
+                            remaining_cost: None,
+                        });
+                    }
+                }
                 _ => {
                     return Ok(payment_failed(format!(
                         "Effect-as-cost not yet resolvable: {effect:?}"
@@ -4404,8 +4421,11 @@ pub(crate) fn resolution_cost_includes_impossible_event(
                     cost,
                 )
             }
-            // `supports_effect_cost_payment` admits exactly the three shapes above
-            // (source counters, fixed mana, a context-ref draw) and refuses every
+            // CR 705.1 + CR 614.17b: no effect states that a coin flip can't
+            // happen, so a coin-flip cost never includes an impossible event.
+            Effect::FlipCoins { .. } => false,
+            // `supports_effect_cost_payment` admits exactly the shapes above
+            // (source counters, fixed mana, a context-ref draw, one coin flip) and refuses every
             // other effect-cost shape upstream.
             // CR 614.17b: this arm swallows ANY widening of that predicate, not just a further
             // counter-placing one, so admitting any new effect-cost shape owes a matching arm

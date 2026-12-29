@@ -14806,7 +14806,9 @@ pub enum PendingCostMoveResume {
     /// CR 118.12 + CR 122.1 + CR 616.1: A counter-addition unless-cost paused
     /// on a replacement choice. Covers Ward's player-counter payment and the
     /// deterministic `EffectCost` shapes: the source counter used by cumulative
-    /// upkeep, and the draw cost (Psychic Vortex, Decoy Gambit). The resume reads
+    /// upkeep, the draw cost (Psychic Vortex, Decoy Gambit), and a coin flipped
+    /// as a cost (Karplusan Minotaur), parked on its CR 614.1a Krark's Thumb
+    /// keep choice rather than a replacement choice. The resume reads
     /// `pending_effect` and `trigger_event` to settle the parked payment
     /// instead of orphaning the pending ability, and `unpaid_suffix` to pay the
     /// legs of the cost not yet paid. `cost`, `effect_description`

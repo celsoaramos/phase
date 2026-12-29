@@ -721,6 +721,28 @@ mod cumulative_upkeep_cost_tests {
         assert!(cost.supports_cumulative_upkeep_payment());
     }
 
+    /// CR 118.1 + CR 705.1 + CR 702.24a: "Flip a coin." is a payable
+    /// cumulative-upkeep cost — one coin per instruction, which the age-counter
+    /// expansion repeats. Control: a several-coin flip is not admitted.
+    #[test]
+    fn flip_a_coin_is_a_payable_cumulative_upkeep_cost() {
+        let Some(Keyword::CumulativeUpkeep(cost)) = parse_cumulative_upkeep_keyword(
+            "Cumulative upkeep\u{2014}Flip a coin. (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)",
+        ) else {
+            panic!("flip-a-coin cumulative upkeep");
+        };
+        assert!(
+            matches!(&cost, AbilityCost::EffectCost { effect } if matches!(**effect, crate::types::ability::Effect::FlipCoins { .. })),
+            "{cost:?}"
+        );
+        assert!(cost.supports_cumulative_upkeep_payment());
+        if let Some(Keyword::CumulativeUpkeep(two)) =
+            parse_cumulative_upkeep_keyword("Cumulative upkeep\u{2014}Flip two coins.")
+        {
+            assert!(!two.supports_cumulative_upkeep_payment(), "{two:?}");
+        }
+    }
+
     /// Control: a plain life cost stays a plain cost, and a cost that is no
     /// "pay …" sentence keeps whatever the cost reader made of it.
     #[test]

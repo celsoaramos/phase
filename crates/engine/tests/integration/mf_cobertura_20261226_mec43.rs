@@ -11158,3 +11158,174 @@ fn fiery_bombardment_face_has_no_coverage_gap() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Karplusan Minotaur — "Cumulative upkeep—Flip a coin." (CR 702.24a + CR 118.1:
+// one coin flipped per age counter as the cost; CR 705.2: each flip is won or
+// lost by the flipper and triggers the matching ability. CR 614.1a + CR
+// 118.12: under Krark's Thumb each flip asks for a keep choice, which parks
+// the payment until the flipper keeps one.)
+// ---------------------------------------------------------------------------
+
+const KARPLUSAN_MINOTAUR: &str = "Cumulative upkeep\u{2014}Flip a coin. (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)\nWhenever you win a coin flip, this creature deals 1 damage to any target.\nWhenever you lose a coin flip, this creature deals 1 damage to any target of an opponent's choice.";
+
+/// What Karplusan Minotaur's upkeep left: its zone, age counters, each
+/// player's life, and the coin flips that happened (won = true).
+type KarplusanOutcome = (Zone, u32, [i32; 3], Vec<bool>);
+
+/// Runs Karplusan Minotaur's upkeep with one age counter already on it (so the
+/// tick makes two flips owed) and answers the payment prompt. The RNG is
+/// pinned at the prompt so the coins come up as `coins`; with Krark's Thumb,
+/// each keep prompt keeps the coin at the next index of `keeps`. The winner's
+/// trigger targets P1; the loser's trigger, chosen by an opponent, targets P0.
+fn karplusan_upkeep(pay: bool, thumb: bool, coins: &[bool], keeps: &[usize]) -> KarplusanOutcome {
+    use engine::types::ability::{AbilityCost, Effect, TargetRef};
+    use engine::types::actions::GameAction;
+    use engine::types::events::GameEvent;
+    use engine::types::game_state::{RandomDraw, WaitingFor};
+    use rand::Rng;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::Untap);
+    let minotaur = sc
+        .add_creature(P0, "Karplusan Minotaur", 3, 3)
+        .with_subtypes(vec!["Minotaur", "Warrior"])
+        .from_oracle_text_with_keywords(&["Cumulative upkeep"], KARPLUSAN_MINOTAUR)
+        .id();
+    if thumb {
+        sc.add_artifact_from_oracle(
+            P0,
+            "Krark's Thumb",
+            "If you would flip a coin, instead flip two coins and ignore one.",
+        );
+    }
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&minotaur)
+        .expect("Karplusan Minotaur exists")
+        .counters
+        .insert(CounterType::Age, 1);
+    runner.auto_advance_to_main_phase();
+    runner.advance_until_stack_empty();
+    match &runner.state().waiting_for {
+        WaitingFor::UnlessPayment { cost, .. } => {
+            let AbilityCost::Composite { costs } = cost else {
+                panic!("two age counters owe two flips, got {cost:?}");
+            };
+            assert_eq!(costs.len(), 2, "one flip per age counter: {costs:?}");
+            assert!(
+                costs.iter().all(|leg| matches!(
+                    leg,
+                    AbilityCost::EffectCost { effect } if matches!(**effect, Effect::FlipCoins { .. })
+                )),
+                "each leg flips a coin: {costs:?}"
+            );
+        }
+        other => panic!("expected the cumulative-upkeep payment prompt, got {other:?}"),
+    }
+    let seed = (0..100_000u64)
+        .find(|&seed| {
+            let mut rng = engine::types::game_state::GameRng::seed_from_u64(seed);
+            coins
+                .iter()
+                .all(|&won| rng.draw(RandomDraw::Outcome).random_bool(0.5) == won)
+        })
+        .expect("a seed yields the requested coins");
+    {
+        let state = runner.state_mut();
+        state.rng_seed = seed;
+        state.rng_word_pos = 0;
+        state.rng = engine::types::game_state::GameRng::seed_from_u64(seed);
+    }
+    let mut flips = Vec::new();
+    let mut record = |events: &[GameEvent], flips: &mut Vec<bool>| {
+        flips.extend(events.iter().filter_map(|event| match event {
+            GameEvent::CoinFlipped { player_id, won } if *player_id == P0 => Some(*won),
+            _ => None,
+        }));
+    };
+    let events = runner
+        .act(GameAction::PayUnlessCost { pay })
+        .expect("answering the upkeep cost is legal")
+        .events;
+    record(&events, &mut flips);
+    let mut keeps = keeps.iter();
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::CoinFlipKeepChoice { player, .. } => {
+                assert_eq!(player, P0, "the flipper keeps a coin");
+                GameAction::SelectCoinFlips {
+                    keep_indices: vec![*keeps.next().expect("a keep index per prompt")],
+                }
+            }
+            WaitingFor::TriggerTargetSelection { player, .. }
+            | WaitingFor::TargetSelection { player, .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Player(if player == P0 { P1 } else { P0 })),
+            },
+            // CR 603.3b: both coin-flip triggers wait together; their controller orders them.
+            WaitingFor::OrderTriggers { triggers, .. } => GameAction::OrderTriggers {
+                order: (0..triggers.len()).collect(),
+            },
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        let events = runner.act(action).expect("act").events;
+        record(&events, &mut flips);
+    }
+    assert!(keeps.next().is_none(), "every keep index was used");
+    let state = runner.state();
+    let obj = &state.objects[&minotaur];
+    (
+        obj.zone,
+        obj.counters.get(&CounterType::Age).copied().unwrap_or(0),
+        [
+            state.players[0].life,
+            state.players[1].life,
+            state.players[2].life,
+        ],
+        flips,
+    )
+}
+
+#[test]
+fn karplusan_minotaur_pays_one_flip_per_age_counter_and_each_flip_triggers() {
+    assert_eq!(
+        karplusan_upkeep(true, false, &[true, false], &[]),
+        (Zone::Battlefield, 2, [19, 19, 20], vec![true, false]),
+        "two flips: the win pings P1, the loss pings P0 by an opponent's choice"
+    );
+}
+
+#[test]
+fn karplusan_minotaur_unpaid_is_sacrificed_without_flipping() {
+    assert_eq!(
+        karplusan_upkeep(false, false, &[true, false], &[]),
+        (Zone::Graveyard, 0, [20, 20, 20], vec![]),
+        "declining sacrifices it and flips no coin"
+    );
+}
+
+#[test]
+fn karplusan_minotaur_under_krarks_thumb_keeps_one_coin_per_flip() {
+    // Four coins: the first doubled flip shows (lose, win) and keeps the win;
+    // the second shows (win, lose) and keeps the loss. Only kept flips happen.
+    assert_eq!(
+        karplusan_upkeep(true, true, &[false, true, true, false], &[1, 1]),
+        (Zone::Battlefield, 2, [19, 19, 20], vec![true, false]),
+        "each keep choice settles one flip and the payment resumes"
+    );
+}
+
+#[test]
+fn karplusan_minotaur_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Karplusan Minotaur",
+        &["Cumulative upkeep"],
+        &["Creature"],
+        &["Minotaur", "Warrior"],
+        KARPLUSAN_MINOTAUR,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

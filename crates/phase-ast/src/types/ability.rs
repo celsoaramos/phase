@@ -24653,6 +24653,19 @@ impl AbilityCost {
                 count,
                 target: TargetFilter::Controller | TargetFilter::OriginalController,
             } => !count.is_up_to(),
+            // CR 118.1 + CR 705.1: "Flip a coin" performed as a cost (Karplusan
+            // Minotaur's cumulative upkeep). Flipping asks the payer nothing; a
+            // Krark's Thumb keep choice (CR 614.1a) parks the payment. One coin
+            // per instruction: a repeated cost is a `Composite` of these.
+            Effect::FlipCoins {
+                flips:
+                    CoinFlipRun::Exactly {
+                        count: QuantityExpr::Fixed { value: 1 },
+                    },
+                win_effect: None,
+                lose_effect: None,
+                flipper: TargetFilter::Controller,
+            } => true,
             _ => false,
         }
     }
