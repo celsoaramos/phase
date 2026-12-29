@@ -2022,3 +2022,95 @@ fn gonti_reduces_only_spells_you_dont_own() {
     assert_eq!(gonti_spent(P2), 2);
     assert_eq!(gonti_spent(P0), 3, "a spell P0 owns is not reduced");
 }
+
+// ---------------------------------------------------------------------------
+// Grime Gorger
+// ---------------------------------------------------------------------------
+
+const GRIME_GORGER: &str = "Menace\n\
+Whenever this creature attacks, exile up to one card of each card type from defending player's \
+graveyard. Put a +1/+1 counter on this creature for each card exiled this way.";
+
+/// CR 508.5 + CR 205.2a: Grime Gorger attacking P1 offers only P1's graveyard,
+/// exiles at most one card of each card type, and gets a +1/+1 counter for
+/// each card exiled.
+#[test]
+fn grime_gorger_exiles_one_card_of_each_type_from_the_defenders_graveyard() {
+    use engine::types::CounterType;
+    let mut sc = GameScenario::new_n_player(3, 58);
+    sc.at_phase(Phase::PreCombatMain);
+    let gorger = sc
+        .add_creature_from_oracle(P0, "Grime Gorger", 3, 3, GRIME_GORGER)
+        .id();
+    let creature_a = sc.add_creature_to_graveyard(P1, "Criatura A", 1, 1).id();
+    let creature_b = sc.add_creature_to_graveyard(P1, "Criatura B", 1, 1).id();
+    let land = sc.add_land_to_graveyard(P1, "Terreno").id();
+    let instant = sc.add_spell_to_graveyard(P1, "Instantânea", true).id();
+    let foreign = sc.add_spell_to_graveyard(P2, "Feitiço de P2", false).id();
+    let mine = sc.add_creature_to_graveyard(P0, "Minha", 1, 1).id();
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&gorger)
+        .unwrap()
+        .summoning_sick = false;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(gorger, AttackTarget::Player(P1))])
+        .expect("Grime Gorger attacks");
+    let mut offered = None;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if offered.is_some() && runner.state().stack.is_empty() => {
+                break
+            }
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::ChooseFromZoneChoice { cards, .. } => {
+                offered = Some(cards.clone());
+                let rejected = runner.act(GameAction::SelectCards {
+                    cards: vec![creature_a, creature_b],
+                });
+                assert!(rejected.is_err(), "two creature cards share a card type");
+                act(
+                    &mut runner,
+                    GameAction::SelectCards {
+                        cards: vec![creature_a, land, instant],
+                    },
+                );
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(&mut runner, action);
+            }
+        }
+    }
+    let offered = offered.expect("the graveyard choice is offered");
+    for id in [creature_a, creature_b, land, instant] {
+        assert!(offered.contains(&id), "P1's card {id:?} is offered");
+    }
+    assert!(
+        !offered.contains(&foreign),
+        "P2 is not the defending player"
+    );
+    assert!(
+        !offered.contains(&mine),
+        "your own graveyard is not the defender's"
+    );
+    let state = runner.state();
+    for id in [creature_a, land, instant] {
+        assert_eq!(state.objects[&id].zone, Zone::Exile);
+    }
+    assert_eq!(state.objects[&creature_b].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&foreign].zone, Zone::Graveyard);
+    assert_eq!(
+        state.objects[&gorger]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied(),
+        Some(3)
+    );
+}

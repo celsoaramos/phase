@@ -54169,6 +54169,47 @@ fn suppression_ray_counter_keeps_parent_target_behind_its_choice() {
     assert_eq!(targets, vec![TargetFilter::ParentTarget]);
 }
 
+/// CR 508.5 + CR 205.2a: "exile up to one card of each card type from
+/// defending player's graveyard" (Grime Gorger) is one distinct-types choice
+/// over the cards the defending player owns.
+#[test]
+fn exile_up_to_one_card_of_each_card_type_from_defending_graveyard() {
+    let def = parse_effect_chain(
+        "Exile up to one card of each card type from defending player's graveyard.",
+        AbilityKind::Spell,
+    );
+    let Effect::ChooseFromZone {
+        zone,
+        zone_owner,
+        filter,
+        constraint,
+        up_to,
+        ..
+    } = &*def.effect
+    else {
+        panic!("expected ChooseFromZone, got {:?}", def.effect);
+    };
+    assert_eq!(*zone, Zone::Graveyard);
+    assert_eq!(*zone_owner, ZoneOwner::AllOwners);
+    assert!(*up_to);
+    assert!(matches!(
+        constraint,
+        Some(ChooseFromZoneConstraint::DistinctCardTypes { .. })
+    ));
+    assert!(
+        format!("{filter:?}").contains("DefendingPlayer"),
+        "{filter:?}"
+    );
+    let sub = def.sub_ability.as_ref().expect("the chosen cards move");
+    assert!(matches!(
+        &*sub.effect,
+        Effect::ChangeZone {
+            destination: Zone::Exile,
+            ..
+        }
+    ));
+}
+
 /// CR 701.20a + CR 608.2c: "Put an artifact card revealed this way into your
 /// hand and the rest into your graveyard" (Glint Raker) keeps one artifact of
 /// the revealed pile and mills the rest — for a fixed or an event-sized reveal.

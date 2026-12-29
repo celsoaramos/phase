@@ -14828,6 +14828,9 @@ fn permanent_type_categories() -> Vec<CoreType> {
 enum DistinctTypesPool {
     Revealed,
     YourGraveyard,
+    /// CR 508.5: the graveyard of the player the source is attacking (Grime
+    /// Gorger).
+    DefendingPlayersGraveyard,
 }
 
 /// CR 608.2c + CR 608.2d: "For each card type, you may put a card of that type
@@ -14840,29 +14843,51 @@ enum DistinctTypesPool {
 fn try_parse_distinct_card_types_from_revealed(tp: TextPair<'_>) -> Option<ParsedEffectClause> {
     type E<'a> = OracleError<'a>;
 
-    let (rest, categories) = preceded(
-        tag::<_, _, E>("for each "),
+    let categories_word = |i| {
         alt((
-            map(alt((tag("card types"), tag("card type"))), |_| {
-                all_core_type_categories()
-            }),
+            map(
+                alt((tag::<_, _, E>("card types"), tag("card type"))),
+                |_| all_core_type_categories(),
+            ),
             map(alt((tag("permanent types"), tag("permanent type"))), |_| {
                 permanent_type_categories()
             }),
-        )),
-    )
-    .parse(tp.lower)
-    .ok()?;
-    let (rest, _) = (
-        tag::<_, _, E>(", "),
-        alt((
-            recognize((tag("you may put "), nom_primitives::parse_article)),
-            tag("return up to one "),
-        )),
-        tag("card of that type from "),
-    )
-        .parse(rest)
-        .ok()?;
+        ))
+        .parse(i)
+    };
+    // Two heads name the same selection: the leading "For each card type, put
+    // a card of that type from …" (Atraxa) and the inline "exile up to one
+    // card of each card type from …" (Grime Gorger), whose verb is itself the
+    // destination.
+    let for_each_head = map(
+        (
+            preceded(tag::<_, _, E>("for each "), categories_word),
+            tag(", "),
+            alt((
+                recognize((tag("you may put "), nom_primitives::parse_article)),
+                tag("return up to one "),
+            )),
+            tag("card of that type from "),
+        ),
+        |(categories, ..)| (categories, None),
+    );
+    let of_each_head = map(
+        (
+            alt((
+                value(Some(Zone::Exile), tag::<_, _, E>("exile ")),
+                value(None, tag("return ")),
+            )),
+            // The chunk loop may already have peeled the "up to one" quantity
+            // off the clause text ("exile card of each card type from …").
+            opt(tag("up to one ")),
+            tag("card of each "),
+            categories_word,
+            tag(" from "),
+        ),
+        |(verb_destination, _, _, categories, _)| (categories, verb_destination),
+    );
+    let (rest, (categories, verb_destination)) =
+        alt((for_each_head, of_each_head)).parse(tp.lower).ok()?;
     let (rest, pool) = alt((
         value(
             DistinctTypesPool::Revealed,
@@ -14872,21 +14897,29 @@ fn try_parse_distinct_card_types_from_revealed(tp: TextPair<'_>) -> Option<Parse
             ),
         ),
         value(DistinctTypesPool::YourGraveyard, tag("your graveyard")),
-    ))
-    .parse(rest)
-    .ok()?;
-    let (rest, destination) = alt((
-        value(Zone::Hand, tag::<_, _, E>(" into your hand")),
         value(
-            Zone::Battlefield,
-            preceded(
-                alt((tag::<_, _, E>(" to "), tag(" onto "))),
-                tag("the battlefield"),
-            ),
+            DistinctTypesPool::DefendingPlayersGraveyard,
+            tag("defending player's graveyard"),
         ),
     ))
     .parse(rest)
     .ok()?;
+    let (rest, destination) = match verb_destination {
+        Some(zone) => (rest, zone),
+        None => alt((
+            value(Zone::Hand, tag::<_, _, E>(" into your hand")),
+            value(
+                Zone::Battlefield,
+                preceded(
+                    alt((tag::<_, _, E>(" to "), tag(" onto "))),
+                    tag("the battlefield"),
+                ),
+            ),
+        ))
+        .parse(rest)
+        .ok()?,
+    };
+    let rest = rest.trim_end_matches('.');
     if !rest.trim().is_empty() {
         return None;
     }
@@ -14898,10 +14931,27 @@ fn try_parse_distinct_card_types_from_revealed(tp: TextPair<'_>) -> Option<Parse
             Zone::Library,
             crate::types::ability::ZoneChoiceCandidateSource::Legacy,
         ),
-        DistinctTypesPool::YourGraveyard => (
+        DistinctTypesPool::YourGraveyard | DistinctTypesPool::DefendingPlayersGraveyard => (
             Zone::Graveyard,
             crate::types::ability::ZoneChoiceCandidateSource::Direct,
         ),
+    };
+    // CR 508.5 + CR 404.1: the defending player's graveyard is scanned across
+    // every graveyard and narrowed to the cards that player owns.
+    let (zone_owner, filter) = match pool {
+        DistinctTypesPool::DefendingPlayersGraveyard => (
+            crate::types::ability::ZoneOwner::AllOwners,
+            Some(TargetFilter::Typed(TypedFilter::card().properties(vec![
+                crate::types::ability::FilterProp::Owned {
+                    controller: ControllerRef::DefendingPlayer {
+                        reading: crate::types::ability::AttackRelationReading::Current,
+                    },
+                },
+            ]))),
+        ),
+        DistinctTypesPool::Revealed | DistinctTypesPool::YourGraveyard => {
+            (crate::types::ability::ZoneOwner::Controller, None)
+        }
     };
 
     Some(ParsedEffectClause {
@@ -14915,8 +14965,8 @@ fn try_parse_distinct_card_types_from_revealed(tp: TextPair<'_>) -> Option<Parse
             count: categories.len() as u32,
             zone,
             additional_zones: Vec::new(),
-            zone_owner: crate::types::ability::ZoneOwner::Controller,
-            filter: None,
+            zone_owner,
+            filter,
             chooser: crate::types::ability::Chooser::Controller.into(),
             candidate_source,
             reciprocal_role: None,
@@ -15678,6 +15728,14 @@ pub(super) fn try_parse_each_player_gains_all_from_chosen_neighbor(
     }))
 }
 
+/// The whole-clause distinct-types selection ([`try_parse_distinct_card_types_from_revealed`])
+/// read off the clause text, boxed so the caller's frame holds only a pointer.
+#[inline(never)]
+fn distinct_card_types_clause_boxed(text: &str) -> Option<Box<ParsedEffectClause>> {
+    let lower = text.to_ascii_lowercase();
+    try_parse_distinct_card_types_from_revealed(TextPair::new(text, &lower)).map(Box::new)
+}
+
 fn parse_effect_clause_with_damage_context_inner(
     text: &str,
     ctx: &mut ParseContext,
@@ -15702,6 +15760,15 @@ fn parse_effect_clause_with_damage_context_inner(
     // one target per color, and assembly attaches the color constraint.
     // Kept to one `ParsedEffectClause` slot: this frame sits on every clause
     // parse's recursion path, so a second slot costs stack on every card.
+    // CR 608.2c + CR 205.2a: "exile up to one card of each card type from
+    // defending player's graveyard" (Grime Gorger) names no target, so it is not
+    // the per-member target frame below: it is one distinct-types selection
+    // read whole, before that frame strips its qualifier.
+    // Boxed through a non-inlined helper: this frame sits on every clause
+    // parse's recursion path, so it holds only a pointer.
+    if let Some(clause) = distinct_card_types_clause_boxed(text) {
+        return *clause;
+    }
     if let Some((stripped, ceiling)) = lower::strip_per_member_target_frame(text) {
         let mut clause = parse_effect_clause_with_damage_context(&stripped, ctx, damage_context);
         if clause.multi_target.is_some() {
