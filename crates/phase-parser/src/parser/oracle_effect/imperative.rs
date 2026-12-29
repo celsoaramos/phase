@@ -6701,6 +6701,7 @@ fn parse_hand_reveal_target_and_card_filter(
     }
 
     // CR 701.20a: "reveal a card from your hand" / "reveal an [type] card from ..."
+    // — "in your hand" is the same hand phrase (Retraced Image).
     let Ok((after_article, _)) =
         alt((tag::<_, _, OracleError<'_>>("a "), tag("an "))).parse(after_reveal_lower)
     else {
@@ -6710,7 +6711,12 @@ fn parse_hand_reveal_target_and_card_filter(
             ObjectSelectionCardinality::SINGLE,
         );
     };
-    if let Ok((hand_phrase, _)) = tag::<_, _, OracleError<'_>>("card from ").parse(after_article) {
+    if let Ok((hand_phrase, _)) = preceded(
+        tag::<_, _, OracleError<'_>>("card "),
+        alt((tag("from "), tag("in "))),
+    )
+    .parse(after_article)
+    {
         let target = parse_hand_possessive_target(hand_phrase)
             .map(|(_, target)| resolve_scoped_hand_owner(target, ctx))
             .unwrap_or(TargetFilter::Any);

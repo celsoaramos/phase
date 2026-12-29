@@ -129844,3 +129844,40 @@ fn fixed_damage_to_each_opponent_keeps_the_relative_clause() {
         "{player_filter:?}"
     );
 }
+
+/// CR 701.20a + CR 201.2a + CR 608.2c: Retraced Image — "a card in your hand"
+/// is the controller's hand reveal, and the trailing same-name rider gates the
+/// put on the revealed card.
+#[test]
+fn reveal_a_card_in_your_hand_then_put_it_if_same_name_as_a_permanent() {
+    let def = parse_effect_chain(
+        "Reveal a card in your hand, then put that card onto the battlefield if it has the \
+         same name as a permanent.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(
+            &*def.effect,
+            Effect::RevealHand {
+                target: TargetFilter::Controller,
+                card_filter: TargetFilter::Any,
+                ..
+            }
+        ),
+        "{:?}",
+        def.effect
+    );
+    let sub = def.sub_ability.as_deref().expect("put clause");
+    assert!(matches!(&*sub.effect, Effect::ChangeZone { .. }), "{sub:?}");
+    assert!(
+        matches!(
+            sub.condition,
+            Some(AbilityCondition::RevealedHasCardType {
+                subtype_filter: Some(_),
+                ..
+            })
+        ),
+        "{:?}",
+        sub.condition
+    );
+}

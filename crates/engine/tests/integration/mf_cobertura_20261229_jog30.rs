@@ -1160,3 +1160,53 @@ fn strandcatcher_draws_after_three_cards_milled() {
         0
     );
 }
+
+// ---------------------------------------------------------------------------
+// Retraced Image
+// ---------------------------------------------------------------------------
+
+const RETRACED_IMAGE: &str = "Reveal a card in your hand, then put that card onto the battlefield \
+if it has the same name as a permanent.";
+
+/// Three players. P2 controls a creature named "Urso". P0's hand holds a
+/// creature card named `revealed_name` (and another card); P0 casts Retraced
+/// Image and reveals it. Returns whether it ended on the battlefield.
+fn retraced_image(revealed_name: &str) -> bool {
+    use engine::types::mana::ManaCost;
+    let mut sc = GameScenario::new_n_player(3, 61);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature(P2, "Urso", 2, 2);
+    let card = sc.add_creature_to_hand(P0, revealed_name, 2, 2).id();
+    sc.add_spell_to_hand(P0, "Outra", true);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Retraced Image", false, RETRACED_IMAGE)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    runner.cast(spell).commit();
+    for _ in 0..10 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::RevealChoice { cards, .. } => {
+                assert!(cards.contains(&card), "the creature card can be revealed");
+                act(&mut runner, GameAction::SelectCards { cards: vec![card] });
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            other => panic!("retraced image: {other:?}"),
+        }
+    }
+    let state = runner.state();
+    state.battlefield.contains(&card) && state.objects[&card].controller == P0
+}
+
+/// CR 201.2a + CR 608.2c: the revealed card enters only if a permanent has
+/// its name.
+#[test]
+fn retraced_image_puts_a_card_named_like_a_permanent() {
+    assert!(
+        retraced_image("Urso"),
+        "another player's Urso shares the name"
+    );
+    // Control: no permanent is named like the revealed card.
+    assert!(!retraced_image("Lobo"), "no permanent named Lobo");
+}
