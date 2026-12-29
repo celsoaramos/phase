@@ -147,13 +147,14 @@ pub(crate) fn parse_animation_spec(text: &str, _ctx: &mut ParseContext) -> Optio
         rest = after_colors;
     }
 
-    let (parsed_supertypes, types) = parse_animation_type_parts(
+    let (parsed_supertypes, types, card_types) = parse_animation_type_parts(
         rest,
         spec.power.is_some()
             || spec.toughness.is_some()
             || spec.dynamic_power.is_some()
             || spec.dynamic_toughness.is_some(),
     );
+    spec.card_types = card_types;
     for supertype in parsed_supertypes {
         if !spec.supertypes.contains(&supertype) {
             spec.supertypes.push(supertype);
@@ -301,9 +302,12 @@ pub(in crate::parser) fn replace_added_card_types(
 /// `RemoveAllSubtypes` for each affected subtype set before its first
 /// `AddSubtype`.
 ///
-/// CR 205.1a: A nonadditive grant of Artifact as the sole core type together
-/// with an artifact subtype replaces the permanent's card types with Artifact.
-/// Other core-type grants in this wrapper use `AddType`.
+/// CR 205.1a: a nonadditive grant of card types sets them: "becomes a 4/4
+/// Serpent creature" leaves an enchantment only a creature, and "becomes a
+/// Treasure artifact" leaves a creature only an artifact. CR 205.1b: an
+/// "artifact creature" grant (with or without creature types) keeps every
+/// prior card type, so it stays additive (`AddType`). Callers pass
+/// `is_additive` for "in addition to its other types" and "that's still a …".
 pub(crate) fn animation_modifications_with_replacement(
     spec: &AnimationSpec,
     is_additive: bool,
@@ -315,11 +319,13 @@ pub(crate) fn animation_modifications_with_replacement(
         return base;
     }
 
-    let replaces_card_types = added_card_types(&base).eq([CoreType::Artifact])
-        && base.iter().any(|modification| {
-            matches!(modification, ContinuousModification::AddSubtype { subtype }
-                if noncreature_subtype_set(subtype) == Some(SubtypeSet::Artifact))
-        });
+    // CR 205.1b: "[creature types] artifact creature" retains the prior card
+    // types; every other named card-type set replaces them (CR 205.1a).
+    let granted: Vec<CoreType> = added_card_types(&base).collect();
+    let artifact_creature =
+        granted.contains(&CoreType::Artifact) && granted.contains(&CoreType::Creature);
+    let replaces_card_types =
+        spec.card_types == AnimationCardTypes::Stated && !granted.is_empty() && !artifact_creature;
 
     let mut out = Vec::with_capacity(base.len() + 1);
     let mut removed_sets: Vec<SubtypeSet> = Vec::new();
@@ -904,6 +910,17 @@ pub(crate) fn has_in_addition_to_other_types(text: &str) -> bool {
     locate_in_addition_other_types_marker(&lower).is_ok()
 }
 
+/// CR 205.1b: the text keeps the object's prior card types, either with "in
+/// addition to its other types" or with a "still a <type>" rider ("that's
+/// still a land", "that are still lands"). Without either, a "becomes a
+/// [type]" effect sets the card types (CR 205.1a).
+pub(crate) fn retains_prior_card_types(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    locate_in_addition_other_types_marker(&lower).is_ok()
+        || nom_primitives::scan_contains(&lower, "still a")
+        || nom_primitives::scan_contains(&lower, "still lands")
+}
+
 /// CR 205.1a + CR 205.2 + CR 205.3 + CR 613.1c: Decompose a "becomes a
 /// [subtype]* [core-type]+ [in addition to its other types]?" descriptor into
 /// a list of typed `ContinuousModification`s.
@@ -989,17 +1006,20 @@ pub(crate) fn parse_becomes_type_modifications(
 /// This prevents misparses like *"this creature becomes a Dragon, gets +5/+3,
 /// and gains flying"* from sweeping `Gets`, `And`, `Gains`, `Flying` in as
 /// AddSubtype modifications — a common coverage false-positive pattern.
-fn parse_animation_type_parts(text: &str, infer_creature: bool) -> (Vec<Supertype>, Vec<String>) {
+fn parse_animation_type_parts(
+    text: &str,
+    infer_creature: bool,
+) -> (Vec<Supertype>, Vec<String>, AnimationCardTypes) {
     let descriptor = text.trim().trim_end_matches(',').trim();
     if descriptor.is_empty() {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), AnimationCardTypes::Unstated);
     }
 
     // See parse_becomes_type_modifications for the same forward-parse pattern.
     // oracle_nom/PATTERNS.md ("Optional trailing clause after a token sequence").
     let tokens = match try_parse_type_sequence_with_suffix(descriptor) {
         Some(tokens) => tokens,
-        None => return (Vec::new(), Vec::new()),
+        None => return (Vec::new(), Vec::new(), AnimationCardTypes::Unstated),
     };
 
     let mut supertypes = Vec::new();
@@ -1018,8 +1038,13 @@ fn parse_animation_type_parts(text: &str, infer_creature: bool) -> (Vec<Supertyp
     }
 
     if core_types.is_empty() && subtypes.is_empty() {
-        return (supertypes, Vec::new());
+        return (supertypes, Vec::new(), AnimationCardTypes::Unstated);
     }
+    let card_types = if core_types.is_empty() {
+        AnimationCardTypes::Unstated
+    } else {
+        AnimationCardTypes::Stated
+    };
     // CR 205.3 + CR 301.7: a P/T with no stated card type makes the object a
     // creature only when its subtypes are creature types. A subtype that the
     // card-type rules assign to another type (Vehicle, Treasure, Equipment)
@@ -1037,7 +1062,7 @@ fn parse_animation_type_parts(text: &str, infer_creature: bool) -> (Vec<Supertyp
     for subtype in subtypes {
         push_unique_string(&mut types, subtype);
     }
-    (supertypes, types)
+    (supertypes, types, card_types)
 }
 
 /// Classify one member of an animation grant list: "all creature types" is
@@ -1606,6 +1631,36 @@ mod test_den_bugbear {
         );
     }
 
+    /// CR 205.1a: a nonadditive "becomes a 4/4 Serpent creature" sets the card
+    /// types to exactly creature (an enchantment stops being one). CR 205.1b:
+    /// a "still a land" rider or "in addition to its other types" keeps them.
+    #[test]
+    fn become_typed_creature_sets_card_types_unless_retained() {
+        use crate::types::ability::ContinuousModification as CM;
+        use crate::types::card_type::CoreType;
+
+        let spec = parse_animation_spec("a 4/4 Serpent creature", &mut ParseContext::default())
+            .expect("typed creature animation should parse");
+        let mods = animation_modifications_with_replacement(&spec, false);
+        assert!(
+            mods.iter().any(|m| matches!(
+                m,
+                CM::SetCardTypes { core_types } if core_types == &[CoreType::Creature]
+            )),
+            "expected SetCardTypes([Creature]), got {mods:?}"
+        );
+        assert!(!mods.iter().any(|m| matches!(m, CM::AddType { .. })));
+
+        for retained in [
+            "a 0/0 creature with haste that's still a land",
+            "2/2 creatures that are still lands",
+            "a 4/4 Serpent creature in addition to its other types",
+        ] {
+            assert!(retains_prior_card_types(retained), "{retained}");
+        }
+        assert!(!retains_prior_card_types("a 4/4 Serpent creature"));
+    }
+
     #[test]
     fn become_artifact_creature_stays_additive() {
         // CR 205.1b: "becomes an artifact creature" is additive (gains artifact,
@@ -1702,7 +1757,7 @@ mod test_den_bugbear {
     /// captured.
     #[test]
     fn animation_types_captures_supertypes_without_halting_sequence() {
-        let (supertypes, types) = parse_animation_type_parts("legendary Angel creature", false);
+        let (supertypes, types, _) = parse_animation_type_parts("legendary Angel creature", false);
         assert_eq!(supertypes, vec![Supertype::Legendary]);
         assert_eq!(types, vec!["Creature", "Angel"]);
 
@@ -1710,12 +1765,12 @@ mod test_den_bugbear {
             parse_animation_type_parts("legendary Angel creature", false).1,
             vec!["Creature", "Angel"]
         );
-        let (supertypes, types) = parse_animation_type_parts("basic Forest", false);
+        let (supertypes, types, _) = parse_animation_type_parts("basic Forest", false);
         assert_eq!(supertypes, vec![Supertype::Basic]);
         assert_eq!(types, vec!["Forest"]);
 
         // Supertype between core type and subtype must not halt.
-        let (supertypes, types) = parse_animation_type_parts("snow Creature Elemental", false);
+        let (supertypes, types, _) = parse_animation_type_parts("snow Creature Elemental", false);
         assert_eq!(supertypes, vec![Supertype::Snow]);
         assert_eq!(types, vec!["Creature", "Elemental"]);
         assert_eq!(

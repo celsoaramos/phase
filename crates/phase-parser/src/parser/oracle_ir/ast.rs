@@ -175,8 +175,25 @@ pub(crate) struct AnimationSpec {
     /// once where the list is split (`classify_animation_grant`).
     pub(crate) grants: Vec<AnimationGrant>,
     pub(crate) types: Vec<String>,
+    /// CR 205.1a: whether `types` names a card type the text wrote ("becomes
+    /// a 4/4 Serpent creature") or only one inferred from creature subtypes
+    /// ("becomes a Kithkin Spirit with base power and toughness 2/2"). Only a
+    /// written card type replaces the object's card types.
+    #[serde(skip)]
+    pub(crate) card_types: AnimationCardTypes,
     pub(crate) supertypes: Vec<crate::types::card_type::Supertype>,
     pub(crate) remove_all_abilities: bool,
+}
+
+/// CR 205.1a: how an animation's card type is given. See
+/// [`AnimationSpec::card_types`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum AnimationCardTypes {
+    /// No card type is written; any creature type implies creature.
+    #[default]
+    Unstated,
+    /// The text names one or more card types.
+    Stated,
 }
 
 /// One member of an animation's grant list ("with vigilance and all creature
@@ -667,7 +684,11 @@ pub(crate) enum ContinuationAst {
     /// CR 702.170c-d: "It/that card/they become plotted" after an exile effect.
     BecomesPlotted,
     /// CR 702.143d: "It/that card/they become foretold" after an exile effect.
-    BecomesForetold,
+    /// `cost` is the foretell cost the effect gives the card ("Its foretell
+    /// cost is its mana cost reduced by {2}." — Ethereal Valkyrie), a
+    /// self-referential placeholder concretized against the exiled card when
+    /// the grant resolves; `None` leaves the card's own Foretell cost.
+    BecomesForetold { cost: Option<ManaCost> },
     /// CR 701.20a + CR 701.20e + CR 608.2c: "Put all other cards revealed this
     /// way into exile" (or hand / randomized library) — the complement of a
     /// REVEAL instruction's selection, named separately from that instruction
@@ -3842,6 +3863,7 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }

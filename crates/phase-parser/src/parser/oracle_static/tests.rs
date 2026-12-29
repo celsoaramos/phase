@@ -6341,8 +6341,9 @@ fn life_and_limb_real_text_dual_subject_animation() {
 // CR 205.1a vs CR 205.1b: compound-subject animation splits across two handlers.
 // Additive predicates ("in addition to their other types") route to
 // `parse_compound_all_subjects_type_change`; bare "are <P/T> <type> creatures"
-// compounds route to `parse_compound_all_subjects_type_replacement` with subtype
-// replacement semantics (RemoveAllSubtypes + AddSubtype).
+// compounds route to `parse_compound_all_subjects_type_replacement` with type
+// and subtype replacement semantics (SetCardTypes + RemoveAllSubtypes +
+// AddSubtype).
 #[test]
 fn compound_subject_animation_replacement_predicate() {
     use crate::types::card_type::{CoreType, SubtypeSet};
@@ -6378,8 +6379,9 @@ fn compound_subject_animation_replacement_predicate() {
         CM::RemoveAllSubtypes {
             set: SubtypeSet::Creature,
         },
-        CM::AddType {
-            core_type: CoreType::Creature,
+        // CR 205.1a: "are 2/2 Zombie creatures" sets the card types.
+        CM::SetCardTypes {
+            core_types: vec![CoreType::Creature],
         },
         CM::AddSubtype {
             subtype: "Zombie".to_string(),
@@ -35902,21 +35904,19 @@ fn top_of_library_cast_permission_once_per_turn_disjunctive() {
     assert_historic_land_or_card_disjunction(&affected);
 }
 
-/// CR 207.2c + CR 601.1a + CR 603.12: The Fourth Doctor — the full card must
-/// parse with no Unimplemented ability, the look-at-top static, the
-/// once-per-turn disjunctive top-of-library permission, and exactly one
-/// `TriggerMode::Unknown` gap marker for the reflexive "When you do" rider.
+/// CR 207.2c + CR 601.1a + CR 607.2h: The Fourth Doctor — the full card must
+/// parse with no Unimplemented ability, the look-at-top static, and the
+/// once-per-turn disjunctive top-of-library permission carrying its linked
+/// "When you do" trigger.
 ///
-/// The rider is deferred (honest unsupported gap) rather than emitted as a
-/// rules-incorrect `PlayCard` trigger: a global PlayCard trigger cannot
-/// distinguish which permission authorized each play (CR 603.12 provenance
-/// limitation), so it would fire even when a different top-of-library
-/// permission authorized the play. The Unknown trigger keeps the gap visible
-/// in coverage until the casting/land-play pipeline gains provenance tracking.
+/// The trigger rides on the permission rather than standing as a global
+/// `PlayCard` trigger: a global trigger cannot tell which permission
+/// authorized a play, so it would fire even when a different top-of-library
+/// permission did. The engine queues the rider where a play spends this
+/// permission.
 #[test]
 fn the_fourth_doctor_full_card_parse() {
     use crate::parser::oracle::parse_oracle_text;
-    use crate::types::triggers::TriggerMode;
 
     let text = "You may look at the top card of your library any time.\n\
                 Would You Like A...? — Once each turn, you may play a historic land or cast a \
@@ -35961,11 +35961,17 @@ fn the_fourth_doctor_full_card_parse() {
             play_mode,
             frequency,
             alt_cost,
+            when_used,
             ..
         } => {
             assert_eq!(*play_mode, CardPlayMode::Play);
             assert_eq!(*frequency, CastFrequency::OncePerTurn);
             assert!(alt_cost.is_none());
+            let rider = when_used.as_deref().expect("linked When you do trigger");
+            assert!(
+                matches!(&*rider.effect, Effect::Token { name, .. } if name == "Food"),
+                "expected a Food token rider, got {rider:?}"
+            );
         }
         other => panic!("expected TopOfLibraryCastPermission, got {other:?}"),
     }
@@ -35975,21 +35981,11 @@ fn the_fourth_doctor_full_card_parse() {
         .expect("permission affected set");
     assert_historic_land_or_card_disjunction(&affected);
 
-    // The reflexive "When you do" rider is an honest TriggerMode::Unknown gap —
-    // the rider cannot be correctly scoped until the engine records permission
-    // provenance (CR 603.12). Coverage will show this gap; a follow-up can
-    // promote it to a real trigger once the provenance seam exists.
-    assert_eq!(
-        parsed.triggers.len(),
-        1,
-        "expected exactly one trigger (Unknown gap marker for rider), got {:?}",
-        parsed.triggers
-    );
-    let trigger = &parsed.triggers[0];
+    // The rider rides on the permission, so no separate trigger remains.
     assert!(
-        matches!(trigger.mode, TriggerMode::Unknown(_)),
-        "expected TriggerMode::Unknown (deferred rider gap), got {:?}",
-        trigger.mode
+        parsed.triggers.is_empty(),
+        "expected no separate trigger, got {:?}",
+        parsed.triggers
     );
 }
 
@@ -39265,6 +39261,7 @@ fn top_of_library_frequency_display_roundtrip() {
         alt_cost: None,
         enters_modifications: Default::default(),
         enters_with_counter: None,
+        when_used: None,
     };
     let once = StaticMode::TopOfLibraryCastPermission {
         library: crate::types::ability::ControllerRef::You,
@@ -39274,6 +39271,7 @@ fn top_of_library_frequency_display_roundtrip() {
         alt_cost: None,
         enters_modifications: Default::default(),
         enters_with_counter: None,
+        when_used: None,
     };
     // Unlimited keeps the historical compact form (no freq= segment).
     assert_eq!(unlimited.to_string(), "TopOfLibraryCastPermission(Cast)");
@@ -39502,6 +39500,7 @@ fn top_of_library_gains_rider_serde_round_trip() {
             duration: Some(Box::new(Duration::UntilEndOfTurn)),
         },
         enters_with_counter: None,
+        when_used: None,
     };
     let encoded = serde_json::to_value(&with_rider).unwrap();
     assert_eq!(
@@ -39517,6 +39516,7 @@ fn top_of_library_gains_rider_serde_round_trip() {
         alt_cost: None,
         enters_modifications: Default::default(),
         enters_with_counter: None,
+        when_used: None,
     };
     let encoded = serde_json::to_value(&without_rider).unwrap();
     // Reach guard: the variant payload object is where the key would live.
@@ -49261,4 +49261,121 @@ fn static_any_player_may_pay_to_ignore_this_effect_carries_the_permission() {
     assert!(control.is_empty(), "{control:?}");
     let bare = parse_static_line_multi("Players can't search libraries.");
     assert!(bare.iter().all(|def| def.ignore_permission.is_none()));
+}
+
+/// CR 406.2 + CR 305.1 + CR 609.4b: Haldan, Avid Arcanist — "cards you exiled
+/// that have fetch counters on them" carries no zone anchor; the exiling-player
+/// prop implies exile. "play lands and cast noncreature spells" narrows the pool
+/// to land-or-noncreature cards, and the any-color spend rider is kept.
+#[test]
+fn counter_linked_permission_reads_cards_you_exiled() {
+    let text = "You may play lands and cast noncreature spells from among cards you exiled that have fetch counters on them, and you may spend mana as though it were mana of any color to cast those spells.";
+    let def = try_parse_counter_linked_exile_play_permission(text, &text.to_lowercase())
+        .expect("Haldan's permission parses");
+    let StaticMode::ExileCastPermission {
+        play_mode,
+        pool,
+        mana_spend_permission,
+        ..
+    } = &def.mode
+    else {
+        panic!("expected an exile-cast permission, got {:?}", def.mode);
+    };
+    assert_eq!(*play_mode, CardPlayMode::Play);
+    assert_eq!(
+        *pool,
+        ExileCardPool::CounterLinked {
+            matcher: CounterMatch::OfType(CounterType::Generic("fetch".to_string())),
+        }
+    );
+    assert_eq!(
+        *mana_spend_permission,
+        Some(crate::types::ability::ManaSpendPermission::AnyColor)
+    );
+    let Some(TargetFilter::Typed(typed)) = &def.affected else {
+        panic!("typed affected filter, got {:?}", def.affected);
+    };
+    assert!(typed.type_filters.contains(&TypeFilter::AnyOf(vec![
+        TypeFilter::Land,
+        TypeFilter::Non(Box::new(TypeFilter::Creature)),
+    ])));
+    assert!(typed.properties.contains(&FilterProp::ExiledBy {
+        controller: ControllerRef::You,
+    }));
+}
+
+/// Control: without a zone anchor and without "you exiled", nothing says the
+/// cards are in exile — the permission declines instead of widening.
+#[test]
+fn counter_linked_permission_without_exile_evidence_declines() {
+    let text = "You may play lands and cast noncreature spells from among cards you own that have fetch counters on them.";
+    assert!(try_parse_counter_linked_exile_play_permission(text, &text.to_lowercase()).is_none());
+}
+
+/// CR 302.6 + CR 702.10b: Chaos Lord's "can attack as though it had haste
+/// unless it entered this turn" grants haste gated on NOT having entered this
+/// turn; the bare form (Instill Energy's enchanted-creature line) is ungated.
+#[test]
+fn haste_attack_static_carries_its_unless_gate() {
+    let def = super::evasion::parse_haste_attack_static(
+        "~ can attack as though it had haste unless it entered this turn.",
+    )
+    .expect("the gated haste line must parse");
+    assert_eq!(def.affected, Some(TargetFilter::SelfRef));
+    assert_eq!(
+        def.modifications,
+        vec![ContinuousModification::AddKeyword {
+            keyword: Keyword::Haste,
+        }]
+    );
+    assert_eq!(
+        def.condition,
+        Some(StaticCondition::Not {
+            condition: Box::new(StaticCondition::SourceEnteredThisTurn),
+        })
+    );
+    let bare = super::evasion::parse_haste_attack_static("~ can attack as though it had haste.")
+        .expect("the bare haste line must parse");
+    assert_eq!(bare.condition, None);
+    // An untyped gate fails closed rather than granting haste unconditionally.
+    assert!(super::evasion::parse_haste_attack_static(
+        "~ can attack as though it had haste unless a random unrecognized condition."
+    )
+    .is_none());
+}
+
+/// CR 508.1d + CR 303.4: "All creatures attack enchanted creature's controller
+/// each combat if able" (Public Enemy) grants each creature a required-defender
+/// mode whose class is the controller of the Aura's host; a self subject keeps
+/// the static's own mode.
+#[test]
+fn forced_attack_on_the_attached_hosts_controller_is_granted_to_the_class() {
+    let def = super::evasion::parse_forced_attack_defender_static(
+        "All creatures attack enchanted creature's controller each combat if able.",
+    )
+    .expect("the attached-host defender must parse");
+    let host_controller = PlayerFilter::ControlsCount {
+        relation: PlayerRelation::All,
+        filter: TargetFilter::Typed(
+            TypedFilter::creature().properties(vec![FilterProp::EnchantedBy]),
+        ),
+        comparator: Comparator::GE,
+        count: Box::new(QuantityExpr::Fixed { value: 1 }),
+    };
+    assert_eq!(
+        def.modifications,
+        vec![ContinuousModification::AddStaticMode {
+            mode: StaticMode::MustAttackDefender {
+                defender: RequiredDefender::Matching {
+                    filter: host_controller,
+                },
+            },
+        }]
+    );
+    let own = super::evasion::parse_forced_attack_defender_static(
+        "~ attacks equipped creature's controller each combat if able.",
+    )
+    .expect("the self form must parse");
+    assert_eq!(own.affected, Some(TargetFilter::SelfRef));
+    assert!(matches!(own.mode, StaticMode::MustAttackDefender { .. }));
 }

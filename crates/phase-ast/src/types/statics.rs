@@ -7,7 +7,7 @@ use strum::EnumCount;
 
 use super::ability::{
     AbilityCost, AbilityTag, CardPlayMode, CastTimingPermission, ControllerRef, CostCategory,
-    ManaSpendPermission, PlayerFilter, QuantityExpr, QuantityRef, TargetFilter,
+    ManaSpendPermission, ObjectProperty, PlayerFilter, QuantityExpr, QuantityRef, TargetFilter,
 };
 use super::event_kinds::ActivatedAbilityKind;
 use super::identifiers::ObjectIncarnationRef;
@@ -306,6 +306,12 @@ pub enum CastFrequency {
     /// planeswalkers, and battles each have an independent per-turn slot tracked
     /// by `(source_id, CoreType)` in `graveyard_cast_permissions_used_per_type`.
     OncePerTurnPerPermanentType,
+    /// CR 305.1 + CR 601.2a: One land play AND one spell cast per turn from
+    /// this source — Coram, the Undertaker ("you may play a land and cast a
+    /// spell from among …"). Two independent slots: a land play spends the
+    /// source's `CoreType::Land` slot (the per-permanent-type ledger), a spell
+    /// cast spends its once-per-turn slot, so neither use blocks the other.
+    OncePerTurnLandAndSpell,
 }
 
 impl CastFrequency {
@@ -377,6 +383,7 @@ impl fmt::Display for CastFrequency {
             CastFrequency::OncePerTurnPerPermanentType => {
                 write!(f, "once_per_turn_per_permanent_type")
             }
+            CastFrequency::OncePerTurnLandAndSpell => write!(f, "once_per_turn_land_and_spell"),
         }
     }
 }
@@ -389,6 +396,7 @@ impl FromStr for CastFrequency {
             "unlimited" => Ok(CastFrequency::Unlimited),
             "once_per_turn" => Ok(CastFrequency::OncePerTurn),
             "once_per_turn_per_permanent_type" => Ok(CastFrequency::OncePerTurnPerPermanentType),
+            "once_per_turn_land_and_spell" => Ok(CastFrequency::OncePerTurnLandAndSpell),
             // CR 601.2a: Legacy bool-encoded wire format from pre-CastFrequency
             // migration — "true" meant once_per_turn, "false" meant unlimited.
             "true" => Ok(CastFrequency::OncePerTurn),
@@ -2044,6 +2052,14 @@ pub enum StaticMode {
         /// and registered at finalization when the elected spell matches the gate.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         enters_with_counter: Option<crate::types::ability::PendingEntersCounter>,
+        /// CR 607.2h + CR 603.2: "When you do, <effect>" printed in the same
+        /// paragraph as the permission (The Fourth Doctor). The triggered
+        /// ability is linked to this permission, so it triggers only when a
+        /// land is played or a spell is cast through it. Latched at
+        /// announcement beside the other riders and queued where the play
+        /// spends the permission.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        when_used: Option<Box<crate::types::ability::AbilityDefinition>>,
     },
     /// CR 702.170a + CR 702.170f: GRANT half of plot-from-library — "The top
     /// card of your library has plot." The top card of the controller's library
@@ -2611,6 +2627,13 @@ pub enum StaticMode {
     /// duration, so it self-expires (CR 611.2b) exactly when the source untaps or
     /// leaves the battlefield (CR 110.5d).
     CantPhaseIn,
+    /// CR 702.26a + CR 101.2: A continuous restriction that prevents the named
+    /// permanent from phasing out — the mirror of [`StaticMode::CantPhaseIn`]
+    /// (Spatial Binding: "Until your next upkeep, target permanent can't phase
+    /// out"; Ertai's Familiar). Consulted by `phase_out_object`, the single
+    /// phase-out authority, so it overrides both the untap-step phasing
+    /// turn-based action (CR 702.26a) and an explicit "phase out" effect.
+    CantPhaseOut,
     /// CR 702.122a / CR 702.171a / CR 702.184c: This creature contributes to a
     /// crew/saddle/station cost as though its power were modified (Reckoner
     /// Bankbuster: "as though its power were 2 greater") or using its toughness
@@ -2624,6 +2647,19 @@ pub enum StaticMode {
     /// of the library belonging to the player named by `library`.
     MayLookAtTopOfLibrary {
         library: ControllerRef,
+    },
+    /// CR 604.1 + CR 607.2e + CR 400.7: "Note the [property] of each [card] as
+    /// it's put into [zone]" (Bell Borca, Spectral Sergeant). While the source
+    /// is on the battlefield with this ability functioning, each object matched
+    /// by `StaticDefinition::affected` that is put into `zone` has its
+    /// `property` — read as the object exists in `zone` — noted for the source.
+    /// The source's linked ability ("the greatest number noted for it this
+    /// turn") reads those notes through `QuantityRef::NotedForSourceThisTurn`.
+    /// The notes belong to that battlefield object: a new object (CR 400.7)
+    /// has none.
+    NoteAsPutInto {
+        zone: Zone,
+        property: ObjectProperty,
     },
     /// CR 708.5: Static permission to look at face-down permanents the
     /// controller would otherwise not be allowed to see. The default rule lets
@@ -3150,8 +3186,10 @@ pub enum StaticModeKind {
     CombatAlone,
     CantCrew,
     CantPhaseIn,
+    CantPhaseOut,
     CrewContribution,
     MayLookAtTopOfLibrary,
+    NoteAsPutInto,
     MayLookAtFaceDown,
     CantBeTurnedFaceUp,
     MayChooseNotToUntap,
@@ -3367,8 +3405,10 @@ impl StaticMode {
             StaticMode::CombatAlone { .. } => StaticModeKind::CombatAlone,
             StaticMode::CantCrew => StaticModeKind::CantCrew,
             StaticMode::CantPhaseIn => StaticModeKind::CantPhaseIn,
+            StaticMode::CantPhaseOut => StaticModeKind::CantPhaseOut,
             StaticMode::CrewContribution { .. } => StaticModeKind::CrewContribution,
             StaticMode::MayLookAtTopOfLibrary { .. } => StaticModeKind::MayLookAtTopOfLibrary,
+            StaticMode::NoteAsPutInto { .. } => StaticModeKind::NoteAsPutInto,
             StaticMode::MayLookAtFaceDown => StaticModeKind::MayLookAtFaceDown,
             StaticMode::CantBeTurnedFaceUp => StaticModeKind::CantBeTurnedFaceUp,
             StaticMode::MayChooseNotToUntap => StaticModeKind::MayChooseNotToUntap,
@@ -3542,8 +3582,10 @@ impl StaticMode {
             | StaticMode::CombatAlone { .. }
             | StaticMode::CantCrew
             | StaticMode::CantPhaseIn
+            | StaticMode::CantPhaseOut
             | StaticMode::CrewContribution { .. }
             | StaticMode::MayLookAtTopOfLibrary { .. }
+            | StaticMode::NoteAsPutInto { .. }
             | StaticMode::MayLookAtFaceDown
             | StaticMode::CantBeTurnedFaceUp
             | StaticMode::MayChooseNotToUntap
@@ -3667,6 +3709,10 @@ impl Hash for StaticMode {
             StaticMode::CrewContribution { kind, actions } => {
                 kind.hash(state);
                 actions.hash(state);
+            }
+            StaticMode::NoteAsPutInto { zone, property } => {
+                zone.hash(state);
+                property.hash(state);
             }
             StaticMode::ExtraBlockers { count } => count.hash(state),
             StaticMode::MustBlockAttacker { attacker } => attacker.hash(state),
@@ -3974,8 +4020,10 @@ impl StaticMode {
             | StaticMode::CombatAlone { .. }
             | StaticMode::CantCrew
             | StaticMode::CantPhaseIn
+            | StaticMode::CantPhaseOut
             | StaticMode::CrewContribution { .. }
             | StaticMode::MayLookAtTopOfLibrary { .. }
+            | StaticMode::NoteAsPutInto { .. }
             | StaticMode::MayLookAtFaceDown
             | StaticMode::CantBeTurnedFaceUp
             | StaticMode::MayChooseNotToUntap
@@ -4238,6 +4286,7 @@ impl fmt::Display for StaticMode {
                 // `enters_modifications`); FromStr defaults it to empty.
                 enters_modifications: _,
                 enters_with_counter: _,
+                when_used: _,
             } => {
                 if *library != ControllerRef::You || mana_spend_permission.is_some() {
                     let payload = serde_json::to_string(&(
@@ -4462,6 +4511,7 @@ impl fmt::Display for StaticMode {
                 write!(f, "MustBeBlocked:By({by:?}):Min({min_blockers})")
             }
             StaticMode::CantPhaseIn => write!(f, "CantPhaseIn"),
+            StaticMode::CantPhaseOut => write!(f, "CantPhaseOut"),
             StaticMode::MustBeBlockedByAll { blockers: None } => write!(f, "MustBeBlockedByAll"),
             // CR 509.1c: TargetFilter has no parseable string form — Debug
             // format, one-way (mirrors MustBeBlocked). No from_str
@@ -4517,6 +4567,10 @@ impl fmt::Display for StaticMode {
             StaticMode::MayLookAtTopOfLibrary { library } => {
                 let payload = serde_json::to_string(library).map_err(|_| fmt::Error)?;
                 write!(f, "MayLookAtTopOfLibrary({payload})")
+            }
+            // Debug format, one-way (mirrors CrewContribution). No from_str reconstruction.
+            StaticMode::NoteAsPutInto { zone, property } => {
+                write!(f, "NoteAsPutInto({zone:?},{property:?})")
             }
             StaticMode::MayLookAtFaceDown => write!(f, "MayLookAtFaceDown"),
             StaticMode::CantBeTurnedFaceUp => write!(f, "CantBeTurnedFaceUp"),
@@ -4928,6 +4982,7 @@ impl FromStr for StaticMode {
                 alt_cost: None,
                 enters_modifications: Default::default(),
                 enters_with_counter: None,
+                when_used: None,
             },
             s if s.starts_with("TopOfLibraryCastPermission(") => {
                 // Display form: "TopOfLibraryCastPermission(<play_mode>
@@ -4951,6 +5006,7 @@ impl FromStr for StaticMode {
                                 alt_cost,
                                 enters_modifications: Default::default(),
                                 enters_with_counter: None,
+                                when_used: None,
                             }
                         },
                     ));
@@ -4975,6 +5031,7 @@ impl FromStr for StaticMode {
                     alt_cost: None,
                     enters_modifications: Default::default(),
                     enters_with_counter: None,
+                    when_used: None,
                 }
             }
             // CR 702.170a grant + CR 702.170f permission markers; both nullary —
@@ -5120,6 +5177,7 @@ impl FromStr for StaticMode {
                 min_blockers: 1,
             },
             "CantPhaseIn" => StaticMode::CantPhaseIn,
+            "CantPhaseOut" => StaticMode::CantPhaseOut,
             "MustBeBlockedByAll" => StaticMode::MustBeBlockedByAll { blockers: None },
             "Goaded" => StaticMode::Goaded,
             "MustAttackAwayFromSource" => StaticMode::MustAttackAwayFromSource,
@@ -5739,6 +5797,7 @@ mod tests {
             mana_spend_permission: Some(ManaSpendPermission::AnyColor),
             enters_modifications: Default::default(),
             enters_with_counter: None,
+            when_used: None,
         };
         assert_eq!(play.to_string().parse::<StaticMode>().unwrap(), play);
     }
@@ -6091,6 +6150,7 @@ mod tests {
                 min_blockers: 1,
             },
             StaticMode::CantPhaseIn,
+            StaticMode::CantPhaseOut,
             StaticMode::CombatAlone {
                 action: CombatAloneAction::Attack,
                 requirement: CombatAloneRequirement::NeedsCompanion,

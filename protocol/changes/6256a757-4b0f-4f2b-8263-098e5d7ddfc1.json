@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Zone-change records carry their cause (the spell or ability and its controller); zone-change trigger clauses can require the cause's controller; token-creation commands carry the cause"
+}

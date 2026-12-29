@@ -45,6 +45,15 @@ pub fn phase_out_object(
         if !seen.insert(id) {
             continue;
         }
+        // CR 702.26a + CR 101.2: a "can't phase out" lock (Spatial Binding,
+        // Ertai's Familiar) overrides every way a phased-in permanent would
+        // phase out — the untap-step phasing action, a "phase out" effect, and
+        // the indirect cascade from its host (CR 702.26g).
+        if state.objects.get(&id).is_some_and(|o| !o.is_phased_out())
+            && super::static_abilities::object_has_active_cant_phase_out(state, id)
+        {
+            continue;
+        }
         let Some(obj) = state.objects.get_mut(&id) else {
             continue;
         };

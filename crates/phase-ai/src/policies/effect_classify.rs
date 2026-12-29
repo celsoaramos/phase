@@ -705,6 +705,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::UnattachAll { .. }
         | Effect::Unimplemented { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::VentureInto { .. }
         | Effect::VentureIntoDungeon
         | Effect::Vote { .. }
@@ -780,6 +781,11 @@ pub(crate) fn extract_target_filter(effect: &Effect) -> Option<&TargetFilter> {
             ..
         }
         | Effect::Unsuspect {
+            scope: EffectScope::Single,
+            target,
+            ..
+        }
+        | Effect::Ungoad {
             scope: EffectScope::Single,
             target,
             ..
@@ -2814,8 +2820,10 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
+        | StaticMode::CantPhaseOut
         | StaticMode::CrewContribution { .. }
         | StaticMode::MayLookAtTopOfLibrary { .. }
+        | StaticMode::NoteAsPutInto { .. }
         | StaticMode::MayLookAtFaceDown
         | StaticMode::CantBeTurnedFaceUp
         | StaticMode::MayChooseNotToUntap

@@ -74,7 +74,7 @@ use crate::types::ability::{
     TargetFilter, TargetSelectionMode, ThisWayCause, TokenAttackDestination, TypeFilter,
     TypedFilter, ZoneChoiceCandidateSource, ZoneOwner, ZoneRef,
 };
-use crate::types::ability::{ChoiceRepetition, DistributedZoneChoice};
+use crate::types::ability::{ActivationPayment, ChoiceRepetition, DistributedZoneChoice};
 use crate::types::ability::{SharedQuality, SharedQualityRelation};
 use crate::types::card_type::CoreType;
 use crate::types::phase::{Phase, PhaseGroup, TurnSegment};
@@ -1497,6 +1497,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::ChooseDamageSource { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -13365,11 +13366,13 @@ fn parse_battlefield_combined_creature_qualifier(input: &str) -> OracleResult<'_
 /// bottom", optionally followed by the order the placed cards take ("in a
 /// random order" / "in any order"). Anchored at end of input so a longer
 /// destination ("on the bottom of …") never matches here.
-fn abbreviated_bottom_placement_tail(input: &str) -> OracleResult<'_, ()> {
-    value(
-        (),
+fn abbreviated_library_placement_tail(input: &str) -> OracleResult<'_, LibraryPosition> {
+    terminated(
+        alt((
+            value(LibraryPosition::Bottom, tag("on the bottom")),
+            value(LibraryPosition::Top, tag("on top")),
+        )),
         (
-            tag("on the bottom"),
             opt(alt((tag(" in a random order"), tag(" in any order")))),
             opt(tag(".")),
             eof,
@@ -13662,7 +13665,11 @@ pub(super) fn parse_put_ast(
 
     // "put that card on top" / "put it on top" / "put them on top" —
     // abbreviated form used after "shuffle" in search-and-put-on-top tutors (41 cards).
-    if lower.ends_with("on top") {
+    // CR 401.4: an ordering instruction may follow ("Then shuffle and put the
+    // last cards you looked at this way on top in any order" — Lim-Dûl's Vault).
+    if nom_primitives::scan_at_word_boundaries(lower, abbreviated_library_placement_tail)
+        == Some(LibraryPosition::Top)
+    {
         return Some(PutImperativeAst::TopOfLibrary);
     }
 
@@ -13682,7 +13689,9 @@ pub(super) fn parse_put_ast(
     // instruction may follow ("They put the rest on the bottom in a random
     // order" — The Borg Queen); it orders the placed cards and names no other
     // destination.
-    if nom_primitives::scan_at_word_boundaries(lower, abbreviated_bottom_placement_tail).is_some() {
+    if nom_primitives::scan_at_word_boundaries(lower, abbreviated_library_placement_tail)
+        == Some(LibraryPosition::Bottom)
+    {
         return Some(PutImperativeAst::BottomOfLibrary);
     }
 
@@ -14142,9 +14151,9 @@ pub(super) fn lower_put_ast(ast: PutImperativeAst) -> Effect {
     }
 }
 
-/// CR 701.60a: Parse the "no longer suspected" un-designation transition into an
-/// `Effect::Unsuspect { target }`. The subject precedes the copula + phrase and
-/// varies by card:
+/// CR 701.60a + CR 701.15b: Parse the "no longer suspected" / "no longer goaded"
+/// un-designation transition into an `Effect::Unsuspect` / `Effect::Ungoad`. The
+/// subject precedes the copula + phrase and varies by card:
 ///   - "all suspected creatures are no longer suspected" (Absolving Lammasu)
 ///   - "it's no longer suspected" / "it is no longer suspected" (Airtight Alibi)
 ///   - "they're no longer suspected" / "they are no longer suspected"
@@ -14160,7 +14169,7 @@ pub(super) fn lower_put_ast(ast: PutImperativeAst) -> Effect {
 /// printed-name anaphor ("~"/"this creature") binds to `SelfRef`; any other noun
 /// phrase ("all suspected creatures") is parsed by `parse_target`. Mirrors
 /// `parse_remove_from_combat_ast`.
-fn parse_no_longer_suspected_ast(lower: &str) -> Option<Effect> {
+fn parse_no_longer_designated_ast(lower: &str) -> Option<Effect> {
     let input = lower.trim();
     // Each alternative is `copula + " no longer suspected"`; `take_until` finds
     // the subject preceding the first matching tail, and the tail must end the
@@ -14168,28 +14177,26 @@ fn parse_no_longer_suspected_ast(lower: &str) -> Option<Effect> {
     // the longer contraction/word forms are tried before the bare phrase.
     // CR 701.60a: "no longer suspected" is the un-designation transition.
     for tail in [
-        "'s no longer suspected",
-        "'re no longer suspected",
-        " is no longer suspected",
-        " are no longer suspected",
-        "become no longer suspected",
-        " no longer suspected",
-        "no longer suspected",
+        "'s no longer ",
+        "'re no longer ",
+        " is no longer ",
+        " are no longer ",
+        "become no longer ",
+        " no longer ",
+        "no longer ",
     ] {
         let Ok((after, subject)) = take_until::<_, _, OracleError<'_>>(tail).parse(input) else {
             continue;
         };
-        // The tail must terminate the clause (optionally with a period) so a
-        // mid-sentence "no longer suspected" fragment doesn't false-match.
-        if all_consuming(terminated(
+        // The designation must terminate the clause (optionally with a period)
+        // so a mid-sentence "no longer suspected" fragment doesn't false-match.
+        let Ok((_, designation)) = all_consuming(preceded(
             tag::<_, _, OracleError<'_>>(tail),
-            opt(tag(".")),
+            terminated(parse_ended_designation, opt(tag("."))),
         ))
-        .parse(after)
-        .is_err()
-        {
+        .parse(after) else {
             continue;
-        }
+        };
 
         let subject = subject.trim();
         // CR 701.60a applies the un-designation to *each* matching permanent, so
@@ -14226,9 +14233,29 @@ fn parse_no_longer_suspected_ast(lower: &str) -> Option<Effect> {
                 (tf, EffectScope::All)
             }
         };
-        return Some(Effect::Unsuspect { target, scope });
+        return Some(match designation {
+            EndedDesignation::Suspected => Effect::Unsuspect { target, scope },
+            EndedDesignation::Goaded => Effect::Ungoad { target, scope },
+        });
     }
     None
+}
+
+/// The designation a "[subject] no longer [designation]" clause ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EndedDesignation {
+    /// CR 701.60a: suspected.
+    Suspected,
+    /// CR 701.15b: goaded.
+    Goaded,
+}
+
+fn parse_ended_designation(input: &str) -> OracleResult<'_, EndedDesignation> {
+    alt((
+        value(EndedDesignation::Suspected, tag("suspected")),
+        value(EndedDesignation::Goaded, tag("goaded")),
+    ))
+    .parse(input)
 }
 
 /// CR 506.4: Parse "remove [target] from combat" patterns.
@@ -17094,6 +17121,22 @@ pub(super) fn parse_exile_ast(
         });
     }
 
+    // CR 509.1g + CR 608.2d: "exile one of those creatures" under a block
+    // trigger (Godsend) — a block partner of the trigger's subject, chosen as
+    // the exile resolves.
+    if let Some(target) =
+        crate::parser::oracle_target::trigger_block_partner_choice(rest_lower, ctx)
+    {
+        ctx.declared_target_choice_timing = Some(TargetChoiceTiming::Resolution);
+        return Some(ZoneCounterImperativeAst::Exile {
+            origin: Some(Zone::Battlefield),
+            target,
+            all: false,
+            enter_with_counters: vec![],
+            multi_target: None,
+        });
+    }
+
     if let Some(target) = try_parse_heterogeneous_chosen_exile(rest_lower, ctx)
         .or_else(|| try_parse_hand_or_permanent_exile(rest_lower, ctx))
     {
@@ -17219,6 +17262,43 @@ pub(super) fn parse_exile_ast(
             enter_with_counters: vec![],
             multi_target: zone_multi_target,
         });
+    }
+
+    // CR 400.1: "exile <filter> from your hand or graveyard" (Mairsil, the
+    // Pretender) — one card chosen from either zone. The union rides on the
+    // filter via `InAnyZone`; `origin: None` defers the scan to `extract_zones()`.
+    if let Ok((_, (_, filter_text, _, zones, _, _))) = (
+        opt(nom_primitives::parse_article),
+        take_until(" from your "),
+        tag(" from your "),
+        alt((
+            value(
+                [Zone::Hand, Zone::Graveyard],
+                alt((tag("hand or graveyard"), tag("hand and/or graveyard"))),
+            ),
+            value(
+                [Zone::Graveyard, Zone::Hand],
+                alt((tag("graveyard or hand"), tag("graveyard and/or hand"))),
+            ),
+        )),
+        opt(tag(".")),
+        eof::<_, OracleError<'_>>,
+    )
+        .parse(rest_lower)
+    {
+        let (target, rem) = parse_type_phrase_folding_with_ctx(
+            filter_text.trim(),
+            &mut ctx.clone_player_antecedents(),
+        );
+        if rem.trim().is_empty() && !matches!(target, TargetFilter::Any) {
+            return Some(ZoneCounterImperativeAst::Exile {
+                origin: None,
+                target: super::add_put_multi_origin_constraint(target, &zones),
+                all: false,
+                enter_with_counters: vec![],
+                multi_target: None,
+            });
+        }
     }
 
     // "exile <filter> from your hand [with <counter suffix>]"
@@ -17918,11 +17998,10 @@ fn parse_pay_life_amount(rest: &str) -> Option<QuantityExpr> {
     // LifeGained trigger), read at resolution through the shared
     // `EventContextAmount` cascade. FULL-CONSUMPTION (an optional trailing
     // period only): a rider the cost grammar cannot read makes the whole cost
-    // decline, so Verrak, Warped Sengir's "pay that much life again" stays
-    // honestly `Unimplemented` — its repeat-payment adverb plus the "if life
-    // was paid to activate it" condition need their own feature (issue
-    // #11295) — instead of silently dropping "again" and flipping green with
-    // a mis-bound amount.
+    // decline rather than silently dropping it. Verrak, Warped Sengir's "pay
+    // that much life again" is read before this point, by
+    // `pay_life_paid_to_activate_again`, only when the trigger's "if life was
+    // paid to activate it" binds "that much" to the activation's payment.
     if let Ok((tail, _)) = tag::<_, _, OracleError<'_>>("that much life").parse(rest) {
         if terminated(opt(tag::<_, _, OracleError<'_>>(".")), eof)
             .parse(tail.trim())
@@ -18139,6 +18218,29 @@ fn parse_pay_mana_for_each(
     Some((AbilityCost::Mana { cost }, scale))
 }
 
+/// CR 602.2b + CR 119.4 + CR 603.4: "pay that much life [again]" in the body of
+/// a trigger whose intervening-if is "if life was paid to activate it" (Verrak,
+/// Warped Sengir): "that much" is the life the triggering activation's own cost
+/// paid, and "again" repeats that payment. The binding comes from the trigger's
+/// condition (`ParseContext::quantity_ref`); without it the phrase declines here
+/// and falls through to the generic event-amount reading.
+fn pay_life_paid_to_activate_again(rest: &str, ctx: &ParseContext) -> Option<QuantityExpr> {
+    let qty @ QuantityRef::EventContextActivationPayment {
+        payment: ActivationPayment::LifePaid,
+    } = ctx.quantity_ref.clone()?
+    else {
+        return None;
+    };
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("that much life"),
+        opt(tag(" again")),
+        opt(tag(".")),
+    ))
+    .parse(rest.trim_end())
+    .ok()?;
+    Some(QuantityExpr::Ref { qty })
+}
+
 pub(crate) fn parse_pay_residue_cost(rest: &str, rest_orig: &str) -> Option<PayResidueCost> {
     if let Some(cost) = parse_mana_and_life_payment(rest_orig) {
         return Some(PayResidueCost { cost, scale: None });
@@ -18274,6 +18376,12 @@ pub(super) fn parse_cost_resource_ast(
         nom_on_lower(text, lower, |input| value((), tag("pay ")).parse(input))
     {
         let rest = &lower[lower.len() - rest_orig.len()..];
+        if let Some(amount) = pay_life_paid_to_activate_again(rest, ctx) {
+            return Some(CostResourceImperativeAst::Pay {
+                cost: AbilityCost::PayLife { amount },
+                scale: None,
+            });
+        }
         // CR 118.1 + CR 608.2c: "pay {1} for each artifact they control"
         // (Overencumbered) — the printed mana cost is paid once per counted
         // object. The count goes through the shared context-aware "for each"
@@ -19184,6 +19292,28 @@ fn parse_attack_destination_kind(input: &str) -> OracleResult<'_, EntryAttackDes
 pub(super) fn parse_become_attacking(
     lower: &str,
 ) -> Option<(TargetFilter, EntryAttackDestination, Option<PlayerFilter>)> {
+    // CR 508.4 + CR 506.2: "it's attacking that player" — the object the preceding
+    // instruction acted on attacks the player an attack trigger's body names, the
+    // defending player (Midnight Crusader Shuttle).
+    if let Ok((_, (target, destination))) = (
+        value(
+            TargetFilter::ParentTarget,
+            alt((tag::<_, _, OracleError<'_>>("it's"), tag("it is"))),
+        ),
+        value(
+            EntryAttackDestination::Player {
+                player: PlayerFilter::DefendingPlayer,
+            },
+            tag(" attacking that player"),
+        ),
+        opt(tag(".")),
+        eof,
+    )
+        .map(|(target, destination, _, _)| (target, destination))
+        .parse(lower.trim())
+    {
+        return Some((target, destination, None));
+    }
     let (_, (target, _, destination, attacked_by, _, _)) = (
         value(TargetFilter::SelfRef, tag::<_, _, OracleError<'_>>("~")),
         tag(" is attacking a "),
@@ -19958,7 +20088,7 @@ pub(super) fn parse_imperative_family_ast(
     // so `first_word` is "all"/"it's"/"they're"/"~"/"become" rather than a verb
     // keyword. Intercept it as an anchored whole-clause production before the
     // first-word dispatch, alongside the other non-verb-led effects below.
-    if let Some(effect) = parse_no_longer_suspected_ast(lower) {
+    if let Some(effect) = parse_no_longer_designated_ast(lower) {
         return Some(ImperativeFamilyAst::GainKeyword(effect));
     }
 
@@ -25618,6 +25748,18 @@ fn parse_attack_if_able_window(input: &str) -> OracleResult<'_, Option<Duration>
         // behaviorally unchanged — pinned by
         // `silver_surfer_effective_duration_uses_enclosing_span`.
         value(Some(Duration::Permanent), tag("each combat if able")),
+        // CR 508.1d + CR 611.2a + CR 109.4: "during its controller's next turn
+        // if able" — the requirement holds through the end of the next turn of
+        // the affected creature's controller (Gideon, Battle-Forged); the
+        // resolver snapshots that player from the object target.
+        value(
+            Some(Duration::UntilEndOfNextTurnOf {
+                player: PlayerScope::ParentObjectTarget {
+                    possession: crate::types::ability::PossessionAxis::Controller,
+                },
+            }),
+            tag("during its controller's next turn if able"),
+        ),
         value(None, tag("if able")),
     ))
     .parse(input)
@@ -26967,7 +27109,7 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    parse_no_longer_suspected_ast(text),
+                    parse_no_longer_designated_ast(text),
                     Some(Effect::Unsuspect {
                         target: TargetFilter::ParentTarget,
                         scope: EffectScope::Single,
@@ -26984,7 +27126,7 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    parse_no_longer_suspected_ast(text),
+                    parse_no_longer_designated_ast(text),
                     Some(Effect::Unsuspect {
                         target: TargetFilter::SelfRef,
                         scope: EffectScope::Single,
@@ -26996,7 +27138,7 @@ mod tests {
 
         // "all suspected creatures" → a typed Suspected filter under the mass
         // (All) scope — CR 701.60a removes the designation from every match.
-        let all = parse_no_longer_suspected_ast("all suspected creatures are no longer suspected");
+        let all = parse_no_longer_designated_ast("all suspected creatures are no longer suspected");
         match all {
             Some(Effect::Unsuspect { target, scope }) => {
                 let tf = typed_leg(&target).expect("typed filter for 'all suspected creatures'");
@@ -27015,7 +27157,7 @@ mod tests {
 
         // A non-clause-final "no longer suspected" fragment must NOT match.
         assert!(
-            parse_no_longer_suspected_ast("it's no longer suspected and draws a card").is_none(),
+            parse_no_longer_designated_ast("it's no longer suspected and draws a card").is_none(),
             "trailing clause must prevent a false match"
         );
     }

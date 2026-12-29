@@ -2062,6 +2062,7 @@ fn apply_create_token_batch(
                 entry_choices: Vec::new(),
                 resulting_next_object_id: state.next_object_id,
                 entry_zone: redirected_to,
+                zone_change_cause: crate::game::zones::current_zone_change_cause(state),
                 cause,
             };
             state
@@ -2461,6 +2462,8 @@ pub fn apply_resolved_token_creation(
     // incarnation from the birth occurrence — replay's reconstructed record
     // must equal the live one field for field.
     entry_record.entered_incarnation = state.objects.get(&object_id).map(|obj| obj.incarnation);
+    // CR 609.1: the live birth recorded the creating instruction's cause.
+    entry_record.cause = command.zone_change_cause;
     crate::game::restrictions::record_zone_change(state, &mut entry_record);
     // CR 111.1: replay must not hand the same id out again to a later allocation.
     state.next_object_id = state.next_object_id.max(command.resulting_next_object_id);
@@ -3329,6 +3332,7 @@ pub(crate) fn commit_liminal_token_entry_with_replacement_state(
             // one past this id when it drew it, however many were drawn since.
             resulting_next_object_id: entry_ref.0 + 1,
             entry_zone: redirected_to,
+            zone_change_cause: crate::game::zones::current_zone_change_cause(state),
             cause: state.current_or_begin_rules_execution_node(),
         }
     });
@@ -12864,12 +12868,13 @@ mod tests {
     }
 
     /// CR 201.5a: a catalog body naming the token where the masker refuses the name
-    /// ("Unattach Rock: It …" leaves "it" open between the Rock and the equipped
-    /// creature) is unparsed while the rest still parses.
+    /// ("Unattach Rock: It fights …" leaves "it" open between the Rock and the
+    /// equipped creature; only "It deals" binds the granter as the damage source)
+    /// is unparsed while the rest still parses.
     #[test]
     fn catalog_rules_text_refuses_a_granter_name_left_as_the_host() {
         let (static_definitions, modifications, unparsed_lines) = catalog_rules_text_abilities(
-            "Equipped creature has \"{T}, Unattach Rock: It deals 2 damage to any target.\"\nEquip {1}",
+            "Equipped creature has \"{T}, Unattach Rock: It fights target creature.\"\nEquip {1}",
             "Rock",
         );
         assert!(
@@ -12878,7 +12883,7 @@ mod tests {
         );
         assert_eq!(
             unparsed_lines,
-            vec!["Equipped creature has \"{T}, Unattach Rock: It deals 2 damage to any target.\""]
+            vec!["Equipped creature has \"{T}, Unattach Rock: It fights target creature.\""]
         );
     }
 

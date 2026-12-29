@@ -8354,6 +8354,21 @@ pub(super) fn apply_post_replacement_effect(
     // enchantment enters, choose Temur or Sultai" is exactly that shape, and it
     // reaches this function as a self-scoped replacement continuation.
     let distinct_scoped_player = (affected_controller != controller).then_some(affected_controller);
+    // CR 121.6 + CR 614.6 + CR 109.5: an event that affects a player rather
+    // than an object (a replaced draw) anchors its continuation on the replacing
+    // object itself, so the object-derived subject above is the replacement's
+    // own controller. The player the event affected is the replaced event's
+    // player ("that player exiles the top card of one of their opponents'
+    // libraries", Shared Fate), and is the subject distinct from "you"
+    // whenever someone other than the controller is affected.
+    let distinct_scoped_player = match state.post_replacement_event_target() {
+        Some(TargetRef::Player(affected_player))
+            if object_id.is_some() && object_id == state.post_replacement_source() =>
+        {
+            (*affected_player != controller).then_some(*affected_player)
+        }
+        _ => distinct_scoped_player,
+    };
 
     // CR 614.1c: Walk past modifier-only effects (Tap/Untap/PutCounter/ChangeZone)
     // in the sub_ability chain to find the real work. Composable replacements like

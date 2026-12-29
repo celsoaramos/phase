@@ -1629,6 +1629,11 @@ pub struct ParseContext {
     /// [`TriggerConditionObjects`].
     pub trigger_condition_objects: TriggerConditionObjects,
 
+    /// CR 509.1g: whose block partners "those creatures" names in the body of a
+    /// "blocks or becomes blocked by one or more creatures" trigger (Godsend).
+    /// Set and reset together with [`Self::trigger_condition_objects`].
+    pub trigger_block_subject: Option<crate::types::ability::CombatRelationSubject>,
+
     /// The singular noun named by a proven battlefield-departure trigger.
     pub departure_subject_noun: Option<DepartureSubjectNoun>,
     /// Whether earlier instructions in this trigger body declared an object target.
@@ -1817,6 +1822,7 @@ impl ParseContext {
             // enclosing condition, so that condition's object classification
             // does not describe it.
             trigger_condition_objects: TriggerConditionObjects::Unestablished,
+            trigger_block_subject: None,
             relative_opponent_scope: None,
             departure_subject_noun: None,
             demonstrative_object_ref: self
@@ -1843,6 +1849,7 @@ impl ParseContext {
     /// the chunk's own context, whose other state that chunk keeps.
     pub fn enter_delayed_trigger_body(&mut self) {
         self.trigger_condition_objects = TriggerConditionObjects::Unestablished;
+        self.trigger_block_subject = None;
         self.relative_opponent_scope = None;
         self.departure_subject_noun = None;
         if matches!(

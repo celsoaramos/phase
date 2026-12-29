@@ -763,10 +763,9 @@ fn parse_pregame_color_choice_paragraph<'a>(
 ///
 /// The paragraph is one printed line, optionally behind a flavor word ("Impossible Girl — "
 /// on Clara Oswald). Reminder text is stripped per line and the first match wins. The
-/// card-data build is the only caller. Line dispatch and the coverage skip lists never call
-/// it, so the paragraph's "~ is the chosen color" sentence still parses as unimplemented and
-/// the card stays red in coverage until the prompt for a choice the deck leaves open and the
-/// Layer-5 color are modelled (phase-rs/phase#5819).
+/// card-data build is the only caller. Line dispatch lowers the same paragraph's "~ is the
+/// chosen color" sentence through [`parse_pregame_chosen_color_cda`]; asking for a choice the
+/// deck leaves open is phase-rs/phase#5819.
 pub fn compute_pregame_color_choice_from_text(
     text: &str,
     card_name: &str,
@@ -783,6 +782,61 @@ pub fn compute_pregame_color_choice_from_text(
         }
     }
     None
+}
+
+/// CR 903.4b + CR 607.2p + CR 604.3: The linked characteristic-defining ability of a
+/// commander's pre-game color choice paragraph ("If ~ is your commander, choose a color before
+/// the game begins. ~ is the chosen color.").
+///
+/// The choice itself is recorded by the card-data build
+/// ([`compute_pregame_color_choice_from_text`]) and made by the deck load. The paragraph's second
+/// sentence defines the object's color from that choice in every zone (CR 604.3), so it lowers
+/// to a self color CDA that reads the chosen color. A commander whose choice was never made (the
+/// card is not a commander, or the deck leaves the choice open) has no chosen color and keeps
+/// its printed colors.
+/// CR 903.4b + CR 607.2p: whether `lower` (lowercase) is a commander's pre-game color choice
+/// paragraph. Its "if ~ is your commander" governs the choice, which the card-data build and the
+/// deck load make, not the linked color CDA. The subject is read from the paragraph itself (its
+/// own name or `~`), and the paragraph parser then requires both sentences to name it.
+pub(crate) fn is_pregame_color_choice_paragraph(lower: &str) -> bool {
+    let lower = lower.trim();
+    let subject = (|input| -> OracleResult<'_, &str> {
+        let (input, _) = strip_deck_construction_label(input)?;
+        let (input, _) = tag("if ").parse(input)?;
+        take_until(" is your commander, ").parse(input)
+    })(lower)
+    .map(|(_, subject)| subject);
+    let Ok(subject) = subject else {
+        return false;
+    };
+    let mut recognize = all_consuming(|input| parse_pregame_color_choice_paragraph(input, subject));
+    recognize.parse(lower).is_ok()
+}
+
+fn parse_pregame_chosen_color_cda(line: &str, card_name: &str) -> Option<StaticDefinition> {
+    let card_name_lower = card_name.trim().to_ascii_lowercase();
+    let lower = strip_reminder_text(line).trim().to_ascii_lowercase();
+    let mut recognize =
+        all_consuming(|input| parse_pregame_color_choice_paragraph(input, &card_name_lower));
+    recognize.parse(lower.as_str()).ok()?;
+    Some(
+        StaticDefinition::continuous()
+            .affected(TargetFilter::SelfRef)
+            .modifications(vec![ContinuousModification::AddChosenColor {
+                mode: crate::types::ability::ColorChangeMode::Set,
+            }])
+            .active_zones(vec![
+                Zone::Library,
+                Zone::Hand,
+                Zone::Battlefield,
+                Zone::Graveyard,
+                Zone::Stack,
+                Zone::Exile,
+                Zone::Command,
+            ])
+            .cda()
+            .description("~ is the chosen color.".to_string()),
+    )
 }
 
 /// Recognizer for draft-time procedural sentences on Conspiracy / "draft
@@ -1865,6 +1919,46 @@ fn split_dual_cant_clause<'a>(line: &'a str, lower: &str) -> Option<(&'a str, &'
         return None;
     }
     Some((subject, p1, p2))
+}
+
+/// CR 207.2c + CR 401.5 + CR 607.2h + CR 603.2: "<permission>. When you do,
+/// <effect>." — a top-of-library play/cast permission whose paragraph also
+/// prints a triggered ability. Per CR 607.2h the trigger is linked to the
+/// permission and refers only to plays made through it, so its effect rides
+/// on the permission as `when_used` and the engine queues it where a play
+/// spends the permission. An effect the chain parser cannot read keeps the
+/// permission and reports the trigger as an honest `Unknown` gap. The rider
+/// is parsed in a fresh context so its subject cannot leak into later lines.
+#[inline(never)]
+fn try_parse_top_of_library_permission_with_when_you_do(
+    line: &str,
+) -> Option<(StaticDefinition, Option<TriggerDefinition>)> {
+    let permission_line = strip_ability_word(line).unwrap_or_else(|| line.to_string());
+    let permission_lower = permission_line.to_lowercase();
+    let (perm_text, rider_text) =
+        split_once_on_lower(&permission_line, &permission_lower, ". when you do, ")?;
+    let perm_lower = perm_text.to_lowercase();
+    let mut static_def = try_parse_top_of_library_cast_permission(perm_text, &perm_lower)?
+        .description(line.to_string());
+    let mut ctx = ParseContext::default();
+    let rider = crate::parser::oracle_effect::parse_effect_chain_with_context_ability_root(
+        rider_text,
+        AbilityKind::Spell,
+        &mut ctx,
+    );
+    let rider_reads =
+        !std::iter::successors(Some(&rider), |ability| ability.sub_ability.as_deref())
+            .any(|ability| matches!(ability.effect.as_ref(), Effect::Unimplemented { .. }));
+    if rider_reads {
+        if let StaticMode::TopOfLibraryCastPermission { when_used, .. } = &mut static_def.mode {
+            let description = format!("When you do, {}", rider_text.trim());
+            *when_used = Some(Box::new(rider.description(description)));
+            return Some((static_def, None));
+        }
+    }
+    let rider_gap = TriggerDefinition::new(TriggerMode::Unknown("when you do".to_string()))
+        .description(line.to_string());
+    Some((static_def, Some(rider_gap)))
 }
 
 /// CR 701.26b + CR 614.6: Split `<continuous grant or restriction> and can't
@@ -3069,7 +3163,8 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
             CastManaSpentMetric::Total
             | CastManaSpentMetric::DistinctColors
             | CastManaSpentMetric::OfColor { .. }
-            | CastManaSpentMetric::Colorless => false,
+            | CastManaSpentMetric::Colorless
+            | CastManaSpentMetric::MostOfOneColor => false,
         },
         // CR 109.2: the three distinct-characteristic counts embed their filters
         // through the shared population enum; recurse over it so a union member
@@ -3115,6 +3210,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
@@ -3138,6 +3234,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -5608,6 +5705,7 @@ fn is_spell_resolution_instruction_line(
         || is_deck_construction_copy_limit_sentence(line)
         || is_deck_construction_size_sentence(line, card_name)
         || is_deck_construction_color_identity_sentence(line)
+        || parse_pregame_chosen_color_cda(line, card_name).is_some()
         || is_draft_matters_sentence(line)
         || is_loyalty
     {
@@ -9309,6 +9407,12 @@ fn parse_normalized_oracle_ir(
             continue;
         }
 
+        if let Some(def) = parse_pregame_chosen_color_cda(&line, card_name) {
+            emitter.static_ir_at(item_line, StaticIr::from_definition(&line, def));
+            i += 1;
+            continue;
+        }
+
         if is_draft_matters_sentence(&line) {
             i += 1;
             continue;
@@ -10226,48 +10330,22 @@ fn parse_normalized_oracle_ir(
             continue;
         }
 
-        // CR 207.2c + CR 401.5 + CR 601.1a + CR 603.12: an (optionally
-        // ability-word-prefixed) top-of-library play/cast permission carrying a
-        // reflexive "When you do, <effect>" rider (The Fourth Doctor). Emits
-        // the permission static so play-from-library works, and marks the rider
-        // as an honest unsupported gap (TriggerMode::Unknown) — the reflexive
-        // trigger cannot be correctly scoped until the casting/land-play
-        // pipeline records which permission authorized each play (CR 603.12
-        // provenance limitation: a global PlayCard trigger cannot distinguish
-        // WHICH permission authorized a given play). Must precede Priority 7
-        // (the static-only path would silently drop the rider, hiding the gap).
+        // CR 207.2c + CR 401.5 + CR 607.2h: an (optionally ability-word-prefixed)
+        // top-of-library play/cast permission followed by "When you do, <effect>"
+        // in the same paragraph (The Fourth Doctor). The triggered ability is
+        // linked to the permission and rides on it. Must precede Priority 7
+        // (the static-only path would silently drop the rider).
+        if let Some((static_def, rider_gap)) =
+            try_parse_top_of_library_permission_with_when_you_do(&line)
         {
-            let permission_line = strip_ability_word(&line).unwrap_or_else(|| line.clone());
-            let permission_lower = permission_line.to_lowercase();
-            if let Some((perm_text, _)) =
-                split_once_on_lower(&permission_line, &permission_lower, ". when you do, ")
-            {
-                let perm_lower = perm_text.to_lowercase();
-                if let Some(static_def) =
-                    try_parse_top_of_library_cast_permission(perm_text, &perm_lower)
-                {
-                    // CR 603.12 (deferred): emit TriggerMode::Unknown so the
-                    // rider gap is visible in coverage instead of approximating
-                    // incorrect provenance with a rules-incorrect PlayCard
-                    // trigger. No context mutation: we do not parse the rider
-                    // body here (avoids ctx.subject/actor leakage into
-                    // subsequent lines).
-                    let rider_gap =
-                        TriggerDefinition::new(TriggerMode::Unknown("when you do".to_string()))
-                            .description(line.to_string());
-                    emitter.static_ir_at(
-                        item_line,
-                        StaticIr::from_definition(&line, static_def.description(line.to_string())),
-                    );
-                    // Same `&line` the sibling static above passes: both halves
-                    // of this sentence were recognized from the whole printed
-                    // line, before the `". when you do, "` split.
-                    emitter
-                        .trigger_ir_at(item_line, TriggerNodeIr::from_definition(&line, rider_gap));
-                    i += 1;
-                    continue;
-                }
+            emitter.static_ir_at(item_line, StaticIr::from_definition(&line, static_def));
+            // Same `&line` the sibling static above passes: both halves of this
+            // sentence were recognized from the whole printed line.
+            if let Some(rider_gap) = rider_gap {
+                emitter.trigger_ir_at(item_line, TriggerNodeIr::from_definition(&line, rider_gap));
             }
+            i += 1;
+            continue;
         }
 
         // CR 702.34a: Flashback em-dash / compound self-spell cost-reduction lines.
@@ -13474,6 +13552,7 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -14693,6 +14772,7 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }

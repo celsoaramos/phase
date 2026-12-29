@@ -1501,6 +1501,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::ManaValueParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -3835,6 +3836,7 @@ fn parse_gated_top_card_look_and_cast(tp: &TextPair<'_>) -> Option<Vec<StaticDef
         alt_cost: None,
         enters_modifications: Default::default(),
         enters_with_counter: None,
+        when_used: None,
     })
     .affected(filter.clone())
     .condition(condition)
@@ -3999,6 +4001,40 @@ fn split_static_ignore_permission(
     ))
 }
 
+/// CR 406.3 + CR 406.6 + CR 305.1: "Each player may look at cards they exiled
+/// with ~, and they may play lands and cast spells from among those cards."
+/// (Shared Fate) is two statics in one sentence: a look permission over the face-down
+/// cards each player exiled with the source (CR 406.3: face-down exiles can be
+/// examined only when instructions allow it), and the each-player exile-play
+/// permission over the same cards. The permission half is the shared persistent
+/// exile-play parser's; the look half reuses `MayLookAtFaceDown`, scoped to the
+/// source's pool and to the scoped player's own exiles (CR 109.5: "they" is
+/// each player in turn).
+#[inline(never)]
+fn parse_each_player_look_and_play_exiled(
+    text: &str,
+    lower: &str,
+) -> Option<Vec<StaticDefinition>> {
+    let (_, grantee) = super::restriction::strip_look_at_exiled_preamble(lower)?;
+    if grantee != crate::types::statics::ExileCastGrantee::EachPlayerOwnExiles {
+        return None;
+    }
+    let permission = super::restriction::try_parse_persistent_exile_play_permission(text, lower)?;
+    let look = StaticDefinition::new(StaticMode::MayLookAtFaceDown)
+        .affected(TargetFilter::And {
+            filters: vec![
+                TargetFilter::ExiledBySource,
+                TargetFilter::Typed(TypedFilter::default().properties(vec![
+                    FilterProp::ExiledBy {
+                        controller: ControllerRef::ScopedPlayer,
+                    },
+                ])),
+            ],
+        })
+        .description(text.to_string());
+    Some(vec![look, permission])
+}
+
 fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     let stripped = strip_reminder_text(text);
     let lower = stripped.to_lowercase();
@@ -4026,6 +4062,10 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     }
 
     if let Some(defs) = parse_gated_top_card_look_and_cast(&tp) {
+        return defs;
+    }
+
+    if let Some(defs) = parse_each_player_look_and_play_exiled(&stripped, &lower) {
         return defs;
     }
 
@@ -7020,15 +7060,24 @@ pub(crate) fn parse_continuous_subject_filter(subject: &str) -> Option<TargetFil
 pub(crate) fn parse_owned_off_battlefield_subject_filter(subject: &str) -> Option<TargetFilter> {
     let trimmed = subject.trim().trim_end_matches('.');
     let lower = trimmed.to_lowercase();
-    let (prefix, remainder) = nom_primitives::scan_split_at_phrase(&lower, |i| {
-        tag::<_, _, OracleError<'_>>("cards you own that aren't on the battlefield").parse(i)
-    })?;
-    all_consuming(tag::<_, _, OracleError<'_>>(
-        "cards you own that aren't on the battlefield",
-    ))
-    .parse(remainder)
-    .ok()?;
-    let type_part = &trimmed[..prefix.len()];
+    // The plural ("... cards you own that aren't on the battlefield")
+    // and the distributive singular ("each ... card you own that isn't on the
+    // battlefield" — Falkenrath Gorger) name the same set of cards.
+    fn off_battlefield_suffix(i: &str) -> OracleResult<'_, &str> {
+        alt((
+            tag("cards you own that aren't on the battlefield"),
+            tag("card you own that isn't on the battlefield"),
+        ))
+        .parse(i)
+    }
+    let (prefix, remainder) = nom_primitives::scan_split_at_phrase(&lower, off_battlefield_suffix)?;
+    all_consuming(off_battlefield_suffix)
+        .parse(remainder)
+        .ok()?;
+    let type_start = tag::<_, _, OracleError<'_>>("each ")
+        .parse(prefix)
+        .map_or(0, |(rest, _)| prefix.len() - rest.len());
+    let type_part = &trimmed[type_start..prefix.len()];
     let (base_filter, rest) = parse_type_phrase_folding(type_part);
     if !rest.trim().is_empty() {
         return None;

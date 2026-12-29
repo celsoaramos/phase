@@ -141,10 +141,24 @@ pub fn validated_candidate_actions_for_semantic_owner(
     state: &GameState,
     semantic_owner: PlayerId,
 ) -> Vec<CandidateAction> {
+    validated_candidate_actions_for_semantic_owner_with_probe(state, semantic_owner, None)
+}
+
+/// [`validated_candidate_actions_for_semantic_owner`] sharing one
+/// `PriorityCastProbe` (mana sources, routes and verdicts) across the whole
+/// enumeration. `probe` must be built from `state` itself
+/// (`PriorityCastProbe::is_for_state`); the list is the same with or without it.
+pub(crate) fn validated_candidate_actions_for_semantic_owner_with_probe(
+    state: &GameState,
+    semantic_owner: PlayerId,
+    probe: Option<&crate::game::casting::PriorityCastProbe>,
+) -> Vec<CandidateAction> {
+    debug_assert!(probe.is_none_or(|probe| probe.is_for_state(state)));
     let pipeline = FilterPipeline::default_pipeline();
-    let mut actions = pipeline.apply(
+    let mut actions = pipeline.apply_with_probe(
         state,
-        candidates::candidate_actions_for_semantic_owner_with_probe(state, semantic_owner, None),
+        candidates::candidate_actions_for_semantic_owner_with_probe(state, semantic_owner, probe),
+        probe,
     );
     actions.sort_by(|a, b| a.action.cmp_stable(&b.action));
     actions
@@ -2438,7 +2452,7 @@ pub(crate) fn viewer_pass_recommendation_with_reason(
         } else if owner == player {
             match holder_actions {
                 Some(actions) => auto_pass_recommended(state, actions),
-                None => auto_pass_recommended(state, &flat_priority_actions(state)),
+                None => auto_pass_recommended(state, &legal_actions(state)),
             }
         } else {
             // Both flat and grouped action queries need this seat's hand,
@@ -6941,12 +6955,14 @@ mod tests {
                         destination: None,
                         destination_constraint: OriginConstraint::Any,
                         valid_card: None,
+                        caused_by: None,
                     },
                     ZoneChangeClause {
                         origin: OriginConstraint::NotEquals(Zone::Battlefield),
                         destination: Some(Zone::Graveyard),
                         destination_constraint: OriginConstraint::Any,
                         valid_card: None,
+                        caused_by: None,
                     },
                 ]),
             );
@@ -7339,6 +7355,7 @@ mod tests {
                     destination: None,
                     destination_constraint: OriginConstraint::Any,
                     valid_card: None,
+                    caused_by: None,
                 },
             ])
         ));
@@ -7350,6 +7367,7 @@ mod tests {
                     destination: Some(Zone::Graveyard),
                     destination_constraint: OriginConstraint::Any,
                     valid_card: None,
+                    caused_by: None,
                 },
             ])
         ));

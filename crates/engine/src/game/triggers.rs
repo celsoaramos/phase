@@ -3268,6 +3268,18 @@ fn off_zone_keyword_trigger_candidates(
                 contribution.keyword,
             ))
         })
+        // CR 702.35a: madness's trigger ("exiled this way") follows its own
+        // discard redirect. A card that prints madness exiles itself through
+        // its printed redirect, whose printed trigger is the linked one; the
+        // granted redirect is not offered (`replacement::object_has_granted_madness`),
+        // so neither is the granted trigger.
+        .filter(|(_, _, keyword)| {
+            keyword.kind() != crate::types::keywords::KeywordKind::Madness
+                || !obj
+                    .base_keywords
+                    .iter()
+                    .any(|base| base.kind() == keyword.kind())
+        })
         .flat_map(|(origin, keyword_output_index, keyword)| {
             KeywordTriggerInstaller::triggers_for(&keyword)
                 .into_iter()
@@ -4926,9 +4938,9 @@ fn collect_matching_triggers_inner(
                 // non-batched triggers and for other batched triggers without
                 // a concrete `valid_card` filter.
                 let subject_match_count = if groups_simultaneous_occurrences(trig_def) {
-                    super::trigger_matchers::count_trigger_subjects_in_batch(
+                    super::trigger_matchers::count_batched_trigger_subjects(
                         state,
-                        trig_def.valid_card.as_ref(),
+                        trig_def,
                         &match_context,
                         &trigger_events,
                     )
@@ -8438,9 +8450,9 @@ fn collect_latched_batched_zone_triggers(
             .as_ref()
             .map(|execute| (execute.modal.clone(), execute.mode_abilities.clone()))
             .unwrap_or_default();
-        let subject_match_count = super::trigger_matchers::count_trigger_subjects_in_batch(
+        let subject_match_count = super::trigger_matchers::count_batched_trigger_subjects(
             state,
-            latched.definition.valid_card.as_ref(),
+            &latched.definition,
             source_context,
             &trigger_events,
         );
@@ -15566,6 +15578,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::ChooseDamageSource { .. }
                 | Effect::Suspect { .. }
                 | Effect::Unsuspect { .. }
+                | Effect::Ungoad { .. }
                 | Effect::Connive { .. }
                 | Effect::PhaseOut { .. }
                 | Effect::PhaseIn { .. }
@@ -19056,6 +19069,8 @@ fn latched_property_kind(
         // CR 608.2c: the whole set of answers recorded on a resolving spell —
         // no latched capture carries it, so a trigger cannot judge it.
         | FilterProp::IsAnyChosenCreatureType
+        // CR 406.2: the exiling player is not part of any latched capture.
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Other { .. } => return None,
     })
 }
@@ -19724,6 +19739,61 @@ pub(crate) fn collect_delayed_trigger_contexts_into_deferred(
     let pending =
         collect_matching_delayed_triggers(state, events, DelayedTriggerEventScope::Any).contexts;
     state.deferred_triggers.extend(pending);
+}
+
+/// CR 603.12: "When you search your library this way, …" (Prishe's Wanderings)
+/// looks back at the whole creating resolution. When the instruction paused for
+/// a choice (CR 701.23a: a search that found a card), the player action was
+/// emitted in an earlier batch than the one that creates the trigger, and the
+/// batch check would discard the trigger as unmatched.
+///
+/// `state.player_actions_this_way` still holds the resolution's actions, so the
+/// just-installed reflexive is matched against those of its controller that
+/// `events` does not carry. Only that trigger is offered the replayed action:
+/// any other watcher already saw it when it happened.
+pub(crate) fn match_new_reflexive_with_earlier_actions(
+    state: &mut GameState,
+    events: &[GameEvent],
+    controller: PlayerId,
+) {
+    if !state
+        .delayed_triggers
+        .last()
+        .is_some_and(|delayed| is_reflexive_lifetime(&delayed.condition))
+    {
+        return;
+    }
+    let earlier: Vec<GameEvent> = state
+        .player_actions_this_way
+        .iter()
+        .filter(|(player, action)| {
+            *player == controller
+                && !events.iter().any(|event| {
+                    matches!(
+                        event,
+                        GameEvent::PlayerPerformedAction { player_id, action: seen, .. }
+                            if player_id == player && seen == action
+                    )
+                })
+        })
+        .map(|&(player_id, action)| GameEvent::PlayerPerformedAction {
+            player_id,
+            action,
+            look_count: None,
+            scry_bottom_count: None,
+            scry_top_count: None,
+            source_id: None,
+        })
+        .collect();
+    if earlier.is_empty() {
+        return;
+    }
+    let newest = state.delayed_triggers.len() - 1;
+    let mut watchers = std::mem::take(&mut state.delayed_triggers);
+    state.delayed_triggers = watchers.split_off(newest);
+    collect_delayed_trigger_contexts_into_deferred(state, &earlier);
+    watchers.append(&mut state.delayed_triggers);
+    state.delayed_triggers = watchers;
 }
 
 /// Delayed counterpart to [`collect_parked_triggers_into_deferred_observing`].
@@ -20562,6 +20632,7 @@ pub(crate) fn gate_binding_diverges(condition: &AbilityCondition, reader: Bindin
         | AbilityCondition::TargetPlayerIsController
         | AbilityCondition::ObjectsShareQuality { .. }
         | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+        | AbilityCondition::SharesColorWithTriggeringMana { .. }
         | AbilityCondition::CostPaidObjectMatchesFilter { .. }
         // CR 115.10: the per-iteration player of the RESOLVING ability, which the
         // fire-time context derives from the matched event instead.
@@ -20615,6 +20686,7 @@ pub(crate) fn gate_binding_diverges(condition: &AbilityCondition, reader: Bindin
         | AbilityCondition::SourceEnteredThisTurn
         | AbilityCondition::SourceIsTapped
         | AbilityCondition::SourceAttachedToCreature
+        | AbilityCondition::SourceStatBecameThisWay { .. }
         | AbilityCondition::SourceLacksKeyword { .. } => false,
     }
 }
@@ -20942,7 +21014,8 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
                     CastManaSpentMetric::Total
                     | CastManaSpentMetric::DistinctColors
                     | CastManaSpentMetric::OfColor { .. }
-                    | CastManaSpentMetric::Colorless => false,
+                    | CastManaSpentMetric::Colorless
+                    | CastManaSpentMetric::MostOfOneColor => false,
                 }
         }
         // CR 607.2a + CR 406.6: the source's linked-exile set.
@@ -21058,6 +21131,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::EventContextPlayerCount { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::TriggeringScryLookCount
@@ -21082,6 +21156,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::PlayerEnergy { .. }
         | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -21559,7 +21634,9 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         // ---- Nested player predicates and controller scopes: recurse. ----
         FilterProp::ControllerMatches { player } => player_filter_binding_diverges(player, reader),
         FilterProp::CastThisTurn { caster: controller }
-        | FilterProp::Owned { controller } | FilterProp::ProtectorMatches { controller } => {
+        | FilterProp::Owned { controller }
+        | FilterProp::ExiledBy { controller }
+        | FilterProp::ProtectorMatches { controller } => {
             controller_ref_binding_diverges(controller, reader)
         }
         // CR 303.4 + CR 301.5: the player referent is a `ControllerRef` like
@@ -21983,6 +22060,8 @@ fn combat_relation_subject_binding_diverges(
         // both legs — the same authority `ObjectScope::Source` is adjudicated
         // non-divergent under.
         CombatRelationSubject::Source => false,
+        // CR 301.5 + CR 303.4: the source's host, latched on the same context.
+        CombatRelationSubject::SourceHost => false,
         // CR 603.2: reads `state.current_trigger_event` alone, like
         // `PlayerFilter::TriggeringPlayer` — the fire-time leg sees `None`,
         // so the hoist must decline.
@@ -22386,9 +22465,9 @@ fn delayed_trigger_to_context(
             ..
         } if groups_simultaneous_occurrences(definition) => {
             trigger.ability.trigger_source.as_ref().and_then(|source| {
-                super::trigger_matchers::count_trigger_subjects_in_batch(
+                super::trigger_matchers::count_batched_trigger_subjects(
                     state,
-                    definition.valid_card.as_ref(),
+                    definition,
                     source,
                     &trigger_events,
                 )
@@ -24907,26 +24986,10 @@ fn trigger_condition_anchors_resolvable(
         Some(TriggerConditionAnchor::OwnTriggerDefinition) => {
             return trigger_definition.is_some();
         }
-        Some(TriggerConditionAnchor::LoyaltyActivationEvent) => {
-            return matches!(
-                trigger_event,
-                Some(GameEvent::AbilityActivated {
-                    kind: crate::types::events::ActivatedAbilityKind::Loyalty,
-                    loyalty_counters_removed: Some(_),
-                    ..
-                })
-            );
-        }
         // CR 602.2b + CR 603.4: unanswerable without the activation event and
-        // its tracked sacrifice count (never false under `Not`).
-        Some(TriggerConditionAnchor::SacrificeActivationEvent) => {
-            return matches!(
-                trigger_event,
-                Some(GameEvent::AbilityActivated {
-                    permanents_sacrificed: Some(_),
-                    ..
-                })
-            );
+        // its tracked tally of that payment (never false under `Not`).
+        Some(TriggerConditionAnchor::ActivationPaymentEvent(payment)) => {
+            return trigger_event.is_some_and(|event| event.activation_payment(payment).is_some());
         }
         // CR 506.6 + CR 508.1b + CR 603.4: a same-attack-target co-attacker leaf
         // needs active combat and a resolvable `AttackTarget` for the excluded
@@ -25422,24 +25485,13 @@ fn evaluate_trigger_condition_with_source(
         },
         // CR 606.4 + CR 603.4: use the completed payment result attached to
         // this exact activation event at both the trigger and resolution checks.
-        TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum } => matches!(
-            trigger_event,
-            Some(GameEvent::AbilityActivated {
-                kind: crate::types::events::ActivatedAbilityKind::Loyalty,
-                loyalty_counters_removed: Some(removed),
-                ..
-            }) if removed >= minimum
-        ),
-        // CR 602.2b + CR 701.21a + CR 603.4: the count of permanents the
-        // activation's own cost sacrificed, as attached to this exact
-        // activation event, at both the trigger and resolution checks.
-        TriggerCondition::PermanentsSacrificedToActivateAtLeast { minimum } => matches!(
-            trigger_event,
-            Some(GameEvent::AbilityActivated {
-                permanents_sacrificed: Some(sacrificed),
-                ..
-            }) if sacrificed >= minimum
-        ),
+        // CR 602.2b + CR 603.4: how much of the payment the activation's own
+        // cost paid (loyalty counters removed, CR 606.4; permanents sacrificed,
+        // CR 701.21a; life paid, CR 119.4), as attached to this exact activation
+        // event, at both the trigger and resolution checks.
+        TriggerCondition::PaidToActivateAtLeast { payment, minimum } => trigger_event
+            .and_then(|event| event.activation_payment(*payment))
+            .is_some_and(|paid| paid >= *minimum),
         // CR 700.4 + CR 120.1: True when the dying creature was dealt damage by the
         // trigger source this turn.
         TriggerCondition::DealtDamageBySourceThisTurn => match source_context {
@@ -30488,6 +30540,7 @@ pub mod tests {
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
             permanents_sacrificed: None,
+            life_paid: None,
         };
         let seed = |effect: Effect| {
             let mut ability = ResolvedAbility::new(effect, vec![], source, PlayerId(0));
@@ -33014,6 +33067,7 @@ pub mod tests {
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
             permanents_sacrificed: None,
+            life_paid: None,
         };
         assert!(check_trigger_condition(
             &state,
@@ -33032,6 +33086,7 @@ pub mod tests {
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed: None,
             permanents_sacrificed: None,
+            life_paid: None,
         };
         assert!(!check_trigger_condition(
             &state,
@@ -69742,7 +69797,10 @@ pub mod tests {
     #[test]
     fn loyalty_removal_anchor_is_bound_to_the_exact_event_under_not() {
         let mut state = setup();
-        let threshold = TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum: 2 };
+        let threshold = TriggerCondition::PaidToActivateAtLeast {
+            payment: crate::types::ability::ActivationPayment::LoyaltyCountersRemoved,
+            minimum: 2,
+        };
         let negated = TriggerCondition::Not {
             condition: Box::new(threshold.clone()),
         };
@@ -69756,6 +69814,7 @@ pub mod tests {
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
             loyalty_counters_removed,
             permanents_sacrificed: None,
+            life_paid: None,
         };
         let positive = event(ActivatedAbilityKind::Loyalty, Some(3));
         assert!(

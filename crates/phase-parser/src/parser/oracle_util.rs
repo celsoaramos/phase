@@ -3059,6 +3059,22 @@ fn ends_in_position(text: &str, phrases: &[&str]) -> bool {
 /// short name, and guarded compound first/last short name) are masked, mirroring
 /// `normalize_card_name_refs`; the risky single-word / of-short fallbacks are
 /// skipped to avoid matching English words.
+/// CR 201.5a + CR 120.3: rewrite "<granter>: It deals" / "<granter>: it deals" to
+/// "<granter>: <granter> deals" inside a quoted granted body, so the damage subject
+/// binds to the granting object (structural masking before `~` normalization, not
+/// parsing dispatch).
+fn bind_granter_damage_anaphor(segment: &str) -> String {
+    let bound = format!("{GRANTING_SELF_PLACEHOLDER}: {GRANTING_SELF_PLACEHOLDER} deals ");
+    ["It", "it"]
+        .iter()
+        .fold(segment.to_string(), |text, pronoun| {
+            text.replace(
+                &format!("{GRANTING_SELF_PLACEHOLDER}: {pronoun} deals "),
+                &bound,
+            )
+        })
+}
+
 fn mask_granting_self_reference_in_quotes(
     text: &str,
     card_name: &str,
@@ -3120,9 +3136,16 @@ fn mask_granting_self_reference_in_quotes(
                 }
                 masked = next;
             }
-            // CR 201.5a: an effect that opens on "it" right after a cost naming the
-            // granter ("Unattach Razor Boomerang: It deals 1 damage …") refers to the
-            // granter, which no effect subject binds, so the line stays refused.
+            // CR 201.5a + CR 120.3: an effect that opens on "It deals" right after a
+            // cost naming the granter ("Unattach Razor Boomerang: It deals 1 damage …",
+            // Toralf's Hammer) names the granter as the damage source — the rulings
+            // of both cards make the Equipment, not the host, the source. The
+            // pronoun is masked to the granter so the damage subject binds to it.
+            if !self_grant {
+                masked = bind_granter_damage_anaphor(&masked);
+            }
+            // Any other verb after that "it" refers to the granter too, which no
+            // effect subject binds, so the line stays refused.
             if !self_grant
                 && nom_primitives::scan_contains(
                     &masked.to_ascii_lowercase(),

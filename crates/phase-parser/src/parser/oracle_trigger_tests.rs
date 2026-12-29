@@ -18957,6 +18957,37 @@ fn trigger_nth_draw_second() {
     );
 }
 
+/// CR 504.1 + CR 121.1: "your first card during each of your draw steps"
+/// (Wiretapping) counts the draw step's draws, not the turn's: no
+/// `NthDrawThisTurn` constraint, but the negated draw-step exemption. A later
+/// ordinal in that window is not a shape this grammar models.
+#[test]
+fn trigger_first_draw_during_each_draw_step() {
+    let def = parse_trigger_line(
+        "Whenever you draw your first card during each of your draw steps, draw a card.",
+        "Some Card",
+    );
+    assert_eq!(def.mode, TriggerMode::Drawn);
+    assert_eq!(
+        def.valid_target,
+        Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::You),
+        ))
+    );
+    assert_eq!(def.constraint, None);
+    assert_eq!(
+        def.condition,
+        Some(TriggerCondition::Not {
+            condition: Box::new(TriggerCondition::ExceptFirstDrawInDrawStep),
+        })
+    );
+    let second = parse_trigger_line(
+        "Whenever you draw your second card during each of your draw steps, draw a card.",
+        "Some Card",
+    );
+    assert_ne!(second.mode, TriggerMode::Drawn);
+}
+
 #[test]
 fn trigger_nth_draw_first_or_second() {
     // CR 121.2: "your first or second card each turn" (Lady Octopus, Inspired
@@ -28339,7 +28370,10 @@ fn way_of_the_mind_sculptor_parses_loyalty_removal_intervening_if() {
     assert_eq!(way.mode, TriggerMode::LoyaltyAbilityActivated);
     assert_eq!(
         way.condition,
-        Some(TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum: 2 })
+        Some(TriggerCondition::PaidToActivateAtLeast {
+            payment: ActivationPayment::LoyaltyCountersRemoved,
+            minimum: 2,
+        })
     );
     let body = way.execute.as_ref().expect("draw body");
     assert!(matches!(
@@ -28402,7 +28436,10 @@ fn loyalty_removal_threshold_requires_the_complete_loyalty_clause() {
         "Whenever you activate a loyalty ability, if you removed 4 or more loyalty counters to activate it, draw a card.",
         "Way of the Mind Sculptor",
     );
-    let expected = Some(TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum: 4 });
+    let expected = Some(TriggerCondition::PaidToActivateAtLeast {
+        payment: ActivationPayment::LoyaltyCountersRemoved,
+        minimum: 4,
+    });
     assert_eq!(digits.condition, expected);
     let at_least = parse_trigger_line(
         "Whenever you activate a loyalty ability, if you removed at least four loyalty counters to activate it, draw a card.",
@@ -28436,7 +28473,7 @@ fn loyalty_removal_threshold_requires_the_complete_loyalty_clause() {
         let parsed = parse_trigger_line(malformed, "Way of the Mind Sculptor");
         assert_eq!(parsed.mode, TriggerMode::LoyaltyAbilityActivated);
         assert!(
-            !matches!(parsed.condition, Some(TriggerCondition::LoyaltyCountersRemovedAtLeast { .. })),
+            !matches!(parsed.condition, Some(TriggerCondition::PaidToActivateAtLeast { .. })),
             "malformed or neighboring counter clause must not become the loyalty predicate: {malformed}"
         );
     }
@@ -28701,6 +28738,58 @@ fn exterminator_magmarch_counts_permanents_of_another_opponent() {
             relation: PlayerRelation::Opponent,
         }),
     }));
+}
+
+/// CR 602.2b + CR 119.4 + CR 603.4: Verrak, Warped Sengir — "if life was paid to
+/// activate it" reads the activation's own life payment, and "that much life
+/// again" pays that same amount before the ability is copied.
+#[test]
+fn verrak_repays_the_life_paid_to_activate_and_copies_the_ability() {
+    let def = parse_trigger_line(
+        "Whenever you activate an ability that isn't a mana ability, if life was paid to activate it, you may pay that much life again. If you do, copy that ability. You may choose new targets for the copy.",
+        "Verrak, Warped Sengir",
+    );
+    assert_eq!(def.mode, TriggerMode::AbilityActivated);
+    assert_eq!(
+        def.condition,
+        Some(TriggerCondition::And {
+            conditions: vec![
+                TriggerCondition::ActivatedAbilityIsNonMana,
+                TriggerCondition::PaidToActivateAtLeast {
+                    payment: ActivationPayment::LifePaid,
+                    minimum: 1,
+                },
+            ],
+        })
+    );
+    let execute = def.execute.expect("the trigger has an effect");
+    assert!(execute.optional);
+    assert!(
+        matches!(
+            &*execute.effect,
+            Effect::PayCost {
+                cost: AbilityCost::PayLife {
+                    amount: QuantityExpr::Ref {
+                        qty: QuantityRef::EventContextActivationPayment {
+                            payment: ActivationPayment::LifePaid,
+                        },
+                    },
+                },
+                scale: None,
+                ..
+            }
+        ),
+        "{:?}",
+        execute.effect
+    );
+    let copy = execute.sub_ability.expect("the copy follows the payment");
+    assert!(matches!(
+        *copy.effect,
+        Effect::CopySpell {
+            retarget: CopyRetargetPermission::MayChooseNewTargets,
+            ..
+        }
+    ));
 }
 
 /// CR 603.2 + CR 603.3: Thousand-Year Storm's copy count is anchored to the
@@ -51145,15 +51234,16 @@ fn trigger_niv_mizzet_ghost_counsel_pay_that_much_life_shape() {
     assert_no_unimplemented(execute);
 }
 
-// Issue #11295: Verrak, Warped Sengir's "pay that much life again" must stay
-// honestly Unimplemented until the paid-life condition + activation paid-life
-// binding land — the event-bound pay-life arm is full-consumption and declines
-// the "again" rider rather than dropping it.
+// Issue #11295: "pay that much life again" binds only to the life the
+// activation paid ("if life was paid to activate it", Verrak, Warped Sengir —
+// `verrak_repays_the_life_paid_to_activate_and_copies_the_ability`). Without
+// that condition there is no earlier life payment for "again" to repeat, and
+// the full-consumption pay-life arm declines the rider rather than dropping it.
 #[test]
-fn trigger_verrak_pay_that_much_life_again_stays_unimplemented() {
+fn pay_that_much_life_again_without_a_life_paid_condition_stays_unimplemented() {
     let def = parse_trigger_line(
-        "Whenever you activate an ability that isn't a mana ability, if life was paid to activate it, you may pay that much life again. If you do, copy that ability. You may choose new targets for the copy.",
-        "Verrak, Warped Sengir",
+        "Whenever you activate an ability that isn't a mana ability, you may pay that much life again. If you do, copy that ability. You may choose new targets for the copy.",
+        "Test Card",
     );
     // Positive reach-guard: the trigger routed and the copy continuation built,
     // so the pay clause below is genuinely reached, not skipped upstream.
@@ -54276,6 +54366,70 @@ fn one_of_them_after_an_earlier_instruction_keeps_its_set_binding() {
     );
     let text = format!("{:?}", def.execute);
     assert!(!text.contains("TriggerBatchMember"), "{text}");
+}
+
+#[test]
+fn block_trigger_by_one_or_more_keeps_the_type_and_names_the_partners() {
+    // CR 509.3e + CR 603.2c: "by one or more <type>" is one firing gated on a
+    // creature of that type standing in the subject's block pairing.
+    for (head, subject) in [
+        ("this creature", CombatRelationSubject::Source),
+        ("equipped creature", CombatRelationSubject::SourceHost),
+    ] {
+        let def = parse_trigger_line(
+            &format!("Whenever {head} blocks or becomes blocked by one or more black creatures, you gain 1 life."),
+            "Prueba",
+        );
+        assert_eq!(def.mode, TriggerMode::BlocksOrBecomesBlocked);
+        assert!(def.batched);
+        assert!(def.valid_target.is_none());
+        let text = format!("{:?}", def.condition.expect("the type gate"));
+        assert!(
+            text.contains("EventTime") && text.contains("Black"),
+            "{text}"
+        );
+        assert!(text.contains(&format!("subject: {subject:?}")), "{text}");
+    }
+
+    // CR 608.2d: Godsend — bare "creatures" needs no gate, and "one of those
+    // creatures" is a block partner of the equipped creature, chosen on
+    // resolution; it is never the equipped creature itself.
+    let def = parse_trigger_line(
+        "Whenever equipped creature blocks or becomes blocked by one or more creatures, you may exile one of those creatures.",
+        "Godsend",
+    );
+    assert!(def.batched && def.condition.is_none());
+    let execute = def.execute.as_deref().expect("body");
+    assert!(execute.optional);
+    assert_eq!(
+        execute.target_choice_timing,
+        crate::types::ability::TargetChoiceTiming::Resolution
+    );
+    let Effect::ChangeZone {
+        destination: Zone::Exile,
+        target: TargetFilter::Typed(typed),
+        ..
+    } = &*execute.effect
+    else {
+        panic!("{:?}", execute.effect);
+    };
+    assert!(
+        matches!(
+            &typed.properties[..],
+            [FilterProp::CombatRelation {
+                subject: CombatRelationSubject::SourceHost,
+                ..
+            }]
+        ),
+        "{typed:?}"
+    );
+
+    // Control: the singular head fires once per blocker and keeps its filter.
+    let def = parse_trigger_line(
+        "Whenever this creature blocks or becomes blocked by a black creature, you gain 1 life.",
+        "Prueba",
+    );
+    assert!(!def.batched && def.valid_target.is_some());
 }
 
 /// CR 115.1 + CR 603.2 + CR 608.2c: in a trigger whose event names a player,

@@ -119,6 +119,10 @@ mod mf_flags_1226d;
 mod mf_flags_1226e;
 mod mf_flags_1227;
 mod mf_flags_1227c;
+mod mf_flags_1227d;
+mod mf_flags_1228c;
+mod mf_flags_1229;
+mod mf_flags_1229b;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -348,6 +352,11 @@ fn assess_candidate(ctx: &PolicyContext<'_>) -> GateDecision {
         GameAction::ChooseTarget {
             target: Some(target),
         } => {
+            // 28/12/2026 ("jogada ruim do robô" 62112580): an optional fight that only
+            // loses the robot's creature. Proof-backed; fails open.
+            if mf_flags_1228c::throws_the_fighter_away(ctx, target) {
+                return GateDecision::Reject;
+            }
             if let Some(rejection) = reject_futile_target(ctx, target) {
                 return rejection;
             }
@@ -651,6 +660,14 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // the only creature, Academic Dispute in the end step. Proof-backed; both fail open.
     if let Some(decision) = mf_flags_1224d::assess_cantrip_for_the_only_body(ctx)
         .or_else(|| mf_flags_1224d::assess_combat_requirement_after_combat(ctx))
+        // 28/12/2026 (flag f56b7c0c): Academic Dispute on the opponent's creature in its
+        // own turn. Flag 3d154ab2: Blessed Respite (a Fog) with no attacker declared.
+        .or_else(|| mf_flags_1229::assess_block_requirement_on_the_attacker(ctx))
+        .or_else(|| mf_flags_1229::assess_fog_without_attackers(ctx))
+        // 29/12/2026 (flag a6503fed): Dispatch without metalcraft on a creature that had
+        // just come in. Flag e7c81014: Drown in the Loch on a tapped token in its own turn.
+        .or_else(|| mf_flags_1229b::assess_tap_on_an_idle_creature(ctx))
+        .or_else(|| mf_flags_1229b::assess_flexible_answer_in_own_turn(ctx))
     {
         return decision;
     }
@@ -1796,6 +1813,11 @@ fn reject_futile_target(ctx: &PolicyContext<'_>, target: &TargetRef) -> Option<G
     }
     // 27/12/2026 (flag 3d54d9de): the same for Skullclamp, while another host gains.
     if mf_flags_1227c::reject_target(ctx, target) {
+        return Some(GateDecision::Reject);
+    }
+    // 27/12/2026 (flag bbde4f0d): the weakest creature named as the source of a one-sided
+    // fight while another legal source kills something worth more.
+    if mf_flags_1227d::reject_source(ctx, target) {
         return Some(GateDecision::Reject);
     }
     // 09/12/2026 (flag 2e46b33e): a copied pure creature boon retargeted onto

@@ -2795,6 +2795,10 @@ pub(crate) fn try_parse_graveyard_cast_permission(
         );
     }
 
+    if let Some(def) = try_parse_land_and_spell_graveyard_permission(text, lower) {
+        return Some(def);
+    }
+
     // CR 611.2a + CR 514.2: strip an optional LEADING duration head HERE, before
     // the combined-permission branch below, so a sentence that states its window
     // up front reaches the same body as its headless twin.
@@ -3097,6 +3101,68 @@ pub(crate) fn try_parse_graveyard_cast_permission(
         def = def.active_zones(zones);
     }
     Some(def)
+}
+
+/// CR 305.1 + CR 601.2a + CR 102.1: "During each of your turns, you may play a
+/// land and cast a spell from among cards in graveyards that were put there
+/// from libraries this turn." (Coram, the Undertaker). One land play and one
+/// spell cast per turn, each its own slot (`OncePerTurnLandAndSpell`), from the
+/// pool the anchor names: "graveyards" reaches every player's graveyard
+/// (CR 404.1), "your graveyard" only the controller's. The provenance
+/// qualifier is read by the shared pool grammar
+/// (`parse_graveyard_pool_provenance_suffix`) and rides `affected`.
+#[inline(never)]
+fn try_parse_land_and_spell_graveyard_permission(
+    text: &str,
+    lower: &str,
+) -> Option<StaticDefinition> {
+    let (rest, pool) = (
+        tag::<_, _, OracleError<'_>>(
+            "during each of your turns, you may play a land and cast a spell from among cards in ",
+        ),
+        alt((
+            value(GraveyardPermissionPool::AnyGraveyard, tag("graveyards")),
+            value(GraveyardPermissionPool::OwnGraveyard, tag("your graveyard")),
+        )),
+    )
+        .map(|(_, pool)| pool)
+        .parse(lower)
+        .ok()?;
+    let (pool_props, consumed) =
+        crate::parser::oracle_target::parse_graveyard_pool_provenance_suffix(
+            rest,
+            Some(Zone::Graveyard),
+        )
+        .unwrap_or_default();
+    // CR 601.3: the pool phrase must end the sentence; an unmodeled qualifier or
+    // gate declines the permission rather than widening the pool.
+    if !is_punctuation_only(&rest[consumed..]) {
+        return None;
+    }
+    let affected = TargetFilter::Or {
+        filters: vec![
+            TargetFilter::Typed(TypedFilter::new(TypeFilter::Land)),
+            TargetFilter::Typed(TypedFilter::new(TypeFilter::Card)),
+        ],
+    };
+    Some(
+        StaticDefinition::new(StaticMode::GraveyardCastPermission {
+            frequency: CastFrequency::OncePerTurnLandAndSpell,
+            play_mode: CardPlayMode::Play,
+            graveyard_destination_replacement: None,
+            extra_cost: None,
+            enters_with_counter: None,
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+            required_cast_keyword: None,
+            pool,
+            cast_limit: PermissionCastLimit::Unlimited,
+            mana_spend_permission: None,
+            enters_modifications: Default::default(),
+        })
+        .affected(inject_filter_props(affected, pool_props))
+        .condition(StaticCondition::DuringYourTurn)
+        .description(text.to_string()),
+    )
 }
 
 /// CR 604.2 + CR 400.7: Outcome of reading the provenance
@@ -4429,26 +4495,29 @@ pub(crate) fn try_parse_persistent_exile_play_permission(
     };
     let condition = super::evasion::combine_conditions(leading_condition, trailing_condition);
 
-    // Optional "you may look at cards exiled with <self>, and " preamble
+    // Optional "you may look at cards exiled with <self>, and " /
+    // "each player may look at cards they exiled with <self>, and " preamble
     // (CR 601.3f). When present, the play clause uses the "those cards" anaphor
     // rather than re-naming the source; when absent, the play clause names the
     // source directly via "from among cards exiled with <self>".
     let after_look = strip_look_at_exiled_preamble(rest);
     let uses_anaphor = after_look.is_some();
-    let rest = after_look.unwrap_or(rest);
 
     // CR 406.6 + CR 607.1: The permission's subject names its grantee — "you
     // may …" grants the source's controller the whole pool; "each player may …
     // cards they exiled with ~" (Uba Mask) grants every player the pool cards
-    // they exiled. The look-at preamble is a "you" shape only, so its anaphoric
-    // play clause stays controller-scoped.
-    let (rest, grantee) = if uses_anaphor {
-        (
-            nom_tag_lower(rest, rest, "you may ")?,
-            ExileCastGrantee::SourceController,
-        )
-    } else {
-        parse_exile_play_grantee(rest).ok()?
+    // they exiled. After a look-at preamble the play clause's subject repeats
+    // the preamble's grantee: "you may …" or, after "each player may look at
+    // cards they exiled …", "they may …" (Shared Fate).
+    let (rest, grantee) = match after_look {
+        Some((rest, grantee)) => {
+            let subject = match grantee {
+                ExileCastGrantee::EachPlayerOwnExiles => "they may ",
+                ExileCastGrantee::SourceController | ExileCastGrantee::ActivePlayer => "you may ",
+            };
+            (nom_tag_lower(rest, rest, subject)?, grantee)
+        }
+        None => parse_exile_play_grantee(rest).ok()?,
     };
 
     // CR 102.1: "during each player's turn, that player may <one play> from
@@ -4717,15 +4786,29 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
     // played, non-land cards are cast). CR 601.2a: "cast" lowers to Cast —
     // spell-cast only. The "play lands and cast spells from among" long form
     // (Grolnok) is Play too.
-    let (rest, play_mode) = alt((
+    // CR 305.1 + CR 601.2a: "play lands and cast noncreature spells from
+    // among …" (Haldan, Avid Arcanist) plays the lands and casts only the
+    // noncreature cards, so the pool's cards are narrowed to land-or-
+    // noncreature (a land creature is still played as a land).
+    let (rest, (play_mode, card_types)) = alt((
         // "play lands and cast spells from among cards you own in exile with
         // croak counters on them" (Grolnok, the Omnivore) — the long form.
         value(
-            CardPlayMode::Play,
+            (CardPlayMode::Play, None),
             tag::<_, _, OracleError<'_>>("play lands and cast spells from among "),
         ),
-        value(CardPlayMode::Play, tag("play ")),
-        value(CardPlayMode::Cast, tag("cast ")),
+        value(
+            (
+                CardPlayMode::Play,
+                Some(TypeFilter::AnyOf(vec![
+                    TypeFilter::Land,
+                    TypeFilter::Non(Box::new(TypeFilter::Creature)),
+                ])),
+            ),
+            tag("play lands and cast noncreature spells from among "),
+        ),
+        value((CardPlayMode::Play, None), tag("play ")),
+        value((CardPlayMode::Cast, None), tag("cast ")),
     ))
     .parse(rest)
     .ok()?;
@@ -4733,24 +4816,49 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
     // CR 406.2: split the affected filter text from the zone anchor riders.
     // The long form names the zone inside the filter ("cards you own in exile
     // with croak counters on them"); the filter is the text around it.
+    // CR 406.2: "cards you exiled …" names exiled cards without a zone
+    // anchor; the filter then runs to the first rider (", and …") or the
+    // sentence end, and must carry the exiling-player prop (checked below).
     let in_exile_filter;
-    let (filter_text, trailing) = match nom_primitives::split_once_on(rest, " from exile") {
-        Ok((_, pair)) => pair,
-        Err(_) => {
-            let (_, (head, tail)) = nom_primitives::split_once_on(rest, " in exile").ok()?;
-            let tail = tail.trim_end().trim_end_matches('.');
-            in_exile_filter = format!("{head}{tail}");
-            (in_exile_filter.as_str(), "")
-        }
-    };
+    let (filter_text, trailing, implicit_exile) =
+        match nom_primitives::split_once_on(rest, " from exile") {
+            Ok((_, (head, tail))) => (head, tail, false),
+            Err(_) => match nom_primitives::split_once_on(rest, " in exile") {
+                Ok((_, (head, tail))) => {
+                    let tail = tail.trim_end().trim_end_matches('.');
+                    in_exile_filter = format!("{head}{tail}");
+                    (in_exile_filter.as_str(), "", false)
+                }
+                Err(_) => {
+                    let (trailing, head) =
+                        take_till::<_, _, OracleError<'_>>(|c| c == ',' || c == '.')
+                            .parse(rest)
+                            .ok()?;
+                    (head, trailing, true)
+                }
+            },
+        };
 
     // CR 108.3 + CR 109.5 + CR 122.1: one call builds the complete affected
     // filter — "cards you don't own with stash counters on them" lowers to
     // `Typed{Card, [Not(Owned{You}), Counters{stash}]}`. A non-blank remainder
     // proves an unmodeled filter shape and declines.
-    let (filter, rem) = parse_type_phrase_folding(filter_text);
+    let (mut filter, rem) = parse_type_phrase_folding(filter_text);
     if !rem.trim().is_empty() {
         return None;
+    }
+    if let TargetFilter::Typed(typed) = &mut filter {
+        if implicit_exile
+            && !typed
+                .properties
+                .iter()
+                .any(|prop| matches!(prop, FilterProp::ExiledBy { .. }))
+        {
+            return None;
+        }
+        if let Some(card_types) = card_types {
+            typed.type_filters.push(card_types);
+        }
     }
 
     // CR 122.1: the pool key — the filter must be `Typed` carrying exactly one
@@ -4828,6 +4936,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::ControllerChoseLabel { .. }
         | FilterProp::ControllerMatches { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Another
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
@@ -5088,14 +5197,28 @@ fn parse_exile_play_grantee(input: &str) -> OracleResult<'_, ExileCastGrantee> {
 }
 
 /// CR 601.3f + CR 113.6b: Strip the "you may look at cards exiled with
-/// <self>, and " informational preamble. Returns the remainder after the
-/// conjunction when present, else `None`.
-fn strip_look_at_exiled_preamble(lower: &str) -> Option<&str> {
-    let rest = std::iter::once("you may look at cards exiled with ")
-        .chain(std::iter::once("you may look at the cards exiled with "))
-        .find_map(|prefix| nom_tag_lower(lower, lower, prefix))?;
+/// <self>, and " informational preamble, or its each-player form "each player
+/// may look at cards they exiled with <self>, and " (Shared Fate). Returns the
+/// remainder after the conjunction and the grantee the preamble names, else
+/// `None`.
+pub(super) fn strip_look_at_exiled_preamble(lower: &str) -> Option<(&str, ExileCastGrantee)> {
+    let (rest, grantee) = alt((
+        value(
+            ExileCastGrantee::SourceController,
+            preceded(
+                tag::<_, _, OracleError<'_>>("you may look at "),
+                alt((tag("cards exiled with "), tag("the cards exiled with "))),
+            ),
+        ),
+        value(
+            ExileCastGrantee::EachPlayerOwnExiles,
+            tag("each player may look at cards they exiled with "),
+        ),
+    ))
+    .parse(lower)
+    .ok()?;
     let rest = strip_self_reference(rest)?;
-    nom_tag_lower(rest, rest, ", and ")
+    Some((nom_tag_lower(rest, rest, ", and ")?, grantee))
 }
 
 /// CR 113.6b + CR 201.5: Strip a self-reference token (`~` normalized name, or
@@ -5433,6 +5556,7 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
             alt_cost,
             enters_modifications,
             enters_with_counter,
+            when_used: None,
         })
         .affected(TargetFilter::Any)
         .description(text.to_string());
@@ -5487,6 +5611,7 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
             // rider (no printed object-form card carries one).
             enters_modifications: Default::default(),
             enters_with_counter: None,
+            when_used: None,
         })
         .affected(TargetFilter::Any)
         .description(text.to_string());
@@ -5533,6 +5658,7 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
         alt_cost,
         enters_modifications,
         enters_with_counter,
+        when_used: None,
     })
     .affected(filter)
     .description(text.to_string());
@@ -5878,6 +6004,7 @@ fn try_parse_disjunctive_top_of_library_cast_permission(
         alt_cost,
         enters_modifications,
         enters_with_counter,
+        when_used: None,
     })
     .affected(affected)
     .description(text.to_string());

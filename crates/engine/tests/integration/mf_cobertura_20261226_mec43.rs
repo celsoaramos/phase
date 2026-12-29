@@ -8302,3 +8302,3620 @@ fn aminatous_augury_has_no_coverage_gaps() {
     )
     .is_empty());
 }
+
+const CLARA_OSWALD: &str = "Impossible Girl \u{2014} If Clara Oswald is your commander, choose a color before the game begins. Clara Oswald is the chosen color.\nIf a triggered ability of a Doctor you control triggers, that ability triggers an additional time.\nDoctor's companion (You can have two commanders if the other is the Doctor.)";
+
+/// CR 603.2d: Clara Oswald makes each triggered ability of a Doctor its controller controls
+/// trigger an additional time; a creature that is not a Doctor triggers once.
+#[test]
+fn clara_oswald_doubles_only_your_doctors_triggers() {
+    let mut sc = GameScenario::new_n_player(3, 42);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_from_oracle(P0, "Clara Oswald", 2, 6, CLARA_OSWALD)
+        .with_subtypes(vec!["Human", "Advisor"]);
+    let etb = "When this creature enters, you gain 1 life.";
+    let doctor = sc
+        .add_creature_to_hand_from_oracle(P0, "Test Doctor", 2, 2, etb)
+        .with_subtypes(vec!["Time Lord", "Doctor"])
+        .id();
+    let companion = sc
+        .add_creature_to_hand_from_oracle(P0, "Test Companion", 2, 2, etb)
+        .with_subtypes(vec!["Human"])
+        .id();
+    let mut runner = sc.build();
+    let life = |runner: &GameRunner, player| {
+        runner
+            .state()
+            .players
+            .iter()
+            .find(|p| p.id == player)
+            .unwrap()
+            .life
+    };
+
+    cast_free(&mut runner, doctor);
+    assert_eq!(life(&runner, P0), 22, "the Doctor's trigger happens twice");
+
+    cast_free(&mut runner, companion);
+    assert_eq!(life(&runner, P0), 23, "a non-Doctor's trigger happens once");
+}
+
+#[test]
+fn clara_oswald_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Clara Oswald",
+        &["Doctor's companion", "Impossible Girl"],
+        &["Creature"],
+        &["Human", "Advisor"],
+        CLARA_OSWALD,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+const HENZIE: &str = "Each creature spell you cast with mana value 4 or greater has blitz. The blitz cost is equal to its mana cost. (You may choose to cast that spell for its blitz cost. If you do, it gains haste and \"When this creature dies, draw a card.\" Sacrifice it at the beginning of the next end step.)\nBlitz costs you pay cost {1} less for each time you've cast your commander from the command zone this game.";
+
+/// Casts a {6} creature under Henzie "Toolbox" Torre, whose controller has cast
+/// their commander from the command zone twice, and returns the mana left of {6}.
+fn henzie_cast_leaves(decision: engine::types::actions::AlternativeCastDecision) -> u32 {
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let henzie = sc
+        .add_creature_from_oracle(P0, "Henzie \"Toolbox\" Torre", 3, 3, HENZIE)
+        .id();
+    let spell = sc
+        .add_spell_to_hand(P0, "Six Drop", false)
+        .as_creature()
+        .with_mana_cost(ManaCost::generic(6))
+        .id();
+    sc.with_mana_pool(
+        P0,
+        (0..6)
+            .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = sc.build();
+    runner.state_mut().commander_cast_count.insert(henzie, 2);
+    runner.state_mut().commander_cast_owners.insert(henzie, P0);
+    let outcome = runner.cast(spell).alternative_cast(decision).resolve();
+    assert_eq!(outcome.zone_of(spell), Zone::Battlefield);
+    outcome.mana_pool_total(P0)
+}
+
+/// CR 601.2f + CR 118.9: Henzie's blitz costs are {1} less per command-zone cast
+/// of its controller's commander; the printed cost of the same spell is not.
+#[test]
+fn henzie_blitz_costs_shrink_per_commander_cast() {
+    use engine::types::actions::AlternativeCastDecision;
+    assert_eq!(henzie_cast_leaves(AlternativeCastDecision::Alternative), 2);
+    assert_eq!(henzie_cast_leaves(AlternativeCastDecision::Normal), 0);
+}
+
+#[test]
+fn henzie_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Henzie \"Toolbox\" Torre",
+        &[],
+        &["Creature"],
+        &["Devil", "Rogue"],
+        HENZIE,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+const ROWAN_KENRITH: &str = "+2: During target player's next turn, each creature that player controls attacks if able.\n\u{2212}2: Rowan Kenrith deals 3 damage to each tapped creature target player controls.\n\u{2212}8: Target player gets an emblem with \"Whenever you activate an ability that isn't a mana ability, copy it. You may choose new targets for the copy.\"\nPartner with Will Kenrith\nRowan Kenrith can be your commander.";
+
+/// Three players; P0 activates Rowan Kenrith's +2 targeting P1. Then `declarer`
+/// becomes the active player at its declare attackers step with its one bear.
+fn rowan_declare(declarer: engine::types::player::PlayerId, attack: bool) -> Result<(), String> {
+    use engine::game::combat::{get_valid_attacker_ids, AttackTarget};
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 7);
+    sc.at_phase(Phase::PreCombatMain);
+    let rowan = sc
+        .add_planeswalker_from_oracle(P0, "Rowan Kenrith", "Rowan", 4, ROWAN_KENRITH)
+        .id();
+    let p2 = engine::types::player::PlayerId(2);
+    let p1_bear = sc.add_creature(P1, "P1 Bear", 2, 2).id();
+    let p2_bear = sc.add_creature(p2, "P2 Bear", 2, 2).id();
+    let mut runner = sc.build();
+    runner.activate(rowan, 0).target_player(P1).resolve();
+    {
+        let state = runner.state_mut();
+        state.active_player = declarer;
+        state.priority_player = declarer;
+        state.phase = Phase::DeclareAttackers;
+        state.turn_number += 1;
+        for id in state.battlefield.clone() {
+            if let Some(obj) = state.objects.get_mut(&id) {
+                obj.summoning_sick = false;
+            }
+        }
+        state.layers_dirty.mark_full();
+    }
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let valid = get_valid_attacker_ids(runner.state());
+    runner.state_mut().waiting_for = WaitingFor::DeclareAttackers {
+        player: declarer,
+        declaring_for: None,
+        valid_attacker_ids: valid,
+        valid_attack_targets: vec![],
+        valid_attack_targets_by_attacker: None,
+        attacker_constraints: Default::default(),
+    };
+    let bear = if declarer == P1 { p1_bear } else { p2_bear };
+    let attacks = if attack {
+        vec![(bear, AttackTarget::Player(P0))]
+    } else {
+        vec![]
+    };
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks,
+            bands: vec![],
+        })
+        .map(|_| ())
+        .map_err(|e| format!("{e:?}"))
+}
+
+/// CR 508.1d: during the targeted player's next turn each creature they control
+/// attacks if able; another opponent's creatures are free to stay home.
+#[test]
+fn rowan_kenrith_plus_two_forces_only_the_targeted_players_creatures_to_attack() {
+    assert!(
+        rowan_declare(P1, false).is_err(),
+        "the targeted player's bear must attack"
+    );
+    rowan_declare(P1, true).expect("attacking obeys the requirement");
+    rowan_declare(engine::types::player::PlayerId(2), false)
+        .expect("a player Rowan did not target may decline to attack");
+}
+
+#[test]
+fn rowan_kenrith_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Rowan Kenrith",
+        &["Partner with", "Partner"],
+        &["Planeswalker"],
+        &["Rowan"],
+        ROWAN_KENRITH,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+// ---------------------------------------------------------------------------
+// C.A.M.P. — "Whenever fortified land is tapped for mana, put a +1/+1 counter on
+// target creature you control. If that creature shares a color with the mana that
+// land produced, create a Junk token." (CR 106.1a + CR 106.12a + CR 608.2c)
+// ---------------------------------------------------------------------------
+
+const CAMP: &str = "Whenever fortified land is tapped for mana, put a +1/+1 counter on target creature you control. If that creature shares a color with the mana that land produced, create a Junk token. (It's an artifact with \"{T}, Sacrifice this token: Exile the top card of your library. You may play that card this turn. Activate only as a sorcery.\")\nFortify {3} ({3}: Attach to target land you control. Fortify only as a sorcery.)";
+
+/// P0 has a `land` fortified by C.A.M.P. and one creature of `colors`. P0 taps the land for
+/// mana and the trigger resolves on the creature. Returns the creature's +1/+1 counters and
+/// the number of Junk tokens P0 controls.
+fn camp_tap(land_name: &str, colors: Vec<ManaColor>) -> (u32, usize) {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let db = crate::support::shared_card_db().expect("card database");
+    let land = scenario.add_real_card(P0, land_name, Zone::Battlefield, db);
+    let camp = scenario.add_artifact_from_oracle(P0, "C.A.M.P.", CAMP).id();
+    let creature = scenario
+        .add_creature(P0, "Scout", 1, 1)
+        .with_color(colors)
+        .id();
+    let mut runner = scenario.build();
+    {
+        let obj = runner.state_mut().objects.get_mut(&camp).unwrap();
+        obj.card_types.subtypes.push("Fortification".to_string());
+        obj.base_card_types = obj.card_types.clone();
+    }
+    engine::game::effects::attach::attach_to(runner.state_mut(), camp, land);
+    let tap = engine::game::mana_sources::activatable_mana_actions_for_player(runner.state(), P0)
+        .into_iter()
+        .find(|action| match action {
+            GameAction::TapLandForMana { selection }
+            | GameAction::ActivateManaSource { selection } => selection.source.object_id == land,
+            _ => false,
+        })
+        .expect("the fortified land taps for mana");
+    runner.act(tap).expect("tap the fortified land");
+    for _ in 0..8 {
+        match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(creature)),
+                    })
+                    .expect("target the creature");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.pass_both_players();
+            }
+            _ => break,
+        }
+    }
+    let junk = runner
+        .state()
+        .objects
+        .values()
+        .filter(|obj| {
+            obj.zone == Zone::Battlefield
+                && obj.is_token
+                && obj.controller == P0
+                && obj.name == "Junk"
+        })
+        .count();
+    (plus_counters(&runner, creature), junk)
+}
+
+#[test]
+fn camp_makes_junk_only_when_the_creature_shares_the_mana_color() {
+    // A Forest makes green mana: a green creature shares it.
+    assert_eq!(camp_tap("Forest", vec![ManaColor::Green]), (1, 1));
+    // Control: a red creature gets the counter and no Junk.
+    assert_eq!(camp_tap("Forest", vec![ManaColor::Red]), (1, 0));
+    // Control: colorless mana shares a color with nothing (CR 106.1b).
+    assert_eq!(camp_tap("Wastes", vec![ManaColor::Green]), (1, 0));
+}
+
+#[test]
+fn camp_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "C.A.M.P.",
+        &["Fortify"],
+        &["Artifact"],
+        &["Fortification"],
+        CAMP,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Midnight Crusader Shuttle — "Whenever this Vehicle attacks, defending player faces a
+// villainous choice — That player sacrifices a creature of their choice, or you gain
+// control of a creature of your choice that player controls until end of turn. If you
+// gain control of a creature this way, tap it, and it's attacking that player."
+// (CR 701.55a + CR 613.1b + CR 508.4)
+// ---------------------------------------------------------------------------
+
+const MIDNIGHT_CRUSADER_SHUTTLE: &str = "Midnight Entity \u{2014} Whenever this Vehicle attacks, defending player faces a villainous choice \u{2014} That player sacrifices a creature of their choice, or you gain control of a creature of your choice that player controls until end of turn. If you gain control of a creature this way, tap it, and it's attacking that player.\nCrew 2";
+
+struct ShuttleOutcome {
+    bear_zone: Zone,
+    bear_controller: engine::types::player::PlayerId,
+    bear_tapped: bool,
+    bear_attacks: Option<engine::game::combat::AttackTarget>,
+}
+
+/// Three players. P0's Shuttle (crewed, so a creature) attacks P1, who controls a Bear;
+/// P2 controls an Elk. P1 picks the villainous branch `branch`. Returns what became of the
+/// Bear.
+fn shuttle_attack(branch: usize) -> ShuttleOutcome {
+    use engine::game::combat::AttackTarget;
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut scenario = GameScenario::new_n_player(3, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let shuttle = scenario
+        .add_creature_from_oracle(
+            P0,
+            "Midnight Crusader Shuttle",
+            3,
+            4,
+            MIDNIGHT_CRUSADER_SHUTTLE,
+        )
+        .id();
+    let bear = scenario.add_creature(P1, "Bear", 2, 2).id();
+    let _elk = scenario
+        .add_creature(engine::types::player::PlayerId(2), "Elk", 3, 3)
+        .id();
+    let mut runner = scenario.build();
+    {
+        let obj = runner.state_mut().objects.get_mut(&shuttle).unwrap();
+        obj.card_types.subtypes.push("Vehicle".to_string());
+        obj.base_card_types = obj.card_types.clone();
+    }
+    runner.advance_to_combat();
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![(shuttle, AttackTarget::Player(P1))],
+            bands: vec![],
+        })
+        .expect("the Shuttle attacks P1");
+    for _ in 0..20 {
+        match &runner.state().waiting_for {
+            WaitingFor::ChooseOneOfBranch { .. } => {
+                runner
+                    .act(GameAction::ChooseBranch { index: branch })
+                    .expect("P1 picks a branch");
+            }
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(bear)),
+                    })
+                    .expect("choose the Bear");
+            }
+            WaitingFor::EffectZoneChoice { .. } => {
+                runner
+                    .act(GameAction::SelectCards { cards: vec![bear] })
+                    .expect("choose the Bear");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => break,
+        }
+    }
+    let state = runner.state();
+    let obj = &state.objects[&bear];
+    ShuttleOutcome {
+        bear_zone: obj.zone,
+        bear_controller: obj.controller,
+        bear_tapped: obj.tapped,
+        bear_attacks: state.combat.as_ref().and_then(|combat| {
+            combat
+                .attackers
+                .iter()
+                .find(|info| info.object_id == bear)
+                .map(|info| info.attack_target)
+        }),
+    }
+}
+
+#[test]
+fn shuttle_steals_taps_and_sends_the_creature_at_its_owner() {
+    use engine::game::combat::AttackTarget;
+    let stolen = shuttle_attack(1);
+    assert_eq!(stolen.bear_zone, Zone::Battlefield);
+    assert_eq!(stolen.bear_controller, P0, "P0 gains control of the Bear");
+    assert!(stolen.bear_tapped, "the stolen Bear is tapped");
+    assert_eq!(
+        stolen.bear_attacks,
+        Some(AttackTarget::Player(P1)),
+        "the stolen Bear attacks the player who faced the choice"
+    );
+    // Control: P1 sacrifices instead; nothing is stolen and nothing new attacks.
+    let sacrificed = shuttle_attack(0);
+    assert_eq!(sacrificed.bear_zone, Zone::Graveyard);
+    assert_eq!(sacrificed.bear_attacks, None);
+}
+
+#[test]
+fn shuttle_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Midnight Crusader Shuttle",
+        &["Crew"],
+        &["Artifact"],
+        &["Vehicle"],
+        MIDNIGHT_CRUSADER_SHUTTLE,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+const MAIRSIL: &str = "When Mairsil enters, you may exile an artifact or creature card from your hand or graveyard and put a cage counter on it.\nMairsil has all activated abilities of all cards you own in exile with cage counters on them. You may activate each of those abilities only once each turn.";
+const FIREBREATHER: &str = "Flying\n{R}: This creature gets +1/+0 until end of turn.";
+
+/// Casts Mairsil, the Pretender and answers its enters trigger by caging
+/// `cage` (or declining when `None`). An opponent's exiled card already
+/// carries a cage counter. Returns the runner, Mairsil and the opponent's card.
+fn mairsil_board(
+    cage: impl FnOnce(&mut GameScenario) -> ObjectId,
+    accept: bool,
+) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    let mut scenario = GameScenario::new_n_player(3, 11);
+    scenario.at_phase(Phase::PreCombatMain);
+    let mairsil = scenario
+        .add_creature_to_hand_from_oracle(P0, "Mairsil, the Pretender", 4, 4, MAIRSIL)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Blue, ManaCostShard::Black],
+        })
+        .id();
+    let caged = cage(&mut scenario);
+    let foreign = scenario
+        .add_creature_to_exile(P1, "Opponent's Firebreather", 2, 2)
+        .from_oracle_text("{G}: This creature gets +0/+1 until end of turn.")
+        .id();
+    scenario.with_counter(foreign, CounterType::Generic("cage".into()), 1);
+    for color in [
+        ManaColor::Blue,
+        ManaColor::Black,
+        ManaColor::Blue,
+        ManaColor::Black,
+    ] {
+        scenario.add_basic_land(P0, color);
+    }
+    for _ in 0..2 {
+        scenario.add_basic_land(P0, ManaColor::Red);
+        scenario.add_basic_land(P0, ManaColor::Green);
+    }
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&mairsil].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: mairsil,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast Mairsil");
+    for _ in 0..20 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::OptionalEffectChoice { player: P0, .. } => {
+                GameAction::DecideOptionalEffect { accept }
+            }
+            WaitingFor::EffectZoneChoice { cards, .. } => {
+                assert!(cards.contains(&caged), "the card is offered: {cards:?}");
+                assert!(!cards.contains(&foreign));
+                GameAction::SelectCards { cards: vec![caged] }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("the step is legal");
+    }
+    assert_eq!(runner.state().objects[&mairsil].zone, Zone::Battlefield);
+    (runner, mairsil, caged, foreign)
+}
+
+fn activate_mairsil(
+    runner: &mut GameRunner,
+    mairsil: ObjectId,
+    index: usize,
+) -> Result<(), String> {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::CastPaymentMode;
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: mairsil,
+            ability_index: index,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .map(|_| ())
+        .map_err(|e| format!("{e:?}"))
+}
+
+#[test]
+fn mairsil_cages_a_graveyard_card_and_uses_its_ability_once_each_turn() {
+    let (mut runner, mairsil, caged, _) = mairsil_board(
+        |scenario| {
+            scenario
+                .add_creature_to_graveyard(P0, "Firebreather", 5, 5)
+                .from_oracle_text(FIREBREATHER)
+                .id()
+        },
+        true,
+    );
+    assert_eq!(runner.state().objects[&caged].zone, Zone::Exile);
+    assert_eq!(
+        runner.state().objects[&caged]
+            .counters
+            .get(&CounterType::Generic("cage".into())),
+        Some(&1)
+    );
+    // Only the caged card you own donates: the opponent's caged card does not.
+    let abilities = &runner.state().objects[&mairsil].abilities;
+    assert_eq!(abilities.len(), 1, "{abilities:?}");
+    activate_mairsil(&mut runner, mairsil, 0).expect("first activation this turn");
+    runner.resolve_top();
+    assert_eq!(runner.state().objects[&mairsil].power, Some(5));
+    assert!(
+        activate_mairsil(&mut runner, mairsil, 0).is_err(),
+        "the granted ability is limited to once each turn"
+    );
+    assert_eq!(runner.state().objects[&mairsil].power, Some(5));
+}
+
+#[test]
+fn mairsil_cages_a_card_from_hand() {
+    let (runner, mairsil, caged, _) = mairsil_board(
+        |scenario| {
+            scenario
+                .add_creature_to_hand_from_oracle(P0, "Firebreather", 5, 5, FIREBREATHER)
+                .id()
+        },
+        true,
+    );
+    assert_eq!(runner.state().objects[&caged].zone, Zone::Exile);
+    assert_eq!(runner.state().objects[&mairsil].abilities.len(), 1);
+}
+
+#[test]
+fn mairsil_without_a_caged_card_of_yours_has_no_abilities() {
+    // Control: declining the trigger leaves only the opponent's caged card.
+    let (runner, mairsil, caged, _) = mairsil_board(
+        |scenario| {
+            scenario
+                .add_creature_to_graveyard(P0, "Firebreather", 5, 5)
+                .from_oracle_text(FIREBREATHER)
+                .id()
+        },
+        false,
+    );
+    assert_eq!(runner.state().objects[&caged].zone, Zone::Graveyard);
+    assert!(runner.state().objects[&mairsil].abilities.is_empty());
+}
+
+// --- Coram, the Undertaker -------------------------------------------------------
+
+const CORAM: &str = "Coram gets +X/+0, where X is the greatest power among creature cards in all graveyards.\nWhenever Coram attacks, each player mills a card.\nDuring each of your turns, you may play a land and cast a spell from among cards in graveyards that were put there from libraries this turn.";
+
+/// P0's Coram attacks P1 and each player mills a card: P1's library top is a
+/// land, P2's a creature, P0's a second creature. P1's graveyard also holds a
+/// creature card put there before this turn. Returns the runner in P0's
+/// postcombat main phase with four Forests, plus the five relevant ids.
+fn coram_after_attack() -> (GameRunner, ObjectId, ObjectId, ObjectId, ObjectId, ObjectId) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::player::PlayerId;
+    let two = ManaCost::Cost {
+        shards: vec![],
+        generic: 2,
+    };
+    let mut sc = GameScenario::new_n_player(3, 61);
+    sc.at_phase(Phase::PreCombatMain);
+    let coram = sc
+        .add_creature(P0, "Coram, the Undertaker", 3, 4)
+        .from_oracle_text(CORAM)
+        .id();
+    let milled_land = sc.add_land_to_library_top(P1, "Their Plains").id();
+    let milled_bear = sc
+        .add_creature_to_library_top(PlayerId(2), "Their Bear", 2, 2)
+        .with_mana_cost(two.clone())
+        .id();
+    let own_bear = sc
+        .add_creature_to_library_top(P0, "Own Bear", 2, 2)
+        .with_mana_cost(two.clone())
+        .id();
+    let old_bear = sc
+        .add_creature_to_graveyard(P1, "Old Bear", 5, 5)
+        .with_mana_cost(two)
+        .id();
+    for _ in 0..4 {
+        sc.add_basic_land(P0, ManaColor::Green);
+    }
+    let mut runner = sc.build();
+    runner.advance_to_combat();
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![(coram, AttackTarget::Player(P1))],
+            bands: vec![],
+        })
+        .expect("Coram attacks");
+    settle(&mut runner);
+    for id in [milled_land, milled_bear, own_bear] {
+        assert_eq!(runner.state().objects[&id].zone, Zone::Graveyard);
+    }
+    for _ in 0..40 {
+        if runner.state().phase == Phase::PostCombatMain {
+            break;
+        }
+        match &runner.state().waiting_for {
+            engine::types::game_state::WaitingFor::DeclareBlockers { .. } => {
+                runner
+                    .act(GameAction::DeclareBlockers {
+                        assignments: vec![],
+                    })
+                    .expect("no blocks");
+            }
+            _ => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+        }
+    }
+    assert_eq!(
+        runner.state().phase,
+        Phase::PostCombatMain,
+        "{:?} stack={}",
+        runner.state().waiting_for,
+        runner.state().stack.len()
+    );
+    (runner, coram, milled_land, milled_bear, own_bear, old_bear)
+}
+
+fn coram_cast(runner: &mut GameRunner, id: ObjectId) -> bool {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::CastPaymentMode;
+    let card_id = runner.state().objects[&id].card_id;
+    let ok = runner
+        .act(GameAction::CastSpell {
+            object_id: id,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .is_ok();
+    settle(runner);
+    ok
+}
+
+#[test]
+fn coram_plays_a_land_and_casts_a_spell_milled_this_turn() {
+    use engine::types::actions::GameAction;
+    let (mut runner, coram, land, bear, own_bear, _) = coram_after_attack();
+    // The greatest power among creature cards in all graveyards is
+    // Old Bear's 5.
+    assert_eq!(runner.state().objects[&coram].power, Some(8));
+    let card_id = runner.state().objects[&land].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: land,
+            card_id,
+        })
+        .expect("the milled land is played from an opponent's graveyard");
+    assert_eq!(runner.state().objects[&land].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&land].controller, P0);
+    assert!(
+        coram_cast(&mut runner, bear),
+        "the land play leaves the spell slot open"
+    );
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&bear].controller, P0);
+    assert!(!coram_cast(&mut runner, own_bear), "one spell each turn");
+    assert_eq!(runner.state().objects[&own_bear].zone, Zone::Graveyard);
+}
+
+#[test]
+fn coram_does_not_reach_a_card_put_in_a_graveyard_before_this_turn() {
+    let (mut runner, _, _, bear, _, old_bear) = coram_after_attack();
+    assert!(
+        !coram_cast(&mut runner, old_bear),
+        "a card not put there from a library this turn is out of the pool"
+    );
+    assert_eq!(runner.state().objects[&old_bear].zone, Zone::Graveyard);
+    assert!(coram_cast(&mut runner, bear));
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Battlefield);
+}
+
+#[test]
+fn coram_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Coram, the Undertaker",
+        &[],
+        &["Creature"],
+        &["Human", "Warrior"],
+        CORAM,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+// --- Ethereal Valkyrie -------------------------------------------------------------
+
+const ETHEREAL_VALKYRIE: &str = "Flying\nWhenever this creature enters or attacks, draw a card, then exile a card from your hand face down. It becomes foretold. Its foretell cost is its mana cost reduced by {2}. (On a later turn, you may cast it for its foretell cost, even if this creature has left the battlefield.)";
+
+/// P0 casts Ethereal Valkyrie with "Big Bear" ({3}{G}) in hand, exiles Big
+/// Bear with the enters trigger, and returns the runner, Big Bear and P0's
+/// six lands.
+fn valkyrie_foretells_big_bear() -> (GameRunner, ObjectId, Vec<ObjectId>) {
+    valkyrie_foretells(|sc| {
+        sc.add_creature_to_hand_from_oracle(P0, "Big Bear", 4, 4, "")
+            .with_mana_cost(ManaCost::Cost {
+                generic: 3,
+                shards: vec![ManaCostShard::Green],
+            })
+            .id()
+    })
+}
+
+/// Same board as [`valkyrie_foretells_big_bear`], with the card `exiled` adds
+/// to P0's hand as the one the trigger exiles.
+fn valkyrie_foretells(
+    exiled: impl FnOnce(&mut GameScenario) -> ObjectId,
+) -> (GameRunner, ObjectId, Vec<ObjectId>) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 67);
+    sc.at_phase(Phase::PreCombatMain);
+    let valkyrie = sc
+        .add_creature_to_hand_from_oracle(P0, "Ethereal Valkyrie", 4, 4, ETHEREAL_VALKYRIE)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 4,
+            shards: vec![ManaCostShard::White, ManaCostShard::Blue],
+        })
+        .id();
+    let bear = exiled(&mut sc);
+    for player in [P0, P1, PlayerId(2)] {
+        sc.with_library_top(player, &["Filler A", "Filler B", "Filler C", "Filler D"]);
+    }
+    let mut lands = vec![
+        sc.add_basic_land(P0, ManaColor::White),
+        sc.add_basic_land(P0, ManaColor::Blue),
+    ];
+    for _ in 0..4 {
+        lands.push(sc.add_basic_land(P0, ManaColor::Green));
+    }
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&valkyrie].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: valkyrie,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast Ethereal Valkyrie");
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::EffectZoneChoice { cards, .. } => {
+                assert!(cards.contains(&bear), "Big Bear is offered: {cards:?}");
+                GameAction::SelectCards { cards: vec![bear] }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("the step is legal");
+    }
+    assert_eq!(runner.state().objects[&valkyrie].zone, Zone::Battlefield);
+    (runner, bear, lands)
+}
+
+fn cast_foretold(runner: &mut GameRunner, id: ObjectId) -> bool {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::CastPaymentMode;
+    let card_id = runner.state().objects[&id].card_id;
+    let ok = runner
+        .act(GameAction::CastSpell {
+            object_id: id,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .is_ok();
+    settle(runner);
+    ok
+}
+
+#[test]
+fn ethereal_valkyrie_foretells_a_card_for_its_mana_cost_reduced_by_two() {
+    use engine::types::ability::CastingPermission;
+    let (mut runner, bear, lands) = valkyrie_foretells_big_bear();
+    let foretold_turn = runner.state().turn_number;
+    {
+        let obj = &runner.state().objects[&bear];
+        assert_eq!(obj.zone, Zone::Exile);
+        assert!(obj.face_down && obj.foretold);
+        // CR 702.143d: {3}{G} reduced by {2} is {1}{G}.
+        assert!(
+            obj.casting_permissions.iter().any(|p| matches!(
+                p,
+                CastingPermission::Foretold { cost, .. }
+                    if *cost == ManaCost::Cost { generic: 1, shards: vec![ManaCostShard::Green] }
+            )),
+            "{:?}",
+            obj.casting_permissions
+        );
+    }
+    // CR 702.143d: not castable the turn it became foretold.
+    assert!(!cast_foretold(&mut runner, bear));
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Exile);
+
+    to_p0_next_main(&mut runner, foretold_turn);
+    assert!(
+        cast_foretold(&mut runner, bear),
+        "cast for its foretell cost"
+    );
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Battlefield);
+    let tapped = lands
+        .iter()
+        .filter(|id| runner.state().objects[*id].tapped)
+        .count();
+    assert_eq!(tapped, 2, "{{1}}{{G}} taps two lands");
+}
+
+/// Play the turns out until P0's precombat main phase of a turn after `turn`.
+fn to_p0_next_main(runner: &mut GameRunner, turn: u32) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    for _ in 0..600 {
+        let st = runner.state();
+        if st.turn_number > turn
+            && st.active_player == P0
+            && st.phase == Phase::PreCombatMain
+            && matches!(st.waiting_for, WaitingFor::Priority { player: P0 })
+        {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("turn step");
+    }
+    assert_eq!(runner.state().active_player, P0);
+    assert!(runner.state().turn_number > turn);
+}
+
+#[test]
+fn ethereal_valkyrie_keeps_a_cards_own_foretell_cost_available() {
+    use engine::types::ability::CastingPermission;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    // "Mind Drake" ({4}{U}{U}, Foretell {1}{U}): Valkyrie gives it {2}{U}{U};
+    // CR 702.143d lets it be cast for either foretell cost it has.
+    let (mut runner, drake, lands) = valkyrie_foretells(|sc| {
+        sc.add_creature_to_hand_from_oracle(P0, "Mind Drake", 4, 4, "Foretell {1}{U}")
+            .with_mana_cost(ManaCost::Cost {
+                generic: 4,
+                shards: vec![ManaCostShard::Blue, ManaCostShard::Blue],
+            })
+            .id()
+    });
+    let costs: Vec<ManaCost> = runner.state().objects[&drake]
+        .casting_permissions
+        .iter()
+        .filter_map(|p| match p {
+            CastingPermission::Foretold { cost, .. } => Some(cost.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        costs.contains(&ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Blue, ManaCostShard::Blue],
+        }),
+        "{costs:?}"
+    );
+    assert!(
+        costs.contains(&ManaCost::Cost {
+            generic: 1,
+            shards: vec![ManaCostShard::Blue],
+        }),
+        "{costs:?}"
+    );
+    let turn = runner.state().turn_number;
+    to_p0_next_main(&mut runner, turn);
+    // Leave only the Island and one Forest untapped: {1}{U} is all P0 can pay.
+    for id in lands.iter().skip(2).take(3) {
+        runner.state_mut().objects.get_mut(id).unwrap().tapped = true;
+    }
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&lands[0])
+        .unwrap()
+        .tapped = true;
+    // Both costs are offered; only Foretell {1}{U} is payable now.
+    let card_id = runner.state().objects[&drake].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: drake,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast from exile");
+    if let WaitingFor::CastingVariantChoice { options, .. } = &runner.state().waiting_for {
+        let index = options
+            .iter()
+            .position(|o| {
+                o.mana_cost
+                    == ManaCost::Cost {
+                        generic: 1,
+                        shards: vec![ManaCostShard::Blue],
+                    }
+            })
+            .expect("its own foretell cost is an option");
+        runner
+            .act(GameAction::ChooseCastingVariant { index })
+            .expect("choose its own foretell cost");
+    }
+    settle(&mut runner);
+
+    assert_eq!(runner.state().objects[&drake].zone, Zone::Battlefield);
+}
+
+// --- Kellan Joins Up ---------------------------------------------------------------
+
+const KELLAN_JOINS_UP: &str = "When Kellan Joins Up enters, you may exile a nonland card with mana value 3 or less from your hand. If you do, it becomes plotted. (You may cast it as a sorcery on a later turn without paying its mana cost.)\nWhenever a legendary creature you control enters, put a +1/+1 counter on each creature you control.";
+
+#[test]
+fn kellan_joins_up_plots_the_exiled_card_not_itself() {
+    use engine::types::ability::CastingPermission;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    let mut sc = GameScenario::new_n_player(3, 71);
+    sc.at_phase(Phase::PreCombatMain);
+    let kellan = sc
+        .add_enchantment_to_hand_from_oracle(P0, "Kellan Joins Up", KELLAN_JOINS_UP)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![
+                ManaCostShard::Green,
+                ManaCostShard::White,
+                ManaCostShard::Blue,
+            ],
+        })
+        .id();
+    let bear = sc
+        .add_creature_to_hand_from_oracle(P0, "Small Bear", 2, 2, "")
+        .with_mana_cost(ManaCost::Cost {
+            generic: 1,
+            shards: vec![ManaCostShard::Green],
+        })
+        .id();
+    for color in [ManaColor::Green, ManaColor::White, ManaColor::Blue] {
+        sc.add_basic_land(P0, color);
+    }
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&kellan].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: kellan,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast Kellan Joins Up");
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::EffectZoneChoice { cards, .. } => {
+                assert!(cards.contains(&bear), "{cards:?}");
+                GameAction::SelectCards { cards: vec![bear] }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("the step is legal");
+    }
+    let st = runner.state();
+    assert_eq!(st.objects[&kellan].zone, Zone::Battlefield);
+    assert_eq!(st.objects[&bear].zone, Zone::Exile);
+    assert!(st.objects[&bear]
+        .casting_permissions
+        .iter()
+        .any(|p| matches!(p, CastingPermission::Plotted { .. })));
+    assert!(st.objects[&kellan].casting_permissions.is_empty());
+}
+
+// --- Falkenrath Gorger -------------------------------------------------------------
+
+const FALKENRATH_GORGER: &str = "Each Vampire creature card you own that isn't on the battlefield has madness. The madness cost is equal to its mana cost. (If you discard a card with madness, discard it into exile. When you do, cast it for its madness cost or put it into your graveyard.)";
+
+/// P0 casts "Discard a card." and discards "Night Stalker" ({2}{R}), taking the
+/// madness offer whenever the engine lists it. Returns the card's final zone
+/// and the mana left in P0's pool.
+fn discard_with_gorger(gorger: bool, subtype: &str, red: usize) -> (Zone, u32) {
+    discard_with_gorger_printed(gorger, subtype, red, None)
+}
+
+fn discard_with_gorger_printed(
+    gorger: bool,
+    subtype: &str,
+    red: usize,
+    printed: Option<&str>,
+) -> (Zone, u32) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::mana::{ManaType, ManaUnit};
+
+    let mut sc = GameScenario::new_n_player(3, 73);
+    sc.at_phase(Phase::PreCombatMain);
+    if gorger {
+        sc.add_creature_from_oracle(P0, "Falkenrath Gorger", 2, 1, FALKENRATH_GORGER)
+            .with_subtypes(vec!["Vampire", "Berserker"]);
+    }
+    let stalker = {
+        let mut card = sc.add_creature_to_hand(P0, "Night Stalker", 3, 2);
+        if let Some(text) = printed {
+            card.from_oracle_text(text);
+        }
+        card.with_subtypes(vec![subtype])
+            .with_mana_cost(ManaCost::Cost {
+                generic: 2,
+                shards: vec![ManaCostShard::Red],
+            })
+            .id()
+    };
+    let discard = sc
+        .add_spell_to_hand_from_oracle(P0, "Discard Spell", false, "Discard a card.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    sc.with_mana_pool(
+        P0,
+        (0..red)
+            .map(|_| ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = sc.build();
+    runner.cast(discard).commit();
+    for _ in 0..40 {
+        let zone = runner.state().objects[&stalker].zone;
+        let settled = runner.state().stack.is_empty()
+            && matches!(runner.state().waiting_for, WaitingFor::Priority { .. });
+        if settled && matches!(zone, Zone::Battlefield | Zone::Graveyard) {
+            break;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        if let Some(cast) = actions
+            .iter()
+            .find(|a| matches!(a, GameAction::CastSpellAsMadness { .. }))
+            .cloned()
+        {
+            if runner.act(cast).is_ok() {
+                continue;
+            }
+        }
+        let next = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DiscardChoice { .. } => GameAction::SelectCards {
+                cards: vec![stalker],
+            },
+            _ => actions
+                .iter()
+                .find(|a| matches!(a, GameAction::DecideOptionalEffect { accept: false }))
+                .cloned()
+                .or_else(|| actions.first().cloned())
+                .expect("a legal answer to the prompt"),
+        };
+        runner.act(next).expect("answer the prompt");
+    }
+    (
+        runner.state().objects[&stalker].zone,
+        runner.state().players[0].mana_pool.total() as u32,
+    )
+}
+
+/// CR 702.35a: a Vampire card in hand has madness for its mana cost; the
+/// discard exiles it and the trigger lets P0 cast it for {2}{R}.
+#[test]
+fn falkenrath_gorger_lets_a_discarded_vampire_be_cast_for_madness() {
+    assert_eq!(
+        discard_with_gorger(true, "Vampire", 3),
+        (Zone::Battlefield, 0)
+    );
+}
+
+/// Control: a non-Vampire card gets no madness — it goes to the graveyard and
+/// the mana stays.
+#[test]
+fn falkenrath_gorger_does_not_grant_madness_to_other_creatures() {
+    assert_eq!(discard_with_gorger(true, "Bear", 3), (Zone::Graveyard, 3));
+}
+
+/// Control: without Falkenrath Gorger the Vampire has no madness.
+#[test]
+fn a_vampire_has_no_madness_without_falkenrath_gorger() {
+    assert_eq!(
+        discard_with_gorger(false, "Vampire", 3),
+        (Zone::Graveyard, 3)
+    );
+}
+
+/// Control: with too little mana for its mana cost the Vampire ends in the
+/// graveyard after the madness exile.
+#[test]
+fn falkenrath_gorger_madness_needs_the_full_mana_cost() {
+    assert_eq!(
+        discard_with_gorger(true, "Vampire", 2),
+        (Zone::Graveyard, 2)
+    );
+}
+
+/// A Vampire with its own madness keeps that cost: discarded beside Falkenrath
+/// Gorger it is exiled once and cast for its printed {R}.
+#[test]
+fn falkenrath_gorger_leaves_a_printed_madness_cost_available() {
+    assert_eq!(
+        discard_with_gorger_printed(true, "Vampire", 1, Some("Madness {R}")),
+        (Zone::Battlefield, 0)
+    );
+}
+
+#[test]
+fn falkenrath_gorger_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Falkenrath Gorger",
+        &[],
+        &["Creature"],
+        &["Vampire", "Berserker"],
+        FALKENRATH_GORGER,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+// --- Haldan, Avid Arcanist + Pako, Arcane Retriever -------------------------------
+
+const HALDAN: &str = "Partner with Pako, Arcane Retriever (When this creature enters, target player may put Pako into their hand from their library, then shuffle.)\nYou may play lands and cast noncreature spells from among cards you exiled that have fetch counters on them, and you may spend mana as though it were mana of any color to cast those spells.";
+const PAKO: &str = "Partner with Haldan, Avid Arcanist\nHaste\nWhenever Pako attacks, exile the top card of each player's library and put a fetch counter on each of them. Put a +1/+1 counter on Pako for each noncreature card exiled this way.";
+
+struct PakoRun {
+    runner: GameRunner,
+    divination: ObjectId,
+    bears: ObjectId,
+    forest: ObjectId,
+}
+
+/// P0 (Pako, optionally Haldan, three Mountains) attacks P1 with Pako: the
+/// trigger exiles Forest (P0), Divination (P1) and Grizzly Bears (P2) with
+/// fetch counters. Stops in P0's postcombat main with priority.
+fn pako_attacks(haldan: bool) -> PakoRun {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+
+    let mut sc = GameScenario::new_n_player(3, 79);
+    sc.at_phase(Phase::PreCombatMain);
+    let pako = sc
+        .add_creature_from_oracle(P0, "Pako, Arcane Retriever", 3, 3, PAKO)
+        .id();
+    if haldan {
+        sc.add_creature_from_oracle(P0, "Haldan, Avid Arcanist", 1, 3, HALDAN);
+    }
+    for _ in 0..3 {
+        sc.add_basic_land(P0, ManaColor::Red);
+    }
+    for i in 0..3 {
+        sc.add_card_to_library_top(P0, &format!("Filler {i}"));
+    }
+    let forest = sc.add_land_to_library_top(P0, "Forest").id();
+    let divination = sc
+        .add_spell_to_library_top(P1, "Divination", false)
+        .from_oracle_text("Draw two cards.")
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Blue],
+        })
+        .id();
+    let bears = sc
+        .add_creature_to_library_top(engine::types::player::PlayerId(2), "Grizzly Bears", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 1,
+            shards: vec![ManaCostShard::Green],
+        })
+        .id();
+    let mut runner = sc.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(pako, AttackTarget::Player(P1))])
+        .expect("Pako ataca");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { player: P0 })
+        {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("responde");
+    }
+    assert_eq!(runner.state().phase, Phase::PostCombatMain);
+    for id in [forest, divination, bears] {
+        assert_eq!(runner.state().objects[&id].zone, Zone::Exile);
+    }
+    PakoRun {
+        runner,
+        divination,
+        bears,
+        forest,
+    }
+}
+
+/// Which of (play Forest, cast Divination, cast Grizzly Bears) P0 may do.
+fn offered(runner: &GameRunner, run: (ObjectId, ObjectId, ObjectId)) -> (bool, bool, bool) {
+    use engine::types::actions::GameAction;
+    let actions = engine::ai_support::legal_actions(runner.state());
+    let plays = |id: ObjectId| {
+        actions.iter().any(|a| {
+            matches!(a, GameAction::PlayLand { object_id, .. }
+                | GameAction::CastSpell { object_id, .. } if *object_id == id)
+        })
+    };
+    (plays(run.0), plays(run.1), plays(run.2))
+}
+
+/// CR 406.2 + CR 305.1 + CR 601.2a: with Haldan, P0 may play the land and
+/// cast the noncreature spell it exiled with Pako — from any player's library —
+/// but not the creature card.
+#[test]
+fn haldan_plays_lands_and_noncreature_spells_pako_exiled() {
+    let run = pako_attacks(true);
+    assert_eq!(
+        offered(&run.runner, (run.forest, run.divination, run.bears)),
+        (true, true, false)
+    );
+}
+
+/// CR 609.4b: Divination ({2}{U}) is cast with three Mountains — mana of any
+/// color can pay for it — and resolves for P0, drawing two cards.
+#[test]
+fn haldan_casts_an_exiled_spell_spending_mana_as_any_color() {
+    use engine::types::actions::GameAction;
+    let mut run = pako_attacks(true);
+    let hand = run.runner.state().players[0].hand.len();
+    let card_id = run.runner.state().objects[&run.divination].card_id;
+    run.runner
+        .act(GameAction::CastSpell {
+            object_id: run.divination,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("conjura Divination do exílio");
+    for _ in 0..20 {
+        let st = run.runner.state();
+        if st.stack.is_empty()
+            && matches!(
+                st.waiting_for,
+                engine::types::game_state::WaitingFor::Priority { .. }
+            )
+        {
+            break;
+        }
+        let actions = engine::ai_support::legal_actions(st);
+        let next = if matches!(
+            st.waiting_for,
+            engine::types::game_state::WaitingFor::Priority { .. }
+        ) {
+            GameAction::PassPriority
+        } else {
+            actions.first().cloned().expect("a legal answer")
+        };
+        run.runner.act(next).expect("resolve");
+    }
+    let st = run.runner.state();
+    assert_eq!(st.objects[&run.divination].zone, Zone::Graveyard);
+    assert_eq!(st.players[0].hand.len(), hand + 2);
+}
+
+/// Control: without Haldan none of the exiled cards can be played.
+#[test]
+fn pako_alone_offers_nothing_from_exile() {
+    let run = pako_attacks(false);
+    assert_eq!(
+        offered(&run.runner, (run.forest, run.divination, run.bears)),
+        (false, false, false)
+    );
+}
+
+#[test]
+fn haldan_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Haldan, Avid Arcanist",
+        &["Partner", "Partner with"],
+        &["Legendary", "Creature"],
+        &["Human", "Wizard"],
+        HALDAN,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+// --- Yidris, Maelstrom Wielder -----------------------------------------------------
+
+const YIDRIS: &str = "Trample\nWhenever Yidris deals combat damage to a player, as you cast spells from your hand this turn, they gain cascade. (When you cast the spell, exile cards from the top of your library until you exile a nonland card that costs less. You may cast it without paying its mana cost. Put the exiled cards on the bottom in a random order.)";
+
+/// Cascade triggers on the stack.
+fn cascade_triggers(runner: &GameRunner) -> usize {
+    use engine::types::ability::Effect;
+    use engine::types::game_state::StackEntryKind;
+    runner
+        .state()
+        .stack
+        .iter()
+        .filter(|entry| {
+            matches!(&entry.kind, StackEntryKind::TriggeredAbility { ability, .. }
+                if matches!(ability.effect, Effect::Cascade))
+        })
+        .count()
+}
+
+/// P0's Yidris attacks P1 (or stays home); in the postcombat main P0 casts
+/// a three-mana sorcery from its hand, or a flashback sorcery from its
+/// graveyard. Returns the cascade triggers put on the stack by that cast.
+fn yidris_then_cast(attacks: bool, from_graveyard: bool) -> usize {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::mana::{ManaType, ManaUnit};
+
+    let mut sc = GameScenario::new_n_player(3, 83);
+    sc.at_phase(Phase::PreCombatMain);
+    let yidris = sc
+        .add_creature_from_oracle(P0, "Yidris, Maelstrom Wielder", 5, 5, YIDRIS)
+        .id();
+    let three = ManaCost::Cost {
+        generic: 2,
+        shards: vec![ManaCostShard::Black],
+    };
+    let spell = if from_graveyard {
+        sc.add_spell_to_graveyard(P0, "Deep Recall", false)
+            .with_mana_cost(three.clone())
+            .from_oracle_text("Draw a card.\nFlashback {2}{B}")
+            .id()
+    } else {
+        sc.add_spell_to_hand_from_oracle(P0, "Deep Recall", false, "Draw a card.")
+            .with_mana_cost(three.clone())
+            .id()
+    };
+    for i in 0..3 {
+        sc.add_card_to_library_top(P0, &format!("Filler {i}"));
+    }
+    sc.add_spell_to_library_top(P0, "Small Gain", false)
+        .from_oracle_text("You gain 2 life.")
+        .with_mana_cost(ManaCost::generic(1));
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&yidris)
+        .unwrap()
+        .summoning_sick = false;
+    runner.advance_to_combat();
+    let attacks_list = if attacks {
+        vec![(yidris, AttackTarget::Player(P1))]
+    } else {
+        vec![]
+    };
+    runner
+        .declare_attackers(&attacks_list)
+        .expect("declara os atacantes");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { player: P0 })
+        {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("responde");
+    }
+    assert_eq!(runner.state().phase, Phase::PostCombatMain);
+    assert_eq!(
+        runner.state().players[1].life,
+        if attacks { 15 } else { 20 }
+    );
+    {
+        let p0 = runner
+            .state_mut()
+            .players
+            .iter_mut()
+            .find(|p| p.id == P0)
+            .unwrap();
+        for _ in 0..3 {
+            p0.mana_pool
+                .add(ManaUnit::new(ManaType::Black, ObjectId(0), false, vec![]));
+        }
+    }
+    runner.cast(spell).commit();
+    cascade_triggers(&runner)
+}
+
+/// CR 702.85a + CR 611.2a: after Yidris deals combat damage, a spell P0 casts
+/// from its hand that turn has cascade — its cascade trigger goes on the stack.
+#[test]
+fn yidris_gives_cascade_to_spells_cast_from_hand_after_combat_damage() {
+    assert_eq!(yidris_then_cast(true, false), 1);
+}
+
+/// Control: if Yidris dealt no combat damage, the spell has no cascade.
+#[test]
+fn yidris_without_combat_damage_grants_no_cascade() {
+    assert_eq!(yidris_then_cast(false, false), 0);
+}
+
+/// Control: a spell cast from the graveyard (flashback) is not cast from the
+/// hand, so it gains no cascade.
+#[test]
+fn yidris_cascade_skips_spells_cast_from_the_graveyard() {
+    assert_eq!(yidris_then_cast(true, true), 0);
+}
+
+#[test]
+fn yidris_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Yidris, Maelstrom Wielder",
+        &["Trample"],
+        &["Legendary", "Creature"],
+        &["Ogre", "Wizard"],
+        YIDRIS,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+// --- Revel in Silence --------------------------------------------------------------
+
+const REVEL_IN_SILENCE: &str = "Your opponents can't cast spells or activate planeswalkers' loyalty abilities this turn.\nExile Revel in Silence.";
+
+/// What a player may do on its own main phase, read from the legal actions.
+#[derive(Debug, PartialEq)]
+struct SilenceView {
+    loyalty: bool,
+    other_ability: bool,
+    spell: bool,
+}
+
+/// P0 casts Revel in Silence (or not) on its turn; then each listed player in
+/// turn is handed the main phase of this same turn with an empty stack, and
+/// the view reports whether it may activate its planeswalker's loyalty
+/// ability, its creature's ordinary activated ability, and cast its instant.
+fn revel_views(cast_revel: bool, viewers: &[engine::types::player::PlayerId]) -> Vec<SilenceView> {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::mana::{ManaType, ManaUnit};
+    use engine::types::player::PlayerId;
+
+    let mut sc = GameScenario::new_n_player(3, 89);
+    sc.at_phase(Phase::PreCombatMain);
+    let revel = sc
+        .add_spell_to_hand_from_oracle(P0, "Revel in Silence", true, REVEL_IN_SILENCE)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![ManaCostShard::White, ManaCostShard::White],
+        })
+        .id();
+    let mut boards = Vec::new();
+    for p in 0..3 {
+        let player = PlayerId(p);
+        let walker = sc
+            .add_planeswalker_from_oracle(
+                player,
+                &format!("Walker {p}"),
+                "Gideon",
+                3,
+                "+1: You gain 2 life.",
+            )
+            .id();
+        let pilgrim = sc
+            .add_creature_from_oracle(
+                player,
+                &format!("Pilgrim {p}"),
+                1,
+                1,
+                "{T}: You gain 1 life.",
+            )
+            .id();
+        let instant = sc
+            .add_spell_to_hand_from_oracle(player, &format!("Insight {p}"), true, "Draw a card.")
+            .with_mana_cost(ManaCost::generic(1))
+            .id();
+        sc.add_card_to_library_top(player, &format!("Card {p}"));
+        boards.push((walker, pilgrim, instant));
+    }
+    let mut runner = sc.build();
+    for (_, pilgrim, _) in &boards {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(pilgrim)
+            .unwrap()
+            .summoning_sick = false;
+    }
+    if cast_revel {
+        let p0 = runner
+            .state_mut()
+            .players
+            .iter_mut()
+            .find(|p| p.id == P0)
+            .unwrap();
+        for _ in 0..2 {
+            p0.mana_pool
+                .add(ManaUnit::new(ManaType::White, ObjectId(0), false, vec![]));
+        }
+        runner.cast(revel).commit();
+        runner.advance_until_stack_empty();
+        assert_eq!(runner.state().objects[&revel].zone, Zone::Exile);
+    }
+    viewers
+        .iter()
+        .map(|&viewer| {
+            {
+                let st = runner.state_mut();
+                st.active_player = viewer;
+                st.priority_player = viewer;
+                st.waiting_for = WaitingFor::Priority { player: viewer };
+                let pool = &mut st
+                    .players
+                    .iter_mut()
+                    .find(|p| p.id == viewer)
+                    .unwrap()
+                    .mana_pool;
+                pool.add(ManaUnit::new(
+                    ManaType::Colorless,
+                    ObjectId(0),
+                    false,
+                    vec![],
+                ));
+            }
+            let (walker, pilgrim, instant) = boards[viewer.0 as usize];
+            let actions = engine::ai_support::legal_actions(runner.state());
+            let activates = |id: ObjectId| {
+                actions.iter().any(|a| {
+                    matches!(a, GameAction::ActivateAbility { source_id, .. } if *source_id == id)
+                })
+            };
+            SilenceView {
+                loyalty: activates(walker),
+                other_ability: activates(pilgrim),
+                spell: actions.iter().any(|a| {
+                    matches!(a, GameAction::CastSpell { object_id, .. } if *object_id == instant)
+                }),
+            }
+        })
+        .collect()
+}
+
+const FREE: SilenceView = SilenceView {
+    loyalty: true,
+    other_ability: true,
+    spell: true,
+};
+
+/// CR 101.2 + CR 606.1 + CR 602.5: after Revel in Silence, each opponent can
+/// neither cast spells nor activate its planeswalker's loyalty abilities this
+/// turn, but its other activated abilities stay legal; the caster is unaffected.
+#[test]
+fn revel_in_silence_stops_opponents_spells_and_loyalty_abilities() {
+    use engine::types::player::PlayerId;
+    let silenced = SilenceView {
+        loyalty: false,
+        other_ability: true,
+        spell: false,
+    };
+    assert_eq!(
+        revel_views(true, &[P1, PlayerId(2), P0]),
+        vec![
+            silenced,
+            SilenceView {
+                loyalty: false,
+                other_ability: true,
+                spell: false,
+            },
+            FREE,
+        ]
+    );
+}
+
+/// Control: without Revel in Silence every player may do all three.
+#[test]
+fn without_revel_in_silence_loyalty_abilities_and_spells_are_legal() {
+    use engine::types::player::PlayerId;
+    assert_eq!(
+        revel_views(false, &[P1, PlayerId(2), P0]),
+        vec![FREE, FREE, FREE]
+    );
+}
+
+#[test]
+fn revel_in_silence_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes("Revel in Silence", &[], &["Instant"], &[], REVEL_IN_SILENCE);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+// --- Gideon, Battle-Forged ---------------------------------------------------------
+
+const GIDEON_BATTLE_FORGED: &str = "+2: Up to one target creature an opponent controls attacks Gideon, Battle-Forged during its controller's next turn if able.\n+1: Until your next turn, target creature gains indestructible. Untap that creature.\n0: Until end of turn, Gideon, Battle-Forged becomes a 4/4 Human Soldier creature with indestructible that's still a planeswalker. Prevent all damage that would be dealt to him this turn.";
+
+/// Pass priority (declaring no attackers or blockers along the way) until
+/// `player` is asked to declare attackers on its own turn.
+fn advance_to_attacks_of(runner: &mut GameRunner, player: engine::types::player::PlayerId) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    for _ in 0..400 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::DeclareAttackers { player: p, .. } if *p == player => return,
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!(
+                "unexpected prompt: {other:?}; players {:?}",
+                runner
+                    .state()
+                    .players
+                    .iter()
+                    .map(|p| (p.id, p.life, p.library.len()))
+                    .collect::<Vec<_>>()
+            ),
+        };
+        runner.act(action).expect("advance the turn");
+    }
+    panic!("never reached the declare-attackers step of {player:?}");
+}
+
+fn must_attack_effects(runner: &GameRunner) -> usize {
+    use engine::types::ability::ContinuousModification;
+    use engine::types::statics::StaticMode;
+    runner
+        .state()
+        .transient_continuous_effects
+        .iter()
+        .filter(|ce| {
+            ce.modifications.iter().any(|m| {
+                matches!(
+                    m,
+                    ContinuousModification::AddStaticMode {
+                        mode: StaticMode::MustAttackDefender { .. }
+                    }
+                )
+            })
+        })
+        .count()
+}
+
+/// Gideon (P0) uses +2 on P2's creature (or on no creature). Returns the
+/// runner at P1's declare-attackers step plus Gideon, P1's and P2's creatures.
+fn gideon_plus_two(target_p2: bool) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 97);
+    sc.at_phase(Phase::PreCombatMain);
+    let gideon = sc
+        .add_planeswalker_from_oracle(
+            P0,
+            "Gideon, Battle-Forged",
+            "Gideon",
+            3,
+            GIDEON_BATTLE_FORGED,
+        )
+        .id();
+    let p1_bear = sc.add_creature(P1, "Bear One", 2, 2).id();
+    let p2_bear = sc.add_creature(PlayerId(2), "Bear Two", 2, 2).id();
+    for p in 0..3 {
+        for i in 0..4 {
+            sc.add_card_to_library_top(PlayerId(p), &format!("Card {p}-{i}"));
+        }
+    }
+    let mut runner = sc.build();
+    for id in [p1_bear, p2_bear] {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&id)
+            .unwrap()
+            .summoning_sick = false;
+    }
+    let targets: &[ObjectId] = if target_p2 { &[p2_bear] } else { &[] };
+    runner.activate(gideon, 0).target_objects(targets).resolve();
+    assert_eq!(runner.state().objects[&gideon].loyalty, Some(5));
+    advance_to_attacks_of(&mut runner, P1);
+    (runner, gideon, p1_bear, p2_bear)
+}
+
+fn declare_attacks(
+    runner: &mut GameRunner,
+    attacks: Vec<(ObjectId, engine::game::combat::AttackTarget)>,
+) -> bool {
+    runner
+        .act(engine::types::actions::GameAction::DeclareAttackers {
+            attacks,
+            bands: vec![],
+        })
+        .is_ok()
+}
+
+/// CR 508.1d + CR 611.2a + CR 109.4: Gideon's +2 makes the targeted creature
+/// attack Gideon during its controller's next turn: P1 (whose creature was
+/// not targeted) may skip attacking, while on P2's turn declaring no attack
+/// or attacking Gideon's controller breaks the requirement and attacking
+/// Gideon obeys it. The requirement ends with P2's turn.
+#[test]
+fn gideon_battle_forged_makes_the_target_attack_him_on_its_controllers_next_turn() {
+    use engine::game::combat::AttackTarget;
+    use engine::types::player::PlayerId;
+    let (mut runner, gideon, _p1_bear, p2_bear) = gideon_plus_two(true);
+    assert_eq!(must_attack_effects(&runner), 1);
+    assert!(declare_attacks(&mut runner, vec![]), "P1 is not bound");
+    advance_to_attacks_of(&mut runner, PlayerId(2));
+    assert!(!declare_attacks(&mut runner, vec![]));
+    assert!(!declare_attacks(
+        &mut runner,
+        vec![(p2_bear, AttackTarget::Player(P0))]
+    ));
+    assert!(declare_attacks(
+        &mut runner,
+        vec![(p2_bear, AttackTarget::Planeswalker(gideon))]
+    ));
+    // P0 has no creature, so the next declaration is P1's, a full turn later.
+    advance_to_attacks_of(&mut runner, P1);
+    assert_eq!(must_attack_effects(&runner), 0, "the window has ended");
+}
+
+/// Control: "up to one" — with no target, nothing is required of anyone.
+#[test]
+fn gideon_battle_forged_without_a_target_requires_nothing() {
+    use engine::types::player::PlayerId;
+    let (mut runner, ..) = gideon_plus_two(false);
+    assert_eq!(must_attack_effects(&runner), 0);
+    assert!(declare_attacks(&mut runner, vec![]));
+    advance_to_attacks_of(&mut runner, PlayerId(2));
+    assert!(declare_attacks(&mut runner, vec![]));
+}
+
+#[test]
+fn gideon_battle_forged_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Gideon, Battle-Forged",
+        &[],
+        &["Legendary", "Planeswalker"],
+        &["Gideon"],
+        GIDEON_BATTLE_FORGED,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+const STRANGLING_GRASP: &str = "Enchant creature or planeswalker an opponent controls\nAt the beginning of your upkeep, enchanted permanent's controller sacrifices a nonland permanent of their choice, then that player loses 1 life.";
+
+/// Strangling Grasp (the Aura face of Vengeful Strangler), with MTGJSON's
+/// empty `keywords` for that face. Three players: the scenario sits in P0's
+/// end step, so P1's upkeep is next; P1 controls the Aura. `host_p2` puts it
+/// on P2's creature (P2 also controls an artifact); otherwise it is on P1's
+/// own creature. Returns the runner, the host, P2's artifact and P0's bear.
+fn strangling_grasp_upkeep(host_p2: bool) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    use engine::game::effects::attach::attach_to;
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 101);
+    sc.at_phase(Phase::End);
+    let grasp = {
+        let mut b = sc.add_enchantment_from_oracle(P1, "Strangling Grasp", "");
+        b.with_subtypes(vec!["Aura"]);
+        b.from_oracle_text(STRANGLING_GRASP);
+        b.id()
+    };
+    let p2_bear = sc.add_creature(PlayerId(2), "Bear Two", 2, 2).id();
+    let p2_relic = sc
+        .add_artifact_from_oracle(PlayerId(2), "Plain Relic", "")
+        .id();
+    let p1_bear = sc.add_creature(P1, "Bear One", 2, 2).id();
+    let p0_bear = sc.add_creature(P0, "Bear Zero", 2, 2).id();
+    for p in 0..3 {
+        for i in 0..3 {
+            sc.add_card_to_library_top(PlayerId(p), &format!("Card {p}-{i}"));
+        }
+    }
+    let mut runner = sc.build();
+    let host = if host_p2 { p2_bear } else { p1_bear };
+    attach_to(runner.state_mut(), grasp, host);
+    runner.advance_to_upkeep();
+    assert_eq!(runner.state().active_player, P1, "reach guard: P1's upkeep");
+    for _ in 0..8 {
+        let waiting = runner.state().waiting_for.clone();
+        match waiting {
+            engine::types::game_state::WaitingFor::Priority { .. } => {
+                if runner.state().stack.is_empty() {
+                    break;
+                }
+                runner.resolve_top();
+            }
+            // CR 701.21a: the sacrificing player chooses; P2 keeps the bear.
+            engine::types::game_state::WaitingFor::EffectZoneChoice { player, cards, .. } => {
+                assert_eq!(
+                    player,
+                    PlayerId(2),
+                    "the enchanted permanent's controller chooses"
+                );
+                assert!(cards.contains(&p2_relic) && !cards.contains(&p1_bear));
+                runner
+                    .act(engine::types::actions::GameAction::SelectCards {
+                        cards: vec![p2_relic],
+                    })
+                    .expect("choose the relic");
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    (runner, host, p2_relic, p0_bear)
+}
+
+/// CR 702.5a + CR 603.2 + CR 701.21a: the enchant line is read without the
+/// MTGJSON keyword; at its controller's upkeep the enchanted creature's
+/// controller (P2) sacrifices a nonland permanent and that player loses 1
+/// life, while the Aura's controller and the third player are untouched.
+#[test]
+fn strangling_grasp_makes_the_enchanted_permanents_controller_pay() {
+    let (runner, host, relic, p0_bear) = strangling_grasp_upkeep(true);
+    let on_battlefield = |id: ObjectId| runner.state().objects[&id].zone == Zone::Battlefield;
+    assert!(
+        !on_battlefield(relic),
+        "P2 sacrificed the chosen nonland permanent"
+    );
+    assert!(on_battlefield(host));
+    assert_eq!(life_of(&runner, 2), 19, "that player (P2) loses 1 life");
+    assert_eq!(
+        life_of(&runner, 1),
+        20,
+        "the Aura's controller loses nothing"
+    );
+    assert_eq!(life_of(&runner, 0), 20);
+    assert!(on_battlefield(p0_bear));
+}
+
+/// Control, CR 303.4a + CR 704.5m: attached to its own controller's creature
+/// the Aura is illegally attached and goes to the graveyard, so its upkeep
+/// trigger never asks anyone to sacrifice or lose life.
+#[test]
+fn strangling_grasp_on_its_controllers_own_creature_falls_off() {
+    let (runner, host, relic, p0_bear) = strangling_grasp_upkeep(false);
+    let on_battlefield = |id: ObjectId| runner.state().objects[&id].zone == Zone::Battlefield;
+    assert!(on_battlefield(host) && on_battlefield(relic) && on_battlefield(p0_bear));
+    assert_eq!(
+        (
+            life_of(&runner, 0),
+            life_of(&runner, 1),
+            life_of(&runner, 2)
+        ),
+        (20, 20, 20)
+    );
+    let grasp_zone = runner
+        .state()
+        .objects
+        .values()
+        .find(|o| o.name == "Strangling Grasp")
+        .map(|o| o.zone);
+    assert_eq!(grasp_zone, Some(Zone::Graveyard));
+}
+
+/// CR 303.4a: Enchant restricts the Aura to an opponent's creature or
+/// planeswalker.
+#[test]
+fn strangling_grasp_enchants_only_an_opponents_creature_or_planeswalker() {
+    let parsed = engine::parser::parse_oracle_text(
+        STRANGLING_GRASP,
+        "Strangling Grasp",
+        &[],
+        &["Enchantment".to_string()],
+        &["Aura".to_string()],
+    );
+    let enchant: Vec<_> = parsed
+        .extracted_keywords
+        .iter()
+        .filter(|k| matches!(k, Keyword::Enchant(_)))
+        .collect();
+    assert_eq!(enchant.len(), 1, "{:?}", parsed.extracted_keywords);
+    let Keyword::Enchant(engine::types::ability::TargetFilter::Or { filters }) = enchant[0] else {
+        panic!("expected a two-leg enchant filter: {enchant:?}");
+    };
+    assert_eq!(filters.len(), 2);
+    for leg in filters {
+        let engine::types::ability::TargetFilter::Typed(typed) = leg else {
+            panic!("typed leg expected");
+        };
+        assert_eq!(
+            typed.controller,
+            Some(engine::types::ability::ControllerRef::Opponent)
+        );
+    }
+}
+
+#[test]
+fn strangling_grasp_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Strangling Grasp",
+            &[],
+            &["Enchantment"],
+            &["Aura"],
+            STRANGLING_GRASP
+        ),
+        Vec::<String>::new()
+    );
+}
+
+const SPATIAL_BINDING: &str =
+    "Pay 1 life: Until your next upkeep, target permanent can't phase out.";
+const ERTAIS_FAMILIAR: &str = "Phasing (This phases in or out before you untap during each of your untap steps. While it's phased out, it's treated as though it doesn't exist.)\nWhen this creature phases out or leaves the battlefield, mill three cards.\n{U}: Until your next upkeep, this creature can't phase out.";
+
+/// Three players; P0 holds Spatial Binding, P1 has two creatures with
+/// phasing. When `bind` is set, P0 binds the first one in its main phase.
+fn spatial_binding_table(bind: bool) -> (GameRunner, ObjectId, ObjectId) {
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 103);
+    sc.at_phase(Phase::PreCombatMain);
+    let binding = sc
+        .add_enchantment_from_oracle(P0, "Spatial Binding", SPATIAL_BINDING)
+        .id();
+    let bound = {
+        let mut b = sc.add_creature(P1, "Bound Imp", 1, 1);
+        b.with_keyword(Keyword::Phasing);
+        b.id()
+    };
+    let free = {
+        let mut b = sc.add_creature(P1, "Free Imp", 1, 1);
+        b.with_keyword(Keyword::Phasing);
+        b.id()
+    };
+    for p in 0..3 {
+        for i in 0..6 {
+            sc.add_card_to_library_top(PlayerId(p), &format!("Card {p}-{i}"));
+        }
+    }
+    let mut runner = sc.build();
+    if bind {
+        runner.activate(binding, 0).target_object(bound).resolve();
+        assert_eq!(life_of(&runner, 0), 19, "P0 paid 1 life");
+    }
+    (runner, bound, free)
+}
+
+/// CR 702.26a + CR 101.2: the bound creature stays phased in through its
+/// controller's untap step while the other phasing creature phases out; the
+/// lock lasts until P0's next upkeep, so at P1's following untap step it
+/// phases out normally.
+#[test]
+fn spatial_binding_keeps_the_target_from_phasing_out_until_your_next_upkeep() {
+    let (mut runner, bound, free) = spatial_binding_table(true);
+    advance_to_upkeep_of(&mut runner, P1);
+    assert!(
+        runner.state().objects[&bound].is_phased_in(),
+        "the bound creature can't phase out"
+    );
+    assert!(
+        runner.state().objects[&free].is_phased_out(),
+        "the unbound one phases out as usual"
+    );
+    // P2's turn, then P0's upkeep ends the lock; P1's next untap step phases
+    // the formerly bound creature out (and the free one back in).
+    advance_to_upkeep_of(&mut runner, P0);
+    advance_to_upkeep_of(&mut runner, P1);
+    assert!(
+        runner.state().objects[&bound].is_phased_out(),
+        "after P0's upkeep the lock is gone"
+    );
+    assert!(runner.state().objects[&free].is_phased_in());
+}
+
+/// Control: without the activation both creatures phase out at P1's untap step.
+#[test]
+fn spatial_binding_unused_lets_both_creatures_phase_out() {
+    let (mut runner, bound, free) = spatial_binding_table(false);
+    advance_to_upkeep_of(&mut runner, P1);
+    assert!(runner.state().objects[&bound].is_phased_out());
+    assert!(runner.state().objects[&free].is_phased_out());
+    assert_eq!(life_of(&runner, 0), 20);
+}
+
+/// Three players; P0 controls Ertai's Familiar with {U} floating.
+fn ertais_familiar_table(lock: bool) -> (GameRunner, ObjectId) {
+    use engine::types::mana::{ManaType, ManaUnit};
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 104);
+    sc.at_phase(Phase::PreCombatMain);
+    let familiar = {
+        let mut b = sc.add_creature(P0, "Ertai's Familiar", 2, 2);
+        b.from_oracle_text_with_keywords(&["Mill", "Phasing"], ERTAIS_FAMILIAR);
+        b.id()
+    };
+    for p in 0..3 {
+        for i in 0..8 {
+            sc.add_card_to_library_top(PlayerId(p), &format!("Card {p}-{i}"));
+        }
+    }
+    sc.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![])],
+    );
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&familiar)
+        .unwrap()
+        .summoning_sick = false;
+    if lock {
+        runner.activate(familiar, 0).resolve();
+    }
+    (runner, familiar)
+}
+
+/// Advance turn by turn until `seat`'s upkeep (CR 503), at most two rounds.
+fn advance_to_upkeep_of(runner: &mut GameRunner, seat: engine::types::player::PlayerId) {
+    for _ in 0..48 {
+        if matches!(
+            runner.state().waiting_for,
+            engine::types::game_state::WaitingFor::DeclareAttackers { .. }
+        ) {
+            runner.declare_attackers(&[]).expect("no attack");
+        }
+        if runner.state().phase == Phase::Upkeep {
+            runner.advance_to_phase(Phase::Draw);
+        }
+        runner.advance_to_upkeep();
+        if runner.state().active_player == seat && runner.state().phase == Phase::Upkeep {
+            return;
+        }
+    }
+    panic!(
+        "never reached {seat:?}'s upkeep: at {:?} of {:?}",
+        runner.state().phase,
+        runner.state().active_player
+    );
+}
+
+fn library_size(runner: &GameRunner, seat: usize) -> usize {
+    runner.state().players[seat].library.len()
+}
+
+/// CR 702.26a + CR 101.2: with the {U} lock the Familiar skips phasing out at
+/// P0's next untap step (which comes before P0's upkeep), so it mills nothing.
+#[test]
+fn ertais_familiar_lock_stops_it_phasing_out_at_your_next_untap_step() {
+    let (mut runner, familiar) = ertais_familiar_table(true);
+    let before = library_size(&runner, 0);
+    advance_to_upkeep_of(&mut runner, P0);
+    assert!(
+        runner.state().objects[&familiar].is_phased_in(),
+        "the Familiar can't phase out during P0's untap step"
+    );
+    assert_eq!(library_size(&runner, 0), before, "no phase-out, no mill");
+}
+
+/// Control: without the lock it phases out at P0's next untap step and its
+/// trigger mills three cards.
+#[test]
+fn ertais_familiar_without_the_lock_phases_out_and_mills_three() {
+    let (mut runner, familiar) = ertais_familiar_table(false);
+    let before = library_size(&runner, 0);
+    advance_to_upkeep_of(&mut runner, P0);
+    runner.advance_to_phase(Phase::Draw);
+    assert!(runner.state().objects[&familiar].is_phased_out());
+    assert_eq!(
+        library_size(&runner, 0),
+        before - 3 - 1,
+        "milled three, then drew one"
+    );
+}
+
+#[test]
+fn spatial_binding_and_ertais_familiar_faces_have_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Spatial Binding",
+            &[],
+            &["Enchantment"],
+            &[],
+            SPATIAL_BINDING
+        ),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        gaps_with_subtypes(
+            "Ertai's Familiar",
+            &["Mill", "Phasing"],
+            &["Creature"],
+            &["Illusion"],
+            ERTAIS_FAMILIAR
+        ),
+        Vec::<String>::new()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Forger's Foundry
+// ---------------------------------------------------------------------------
+
+const FORGERS_FOUNDRY: &str = "{T}: Add {U}. When you spend this mana to cast an instant or sorcery spell with mana value 3 or less, you may exile that spell instead of putting it into its owner's graveyard as it resolves.\n{3}{U}{U}, {T}: You may cast any number of spells from among cards exiled with this artifact without paying their mana costs. Activate only as a sorcery.";
+
+/// Three players. P0 controls Forger's Foundry and holds an instant ("Draw a
+/// card.") costing `{generic}{U}`; `colorless` colorless mana floats, so the
+/// {U} can only come from the Foundry. Casts it (accepting or declining the
+/// spend trigger) and returns the runner, the Foundry and the spell.
+fn forgers_foundry_cast(generic: u32, accept: bool) -> (GameRunner, ObjectId, ObjectId) {
+    use engine::types::mana::{ManaType, ManaUnit};
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 105);
+    sc.at_phase(Phase::PreCombatMain);
+    let foundry = sc
+        .add_artifact_from_oracle(P0, "Forger's Foundry", FORGERS_FOUNDRY)
+        .id();
+    let spell = {
+        let mut b = sc.add_spell_to_hand(P0, "Quick Study", true);
+        b.with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic,
+        })
+        .from_oracle_text("Draw a card.");
+        b.id()
+    };
+    for p in 0..3 {
+        for i in 0..6 {
+            sc.add_card_to_library_top(PlayerId(p), &format!("Card {p}-{i}"));
+        }
+    }
+    sc.with_mana_pool(
+        P0,
+        (0..generic)
+            .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = sc.build();
+    let cast = runner.cast(spell);
+    let cast = if accept {
+        cast.accept_optional()
+    } else {
+        cast.decline_optional()
+    };
+    cast.resolve();
+    assert!(
+        runner.state().objects[&foundry].tapped,
+        "the {{U}} was paid by tapping the Foundry"
+    );
+    (runner, foundry, spell)
+}
+
+fn exiled_with(runner: &GameRunner, source: ObjectId) -> Vec<ObjectId> {
+    engine::game::players::linked_exile_cards_for_source(runner.state(), source)
+        .iter()
+        .map(|link| link.exiled_id)
+        .collect()
+}
+
+/// CR 106.6 + CR 603.3 + CR 614.1a + CR 607.2b: the instant paid with the
+/// Foundry's mana is exiled as it resolves instead of going to the graveyard,
+/// and it is exiled with the Foundry.
+#[test]
+fn forgers_foundry_exiles_the_cheap_instant_it_paid_for() {
+    let (runner, foundry, spell) = forgers_foundry_cast(0, true);
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Exile);
+    assert_eq!(exiled_with(&runner, foundry), vec![spell]);
+    assert_eq!(
+        runner.state().players[0].hand.len(),
+        1,
+        "the spell resolved"
+    );
+}
+
+/// Control ("you may"): declining leaves the spell to its graveyard.
+#[test]
+fn forgers_foundry_declined_lets_the_spell_go_to_the_graveyard() {
+    let (runner, foundry, spell) = forgers_foundry_cast(0, false);
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Graveyard);
+    assert!(exiled_with(&runner, foundry).is_empty());
+}
+
+/// Control (CR 202.3): a mana value 4 instant paid with the Foundry's {U} does
+/// not trigger it.
+#[test]
+fn forgers_foundry_ignores_a_spell_with_mana_value_four() {
+    let (runner, foundry, spell) = forgers_foundry_cast(3, true);
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Graveyard);
+    assert!(exiled_with(&runner, foundry).is_empty());
+}
+
+/// CR 601.2b + CR 118.9: the second ability lets P0 cast the card exiled with
+/// the Foundry without paying its mana cost.
+#[test]
+fn forgers_foundry_casts_what_it_exiled_for_free() {
+    use engine::types::ability::CastingPermission;
+    use engine::types::mana::{ManaType, ManaUnit};
+    let (mut runner, foundry, spell) = forgers_foundry_cast(0, true);
+    runner.state_mut().objects.get_mut(&foundry).unwrap().tapped = false;
+    let unit = |color| ManaUnit::new(color, ObjectId(0), false, vec![]);
+    runner.state_mut().players[0]
+        .mana_pool
+        .add(unit(ManaType::Blue));
+    runner.state_mut().players[0]
+        .mana_pool
+        .add(unit(ManaType::Blue));
+    for _ in 0..3 {
+        runner.state_mut().players[0]
+            .mana_pool
+            .add(unit(ManaType::Colorless));
+    }
+    runner.activate(foundry, 1).accept_optional().resolve();
+    let obj = &runner.state().objects[&spell];
+    assert!(
+        obj.casting_permissions.iter().any(|p| matches!(
+            p,
+            CastingPermission::ExileWithAltCost { cost, .. } if cost.is_without_paying_mana()
+        )),
+        "the exiled card is castable for free: {:?}",
+        obj.casting_permissions
+    );
+}
+
+#[test]
+fn forgers_foundry_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes("Forger's Foundry", &[], &["Artifact"], &[], FORGERS_FOUNDRY);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Toralf's Hammer
+// ---------------------------------------------------------------------------
+
+const TORALFS_HAMMER: &str = "Equipped creature has \"{1}{R}, {T}, Unattach Toralf's Hammer: It deals 3 damage to any target. Return Toralf's Hammer to its owner's hand.\"\nEquipped creature gets +3/+0 as long as it's legendary.\nEquip {1}{R}";
+
+const RAZOR_BOOMERANG: &str = "Equipped creature has \"{T}, Unattach Razor Boomerang: It deals 1 damage to any target. Return Razor Boomerang to its owner's hand.\"\nEquip {2}";
+
+/// Three players. P0's Bear (legendary or not) carries Toralf's Hammer and has
+/// {1}{R} floating.
+fn toralfs_hammer_table(legendary: bool) -> (GameRunner, ObjectId, ObjectId) {
+    granter_equipment_table(
+        "Toralf's Hammer",
+        TORALFS_HAMMER,
+        ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 1,
+        },
+        legendary,
+    )
+}
+
+/// Three players. P0's Bear carries the named Equipment (whose granted body
+/// unattaches it) and has {R} plus {C} floating.
+fn granter_equipment_table(
+    name: &str,
+    oracle: &str,
+    cost: ManaCost,
+    legendary: bool,
+) -> (GameRunner, ObjectId, ObjectId) {
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut sc = GameScenario::new_n_player(3, 106);
+    sc.at_phase(Phase::PreCombatMain);
+    let hammer = {
+        let mut b = sc.add_artifact_from_oracle(P0, name, oracle);
+        b.with_subtypes(vec!["Equipment"]).with_mana_cost(cost);
+        b.id()
+    };
+    let bear = {
+        let mut b = sc.add_creature(P0, "Hammer Bearer", 2, 2);
+        if legendary {
+            b.as_legendary();
+        }
+        b.id()
+    };
+    sc.with_mana_pool(
+        P0,
+        vec![
+            ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![]),
+            ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]),
+        ],
+    );
+    let mut runner = sc.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), hammer, bear);
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&bear)
+        .unwrap()
+        .summoning_sick = false;
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    (runner, hammer, bear)
+}
+
+/// CR 201.5a + CR 120.3 + CR 701.3d: the granted ability unattaches the Hammer
+/// as a cost; the Hammer (not the creature) deals the 3 damage and then returns
+/// to its owner's hand.
+#[test]
+fn toralfs_hammer_deals_its_damage_and_returns_to_hand() {
+    use engine::types::ability::Effect;
+    use engine::types::events::GameEvent;
+    let (mut runner, hammer, bear) = toralfs_hammer_table(false);
+    let index = runner.state().objects[&bear]
+        .abilities
+        .iter()
+        .position(|a| matches!(*a.effect, Effect::DealDamage { .. }))
+        .expect("the Bearer has the Hammer's ability");
+    let out = runner
+        .activate(bear, index)
+        .target_player(P1)
+        .pay_with(&[hammer])
+        .resolve();
+    assert_eq!(life_of(&runner, 1), 17);
+    assert!(
+        out.events().iter().any(|e| matches!(
+            e,
+            GameEvent::DamageDealt { source_id, .. } if *source_id == hammer
+        )),
+        "the Hammer is the source of the damage"
+    );
+    assert_eq!(runner.state().objects[&hammer].zone, Zone::Hand);
+    assert!(runner.state().objects[&bear].tapped);
+    assert_eq!(life_of(&runner, 2), 20, "the other opponent is untouched");
+}
+
+/// CR 201.5a + CR 120.3 + CR 701.3d: Razor Boomerang, the same shape: the
+/// Boomerang deals 1 damage and comes back to hand.
+#[test]
+fn razor_boomerang_deals_its_damage_and_returns_to_hand() {
+    use engine::types::ability::Effect;
+    use engine::types::events::GameEvent;
+    let (mut runner, boomerang, bear) = granter_equipment_table(
+        "Razor Boomerang",
+        RAZOR_BOOMERANG,
+        ManaCost::generic(1),
+        false,
+    );
+    let index = runner.state().objects[&bear]
+        .abilities
+        .iter()
+        .position(|a| matches!(*a.effect, Effect::DealDamage { .. }))
+        .expect("the Bearer has the Boomerang's ability");
+    let out = runner
+        .activate(bear, index)
+        .target_player(engine::types::player::PlayerId(2))
+        .pay_with(&[boomerang])
+        .resolve();
+    assert_eq!(life_of(&runner, 2), 19);
+    assert_eq!(life_of(&runner, 1), 20);
+    assert!(out.events().iter().any(|e| matches!(
+        e,
+        GameEvent::DamageDealt { source_id, .. } if *source_id == boomerang
+    )));
+    assert_eq!(runner.state().objects[&boomerang].zone, Zone::Hand);
+}
+
+/// CR 613.4c: +3/+0 only while the equipped creature is legendary (control:
+/// the non-legendary Bearer stays 2/2).
+#[test]
+fn toralfs_hammer_pumps_only_a_legendary_creature() {
+    let (runner, _, legend) = toralfs_hammer_table(true);
+    assert_eq!(pt(&runner, legend), (Some(5), Some(2)));
+    let (runner, _, plain) = toralfs_hammer_table(false);
+    assert_eq!(pt(&runner, plain), (Some(2), Some(2)));
+}
+
+#[test]
+fn toralfs_hammer_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Toralf's Hammer",
+        &["Equip"],
+        &["Artifact"],
+        &["Equipment"],
+        TORALFS_HAMMER,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Henge Walker — "Adamant — If at least three mana of the same color was spent
+// to cast this spell, this creature enters with a +1/+1 counter on it."
+// The cast-and-resolve rows live in `adamant_enters_with_leading_if_gate.rs`.
+// ---------------------------------------------------------------------------
+
+const HENGE_WALKER: &str = "Adamant — If at least three mana of the same color was spent to cast this spell, this creature enters with a +1/+1 counter on it.";
+
+#[test]
+fn henge_walker_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Henge Walker",
+        &[],
+        &["Artifact", "Creature"],
+        &["Golem"],
+        HENGE_WALKER,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Chaos Lord — "First strike / At the beginning of your upkeep, target opponent
+// gains control of this creature if the number of permanents is even. / This
+// creature can attack as though it had haste unless it entered this turn."
+// ---------------------------------------------------------------------------
+
+const CHAOS_LORD: &str = "First strike\nAt the beginning of your upkeep, target opponent gains control of this creature if the number of permanents is even.\nThis creature can attack as though it had haste unless it entered this turn.";
+
+/// Three players; P0 controls Chaos Lord and `extra` other permanents, then the
+/// game advances into P0's upkeep, choosing P2 as the target opponent.
+/// Returns Chaos Lord's controller once the trigger has resolved.
+fn chaos_lord_upkeep_controller(extra: usize) -> engine::types::player::PlayerId {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 7);
+    sc.at_phase(Phase::Untap);
+    let lord = sc
+        .add_creature_from_oracle(P0, "Chaos Lord", 7, 7, CHAOS_LORD)
+        .id();
+    for i in 0..extra {
+        sc.add_creature(P1, &format!("Bystander {i}"), 1, 1);
+    }
+    let mut runner = sc.build();
+    runner.advance_to_upkeep();
+    for _ in 0..20 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::TriggerTargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Player(p2)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("answer");
+    }
+    assert_eq!(runner.state().phase, Phase::Upkeep);
+    runner.state().objects[&lord].controller
+}
+
+/// CR 107.1 + CR 603.2: two permanents (Chaos Lord and one bystander) is an
+/// even number, so the chosen opponent gains control of Chaos Lord.
+#[test]
+fn chaos_lord_changes_control_when_the_permanent_count_is_even() {
+    assert_eq!(
+        chaos_lord_upkeep_controller(1),
+        engine::types::player::PlayerId(2)
+    );
+}
+
+/// Control: three permanents is odd, so Chaos Lord stays with P0.
+#[test]
+fn chaos_lord_stays_when_the_permanent_count_is_odd() {
+    assert_eq!(chaos_lord_upkeep_controller(2), P0);
+}
+
+/// P0's precombat main with Chaos Lord under P0's control, summoning-sick.
+/// `entered_now` decides whether it also entered the battlefield this turn
+/// (otherwise P0 only gained control of it this turn). Returns whether the
+/// attack on P1 is accepted.
+fn chaos_lord_can_attack(entered_now: bool) -> bool {
+    use engine::game::combat::AttackTarget;
+    let mut sc = GameScenario::new_n_player(3, 7);
+    sc.at_phase(Phase::PreCombatMain);
+    let mut builder = sc.add_creature_from_oracle(P0, "Chaos Lord", 7, 7, CHAOS_LORD);
+    builder.with_summoning_sickness();
+    let lord = builder.id();
+    let mut runner = sc.build();
+    if !entered_now {
+        // CR 302.6: it came under P0's control this turn, but entered on an
+        // earlier turn.
+        let turn = runner.state().turn_number;
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&lord)
+            .expect("lord")
+            .entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(lord, AttackTarget::Player(P1))])
+        .is_ok()
+}
+
+/// CR 302.6 + CR 702.10b: a Chaos Lord P0 gained control of this turn, but that
+/// entered earlier, can attack as though it had haste.
+#[test]
+fn chaos_lord_attacks_the_turn_control_of_it_changes() {
+    assert!(chaos_lord_can_attack(false));
+}
+
+/// Control: a Chaos Lord that entered this turn has no haste and can't attack.
+#[test]
+fn chaos_lord_cannot_attack_the_turn_it_entered() {
+    assert!(!chaos_lord_can_attack(true));
+}
+
+#[test]
+fn chaos_lord_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Chaos Lord",
+        &["First strike"],
+        &["Creature"],
+        &["Human"],
+        CHAOS_LORD,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Wiretapping — "Hideaway 5 / Whenever you draw your first card during each of
+// your draw steps, draw a card. Then if you have nine or more cards in hand,
+// you may play the exiled card without paying its mana cost."
+// ---------------------------------------------------------------------------
+
+const WIRETAPPING: &str = "Hideaway 5 (When this enchantment enters, look at the top five cards of your library, exile one face down, then put the rest on the bottom in a random order.)\nWhenever you draw your first card during each of your draw steps, draw a card. Then if you have nine or more cards in hand, you may play the exiled card without paying its mana cost.";
+
+/// P0 controls Wiretapping with a face-down creature card hidden under it and
+/// `in_hand` cards in hand; the game runs from P0's upkeep through the draw
+/// step, accepting the free play. Returns (hand size, hidden card's zone).
+fn wiretapping_draw_step(in_hand: usize) -> (usize, Zone) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{ExileLink, ExileLinkKind, LookGrant, WaitingFor};
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::Upkeep);
+    sc.with_library_top(P0, &["Draw 1", "Draw 2", "Draw 3", "Draw 4"]);
+    sc.with_library_top(P1, &["Draw A", "Draw B"]);
+    let tap = sc
+        .add_enchantment_from_oracle(P0, "Wiretapping", WIRETAPPING)
+        .id();
+    let hidden = sc.add_creature_to_exile(P0, "Hidden Bear", 2, 2).id();
+    for i in 0..in_hand {
+        sc.add_card_to_hand(P0, &format!("Held {i}"));
+    }
+    let mut runner = sc.build();
+    let incarnation = runner.state().objects[&tap].incarnation;
+    let state = runner.state_mut();
+    state.objects.get_mut(&hidden).expect("hidden").face_down = true;
+    state.exile_links.push(ExileLink {
+        exiled_id: hidden,
+        source_id: tap,
+        kind: ExileLinkKind::HideawayLookable {
+            grant: LookGrant::SourceController,
+            lookers: std::collections::BTreeSet::from([P0]),
+            source_incarnation: incarnation,
+        },
+        supplier: None,
+    });
+    runner.advance_to_phase(Phase::Draw);
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("answer");
+    }
+    (
+        runner.state().players[0].hand.len(),
+        runner.state().objects[&hidden].zone,
+    )
+}
+
+/// CR 504.1 + CR 603.2: the draw step's draw triggers one extra draw (the
+/// trigger's own draw is not the step's first, so it does not trigger again);
+/// with nine cards in hand the hidden card is played for free (CR 702.75a).
+#[test]
+fn wiretapping_draws_and_plays_the_hidden_card_at_nine_cards() {
+    let (hand, zone) = wiretapping_draw_step(7);
+    assert_eq!(zone, Zone::Battlefield, "the hidden creature was played");
+    assert_eq!(hand, 9, "seven + the step's draw + the trigger's draw");
+}
+
+/// Control: with five cards after both draws there is no free play.
+#[test]
+fn wiretapping_below_nine_cards_keeps_the_card_hidden() {
+    let (hand, zone) = wiretapping_draw_step(3);
+    assert_eq!(hand, 5, "three + the step's draw + the trigger's draw");
+    assert_eq!(zone, Zone::Exile);
+}
+
+#[test]
+fn wiretapping_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Wiretapping",
+        &["Hideaway"],
+        &["Enchantment"],
+        &[],
+        WIRETAPPING,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Public Enemy — "Enchant creature / All creatures attack enchanted creature's
+// controller each combat if able. / When enchanted creature dies, draw a card."
+// ---------------------------------------------------------------------------
+
+const PUBLIC_ENEMY: &str = "Enchant creature\nAll creatures attack enchanted creature's controller each combat if able.\nWhen enchanted creature dies, draw a card.";
+
+/// Three players; P0 controls Public Enemy attached to a creature `host_owner`
+/// controls and an untapped attacker, and the game is at P0's
+/// declare-attackers step. Returns whether declaring `attack` (None = no
+/// attack) is accepted.
+fn public_enemy_declare(
+    host_owner: engine::types::player::PlayerId,
+    attack: Option<engine::types::player::PlayerId>,
+) -> bool {
+    use engine::game::combat::AttackTarget;
+    use engine::game::game_object::AttachTarget;
+    let mut sc = GameScenario::new_n_player(3, 7);
+    sc.at_phase(Phase::PreCombatMain);
+    let host = sc.add_creature(host_owner, "Marked Bear", 2, 2).id();
+    let attacker = sc.add_creature(P0, "Mob Bear", 2, 2).id();
+    let aura = {
+        let mut b = sc.add_enchantment_from_oracle(P0, "Public Enemy", PUBLIC_ENEMY);
+        b.with_subtypes(vec!["Aura"]);
+        b.id()
+    };
+    let mut runner = sc.build();
+    {
+        let st = runner.state_mut();
+        st.objects.get_mut(&aura).unwrap().attached_to = Some(AttachTarget::Object(host));
+        st.objects.get_mut(&host).unwrap().attachments.push(aura);
+        engine::game::layers::mark_layers_full(st);
+        engine::game::layers::flush_layers(st);
+    }
+    runner.advance_to_combat();
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            engine::types::game_state::WaitingFor::DeclareAttackers { .. }
+        ),
+        "reach-guard: P0 has an attacker"
+    );
+    let attacks: Vec<(ObjectId, AttackTarget)> = attack
+        .map(|p| vec![(attacker, AttackTarget::Player(p))])
+        .unwrap_or_default();
+    runner.declare_attackers(&attacks).is_ok()
+}
+
+/// CR 508.1d + CR 303.4: P0's creature must attack P1, who controls the
+/// enchanted creature: attacking the other opponent or not attacking is
+/// illegal.
+#[test]
+fn public_enemy_forces_attacks_on_the_enchanted_creatures_controller() {
+    let p2 = engine::types::player::PlayerId(2);
+    assert!(!public_enemy_declare(P1, None), "it must attack");
+    assert!(
+        !public_enemy_declare(P1, Some(p2)),
+        "only P1 is the required defender"
+    );
+    assert!(public_enemy_declare(P1, Some(P1)));
+}
+
+/// Control: moved onto P2's creature, the requirement follows the new host's
+/// controller.
+#[test]
+fn public_enemy_requirement_follows_the_host_controller() {
+    let p2 = engine::types::player::PlayerId(2);
+    assert!(!public_enemy_declare(p2, Some(P1)));
+    assert!(public_enemy_declare(p2, Some(p2)));
+}
+
+#[test]
+fn public_enemy_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Public Enemy",
+        &["Enchant"],
+        &["Enchantment"],
+        &["Aura"],
+        PUBLIC_ENEMY,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Roiling Horror — "Roiling Horror's power and toughness are each equal to
+// your life total minus the life total of an opponent with the most life."
+// ---------------------------------------------------------------------------
+
+const ROILING_HORROR: &str = "Roiling Horror's power and toughness are each equal to your life total minus the life total of an opponent with the most life.\nSuspend X—{X}{B}{B}{B}. X can't be 0. (Rather than cast this card from your hand, you may pay {X}{B}{B}{B} and exile it with X time counters on it. At the beginning of your upkeep, remove a time counter. When the last is removed, you may cast it without paying its mana cost. It has haste.)\nWhenever a time counter is removed from this card while it's exiled, target player loses 1 life and you gain 1 life.";
+
+/// Three players at the given life totals; P0 controls Roiling Horror.
+fn roiling_horror_pt(p0: i32, p1: i32, p2: i32) -> (Option<i32>, Option<i32>) {
+    let mut sc = GameScenario::new_n_player(3, 7);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_life(P0, p0);
+    sc.with_life(P1, p1);
+    sc.with_life(engine::types::player::PlayerId(2), p2);
+    let horror = sc
+        .add_creature_from_oracle(P0, "Roiling Horror", 0, 0, ROILING_HORROR)
+        .id();
+    let mut runner = sc.build();
+    {
+        let st = runner.state_mut();
+        engine::game::layers::mark_layers_full(st);
+        engine::game::layers::flush_layers(st);
+    }
+    pt(&runner, horror)
+}
+
+/// CR 604.3 + CR 119.1: 20 minus the opponent with the most life (15), not
+/// the opponents' total.
+#[test]
+fn roiling_horror_subtracts_the_opponent_with_the_most_life() {
+    assert_eq!(roiling_horror_pt(20, 15, 12), (Some(5), Some(5)));
+}
+
+/// Control: with an opponent above P0 the difference goes negative.
+#[test]
+fn roiling_horror_goes_negative_behind_the_life_leader() {
+    assert_eq!(roiling_horror_pt(20, 12, 23), (Some(-3), Some(-3)));
+}
+
+#[test]
+fn roiling_horror_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Roiling Horror",
+        &["Suspend"],
+        &["Creature"],
+        &["Horror"],
+        ROILING_HORROR,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Fiery Bombardment — "Chroma — {2}, Sacrifice a creature: This enchantment
+// deals damage to any target equal to the number of red mana symbols in the
+// sacrificed creature's mana cost."
+// ---------------------------------------------------------------------------
+
+const FIERY_BOMBARDMENT: &str = "Chroma — {2}, Sacrifice a creature: This enchantment deals damage to any target equal to the number of red mana symbols in the sacrificed creature's mana cost.";
+
+/// P0 sacrifices a creature with the given mana cost to Fiery Bombardment,
+/// aiming at P1 (three players); returns P1's life afterwards.
+fn fiery_bombardment_hits_p1_for(cost: ManaCost) -> i32 {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, PayCostKind, WaitingFor};
+
+    let mut sc = GameScenario::new_n_player(3, 7);
+    sc.at_phase(Phase::PreCombatMain);
+    let bombardment = sc
+        .add_enchantment_from_oracle(P0, "Fiery Bombardment", FIERY_BOMBARDMENT)
+        .id();
+    let fodder = sc
+        .add_creature(P0, "Fodder", 2, 2)
+        .with_mana_cost(cost)
+        .id();
+    sc.add_basic_land(P0, ManaColor::Red);
+    sc.add_basic_land(P0, ManaColor::Red);
+    let mut runner = sc.build();
+    let before = life_of(&runner, 1);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: bombardment,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Fiery Bombardment activates");
+    let mut sacrificed = false;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::PayCost {
+                kind: PayCostKind::Sacrifice,
+                ..
+            } => {
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![fodder],
+                    })
+                    .expect("the creature is sacrificed");
+                sacrificed = true;
+            }
+            WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::SelectTargets {
+                        targets: vec![TargetRef::Player(P1)],
+                    })
+                    .expect("P1 is targeted");
+            }
+            _ => {
+                runner.advance_until_stack_empty();
+                if runner.state().stack.is_empty()
+                    && matches!(runner.state().waiting_for, WaitingFor::Priority { .. })
+                {
+                    break;
+                }
+            }
+        }
+    }
+    assert!(sacrificed, "the sacrifice cost was paid");
+    assert_eq!(runner.state().objects[&fodder].zone, Zone::Graveyard);
+    before - life_of(&runner, 1)
+}
+
+/// CR 107.4 + CR 202.1 + CR 608.2k: {1}{R}{R} has two red symbols — 2 damage;
+/// the hybrid {R/W} also contributes to red.
+#[test]
+fn fiery_bombardment_counts_the_sacrificed_creatures_red_symbols() {
+    let cost = ManaCost::Cost {
+        shards: vec![ManaCostShard::Red, ManaCostShard::Red],
+        generic: 1,
+    };
+    assert_eq!(fiery_bombardment_hits_p1_for(cost), 2);
+    let hybrid = ManaCost::Cost {
+        shards: vec![ManaCostShard::Red, ManaCostShard::RedWhite],
+        generic: 0,
+    };
+    assert_eq!(fiery_bombardment_hits_p1_for(hybrid), 2);
+}
+
+/// Control: a creature with no red symbol deals no damage.
+#[test]
+fn fiery_bombardment_deals_nothing_for_a_creature_without_red() {
+    let cost = ManaCost::Cost {
+        shards: vec![ManaCostShard::Green, ManaCostShard::Green],
+        generic: 2,
+    };
+    assert_eq!(fiery_bombardment_hits_p1_for(cost), 0);
+}
+
+#[test]
+fn fiery_bombardment_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Fiery Bombardment",
+        &[],
+        &["Enchantment"],
+        &[],
+        FIERY_BOMBARDMENT,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Karplusan Minotaur — "Cumulative upkeep—Flip a coin." (CR 702.24a + CR 118.1:
+// one coin flipped per age counter as the cost; CR 705.2: each flip is won or
+// lost by the flipper and triggers the matching ability. CR 614.1a + CR
+// 118.12: under Krark's Thumb each flip asks for a keep choice, which parks
+// the payment until the flipper keeps one.)
+// ---------------------------------------------------------------------------
+
+const KARPLUSAN_MINOTAUR: &str = "Cumulative upkeep\u{2014}Flip a coin. (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)\nWhenever you win a coin flip, this creature deals 1 damage to any target.\nWhenever you lose a coin flip, this creature deals 1 damage to any target of an opponent's choice.";
+
+/// What Karplusan Minotaur's upkeep left: its zone, age counters, each
+/// player's life, and the coin flips that happened (won = true).
+type KarplusanOutcome = (Zone, u32, [i32; 3], Vec<bool>);
+
+/// Runs Karplusan Minotaur's upkeep with one age counter already on it (so the
+/// tick makes two flips owed) and answers the payment prompt. The RNG is
+/// pinned at the prompt so the coins come up as `coins`; with Krark's Thumb,
+/// each keep prompt keeps the coin at the next index of `keeps`. The winner's
+/// trigger targets P1; the loser's trigger, chosen by an opponent, targets P0.
+fn karplusan_upkeep(pay: bool, thumb: bool, coins: &[bool], keeps: &[usize]) -> KarplusanOutcome {
+    use engine::types::ability::{AbilityCost, Effect, TargetRef};
+    use engine::types::actions::GameAction;
+    use engine::types::events::GameEvent;
+    use engine::types::game_state::{RandomDraw, WaitingFor};
+    use rand::Rng;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::Untap);
+    let minotaur = sc
+        .add_creature(P0, "Karplusan Minotaur", 3, 3)
+        .with_subtypes(vec!["Minotaur", "Warrior"])
+        .from_oracle_text_with_keywords(&["Cumulative upkeep"], KARPLUSAN_MINOTAUR)
+        .id();
+    if thumb {
+        sc.add_artifact_from_oracle(
+            P0,
+            "Krark's Thumb",
+            "If you would flip a coin, instead flip two coins and ignore one.",
+        );
+    }
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&minotaur)
+        .expect("Karplusan Minotaur exists")
+        .counters
+        .insert(CounterType::Age, 1);
+    runner.auto_advance_to_main_phase();
+    runner.advance_until_stack_empty();
+    match &runner.state().waiting_for {
+        WaitingFor::UnlessPayment { cost, .. } => {
+            let AbilityCost::Composite { costs } = cost else {
+                panic!("two age counters owe two flips, got {cost:?}");
+            };
+            assert_eq!(costs.len(), 2, "one flip per age counter: {costs:?}");
+            assert!(
+                costs.iter().all(|leg| matches!(
+                    leg,
+                    AbilityCost::EffectCost { effect } if matches!(**effect, Effect::FlipCoins { .. })
+                )),
+                "each leg flips a coin: {costs:?}"
+            );
+        }
+        other => panic!("expected the cumulative-upkeep payment prompt, got {other:?}"),
+    }
+    let seed = (0..100_000u64)
+        .find(|&seed| {
+            let mut rng = engine::types::game_state::GameRng::seed_from_u64(seed);
+            coins
+                .iter()
+                .all(|&won| rng.draw(RandomDraw::Outcome).random_bool(0.5) == won)
+        })
+        .expect("a seed yields the requested coins");
+    {
+        let state = runner.state_mut();
+        state.rng_seed = seed;
+        state.rng_word_pos = 0;
+        state.rng = engine::types::game_state::GameRng::seed_from_u64(seed);
+    }
+    let mut flips = Vec::new();
+    let mut record = |events: &[GameEvent], flips: &mut Vec<bool>| {
+        flips.extend(events.iter().filter_map(|event| match event {
+            GameEvent::CoinFlipped { player_id, won } if *player_id == P0 => Some(*won),
+            _ => None,
+        }));
+    };
+    let events = runner
+        .act(GameAction::PayUnlessCost { pay })
+        .expect("answering the upkeep cost is legal")
+        .events;
+    record(&events, &mut flips);
+    let mut keeps = keeps.iter();
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::CoinFlipKeepChoice { player, .. } => {
+                assert_eq!(player, P0, "the flipper keeps a coin");
+                GameAction::SelectCoinFlips {
+                    keep_indices: vec![*keeps.next().expect("a keep index per prompt")],
+                }
+            }
+            WaitingFor::TriggerTargetSelection { player, .. }
+            | WaitingFor::TargetSelection { player, .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Player(if player == P0 { P1 } else { P0 })),
+            },
+            // CR 603.3b: both coin-flip triggers wait together; their controller orders them.
+            WaitingFor::OrderTriggers { triggers, .. } => GameAction::OrderTriggers {
+                order: (0..triggers.len()).collect(),
+            },
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        let events = runner.act(action).expect("act").events;
+        record(&events, &mut flips);
+    }
+    assert!(keeps.next().is_none(), "every keep index was used");
+    let state = runner.state();
+    let obj = &state.objects[&minotaur];
+    (
+        obj.zone,
+        obj.counters.get(&CounterType::Age).copied().unwrap_or(0),
+        [
+            state.players[0].life,
+            state.players[1].life,
+            state.players[2].life,
+        ],
+        flips,
+    )
+}
+
+#[test]
+fn karplusan_minotaur_pays_one_flip_per_age_counter_and_each_flip_triggers() {
+    assert_eq!(
+        karplusan_upkeep(true, false, &[true, false], &[]),
+        (Zone::Battlefield, 2, [19, 19, 20], vec![true, false]),
+        "two flips: the win pings P1, the loss pings P0 by an opponent's choice"
+    );
+}
+
+#[test]
+fn karplusan_minotaur_unpaid_is_sacrificed_without_flipping() {
+    assert_eq!(
+        karplusan_upkeep(false, false, &[true, false], &[]),
+        (Zone::Graveyard, 0, [20, 20, 20], vec![]),
+        "declining sacrifices it and flips no coin"
+    );
+}
+
+#[test]
+fn karplusan_minotaur_under_krarks_thumb_keeps_one_coin_per_flip() {
+    // Four coins: the first doubled flip shows (lose, win) and keeps the win;
+    // the second shows (win, lose) and keeps the loss. Only kept flips happen.
+    assert_eq!(
+        karplusan_upkeep(true, true, &[false, true, true, false], &[1, 1]),
+        (Zone::Battlefield, 2, [19, 19, 20], vec![true, false]),
+        "each keep choice settles one flip and the payment resumes"
+    );
+}
+
+#[test]
+fn karplusan_minotaur_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Karplusan Minotaur",
+        &["Cumulative upkeep"],
+        &["Creature"],
+        &["Minotaur", "Warrior"],
+        KARPLUSAN_MINOTAUR,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+const SHARED_FATE: &str = "If a player would draw a card, that player exiles the top card of one of their opponents' libraries face down instead.\nEach player may look at cards they exiled with this enchantment, and they may play lands and cast spells from among those cards.";
+
+/// Three players: P0 controls Shared Fate and a "{T}: Target player draws a
+/// card." artifact; each player's library holds a land card on top. P0 makes
+/// `drawer` draw, and the drawer's opponent choice is answered with `chosen`.
+/// Returns the runner, the top cards `[P0, P1, P2]`, and the choice prompt as
+/// `(chooser, options)`.
+fn shared_fate_draw(
+    drawer: engine::types::player::PlayerId,
+    chosen: engine::types::player::PlayerId,
+) -> (
+    GameRunner,
+    [ObjectId; 3],
+    (engine::types::player::PlayerId, Vec<String>),
+) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::card_type::CoreType;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 31);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_enchantment_from_oracle(P0, "Shared Fate", SHARED_FATE);
+    let peek = sc
+        .add_artifact_from_oracle(P0, "Peeking Lens", "{T}: Target player draws a card.")
+        .id();
+    let tops = [
+        sc.add_card_to_library_top(P0, "Fate Plains"),
+        sc.add_card_to_library_top(P1, "Fate Island"),
+        sc.add_card_to_library_top(PlayerId(2), "Fate Swamp"),
+    ];
+    let mut runner = sc.build();
+    for id in tops {
+        let obj = runner.state_mut().objects.get_mut(&id).unwrap();
+        obj.card_types.core_types.push(CoreType::Land);
+        obj.base_card_types = obj.card_types.clone();
+    }
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: peek,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the draw ability can be activated");
+    let mut prompt = None;
+    for _ in 0..30 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Player(drawer)),
+            },
+            WaitingFor::NamedChoice {
+                player, options, ..
+            } => {
+                assert!(prompt.is_none(), "one opponent choice per draw");
+                prompt = Some((player, options));
+                GameAction::ChooseOption {
+                    choice: chosen.0.to_string(),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("act");
+    }
+    (
+        runner,
+        tops,
+        prompt.expect("the drawing player chooses an opponent"),
+    )
+}
+
+fn can_play_land_now(runner: &GameRunner, land: ObjectId) -> bool {
+    use engine::types::actions::GameAction;
+    engine::ai_support::legal_actions(runner.state())
+        .iter()
+        .any(
+            |action| matches!(action, GameAction::PlayLand { object_id, .. } if *object_id == land),
+        )
+}
+
+fn seen_name(runner: &GameRunner, viewer: engine::types::player::PlayerId, id: ObjectId) -> String {
+    engine::game::visibility::filter_state_for_viewer(runner.state(), viewer).objects[&id]
+        .name
+        .clone()
+}
+
+/// CR 121.6 + CR 614.6 + CR 608.2d + CR 102.3: an opponent's draw is replaced:
+/// that player chooses one of THEIR opponents (Shared Fate's controller
+/// included) and exiles the top card of that player's library face down. The
+/// card is recorded as exiled by the drawing player (CR 406.6), so only they
+/// may look at it (CR 406.3) and play it — not Shared Fate's controller.
+#[test]
+fn shared_fate_opponent_draw_exiles_a_chosen_opponents_top_card_face_down() {
+    use engine::types::player::PlayerId;
+    let p2 = PlayerId(2);
+    let (runner, [p0_top, p1_top, p2_top], (chooser, mut options)) = shared_fate_draw(P1, p2);
+    options.sort();
+    assert_eq!(chooser, P1, "the drawing player makes the choice");
+    assert_eq!(
+        options,
+        vec!["0".to_string(), "2".to_string()],
+        "CR 102.3: the drawing player's opponents"
+    );
+    let state = runner.state();
+    let card = &state.objects[&p2_top];
+    assert_eq!(
+        card.zone,
+        Zone::Exile,
+        "the chosen opponent's top card is exiled"
+    );
+    assert!(card.face_down, "CR 406.3: exiled face down");
+    assert_eq!(card.exiled_by, Some(P1), "the drawing player exiled it");
+    assert_eq!(
+        state.objects[&p1_top].zone,
+        Zone::Library,
+        "the draw never happened"
+    );
+    assert_eq!(
+        state.objects[&p0_top].zone,
+        Zone::Library,
+        "no other library is touched"
+    );
+    assert_eq!(
+        seen_name(&runner, P1, p2_top),
+        "Fate Swamp",
+        "its exiler may look at it"
+    );
+    assert_ne!(seen_name(&runner, P0, p2_top), "Fate Swamp");
+    assert_ne!(seen_name(&runner, p2, p2_top), "Fate Swamp");
+    assert!(
+        !can_play_land_now(&runner, p2_top),
+        "Shared Fate's controller may not play a card another player exiled"
+    );
+}
+
+/// CR 121.6 + CR 305.1 + CR 406.3a: the controller's own draw is replaced the
+/// same way, and the controller may play the face-down land they exiled from
+/// an opponent's library; it enters the battlefield face up under their
+/// control.
+#[test]
+fn shared_fate_controller_plays_the_land_they_exiled_from_an_opponent() {
+    use engine::types::actions::GameAction;
+    let (mut runner, [p0_top, p1_top, _], (chooser, mut options)) = shared_fate_draw(P0, P1);
+    options.sort();
+    assert_eq!(chooser, P0);
+    assert_eq!(options, vec!["1".to_string(), "2".to_string()]);
+    assert_eq!(runner.state().objects[&p0_top].zone, Zone::Library);
+    assert_eq!(runner.state().objects[&p1_top].exiled_by, Some(P0));
+    assert_eq!(seen_name(&runner, P0, p1_top), "Fate Island");
+    assert_ne!(seen_name(&runner, P1, p1_top), "Fate Island");
+    assert!(can_play_land_now(&runner, p1_top));
+    let card_id = runner.state().objects[&p1_top].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: p1_top,
+            card_id,
+        })
+        .expect("the exiled land can be played");
+    let land = &runner.state().objects[&p1_top];
+    assert_eq!(land.zone, Zone::Battlefield);
+    assert_eq!(land.controller, P0);
+    assert!(!land.face_down, "it is played face up");
+}
+
+#[test]
+fn shared_fate_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Shared Fate", &[], &["Enchantment"], &[], SHARED_FATE);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+/// The turn's draw goes through the same replacement: the active player picks
+/// which opponent's library to exile from, and the rest of the replacement
+/// (the exile) runs after that choice.
+#[test]
+fn shared_fate_replaces_the_draw_step_draw() {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 31);
+    sc.at_phase(Phase::Upkeep);
+    sc.add_enchantment_from_oracle(P0, "Shared Fate", SHARED_FATE);
+    let own_top = sc.add_card_to_library_top(P0, "Fate Plains");
+    let chosen_top = sc.add_card_to_library_top(P1, "Fate Island");
+    let other_top = sc.add_card_to_library_top(PlayerId(2), "Fate Swamp");
+    let mut runner = sc.build();
+    let hand_before = runner.state().players[0].hand.len();
+    let mut chooser = None;
+    for _ in 0..12 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::NamedChoice { player, .. } => {
+                chooser = Some(player);
+                GameAction::ChooseOption {
+                    choice: "1".to_string(),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().phase == Phase::PreCombatMain => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("act");
+    }
+    let state = runner.state();
+    assert_eq!(chooser, Some(P0), "the drawing player chooses the opponent");
+    assert_eq!(state.objects[&chosen_top].zone, Zone::Exile);
+    assert!(state.objects[&chosen_top].face_down);
+    assert_eq!(state.objects[&chosen_top].exiled_by, Some(P0));
+    assert_eq!(
+        state.objects[&own_top].zone,
+        Zone::Library,
+        "no card is drawn"
+    );
+    assert_eq!(state.objects[&other_top].zone, Zone::Library);
+    assert_eq!(state.players[0].hand.len(), hand_before);
+}
+
+// ---- Nahiri's Wrath --------------------------------------------------------
+
+const NAHIRIS_WRATH: &str = "As an additional cost to cast this spell, discard X cards.\nNahiri's Wrath deals damage equal to the total mana value of the discarded cards to each of up to X target creatures and/or planeswalkers.";
+
+/// Three players: P0 casts Nahiri's Wrath with X = 2, discarding a card of
+/// mana value 3 and one of mana value 2. The damage is their total (5), dealt
+/// to each target: P1's 5/5 dies and P2's planeswalker drops from 6 to 1
+/// loyalty. The untargeted creature and the card kept in hand are untouched.
+#[test]
+fn nahiris_wrath_deals_the_discarded_cards_total_mana_value_to_each_target() {
+    use engine::types::mana::{ManaType, ManaUnit};
+    use engine::types::player::PlayerId;
+    let p2 = PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 41);
+    sc.at_phase(Phase::PreCombatMain);
+    let wrath = sc
+        .add_spell_to_hand_from_oracle(P0, "Nahiri's Wrath", false, NAHIRIS_WRATH)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 2,
+        })
+        .id();
+    let three = sc
+        .add_creature_to_hand(P0, "Discarded Three", 3, 3)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 2,
+        })
+        .id();
+    let two = sc
+        .add_creature_to_hand(P0, "Discarded Two", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        })
+        .id();
+    let kept = sc
+        .add_creature_to_hand(P0, "Kept Seven", 7, 7)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 6,
+        })
+        .id();
+    let big = sc.add_creature(P1, "Wrath Target", 5, 5).id();
+    let walker = sc
+        .add_planeswalker_from_oracle(p2, "Wrath Walker", "Nahiri", 6, "+1: You gain 1 life.")
+        .id();
+    let bystander = sc.add_creature(P1, "Untargeted Bear", 2, 2).id();
+    sc.with_mana_pool(
+        P0,
+        [ManaType::Red, ManaType::Colorless, ManaType::Colorless]
+            .iter()
+            .map(|&kind| ManaUnit::new(kind, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = sc.build();
+
+    let outcome = runner
+        .cast(wrath)
+        .x(2)
+        .target_objects(&[big, walker])
+        .pay_cost_with(&[three, two])
+        .resolve();
+
+    assert_eq!(outcome.zone_of(three), Zone::Graveyard);
+    assert_eq!(outcome.zone_of(two), Zone::Graveyard);
+    assert_eq!(
+        outcome.zone_of(kept),
+        Zone::Hand,
+        "only X cards are discarded"
+    );
+    assert_eq!(
+        outcome.zone_of(big),
+        Zone::Graveyard,
+        "5 damage kills the 5/5"
+    );
+    let state = outcome.state();
+    assert_eq!(state.objects[&walker].zone, Zone::Battlefield);
+    assert_eq!(
+        state.objects[&walker].loyalty,
+        Some(1),
+        "5 damage removes 5 of 6 loyalty"
+    );
+    assert_eq!(state.objects[&bystander].damage_marked, 0);
+}
+
+/// "up to X": with X = 2 a single target is legal, and it still takes the
+/// whole total (here 3 + 2 = 5).
+#[test]
+fn nahiris_wrath_may_target_fewer_than_x() {
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut sc = GameScenario::new_n_player(3, 42);
+    sc.at_phase(Phase::PreCombatMain);
+    let wrath = sc
+        .add_spell_to_hand_from_oracle(P0, "Nahiri's Wrath", false, NAHIRIS_WRATH)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 2,
+        })
+        .id();
+    let three = sc
+        .add_creature_to_hand(P0, "Discarded Three", 3, 3)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 2,
+        })
+        .id();
+    let two = sc
+        .add_creature_to_hand(P0, "Discarded Two", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        })
+        .id();
+    let target = sc.add_creature(P1, "Lone Target", 4, 6).id();
+    sc.with_mana_pool(
+        P0,
+        [ManaType::Red, ManaType::Colorless, ManaType::Colorless]
+            .iter()
+            .map(|&kind| ManaUnit::new(kind, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = sc.build();
+
+    let outcome = runner
+        .cast(wrath)
+        .x(2)
+        .target_objects(&[target])
+        .pay_cost_with(&[three, two])
+        .resolve();
+
+    assert_eq!(outcome.zone_of(target), Zone::Battlefield);
+    assert_eq!(outcome.state().objects[&target].damage_marked, 5);
+}
+
+#[test]
+fn nahiris_wrath_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Nahiri's Wrath", &[], &["Sorcery"], &[], NAHIRIS_WRATH);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+// ---- Veiled Serpent ---------------------------------------------------------
+
+const VEILED_SERPENT: &str = "When an opponent casts a spell, if this permanent is an enchantment, it becomes a 4/4 Serpent creature with \"This creature can't attack unless defending player controls an Island.\"\nCycling {2} ({2}, Discard this card: Draw a card.)";
+
+/// Builds a three-player game with P0's Veiled Serpent and an instant in
+/// `caster`'s hand, casts that instant in P0's main phase (priority passed
+/// round to the caster), and resolves everything. P2 controls an Island; P1
+/// does not.
+fn veiled_serpent_after_cast_by(caster: engine::types::player::PlayerId) -> (GameRunner, ObjectId) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::mana::{ManaType, ManaUnit};
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 51);
+    sc.at_phase(Phase::PreCombatMain);
+    let serpent = sc
+        .add_enchantment_from_oracle(P0, "Veiled Serpent", VEILED_SERPENT)
+        .id();
+    sc.add_basic_land(PlayerId(2), ManaColor::Blue);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(caster, "Opening Gambit", true, "You gain 1 life.")
+        .with_mana_cost(ManaCost::generic(1))
+        .id();
+    sc.with_mana_pool(
+        caster,
+        vec![ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            false,
+            vec![],
+        )],
+    );
+    let mut runner = sc.build();
+    for _ in 0..6 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { player } if player == caster => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    runner.cast(spell).resolve();
+    runner.advance_until_stack_empty();
+    (runner, serpent)
+}
+
+/// CR 603.4 + CR 205.1a: an opponent's spell turns the enchantment into a 4/4
+/// Serpent creature, which is no longer an enchantment (so the "if this
+/// permanent is an enchantment" check stops it from happening again); it can't
+/// attack the player without an Island (P1) but can attack the one who
+/// controls one (P2).
+#[test]
+fn veiled_serpent_becomes_a_serpent_when_an_opponent_casts_a_spell() {
+    use engine::game::combat::AttackTarget;
+    use engine::types::card_type::CoreType;
+    use engine::types::player::PlayerId;
+    let (mut runner, serpent) = veiled_serpent_after_cast_by(P1);
+    let obj = &runner.state().objects[&serpent];
+    assert!(obj.card_types.core_types.contains(&CoreType::Creature));
+    assert!(
+        !obj.card_types.core_types.contains(&CoreType::Enchantment),
+        "CR 205.1a: becoming a creature replaces its card types"
+    );
+    assert!(obj.card_types.subtypes.iter().any(|s| s == "Serpent"));
+    assert_eq!((obj.power, obj.toughness), (Some(4), Some(4)));
+
+    runner.advance_to_phase(Phase::DeclareAttackers);
+    let mut no_island = GameRunner::from_state(runner.state().clone());
+    assert!(
+        no_island
+            .declare_attackers(&[(serpent, AttackTarget::Player(P1))])
+            .is_err(),
+        "P1 controls no Island"
+    );
+    runner
+        .declare_attackers(&[(serpent, AttackTarget::Player(PlayerId(2)))])
+        .expect("P2 controls an Island");
+    assert!(runner.state().objects[&serpent].tapped);
+}
+
+/// Control: its controller's own spell does not trigger it.
+#[test]
+fn veiled_serpent_ignores_its_controllers_spell() {
+    use engine::types::card_type::CoreType;
+    let (runner, serpent) = veiled_serpent_after_cast_by(P0);
+    let obj = &runner.state().objects[&serpent];
+    assert!(!obj.card_types.core_types.contains(&CoreType::Creature));
+}
+
+#[test]
+fn veiled_serpent_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Veiled Serpent", &[], &["Enchantment"], &[], VEILED_SERPENT);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+// ---- Rampaging Soulrager: coverage -----------------------------------------
+// Its behaviour is played by the engine tests in mf_cobertura_20261226_jog23
+// (unlocked doors among Rooms); this pins that the reading has no gap left.
+
+#[test]
+fn rampaging_soulrager_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Rampaging Soulrager",
+        &[],
+        &["Creature"],
+        &["Spirit"],
+        "This creature gets +3/+0 as long as there are two or more unlocked doors among Rooms you control.",
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+const SHIELD_DANCER: &str = "{2}{W}: The next time target attacking creature would deal combat damage to this creature this turn, that creature deals that damage to itself instead.";
+
+struct ShieldDancerRun {
+    runner: GameRunner,
+    dancer: ObjectId,
+    big: ObjectId,
+    small: ObjectId,
+    p0_life_before: i32,
+}
+
+/// Three players. P1 (active) attacks P0 with a 3/3 and a 2/2; P0's Shield
+/// Dancer (1/3) blocks the 3/3 and the 2/2 is unblocked. With `activate`, P0
+/// activates the Dancer in the declare blockers step targeting the 3/3; then
+/// combat damage is dealt.
+fn shield_dancer_run(activate: bool) -> ShieldDancerRun {
+    use engine::game::combat::AttackTarget;
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 71);
+    sc.at_phase(Phase::PreCombatMain);
+    let dancer = sc
+        .add_creature_from_oracle(P0, "Shield Dancer", 1, 3, SHIELD_DANCER)
+        .id();
+    let big = sc.add_creature(P1, "Big Raider", 3, 3).id();
+    let small = sc.add_creature(P1, "Small Raider", 2, 2).id();
+    let mut runner = sc.build();
+    {
+        let st = runner.state_mut();
+        st.active_player = P1;
+        st.priority_player = P1;
+        st.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (big, AttackTarget::Player(P0)),
+            (small, AttackTarget::Player(P0)),
+        ])
+        .expect("attackers declared");
+    for _ in 0..12 {
+        match &runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    runner
+        .declare_blockers(&[(dancer, big)])
+        .expect("the Dancer blocks the 3/3");
+    if activate {
+        let mut activated = false;
+        for _ in 0..30 {
+            let state = runner.state();
+            let action =
+                match &state.waiting_for {
+                    WaitingFor::Priority { player } if *player == P0 && !activated => {
+                        activated = true;
+                        for unit in colorless_pool(2).into_iter().chain([
+                            engine::types::mana::ManaUnit::new(
+                                engine::types::mana::ManaType::White,
+                                ObjectId(0),
+                                false,
+                                vec![],
+                            ),
+                        ]) {
+                            runner.state_mut().players[0].mana_pool.add(unit);
+                        }
+                        GameAction::ActivateAbility {
+                            source_id: dancer,
+                            ability_index: 0,
+                            payment_mode: Default::default(),
+                        }
+                    }
+                    WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(big)),
+                    },
+                    WaitingFor::Priority { .. } if activated && state.stack.is_empty() => break,
+                    WaitingFor::Priority { .. } => GameAction::PassPriority,
+                    other => panic!("unexpected prompt {other:?}"),
+                };
+            runner.act(action).expect("accepted");
+        }
+        assert!(activated, "P0 got priority in the declare blockers step");
+    }
+    let p0_life_before = runner.state().players[0].life;
+    runner.combat_damage();
+    ShieldDancerRun {
+        runner,
+        dancer,
+        big,
+        small,
+        p0_life_before,
+    }
+}
+
+/// CR 614.9 + CR 510.2: the targeted 3/3's combat damage to the Dancer is
+/// dealt to the 3/3 itself instead, so the 3/3 dies and the Dancer survives;
+/// the unblocked 2/2's damage to P0 is not affected.
+#[test]
+fn shield_dancer_turns_the_attackers_damage_back_on_itself() {
+    let run = shield_dancer_run(true);
+    let state = run.runner.state();
+    assert_eq!(state.objects[&run.big].zone, Zone::Graveyard, "3 to itself");
+    assert_eq!(state.objects[&run.dancer].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&run.dancer].damage_marked, 0);
+    assert_eq!(state.objects[&run.small].zone, Zone::Battlefield);
+    assert_eq!(state.players[0].life, run.p0_life_before - 2);
+}
+
+#[test]
+fn without_shield_dancer_activation_the_dancer_takes_the_damage() {
+    // Control: no activation — the 3/3 kills the 1/3 Dancer and survives.
+    let run = shield_dancer_run(false);
+    let state = run.runner.state();
+    assert_eq!(state.objects[&run.dancer].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&run.big].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&run.big].damage_marked, 1);
+    assert_eq!(state.players[0].life, run.p0_life_before - 2);
+}

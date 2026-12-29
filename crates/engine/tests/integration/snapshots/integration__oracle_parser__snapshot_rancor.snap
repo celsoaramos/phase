@@ -84,5 +84,16 @@ expression: result
     }
   ],
   "replacements": [],
-  "extractedKeywords": []
+  "extractedKeywords": [
+    {
+      "Enchant": {
+        "type": "Typed",
+        "type_filters": [
+          "Creature"
+        ],
+        "controller": null,
+        "properties": []
+      }
+    }
+  ]
 }

@@ -467,6 +467,7 @@ fn kang_prohibit_activity_tag_scoped() {
             activity: ProhibitedActivity::ActivateAbilities {
                 exemption: ActivationExemption::None,
                 only_tag: Some(AbilityTag::PowerUp),
+                kind: None,
             },
         });
     rederive(&mut runner);
@@ -487,6 +488,7 @@ fn kang_prohibit_activity_tag_scoped() {
             activity: ProhibitedActivity::ActivateAbilities {
                 exemption: ActivationExemption::None,
                 only_tag: Some(AbilityTag::PowerUp),
+                kind: None,
             },
         });
     }
@@ -542,6 +544,7 @@ fn runtime_granted_ability_index_is_read_out() {
             activity: ProhibitedActivity::ActivateAbilities {
                 exemption: ActivationExemption::None,
                 only_tag: None,
+                kind: None,
             },
         });
     rederive(&mut runner);
@@ -585,6 +588,7 @@ fn prohibited_entry_survives_departed_source() {
             activity: ProhibitedActivity::ActivateAbilities {
                 exemption: ActivationExemption::None,
                 only_tag: Some(AbilityTag::PowerUp),
+                kind: None,
             },
         });
     // The Kang source leaves the battlefield, but the restriction persists.
@@ -669,6 +673,7 @@ fn unaffordable_ability_without_prohibition_is_not_read_out_on_the_object_field(
             activity: ProhibitedActivity::ActivateAbilities {
                 exemption: ActivationExemption::None,
                 only_tag: None,
+                kind: None,
             },
         });
     rederive(&mut runner);

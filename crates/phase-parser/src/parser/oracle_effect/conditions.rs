@@ -1647,6 +1647,22 @@ pub(super) fn strip_if_you_do_conditional_with_head(
                     text[offset..].to_string(),
                 );
             }
+            // CR 603.12 + CR 208.1: "When its power becomes 20 this way, <body>"
+            // (Inferno of the Star Mounts) is a reflexive trigger keyed on the
+            // preceding pump leaving the source at exactly that power. Its targets
+            // are chosen when it triggers, not when the ability is activated.
+            if let Ok((after_clause, (stat, value))) = parse_stat_became_this_way_head(rest) {
+                let body_lower = strip_reflexive_conditional_body_separator(after_clause);
+                let offset = text.len() - body_lower.len();
+                return (
+                    Some(AbilityCondition::when_you_do_with_guard(
+                        AbilityCondition::SourceStatBecameThisWay { stat, value },
+                    )),
+                    None,
+                    None,
+                    text[offset..].to_string(),
+                );
+            }
             if let Ok((after_clause, ())) = parse_attached_this_way_head(rest) {
                 let body_lower = strip_reflexive_conditional_body_separator(after_clause);
                 let offset = text.len() - body_lower.len();
@@ -1672,6 +1688,21 @@ fn parse_nth_resolution_reflexive_head(input: &str) -> OracleResult<'_, u32> {
     let (rest, n) = parse_ordinal_word(rest)?;
     let (rest, _) = tag(" time this turn").parse(rest)?;
     Ok((rest, n))
+}
+
+/// CR 208.1 + CR 603.12: "its|~'s <power|toughness> becomes <N> this way" — the head
+/// after "when ", returning the stat and the exact value it became.
+fn parse_stat_became_this_way_head(input: &str) -> OracleResult<'_, (PtStat, i32)> {
+    let (rest, _) = alt((tag("its "), tag("~'s "))).parse(input)?;
+    let (rest, stat) = alt((
+        value(PtStat::Power, tag("power")),
+        value(PtStat::Toughness, tag("toughness")),
+    ))
+    .parse(rest)?;
+    let (rest, _) = tag(" becomes ").parse(rest)?;
+    let (rest, value) = map_res(nom_primitives::parse_number, i32::try_from).parse(rest)?;
+    let (rest, _) = tag(" this way").parse(rest)?;
+    Ok((rest, (stat, value)))
 }
 
 /// CR 701.3b + CR 603.12: "[one or more|a|an] <attachments> become[s] attached
@@ -8835,6 +8866,7 @@ pub(super) fn reads_cast_time_snapshot(condition: &AbilityCondition) -> bool {
         | AbilityCondition::RevealedHasCardType { .. }
         | AbilityCondition::ObjectsShareQuality { .. }
         | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+        | AbilityCondition::SharesColorWithTriggeringMana { .. }
         | AbilityCondition::CastVariantPaid { .. }
         | AbilityCondition::CastVariantPaidInstead { .. }
         | AbilityCondition::QuantityCheck { .. }
@@ -8854,6 +8886,7 @@ pub(super) fn reads_cast_time_snapshot(condition: &AbilityCondition) -> bool {
         | AbilityCondition::CostPaidObjectMatchesFilter { .. }
         | AbilityCondition::DayNightIs { .. }
         | AbilityCondition::AbilityUseCountThisTurn { .. }
+        | AbilityCondition::SourceStatBecameThisWay { .. }
         | AbilityCondition::SourceLacksKeyword { .. }
         | AbilityCondition::ScopedPlayerMatches { .. }
         // Reads the turn-history attack ledger, not the spell's cast snapshot.
@@ -11524,6 +11557,7 @@ pub fn ability_condition_to_static_condition(ac: &AbilityCondition) -> Option<St
         | AbilityCondition::RevealedHasCardType { .. }
         | AbilityCondition::ObjectsShareQuality { .. }
         | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+        | AbilityCondition::SharesColorWithTriggeringMana { .. }
         | AbilityCondition::PreviousEffectAmount { .. }
         | AbilityCondition::TargetHasKeywordInstead { .. }
         | AbilityCondition::TargetMatchesFilter { .. }
@@ -11538,6 +11572,7 @@ pub fn ability_condition_to_static_condition(ac: &AbilityCondition) -> Option<St
         | AbilityCondition::CostPaidObjectMatchesFilter { .. }
         | AbilityCondition::ConditionInstead { .. }
         | AbilityCondition::AbilityUseCountThisTurn { .. }
+        | AbilityCondition::SourceStatBecameThisWay { .. }
         // CR 508.6: retrospective player-pair test reads resolved targets;
         // a resolution-flow guard with no continuous-effect form.
         | AbilityCondition::PlayerAttackedPlayer { .. }
@@ -12347,6 +12382,14 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
     }
 
     if let Some(condition) = parse_coin_flip_tally_condition(lower.as_str()) {
+        return Some(condition);
+    }
+
+    if let Some(condition) = parse_shares_color_with_triggering_mana_condition(lower.as_str()) {
+        return Some(condition);
+    }
+
+    if let Some(condition) = parse_gained_control_this_way_condition(lower.as_str()) {
         return Some(condition);
     }
 
@@ -14100,6 +14143,69 @@ fn parse_effect_discard_instant_or_sorcery_condition(lower: &str) -> Option<Abil
         ]))),
         destination: None,
         arrival_controller: None,
+    })
+}
+
+/// CR 608.2c + CR 613.1b: whether `condition` is the "you gain control of <object
+/// phrase> this way" gate [`parse_gained_control_this_way_condition`] produces.
+pub(super) fn is_gained_control_this_way_condition(condition: &AbilityCondition) -> bool {
+    matches!(
+        condition,
+        AbilityCondition::TargetMatchesFilter {
+            filter: TargetFilter::Typed(typed),
+            use_lki: false,
+            subject_slot: None,
+            subject: ObjectScope::Target,
+        } if typed.controller == Some(ControllerRef::You)
+    )
+}
+
+/// CR 608.2c + CR 613.1b: "you gain control of <object phrase> this way" — the object
+/// the preceding control-changing instruction acted on is now a matching object you control
+/// (Midnight Crusader Shuttle: "If you gain control of a creature this way, tap it").
+fn parse_gained_control_this_way_condition(lower: &str) -> Option<AbilityCondition> {
+    let (_, phrase) = all_consuming(delimited(
+        tag::<_, _, OracleError<'_>>("you gain control of "),
+        take_until(" this way"),
+        (tag(" this way"), opt(tag("."))),
+    ))
+    .parse(lower)
+    .ok()?;
+    let (filter, rest) = crate::parser::oracle_target::parse_target(phrase);
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let TargetFilter::Typed(mut typed) = filter else {
+        return None;
+    };
+    typed.controller = Some(ControllerRef::You);
+    Some(referent_condition(
+        TargetFilter::Typed(typed),
+        ReferentTense::Present,
+        ObjectScope::Target,
+        None,
+    ))
+}
+
+/// CR 106.1a + CR 106.12a + CR 608.2c: "that creature shares a color with the mana that land
+/// produced" (C.A.M.P.) — the object the preceding instruction acted on is compared with the
+/// mana the triggering "is tapped for mana" event produced.
+fn parse_shares_color_with_triggering_mana_condition(lower: &str) -> Option<AbilityCondition> {
+    all_consuming((
+        alt((
+            tag::<_, _, OracleError<'_>>("that creature"),
+            tag("that permanent"),
+            tag("it"),
+        )),
+        tag(" shares a color with the mana "),
+        alt((tag("that land"), tag("that permanent"), tag("it"))),
+        tag(" produced"),
+        opt(tag(".")),
+    ))
+    .parse(lower)
+    .ok()?;
+    Some(AbilityCondition::SharesColorWithTriggeringMana {
+        subject: TargetFilter::ParentTarget,
     })
 }
 

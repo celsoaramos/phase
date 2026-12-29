@@ -300,6 +300,14 @@ impl KeywordTriggerInstaller {
     pub fn triggers_for(keyword: &Keyword) -> Vec<TriggerDefinition> {
         match keyword {
             Keyword::Echo(cost) => vec![build_echo_trigger(cost.clone())],
+            // CR 702.35a: a granted madness brings its linked "exiled this way"
+            // trigger, which functions from exile; the discard-to-exile half is
+            // the virtual granted-madness replacement (`game::replacement`).
+            Keyword::Madness(cost) => vec![build_madness_trigger(
+                crate::game::casting::split_alt_cost_components(cost)
+                    .0
+                    .unwrap_or_else(ManaCost::zero),
+            )],
             // CR 702.24a: Cumulative upkeep — at the beginning of your upkeep,
             // put an age counter on this permanent, then sacrifice it unless
             // you pay its upkeep cost for each age counter on it.
@@ -2263,14 +2271,14 @@ mod pregame_color_choice_tests {
         }
     }
 
-    /// CR 604.3a: the marker records only the linked choice. The paragraph's "~ is the chosen
-    /// color" characteristic-defining ability stays unimplemented, so each class card stays red
-    /// in coverage until phase-rs/phase#5819 models it.
-    ///
-    /// Preservation: the unimplemented assertions hold before the marker exists, and fail if
-    /// the recognizer is wired into line dispatch.
+    /// CR 604.3a + CR 607.2p: the marker records the linked choice, and the paragraph's "~ is
+    /// the chosen color" sentence is the characteristic-defining ability that reads it: a
+    /// color-setting CDA on the card itself, functioning in every zone. No part of a class
+    /// face stays unimplemented.
     #[test]
-    fn the_chosen_color_sentence_stays_unimplemented() {
+    fn the_chosen_color_sentence_is_the_linked_cda() {
+        use crate::types::ability::ContinuousModification;
+        use crate::types::statics::StaticMode;
         for face in class_faces() {
             // Paired positive on the same face: the paragraph reached the recognizer.
             assert_eq!(
@@ -2279,21 +2287,26 @@ mod pregame_color_choice_tests {
                 "reach guard: the build stamps {}",
                 face.name
             );
-            assert!(
-                crate::game::coverage::card_face_has_unimplemented_parts(&face),
-                "{} must stay red in coverage",
-                face.name
+            let cda = face
+                .static_abilities
+                .iter()
+                .find(|def| {
+                    def.characteristic_defining
+                        && def
+                            .modifications
+                            .iter()
+                            .any(|m| matches!(m, ContinuousModification::AddChosenColor { .. }))
+                })
+                .unwrap_or_else(|| panic!("{} defines its color from the choice", face.name));
+            assert_eq!(cda.mode, StaticMode::Continuous);
+            assert_eq!(
+                cda.affected,
+                Some(crate::types::ability::TargetFilter::SelfRef)
             );
-            let chosen_color_sentence_is_unimplemented = face.abilities.iter().any(|ability| {
-                matches!(&*ability.effect, Effect::Unimplemented { .. })
-                    && ability
-                        .description
-                        .as_deref()
-                        .is_some_and(|description| description.contains("is the chosen color"))
-            });
+            assert_eq!(cda.active_zones.len(), 7, "{}: every zone", face.name);
             assert!(
-                chosen_color_sentence_is_unimplemented,
-                "CR 604.3a: {}'s \"is the chosen color\" sentence must stay unimplemented",
+                !crate::game::coverage::card_face_has_unimplemented_parts(&face),
+                "{} is fully implemented",
                 face.name
             );
         }
@@ -3762,19 +3775,27 @@ pub fn synthesize_madness_intrinsics(face: &mut CardFace) {
             )
     });
     if !already_has_trigger {
-        let trigger = TriggerDefinition::new(TriggerMode::Discarded)
-            .valid_card(TargetFilter::SelfRef)
-            .trigger_zones(vec![Zone::Exile])
-            .execute(AbilityDefinition::new(
-                AbilityKind::Spell,
-                Effect::MadnessCast { cost },
-            ))
-            .description(
-                "CR 702.35a: When this card is exiled this way, its owner may cast it for its madness cost or put it into their graveyard."
-                    .to_string(),
-            );
-        face.triggers.push(trigger);
+        face.triggers.push(build_madness_trigger(cost));
     }
+}
+
+/// CR 702.35a: madness's linked triggered ability — "When this card is exiled
+/// this way, its owner may cast it by paying [cost] rather than paying its mana
+/// cost. If that player doesn't, they put this card into their graveyard."
+/// `cost` is the madness cost's mana part (CR 601.2g); shared by printed
+/// madness and a granted one (`KeywordTriggerInstaller`).
+fn build_madness_trigger(cost: ManaCost) -> TriggerDefinition {
+    TriggerDefinition::new(TriggerMode::Discarded)
+        .valid_card(TargetFilter::SelfRef)
+        .trigger_zones(vec![Zone::Exile])
+        .execute(AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::MadnessCast { cost },
+        ))
+        .description(
+            "CR 702.35a: When this card is exiled this way, its owner may cast it for its madness cost or put it into their graveyard."
+                .to_string(),
+        )
 }
 
 /// CR 702.52a: Dredge — "As long as you have at least N cards in your library,
@@ -11479,8 +11500,9 @@ fn build_oracle_face_inner(
         .and_then(compute_color_identity_exemption_from_text);
     // CR 903.4b: a commander whose player chooses its color before the game begins. Only the
     // pre-game choice is recorded. Deck validation and the companion check read it, and the deck
-    // load latches the colors the deck fixes for the whole game; the paragraph's "~ is the chosen
-    // color" sentence still parses as unimplemented.
+    // load latches the colors the deck fixes for the whole game and seeds them on the commander
+    // object; the paragraph's "~ is the chosen color" sentence parses as the linked color CDA
+    // (CR 607.2p).
     face.pregame_color_choice = face
         .oracle_text
         .as_deref()

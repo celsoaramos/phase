@@ -13,6 +13,64 @@ use crate::types::ability::{CardPlayMode, Designation};
 use crate::types::statics::{ExtraVoteObligation, ProhibitionScope};
 use nom::combinator::peek;
 
+/// CR 604.1 + CR 607.2e: routing gate for "Note the [property] of each
+/// [object] as it's put into [zone]" — the line opens with no verb the static
+/// classifier keys on. Routes only; `parse_note_as_put_into` decides whether
+/// the whole line parses.
+pub(crate) fn is_note_as_put_into_static(lower: &str) -> bool {
+    (
+        tag::<_, _, OracleError<'_>>("note the "),
+        nom_quantity::parse_aggregate_property,
+        tag(" of each "),
+    )
+        .parse(lower)
+        .is_ok()
+}
+
+/// CR 604.1 + CR 607.2e + CR 108.2: "Note the [property] of each [object] as
+/// it's put into [zone]." (Bell Borca, Spectral Sergeant: "Note the mana value
+/// of each card as it's put into exile."). The noted objects ride `affected`;
+/// "card" names only objects represented by a card, so tokens are excluded.
+fn parse_note_as_put_into(lower: &str, text: &str) -> Option<StaticDefinition> {
+    let lower = lower.trim_end_matches('.');
+    let (rest, (_, property, _)) = (
+        tag::<_, _, OracleError<'_>>("note the "),
+        nom_quantity::parse_aggregate_property,
+        tag(" of each "),
+    )
+        .parse(lower)
+        .ok()?;
+    let (filter, rest) = parse_type_phrase_folding(rest);
+    let (rest, zone) = preceded(
+        alt((
+            tag::<_, _, OracleError<'_>>(" as it's put into "),
+            tag(" as it\u{2019}s put into "),
+            tag(" as it is put into "),
+        )),
+        nom_filter::parse_zone_word,
+    )
+    .parse(rest)
+    .ok()?;
+    if !rest.is_empty() {
+        return None;
+    }
+    let TargetFilter::Typed(mut typed) = filter else {
+        return None;
+    };
+    if typed
+        .type_filters
+        .iter()
+        .any(|type_filter| matches!(type_filter, TypeFilter::Card))
+    {
+        typed.properties.push(FilterProp::NonToken);
+    }
+    Some(
+        StaticDefinition::new(StaticMode::NoteAsPutInto { zone, property })
+            .affected(TargetFilter::Typed(typed))
+            .description(text.to_string()),
+    )
+}
+
 /// CR 201.5: Consume a self-reference subject — `~` (produced by
 /// `normalize_card_name_refs` for "text that refers to the object it's on by
 /// name") or a typed self-reference phrase ("this creature", "this permanent",
@@ -4014,6 +4072,12 @@ pub(crate) fn parse_static_line_inner(
         return Some(def);
     }
 
+    // CR 604.1 + CR 607.2e: "Note the [property] of each [card] as it's put
+    // into [zone]." (Bell Borca, Spectral Sergeant).
+    if let Some(def) = parse_note_as_put_into(tp.lower, &text) {
+        return Some(def);
+    }
+
     // --- "You may look at the top card of your library any time." ---
     if nom_tag_tp(&tp, "you may look at the top card of your library").is_some() {
         return Some(
@@ -4660,6 +4724,10 @@ pub(crate) fn parse_static_line_inner(
     if let Some(def) = super::cost_mod::parse_commander_cost_modification(&text, &lower) {
         return Some(def);
     }
+    // CR 601.2f + CR 118.9: "Blitz costs you pay cost {N} less …".
+    if let Some(def) = super::cost_mod::parse_alternative_cost_keyword_modification(&text, &lower) {
+        return Some(def);
+    }
 
     // --- "must be blocked [by <quality>] if able" (CR 509.1c) ---
     if nom_primitives::scan_contains(tp.lower, "must be blocked") {
@@ -4814,6 +4882,11 @@ pub(crate) fn parse_static_line_inner(
     // rather than enforcing the extra-block grant unconditionally (an `Unrecognized`
     // gate evaluates as always-true in the layer system).
     if let Some(def) = parse_extra_blockers_static(&text) {
+        return Some(def);
+    }
+    // CR 302.6 + CR 702.10b: "<subject> can attack as though it had haste
+    // [unless <condition>]" (Chaos Lord).
+    if let Some(def) = parse_haste_attack_static(&text) {
         return Some(def);
     }
     if let Some((body, condition_text)) = split_trailing_gate_condition_with_body(&tp) {

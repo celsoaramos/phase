@@ -3096,7 +3096,7 @@ pub(crate) fn parse_compound_all_subjects_type_replacement(
 
     let predicate = predicate_tp.original.trim().trim_end_matches('.').trim();
     // CR 205.1b: additive predicates are owned by the additive compound handler.
-    if super::oracle_effect::animation::has_in_addition_to_other_types(predicate) {
+    if super::oracle_effect::animation::retains_prior_card_types(predicate) {
         return None;
     }
 
@@ -3106,14 +3106,14 @@ pub(crate) fn parse_compound_all_subjects_type_replacement(
     )?;
     let modifications =
         super::oracle_effect::animation::animation_modifications_with_replacement(&spec, false);
+    // The predicate must make the objects creatures, added or set (CR 205.1a).
     if modifications.is_empty()
-        || !modifications.iter().any(|modification| {
-            matches!(
-                modification,
-                ContinuousModification::AddType {
-                    core_type: CoreType::Creature
-                }
-            )
+        || !modifications.iter().any(|modification| match modification {
+            ContinuousModification::AddType { core_type } => *core_type == CoreType::Creature,
+            ContinuousModification::SetCardTypes { core_types } => {
+                core_types.contains(&CoreType::Creature)
+            }
+            _ => false,
         })
     {
         return None;

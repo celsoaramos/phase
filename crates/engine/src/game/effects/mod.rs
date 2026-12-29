@@ -6291,11 +6291,14 @@ fn freeze_reflexive_attachment_pool(
 /// when the reflexive resolves would see the reflexive's own resolution
 /// counted, so it is settled here too. The parser composes that tally with
 /// `WhenYouDo` only as this trigger event, never as an intervening "if".
+/// "When its power becomes 20 this way, …" (Inferno of the Star Mounts) likewise:
+/// a later change of the power does not undo that it became 20.
 fn settle_reflexive_trigger_event(condition: &mut Option<AbilityCondition>) {
     let is_trigger_event = |member: &AbilityCondition| {
         matches!(
             member,
             AbilityCondition::ZoneChangedThisWay { .. }
+                | AbilityCondition::SourceStatBecameThisWay { .. }
                 | AbilityCondition::AbilityUseCountThisTurn {
                     tally: AbilityUseTally::Resolved,
                     ..
@@ -7904,6 +7907,10 @@ fn waits_for_resolution_choice(waiting_for: &WaitingFor) -> bool {
             // wait for it, or the sub-ability would run while the remainder is
             // still sitting undistributed.
             | WaitingFor::DigRestSplitChoice { .. }
+            // CR 608.2d + CR 608.2c: so is the order of looked-at cards put on
+            // the bottom "in any order"; a later instruction ("then look at the
+            // top five cards" — Lim-Dûl's Vault) sees the library only after it.
+            | WaitingFor::DigBottomOrder { .. }
             | WaitingFor::SurveilChoice { .. }
             | WaitingFor::RevealChoice { .. }
             | WaitingFor::SearchChoice { .. }
@@ -8290,6 +8297,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -8947,6 +8955,7 @@ impl MovedObjectsSource {
             | Effect::ChooseDamageSource { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -9441,6 +9450,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -10029,6 +10039,7 @@ fn node_with_entry_modifications(
         | Effect::UnattachAll { .. }
         | Effect::Unimplemented { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::VentureInto { .. }
         | Effect::VentureIntoDungeon
         | Effect::Vote { .. }
@@ -11410,6 +11421,10 @@ fn prepare_declined_search_node_with_input<'a>(
                     scope: EffectScope::All,
                     target,
                 }
+                | Effect::Ungoad {
+                    scope: EffectScope::All,
+                    target,
+                }
                 | Effect::BecomePrepared {
                     scope: EffectScope::All,
                     target,
@@ -12242,6 +12257,7 @@ fn instruction_outlives_declined_gate(
 /// target cannot be resolved is left untouched rather than guessed at — an
 /// unarmable expiry is a visible bug, a silently wrong player is not.
 pub(crate) fn lower_target_scoped_duration(
+    state: &GameState,
     ability: &ResolvedAbility,
     duration: Duration,
 ) -> Duration {
@@ -12251,7 +12267,27 @@ pub(crate) fn lower_target_scoped_duration(
             TargetRef::Object(_) => None,
         })
     };
+    // CR 109.4 + CR 108.3 + CR 608.2c: "during its controller's next turn" —
+    // the controller (or owner) of the ability's object target, snapshotted
+    // now because the target is gone once the effect outlives the ability
+    // (Gideon, Battle-Forged).
+    let parent_object_player = |possession: &crate::types::ability::PossessionAxis| match possession
+    {
+        crate::types::ability::PossessionAxis::Controller => {
+            crate::game::ability_utils::parent_target_controller(ability, state)
+        }
+        crate::types::ability::PossessionAxis::Owner => {
+            crate::game::ability_utils::parent_target_owner(ability, state)
+        }
+    };
     match duration {
+        Duration::UntilEndOfNextTurnOf {
+            player: PlayerScope::ParentObjectTarget { ref possession },
+        } => parent_object_player(possession).map_or(duration.clone(), |id| {
+            Duration::UntilEndOfNextTurnOf {
+                player: PlayerScope::SpecificPlayer { id },
+            }
+        }),
         Duration::UntilEndOfNextTurnOf {
             player: PlayerScope::Target,
         } => target_player().map_or(duration, |id| Duration::UntilEndOfNextTurnOf {
@@ -12614,6 +12650,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -13111,6 +13148,7 @@ fn condition_reads_filter_population(
             subject, reference, ..
         } => has_filter(subject) || has_filter(reference),
         AbilityCondition::TargetSharesNameWithOtherExiledThisWay { target } => has_filter(target),
+        AbilityCondition::SharesColorWithTriggeringMana { subject } => has_filter(subject),
         AbilityCondition::DiscardedCardMatchesFilter { filter }
         | AbilityCondition::TargetMatchesFilter { filter, .. }
         | AbilityCondition::TriggeringSpellTargetsFilter { filter }
@@ -13187,6 +13225,7 @@ fn condition_reads_filter_population(
         | AbilityCondition::DayNightIsNeither
         | AbilityCondition::DayNightIs { .. }
         | AbilityCondition::AbilityUseCountThisTurn { .. }
+        | AbilityCondition::SourceStatBecameThisWay { .. }
         | AbilityCondition::SourceLacksKeyword { .. }
         | AbilityCondition::ChosenLabelIs { .. } => false,
     }
@@ -13307,6 +13346,7 @@ fn effect_fields_read_filter_population(
         | Effect::Transform { target, .. }
         | Effect::Suspect { target, .. }
         | Effect::Unsuspect { target, .. }
+        | Effect::Ungoad { target, .. }
         | Effect::BecomePrepared { target, .. }
         | Effect::BecomeUnprepared { target, .. } => has_filter(target),
         Effect::PreventDamage {
@@ -14783,8 +14823,7 @@ fn trigger_condition_reads_filter_population(
         | TriggerCondition::CastVariantPaid { .. }
         | TriggerCondition::CastVariantPaidPersistent { .. }
         | TriggerCondition::ActivatedAbilityIsNonMana
-        | TriggerCondition::LoyaltyCountersRemovedAtLeast { .. }
-        | TriggerCondition::PermanentsSacrificedToActivateAtLeast { .. }
+        | TriggerCondition::PaidToActivateAtLeast { .. }
         | TriggerCondition::DealtDamageBySourceThisTurn
         | TriggerCondition::FirstTimeObjectTappedThisTurn
         | TriggerCondition::ObjectTappedByAttackDeclaration
@@ -15116,8 +15155,10 @@ fn static_mode_reads_filter_population(
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
+        | StaticMode::CantPhaseOut
         | StaticMode::CrewContribution { .. }
         | StaticMode::MayLookAtTopOfLibrary { .. }
+        | StaticMode::NoteAsPutInto { .. }
         | StaticMode::MayLookAtFaceDown
         | StaticMode::CantBeTurnedFaceUp
         | StaticMode::MayChooseNotToUntap
@@ -16295,6 +16336,7 @@ fn should_resolve_subability_on_optional_decline(ability: &ResolvedAbility) -> b
             | AbilityCondition::RevealedHasCardType { .. }
             | AbilityCondition::ObjectsShareQuality { .. }
             | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+            | AbilityCondition::SharesColorWithTriggeringMana { .. }
             | AbilityCondition::SourceEnteredThisTurn
             | AbilityCondition::CastVariantPaid { .. }
             | AbilityCondition::CastVariantPaidInstead { .. }
@@ -16339,6 +16381,7 @@ fn should_resolve_subability_on_optional_decline(ability: &ResolvedAbility) -> b
             | AbilityCondition::DayNightIsNeither
             | AbilityCondition::DayNightIs { .. }
             | AbilityCondition::AbilityUseCountThisTurn { .. }
+            | AbilityCondition::SourceStatBecameThisWay { .. }
             | AbilityCondition::SourceLacksKeyword { .. }
             | AbilityCondition::ScopedPlayerMatches { .. }
             // CR 508.6: a live game-state gate, not a decline-alternative
@@ -18695,6 +18738,7 @@ fn resolve_legacy_effect(
         Effect::ChooseDamageSource { .. } => choose_damage_source::resolve(state, ability, events),
         Effect::Suspect { .. } => suspect::resolve(state, ability, events),
         Effect::Unsuspect { .. } => suspect::resolve_unsuspect(state, ability, events),
+        Effect::Ungoad { .. } => goad::resolve_ungoad(state, ability, events),
         Effect::Connive { .. } => connive::resolve(state, ability, events),
         Effect::PhaseOut { .. } => phase_out::resolve(state, ability, events),
         Effect::PhaseIn { .. } => phase_out::resolve_phase_in(state, ability, events),
@@ -24674,10 +24718,10 @@ fn optional_instruction_is_infeasible(
             // unprobed.
             let resolves_play_now = mode.is_play() && driver.is_during_resolution();
             if matches!(mode, CardPlayMode::Cast) || resolves_play_now {
-                // CR 608.2d: an untargeted free graveyard pick with nothing
+                // CR 608.2d: an untargeted free public-zone pick with nothing
                 // castable is impossible whatever follows it, so an "If you do"
                 // rider (Jarsyl, Dark Age Scion) does not run on a no-op.
-                if let Some(true) = cast_from_zone::graveyard_pick_eligible_is_empty(state, ability)
+                if let Some(true) = cast_from_zone::public_pick_eligible_is_empty(state, ability)
                 {
                     return true;
                 }
@@ -40674,6 +40718,45 @@ pub fn evaluate_condition(
             (Some(left), Some(right)) => crate::game::filter::quality_sets_overlap(&left, &right),
             _ => false,
         },
+        // CR 106.1a + CR 106.12a + CR 608.2c: "if that creature shares a color with the mana
+        // that land produced" — the triggering tapped-for-mana event names the mana; colorless
+        // mana (CR 106.1b) has no color to share.
+        AbilityCondition::SharesColorWithTriggeringMana { subject } => {
+            let produced: Vec<crate::types::mana::ManaColor> =
+                match state.current_trigger_event.as_ref() {
+                    Some(GameEvent::TappedForMana { produced, .. }) => produced
+                        .iter()
+                        .filter_map(|mana| crate::game::mana_sources::mana_type_to_color(*mana))
+                        .collect(),
+                    Some(GameEvent::ManaAdded { mana_type, .. }) => {
+                        crate::game::mana_sources::mana_type_to_color(*mana_type)
+                            .into_iter()
+                            .collect()
+                    }
+                    _ => Vec::new(),
+                };
+            // CR 608.2c: "that creature" is the object the preceding instruction acted on.
+            let object_id = match subject {
+                TargetFilter::ParentTarget => {
+                    resolve_condition_referent(state, ability, None, &ObjectScope::Target)
+                        .map(|referent| referent.id)
+                }
+                _ => crate::game::targeting::resolved_targets_with(
+                    ability,
+                    subject,
+                    state,
+                    crate::game::targeting::ReferentRead::Inform,
+                )
+                .into_iter()
+                .find_map(|target| match target {
+                    TargetRef::Object(id) => Some(id),
+                    TargetRef::Player(_) => None,
+                }),
+            };
+            object_id
+                .and_then(|id| state.objects.get(&id))
+                .is_some_and(|object| produced.iter().any(|color| object.color.contains(color)))
+        }
         AbilityCondition::TargetSharesNameWithOtherExiledThisWay { target } => {
             crate::game::targeting::resolved_targets_with(
                 ability,
@@ -41175,6 +41258,17 @@ pub fn evaluate_condition(
         // For the untapped sense, wrap with `Not`. No battlefield zone guard
         // (ability conditions; zone constrained by functioning-abilities path).
         AbilityCondition::SourceIsTapped => eval_source_is_tapped(state, ability.source_id),
+        // CR 603.12 + CR 208.1 + CR 400.7: read off the live permanent only. A source
+        // that left was not changed by this resolution, whatever its last known power.
+        AbilityCondition::SourceStatBecameThisWay { stat, value } => {
+            state.objects.get(&ability.source_id).is_some_and(|source| {
+                source.zone == Zone::Battlefield
+                    && ability
+                        .source_incarnation
+                        .is_none_or(|announced| announced == source.incarnation)
+                    && crate::game::filter::current_pt_stat(source, *stat) == Some(*value)
+            })
+        }
         // CR 113.7a + CR 608.2h: "if this permanent is attached to a creature
         // you control" reads the resolving ability's exact source relationship.
         AbilityCondition::SourceAttachedToCreature => {

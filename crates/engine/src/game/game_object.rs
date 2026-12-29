@@ -900,6 +900,14 @@ impl CastOrigin {
     }
 }
 
+/// CR 607.2e: one number noted for a battlefield object by its noting ability,
+/// with the turn it was noted on ("the greatest number noted for it this turn").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotedValue {
+    pub turn: u32,
+    pub value: i32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GameObject {
     pub id: ObjectId,
@@ -1819,6 +1827,17 @@ pub struct GameObject {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chosen_attributes: Vec<ChosenAttribute>,
 
+    /// CR 903.4b + CR 607.2p: the colors this commander's player chose for it before the game
+    /// began (Clara Oswald, The Prismatic Piper, Faceless One: "If ~ is your commander, choose a
+    /// color before the game begins. ~ is the chosen color."). Set once, when the deck load
+    /// places the commander in the command zone, and never cleared: the linked
+    /// characteristic-defining ability "continues to refer to that choice as the object changes
+    /// zones during the game" (CR 607.2p), so each zone-change reset seeds it back into
+    /// `chosen_attributes`, where `ContinuousModification::AddChosenColor` reads it. Not a
+    /// copiable value (CR 707.2), so a copy of the commander carries no choice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pregame_chosen_colors: Vec<ManaColor>,
+
     /// CR 702.106a / CR 702.106f: Secretly chosen card names for face-down
     /// hidden-agenda / double-agenda conspiracies in the command zone.
     /// Kept secret from observers until the conspiracy is turned face up,
@@ -1836,6 +1855,14 @@ pub struct GameObject {
         serialize_with = "crate::types::deterministic_serde::hash_set"
     )]
     pub goaded_by: std::collections::HashSet<PlayerId>,
+
+    /// CR 607.2e + CR 400.7: the numbers noted for this battlefield object by
+    /// its noting ability (`StaticMode::NoteAsPutInto`, Bell Borca), each with
+    /// the turn it was noted on. Read by its linked ability through
+    /// `QuantityRef::NotedForSourceThisTurn`; cleared when the object leaves
+    /// the battlefield, since a new object has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub noted_values: Vec<NotedValue>,
 
     /// CR 701.35a: Which players have detained this permanent. A detained permanent
     /// can't attack or block and its activated abilities can't be activated until the
@@ -2351,8 +2378,13 @@ fn _gameobject_partition_is_total(o: &GameObject) {
         foretold: _,
         exiled_by: _,
         chosen_attributes: _,
+        // OMITTED, SAFE BY WRITE SITE: written once, when the deck load places a commander in
+        // the command zone (CR 903.4b), and never mutated after; the choice it seeds into
+        // `chosen_attributes` is compared there.
+        pregame_chosen_colors: _,
         secret_chosen_names: _,
         goaded_by: _,
+        noted_values: _,
         detained_by: _,
         is_suspected: _,
         monstrous: _,
@@ -3513,6 +3545,7 @@ impl GameObject {
             co_departed: Vec::new(),
             co_entered: Vec::new(),
             instruction_lead: None,
+            cause: None,
             attached_to: self.attached_to,
             // CR 400.7: filled in by `move_to_zone` from the live object AFTER the
             // battlefield-entry incarnation bump; `None` here (pre-entry snapshot).
@@ -3789,8 +3822,10 @@ impl GameObject {
             foretold: false,
             exiled_by: None,
             chosen_attributes: Vec::new(),
+            pregame_chosen_colors: Vec::new(),
             secret_chosen_names: Vec::new(),
             goaded_by: std::collections::HashSet::new(),
+            noted_values: Vec::new(),
             detained_by: std::collections::HashSet::new(),
             is_suspected: false,
             monstrous: false,
@@ -4090,6 +4125,10 @@ impl GameObject {
         self.paired_with = None;
         self.pair_controller = None;
         self.chosen_attributes.clear();
+        // CR 903.4b + CR 607.2p: a commander's pre-game color choice survives the zone change
+        // that clears every other choice; it is seeded back first, so it stays the oldest
+        // choice that `chosen_color` reads.
+        self.seed_pregame_chosen_colors();
         self.cast_variant_paid = None;
         // CR 400.7d: the cast-cost-paid object (e.g. the emerge-sacrificed
         // creature) is bound to the casting event that produced this object. A
@@ -4568,6 +4607,9 @@ impl GameObject {
         // CR 701.15a / CR 701.35a: Goad and detain are battlefield-only designations.
         self.goaded_by.clear();
         self.detained_by.clear();
+        // CR 400.7 + CR 607.2e: the numbers noted for the departing battlefield
+        // object are not noted for the new object.
+        self.noted_values.clear();
         // CR 701.60a / CR 702.112b: Suspect and renowned are battlefield designations.
         self.is_suspected = false;
         self.is_renowned = false;
@@ -4872,6 +4914,22 @@ impl GameObject {
     /// on leave-battlefield, so this is the object's FIRST recorded colour.
     /// Sibling of `current_chosen_color` (newest) — see that doc for why the
     /// two accessors read different ends of the same list.
+    /// CR 903.4b + CR 607.2p: record this commander's pre-game color choice and seed it into
+    /// `chosen_attributes`, where the linked "~ is the chosen color" ability reads it.
+    pub fn set_pregame_chosen_colors(&mut self, colors: Vec<ManaColor>) {
+        self.pregame_chosen_colors = colors;
+        self.seed_pregame_chosen_colors();
+    }
+
+    /// CR 607.2p: put the pre-game color choice back at the front of `chosen_attributes`.
+    fn seed_pregame_chosen_colors(&mut self) {
+        let seeded = self
+            .pregame_chosen_colors
+            .iter()
+            .map(|&color| ChosenAttribute::Color(color));
+        self.chosen_attributes.splice(0..0, seeded);
+    }
+
     pub fn chosen_color(&self) -> Option<ManaColor> {
         self.chosen_attributes.iter().find_map(|a| match a {
             ChosenAttribute::Color(c) => Some(*c),

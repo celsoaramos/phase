@@ -917,6 +917,12 @@ pub struct ResolvedTokenCreationCommand {
     /// `skip_serializing_if` keeps the ordinary case byte-identical on the wire.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry_zone: Option<Zone>,
+    /// CR 609.1: the spell or ability whose instruction created the token, as
+    /// its entry record names it; replay stamps it onto the rebuilt record.
+    /// `default` keeps pre-change journals parsing; `skip_serializing_if`
+    /// keeps a causeless birth byte-identical on the wire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone_change_cause: Option<crate::types::game_state::ZoneChangeCause>,
     pub cause: RulesExecutionNodeRef,
 }
 

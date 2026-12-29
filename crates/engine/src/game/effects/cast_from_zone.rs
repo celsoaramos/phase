@@ -266,7 +266,7 @@ fn resolution_window_linked_batch_candidates(
 /// that satisfy the cast filter; for a graveyard, the cards of every graveyard
 /// the filter admits. Single authority shared by the selection opener
 /// (`open_private_zone_cast_selection`) and the feasibility predicates
-/// (`hand_pick_eligible_is_empty`, `graveyard_pick_eligible_is_empty`) so the
+/// (`hand_pick_eligible_is_empty`, `public_pick_eligible_is_empty`) so the
 /// "which cards can be cast" logic never
 /// diverges between "open the prompt" and "is the prompt possible". Recurses
 /// through `Not`/`And`/`Or` (`extract_controller_ref`) so a composed filter isn't
@@ -291,6 +291,20 @@ fn compute_hand_pick_eligible(
             .iter()
             .flat_map(|player| player.graveyard.iter().copied())
             .filter(|id| resolution_cast_is_possible(&projection, ability, *id))
+            .collect();
+    }
+    // CR 408.1 + CR 903.6: the command zone is shared, so the filter's owner and
+    // commander legs decide there as well.
+    if source_zone == Zone::Command {
+        let projection = crate::game::casting::ResolutionCastProjection::new(state);
+        return state
+            .command_zone
+            .iter()
+            .copied()
+            .filter(|id| {
+                resolution_cast_is_possible(&projection, ability, *id)
+                    && commander_tax_is_payable(&projection, ability, *id)
+            })
             .collect();
     }
     let hand_owner = extract_controller_ref(target_filter)
@@ -327,7 +341,7 @@ fn compute_hand_pick_eligible(
         Zone::Hand => player.hand.iter().copied().collect(),
         Zone::Library => looked_at_controller_library_cards(state, ability.controller),
         _ => {
-            unreachable!("private CastFromZone selection supports only hand, library and graveyard")
+            unreachable!("public zones returned above; only hand and library are left")
         }
     };
     let remapped_library_filter = (source_zone == Zone::Library)
@@ -415,7 +429,7 @@ fn compute_hand_pick_eligible(
 /// select nothing. Returns `Some(is_empty)` for a hand-scoped pick with no
 /// pre-bound object targets; `None` when this ability is not such a pick (an
 /// untargeted free graveyard pick is decided by
-/// `graveyard_pick_eligible_is_empty`; the caller keeps its whole-ability
+/// `public_pick_eligible_is_empty`; the caller keeps its whole-ability
 /// dry-run for the exile/`LastRevealed` classes).
 pub(crate) fn hand_pick_eligible_is_empty(
     state: &GameState,
@@ -590,41 +604,49 @@ fn is_free_immediate_cast(effect: &Effect) -> bool {
 /// names no card, so the card is chosen and cast while the ability resolves.
 /// The parser marks the untargeted shape (`TargetChoiceTiming::Resolution`); a
 /// "target … card" cast (Diluvian Primordial's "up to one target") is chosen on
-/// the stack, and choosing none of it casts nothing.
-fn is_free_immediate_graveyard_pick(ability: &ResolvedAbility) -> bool {
-    ability.target_choice_timing == crate::types::ability::TargetChoiceTiming::Resolution
-        && is_free_immediate_cast(&ability.effect)
-        && matches!(
-            &ability.effect,
-            Effect::CastFromZone { target, .. } if target.extract_in_zone() == Some(Zone::Graveyard)
-        )
+/// the stack, and choosing none of it casts nothing. "You may cast your commander
+/// from the command zone without paying its mana cost" (Geode Golem) names no card
+/// either, and the command zone is public too (CR 400.2).
+fn is_free_immediate_public_pick(ability: &ResolvedAbility) -> bool {
+    free_immediate_public_pick_zone(ability).is_some()
+}
+
+fn free_immediate_public_pick_zone(ability: &ResolvedAbility) -> Option<Zone> {
+    let Effect::CastFromZone { target, .. } = &ability.effect else {
+        return None;
+    };
+    (ability.target_choice_timing == crate::types::ability::TargetChoiceTiming::Resolution
+        && is_free_immediate_cast(&ability.effect))
+    .then(|| target.extract_in_zone())
+    .flatten()
+    .filter(|zone| matches!(zone, Zone::Graveyard | Zone::Command))
 }
 
 /// CR 608.2d: A player can't choose an impossible option. An optional
-/// untargeted free graveyard pick ([`is_free_immediate_graveyard_pick`]) with
+/// untargeted free graveyard or command zone pick ([`is_free_immediate_public_pick`]) with
 /// nothing castable can't cast, so the "you may" is declined: accepting it would
 /// record a performed cast and run an "If you do" rider anyway (Jarsyl, Dark
 /// Age Scion intensifying with no spell of its intensity in the graveyard).
 /// Unlike a subless hand pick, which stays offerable, this declines whatever
 /// follows: graveyards are public zones (CR 400.2), so declining reveals
 /// nothing. `None` when this ability is not such a pick.
-pub(crate) fn graveyard_pick_eligible_is_empty(
+pub(crate) fn public_pick_eligible_is_empty(
     state: &GameState,
     ability: &ResolvedAbility,
 ) -> Option<bool> {
     let Effect::CastFromZone { target, .. } = &ability.effect else {
         return None;
     };
-    if !is_free_immediate_graveyard_pick(ability)
-        || ability
-            .targets
-            .iter()
-            .any(|t| matches!(t, TargetRef::Object(_)))
+    let zone = free_immediate_public_pick_zone(ability)?;
+    if ability
+        .targets
+        .iter()
+        .any(|t| matches!(t, TargetRef::Object(_)))
     {
         return None;
     }
-    let (stash, stored_filter) = private_zone_pick_stash(state, ability, target, Zone::Graveyard);
-    Some(compute_hand_pick_eligible(state, &stash, &stored_filter, Zone::Graveyard).is_empty())
+    let (stash, stored_filter) = private_zone_pick_stash(state, ability, target, zone);
+    Some(compute_hand_pick_eligible(state, &stash, &stored_filter, zone).is_empty())
 }
 
 /// CR 115.1 + CR 601.2c: "You may cast a spell ... from your hand without paying
@@ -787,7 +809,7 @@ fn private_zone_pick_stash(
     // the one exception: it must be offered and cast while this ability
     // resolves. Store that mechanism on the continuation, rather than inferring
     // it later from the target zone.
-    let during_resolution = matches!(source_zone, Zone::Hand | Zone::Graveyard)
+    let during_resolution = matches!(source_zone, Zone::Hand | Zone::Graveyard | Zone::Command)
         && is_free_immediate_cast(&stash.effect);
     if let Effect::CastFromZone { target, driver, .. } = &mut stash.effect {
         *target = stored_filter.clone();
@@ -816,6 +838,37 @@ fn resolution_cast_is_possible(
                 .count()
                 != 0
         })
+}
+
+/// CR 903.8 + CR 118.3: casting "without paying its mana cost" still charges the
+/// commander tax, an additional cost. A taxed commander is offered only when a
+/// trial of the cast on a clone gets past paying it, so reductions count.
+fn commander_tax_is_payable(
+    projection: &crate::game::casting::ResolutionCastProjection,
+    ability: &ResolvedAbility,
+    card: ObjectId,
+) -> bool {
+    projection.with_flushed_baseline(|baseline| {
+        if crate::game::commander::commander_tax(baseline, card) == 0 {
+            return true;
+        }
+        let Some(request) = private_resolution_cast_request(baseline, ability, card) else {
+            return false;
+        };
+        let mut trial = baseline.clone();
+        matches!(
+            crate::game::casting::initiate_resolution_election(
+                &mut trial,
+                ability.controller,
+                card,
+                request,
+                &mut Vec::new(),
+            ),
+            Ok(crate::game::casting::ResolutionElectionInitiation::Cast(
+                crate::game::casting::ResolutionCastInitiation::WaitingFor(_)
+            ))
+        )
+    })
 }
 
 /// CR 608.2d: whether the immediate free cast `ability` describes could cast
@@ -1126,7 +1179,7 @@ fn resolve_as_caster(
     if ability.target_choice_timing == crate::types::ability::TargetChoiceTiming::Resolution {
         if let Some(pick_zone) = target_filter
             .extract_in_zone()
-            .filter(|zone| *zone == Zone::Hand || is_free_immediate_graveyard_pick(ability))
+            .filter(|zone| *zone == Zone::Hand || is_free_immediate_public_pick(ability))
         {
             target_ids.retain(|id| {
                 state
@@ -1424,7 +1477,7 @@ fn resolve_as_caster(
         if let Some(source_zone) = target_filter.extract_in_zone() {
             // CR 608.2g: an untargeted free graveyard cast is picked while this
             // ability resolves, the way a free cast "from your hand" is.
-            if source_zone == Zone::Hand || is_free_immediate_graveyard_pick(ability) {
+            if source_zone == Zone::Hand || is_free_immediate_public_pick(ability) {
                 return open_private_zone_cast_selection(
                     state,
                     ability,
@@ -2840,6 +2893,10 @@ fn freeze_resolution_filter_prop(
         // made concrete while this ability's targets are still live; the
         // stashed continuation no longer carries them.
         FilterProp::Owned { controller } => FilterProp::Owned {
+            controller: freeze_resolution_controller_ref(state, ability, controller),
+        },
+        // CR 406.2 + CR 608.2h: the exiling-player leg is frozen the same way.
+        FilterProp::ExiledBy { controller } => FilterProp::ExiledBy {
             controller: freeze_resolution_controller_ref(state, ability, controller),
         },
         prop => prop,

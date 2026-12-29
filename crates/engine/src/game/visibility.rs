@@ -5057,14 +5057,51 @@ fn viewer_may_look_at_exiled_with_source(
         return false;
     }
     super::functioning_abilities::battlefield_active_statics(state).any(|(source, def)| {
-        matches!(def.mode, StaticMode::MayLookAtFaceDown)
-            && matches!(def.affected, Some(TargetFilter::ExiledBySource))
-            && can_view_private_for_player(source.controller)
-            && state
+        if !matches!(def.mode, StaticMode::MayLookAtFaceDown)
+            || !state
                 .exile_links
                 .iter()
                 .any(|link| link.source_id == source.id && link.exiled_id == object_id)
+        {
+            return false;
+        }
+        match def.affected.as_ref() {
+            Some(TargetFilter::ExiledBySource) => can_view_private_for_player(source.controller),
+            // CR 406.3 + CR 406.6: "Each player may look at cards they exiled
+            // with ~" (Shared Fate) — each player looks at the pool cards that
+            // player exiled, whoever controls the source.
+            Some(filter) if names_each_players_own_exiles(filter) => state
+                .objects
+                .get(&object_id)
+                .and_then(|object| object.exiled_by)
+                .is_some_and(|exiler| can_view_private_for_player(exiler)),
+            _ => false,
+        }
     })
+}
+
+/// CR 406.6 + CR 109.5: the subject of an each-player look permission over a
+/// source's exiles — "cards they exiled with ~", where "they" is each player in
+/// turn: the source's linked pool (`ExiledBySource`) narrowed to the cards
+/// the scoped player exiled (`ExiledBy { ScopedPlayer }`).
+fn names_each_players_own_exiles(filter: &crate::types::ability::TargetFilter) -> bool {
+    use crate::types::ability::{ControllerRef, FilterProp, TargetFilter};
+    let TargetFilter::And { filters } = filter else {
+        return false;
+    };
+    filters.len() == 2
+        && filters
+            .iter()
+            .any(|leg| matches!(leg, TargetFilter::ExiledBySource))
+        && filters.iter().any(|leg| {
+            matches!(
+                leg,
+                TargetFilter::Typed(typed) if typed.properties.iter().any(|prop| matches!(
+                    prop,
+                    FilterProp::ExiledBy { controller: ControllerRef::ScopedPlayer }
+                ))
+            )
+        })
 }
 
 /// CR 406.3 + CR 702.75a: a look link lets the viewer look at face-down exiled
@@ -17499,6 +17536,7 @@ mod tests {
             alt_cost: None,
             enters_modifications: Default::default(),
             enters_with_counter: None,
+            when_used: None,
         });
         def.affected = Some(TargetFilter::Any);
         def

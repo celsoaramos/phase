@@ -1355,6 +1355,13 @@ fn detect_optional_you_may(
     if any_static_has_granted_trigger_with_optional(parsed) {
         return;
     }
+    // CR 602.5b + CR 602.5c: "you may activate each of those abilities only once
+    // each turn" after an ability grant is a use restriction on the granted
+    // abilities, carried as the grant's `cap` (Locus of Enlightenment; Mairsil,
+    // the Pretender), not an optional effect.
+    if any_static_grants_capped_activated_abilities(parsed) {
+        return;
+    }
     // CR 702.138a: escape printed as its definition (Squee, Dubious Monarch)
     // becomes `Keyword::Escape`, an alternative cost the player may choose —
     // the "you may cast" is that choice, not a resolution-time option. Gated
@@ -1873,6 +1880,17 @@ fn static_definition_has_optional(s: &StaticDefinition) -> bool {
 /// Check if any static ability in the parsed abilities grants a trigger
 /// that has internal optionality (e.g., Arm with Aether granting a trigger
 /// with "you may return target creature").
+fn any_static_grants_capped_activated_abilities(parsed: &ParsedAbilities) -> bool {
+    parsed.statics.iter().any(|s| {
+        s.modifications.iter().any(|m| {
+            matches!(
+                m,
+                ContinuousModification::GrantAllActivatedAbilitiesOf { cap: Some(_), .. }
+            )
+        })
+    })
+}
+
 fn any_static_has_granted_trigger_with_optional(parsed: &ParsedAbilities) -> bool {
     parsed.statics.iter().any(|s| {
         s.modifications.iter().any(|m| match m {
@@ -2569,6 +2587,20 @@ fn def_tree_has_replacement_carrier(def: &AbilityDefinition) -> bool {
     } = &*def.effect
     {
         if !replacements.is_empty() || statics.iter().any(static_is_replacement_carrier) {
+            return true;
+        }
+    }
+    // CR 106.6 + CR 603.3: a mana spend trigger's body is the carrier the
+    // same way a sub-ability is (Forger's Foundry: "When you spend this mana
+    // to cast …, you may exile that spell instead of putting it into its
+    // owner's graveyard as it resolves").
+    if let Effect::Mana { grants, .. } = &*def.effect {
+        if grants.iter().any(|grant| match grant {
+            crate::types::mana::ManaSpellGrant::TriggerOnSpend { ability, .. } => {
+                def_tree_has_replacement_carrier(ability)
+            }
+            _ => false,
+        }) {
             return true;
         }
     }
@@ -6366,6 +6398,20 @@ fn detect_condition_if(
     // your graveyard") implicit in the sub_ability's relationship to the
     // parent effect.
     if any_ability_has_exile_parent_rider(parsed) {
+        return;
+    }
+    // CR 903.4b + CR 607.2p: "If ~ is your commander, choose a color before the game begins"
+    // gates the pre-game choice, which the deck load makes; the paragraph's linked color CDA
+    // reads that choice and is unconditional (no choice made, no color defined).
+    if super::oracle::is_pregame_color_choice_paragraph(cleaned)
+        && parsed.statics.iter().any(|def| {
+            def.characteristic_defining
+                && def
+                    .modifications
+                    .iter()
+                    .any(|m| matches!(m, ContinuousModification::AddChosenColor { .. }))
+        })
+    {
         return;
     }
     // Un-card Gotcha: "If an opponent <behavior>" is the typed `gotcha_condition`

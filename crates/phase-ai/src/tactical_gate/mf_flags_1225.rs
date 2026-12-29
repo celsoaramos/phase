@@ -267,12 +267,14 @@ pub(super) fn assess_removal_without_an_opposing_target(
             .iter()
             .any(|kind| !matches!(kind, CoreType::Instant | CoreType::Sorcery))
         || super::mf_flags_1124::controls_cast_trigger(ctx.state, ctx.ai_player)
-        || super::mf_flags_1224d::rewards_a_departure(ctx.state, ctx.ai_player)
     {
         return None;
     }
     let effects = ctx.effects();
     let filter = removal_target(&effects)?;
+    if rewards_this_removal(ctx.state, ctx.ai_player, &effects) {
+        return None;
+    }
     let targets = find_legal_targets(ctx.state, filter, ctx.ai_player, *object_id);
     (!targets.is_empty()
         && targets
@@ -314,10 +316,34 @@ pub(super) fn assess_x_past_the_opposing_targets(ctx: &PolicyContext<'_>) -> Opt
 pub(super) fn reject_own_target(ctx: &PolicyContext<'_>, target: &TargetRef) -> bool {
     matches!(ctx.candidate.action, GameAction::ChooseTarget { .. })
         && is_healthy_own_permanent(ctx, target)
-        && !super::mf_flags_1224d::rewards_a_departure(ctx.state, ctx.ai_player)
         && removal_target(&ctx.effects()).is_some()
+        && !rewards_this_removal(ctx.state, ctx.ai_player, &ctx.effects())
         && current_target_selection_targets(ctx.state)
             .is_some_and(|legal| legal.iter().any(|other| is_opposing(ctx, other)))
+}
+
+/// Whether `player` has a trigger that this removal of their own permanent could set off.
+/// 28/12/2026 (flag f0c7d441): Cruel Celebrant's "dies" excused Chaos Warp on the robot's
+/// own creature, but a permanent shuffled away or exiled does not die (CR 700.4).
+fn rewards_this_removal(state: &GameState, player: PlayerId, effects: &[&Effect]) -> bool {
+    let dies = effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Destroy { .. }));
+    if dies {
+        return super::mf_flags_1224d::rewards_a_departure(state, player);
+    }
+    battlefield_active_triggers(state).any(|(source, active)| {
+        source.controller == player
+            && match active.definition.mode {
+                TriggerMode::ChangesZone | TriggerMode::ChangesZoneAll => {
+                    active.definition.destination != Some(Zone::Graveyard)
+                        && (active.definition.origin == Some(Zone::Battlefield)
+                            || active.definition.destination != Some(Zone::Battlefield))
+                }
+                TriggerMode::LeavesBattlefield => true,
+                _ => false,
+            }
+    })
 }
 
 /// The robot's own permanent, not already lost: nothing of an opponent's is attached to it

@@ -334,7 +334,24 @@ pub fn pay_life_as_cast_or_activation_cost_for(
     if amount > 0 && player_cant_pay_life_as_cost_for(state, player, purpose) {
         return PayLifeCostResult::Prohibited;
     }
-    pay_life_as_cost(state, player, amount, events)
+    let result = pay_life_as_cost(state, player, amount, events);
+    // CR 602.2b + CR 119.4 + CR 118.11: life paid toward the cost of the non-mana
+    // activation in flight is credited to its tally, also while a replacement of
+    // the life loss is still resolving (the cost is paid). A mana ability's own
+    // life payment (CR 605.3b) is never this activation's.
+    if purpose == LifeCostPurpose::SpellOrAbility
+        && matches!(
+            result,
+            PayLifeCostResult::Paid { .. }
+                | PayLifeCostResult::PaidWithDeferredSubstitution { .. }
+                | PayLifeCostResult::DeferredReplacementChoice { .. }
+        )
+    {
+        if let Some(tally) = state.activation_life_paid.as_mut() {
+            *tally = tally.saturating_add(amount);
+        }
+    }
+    result
 }
 
 /// Who a life-gain cost's instruction reaches when it is paid (CR 601.2h).

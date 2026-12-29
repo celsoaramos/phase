@@ -36475,51 +36475,64 @@ fn parse_exile_it_face_down_then_it_becomes_foretold() {
 
 /// CR 702.143d: Ethereal Valkyrie — "exile a card from your hand face down.
 /// It becomes foretold. Its foretell cost is its mana cost reduced by {2}."
-/// The effect-defined cost ("its foretell cost is...") is not yet
-/// representable in `CastingPermission::Foretold`. The BecomesForetold
-/// grant must be suppressed (strict failure) so the exiled card is never
-/// castable from exile for the wrong {0} placeholder cost. The foretell
-/// cost sentence should produce Unimplemented, accurately reflecting
-/// unsupported coverage until effect-defined foretell cost expressions are
-/// implemented.
+/// The effect-defined cost lands on the `Foretold` grant as a self-referential
+/// cost (resolved against the exiled card), and the grant names the card the
+/// exile chose while resolving — the set that move published — not the source.
 #[test]
-fn parse_becomes_foretold_with_cost_override_suppresses_grant() {
+fn parse_becomes_foretold_with_cost_override_carries_the_cost() {
     let def = parse_effect_chain(
             "exile a card from your hand face down. It becomes foretold. Its foretell cost is its mana cost reduced by {2}.",
             AbilityKind::Spell,
         );
-    // Walk the entire def chain: GrantCastingPermission::Foretold must not appear.
-    fn has_foretold_grant(def: &AbilityDefinition) -> bool {
-        if matches!(
-            def.effect.as_ref(),
-            Effect::GrantCastingPermission {
-                permission: CastingPermission::Foretold { .. },
-                ..
-            }
-        ) {
-            return true;
+    let mut node = Some(&def);
+    let mut grant = None;
+    while let Some(current) = node {
+        if let Effect::GrantCastingPermission {
+            permission: CastingPermission::Foretold { cost, .. },
+            target,
+            ..
+        } = current.effect.as_ref()
+        {
+            grant = Some((cost.clone(), target.clone()));
         }
-        def.sub_ability.as_deref().is_some_and(has_foretold_grant)
+        assert!(
+            !matches!(current.effect.as_ref(), Effect::Unimplemented { .. }),
+            "no gap expected: {def:#?}"
+        );
+        node = current.sub_ability.as_deref();
     }
-    assert!(
-        !has_foretold_grant(&def),
-        "effect-defined foretell cost must suppress GrantCastingPermission::Foretold; \
-             got: {:#?}",
-        def
-    );
-    // The chain must contain Unimplemented (honestly reflecting the gap).
-    fn has_unimplemented(def: &AbilityDefinition) -> bool {
-        if matches!(def.effect.as_ref(), Effect::Unimplemented { .. }) {
-            return true;
+    let (cost, target) = grant.expect("foretold grant");
+    assert_eq!(cost, ManaCost::SelfManaCostReduced { reduction: 2 });
+    assert_eq!(
+        target,
+        TargetFilter::TrackedSet {
+            id: TrackedSetId(0)
         }
-        def.sub_ability.as_deref().is_some_and(has_unimplemented)
-    }
-    assert!(
-        has_unimplemented(&def),
-        "effect-defined foretell cost sentence must produce Unimplemented; \
-             got: {:#?}",
-        def
     );
+}
+
+/// Control: "its foretell cost is" with a cost the grammar does not read
+/// keeps the strict failure — no `Foretold` grant at a placeholder cost.
+#[test]
+fn parse_becomes_foretold_with_unreadable_cost_override_suppresses_grant() {
+    let def = parse_effect_chain(
+            "exile a card from your hand face down. It becomes foretold. Its foretell cost is equal to the number of cards in your hand.",
+            AbilityKind::Spell,
+        );
+    let mut node = Some(&def);
+    while let Some(current) = node {
+        assert!(
+            !matches!(
+                current.effect.as_ref(),
+                Effect::GrantCastingPermission {
+                    permission: CastingPermission::Foretold { .. },
+                    ..
+                }
+            ),
+            "{def:#?}"
+        );
+        node = current.sub_ability.as_deref();
+    }
 }
 
 #[test]
@@ -58118,11 +58131,12 @@ fn chain_position_windowed_graveyard_redirect_lowers() {
 /// its own reach-guard under the shipped candidate and under this change alike. Both rows
 /// are withdrawn; the claim survives here.
 ///
-/// **Declared synthetic, three real donors, one composed pairing:** head clause is
-/// Torrential Gearhulk's printed sentence minus its trigger prefix; the guard is Clockwork
-/// Servant's printed guard verbatim, which carries no "would" and so reads STATE
-/// (CR 608.2c); the rider body is Torrential Gearhulk's printed `"exile it instead"`
-/// verbatim. Only the pairing is composed — no corpus text pairs a STATE guard with an O1a
+/// **Declared synthetic, one composed pairing:** the guard is the unrecognized STATE guard
+/// of `leading_conditional_unrecognized_produces_none` (it carries no "would" and so reads
+/// STATE, CR 608.2c — Clockwork Servant's printed "mana of the same color" guard, the
+/// earlier donor, now lowers to a typed condition and can no longer serve); the rider body
+/// is Torrential Gearhulk's printed `"exile it instead"` verbatim. Only the pairing is
+/// composed — no corpus text pairs a STATE guard with an O1a
 /// rider shape, which is exactly why the row exists: it forward-guards the `Event` conjunct
 /// against a later widening.
 ///
@@ -58147,7 +58161,7 @@ fn chain_position_windowed_graveyard_redirect_lowers() {
 #[test]
 fn an_o1a_rider_shape_under_a_state_guard_is_not_an_ownership_candidate() {
     let ast = parse_clause_ast(
-        "if at least three mana of the same color was spent to cast it, exile it instead",
+        "if a random unrecognized condition, exile it instead",
         &mut ParseContext::default(),
     );
     let ClauseAst::Conditional { guard, .. } = &ast else {
@@ -58162,7 +58176,7 @@ fn an_o1a_rider_shape_under_a_state_guard_is_not_an_ownership_candidate() {
     let clause = lower_clause_ast(
         ast,
         &mut ParseContext::default(),
-        "if at least three mana of the same color was spent to cast it, exile it instead",
+        "if a random unrecognized condition, exile it instead",
     );
     // Reach-guard 2: the body really IS the O1a rider shape, so only the reading can refuse it.
     assert!(
@@ -84587,6 +84601,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -85043,6 +85058,7 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -91416,6 +91432,10 @@ fn library_placement_whole_set_admission_requires_whole_set_grammar() {
         "you may put those cards on the bottom of your library in any order",
         "put those cards on the bottom of your library in a random order.",
         "if you don't, put those cards on the bottom of your library",
+        // A top placement of the whole set is whole-set grammar too; the
+        // binder decides from the effect's position where the set goes.
+        "put those cards on top of your library",
+        "then shuffle and put the last cards you looked at this way on top in any order",
     ] {
         assert!(
             library_placement_puts_whole_noun_phrase_set(whole),
@@ -91428,7 +91448,7 @@ fn library_placement_whole_set_admission_requires_whole_set_grammar() {
         "put x of those cards on the bottom of your library",
         "put any number of those cards on the bottom of your library",
         "put up to two of those cards on the bottom of your library",
-        "put those cards on top of your library",
+        "put one of those cards on top of your library",
     ] {
         assert!(
             !library_placement_puts_whole_noun_phrase_set(subset),
@@ -116556,7 +116576,7 @@ fn put_one_back_on_top_without_a_rest_clause_keeps_the_others_in_the_library() {
 ///   `PutAtLibraryPosition` over the tracked set, placing every card
 ///   (`TrackedSetSize`) rather than the `Fixed(1)` default;
 /// - a bare private look (Petals of Insight) is bound by the assembly authority
-///   `bind_those_cards_bottom_to_prior_look`, which re-anchors the whole-set
+///   `bind_those_cards_placement_to_prior_look`, which re-anchors the whole-set
 ///   placement to a `DigSource::PriorLook` Dig that routes the looked-at ledger
 ///   to the bottom (CR 701.20e).
 #[test]
@@ -126058,10 +126078,24 @@ fn anaphoric_copula_animation_and_retained_type_bind_to_the_prior_objects() {
             "{definition:#?}"
         );
     }
+    // CR 205.1b: "They're still lands" keeps every prior type, so the
+    // animation adds Creature instead of setting the card types (CR 205.1a)
+    // and leaves the land subtypes in place.
     assert!(statics[0].modifications.iter().any(|m| matches!(
         m,
         ContinuousModification::AddType {
             core_type: CoreType::Creature
+        }
+    )));
+    assert!(!statics[0].modifications.iter().any(|m| matches!(
+        m,
+        ContinuousModification::SetCardTypes { .. }
+            | ContinuousModification::RemoveAllSubtypes { .. }
+    )));
+    assert!(statics[1].modifications.iter().any(|m| matches!(
+        m,
+        ContinuousModification::AddType {
+            core_type: CoreType::Land
         }
     )));
     assert!(
@@ -129030,6 +129064,155 @@ fn owner_chosen_counted_look_binds_from_among_them_to_the_shown_cards() {
         .properties
         .iter()
         .any(|prop| matches!(prop, FilterProp::InTrackedSet { .. })));
+}
+
+/// CR 611.2a + CR 702.85a: the turn-scoped spell-keyword grant — both the
+/// "as you cast <spells> this turn, they gain <keyword>" form (Yidris) and the
+/// active "<spells> you cast this turn have <keyword>" form install a
+/// player-scoped `CastWithKeyword` grant until end of turn, with no gap.
+#[test]
+fn temporary_spell_keyword_grant_installs_a_cast_with_keyword_grant() {
+    for text in [
+        "as you cast spells from your hand this turn, they gain cascade.",
+        "creature spells you cast this turn have cascade.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::GenericEffect {
+            static_abilities,
+            duration,
+            ..
+        } = def.effect.as_ref()
+        else {
+            panic!("{text}: expected a generic effect, got {def:#?}");
+        };
+        assert_eq!(*duration, Some(Duration::UntilEndOfTurn), "{text}");
+        let [grant] = static_abilities.as_slice() else {
+            panic!("{text}: one grant expected");
+        };
+        assert_eq!(grant.affected, Some(TargetFilter::Controller), "{text}");
+        assert!(
+            matches!(
+                grant.modifications.as_slice(),
+                [ContinuousModification::GrantStaticAbility { definition }]
+                    if matches!(
+                        definition.mode,
+                        StaticMode::CastWithKeyword { keyword: Keyword::Cascade }
+                    )
+            ),
+            "{text}: {grant:#?}"
+        );
+        assert!(def.sub_ability.is_none(), "{text}: {def:#?}");
+    }
+}
+
+/// CR 101.2 + CR 602.5 + CR 606.1: "can't cast spells or activate <abilities>"
+/// chains a sibling activation prohibition on the same players and window —
+/// loyalty-only (Revel in Silence) or every non-mana ability.
+#[test]
+fn cant_cast_spells_or_activate_chains_an_activation_prohibition() {
+    use crate::types::event_kinds::ActivatedAbilityKind;
+    for (text, exemption, kind) in [
+        (
+            "Your opponents can't cast spells or activate planeswalkers' loyalty abilities this turn.",
+            ActivationExemption::None,
+            Some(ActivatedAbilityKind::Loyalty),
+        ),
+        (
+            "Target player can't cast spells or activate abilities that aren't mana abilities this turn.",
+            ActivationExemption::ManaAbilities,
+            None,
+        ),
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::AddRestriction {
+            restriction:
+                GameRestriction::ProhibitActivity {
+                    affected_players: head_players,
+                    activity: ProhibitedActivity::CastSpells { spell_filter: None },
+                    ..
+                },
+        } = def.effect.as_ref()
+        else {
+            panic!("{text}: expected a cast prohibition, got {def:#?}");
+        };
+        let sub = def.sub_ability.as_deref().expect("activation prohibition");
+        assert!(
+            matches!(
+                sub.effect.as_ref(),
+                Effect::AddRestriction {
+                    restriction: GameRestriction::ProhibitActivity {
+                        affected_players,
+                        activity: ProhibitedActivity::ActivateAbilities {
+                            exemption: e,
+                            only_tag: None,
+                            kind: k,
+                        },
+                        ..
+                    },
+                } if affected_players == head_players && *e == exemption && *k == kind
+            ),
+            "{text}: {sub:#?}"
+        );
+        assert!(sub.sub_ability.is_none(), "{text}: {sub:#?}");
+    }
+}
+
+/// CR 508.1d + CR 611.2a + CR 109.4: "target creature … attacks ~ during its
+/// controller's next turn if able" carries a window keyed to the targeted
+/// creature's controller, which the resolver snapshots (Gideon, Battle-Forged).
+#[test]
+fn force_attack_window_during_its_controllers_next_turn() {
+    let def = parse_effect_chain(
+        "Up to one target creature an opponent controls attacks ~ during its controller's next turn if able.",
+        AbilityKind::Activated,
+    );
+    let Effect::ForceAttack {
+        required_defender,
+        duration,
+        ..
+    } = def.effect.as_ref()
+    else {
+        panic!("expected a force-attack, got {def:#?}");
+    };
+    assert_eq!(*required_defender, TargetFilter::SelfRef);
+    assert_eq!(
+        *duration,
+        Duration::UntilEndOfNextTurnOf {
+            player: PlayerScope::ParentObjectTarget {
+                possession: crate::types::ability::PossessionAxis::Controller,
+            },
+        }
+    );
+    assert!(def.sub_ability.is_none(), "{def:#?}");
+}
+
+/// CR 608.2c + CR 303.4b: "enchanted permanent's controller" names the
+/// enchanted permanent's controller outright, so the next clause's "that
+/// player" is that same player — not the upkeep's triggering player
+/// (Strangling Grasp).
+#[test]
+fn that_player_after_an_enchanted_permanents_controller_subject_is_that_controller() {
+    use crate::parser::oracle_trigger::parse_trigger_line;
+    let def = parse_trigger_line(
+        "At the beginning of your upkeep, enchanted permanent's controller sacrifices a nonland permanent of their choice, then that player loses 1 life.",
+        "Strangling Grasp",
+    );
+    let execute = def.execute.expect("upkeep execute");
+    let Effect::Sacrifice { target, .. } = execute.effect.as_ref() else {
+        panic!("expected a sacrifice, got {execute:#?}");
+    };
+    let TargetFilter::Typed(sacrificed) = target else {
+        panic!("typed sacrifice filter expected: {target:?}");
+    };
+    assert_eq!(
+        sacrificed.controller,
+        Some(ControllerRef::ParentTargetController)
+    );
+    let then = execute.sub_ability.as_ref().expect("the life-loss clause");
+    let Effect::LoseLife { target, .. } = then.effect.as_ref() else {
+        panic!("expected a life loss, got {then:#?}");
+    };
+    assert_eq!(*target, Some(TargetFilter::ParentTargetController));
 }
 
 /// CR 723.1 + CR 723.5 + CR 115.3: numbered player slots control each other's

@@ -1340,6 +1340,31 @@ fn parse_noted_number_ref(input: &str) -> OracleResult<'_, QuantityRef> {
     value(QuantityRef::NotedNumber, tag("the noted number")).parse(input)
 }
 
+/// CR 607.2e: "the greatest number noted for it this turn" (Bell Borca,
+/// Spectral Sergeant) — the numbers the source's linked noting ability noted
+/// for it this turn, reduced by the superlative.
+fn parse_noted_for_source_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = tag("the ").parse(input)?;
+    let (rest, function) = alt((
+        value(
+            AggregateFunction::Max,
+            alt((tag("greatest"), tag("highest"), tag("largest"))),
+        ),
+        value(
+            AggregateFunction::Min,
+            alt((tag("least"), tag("lowest"), tag("smallest"))),
+        ),
+    ))
+    .parse(rest)?;
+    let (rest, _) = (
+        tag(" number noted for "),
+        alt((tag("it"), tag("~"))),
+        tag(" this turn"),
+    )
+        .parse(rest)?;
+    Ok((rest, QuantityRef::NotedForSourceThisTurn { function }))
+}
+
 /// CR 608.2c: The amount of energy paid in the immediately preceding
 /// resolution-time payment, because resolving instructions follow their written
 /// order.
@@ -1591,6 +1616,7 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             parse_chosen_number_ref,
             parse_life_paid_as_entered_ref,
             parse_noted_number_ref,
+            parse_noted_for_source_ref,
             parse_paid_energy_this_way_ref,
             parse_energy_you_have_ref,
             parse_intensity_ref,
@@ -1706,6 +1732,10 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             parse_cost_paid_object_ref,
             parse_cost_paid_object_prepositional_ref,
             parse_cost_paid_object_chosen_revealed_ref,
+            // CR 107.4 + CR 202.1 + CR 608.2k: Chroma over the cost-paid object
+            // ("the number of red mana symbols in the sacrificed creature's mana
+            // cost" — Fiery Bombardment).
+            parse_cost_paid_object_mana_symbols_ref,
             // CR 608.2k + CR 202.3: "that Equipment's mana value" (Captain
             // America's Throw) — demonstrative back-reference to the paid attachment.
             parse_cost_paid_object_demonstrative_ref,
@@ -4481,6 +4511,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -6958,6 +6989,26 @@ fn parse_cost_paid_object_ref(input: &str) -> OracleResult<'_, QuantityRef> {
         ObjectProperty::ManaSymbolCount(_) => return Err(oracle_err(input)),
     };
     Ok((rest, qty))
+}
+
+/// CR 107.4 + CR 202.1 + CR 608.2k: Chroma over the object named by a cost —
+/// "the number of <color> mana symbols in the (sacrificed|exiled|…) <noun>'s
+/// mana cost" (Fiery Bombardment). Counts the symbols that contribute to the
+/// color (hybrid and Phyrexian included) in that object's mana cost; a
+/// sacrificed permanent is read from its departure record (CR 608.2h).
+fn parse_cost_paid_object_mana_symbols_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = tag("the number of ").parse(input)?;
+    let (rest, color) = super::primitives::parse_color(rest)?;
+    let (rest, _) = (tag(" mana symbol"), opt(tag("s")), tag(" in the ")).parse(rest)?;
+    let (rest, _) = parse_cost_paid_participle_noun(rest)?;
+    let (rest, _) = tag("'s mana cost").parse(rest)?;
+    Ok((
+        rest,
+        QuantityRef::ManaSymbolsInManaCost {
+            scope: ObjectScope::CostPaidObject,
+            color: Some(color),
+        },
+    ))
 }
 
 /// CR 202.3 + CR 608.2k + CR 400.7j: Prepositional cost-paid mana-value form,
@@ -17076,6 +17127,24 @@ mod tests {
 
     /// CR 117.1 + CR 202.3: Burnt Offering / Metamorphosis — additional
     /// sacrifice cost referenced as "the sacrificed creature's mana value".
+    /// CR 107.4 + CR 608.2k: chroma over the sacrificed creature reads its
+    /// red symbols through the cost-paid object.
+    #[test]
+    fn cost_paid_object_mana_symbols_reads_the_sacrificed_creatures_cost() {
+        let (rest, q) = parse_quantity_ref(
+            "the number of red mana symbols in the sacrificed creature's mana cost",
+        )
+        .unwrap();
+        assert_eq!(rest, "");
+        assert_eq!(
+            q,
+            QuantityRef::ManaSymbolsInManaCost {
+                scope: ObjectScope::CostPaidObject,
+                color: Some(ManaColor::Red),
+            }
+        );
+    }
+
     #[test]
     fn test_parse_sacrificed_creatures_mana_value() {
         let (rest, q) = parse_quantity_ref("the sacrificed creature's mana value").unwrap();

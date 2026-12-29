@@ -3199,6 +3199,12 @@ pub fn parse_mana_spend_trigger(lower: &str) -> Option<ManaSpellGrant> {
     // consumes the clause are admitted — extend it only when that holds for the new
     // effect, and say why.
     //
+    // `ExileResolvingSpellInsteadOfGraveyard` qualifies (Forger's Foundry):
+    // its recognizer is `all_consuming` over the whole "[you may] exile that
+    // spell instead of putting it into its owner's graveyard as it resolves"
+    // rider, so nothing is left behind; a consequence rider (`on_exile`) is
+    // not admitted here.
+    //
     // `CopySpell` qualifies (Primal Wellspring, Pyromancer's Goggles): the
     // copy-retarget continuation — "…and you may choose new targets for the copy" —
     // is ABSORBED INTO the `CopySpell` node as its CR 707.10c `retarget` permission
@@ -3212,6 +3218,7 @@ pub fn parse_mana_spend_trigger(lower: &str) -> Option<ManaSpellGrant> {
             | Effect::GainLife { .. }
             | Effect::Draw { .. }
             | Effect::CopySpell { .. }
+            | Effect::ExileResolvingSpellInsteadOfGraveyard { on_exile: None }
     ) {
         return None;
     }
@@ -3411,14 +3418,67 @@ fn parse_spend_trigger_filter(filter: &str) -> Option<TargetFilter> {
         Ok((_, (pre, post))) => (pre.trim(), post.trim()),
         Err(_) => return None,
     };
-    if !post.is_empty() || pre.is_empty() {
+    if pre.is_empty() {
         return None;
     }
+    // CR 202.3: a trailing "with mana value N or less/greater" qualifies the
+    // typed spell (Forger's Foundry: "an instant or sorcery spell with mana
+    // value 3 or less"); any other trailing text keeps the clause a gap.
+    let mana_value = if post.is_empty() {
+        None
+    } else {
+        Some(parse_spell_mana_value_suffix(post)?)
+    };
     let (parsed, remainder) = parse_type_phrase_folding(pre);
     if !remainder.trim().is_empty() || matches!(parsed, TargetFilter::Any) {
         return None;
     }
-    Some(parsed)
+    let Some((comparator, value)) = mana_value else {
+        return Some(parsed);
+    };
+    let cmc = FilterProp::Cmc {
+        comparator,
+        value: QuantityExpr::Fixed {
+            value: value as i32,
+        },
+    };
+    with_spell_mana_value(parsed, &cmc)
+}
+
+/// CR 202.3: the "with mana value N or less/greater" (or "with a mana value of
+/// N or …") suffix that follows a typed spell noun in a spend-trigger filter.
+fn parse_spell_mana_value_suffix(text: &str) -> Option<(Comparator, u32)> {
+    all_consuming((
+        alt((
+            tag::<_, _, OracleError<'_>>("with mana value "),
+            tag("with a mana value of "),
+        )),
+        nom_primitives::parse_number,
+        tag(" "),
+        parse_mana_value_comparator,
+    ))
+    .parse(text)
+    .ok()
+    .map(|(_, (_, value, _, comparator))| (comparator, value))
+}
+
+/// CR 202.3: attach a mana-value predicate to every typed leg of a spell
+/// filter ("instant or sorcery" folds to an `Or` of typed legs). A leg that is
+/// not typed has no place for it, so the filter is refused.
+fn with_spell_mana_value(filter: TargetFilter, cmc: &FilterProp) -> Option<TargetFilter> {
+    match filter {
+        TargetFilter::Typed(mut typed) => {
+            typed.properties.push(cmc.clone());
+            Some(TargetFilter::Typed(typed))
+        }
+        TargetFilter::Or { filters } => Some(TargetFilter::Or {
+            filters: filters
+                .into_iter()
+                .map(|leg| with_spell_mana_value(leg, cmc))
+                .collect::<Option<Vec<_>>>()?,
+        }),
+        _ => None,
+    }
 }
 
 /// CR 106.6: Extract trailing spell grants from a mana restriction clause.
@@ -5121,6 +5181,63 @@ mod tests {
         assert!(typed
             .properties
             .contains(&FilterProp::SharesCreatureTypeWithCommander));
+    }
+
+    /// CR 202.3: a "with mana value N or less/greater" suffix lands on every
+    /// typed leg of the spell filter, and the resolving-spell exile rider is an
+    /// admitted spend-trigger body (Forger's Foundry).
+    #[test]
+    fn spend_trigger_filter_carries_a_mana_value_suffix() {
+        let grant = parse_mana_spend_trigger(
+            "when you spend this mana to cast an instant or sorcery spell with mana value 3 or less, you may exile that spell instead of putting it into its owner's graveyard as it resolves",
+        )
+        .expect("mana-value-qualified spend trigger must parse");
+        let ManaSpellGrant::TriggerOnSpend {
+            filter, ability, ..
+        } = grant
+        else {
+            panic!("expected TriggerOnSpend");
+        };
+        let TargetFilter::Or { filters } = &filter else {
+            panic!("expected an instant-or-sorcery Or filter, got {filter:?}");
+        };
+        let cmc = FilterProp::Cmc {
+            comparator: Comparator::LE,
+            value: QuantityExpr::Fixed { value: 3 },
+        };
+        assert_eq!(filters.len(), 2);
+        for leg in filters {
+            let TargetFilter::Typed(typed) = leg else {
+                panic!("expected typed legs, got {leg:?}");
+            };
+            assert!(typed.properties.contains(&cmc), "{leg:?}");
+        }
+        assert!(matches!(
+            *ability.effect,
+            Effect::ExileResolvingSpellInsteadOfGraveyard { on_exile: None }
+        ));
+        assert!(ability.optional, "\"you may\" keeps the rider optional");
+
+        let greater = parse_mana_spend_trigger(
+            "when you spend this mana to cast a creature spell with a mana value of 5 or greater, draw a card",
+        )
+        .expect("greater-than form must parse");
+        let ManaSpellGrant::TriggerOnSpend { filter, .. } = greater else {
+            panic!("expected TriggerOnSpend");
+        };
+        let TargetFilter::Typed(typed) = &filter else {
+            panic!("expected a Typed filter, got {filter:?}");
+        };
+        assert!(typed.properties.contains(&FilterProp::Cmc {
+            comparator: Comparator::GE,
+            value: QuantityExpr::Fixed { value: 5 },
+        }));
+
+        // Anything else after the spell noun keeps the clause a gap.
+        assert!(parse_mana_spend_trigger(
+            "when you spend this mana to cast an instant spell with flashback, draw a card",
+        )
+        .is_none());
     }
 
     /// A malformed relational filter must decline so the clause stays a loud gap

@@ -233,7 +233,7 @@ pub fn resolve(
             );
         }
         let duration = ability.duration.clone().unwrap_or_else(|| duration.clone());
-        let duration = super::lower_target_scoped_duration(ability, duration);
+        let duration = super::lower_target_scoped_duration(state, ability, duration);
         for obj_id in members {
             let Some(obj) = state.objects.get(&obj_id) else {
                 continue;
@@ -274,7 +274,7 @@ pub fn resolve(
     // `ability.targets`, which no longer exists once the continuous effect is
     // installed and the ability is gone — so snapshot it now, exactly as the
     // affected filter's controller ref is snapshotted below.
-    let duration = super::lower_target_scoped_duration(ability, duration);
+    let duration = super::lower_target_scoped_duration(state, ability, duration);
 
     let resolved = snapshot_required_defender(state, ability, required_defender);
 
@@ -297,7 +297,22 @@ pub fn resolve(
                 None,
             ),
             SubjectLowering::ChosenTarget => {
-                for obj_id in resolved_object_ids_for_filter(state, ability, target) {
+                // CR 115.6 + CR 608.2b: "up to one target creature … attacks"
+                // with zero targets chosen names no creature, so nothing must
+                // attack — never the described population the shared resolver
+                // falls back to for untargeted filters (Gideon, Battle-Forged).
+                let declined_optional_target = ability.targeting_is_optional()
+                    && matches!(target, TargetFilter::Typed(_))
+                    && !ability
+                        .targets
+                        .iter()
+                        .any(|t| matches!(t, TargetRef::Object(_)));
+                let members = if declined_optional_target {
+                    Vec::new()
+                } else {
+                    resolved_object_ids_for_filter(state, ability, target)
+                };
+                for obj_id in members {
                     if !state.objects.contains_key(&obj_id) {
                         continue;
                     }

@@ -12396,7 +12396,7 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str, ctx: &ParseContext) 
             Some(filter)
         }
         Some(_) => return Some(Effect::unimplemented("damage replacement", norm_lower)),
-        None => None,
+        None => parse_damage_to_self_recipient(would_clause).then_some(TargetFilter::SelfRef),
     };
     let target_filter = if recipient_object_filter.is_some() {
         None
@@ -12425,10 +12425,14 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str, ctx: &ParseContext) 
 
     // CR 614.9: redirection one-shot.
     if let Some(redirect_to) = parse_redirect_recipient(result_clause) {
-        // "its controller" / "that source's controller" requires a source
-        // captured by the would-deal clause. Decline rather than inventing a
-        // recipient authority for a source-less redirection tail.
-        if redirect_to == DamageRedirectTarget::DamageSourceController && source_filter.is_none() {
+        // "its controller" / "that source's controller" / "itself" requires a
+        // source captured by the would-deal clause. Decline rather than
+        // inventing a recipient authority for a source-less redirection tail.
+        if matches!(
+            redirect_to,
+            DamageRedirectTarget::DamageSourceController | DamageRedirectTarget::DamageSource
+        ) && source_filter.is_none()
+        {
             return None;
         }
         let redirect_object_filter = match redirect_to {
@@ -12463,6 +12467,7 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str, ctx: &ParseContext) 
             // lives, and it likewise declares no slot.
             DamageRedirectTarget::Controller
             | DamageRedirectTarget::DamageSourceController
+            | DamageRedirectTarget::DamageSource
             | DamageRedirectTarget::SourceObject
             | DamageRedirectTarget::AttachedToSource => None,
         };
@@ -13932,7 +13937,40 @@ fn parse_oneshot_source_filter(body: &str) -> Option<TargetFilter> {
     if let Some(filter) = parse_chosen_damage_source_subject(subject) {
         return Some(filter);
     }
+    if let Some(filter) = parse_declared_target_damage_source_subject(subject) {
+        return Some(filter);
+    }
     parse_damage_source_filter(body)
+}
+
+/// CR 115.1 + CR 609.7a + CR 609.7b: a declared-target damage source — "the
+/// next time target attacking creature would deal combat damage to ~ this
+/// turn, …" (Shield Dancer). The chosen creature is captured as the source
+/// through the first target slot (`ParentTargetSlot`, concretized at
+/// resolution), and the typed leaf rechecks its qualities when the damage
+/// would be dealt. The whole subject must be the target phrase.
+fn parse_declared_target_damage_source_subject(subject: &str) -> Option<TargetFilter> {
+    let (after_prefix, ()) = crate::parser::oracle_nom::target::parse_declared_target_prefix
+        .parse(subject)
+        .ok()?;
+    let (filter, tail) = parse_target_with_ctx(after_prefix, &mut ParseContext::default());
+    if !tail.trim().is_empty() || !matches!(filter, TargetFilter::Typed(_)) {
+        return None;
+    }
+    Some(TargetFilter::And {
+        filters: vec![TargetFilter::ParentTargetSlot { index: 0 }, filter],
+    })
+}
+
+/// CR 614.9: the shield's own source as the original recipient — "…would deal
+/// combat damage to ~ this turn" (Shield Dancer). Encoded like the en-Kor
+/// cycle's `recipient_object_filter: SelfRef`: the shield is hosted on the
+/// source and fires only on damage to it; no target slot is declared.
+fn parse_damage_to_self_recipient(clause: &str) -> bool {
+    nom_primitives::scan_at_word_boundaries(clause, |input| {
+        value((), (tag::<_, _, OracleError<'_>>("to ~"), multispace0, eof)).parse(input)
+    })
+    .is_some()
 }
 
 /// CR 609.7a: the single authority for a chosen damage-source subject — "that
@@ -14020,6 +14058,9 @@ fn parse_redirect_recipient_phrase(
     alt((
         value(DamageRedirectTarget::Controller, tag("you")),
         parse_damage_source_controller_tail,
+        // CR 614.9: "that creature deals that damage to itself" — the damage
+        // source (Shield Dancer).
+        value(DamageRedirectTarget::DamageSource, tag("itself")),
         value(DamageRedirectTarget::SourceObject, tag("~")),
         value(
             DamageRedirectTarget::ChosenTarget,
@@ -20296,6 +20337,8 @@ fn rewrite_draw_replacement_execute_referents(def: &mut AbilityDefinition, text:
     rewrite_reveal_top_player_to_post_replacement_target(def);
     rewrite_replacement_event_recipient_to_post_replacement_target(def);
     rewrite_draw_replacement_card_to_last_revealed(def);
+    // Last: its "that player" stays `ScopedPlayer` (see the function).
+    rewrite_exile_top_of_chosen_opponent_library(def, text);
 }
 
 /// CR 614.6 + CR 608.2c: in a draw-replacement chain, "put that card / put it
@@ -20361,6 +20404,97 @@ fn rewrite_exile_would_be_drawn_card_to_exile_top(def: &mut AbilityDefinition, t
         face_down: false,
         actor,
     };
+}
+
+/// CR 121.6 + CR 614.6 + CR 608.2d: "that player exiles the top card of one of
+/// their opponents' libraries face down instead" (Shared Fate) — the substitute
+/// names a library by a choice made while it is carried out: the exiling player
+/// chooses one of their opponents (CR 102.3), then exiles the top card of that
+/// player's library. Lowered to `Choose { Opponent }` by the exiling player
+/// followed by `ExileTop` from the chosen player's library, performed by the
+/// exiling player so the card is recorded as the one they exiled (CR 406.6).
+///
+/// The subject and the possessive name the same player: "that player" / "they"
+/// with "their opponents'" is the replaced draw's player (`ScopedPlayer`, which
+/// falls back to the controller when the drawer is "you"); "you" or a bare
+/// imperative with "your opponents'" is the controller. Any other text, or a
+/// head followed by more clauses, is left to the generic lowering.
+///
+/// Runs after the event-recipient rewrite: the choice parks the chain on a
+/// prompt, after which the replaced event's target is no longer resident, so
+/// both the chooser and the exiling player read the scoped player the
+/// continuation carries for the whole chain (CR 109.5).
+fn rewrite_exile_top_of_chosen_opponent_library(def: &mut AbilityDefinition, text: &str) {
+    if def.sub_ability.is_some() {
+        return;
+    }
+    let lower = text.to_lowercase();
+    let Some((chooser, actor, face_down)) =
+        nom_parse_lower(&lower, parse_exile_top_of_chosen_opponent_library)
+    else {
+        return;
+    };
+    let mut exile = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::ExileTop {
+            player: TargetFilter::Typed(
+                TypedFilter::default().controller(ControllerRef::ChosenPlayer { index: 0 }),
+            ),
+            count: QuantityExpr::Fixed { value: 1 },
+            position: LibraryPosition::Top,
+            face_down,
+            actor,
+        },
+    );
+    exile.sub_link = SubAbilityLink::SequentialSibling;
+    *def = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::Choose {
+            choice_type: ChoiceType::Opponent {
+                restriction: None,
+                distinctness: crate::types::ability::PlayerChoiceDistinctness::Independent,
+            },
+            chooser,
+            persist: false,
+            selection: crate::types::ability::TargetSelectionMode::Chosen,
+        },
+    )
+    .sub_ability(exile);
+}
+
+/// CR 608.2c + CR 608.2d: the whole "<subject> exile(s) the top card of one of
+/// <possessive> opponents' libraries [face down][ instead][.]" head. Returns
+/// who chooses the opponent, who performs the exile, and whether the card is
+/// exiled face down (CR 406.3).
+fn parse_exile_top_of_chosen_opponent_library(
+    input: &str,
+) -> OracleResult<'_, (ControllerRef, LibraryInstructionActor, bool)> {
+    let (input, (chooser, actor)) = alt((
+        value(
+            (
+                ControllerRef::ScopedPlayer,
+                LibraryInstructionActor::Player {
+                    player: TargetFilter::ScopedPlayer,
+                },
+            ),
+            terminated(
+                alt((tag("that player exiles "), tag("they exile "))),
+                pair(tag("the top card of one of "), tag("their")),
+            ),
+        ),
+        value(
+            (ControllerRef::You, LibraryInstructionActor::Controller),
+            terminated(
+                alt((tag("you exile "), tag("exile "))),
+                pair(tag("the top card of one of "), tag("your")),
+            ),
+        ),
+    ))
+    .parse(input)?;
+    let (input, _) = tag(" opponents' libraries").parse(input)?;
+    let (input, face_down) = map(opt(tag(" face down")), |face| face.is_some()).parse(input)?;
+    let (input, _) = (opt(tag(" instead")), opt(tag(".")), eof).parse(input)?;
+    Ok((input, (chooser, actor, face_down)))
 }
 
 /// CR 608.2c: the subject of a draw-replacement "exile(s) …" head, as the
@@ -39518,44 +39652,30 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         );
     }
 
-    /// U9 — honest failure, both polarities. Henge Walker's max-over-colors
-    /// ("mana of the same color") has no grammar and Red and Black Legac chains
-    /// three sentence-initial "if"s into one condition slot; both are explicitly
-    /// out of scope and MUST fail closed rather than parse to an unconditional
-    /// replacement. Reach-guard: the parseable sibling
-    /// `adamant_leading_if_gate_attaches_only_if_quantity` proves the peel is
-    /// live, so `None` here is not a dead-code pass.
+    /// U9 — CR 105.1 + CR 601.2h: Henge Walker's max-over-colors gate ("mana
+    /// of the same color") attaches as `MostOfOneColor`, never as a fixed
+    /// color and never as an unconditional counter.
     #[test]
-    fn unparseable_leading_if_gate_fails_closed() {
-        assert!(
-            parse_replacement_line(
-                "Adamant — If at least three mana of the same color was spent to cast this spell, \
-                 this creature enters with a +1/+1 counter on it.",
-                "Henge Walker",
-            )
-            .is_none(),
-            "an unrecognized leading gate must fail closed, not become unconditional"
-        );
-        // Card level: the line falls through to `Effect::unimplemented` — the
-        // engine reports the gap instead of silently mis-resolving.
-        let card = parse_oracle_text(
+    fn same_color_adamant_gate_attaches_most_of_one_color() {
+        let def = parse_replacement_line(
             "Adamant — If at least three mana of the same color was spent to cast this spell, \
              this creature enters with a +1/+1 counter on it.",
             "Henge Walker",
-            &[],
-            &["Artifact".to_string(), "Creature".to_string()],
-            &["Golem".to_string()],
-        );
-        assert!(
-            card.replacements.is_empty(),
-            "no replacement may be published for the fail-closed line"
-        );
-        assert!(
-            card.abilities
-                .iter()
-                .any(|a| matches!(&*a.effect, Effect::Unimplemented { .. })),
-            "the fail-closed line must surface as Effect::Unimplemented, got {:?}",
-            card.abilities
+        )
+        .expect("the same-color Adamant line must parse to a replacement");
+        assert_eq!(
+            def.condition,
+            Some(ReplacementCondition::OnlyIfQuantity {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::ManaSpentToCast {
+                        scope: crate::types::ability::CastManaObjectScope::SelfObject,
+                        metric: crate::types::ability::CastManaSpentMetric::MostOfOneColor,
+                    },
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 3 },
+                active_player_req: None,
+            }),
         );
     }
 
@@ -44513,6 +44633,54 @@ mod snapshot_tests {
             )
             .is_none(),
             "a source-controller tail without a captured source must decline"
+        );
+    }
+
+    /// CR 614.9 + CR 115.1: a declared-target damage source whose damage to
+    /// the shield's own source is dealt back to that source — "that creature
+    /// deals that damage to itself instead" (Shield Dancer). The source is
+    /// captured through the first target slot with the typed recheck leaf, the
+    /// original recipient is the shield's host, and the destination is the
+    /// damage source itself.
+    #[test]
+    fn declared_target_source_redirects_damage_to_itself() {
+        let effect = parse_oneshot_damage_replacement(
+            "the next time target attacking creature would deal combat damage to ~ this turn, that creature deals that damage to itself instead.",
+            &ParseContext::default(),
+        )
+        .expect("the declared-target self-redirect must parse");
+        let Effect::CreateDamageReplacement {
+            source_filter: Some(TargetFilter::And { filters }),
+            combat_scope,
+            target_filter,
+            redirect_to,
+            redirect_object_filter,
+            recipient_object_filter,
+            redirect_lifetime,
+            ..
+        } = effect
+        else {
+            panic!("expected a source-scoped CreateDamageReplacement");
+        };
+        assert!(matches!(
+            filters.as_slice(),
+            [TargetFilter::ParentTargetSlot { index: 0 }, TargetFilter::Typed(tf)]
+                if tf.properties.iter().any(|p| matches!(p, FilterProp::Attacking { .. }))
+        ));
+        assert_eq!(combat_scope, Some(CombatDamageScope::CombatOnly));
+        assert_eq!(target_filter, None);
+        assert_eq!(recipient_object_filter, Some(TargetFilter::SelfRef));
+        assert_eq!(redirect_to, Some(DamageRedirectTarget::DamageSource));
+        assert_eq!(redirect_object_filter, None);
+        assert_eq!(redirect_lifetime, RedirectionLifetime::OneOpportunity);
+
+        assert!(
+            parse_oneshot_damage_replacement(
+                "the next time damage would be dealt to you this turn, that damage is dealt to itself instead.",
+                &ParseContext::default(),
+            )
+            .is_none(),
+            "an itself tail without a captured source must decline"
         );
     }
 

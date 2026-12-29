@@ -329,18 +329,53 @@ fn trigger_that_player_names_the_earlier_player_reference() {
     }
 }
 
-/// CR 614.1a + CR 608.2c: in a draw replacement, "that player" is the player
-/// who would draw (Shared Fate), and the replacement's referent rewrite
-/// carries the performer with the moved object.
+/// CR 614.1a + CR 608.2c + CR 109.5: in a draw replacement, "that player" is
+/// the player who would draw (Shared Fate). They choose one of their opponents
+/// and exile the top card of that opponent's library: the replacement lowers to
+/// an opponent choice made by the drawer, then an `ExileTop` of the chosen
+/// player's library performed by the drawer.
 #[test]
 fn draw_replacement_that_player_performs_as_the_drawer() {
+    use crate::types::ability::{ChoiceType, ControllerRef};
+    let types = vec!["Enchantment".to_string()];
+    let parsed = parse_oracle_text(
+        "If a player would draw a card, that player exiles the top card of one of their opponents' libraries face down instead.\nEach player may look at cards they exiled with this enchantment, and they may play lands and cast spells from among those cards.",
+        "Shared Fate",
+        &[],
+        &types,
+        &[],
+    );
+    let execute = parsed.replacements[0]
+        .execute
+        .as_deref()
+        .expect("the draw replacement has an execute");
+    let Effect::Choose {
+        choice_type: ChoiceType::Opponent { .. },
+        chooser,
+        ..
+    } = execute.effect.as_ref()
+    else {
+        panic!("expected an opponent choice, got {:?}", execute.effect);
+    };
+    assert_eq!(*chooser, ControllerRef::ScopedPlayer);
+    let exile = execute.sub_ability.as_deref().expect("the exile follows");
+    let Effect::ExileTop {
+        player,
+        face_down,
+        actor,
+        ..
+    } = exile.effect.as_ref()
+    else {
+        panic!("expected ExileTop, got {:?}", exile.effect);
+    };
+    assert!(*face_down);
+    assert_eq!(*actor, subject(TargetFilter::ScopedPlayer));
+    let TargetFilter::Typed(library_owner) = player else {
+        panic!("expected the chosen player's library, got {player:?}");
+    };
     assert_eq!(
-        zone_move_actors(
-            "Shared Fate",
-            &["Enchantment"],
-            "If a player would draw a card, that player exiles the top card of one of their opponents' libraries face down instead.\nEach player may look at cards they exiled with this enchantment, and they may play lands and cast spells from among those cards.",
-        ),
-        vec![(0, subject(TargetFilter::PostReplacementDamageTarget))]
+        library_owner.controller,
+        Some(ControllerRef::ChosenPlayer { index: 0 })
     );
 }
 

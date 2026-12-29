@@ -5211,7 +5211,10 @@ fn ashnod_reads_permanents_sacrificed_to_activate_it() {
         Some(TriggerCondition::And {
             conditions: vec![
                 TriggerCondition::ActivatedAbilityIsNonMana,
-                TriggerCondition::PermanentsSacrificedToActivateAtLeast { minimum: 1 },
+                TriggerCondition::PaidToActivateAtLeast {
+                    payment: crate::types::ability::ActivationPayment::PermanentsSacrificed,
+                    minimum: 1,
+                },
             ],
         }),
         "{trigger:#?}"
@@ -6592,4 +6595,511 @@ fn as_many_times_as_you_choose_loops_its_own_sentence() {
         panic!("{:?}", cast.condition);
     };
     assert_eq!(aggregate.source(), &CardTypeSetSource::ExiledBySource);
+}
+
+/// CR 604.1 + CR 607.2e + CR 108.2: Bell Borca, Spectral Sergeant — the noting
+/// static notes the mana value of each card (not token) put into exile, and
+/// its linked power CDA reads the greatest number noted for it this turn.
+#[test]
+fn bell_borca_notes_exiled_mana_values_and_reads_the_greatest() {
+    use crate::types::ability::{
+        AggregateFunction, FilterProp, ObjectProperty, QuantityRef, TypeFilter,
+    };
+    use crate::types::statics::StaticMode;
+    use crate::types::zones::Zone;
+    let bell = parse(
+        "Note the mana value of each card as it's put into exile.\nBell Borca's power is equal to the greatest number noted for it this turn.\nAt the beginning of your upkeep, exile the top card of your library. You may play that card this turn.",
+        "Bell Borca, Spectral Sergeant",
+        &[],
+        &["Legendary", "Creature"],
+        &["Spirit", "Soldier"],
+    );
+    assert!(
+        bell.abilities
+            .iter()
+            .all(|ability| !matches!(*ability.effect, Effect::Unimplemented { .. })),
+        "{:#?}",
+        bell.abilities
+    );
+    let note = bell
+        .statics
+        .iter()
+        .find(|def| matches!(def.mode, StaticMode::NoteAsPutInto { .. }))
+        .expect("the noting static");
+    assert_eq!(
+        note.mode,
+        StaticMode::NoteAsPutInto {
+            zone: Zone::Exile,
+            property: ObjectProperty::ManaValue,
+        }
+    );
+    let Some(TargetFilter::Typed(noted)) = &note.affected else {
+        panic!("the noted objects: {:?}", note.affected);
+    };
+    assert_eq!(noted.type_filters, vec![TypeFilter::Card]);
+    assert!(noted.properties.contains(&FilterProp::NonToken));
+    let reads_notes = format!("{:?}", bell.statics);
+    assert!(
+        reads_notes.contains(&format!(
+            "{:?}",
+            QuantityRef::NotedForSourceThisTurn {
+                function: AggregateFunction::Max,
+            }
+        )),
+        "{reads_notes}"
+    );
+    assert_eq!(bell.triggers.len(), 1);
+}
+
+/// CR 701.15b + CR 701.16a: Serene Sleuth — the combat trigger investigates for
+/// each goaded creature you control, then ends the goad of each creature you
+/// control (a population, not a target).
+#[test]
+fn serene_sleuth_ends_the_goad_of_each_creature_you_control() {
+    use crate::types::ability::{ControllerRef, EffectScope, TypeFilter};
+    let sleuth = parse(
+        "When this creature enters, investigate. (Create a Clue token. It's an artifact with \"{2}, Sacrifice this token: Draw a card.\")\nAt the beginning of combat on your turn, investigate for each goaded creature you control. Then each creature you control is no longer goaded.",
+        "Serene Sleuth",
+        &[],
+        &["Creature"],
+        &["Human", "Detective"],
+    );
+    assert_eq!(sleuth.triggers.len(), 2, "{:#?}", sleuth.triggers);
+    let combat = sleuth.triggers[1]
+        .execute
+        .as_ref()
+        .expect("the combat trigger's ability");
+    let ungoad = combat
+        .sub_ability
+        .as_ref()
+        .expect("the 'then' clause chains after the investigate");
+    let Effect::Ungoad { target, scope } = &*ungoad.effect else {
+        panic!("expected Ungoad, got {:?}", ungoad.effect);
+    };
+    assert_eq!(*scope, EffectScope::All);
+    let TargetFilter::Typed(typed) = target else {
+        panic!("a typed population: {target:?}");
+    };
+    assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
+    assert_eq!(typed.controller, Some(ControllerRef::You));
+    assert!(
+        !format!("{sleuth:?}").contains("Unimplemented"),
+        "{sleuth:#?}"
+    );
+}
+
+/// CR 701.15b: the un-designation clause covers anaphoric and self subjects too.
+#[test]
+fn no_longer_goaded_reads_each_subject_shape() {
+    use crate::types::ability::EffectScope;
+    let effect = |text: &str| {
+        let sleuth = parse(
+            &format!("When this creature enters, {text}"),
+            "Test Card",
+            &[],
+            &["Creature"],
+            &[],
+        );
+        let trigger = sleuth.triggers.first().expect("one trigger");
+        let execute = trigger.execute.as_ref().expect("an ability");
+        (*execute.effect).clone()
+    };
+    assert_eq!(
+        effect("~ is no longer goaded."),
+        Effect::Ungoad {
+            target: TargetFilter::SelfRef,
+            scope: EffectScope::Single,
+        }
+    );
+    assert!(matches!(
+        effect("all creatures are no longer goaded."),
+        Effect::Ungoad {
+            scope: EffectScope::All,
+            ..
+        }
+    ));
+    assert!(matches!(
+        effect("all suspected creatures are no longer suspected."),
+        Effect::Unsuspect {
+            scope: EffectScope::All,
+            ..
+        }
+    ));
+}
+
+/// CR 603.2 + CR 609.1: Hero of Bretagard / Ranar — one batched exile trigger
+/// with two zone-change shapes: a card you own exiled from your hand (any
+/// cause), or a permanent exiled from the battlefield by a resolving spell or
+/// ability you control.
+#[test]
+fn hand_exile_or_caused_battlefield_exile_is_one_disjunctive_batched_trigger() {
+    use crate::types::ability::{
+        ControllerRef, FilterProp, OriginConstraint, QuantityExpr, QuantityRef, TypeFilter,
+        ZoneChangeClause,
+    };
+    use crate::types::keywords::Keyword;
+    use crate::types::triggers::TriggerMode;
+    use crate::types::zones::Zone;
+    let hero = parse(
+        "Whenever one or more cards are put into exile from your hand or a spell or ability you control exiles one or more permanents from the battlefield, put that many +1/+1 counters on this creature.\nAs long as this creature has five or more counters on it, it has flying and is an Angel in addition to its other types.\nAs long as this creature has ten or more counters on it, it has indestructible and is a God in addition to its other types.",
+        "Hero of Bretagard",
+        &[],
+        &["Creature"],
+        &["Human", "Warrior"],
+    );
+    assert_eq!(hero.triggers.len(), 1, "{:#?}", hero.triggers);
+    let trigger = &hero.triggers[0];
+    assert_eq!(trigger.mode, TriggerMode::ChangesZoneAll);
+    assert!(trigger.batched);
+    let [hand, battlefield]: &[ZoneChangeClause; 2] = trigger
+        .zone_change_clauses
+        .as_slice()
+        .try_into()
+        .expect("two clauses");
+    assert_eq!(hand.origin, OriginConstraint::Equals(Zone::Hand));
+    assert_eq!(hand.destination, Some(Zone::Exile));
+    assert_eq!(hand.caused_by, None);
+    let Some(TargetFilter::Typed(owned)) = &hand.valid_card else {
+        panic!("a card you own: {:?}", hand.valid_card);
+    };
+    assert!(owned.type_filters.contains(&TypeFilter::Card));
+    assert!(owned.properties.contains(&FilterProp::Owned {
+        controller: ControllerRef::You
+    }));
+    assert_eq!(
+        battlefield.origin,
+        OriginConstraint::Equals(Zone::Battlefield)
+    );
+    assert_eq!(battlefield.destination, Some(Zone::Exile));
+    assert_eq!(battlefield.caused_by, Some(ControllerRef::You));
+    let Some(TargetFilter::Typed(permanent)) = &battlefield.valid_card else {
+        panic!("permanents: {:?}", battlefield.valid_card);
+    };
+    assert_eq!(permanent.type_filters, vec![TypeFilter::Permanent]);
+    assert!(
+        !format!("{hero:?}").contains("Unimplemented") && !format!("{hero:?}").contains("Unknown"),
+        "{hero:#?}"
+    );
+    let Some(execute) = &trigger.execute else {
+        panic!("an effect");
+    };
+    assert!(matches!(
+        &*execute.effect,
+        Effect::PutCounter {
+            count: QuantityExpr::Ref {
+                qty: QuantityRef::EventContextAmount
+            },
+            ..
+        }
+    ));
+
+    let ranar = parse(
+        "Flying, vigilance\nThe first card you foretell each turn costs {0} to foretell.\nWhenever one or more cards are put into exile from your hand or a spell or ability you control exiles one or more permanents from the battlefield, create a 1/1 white Spirit creature token with flying.",
+        "Ranar the Ever-Watchful",
+        &[Keyword::Flying, Keyword::Vigilance],
+        &["Creature"],
+        &["Spirit", "Warrior"],
+    );
+    let ranar_trigger = ranar
+        .triggers
+        .iter()
+        .find(|t| t.mode == TriggerMode::ChangesZoneAll)
+        .expect("the exile trigger");
+    assert_eq!(
+        ranar_trigger.zone_change_clauses,
+        trigger.zone_change_clauses
+    );
+}
+
+/// CR 603.2 + CR 609.1 + CR 108.3: "a spell or ability [player] controls causes
+/// [subject] to be [put into <zone> from <zone> | exiled from <zone>]" — one
+/// caused zone-change clause; "one or more" is batched.
+#[test]
+fn caused_zone_change_triggers_read_cause_owner_and_zones() {
+    use crate::types::ability::{ControllerRef, FilterProp, OriginConstraint, TypeFilter};
+    use crate::types::triggers::TriggerMode;
+    use crate::types::zones::Zone;
+    let sacred = parse(
+        "Whenever a spell or ability an opponent controls causes a land to be put into your graveyard from the battlefield, return that card to the battlefield.",
+        "Sacred Ground",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let trigger = &sacred.triggers[0];
+    assert_eq!(trigger.mode, TriggerMode::ChangesZone);
+    assert!(!trigger.batched);
+    let [clause] = trigger.zone_change_clauses.as_slice() else {
+        panic!("one clause: {:#?}", trigger.zone_change_clauses);
+    };
+    assert_eq!(clause.origin, OriginConstraint::Equals(Zone::Battlefield));
+    assert_eq!(clause.destination, Some(Zone::Graveyard));
+    assert_eq!(clause.caused_by, Some(ControllerRef::Opponent));
+    let Some(TargetFilter::Typed(land)) = &clause.valid_card else {
+        panic!("{:?}", clause.valid_card);
+    };
+    assert_eq!(land.type_filters, vec![TypeFilter::Land]);
+    assert!(land.properties.contains(&FilterProp::Owned {
+        controller: ControllerRef::You
+    }));
+    assert!(!format!("{sacred:?}").contains("Unknown"), "{sacred:#?}");
+
+    let jester = parse(
+        "Whenever The Madcap Jester attacks, each opponent exiles the top card of their library.\nWhenever a spell or ability you control causes one or more cards to be exiled from an opponent's library, you may play those cards until the end of your next turn. Mana of any type can be spent to cast spells this way.",
+        "The Madcap Jester",
+        &[],
+        &["Creature"],
+        &["Human", "Rogue"],
+    );
+    let exiled = jester
+        .triggers
+        .iter()
+        .find(|t| t.mode == TriggerMode::ChangesZoneAll)
+        .expect("the batched exile trigger");
+    assert!(exiled.batched);
+    let [clause] = exiled.zone_change_clauses.as_slice() else {
+        panic!("one clause: {:#?}", exiled.zone_change_clauses);
+    };
+    assert_eq!(clause.origin, OriginConstraint::Equals(Zone::Library));
+    assert_eq!(clause.destination, Some(Zone::Exile));
+    assert_eq!(clause.caused_by, Some(ControllerRef::You));
+    let Some(TargetFilter::Typed(card)) = &clause.valid_card else {
+        panic!("{:?}", clause.valid_card);
+    };
+    assert!(card.properties.contains(&FilterProp::Owned {
+        controller: ControllerRef::Opponent
+    }));
+    // CR 603.2c + CR 608.2c: "those cards" names the batch the trigger saw.
+    match exiled
+        .execute
+        .as_deref()
+        .map(|execute| execute.effect.as_ref())
+    {
+        Some(Effect::GrantCastingPermission {
+            target: TargetFilter::Typed(filter),
+            ..
+        }) => assert_eq!(filter.properties, vec![FilterProp::TriggerBatchMember]),
+        other => panic!("permission over the batch, got {other:?}"),
+    }
+    assert!(!format!("{jester:?}").contains("Unknown"), "{jester:#?}");
+}
+
+/// CR 702.85a + CR 601.2f: Smoldering Stagecoach's attack trigger grants
+/// cascade twice — once to the next instant spell, once to the next sorcery
+/// spell — as two independent one-shot grants.
+#[test]
+fn next_instant_and_next_sorcery_each_have_cascade_are_two_grants() {
+    use crate::types::game_state_kinds::NextSpellModifier;
+    use crate::types::keywords::Keyword;
+    let def = parse(
+        "Smoldering Stagecoach's power is equal to the number of instant and sorcery cards in your graveyard.\nWhenever this Vehicle attacks, the next instant spell and the next sorcery spell you cast this turn each have cascade.\nCrew 2",
+        "Smoldering Stagecoach",
+        &[Keyword::Crew {
+            power: 2,
+            once_per_turn: None,
+        }],
+        &["Artifact"],
+        &["Vehicle"],
+    );
+    let execute = def.triggers[0].execute.as_deref().expect("attack trigger");
+    let grant = |effect: &Effect| match effect {
+        Effect::GrantNextSpellAbility {
+            modifier: NextSpellModifier::HasKeyword { keyword },
+            spell_filter: Some(TargetFilter::Typed(filter)),
+            ..
+        } => (keyword.clone(), filter.type_filters.clone()),
+        other => panic!("next-spell grant, got {other:?}"),
+    };
+    let sub = execute.sub_ability.as_deref().expect("second grant");
+    assert_eq!(
+        grant(&execute.effect),
+        (
+            Keyword::Cascade,
+            vec![crate::types::ability::TypeFilter::Instant]
+        )
+    );
+    assert_eq!(
+        grant(&sub.effect),
+        (
+            Keyword::Cascade,
+            vec![crate::types::ability::TypeFilter::Sorcery]
+        )
+    );
+    assert!(!format!("{def:?}").contains("Unimplemented"), "{def:#?}");
+}
+
+/// CR 607.2h + CR 603.2: "When you do, create a Food token." printed after the
+/// top-of-library permission rides on the permission instead of standing as an
+/// unparsed trigger.
+#[test]
+fn top_of_library_permission_carries_its_when_you_do_trigger() {
+    let def = parse(
+        "You may look at the top card of your library any time.\nWould You Like A...? \u{2014} Once each turn, you may play a historic land or cast a historic spell from the top of your library. When you do, create a Food token. (Artifacts, legendaries, and Sagas are historic.)",
+        "The Fourth Doctor",
+        &[],
+        &["Creature"],
+        &["Time Lord", "Doctor"],
+    );
+    assert!(def.triggers.is_empty(), "{:#?}", def.triggers);
+    let rider = def
+        .statics
+        .iter()
+        .find_map(|s| match &s.mode {
+            crate::types::statics::StaticMode::TopOfLibraryCastPermission {
+                play_mode: crate::types::ability::CardPlayMode::Play,
+                frequency: crate::types::statics::CastFrequency::OncePerTurn,
+                when_used: Some(rider),
+                ..
+            } => Some(rider),
+            _ => None,
+        })
+        .expect("permission with its trigger");
+    assert!(
+        matches!(&*rider.effect, Effect::Token { name, .. } if name == "Food"),
+        "{rider:#?}"
+    );
+    assert!(!format!("{def:?}").contains("Unimplemented"), "{def:#?}");
+}
+
+/// CR 107.1c + CR 608.2c: an "As many times as you choose" sentence repeats
+/// every instruction it lists, not only the first, and the sentence after it
+/// resolves once. CR 701.20e + CR 401.4: "the last cards you looked at this way
+/// … on top in any order" places the latest look's whole pile on top.
+#[test]
+fn repeated_sentence_keeps_its_instruction_list_and_the_look_returns_on_top() {
+    use crate::types::ability::{DigRestOrder, DigSource, QuantityExpr, SubAbilityLink};
+    use crate::types::zones::Zone;
+    let def = parse(
+        "Look at the top five cards of your library. As many times as you choose, you may pay 1 life, put those cards on the bottom of your library in any order, then look at the top five cards of your library. Then shuffle and put the last cards you looked at this way on top in any order.",
+        "Lim-Dûl's Vault",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    assert!(!format!("{def:?}").contains("Unimplemented"), "{def:#?}");
+    let look = &def.abilities[0];
+    let repeated = look.sub_ability.as_deref().expect("repeated sentence");
+    assert!(repeated.repeat_until.is_some(), "{repeated:#?}");
+    assert!(matches!(&*repeated.effect, Effect::PayCost { .. }));
+    // The bottom placement and the new look stay inside the repeated sentence.
+    let bottom = repeated.sub_ability.as_deref().expect("bottom placement");
+    assert_ne!(bottom.sub_link, SubAbilityLink::SequentialSibling);
+    assert!(matches!(
+        &*bottom.effect,
+        Effect::Dig {
+            source: DigSource::PriorLook,
+            rest_destination: Some(Zone::Library),
+            rest_split_top_count: None,
+            ..
+        }
+    ));
+    let relook = bottom.sub_ability.as_deref().expect("new look");
+    assert_ne!(relook.sub_link, SubAbilityLink::SequentialSibling);
+    assert!(matches!(
+        &*relook.effect,
+        Effect::Dig {
+            source: DigSource::Library,
+            count: QuantityExpr::Fixed { value: 5 },
+            ..
+        }
+    ));
+    let shuffle = relook.sub_ability.as_deref().expect("final sentence");
+    assert_eq!(shuffle.sub_link, SubAbilityLink::SequentialSibling);
+    assert!(matches!(&*shuffle.effect, Effect::Shuffle { .. }));
+    let on_top = shuffle.sub_ability.as_deref().expect("top placement");
+    assert!(
+        matches!(
+            &*on_top.effect,
+            Effect::Dig {
+                source: DigSource::PriorLook,
+                rest_destination: Some(Zone::Library),
+                rest_split_top_count: Some(QuantityExpr::Fixed { value: 5 }),
+                rest_order: DigRestOrder::PlayerChoice,
+                ..
+            }
+        ),
+        "{on_top:#?}"
+    );
+}
+
+/// Control: a single-instruction repeated sentence still repeats alone, and a
+/// bare "on top in any order" placement of an untracked noun is still a top
+/// placement.
+#[test]
+fn single_instruction_repeat_and_bare_top_placement_keep_their_shape() {
+    use crate::types::ability::{LibraryPosition, SubAbilityLink};
+    let dance = parse(
+        "Shuffle your library. As many times as you choose, you may exile the top card of your library. If the total mana value of the cards exiled this way is 13 or less, you may cast any number of spells from among cards exiled this way without paying their mana costs.",
+        "Dance with Calamity",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let exile = dance.abilities[0].sub_ability.as_deref().expect("repeat");
+    assert!(exile.repeat_until.is_some());
+    assert!(matches!(&*exile.effect, Effect::ExileTop { .. }));
+    let after = exile.sub_ability.as_deref().expect("cast sentence");
+    assert_eq!(after.sub_link, SubAbilityLink::SequentialSibling);
+
+    let tutor = parse(
+        "Search your library for an instant or sorcery card, reveal it, then shuffle and put that card on top.",
+        "Mystical Tutor",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    assert!(
+        format!("{tutor:?}").contains(&format!("{:?}", LibraryPosition::Top)),
+        "{tutor:#?}"
+    );
+}
+
+/// CR 603.12 + CR 608.2c + CR 508.3c: Nihiloor — the "When you do" reflexive
+/// after "for each opponent, tap …" repeats with each instance and names that
+/// instance's opponent; "Whenever you attack with a creature an opponent owns"
+/// is an attack trigger per such creature, and "that player" is its owner.
+#[test]
+fn per_opponent_reflexive_repeats_with_its_instance_and_attack_trigger_names_the_owner() {
+    use crate::types::ability::{
+        AbilityCondition, ControllerRef, RepeatForTiming, SubAbilityLink, TypedFilter,
+    };
+    use crate::types::triggers::TriggerMode;
+    let def = parse(
+        "When Nihiloor enters, for each opponent, tap up to one untapped creature you control. When you do, gain control of target creature that player controls with power less than or equal to the tapped creature's power for as long as you control Nihiloor.\nWhenever you attack with a creature an opponent owns, you gain 2 life and that player loses 2 life.",
+        "Nihiloor",
+        &[],
+        &["Creature"],
+        &["Horror"],
+    );
+    assert!(!format!("{def:?}").contains("Unimplemented"), "{def:#?}");
+    let enters = def.triggers[0].execute.as_deref().expect("enters body");
+    assert_eq!(enters.repeat_timing, RepeatForTiming::SimultaneousInstances);
+    assert!(matches!(&*enters.effect, Effect::SetTapState { .. }));
+    let reflexive = enters.sub_ability.as_deref().expect("reflexive");
+    assert_eq!(reflexive.sub_link, SubAbilityLink::ContinuationStep);
+    assert_eq!(reflexive.condition, Some(AbilityCondition::WhenYouDo));
+    let Effect::GainControl {
+        target: TargetFilter::Typed(TypedFilter { controller, .. }),
+    } = &*reflexive.effect
+    else {
+        panic!("gain control of a creature: {reflexive:#?}");
+    };
+    assert_eq!(*controller, Some(ControllerRef::ScopedPlayer));
+
+    let attack = &def.triggers[1];
+    assert_eq!(attack.mode, TriggerMode::Attacks);
+    let drain = attack
+        .execute
+        .as_deref()
+        .and_then(|e| e.sub_ability.as_deref());
+    assert!(
+        matches!(
+            drain.map(|d| &*d.effect),
+            Some(Effect::LoseLife {
+                target: Some(TargetFilter::ParentTargetOwner),
+                ..
+            })
+        ),
+        "{attack:#?}"
+    );
 }

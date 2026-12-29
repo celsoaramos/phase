@@ -163,6 +163,37 @@ pub(crate) fn trigger_batch_member_choice(text: &str, ctx: &ParseContext) -> Opt
     ))
 }
 
+/// CR 509.1g + CR 603.2c + CR 608.2d: "one of those creatures" as the object of
+/// the opening instruction of a "blocks or becomes blocked by one or more
+/// creatures" trigger (Godsend): one of the creatures the trigger's subject
+/// blocked or was blocked by this combat, chosen as the instruction resolves.
+/// `Some` only when the enclosing condition recorded that subject.
+pub(crate) fn trigger_block_partner_choice(text: &str, ctx: &ParseContext) -> Option<TargetFilter> {
+    let subject = ctx.trigger_block_subject?;
+    if !matches!(ctx.chain_prior_publishers, ChainPriorPublishers::Absent) {
+        return None;
+    }
+    let lower = text.trim().to_ascii_lowercase();
+    all_consuming(terminated(
+        alt((
+            tag::<_, _, OracleError<'_>>("one of those creatures"),
+            tag("one of them"),
+        )),
+        opt(tag(".")),
+    ))
+    .parse(lower.as_str())
+    .ok()?;
+    Some(TargetFilter::Typed(TypedFilter::creature().properties(
+        vec![FilterProp::CombatRelation {
+            relation: CombatRelation::BlockPairing {
+                direction: BlockPairDirection::Either,
+                scope: Some(CombatHistoryScope::ThisCombat),
+            },
+            subject,
+        }],
+    )))
+}
+
 pub(crate) fn resolve_pronoun_target(ctx: &mut ParseContext, pronoun: &str) -> TargetFilter {
     debug_assert!(
         is_bare_object_pronoun(pronoun),
@@ -2223,6 +2254,11 @@ fn parse_target_with_referent<'a>(
         "those tokens",
         "those auras",
         "the revealed cards",
+        // CR 701.20e + CR 608.2c: the cards an earlier look in this resolution
+        // showed the player (Lim-Dûl's Vault: "put the last cards you looked at
+        // this way on top in any order").
+        "the last cards you looked at this way",
+        "the cards you looked at this way",
         // CR 603.7 + CR 707.12: "those exiled cards" / "the copies" — the cards a
         // prior clause (or, for Baron Helmut Zemo's Boast, the activation COST)
         // exiled and published into the tracked set. Ordered before "those cards"
@@ -6316,6 +6352,27 @@ fn parse_type_phrase_folding_unbound<'a>(
             break;
         }
     }
+    // CR 608.2d: "of your choice" before a controller suffix on an untargeted object
+    // choice ("gain control of a creature of your choice that player controls",
+    // Midnight Crusader Shuttle) names the controller as the chooser, which is already
+    // the default chooser. Elsewhere ("an unblocked creature of your choice would deal
+    // combat damage") the phrase stays for the caller that reads it.
+    if let Ok((rest, _)) = terminated(
+        tag::<_, _, OracleError<'_>>("of your choice"),
+        peek(alt((
+            tag(" that player controls"),
+            tag(" that opponent controls"),
+            tag(" defending player controls"),
+            tag(" target player controls"),
+            tag(" target opponent controls"),
+            tag(" an opponent controls"),
+            tag(" you control"),
+        ))),
+    )
+    .parse(lower[pos..].trim_start())
+    {
+        pos = lower.len() - rest.len();
+    }
 
     // CR 601.2c: the controller normally announces every target; this card text
     // overrides the announcer for THIS slot — "of an opponent's choice" (Volcanic
@@ -7836,6 +7893,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -9575,9 +9633,9 @@ fn parse_combat_relation_suffix(text: &str, ctx: &ParseContext) -> Option<(Filte
                 },
                 subject: CombatRelationSubject::EventParentTarget,
             },
-            CombatRelationSubject::ParentTarget | CombatRelationSubject::AnaphoricTarget => {
-                return None
-            }
+            CombatRelationSubject::ParentTarget
+            | CombatRelationSubject::AnaphoricTarget
+            | CombatRelationSubject::SourceHost => return None,
         };
         return Some((prop, text.len() - rest.len()));
     }
@@ -12151,6 +12209,20 @@ fn parse_ownership_or_controller_suffix(
         });
         return own_ctrl_offset + "you own".len();
     }
+    // CR 406.2 + CR 109.5: "you exiled" (Haldan, Avid Arcanist: "cards you exiled that
+    // have fetch counters on them") — the player who performed the exile.
+    // "you exiled with ~" names a linked set (CR 607.2b), read elsewhere.
+    if let Ok((rest, _)) = terminated(
+        tag::<_, _, OracleError<'_>>("you exiled"),
+        not(tag(" with")),
+    )
+    .parse(own_ctrl)
+    {
+        properties.push(FilterProp::ExiledBy {
+            controller: ControllerRef::You,
+        });
+        return own_ctrl_offset + (own_ctrl.len() - rest.len());
+    }
     // Fork (MagicFinder) — CR 108.3 + CR 110.2: "you neither own nor control"
     // (Conjured Currency): not owned by you AND controlled by someone else.
     if let Ok((rest, _)) = alt((
@@ -12900,6 +12972,10 @@ fn parse_zone_change_origin_zone(input: &str) -> nom::IResult<&str, Zone, Oracle
         // CR 400.3 + CR 400.7: The owner's library is the only library the
         // card can have come from before entering that owner's graveyard.
         value(Zone::Library, tag("their library")),
+        // CR 400.7: the plural pool form "cards in graveyards that were put
+        // there from libraries this turn" (Coram, the Undertaker) names each
+        // card's own library.
+        value(Zone::Library, tag("libraries")),
         value(Zone::Library, tag("library")),
     ))
     .parse(input)

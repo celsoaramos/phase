@@ -124,6 +124,41 @@ expression: "&ir"
           "ordinal": 0
         },
         "span": {
+          "first_line": 1,
+          "last_line": 1,
+          "start_byte": 207,
+          "end_byte": 232,
+          "precision": "Exact",
+          "ordinal_within_span": 0
+        },
+        "fragment": "Enchant nonblack creature"
+      },
+      "node": {
+        "Keyword": {
+          "Enchant": {
+            "type": "Typed",
+            "type_filters": [
+              "Creature"
+            ],
+            "controller": null,
+            "properties": [
+              {
+                "type": "NotColor",
+                "color": "Black"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 3,
+      "source": {
+        "id": {
+          "item": 3,
+          "ordinal": 0
+        },
+        "span": {
           "first_line": 2,
           "last_line": 2,
           "start_byte": 233,

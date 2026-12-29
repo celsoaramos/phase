@@ -2907,6 +2907,8 @@ fn load_decks(state: &mut GameState, payload: &DeckPayload, registration: Regist
     } else {
         None
     };
+    // CR 903.4b: a new game's commanders queue their own open color choices.
+    state.pending_pregame_color_choices.clear();
     if let Some(placement) = placement {
         // Horde Magic: a Horde seat's submitted deck is wholly replaced by its
         // engine-supplied challenge deck (`load_horde_library` below), so its
@@ -2923,11 +2925,42 @@ fn load_decks(state: &mut GameState, payload: &DeckPayload, registration: Regist
                 continue;
             }
             let owner = PlayerId(seat as u8);
+            // CR 903.4b: the player reveals each commander's pre-game color choice as it is put
+            // into the command zone. The seat's latch (`commander_chosen_colors`) holds the
+            // choices in WUBRG order without duplicates; each choosing commander takes its own
+            // count of them in decklist order. Only one commander of a legal pairing chooses
+            // (Clara Oswald's Doctor, The Prismatic Piper's partner and Faceless One's
+            // Background print no choice), so that order decides nothing there. A choice the
+            // deck leaves open is queued for its owner to make before the game begins
+            // (`commander::next_pregame_color_choice`).
+            let mut seat_choices = state
+                .deck_pools
+                .iter()
+                .find(|pool| pool.player == owner)
+                .map(|pool| pool.commander_chosen_colors.clone())
+                .unwrap_or_default()
+                .into_iter();
             for copy in entry_copies(deck, DeckSection::Commander, None) {
                 match placement {
                     CommandZonePlacement::Commander => {
                         let id = create_commander_from_card_face(state, copy.face, owner);
                         stamp_created_card(state, id, copy.printing.as_deref());
+                        if let Some(choice) = copy.face.pregame_color_choice {
+                            let colors: Vec<ManaColor> =
+                                seat_choices.by_ref().take(choice.color_count()).collect();
+                            let open = choice.color_count().saturating_sub(colors.len());
+                            if let Some(commander) = state.objects.get_mut(&id) {
+                                commander.set_pregame_chosen_colors(colors);
+                            }
+                            if open > 0 {
+                                state.pending_pregame_color_choices.push(
+                                    crate::types::game_state::OpenPregameColorChoice {
+                                        commander: id,
+                                        remaining: u8::try_from(open).unwrap_or(u8::MAX),
+                                    },
+                                );
+                            }
+                        }
                     }
                     CommandZonePlacement::NonCommanderLimited => {
                         // CR 905: only Conspiracy cards start in a Limited command zone.
