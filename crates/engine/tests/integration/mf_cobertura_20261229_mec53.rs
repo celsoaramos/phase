@@ -310,3 +310,211 @@ fn eleventh_hour_copy_loses_non_alien_subtypes_but_keeps_card_types() {
         .subtypes
         .contains(&"Vehicle".to_string()));
 }
+
+// ---------------------------------------------------------------------------
+// The Parting of the Ways
+// ---------------------------------------------------------------------------
+
+const PARTING_OF_THE_WAYS: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI \u{2014} Exile the top five cards of your library. For each nonland card exiled this way, put a number of time counters on that card equal to its mana value. If it doesn't have suspend, it gains suspend.\nII \u{2014} Time travel, then time travel.\nIII \u{2014} For each opponent, destroy up to one target artifact that player controls.";
+
+/// P0's Saga with `lore` counters at P0's upkeep; `build` stages the rest.
+fn parting_board(lore: u32, build: impl FnOnce(&mut GameScenario)) -> GameRunner {
+    let mut scenario = GameScenario::new_n_player(3, 20);
+    scenario.at_phase(Phase::Upkeep);
+    let saga = scenario
+        .add_creature(P0, "The Parting of the Ways", 0, 0)
+        .as_enchantment()
+        .with_subtypes(vec!["Saga"])
+        .from_oracle_text(PARTING_OF_THE_WAYS)
+        .id();
+    scenario.with_counter(saga, CounterType::Lore, lore);
+    build(&mut scenario);
+    scenario.build()
+}
+
+/// Passes priority until P0's precombat main with an empty stack, answering
+/// each prompt with `answer`.
+fn run_to_main(runner: &mut GameRunner, mut answer: impl FnMut(&WaitingFor) -> GameAction) {
+    for _ in 0..200 {
+        let state = runner.state();
+        if state.phase == Phase::PreCombatMain
+            && state.stack.is_empty()
+            && matches!(state.waiting_for, WaitingFor::Priority { .. })
+        {
+            return;
+        }
+        let action = match &state.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => answer(other),
+        };
+        runner.act(action).expect("legal action");
+    }
+    panic!("did not reach the main phase");
+}
+
+fn time_counters(runner: &GameRunner, id: ObjectId) -> u32 {
+    runner.state().objects[&id]
+        .counters
+        .get(&CounterType::Time)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// CR 714.2b + CR 702.62a: chapter I exiles the top five; each nonland card
+/// gets time counters equal to its mana value and suspend unless it has it;
+/// lands get nothing.
+#[test]
+fn parting_of_the_ways_chapter_one_suspends_each_nonland_card_by_mana_value() {
+    use engine::game::keywords::{effective_suspend_cost, object_has_effective_keyword_kind};
+    use engine::types::keywords::{Keyword, KeywordKind};
+    use engine::types::mana::ManaCost;
+
+    let mut ids = Vec::new();
+    let mut runner = parting_board(0, |sc| {
+        // Each add goes on top, so stage bottom-up. Library, top first:
+        // Drawn Card (the draw step), L1, S3, S2 (has suspend), L2, S1, Below.
+        let below = sc.add_card_to_library_top(P0, "Below The Five");
+        let s1 = sc
+            .add_spell_to_library_top(P0, "One Drop", false)
+            .with_mana_cost(ManaCost::generic(1))
+            .id();
+        let l2 = sc.add_land_to_library_top(P0, "Land Two").id();
+        let mut s2 = sc.add_spell_to_library_top(P0, "Two Drop", false);
+        s2.with_keyword(Keyword::Suspend {
+            count: 4,
+            cost: ManaCost::generic(1),
+        });
+        let s2 = s2.with_mana_cost(ManaCost::generic(2)).id();
+        let s3 = sc
+            .add_spell_to_library_top(P0, "Three Drop", true)
+            .with_mana_cost(ManaCost::generic(3))
+            .id();
+        let l1 = sc.add_land_to_library_top(P0, "Land One").id();
+        let drawn = sc.add_card_to_library_top(P0, "Drawn Card");
+        ids = vec![l1, s3, s2, l2, s1, below, drawn];
+    });
+    run_to_main(&mut runner, |other| panic!("unexpected prompt: {other:?}"));
+
+    let [l1, s3, s2, l2, s1, below, drawn] = ids[..] else {
+        unreachable!()
+    };
+    for id in [l1, s3, s2, l2, s1] {
+        assert_eq!(
+            runner.state().objects[&id].zone,
+            Zone::Exile,
+            "all five are exiled"
+        );
+    }
+    assert_eq!(runner.state().objects[&drawn].zone, Zone::Hand);
+    assert_eq!(runner.state().objects[&below].zone, Zone::Library);
+    assert_eq!(time_counters(&runner, s3), 3);
+    assert_eq!(time_counters(&runner, s2), 2);
+    assert_eq!(time_counters(&runner, s1), 1);
+    assert_eq!(time_counters(&runner, l1), 0, "lands get no counters");
+    assert_eq!(time_counters(&runner, l2), 0);
+    for id in [s3, s2, s1] {
+        assert!(
+            object_has_effective_keyword_kind(runner.state(), id, KeywordKind::Suspend),
+            "each nonland card is suspended"
+        );
+    }
+    assert!(!object_has_effective_keyword_kind(
+        runner.state(),
+        l1,
+        KeywordKind::Suspend
+    ));
+    // The card that already had suspend keeps its own printed suspend.
+    assert_eq!(
+        effective_suspend_cost(runner.state(), s2),
+        Some(ManaCost::generic(1))
+    );
+}
+
+/// CR 701.56a: chapter II time travels twice, so a suspended card can gain
+/// (or lose) two time counters.
+#[test]
+fn parting_of_the_ways_chapter_two_time_travels_twice() {
+    use engine::types::game_state::TimeTravelPhase;
+    use engine::types::keywords::Keyword;
+    use engine::types::mana::ManaCost;
+
+    let mut card = ObjectId(0);
+    let mut runner = parting_board(1, |sc| {
+        let mut c = sc.add_spell_to_exile(P0, "Suspended Spell", false);
+        c.with_keyword(Keyword::Suspend {
+            count: 3,
+            cost: ManaCost::generic(1),
+        });
+        card = c.id();
+        sc.with_counter(card, CounterType::Time, 3);
+        sc.with_library_top(P0, &["Drawn Card"]);
+    });
+    let mut adds = 0;
+    run_to_main(&mut runner, |waiting| match waiting {
+        WaitingFor::TimeTravelChoice {
+            phase, eligible, ..
+        } => match phase {
+            TimeTravelPhase::Remove => GameAction::SelectTargets {
+                targets: Vec::new(),
+            },
+            TimeTravelPhase::Add => {
+                adds += 1;
+                GameAction::SelectTargets {
+                    targets: eligible.clone(),
+                }
+            }
+        },
+        other => panic!("unexpected prompt: {other:?}"),
+    });
+    assert_eq!(adds, 2, "two time travels");
+    assert_eq!(time_counters(&runner, card), 5, "3 + 1 + 1 time counters");
+}
+
+/// Answers chapter III's per-opponent slots one at a time: each opponent slot
+/// takes the wanted artifact that opponent controls, or is skipped ("up to one").
+/// Picking the caster's own artifact would be illegal, so it is never offered.
+fn pick_per_opponent(waiting: &WaitingFor, wanted: &[ObjectId]) -> GameAction {
+    let WaitingFor::TriggerTargetSelection { selection, .. } = waiting else {
+        panic!("unexpected prompt: {waiting:?}");
+    };
+    let pick = selection
+        .current_legal_targets
+        .iter()
+        .find(|t| matches!(t, TargetRef::Object(id) if wanted.contains(id)))
+        .cloned();
+    GameAction::ChooseTarget { target: pick }
+}
+
+/// CR 115.1 + CR 701.8a: chapter III picks up to one artifact per opponent;
+/// the caster's own artifact is not a legal choice.
+#[test]
+fn parting_of_the_ways_chapter_three_destroys_one_artifact_per_opponent() {
+    let (mut a0, mut a1, mut a2) = (ObjectId(0), ObjectId(0), ObjectId(0));
+    let mut runner = parting_board(2, |sc| {
+        a0 = sc.add_artifact_from_oracle(P0, "Mine", "").id();
+        a1 = sc.add_artifact_from_oracle(P1, "Theirs One", "").id();
+        a2 = sc.add_artifact_from_oracle(P2, "Theirs Two", "").id();
+        sc.with_library_top(P0, &["Drawn Card"]);
+    });
+    run_to_main(&mut runner, |waiting| {
+        pick_per_opponent(waiting, &[a0, a1, a2])
+    });
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    assert_eq!(zone(a1), Zone::Graveyard);
+    assert_eq!(zone(a2), Zone::Graveyard);
+    assert_eq!(zone(a0), Zone::Battlefield, "the caster's artifact stays");
+}
+
+/// Control: "up to one" lets the caster skip an opponent.
+#[test]
+fn parting_of_the_ways_chapter_three_may_skip_an_opponent() {
+    let (mut a1, mut a2) = (ObjectId(0), ObjectId(0));
+    let mut runner = parting_board(2, |sc| {
+        a1 = sc.add_artifact_from_oracle(P1, "Theirs One", "").id();
+        a2 = sc.add_artifact_from_oracle(P2, "Theirs Two", "").id();
+        sc.with_library_top(P0, &["Drawn Card"]);
+    });
+    run_to_main(&mut runner, |waiting| pick_per_opponent(waiting, &[a2]));
+    assert_eq!(runner.state().objects[&a1].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&a2].zone, Zone::Graveyard);
+}

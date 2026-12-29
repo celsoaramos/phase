@@ -4976,8 +4976,13 @@ fn starts_clause_text_lower(s: &str) -> bool {
         value((), tag("abandon ")),
     )))
     // CR 701.30a + CR 608.2c: "..., then clash with an opponent"
-    // (Hoarder's Greed) is its own instruction.
-    .or(value((), tag("clash with ")))
+    // (Hoarder's Greed) is its own instruction. CR 701.56a: so is "time
+    // travel" — "Time travel, then time travel." (The Parting of the Ways) is
+    // two instructions, not one with a swallowed tail.
+    .or(alt((
+        value((), tag("clash with ")),
+        value((), tag("time travel")),
+    )))
     .parse(s)
     .is_ok()
 }

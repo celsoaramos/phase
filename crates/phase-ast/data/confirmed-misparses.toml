@@ -2182,7 +2182,6 @@ face = [
   { key = "the myriad pools", class = "dropped_qualifier", clauses = ["Whenever you cast a permanent spell using mana produced by The Myriad Pools, up to one other target permanent you control becomes a copy of that spell until end of turn."] },
   { key = "the omenkeel", class = "wrong_duration", clauses = ["You may play lands from among those cards for as long as they remain exiled."] },
   { key = "the ooze", class = "wrong_object", clauses = ["Whenever a creature you control with a +1/+1 counter on it leaves the battlefield, create a Mutagen token for each +1/+1 counter on it."] },
-  { key = "the parting of the ways", class = "missing_effect", clauses = ["For each nonland card exiled this way, put a number of time counters on that card equal to its mana value.", "II — Time travel, then time travel.", "III — For each opponent, destroy up to one target artifact that player controls."] },
   { key = "the peregrine dynamo", class = "target_wrong", clauses = ["{1}, {T}: Copy target activated or triggered ability you control from another legendary source that's not a commander."] },
   { key = "the pieces are coming together", class = "dropped_qualifier", clauses = ["Artifact spells you cast this turn cost {2} less to cast."] },
   { key = "the raven's warning", class = "missing_effect", clauses = ["III — You may put a card you own from outside the game on top of your library."] },

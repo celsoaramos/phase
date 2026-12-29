@@ -129786,3 +129786,19 @@ fn put_all_but_n_on_the_bottom_reorders_the_looked_at_cards() {
         }
     ));
 }
+
+/// CR 701.56a: "Time travel, then time travel." (The Parting of the Ways) is two
+/// time travels — "then" before a second keyword action starts a new clause.
+#[test]
+fn time_travel_then_time_travel_is_two_time_travels() {
+    let def = parse_effect_chain("Time travel, then time travel.", AbilityKind::Spell);
+    assert!(matches!(*def.effect, Effect::TimeTravel));
+    let sub = def.sub_ability.as_deref().expect("second time travel");
+    assert!(matches!(*sub.effect, Effect::TimeTravel));
+    assert!(sub.sub_ability.is_none());
+
+    // Control: a lone time travel stays one.
+    let single = parse_effect_chain("Time travel.", AbilityKind::Spell);
+    assert!(matches!(*single.effect, Effect::TimeTravel));
+    assert!(single.sub_ability.is_none());
+}
