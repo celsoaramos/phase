@@ -51616,7 +51616,20 @@ fn try_parse_free_cast_from_zones(lower: &str) -> Option<Effect> {
     // CR 108.3: a "from among <cards> from exile" pool (Ashiok, Nightmare
     // Muse's "face-up cards your opponents own") instead names a qualified
     // exile pool, which narrows every candidate.
-    let (zones, filter) = match parse_free_cast_exile_pool_tail(rest) {
+    let pool = parse_free_cast_exile_pool_tail(rest).or_else(|| {
+        // CR 607.2a + CR 406.6: "cast any number of cards exiled with ~" (Izzet
+        // Chemister) names the source's linked exile ledger, which outlives the
+        // source itself when it is sacrificed to pay for the ability.
+        (
+            tag::<_, _, E>(" exiled"),
+            parse_host_anchored_exiled_cards_tail,
+        )
+            .parse(rest)
+            .ok()
+            .filter(|(after, _)| peek(tag::<_, _, E>(" without paying")).parse(after).is_ok())
+            .map(|_| TargetFilter::ExiledBySource)
+    });
+    let (zones, filter) = match pool {
         Some(pool) => (
             vec![Zone::Exile],
             match filter {

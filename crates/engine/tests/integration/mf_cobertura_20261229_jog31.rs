@@ -138,3 +138,124 @@ fn resolve_all(runner: &mut GameRunner) {
     }
     panic!("the stack never emptied");
 }
+
+// ---------------------------------------------------------------------------
+// Izzet Chemister
+// ---------------------------------------------------------------------------
+
+const IZZET_CHEMISTER: &str = "Haste\n\
+{R}, {T}: Exile target instant or sorcery card from your graveyard.\n\
+{1}{R}, {T}, Sacrifice this creature: Cast any number of cards exiled with this creature \
+without paying their mana costs.";
+
+const DIVINATION: &str = "Draw two cards.";
+
+fn red_mana(count: usize) -> Vec<ManaUnit> {
+    (0..count)
+        .map(|_| ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![]))
+        .collect()
+}
+
+/// Drives prompts until the stack empties, answering a free-cast window with
+/// `pick` and target prompts with the first legal target.
+fn drive(runner: &mut GameRunner, pick: &mut dyn FnMut(&[ObjectId]) -> Option<ObjectId>) {
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => act(runner, GameAction::PassPriority),
+            WaitingFor::CastOffer {
+                kind: CastOfferKind::FreeCastWindow { candidates, .. },
+                ..
+            } => act(
+                runner,
+                GameAction::FreeCastWindowChoice {
+                    selection: pick(&candidates),
+                },
+            ),
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(runner, action);
+            }
+        }
+    }
+    panic!("the stack never emptied");
+}
+
+/// CR 607.2a + CR 406.6: Izzet Chemister — the sacrifice ability casts the cards
+/// the first ability exiled, from the Chemister's own exile ledger, which
+/// survives the Chemister being sacrificed as a cost. A card exiled by anything
+/// else is not offered.
+#[test]
+fn izzet_chemister_casts_the_cards_it_exiled_after_being_sacrificed() {
+    let mut sc = GameScenario::new_n_player(3, 32);
+    sc.at_phase(Phase::PreCombatMain);
+    let chemister = sc
+        .add_creature_from_oracle(P0, "Izzet Chemister", 2, 2, IZZET_CHEMISTER)
+        .id();
+    let divination = sc
+        .add_spell_to_graveyard(P0, "Divination", false)
+        .from_oracle_text(DIVINATION)
+        .id();
+    let other_exile = sc
+        .add_spell_to_exile(P0, "Exilada por outro", true)
+        .from_oracle_text(DIVINATION)
+        .id();
+    sc.with_library_top(P0, &["L1", "L2", "L3"]);
+    sc.with_mana_pool(P0, red_mana(3));
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&chemister)
+        .unwrap()
+        .summoning_sick = false;
+
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: chemister,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    drive(&mut runner, &mut |_| None);
+    assert_eq!(runner.state().objects[&divination].zone, Zone::Exile);
+
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&chemister)
+        .unwrap()
+        .tapped = false;
+    let hand_before = runner.state().players[0].hand.len();
+    let mut offered = Vec::new();
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: chemister,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    drive(&mut runner, &mut |candidates| {
+        offered.push(candidates.to_vec());
+        candidates.iter().copied().find(|id| *id == divination)
+    });
+    assert_eq!(runner.state().objects[&chemister].zone, Zone::Graveyard);
+    let first = offered.first().expect("the cast window opens");
+    assert!(first.contains(&divination), "the card it exiled is offered");
+    assert!(
+        !first.contains(&other_exile),
+        "a card exiled by something else is not offered"
+    );
+    assert_eq!(
+        runner.state().objects[&divination].zone,
+        Zone::Graveyard,
+        "Divination was cast and resolved"
+    );
+    assert_eq!(runner.state().players[0].hand.len(), hand_before + 2);
+    assert_eq!(runner.state().objects[&other_exile].zone, Zone::Exile);
+}
