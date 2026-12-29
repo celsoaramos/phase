@@ -344,6 +344,17 @@ pub fn resolve(
                         id: ability.controller,
                     }),
                 ),
+                // CR 108.3: "its owner" is the source's owner, which never
+                // changes; capture it the same way as the controller. Without a
+                // live source object there is no owner to read, and the
+                // redirection does nothing.
+                DamageRedirectTarget::SourceOwner => (
+                    DamageRedirectTarget::ChosenTarget,
+                    state
+                        .objects
+                        .get(&ability.source_id)
+                        .map(|obj| TargetFilter::SpecificPlayer { id: obj.owner }),
+                ),
                 DamageRedirectTarget::ChosenTarget => {
                     // The redirect target is the LAST declared object slot — the
                     // original-recipient slot (Jade Monolith) is declared first when
@@ -572,6 +583,11 @@ pub(crate) fn resolve_redirect_recipient(
             .objects
             .get(&replacement_host_id)
             .map(|obj| TargetRef::Player(obj.controller)),
+        // CR 108.3: the replacement host's owner.
+        DamageRedirectTarget::SourceOwner => state
+            .objects
+            .get(&replacement_host_id)
+            .map(|obj| TargetRef::Player(obj.owner)),
         // CR 614.9: this authority follows the source of the prospective damage,
         // not the object carrying the replacement effect. CR 609.7a/b retain
         // the selected source identity and recheck its live properties.

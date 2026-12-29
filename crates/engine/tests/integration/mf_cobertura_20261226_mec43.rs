@@ -12119,3 +12119,115 @@ fn hazduhr_with_x_zero_redirects_nothing() {
     assert_eq!(state.objects[&hazduhr].damage_marked, 0);
     assert_eq!(state.objects[&white].damage_marked, 3);
 }
+
+const PERSONAL_INCARNATION: &str = "{0}: The next 1 damage that would be dealt to this creature this turn is dealt to its owner instead. Only this creature's owner may activate this ability.\nWhen this creature dies, its owner loses half their life, rounded up.";
+
+/// Personal Incarnation (6/6) owned by P0 but controlled by P1, three players,
+/// plus P0's free "deal 3 damage" and "destroy" spells.
+fn personal_incarnation_board() -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    let mut sc = GameScenario::new_n_player(3, 20);
+    sc.at_phase(Phase::PreCombatMain);
+    let avatar = sc
+        .add_creature_from_oracle(P0, "Personal Incarnation", 6, 6, PERSONAL_INCARNATION)
+        .id();
+    let shock = sc
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Probe Shock",
+            true,
+            "This spell deals 3 damage to target creature.",
+        )
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let blade = sc
+        .add_spell_to_hand_from_oracle(P0, "Doom Blade", true, DOOM_BLADE)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&avatar)
+        .unwrap()
+        .controller = P1;
+    engine::game::layers::flush_layers(runner.state_mut());
+    (runner, avatar, shock, blade)
+}
+
+fn activate_as(
+    runner: &mut GameRunner,
+    player: engine::types::player::PlayerId,
+    source: ObjectId,
+) -> Result<(), String> {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    let st = runner.state_mut();
+    st.priority_player = player;
+    st.waiting_for = WaitingFor::Priority { player };
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .map(|_| ())
+        .map_err(|e| format!("{e:?}"))
+}
+
+/// CR 602.2 + CR 108.3 + CR 614.9: only the owner may activate it, even while
+/// an opponent controls it, and the next 1 damage to it goes to the owner.
+#[test]
+fn personal_incarnation_owner_activates_and_takes_the_next_damage() {
+    let (mut runner, avatar, shock, _) = personal_incarnation_board();
+    assert!(
+        activate_as(&mut runner, P1, avatar).is_err(),
+        "the controller who does not own it may not activate it"
+    );
+    activate_as(&mut runner, P0, avatar).expect("the owner activates");
+    runner.resolve_top();
+    runner.cast(shock).target_objects(&[avatar]).resolve();
+    let st = runner.state();
+    assert_eq!(st.players[0].life, 19, "the owner takes the next 1 damage");
+    assert_eq!(st.players[1].life, 20, "the controller takes none");
+    assert_eq!(st.objects[&avatar].damage_marked, 2);
+}
+
+#[test]
+fn without_activation_personal_incarnation_keeps_all_the_damage() {
+    // Control: no activation, the 3 damage stays on the creature.
+    let (mut runner, avatar, shock, _) = personal_incarnation_board();
+    runner.cast(shock).target_objects(&[avatar]).resolve();
+    let st = runner.state();
+    assert_eq!(st.players[0].life, 20);
+    assert_eq!(st.objects[&avatar].damage_marked, 3);
+}
+
+/// CR 107.1a: when it dies, its owner (not its controller) loses half their
+/// life, rounded up — 15 life loses 8.
+#[test]
+fn personal_incarnation_dying_costs_its_owner_half_their_life() {
+    let (mut runner, avatar, _, blade) = personal_incarnation_board();
+    runner.state_mut().players[0].life = 15;
+    runner.cast(blade).target_objects(&[avatar]).resolve();
+    while !runner.state().stack.is_empty() {
+        runner.resolve_top();
+    }
+    let st = runner.state();
+    assert_eq!(st.objects[&avatar].zone, Zone::Graveyard);
+    assert_eq!(st.players[0].life, 7, "the owner loses 8 of 15");
+    assert_eq!(st.players[1].life, 20, "the controller loses nothing");
+}
+
+#[test]
+fn personal_incarnation_reads_without_gaps() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Personal Incarnation",
+            &[],
+            &["Creature"],
+            &["Avatar", "Incarnation"],
+            PERSONAL_INCARNATION
+        ),
+        Vec::<String>::new()
+    );
+}

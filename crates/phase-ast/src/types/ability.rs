@@ -3109,6 +3109,11 @@ pub enum DamageRedirectTarget {
     /// captured at resolution. Outside that normalization, the live recipient
     /// resolver reads the replacement host's current controller.
     Controller,
+    /// CR 108.3 + CR 614.9: "...to its owner instead" — the owner of the
+    /// creating ability's source (Personal Incarnation). Ownership never
+    /// changes, so a resolving instruction captures it like `Controller`; the
+    /// live recipient resolver reads the replacement host's owner.
+    SourceOwner,
     /// "...to its/that source's/that spell's controller instead" — the
     /// prospective damage source's controller, read when the damage event is
     /// replaced (Mirror Strike, Reverberation, Reflect Damage). This is distinct

@@ -35901,7 +35901,13 @@ pub(crate) fn player_may_begin_activating(
                     })
                 })
         }),
-        // Activator permission is only modeled for controller / all / opponent today.
+        // CR 602.2 + CR 108.3: "Only ~'s owner may activate this ability"
+        // (Personal Incarnation) admits the source's owner, whoever controls it.
+        Some(PlayerFilter::SourceOwner) => source
+            .and_then(|source| state.objects.get(&source))
+            .is_some_and(|obj| obj.owner == player),
+        // Activator permission is only modeled for controller / all / opponent /
+        // defending player / source owner today.
         Some(_) => player == source_controller,
     }
 }

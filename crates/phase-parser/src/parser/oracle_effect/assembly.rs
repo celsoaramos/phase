@@ -90,10 +90,11 @@ use super::{
     attach_alt_cost_to_prior_cast_from_zone, attach_mana_retention_to_prior_mana,
     attach_mana_spend_permission_to_prior_cast_grant, attach_perpetual_keyword_grants,
     attach_repeat_process_keywords, attach_same_is_true_keywords,
-    bind_anaphoric_damage_subject_keep_recipient, collapse_ephemeral_color_choice_mana,
-    contains_explicit_tracked_set_pronoun, contains_implicit_tracked_set_pronoun,
-    def_is_bare_private_peek, def_is_damage_dealer, def_is_dig_look, def_is_dig_or_mill,
-    def_is_generic_effect_head, def_is_keyword_counter_placement, def_is_perpetual_keyword_grant,
+    bind_anaphoric_damage_subject_keep_recipient, bind_life_loss_possessive_to_recipient,
+    collapse_ephemeral_color_choice_mana, contains_explicit_tracked_set_pronoun,
+    contains_implicit_tracked_set_pronoun, def_is_bare_private_peek, def_is_damage_dealer,
+    def_is_dig_look, def_is_dig_or_mill, def_is_generic_effect_head,
+    def_is_keyword_counter_placement, def_is_perpetual_keyword_grant,
     demote_unbindable_batch_aggregate, draw_object_count_filter, fold_cast_copy_of_card_defs,
     has_explicit_player_target, inject_chosen_card_type_choice_grant,
     inject_chosen_color_choice_grant, inject_printed_color_choice_filter,
@@ -6094,6 +6095,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     if matches!(ir.player_scope_rewrite, PlayerScopeRewrite::Apply) {
         apply_player_scope_rewrites(&mut result);
     }
+    bind_life_loss_possessive_to_recipient(&mut result);
 
     // CR 107.1a: Apply the chain-level rounding annotation (captured above)
     // to every DivideRounded in the built tree. No-op when the sentence was

@@ -59223,50 +59223,90 @@ pub(crate) fn rewrite_player_quantity_refs_to_source_chosen(def: &mut AbilityDef
     }
 }
 
-pub(crate) fn rewrite_event_player_quantity_refs_to_scoped(def: &mut AbilityDefinition) {
-    use crate::types::ability::{CountBinding, CountScope, PlayerScope, QuantityRef, ZoneRef};
-
-    fn rewrite_ref(qty: &mut QuantityRef) {
-        match qty {
-            QuantityRef::LifeTotal { player }
-            | QuantityRef::HandSize { player }
-            | QuantityRef::LifeLost { player, .. }
-            | QuantityRef::LifeGainedThisTurn { player }
-            | QuantityRef::PartySize { player }
-                if *player == PlayerScope::Target =>
-            {
-                *player = PlayerScope::ScopedPlayer;
-            }
-            // CR 115.1 + CR 601.2c: rebind only anaphoric counts ("their …").
-            // An explicit "target player's/opponent's …" count declares its
-            // own announcement and must survive for the slot machinery.
-            QuantityRef::TargetZoneCardCount { zone, binding, .. }
-                if *binding == CountBinding::Anaphoric =>
-            {
-                match zone {
-                    ZoneRef::Hand => {
-                        *qty = QuantityRef::HandSize {
-                            player: PlayerScope::ScopedPlayer,
-                        }
-                    }
-                    ZoneRef::Library | ZoneRef::Graveyard => {
-                        *qty = QuantityRef::ZoneCardCount {
-                            zone: zone.clone(),
-                            card_types: Vec::new(),
-                            scope: CountScope::ScopedPlayer,
-                            filter: None,
-                        };
-                    }
-                    // No scoped-player equivalent for exile counts; leave as-is.
-                    ZoneRef::Exile => {}
-                }
-            }
-            _ => {}
-        }
+/// CR 119.3 + CR 608.2c: a life loss whose recipient is a player named by
+/// context rather than by a target — "its owner loses half their life"
+/// (Personal Incarnation), "its controller …", "that player …", "defending
+/// player …" — reads its "their" possessive as that same recipient. The generic
+/// possessive parser emits the targeting reading (`PlayerScope::Target`), which
+/// finds no player target here and resolves to 0; rebind it to
+/// `PlayerScope::ScopedPlayer`, which the life-loss resolver binds to the
+/// recipient (`effects::life::loss_amount`).
+pub(crate) fn bind_life_loss_possessive_to_recipient(def: &mut AbilityDefinition) {
+    if let Effect::LoseLife {
+        amount,
+        target:
+            Some(
+                TargetFilter::ParentTargetOwner
+                | TargetFilter::ParentTargetController
+                | TargetFilter::TriggeringPlayer
+                | TargetFilter::DefendingPlayer { .. },
+            ),
+    } = &mut *def.effect
+    {
+        each_quantity_ref_mut(amount, &mut rebind_anaphoric_player_ref_to_scoped);
     }
+    if let Effect::CreateDelayedTrigger {
+        effect: delayed, ..
+    } = &mut *def.effect
+    {
+        bind_life_loss_possessive_to_recipient(delayed);
+    }
+    if let Some(sub) = def.sub_ability.as_mut() {
+        bind_life_loss_possessive_to_recipient(sub);
+    }
+    if let Some(else_branch) = def.else_ability.as_mut() {
+        bind_life_loss_possessive_to_recipient(else_branch);
+    }
+    for mode_ability in &mut def.mode_abilities {
+        bind_life_loss_possessive_to_recipient(mode_ability);
+    }
+}
 
+/// CR 608.2c: rebind an anaphoric player quantity ("their life", "their
+/// hand") from the targeting reading to the scoped player.
+fn rebind_anaphoric_player_ref_to_scoped(qty: &mut QuantityRef) {
+    use crate::types::ability::{CountBinding, CountScope, PlayerScope, ZoneRef};
+    match qty {
+        QuantityRef::LifeTotal { player }
+        | QuantityRef::HandSize { player }
+        | QuantityRef::LifeLost { player, .. }
+        | QuantityRef::LifeGainedThisTurn { player }
+        | QuantityRef::PartySize { player }
+            if *player == PlayerScope::Target =>
+        {
+            *player = PlayerScope::ScopedPlayer;
+        }
+        // CR 115.1 + CR 601.2c: rebind only anaphoric counts ("their …").
+        // An explicit "target player's/opponent's …" count declares its
+        // own announcement and must survive for the slot machinery.
+        QuantityRef::TargetZoneCardCount { zone, binding, .. }
+            if *binding == CountBinding::Anaphoric =>
+        {
+            match zone {
+                ZoneRef::Hand => {
+                    *qty = QuantityRef::HandSize {
+                        player: PlayerScope::ScopedPlayer,
+                    }
+                }
+                ZoneRef::Library | ZoneRef::Graveyard => {
+                    *qty = QuantityRef::ZoneCardCount {
+                        zone: zone.clone(),
+                        card_types: Vec::new(),
+                        scope: CountScope::ScopedPlayer,
+                        filter: None,
+                    };
+                }
+                // No scoped-player equivalent for exile counts; leave as-is.
+                ZoneRef::Exile => {}
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn rewrite_event_player_quantity_refs_to_scoped(def: &mut AbilityDefinition) {
     each_quantity_expr_mut(&mut def.effect, &mut |expr| {
-        each_quantity_ref_mut(expr, &mut rewrite_ref)
+        each_quantity_ref_mut(expr, &mut rebind_anaphoric_player_ref_to_scoped)
     });
     if let Some(sub) = def.sub_ability.as_mut() {
         rewrite_event_player_quantity_refs_to_scoped(sub);

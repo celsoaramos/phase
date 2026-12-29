@@ -12468,6 +12468,7 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str, ctx: &ParseContext) 
             // `parse_continuous_all_damage_redirect` is where that recipient
             // lives, and it likewise declares no slot.
             DamageRedirectTarget::Controller
+            | DamageRedirectTarget::SourceOwner
             | DamageRedirectTarget::DamageSourceController
             | DamageRedirectTarget::DamageSource
             | DamageRedirectTarget::SourceObject
@@ -13331,19 +13332,27 @@ fn parse_oneshot_next_n_damage_to_self_redirect(norm_lower: &str) -> Option<Effe
     // CR 614.9 + CR 115.4: an "any target" recipient may be a player, creature,
     // planeswalker or battle; the domain is enforced by the targeting authority
     // (ability_utils::effect_slot_denotes_damage_any_target).
-    let (rest, redirect_object_filter) = alt((
-        value(
-            inject_controller(
-                TargetFilter::Typed(TypedFilter::creature()),
-                ControllerRef::You,
-            ),
-            tag::<_, _, OracleError<'_>>("target creature you control"),
+    // CR 108.3 + CR 614.9: or the source's owner ("its owner" — Personal
+    // Incarnation), a player read off the source that surfaces no slot.
+    let (rest, (redirect_to, redirect_object_filter)) = alt((
+        map(
+            alt((
+                value(
+                    inject_controller(
+                        TargetFilter::Typed(TypedFilter::creature()),
+                        ControllerRef::You,
+                    ),
+                    tag::<_, _, OracleError<'_>>("target creature you control"),
+                ),
+                value(
+                    TargetFilter::Typed(TypedFilter::creature()),
+                    tag("target creature"),
+                ),
+                value(TargetFilter::Any, tag("any target")),
+            )),
+            |filter| (DamageRedirectTarget::ChosenTarget, Some(filter)),
         ),
-        value(
-            TargetFilter::Typed(TypedFilter::creature()),
-            tag("target creature"),
-        ),
-        value(TargetFilter::Any, tag("any target")),
+        value((DamageRedirectTarget::SourceOwner, None), tag("its owner")),
     ))
     .parse(rest)
     .ok()?;
@@ -13359,10 +13368,10 @@ fn parse_oneshot_next_n_damage_to_self_redirect(norm_lower: &str) -> Option<Effe
         combat_scope: None,
         target_filter: None,
         modification: None,
-        redirect_to: Some(DamageRedirectTarget::ChosenTarget),
+        redirect_to: Some(redirect_to),
         redirect_amount: Some(redirect_amount),
         redirect_amount_dynamic,
-        redirect_object_filter: Some(redirect_object_filter),
+        redirect_object_filter,
         recipient_object_filter: Some(recipient),
         // CR 615.7: a depleting "next N damage" shield is spent as it depletes.
         redirect_lifetime: RedirectionLifetime::OneOpportunity,
@@ -44733,6 +44742,29 @@ mod snapshot_tests {
             .is_none(),
             "an itself tail without a captured source must decline"
         );
+    }
+
+    /// CR 108.3 + CR 614.9: "…is dealt to its owner instead" redirects to the
+    /// source's owner and declares no redirect slot (Personal Incarnation).
+    #[test]
+    fn next_n_self_redirect_to_its_owner() {
+        let Some(Effect::CreateDamageReplacement {
+            redirect_to,
+            redirect_object_filter,
+            recipient_object_filter,
+            redirect_amount,
+            ..
+        }) = parse_oneshot_damage_replacement(
+            "the next 1 damage that would be dealt to ~ this turn is dealt to its owner instead.",
+            &ParseContext::default(),
+        )
+        else {
+            panic!("must parse");
+        };
+        assert_eq!(redirect_to, Some(DamageRedirectTarget::SourceOwner));
+        assert_eq!(redirect_object_filter, None);
+        assert_eq!(recipient_object_filter, Some(TargetFilter::SelfRef));
+        assert_eq!(redirect_amount, Some(PreventionAmount::Next(1)));
     }
 
     /// CR 614.9 + CR 107.3a: the passive next-N redirection with the announced
