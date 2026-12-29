@@ -11327,3 +11327,219 @@ fn karplusan_minotaur_has_no_coverage_gaps() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+const SHARED_FATE: &str = "If a player would draw a card, that player exiles the top card of one of their opponents' libraries face down instead.\nEach player may look at cards they exiled with this enchantment, and they may play lands and cast spells from among those cards.";
+
+/// Three players: P0 controls Shared Fate and a "{T}: Target player draws a
+/// card." artifact; each player's library holds a land card on top. P0 makes
+/// `drawer` draw, and the drawer's opponent choice is answered with `chosen`.
+/// Returns the runner, the top cards `[P0, P1, P2]`, and the choice prompt as
+/// `(chooser, options)`.
+fn shared_fate_draw(
+    drawer: engine::types::player::PlayerId,
+    chosen: engine::types::player::PlayerId,
+) -> (
+    GameRunner,
+    [ObjectId; 3],
+    (engine::types::player::PlayerId, Vec<String>),
+) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::card_type::CoreType;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 31);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_enchantment_from_oracle(P0, "Shared Fate", SHARED_FATE);
+    let peek = sc
+        .add_artifact_from_oracle(P0, "Peeking Lens", "{T}: Target player draws a card.")
+        .id();
+    let tops = [
+        sc.add_card_to_library_top(P0, "Fate Plains"),
+        sc.add_card_to_library_top(P1, "Fate Island"),
+        sc.add_card_to_library_top(PlayerId(2), "Fate Swamp"),
+    ];
+    let mut runner = sc.build();
+    for id in tops {
+        let obj = runner.state_mut().objects.get_mut(&id).unwrap();
+        obj.card_types.core_types.push(CoreType::Land);
+        obj.base_card_types = obj.card_types.clone();
+    }
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: peek,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the draw ability can be activated");
+    let mut prompt = None;
+    for _ in 0..30 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Player(drawer)),
+            },
+            WaitingFor::NamedChoice {
+                player, options, ..
+            } => {
+                assert!(prompt.is_none(), "one opponent choice per draw");
+                prompt = Some((player, options));
+                GameAction::ChooseOption {
+                    choice: chosen.0.to_string(),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("act");
+    }
+    (
+        runner,
+        tops,
+        prompt.expect("the drawing player chooses an opponent"),
+    )
+}
+
+fn can_play_land_now(runner: &GameRunner, land: ObjectId) -> bool {
+    use engine::types::actions::GameAction;
+    engine::ai_support::legal_actions(runner.state())
+        .iter()
+        .any(
+            |action| matches!(action, GameAction::PlayLand { object_id, .. } if *object_id == land),
+        )
+}
+
+fn seen_name(runner: &GameRunner, viewer: engine::types::player::PlayerId, id: ObjectId) -> String {
+    engine::game::visibility::filter_state_for_viewer(runner.state(), viewer).objects[&id]
+        .name
+        .clone()
+}
+
+/// CR 121.6 + CR 614.6 + CR 608.2d + CR 102.3: an opponent's draw is replaced:
+/// that player chooses one of THEIR opponents (Shared Fate's controller
+/// included) and exiles the top card of that player's library face down. The
+/// card is recorded as exiled by the drawing player (CR 406.6), so only they
+/// may look at it (CR 406.3) and play it — not Shared Fate's controller.
+#[test]
+fn shared_fate_opponent_draw_exiles_a_chosen_opponents_top_card_face_down() {
+    use engine::types::player::PlayerId;
+    let p2 = PlayerId(2);
+    let (runner, [p0_top, p1_top, p2_top], (chooser, mut options)) = shared_fate_draw(P1, p2);
+    options.sort();
+    assert_eq!(chooser, P1, "the drawing player makes the choice");
+    assert_eq!(
+        options,
+        vec!["0".to_string(), "2".to_string()],
+        "CR 102.3: the drawing player's opponents"
+    );
+    let state = runner.state();
+    let card = &state.objects[&p2_top];
+    assert_eq!(
+        card.zone,
+        Zone::Exile,
+        "the chosen opponent's top card is exiled"
+    );
+    assert!(card.face_down, "CR 406.3: exiled face down");
+    assert_eq!(card.exiled_by, Some(P1), "the drawing player exiled it");
+    assert_eq!(
+        state.objects[&p1_top].zone,
+        Zone::Library,
+        "the draw never happened"
+    );
+    assert_eq!(
+        state.objects[&p0_top].zone,
+        Zone::Library,
+        "no other library is touched"
+    );
+    assert_eq!(
+        seen_name(&runner, P1, p2_top),
+        "Fate Swamp",
+        "its exiler may look at it"
+    );
+    assert_ne!(seen_name(&runner, P0, p2_top), "Fate Swamp");
+    assert_ne!(seen_name(&runner, p2, p2_top), "Fate Swamp");
+    assert!(
+        !can_play_land_now(&runner, p2_top),
+        "Shared Fate's controller may not play a card another player exiled"
+    );
+}
+
+/// CR 121.6 + CR 305.1 + CR 406.3a: the controller's own draw is replaced the
+/// same way, and the controller may play the face-down land they exiled from
+/// an opponent's library; it enters the battlefield face up under their
+/// control.
+#[test]
+fn shared_fate_controller_plays_the_land_they_exiled_from_an_opponent() {
+    use engine::types::actions::GameAction;
+    let (mut runner, [p0_top, p1_top, _], (chooser, mut options)) = shared_fate_draw(P0, P1);
+    options.sort();
+    assert_eq!(chooser, P0);
+    assert_eq!(options, vec!["1".to_string(), "2".to_string()]);
+    assert_eq!(runner.state().objects[&p0_top].zone, Zone::Library);
+    assert_eq!(runner.state().objects[&p1_top].exiled_by, Some(P0));
+    assert_eq!(seen_name(&runner, P0, p1_top), "Fate Island");
+    assert_ne!(seen_name(&runner, P1, p1_top), "Fate Island");
+    assert!(can_play_land_now(&runner, p1_top));
+    let card_id = runner.state().objects[&p1_top].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: p1_top,
+            card_id,
+        })
+        .expect("the exiled land can be played");
+    let land = &runner.state().objects[&p1_top];
+    assert_eq!(land.zone, Zone::Battlefield);
+    assert_eq!(land.controller, P0);
+    assert!(!land.face_down, "it is played face up");
+}
+
+#[test]
+fn shared_fate_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Shared Fate", &[], &["Enchantment"], &[], SHARED_FATE);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+/// The turn's draw goes through the same replacement: the active player picks
+/// which opponent's library to exile from, and the rest of the replacement
+/// (the exile) runs after that choice.
+#[test]
+fn shared_fate_replaces_the_draw_step_draw() {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 31);
+    sc.at_phase(Phase::Upkeep);
+    sc.add_enchantment_from_oracle(P0, "Shared Fate", SHARED_FATE);
+    let own_top = sc.add_card_to_library_top(P0, "Fate Plains");
+    let chosen_top = sc.add_card_to_library_top(P1, "Fate Island");
+    let other_top = sc.add_card_to_library_top(PlayerId(2), "Fate Swamp");
+    let mut runner = sc.build();
+    let hand_before = runner.state().players[0].hand.len();
+    let mut chooser = None;
+    for _ in 0..12 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::NamedChoice { player, .. } => {
+                chooser = Some(player);
+                GameAction::ChooseOption {
+                    choice: "1".to_string(),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().phase == Phase::PreCombatMain => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("act");
+    }
+    let state = runner.state();
+    assert_eq!(chooser, Some(P0), "the drawing player chooses the opponent");
+    assert_eq!(state.objects[&chosen_top].zone, Zone::Exile);
+    assert!(state.objects[&chosen_top].face_down);
+    assert_eq!(state.objects[&chosen_top].exiled_by, Some(P0));
+    assert_eq!(
+        state.objects[&own_top].zone,
+        Zone::Library,
+        "no card is drawn"
+    );
+    assert_eq!(state.objects[&other_top].zone, Zone::Library);
+    assert_eq!(state.players[0].hand.len(), hand_before);
+}

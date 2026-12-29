@@ -20296,6 +20296,8 @@ fn rewrite_draw_replacement_execute_referents(def: &mut AbilityDefinition, text:
     rewrite_reveal_top_player_to_post_replacement_target(def);
     rewrite_replacement_event_recipient_to_post_replacement_target(def);
     rewrite_draw_replacement_card_to_last_revealed(def);
+    // Last: its "that player" stays `ScopedPlayer` (see the function).
+    rewrite_exile_top_of_chosen_opponent_library(def, text);
 }
 
 /// CR 614.6 + CR 608.2c: in a draw-replacement chain, "put that card / put it
@@ -20361,6 +20363,97 @@ fn rewrite_exile_would_be_drawn_card_to_exile_top(def: &mut AbilityDefinition, t
         face_down: false,
         actor,
     };
+}
+
+/// CR 121.6 + CR 614.6 + CR 608.2d: "that player exiles the top card of one of
+/// their opponents' libraries face down instead" (Shared Fate) — the substitute
+/// names a library by a choice made while it is carried out: the exiling player
+/// chooses one of their opponents (CR 102.3), then exiles the top card of that
+/// player's library. Lowered to `Choose { Opponent }` by the exiling player
+/// followed by `ExileTop` from the chosen player's library, performed by the
+/// exiling player so the card is recorded as the one they exiled (CR 406.6).
+///
+/// The subject and the possessive name the same player: "that player" / "they"
+/// with "their opponents'" is the replaced draw's player (`ScopedPlayer`, which
+/// falls back to the controller when the drawer is "you"); "you" or a bare
+/// imperative with "your opponents'" is the controller. Any other text, or a
+/// head followed by more clauses, is left to the generic lowering.
+///
+/// Runs after the event-recipient rewrite: the choice parks the chain on a
+/// prompt, after which the replaced event's target is no longer resident, so
+/// both the chooser and the exiling player read the scoped player the
+/// continuation carries for the whole chain (CR 109.5).
+fn rewrite_exile_top_of_chosen_opponent_library(def: &mut AbilityDefinition, text: &str) {
+    if def.sub_ability.is_some() {
+        return;
+    }
+    let lower = text.to_lowercase();
+    let Some((chooser, actor, face_down)) =
+        nom_parse_lower(&lower, parse_exile_top_of_chosen_opponent_library)
+    else {
+        return;
+    };
+    let mut exile = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::ExileTop {
+            player: TargetFilter::Typed(
+                TypedFilter::default().controller(ControllerRef::ChosenPlayer { index: 0 }),
+            ),
+            count: QuantityExpr::Fixed { value: 1 },
+            position: LibraryPosition::Top,
+            face_down,
+            actor,
+        },
+    );
+    exile.sub_link = SubAbilityLink::SequentialSibling;
+    *def = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::Choose {
+            choice_type: ChoiceType::Opponent {
+                restriction: None,
+                distinctness: crate::types::ability::PlayerChoiceDistinctness::Independent,
+            },
+            chooser,
+            persist: false,
+            selection: crate::types::ability::TargetSelectionMode::Chosen,
+        },
+    )
+    .sub_ability(exile);
+}
+
+/// CR 608.2c + CR 608.2d: the whole "<subject> exile(s) the top card of one of
+/// <possessive> opponents' libraries [face down][ instead][.]" head. Returns
+/// who chooses the opponent, who performs the exile, and whether the card is
+/// exiled face down (CR 406.3).
+fn parse_exile_top_of_chosen_opponent_library(
+    input: &str,
+) -> OracleResult<'_, (ControllerRef, LibraryInstructionActor, bool)> {
+    let (input, (chooser, actor)) = alt((
+        value(
+            (
+                ControllerRef::ScopedPlayer,
+                LibraryInstructionActor::Player {
+                    player: TargetFilter::ScopedPlayer,
+                },
+            ),
+            terminated(
+                alt((tag("that player exiles "), tag("they exile "))),
+                pair(tag("the top card of one of "), tag("their")),
+            ),
+        ),
+        value(
+            (ControllerRef::You, LibraryInstructionActor::Controller),
+            terminated(
+                alt((tag("you exile "), tag("exile "))),
+                pair(tag("the top card of one of "), tag("your")),
+            ),
+        ),
+    ))
+    .parse(input)?;
+    let (input, _) = tag(" opponents' libraries").parse(input)?;
+    let (input, face_down) = map(opt(tag(" face down")), |face| face.is_some()).parse(input)?;
+    let (input, _) = (opt(tag(" instead")), opt(tag(".")), eof).parse(input)?;
+    Ok((input, (chooser, actor, face_down)))
 }
 
 /// CR 608.2c: the subject of a draw-replacement "exile(s) …" head, as the
