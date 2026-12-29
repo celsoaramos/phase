@@ -1922,6 +1922,11 @@ pub(crate) enum TargetedImperativeAst {
         /// it the count collapsed to one and only a single creature could be
         /// chosen (issue #6205). Mirrors the same field on `Tap`/`Untap`.
         multi_target: Option<MultiTargetSpec>,
+        /// CR 608.2c + CR 608.2d: an untargeted object chosen as the effect
+        /// resolves ("gains control of one of those lands of their choice") —
+        /// the controller picks `selection` objects of `target`, then gains
+        /// control of them. `None` for the targeted and mass forms.
+        selection: Option<crate::types::ability::ObjectSelectionCardinality>,
     },
     ControlNextTurn {
         target: TargetFilter,

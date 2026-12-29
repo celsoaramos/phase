@@ -5773,7 +5773,7 @@ mod live_quantity_targeting_tests {
             }
         );
         assert_ineligible_on_root_and_fixed_child!("repeat_until", |node: &mut ResolvedAbility| {
-            node.repeat_until = Some(RepeatContinuation::ControllerChoice);
+            node.repeat_until = Some(RepeatContinuation::PlayerChoice { decider: None });
         });
         assert_ineligible_on_root_and_fixed_child!(
             "replacement_applied",

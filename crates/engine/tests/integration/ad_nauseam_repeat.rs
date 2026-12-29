@@ -35,7 +35,7 @@ use engine::types::zones::Zone;
 const AD_NAUSEAM_ORACLE: &str = "Reveal the top card of your library and put that card into your hand. You lose life equal to its mana value. You may repeat this process any number of times.";
 
 /// Parse Ad Nauseam's spell ability, asserting the parsed ROOT ability carries
-/// the `ControllerChoice` repeat continuation (the "any number of times" loop).
+/// the `PlayerChoice` repeat continuation (the "any number of times" loop).
 fn ad_nauseam_def() -> engine::types::ability::AbilityDefinition {
     let parsed = parse_oracle_text(
         AD_NAUSEAM_ORACLE,
@@ -52,9 +52,9 @@ fn ad_nauseam_def() -> engine::types::ability::AbilityDefinition {
     assert!(
         matches!(
             def.repeat_until,
-            Some(engine::types::ability::RepeatContinuation::ControllerChoice)
+            Some(engine::types::ability::RepeatContinuation::PlayerChoice { .. })
         ),
-        "precondition: parsed ability carries a ControllerChoice repeat, got {:?}",
+        "precondition: parsed ability carries a PlayerChoice repeat, got {:?}",
         def.repeat_until
     );
     def

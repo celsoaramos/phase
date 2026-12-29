@@ -321,6 +321,40 @@ fn fixed_total_mana_value_budget_reads_a_literal_bound() {
     );
 }
 
+/// CR 608.2c + CR 608.2d: "with different <qualities>" after a keep's filter
+/// restricts the kept set (no two kept cards share a named quality), and the
+/// dig keeps it as its constraint on an up-to keep.
+#[test]
+fn distinct_qualities_budget_restricts_the_dig_keep() {
+    let different = |qualities| ChooseFromZoneConstraint::SharesQualities {
+        qualities,
+        relation: crate::types::ability::SharedQualityRelation::DoesNotShare,
+    };
+    use crate::types::ability::SharedQuality;
+    assert_eq!(
+        super::search::parse_distinct_qualities_budget("with different powers from among them"),
+        Ok((" from among them", different(vec![SharedQuality::Power])))
+    );
+    assert_eq!(
+        super::search::parse_distinct_qualities_budget("with different names"),
+        Ok(("", different(vec![SharedQuality::Name])))
+    );
+    assert!(super::search::parse_distinct_qualities_budget("with total power 4").is_err());
+
+    let def = parse_effect_chain(
+        "Reveal the top X cards of your library, where X is its power. Put any number of creature and/or Vehicle cards with different powers from among them into your hand. Put the rest on the bottom of your library in a random order.",
+        AbilityKind::Spell,
+    );
+    let Effect::Dig {
+        up_to, constraint, ..
+    } = &*def.effect
+    else {
+        panic!("expected a dig, got {:?}", def.effect);
+    };
+    assert!(*up_to);
+    assert_eq!(constraint, &Some(different(vec![SharedQuality::Power])));
+}
+
 /// CR 202.3 + CR 608.2h: the dig budget may name a game-state quantity —
 /// Smelting Vat's "less than or equal to the sacrificed artifact's mana value"
 /// is an LE bound on the cost-paid object's mana value, fixed at resolution.
@@ -45387,7 +45421,8 @@ fn crackling_doom_sacrifice_preserves_greatest_power_filter() {
         panic!("expected typed creature filter, got {0:?}", target);
     };
     assert!(type_filters.contains(&TypeFilter::Creature));
-    assert_eq!(controller, &Some(ControllerRef::You));
+    // CR 109.5: the creature is one of "that player's" creatures.
+    assert_eq!(controller, &Some(ControllerRef::ScopedPlayer));
     let superlative = properties
         .iter()
         .find_map(|prop| match prop {
@@ -72210,7 +72245,7 @@ fn plural_anaphor_attachment_after_mass_control_attaches_the_tracked_set() {
         .sub_ability
         .as_deref()
         .expect("the gain-control clause must follow the bounce");
-    let Effect::GainControlAll { target } = &*gain.effect else {
+    let Effect::GainControlAll { target, .. } = &*gain.effect else {
         panic!(
             "the gain-control clause must lower to GainControlAll with its declared-slot \
              attachment prop, got {:?}",
@@ -74913,7 +74948,7 @@ fn each_player_gains_control_of_creatures_they_own_parses_with_ownership() {
     // (effects/mod.rs sets `ability.controller = scoped_player` per player),
     // each player gains control of the creatures matching the ScopedPlayer
     // ownership filter — i.e. their own — which is what Homeward Path does.
-    let Effect::GainControlAll { target } = &*def.effect else {
+    let Effect::GainControlAll { target, .. } = &*def.effect else {
         panic!("expected GainControlAll, got {:#?}", def.effect);
     };
 
@@ -75438,7 +75473,7 @@ fn repeat_process_directive_you_may_stays_controller_choice() {
     assert!(matches!(
         try_parse_repeat_process_directive("you may repeat this process", &mut ctx),
         Some(RepeatProcessOutcome::Continuation(
-            RepeatContinuation::ControllerChoice
+            RepeatContinuation::PlayerChoice { decider: None }
         ))
     ));
 }
@@ -78130,6 +78165,7 @@ fn hot_pursuit_building_blocks_lower_typed() {
     );
     let Effect::GainControlAll {
         target: TargetFilter::Or { filters },
+        ..
     } = &*chain.effect
     else {
         panic!("{:?}", chain.effect);
@@ -104482,7 +104518,7 @@ fn attached_to_mass_leg_unbound_referent_fails_closed() {
         .into_iter()
         .find(|d| matches!(&*d.effect, Effect::GainControlAll { .. }))
         .unwrap_or_else(|| panic!("expected GainControlAll, got {def:#?}"));
-    let Effect::GainControlAll { target } = &*gain.effect else {
+    let Effect::GainControlAll { target, .. } = &*gain.effect else {
         unreachable!()
     };
     assert_eq!(
@@ -104785,7 +104821,7 @@ fn p6_d2_binds_declared_slot_and_gauntlets_declines() {
             .into_iter()
             .find(|d| matches!(&*d.effect, Effect::GainControlAll { .. }))
             .unwrap_or_else(|| panic!("{name}: expected GainControlAll, got {def:#?}"));
-        let Effect::GainControlAll { target } = &*gain.effect else {
+        let Effect::GainControlAll { target, .. } = &*gain.effect else {
             unreachable!()
         };
         assert_eq!(
@@ -105495,9 +105531,66 @@ fn repeat_process_directive_conditional_or_uncapped_is_not_a_counted_repeat() {
     assert!(matches!(
         try_parse_repeat_process_directive("you may repeat this process", &mut ctx),
         Some(RepeatProcessOutcome::Continuation(
-            RepeatContinuation::ControllerChoice
+            RepeatContinuation::PlayerChoice { decider: None }
         ))
     ));
+}
+
+/// CR 107.1c + CR 608.2d: the subject of "may" decides each repetition. A
+/// targeted player named by the directive ("That opponent may repeat this
+/// process as many times as they choose" — Trade Secrets) is the decider; the
+/// controller's own "may" names none. "As many times as <they> choose" is the
+/// uncapped decision.
+#[test]
+fn repeat_directive_reads_the_deciding_player() {
+    let mut ctx = ParseContext::default();
+    let decider_of = |outcome: Option<RepeatProcessOutcome>| match outcome {
+        Some(RepeatProcessOutcome::Continuation(RepeatContinuation::PlayerChoice { decider })) => {
+            Some(decider)
+        }
+        _ => None,
+    };
+    for text in [
+        "that opponent may repeat this process as many times as they choose",
+        "that player may repeat this process any number of times",
+    ] {
+        assert_eq!(
+            decider_of(try_parse_repeat_process_directive(text, &mut ctx)),
+            Some(Some(TargetFilter::Player)),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        decider_of(try_parse_repeat_process_directive(
+            "you may repeat this process as many times as you choose",
+            &mut ctx
+        )),
+        Some(None)
+    );
+    // Reach guard: a named decider is read only for the "may" decision.
+    assert!(try_parse_repeat_process_directive(
+        "that opponent may repeat this process two more times",
+        &mut ctx
+    )
+    .is_none());
+
+    // The whole spell: the decider is the opponent the process targeted.
+    let def = parse_effect_chain(
+        "Target opponent draws two cards, then you draw up to four cards. That opponent may repeat this process as many times as they choose.",
+        AbilityKind::Spell,
+    );
+    assert_eq!(
+        def.repeat_until,
+        Some(RepeatContinuation::PlayerChoice {
+            decider: Some(TargetFilter::Player),
+        })
+    );
+    // Reach guard: with no targeted player there is no "that opponent".
+    let untargeted = parse_effect_chain(
+        "Each opponent draws a card. That opponent may repeat this process as many times as they choose.",
+        AbilityKind::Spell,
+    );
+    assert_eq!(untargeted.repeat_until, None, "{untargeted:#?}");
 }
 
 /// CR 608.2c: the splitter cuts only the terminal bare directive, so counted /
@@ -106079,59 +106172,62 @@ fn assert_coordinated_decline(def: &AbilityDefinition, text: &str) {
     );
 }
 
-/// CR 101.4 + CR 101.4a + CR 101.4b + CR 608.2e: "you and defending player each
-/// draw a card, then discard a card" makes each player CHOOSE a card to discard.
-/// The fan-out would process one seat's discard before the next seat chooses,
-/// exposing the discarded card (CR 101.4a lets it stay face down while chosen),
-/// so the coordinated body fails closed at the subject, with or without the
-/// article.
-///
-/// Paired positive reach guard: the same body with a RANDOM discard asks no
-/// choice (CR 701.9b) and binds — only the discard's selection differs, so the
-/// pair isolates the per-seat choice decline from the mapper and the grammar.
-/// It is also the shape of Zurzoth, Chaos Rider's body.
+/// CR 101.4 + CR 101.4a + CR 608.2e: "you and defending player each draw a
+/// card, then discard a card" (Cait, Cage Brawler) makes each player CHOOSE a
+/// card to discard. The discard closes the body, so it resolves as its own
+/// fan-out, whose coordinator takes every seat's choice in APNAP order before
+/// any card is discarded (CR 101.4a lets the picks stay face down); the body
+/// binds with or without the article, and a random discard (CR 701.9b, the
+/// shape of Zurzoth, Chaos Rider's body) binds the same way.
 #[test]
-fn compound_subject_each_with_a_chosen_discard_fails_closed() {
-    for text in [
-        "you and defending player each draw a card, then discard a card",
-        "you and the defending player each draw a card, then discard a card",
+fn compound_subject_each_with_a_closing_discard_binds() {
+    for (text, selection) in [
+        (
+            "you and defending player each draw a card, then discard a card",
+            CardSelectionMode::Chosen,
+        ),
+        (
+            "you and the defending player each draw a card, then discard a card",
+            CardSelectionMode::Chosen,
+        ),
+        (
+            "you and defending player each draw a card, then discard a card at random",
+            CardSelectionMode::Random,
+        ),
     ] {
-        assert_coordinated_decline(&parse_effect_chain(text, AbilityKind::Spell), text);
-    }
-
-    let text = "you and defending player each draw a card, then discard a card at random";
-    let def = parse_effect_chain(text, AbilityKind::Spell);
-    let links = coordinated_chain_links(&def);
-    assert_eq!(links.len(), 2, "{text:?}: {def:#?}");
-    assert!(
-        matches!(
-            &*links[0].effect,
-            Effect::Draw {
-                target: TargetFilter::ScopedPlayer,
-                ..
-            }
-        ),
-        "{text:?}: {:#?}",
-        links[0].effect
-    );
-    assert!(
-        matches!(
-            &*links[1].effect,
-            Effect::Discard {
-                target: TargetFilter::ScopedPlayer,
-                selection: CardSelectionMode::Random,
-                ..
-            }
-        ),
-        "{text:?}: {:#?}",
-        links[1].effect
-    );
-    for link in links {
-        assert_eq!(
-            link.player_scope,
-            coordinated_set(PlayerFilter::DefendingPlayer),
-            "{text:?}: every body link carries the set"
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let links = coordinated_chain_links(&def);
+        assert_eq!(links.len(), 2, "{text:?}: {def:#?}");
+        assert!(
+            matches!(
+                &*links[0].effect,
+                Effect::Draw {
+                    target: TargetFilter::ScopedPlayer,
+                    ..
+                }
+            ),
+            "{text:?}: {:#?}",
+            links[0].effect
         );
+        assert!(
+            matches!(
+                &*links[1].effect,
+                Effect::Discard {
+                    target: TargetFilter::ScopedPlayer,
+                    selection: found,
+                    ..
+                } if *found == selection
+            ),
+            "{text:?}: {:#?}",
+            links[1].effect
+        );
+        for link in links {
+            assert_eq!(
+                link.player_scope,
+                coordinated_set(PlayerFilter::DefendingPlayer),
+                "{text:?}: every body link carries the set"
+            );
+        }
     }
 }
 
@@ -106585,7 +106681,9 @@ fn coordinated_body_with_an_observable_seat_order_fails_closed() {
     };
     for text in [
         "you and defending player each discard a card or sacrifice a permanent",
-        "you and defending player each draw a card, then discard a card",
+        // A chosen discard with a link after it: that link would run for one
+        // seat between the seats' choices.
+        "you and defending player each discard a card, then draw a card",
     ] {
         assert_coordinated_decline(&parse_effect_chain(text, AbilityKind::Spell), text);
     }
@@ -122792,19 +122890,9 @@ fn assert_each_player_fanout(
 fn each_player_target_fanout_parser_parity_rows() {
     use sha2::{Digest, Sha256};
     // SHA-256 of the full serialized ParsedAbilities at b5e0620a7e.
+    // Turf War left this table when its counter became a required per-player
+    // target (`required_action_fanout_names_one_target_for_each_player`).
     let rows = [
-        (
-            "Turf War",
-            r#"When this enchantment enters, for each player, put a contested counter on target land that player controls.
-Whenever a creature deals combat damage to a player, if that player controls one or more lands with contested counters on them, that creature's controller gains control of one of those lands of their choice and untaps it."#,
-            ["Enchantment"].as_slice(),
-            [].as_slice(),
-            // Fork: the "if that player controls one or more lands with contested
-            // counters on them" intervening-if is read (a ScopedPlayer land
-            // count; the damaged player per `extract_player_from_event`), so the
-            // row hashes that parse.
-            "4560ed1b54912099ac23cecd46bd491c7e7cbbb3219a9f558d632f7304eee014",
-        ),
         (
             "Desecrate Reality",
             r#"For each opponent, exile up to one target permanent that player controls with an even mana value. (Zero is even.)
@@ -122855,6 +122943,91 @@ When this creature enters, for each player, destroy up to one nonbasic land that
             "{name}"
         );
     }
+}
+
+/// CR 608.2d + CR 115.10a: a bare choice by the scoped player ("the voter
+/// chooses a creature they control" — Elrond of the White Council) is made by
+/// that player while the ability resolves, into the set "each creature chosen
+/// this way" reads; a printed "target" keeps the announced-target reading.
+#[test]
+fn scoped_player_bare_choice_is_made_at_resolution_by_that_player() {
+    let def = parse_effect_chain(
+        "The voter chooses a creature they control. You gain control of each creature chosen \
+         this way.",
+        AbilityKind::Spell,
+    );
+    assert_eq!(
+        *def.effect,
+        Effect::ChooseObjectsIntoTrackedSet {
+            chooser: TargetFilter::ScopedPlayer,
+            filter: TargetFilter::Typed(TypedFilter::creature().controller(ControllerRef::You)),
+            min: 1,
+            max: Some(1),
+            cardinality: Some(crate::types::ability::ObjectSelectionCardinality::Exactly {
+                count: 1
+            }),
+            eligibility: None,
+            constraint: None,
+        }
+    );
+    let take = def.sub_ability.as_deref().expect("the control clause");
+    assert_eq!(
+        *take.effect,
+        Effect::GainControlAll {
+            target: TargetFilter::TrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0)
+            },
+            recipient: TargetFilter::Controller,
+        }
+    );
+
+    let targeted = parse_effect_chain(
+        "The voter chooses target creature they control.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        !matches!(*targeted.effect, Effect::ChooseObjectsIntoTrackedSet { .. }),
+        "a printed target is announced, not chosen on resolution: {:?}",
+        targeted.effect
+    );
+}
+
+/// CR 115.1 + CR 603.3d: an action whose unquantified "target" names one
+/// object of each player ("for each player, put a contested counter on target
+/// land that player controls" — Turf War) announces one required target per
+/// seat, like a bare "choose target …" declaration.
+#[test]
+fn required_action_fanout_names_one_target_for_each_player() {
+    let parsed = parse_oracle_text(
+        "When this enchantment enters, for each player, put a contested counter on target land \
+         that player controls.",
+        "Turf War",
+        &[],
+        &boon_strings(["Enchantment"].as_slice()),
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("a body");
+    let Effect::PutCounter {
+        target: TargetFilter::Typed(land),
+        ..
+    } = execute.effect.as_ref()
+    else {
+        panic!("a counter on a land: {:?}", execute.effect);
+    };
+    assert_eq!(land.controller, Some(ControllerRef::TargetPlayer));
+    let spec = execute
+        .multi_target
+        .as_ref()
+        .expect("one target per player");
+    assert_eq!(spec.min, QuantityExpr::Fixed { value: 1 });
+    assert_eq!(
+        spec.max,
+        Some(QuantityExpr::Ref {
+            qty: QuantityRef::PlayerCount {
+                filter: PlayerFilter::All
+            }
+        })
+    );
 }
 
 #[test]

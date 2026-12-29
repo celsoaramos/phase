@@ -433,21 +433,24 @@ fn command_dreadhorde_damage_is_the_target_set_aggregate() {
     );
 }
 
-/// C-3 anti-overclaim — Amzu and Cait fail upstream of the aggregate (their
-/// markers are `put` / `unbound_subject`, class D.4) and must stay red: PR C
-/// binds no `TargetedObjects` source into either card.
+/// C-3 anti-overclaim — Amzu fails upstream of the aggregate (its marker is
+/// `put`, class D.4) and must stay red. Cait's "those cards" reads the cards
+/// the players discarded, so Cait parses, but its aggregate is not a target
+/// set either: PR C binds no `TargetedObjects` source into either card.
 #[test]
-fn amzu_and_cait_stay_red() {
+fn amzu_stays_red_and_neither_reads_a_target_set() {
     const AMZU: &str = "Flying, menace\nOther Insects you control have menace.\nWhenever one or more cards leave your graveyard, you may create a 1/1 black and green Insect creature token, then put a number of +1/+1 counters on it equal to the greatest mana value among those cards. Do this only once each turn.";
     const CAIT: &str = "During your turn, Cait has indestructible.\nWhenever Cait attacks, you and defending player each draw a card, then discard a card. Put two +1/+1 counters on Cait if you discarded the card with the greatest mana value among those cards or tied for greatest.";
     let creature = vec!["Creature".to_string()];
     for (name, oracle) in [("Amzu, Swarm's Hunger", AMZU), ("Cait, Cage Brawler", CAIT)] {
         let parsed = parse_oracle_text(oracle, name, &[], &creature, &[]);
         let json = serde_json::to_string(&parsed).expect("serializes");
-        assert!(
-            json.contains("\"type\":\"Unimplemented\""),
-            "{name} must stay red, got {json}"
-        );
+        if name.starts_with("Amzu") {
+            assert!(
+                json.contains("\"type\":\"Unimplemented\""),
+                "{name} must stay red, got {json}"
+            );
+        }
         assert!(
             !json.contains("\"TargetedObjects\""),
             "{name} must not gain a target-set source, got {json}"

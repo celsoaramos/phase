@@ -1265,7 +1265,9 @@ mod tests {
             ),
             (
                 "repeat_until",
-                Box::new(|a| a.repeat_until = Some(RepeatContinuation::ControllerChoice)),
+                Box::new(|a| {
+                    a.repeat_until = Some(RepeatContinuation::PlayerChoice { decider: None })
+                }),
             ),
             (
                 "declares_return_result",

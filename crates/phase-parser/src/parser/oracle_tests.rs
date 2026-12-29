@@ -18476,8 +18476,8 @@ fn repeat_this_process_you_may_sets_controller_choice() {
     );
     assert_eq!(
         def.repeat_until,
-        Some(RepeatContinuation::ControllerChoice),
-        "expected repeat_until = ControllerChoice, got {:?}",
+        Some(RepeatContinuation::PlayerChoice { decider: None }),
+        "expected repeat_until = PlayerChoice, got {:?}",
         def.repeat_until,
     );
 }
@@ -46421,7 +46421,7 @@ fn each_player_gains_neighbor_permanent_parses_as_choice_then_handoff() {
                 "each player gains control of a nonland permanent of your choice controlled by the player to their {side}."
             )),
             TargetFilter::Neighbor {
-                direction,
+                direction: direction.into(),
                 anchor: NeighborAnchor::HandedObjectController,
             }
         );
