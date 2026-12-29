@@ -1151,3 +1151,53 @@ fn paradise_plume_gains_life_only_for_spells_of_the_chosen_color() {
     drive_naming(&mut runner, "Green", &mut seen);
     assert_eq!(runner.state().players[0].life, life + 1, "{seen:?}");
 }
+
+// ---------------------------------------------------------------------------
+// On Wings of Gold
+// ---------------------------------------------------------------------------
+
+const ON_WINGS_OF_GOLD: &str = "Creatures you control that are Zombies and/or tokens get +1/+1 \
+and have flying.\n\
+Whenever one or more cards leave your graveyard, create a 1/1 white Zombie creature token.";
+
+/// CR 205.3m + CR 111.1 + CR 613.4c: On Wings of Gold pumps the creatures you
+/// control that are Zombies or tokens — not your other creatures, nor an
+/// opponent's Zombie.
+#[test]
+fn on_wings_of_gold_pumps_only_your_zombies_and_tokens() {
+    use engine::types::keywords::Keyword;
+    let mut sc = GameScenario::new_n_player(3, 46);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_enchantment_from_oracle(P0, "On Wings of Gold", ON_WINGS_OF_GOLD);
+    let zombie = sc
+        .add_creature(P0, "Zumbi", 2, 2)
+        .with_subtypes(vec!["Zombie"])
+        .id();
+    let token = sc.add_creature(P0, "Ficha", 1, 1).id();
+    let plain = sc.add_creature(P0, "Comum", 2, 2).id();
+    let foreign = sc
+        .add_creature(P1, "Zumbi de P1", 2, 2)
+        .with_subtypes(vec!["Zombie"])
+        .id();
+    let mut runner = sc.build();
+    runner.state_mut().objects.get_mut(&token).unwrap().is_token = true;
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let state = runner.state();
+    let pt = |id: ObjectId| (state.objects[&id].power, state.objects[&id].toughness);
+    let flies = |id: ObjectId| state.objects[&id].has_keyword(&Keyword::Flying);
+    assert_eq!(pt(zombie), (Some(3), Some(3)));
+    assert!(flies(zombie));
+    assert_eq!(pt(token), (Some(2), Some(2)));
+    assert!(flies(token));
+    assert_eq!(
+        pt(plain),
+        (Some(2), Some(2)),
+        "a non-Zombie nontoken is not pumped"
+    );
+    assert!(!flies(plain));
+    assert_eq!(
+        pt(foreign),
+        (Some(2), Some(2)),
+        "an opponent's Zombie is not pumped"
+    );
+}

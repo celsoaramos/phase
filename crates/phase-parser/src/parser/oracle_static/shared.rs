@@ -6977,6 +6977,10 @@ pub(crate) fn parse_continuous_subject_filter(subject: &str) -> Option<TargetFil
         return Some(filter);
     }
 
+    if let Some(filter) = parse_relative_clause_subject_filter(trimmed, &lower) {
+        return Some(filter);
+    }
+
     if let Some(filter) = parse_modified_creature_subject_filter(trimmed) {
         return Some(filter);
     }
@@ -7233,11 +7237,42 @@ pub(crate) fn parse_thats_a_subject_filter(text: &str, lower: &str) -> Option<Ta
         return None;
     }
 
-    let subtype_filter = parse_subtype_or_list(subtype_text)?;
+    // CR 205.3m: the list must be the whole clause. A leg it cannot read ("that's
+    // a Zombie or a token") would otherwise be dropped, narrowing the subject.
+    let (subtype_filter, list_rest) = parse_subtype_or_list_prefix_with_word_parser(
+        subtype_text,
+        parse_subtype_word_capitalized,
+    )?;
+    if !list_rest.trim().trim_end_matches('.').is_empty() {
+        return None;
+    }
 
     Some(TargetFilter::And {
         filters: vec![base_filter, subtype_filter],
     })
+}
+
+/// CR 205.3m + CR 111.1: a subject whose relative clause the type-phrase grammar
+/// reads whole — "Creatures you control that are Zombies and/or tokens" (On Wings
+/// of Gold), "creatures you control that are Zombies". Any leg satisfies the
+/// clause, so the type phrase lowers it to `Or` legs over the base phrase. The
+/// whole subject must be consumed, so a clause it cannot read is left to the
+/// later arms exactly as before.
+fn parse_relative_clause_subject_filter(text: &str, lower: &str) -> Option<TargetFilter> {
+    type VE<'a> = OracleError<'a>;
+    nom_primitives::scan_preceded(lower, |i| {
+        alt((
+            tag::<_, _, VE>("that are "),
+            tag::<_, _, VE>("that's "),
+            tag::<_, _, VE>("that is "),
+        ))
+        .parse(i)
+    })?;
+    let (filter, rest) = parse_type_phrase_folding(text);
+    if !rest.trim().trim_end_matches('.').is_empty() || matches!(filter, TargetFilter::Any) {
+        return None;
+    }
+    Some(filter)
 }
 
 /// CR 205.3m: Parse a comma/or/and/and-or-separated list of capitalized subtypes.
