@@ -22225,6 +22225,15 @@ fn record_top_of_library_land_permission(
     }
 }
 
+/// CR 305.1 + CR 401.5: the top-of-library permission a land play was elected
+/// under, captured before the land leaves the library.
+struct LibraryLandPlayAuthority {
+    source: ObjectId,
+    frequency: CastFrequency,
+    /// CR 607.2h: the permission's linked "When you do" ability.
+    when_used: Option<Box<crate::types::ability::AbilityDefinition>>,
+}
+
 /// CR 305.1 + CR 116.2a: Finalize a land play once its zone change has
 /// committed. A paused delivery tail may still require a choice, but the land
 /// is already on the battlefield and no continuation retains the selected play
@@ -22237,7 +22246,7 @@ fn finalize_committed_land_play(
     origin_zone: Zone,
     graveyard_permission_grant: Option<casting::GraveyardLandPlayGrant>,
     exile_play_authorization: Option<casting::ExileLandPlayAuthorization>,
-    library_permission_source: Option<(ObjectId, CastFrequency)>,
+    library_permission_source: Option<LibraryLandPlayAuthority>,
 ) {
     state.lands_played_this_turn += 1;
     record_land_played_from_zone(state, player, object_id, origin_zone);
@@ -22265,8 +22274,23 @@ fn finalize_committed_land_play(
         }
     }
     record_exile_play_permission(state, exile_play_authorization);
-    if let Some((source_id, frequency)) = library_permission_source {
-        record_top_of_library_land_permission(state, source_id, frequency);
+    if let Some(authority) = library_permission_source {
+        record_top_of_library_land_permission(state, authority.source, authority.frequency);
+        // CR 607.2h + CR 305.1: the land was played through the permission, so
+        // its linked "When you do" ability triggers (The Fourth Doctor).
+        if let Some(when_used) = authority.when_used {
+            casting::queue_permission_use_trigger(
+                state,
+                authority.source,
+                &when_used,
+                GameEvent::LandPlayed {
+                    object_id,
+                    player_id: player,
+                    from_zone: origin_zone,
+                    linked_exile: Vec::new(),
+                },
+            );
+        }
     }
     let player_data = state
         .players
@@ -22660,7 +22684,11 @@ fn handle_play_land(
         object_id,
         crate::types::ability::CardPlayMode::Play,
     )
-    .map(|grant| (grant.source, grant.frequency));
+    .map(|grant| LibraryLandPlayAuthority {
+        source: grant.source,
+        frequency: grant.frequency,
+        when_used: grant.when_used.cloned().map(Box::new),
+    });
     let in_library_with_permission = library_permission_src.is_some();
     // CR 116.2a: a land is put onto the battlefield "from the zone it was in", so
     // the play authority is elected by ZONE ELIGIBILITY, not by the exile zone
@@ -22832,7 +22860,7 @@ fn commit_land_play(
     origin_zone: Zone,
     gy_permission_grant: Option<casting::GraveyardLandPlayGrant>,
     exile_play_authorization: Option<casting::ExileLandPlayAuthorization>,
-    library_permission_src: Option<(ObjectId, CastFrequency)>,
+    library_permission_src: Option<LibraryLandPlayAuthority>,
     events: &mut Vec<GameEvent>,
 ) -> LandPlayCommit {
     let land_played = GameEvent::LandPlayed {

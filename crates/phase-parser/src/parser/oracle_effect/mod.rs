@@ -10659,6 +10659,7 @@ fn parse_standing_top_library_permission(input: &str) -> OracleResult<'_, Effect
                         mana_spend_permission: None,
                         enters_modifications: Default::default(),
                         enters_with_counter: None,
+                        when_used: None,
                     },
                     target,
                 )

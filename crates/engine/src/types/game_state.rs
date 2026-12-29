@@ -18744,6 +18744,10 @@ pub struct TopOfLibraryCastLatch {
     /// kept from announcement (Mikey & Don, Party Planners).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enters_with_counter: Option<crate::types::ability::PendingEntersCounter>,
+    /// CR 607.2h + CR 603.2: the elected permission's linked "When you do"
+    /// trigger, kept from announcement (The Fourth Doctor).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when_used: Option<Box<crate::types::ability::AbilityDefinition>>,
 }
 
 /// CR 601.2f + CR 601.2h + CR 614.1c: a graveyard permission's terms as they

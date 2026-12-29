@@ -8527,6 +8527,9 @@ pub(crate) struct TopOfLibraryGrant<'a> {
     /// CR 614.1c + CR 122.6: the permission's "this way" entry-counter rider
     /// (Mikey & Don, Party Planners), part of the elected terms the latch keeps.
     pub(crate) enters_with_counter: Option<&'a crate::types::ability::PendingEntersCounter>,
+    /// CR 607.2h: the permission's linked "When you do" trigger (The Fourth
+    /// Doctor), part of the elected terms the latch keeps.
+    pub(crate) when_used: Option<&'a crate::types::ability::AbilityDefinition>,
 }
 
 impl TopOfLibraryGrant<'_> {
@@ -8556,6 +8559,7 @@ impl TopOfLibraryGrant<'_> {
             mana_spend_permission: self.mana_spend_permission,
             enters_modifications: self.enters_modifications.clone(),
             enters_with_counter: self.enters_with_counter.cloned(),
+            when_used: self.when_used.cloned().map(Box::new),
         }
     }
 
@@ -8566,6 +8570,7 @@ impl TopOfLibraryGrant<'_> {
             && self.mana_spend_permission == other.mana_spend_permission
             && self.enters_modifications == other.enters_modifications
             && self.enters_with_counter == other.enters_with_counter
+            && self.when_used == other.when_used
     }
 
     /// CR 118.9a + CR 601.2b: whether this grant can authorize casting the card
@@ -8625,6 +8630,7 @@ fn top_of_library_grants(
                 mana_spend_permission,
                 enters_modifications,
                 enters_with_counter,
+                when_used,
             } = mode
             else {
                 return None;
@@ -8653,8 +8659,55 @@ fn top_of_library_grants(
                 mana_spend_permission: *mana_spend_permission,
                 enters_modifications,
                 enters_with_counter: enters_with_counter.as_ref(),
+                when_used: when_used.as_deref(),
             })
         })
+}
+
+/// CR 607.2h + CR 603.2: a land played or a spell cast through a top-of-library
+/// permission triggers the permission's linked "When you do" ability (The
+/// Fourth Doctor). The ability belongs to the permission's source, so it
+/// triggers only while that source is on the battlefield (CR 603.10: it does
+/// not look back in time), is controlled by the source's controller
+/// (CR 603.3a), and goes on the stack the next time a player would receive
+/// priority (CR 603.3).
+pub(crate) fn queue_permission_use_trigger(
+    state: &mut GameState,
+    source: ObjectId,
+    when_used: &crate::types::ability::AbilityDefinition,
+    trigger_event: GameEvent,
+) {
+    let Some(controller) = state
+        .objects
+        .get(&source)
+        .filter(|obj| obj.zone == Zone::Battlefield)
+        .map(|obj| obj.controller)
+    else {
+        return;
+    };
+    let timestamp = state.next_timestamp() as u32;
+    let resolved = super::ability_utils::build_resolved_from_def(when_used, source, controller);
+    super::triggers::defer_pending_trigger(
+        state,
+        super::triggers::PendingTrigger {
+            source_id: source,
+            controller,
+            condition: None,
+            ability: Box::new(resolved),
+            timestamp,
+            target_constraints: Vec::new(),
+            distribute: None,
+            trigger_event: Some(trigger_event),
+            modal: None,
+            mode_abilities: vec![],
+            description: when_used.description.clone(),
+            may_trigger_origin: None,
+            subject_match_count: None,
+            damage_total: None,
+            die_result: None,
+            provenance: None,
+        },
+    );
 }
 
 /// CR 601.2a + CR 305.1: Elect the authorizer for the requested object.
@@ -44661,6 +44714,7 @@ mod castable_zone_authority_tests {
             alt_cost: None,
             enters_modifications: Default::default(),
             enters_with_counter: None,
+            when_used: None,
         });
         def.affected = Some(crate::types::ability::TargetFilter::Any);
         def

@@ -6927,3 +6927,36 @@ fn next_instant_and_next_sorcery_each_have_cascade_are_two_grants() {
     );
     assert!(!format!("{def:?}").contains("Unimplemented"), "{def:#?}");
 }
+
+/// CR 607.2h + CR 603.2: "When you do, create a Food token." printed after the
+/// top-of-library permission rides on the permission instead of standing as an
+/// unparsed trigger.
+#[test]
+fn top_of_library_permission_carries_its_when_you_do_trigger() {
+    let def = parse(
+        "You may look at the top card of your library any time.\nWould You Like A...? \u{2014} Once each turn, you may play a historic land or cast a historic spell from the top of your library. When you do, create a Food token. (Artifacts, legendaries, and Sagas are historic.)",
+        "The Fourth Doctor",
+        &[],
+        &["Creature"],
+        &["Time Lord", "Doctor"],
+    );
+    assert!(def.triggers.is_empty(), "{:#?}", def.triggers);
+    let rider = def
+        .statics
+        .iter()
+        .find_map(|s| match &s.mode {
+            crate::types::statics::StaticMode::TopOfLibraryCastPermission {
+                play_mode: crate::types::ability::CardPlayMode::Play,
+                frequency: crate::types::statics::CastFrequency::OncePerTurn,
+                when_used: Some(rider),
+                ..
+            } => Some(rider),
+            _ => None,
+        })
+        .expect("permission with its trigger");
+    assert!(
+        matches!(&*rider.effect, Effect::Token { name, .. } if name == "Food"),
+        "{rider:#?}"
+    );
+    assert!(!format!("{def:?}").contains("Unimplemented"), "{def:#?}");
+}

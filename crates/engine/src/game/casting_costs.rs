@@ -19453,6 +19453,7 @@ fn finalize_cast_with_phyrexian_choices_inner(
                 latch.frequency,
                 latch.enters_modifications,
                 latch.enters_with_counter,
+                latch.when_used,
             )
         })
         .or_else(|| {
@@ -19475,6 +19476,7 @@ fn finalize_cast_with_phyrexian_choices_inner(
                     grant.source,
                     grant.frequency,
                     crate::types::ability::PendingEntersModifications::default(),
+                    None,
                     None,
                 )
             })
@@ -19791,7 +19793,7 @@ fn finalize_cast_with_phyrexian_choices_inner(
     // which has all the characteristics of its card (CR 601.2a).
     if let Some(rider) = elected_library_grant
         .as_ref()
-        .and_then(|(_, _, _, counter)| counter.as_ref())
+        .and_then(|(_, _, _, counter, _)| counter.as_ref())
         .filter(|rider| {
             rider.cast_filter.as_ref().is_none_or(|filter| {
                 crate::game::filter::matches_target_filter(
@@ -19853,7 +19855,7 @@ fn finalize_cast_with_phyrexian_choices_inner(
         .unwrap_or_default();
     let library_enters_mods = elected_library_grant
         .as_ref()
-        .map(|(_, _, enters_modifications, _)| enters_modifications.clone())
+        .map(|(_, _, enters_modifications, _, _)| enters_modifications.clone())
         .unwrap_or_default();
     let mut rider_installed = false;
     for rider in [
@@ -20139,7 +20141,7 @@ fn finalize_cast_with_phyrexian_choices_inner(
     // Sight, Bolas's Citadel) authorized the cast — even if a OncePerTurn
     // permission also matched the top card — no bounded slot is spent, so a
     // second matching top spell remains castable this turn.
-    if let Some((source, crate::types::statics::CastFrequency::OncePerTurn, _, _)) =
+    if let Some((source, crate::types::statics::CastFrequency::OncePerTurn, _, _, _)) =
         elected_library_grant
     {
         crate::game::ledger::consume_once_per_turn_permission(
@@ -20148,6 +20150,25 @@ fn finalize_cast_with_phyrexian_choices_inner(
             crate::types::resolved_commands::ResolvedOncePerTurnPermission::TopOfLibraryCast,
         )
         .expect("top-of-library cast permission must have an unused ledger slot");
+    }
+    // CR 607.2h + CR 601.2i: the spell became cast through the elected
+    // permission, so the permission's linked "When you do" ability triggers
+    // (The Fourth Doctor).
+    if let Some((source, _, _, _, Some(when_used))) = elected_library_grant {
+        super::casting::queue_permission_use_trigger(
+            state,
+            source,
+            &when_used,
+            GameEvent::SpellCast {
+                card_id,
+                controller: player,
+                object_id,
+                cast_mana_value: None,
+                cast_mana_spent: None,
+                cast_incarnation: None,
+                linked_exile: Vec::new(),
+            },
+        );
     }
     // CR 601.2a + CR 608.2c + CR 611.2a: A single-use exile-cast grant is spent
     // on this cast. Record the group and strip the now-void `PlayFromExile` grant from

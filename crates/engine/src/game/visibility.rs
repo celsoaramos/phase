@@ -17494,6 +17494,7 @@ mod tests {
             alt_cost: None,
             enters_modifications: Default::default(),
             enters_with_counter: None,
+            when_used: None,
         });
         def.affected = Some(TargetFilter::Any);
         def

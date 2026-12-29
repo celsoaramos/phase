@@ -2024,6 +2024,14 @@ pub enum StaticMode {
         /// and registered at finalization when the elected spell matches the gate.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         enters_with_counter: Option<crate::types::ability::PendingEntersCounter>,
+        /// CR 607.2h + CR 603.2: "When you do, <effect>" printed in the same
+        /// paragraph as the permission (The Fourth Doctor). The triggered
+        /// ability is linked to this permission, so it triggers only when a
+        /// land is played or a spell is cast through it. Latched at
+        /// announcement beside the other riders and queued where the play
+        /// spends the permission.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        when_used: Option<Box<crate::types::ability::AbilityDefinition>>,
     },
     /// CR 702.170a + CR 702.170f: GRANT half of plot-from-library — "The top
     /// card of your library has plot." The top card of the controller's library
@@ -4233,6 +4241,7 @@ impl fmt::Display for StaticMode {
                 // `enters_modifications`); FromStr defaults it to empty.
                 enters_modifications: _,
                 enters_with_counter: _,
+                when_used: _,
             } => {
                 if *library != ControllerRef::You || mana_spend_permission.is_some() {
                     let payload = serde_json::to_string(&(
@@ -4927,6 +4936,7 @@ impl FromStr for StaticMode {
                 alt_cost: None,
                 enters_modifications: Default::default(),
                 enters_with_counter: None,
+                when_used: None,
             },
             s if s.starts_with("TopOfLibraryCastPermission(") => {
                 // Display form: "TopOfLibraryCastPermission(<play_mode>
@@ -4950,6 +4960,7 @@ impl FromStr for StaticMode {
                                 alt_cost,
                                 enters_modifications: Default::default(),
                                 enters_with_counter: None,
+                                when_used: None,
                             }
                         },
                     ));
@@ -4974,6 +4985,7 @@ impl FromStr for StaticMode {
                     alt_cost: None,
                     enters_modifications: Default::default(),
                     enters_with_counter: None,
+                    when_used: None,
                 }
             }
             // CR 702.170a grant + CR 702.170f permission markers; both nullary —
@@ -5721,6 +5733,7 @@ mod tests {
             mana_spend_permission: Some(ManaSpendPermission::AnyColor),
             enters_modifications: Default::default(),
             enters_with_counter: None,
+            when_used: None,
         };
         assert_eq!(play.to_string().parse::<StaticMode>().unwrap(), play);
     }

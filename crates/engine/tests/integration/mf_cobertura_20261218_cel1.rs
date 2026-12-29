@@ -42338,3 +42338,109 @@ fn smoldering_stagecoach_grants_nothing_without_attacking() {
     assert!(try_cast(&mut runner, instant), "conjura");
     assert!(!has_cascade(&runner, instant));
 }
+
+// ---------------------------------------------------------------------------
+// The Fourth Doctor — "Once each turn, you may play a historic land or cast a
+// historic spell from the top of your library. When you do, create a Food
+// token." (CR 607.2h: the trigger is linked to the permission.)
+// ---------------------------------------------------------------------------
+
+const THE_FOURTH_DOCTOR: &str = "You may look at the top card of your library any time.\nWould You Like A...? — Once each turn, you may play a historic land or cast a historic spell from the top of your library. When you do, create a Food token. (Artifacts, legendaries, and Sagas are historic.)";
+const ANCIENT_DEN: &str = "{T}: Add {W}.";
+const ORNITHOPTER: &str = "Flying";
+
+fn fourth_doctor_board() -> GameScenario {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature(P0, "The Fourth Doctor", 4, 4)
+        .with_subtypes(vec!["Time Lord", "Doctor"])
+        .from_oracle_text(THE_FOURTH_DOCTOR);
+    s
+}
+
+fn add_ornithopter(s: &mut GameScenario, zone: Zone) -> ObjectId {
+    let mut card = match zone {
+        Zone::Library => s.add_creature_to_library_top(P0, "Ornithopter", 0, 2),
+        _ => s.add_creature_to_hand(P0, "Ornithopter", 0, 2),
+    };
+    card.as_artifact_creature()
+        .with_subtypes(vec!["Thopter"])
+        .with_mana_cost(free())
+        .from_oracle_text_with_keywords(&["Flying"], ORNITHOPTER)
+        .id()
+}
+
+fn foods_of(runner: &GameRunner, player: PlayerId) -> usize {
+    let st = runner.state();
+    st.battlefield
+        .iter()
+        .filter(|id| {
+            let o = &st.objects[id];
+            o.controller == player && o.name == "Food"
+        })
+        .count()
+}
+
+fn play_land(runner: &mut GameRunner, land: ObjectId) {
+    let card_id = runner.state().objects[&land].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: land,
+            card_id,
+        })
+        .expect("joga o terreno");
+}
+
+/// CR 305.1 + CR 607.2h: a historic land played from the top through the
+/// permission makes a Food.
+#[test]
+fn fourth_doctor_makes_food_when_you_play_a_historic_land_from_the_top() {
+    let mut s = fourth_doctor_board();
+    let den = s
+        .add_land_to_library_top(P0, "Ancient Den")
+        .as_artifact_land()
+        .from_oracle_text(ANCIENT_DEN)
+        .id();
+    let mut runner = s.build();
+    play_land(&mut runner, den);
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&den].zone, Zone::Battlefield);
+    assert_eq!(foods_of(&runner, P0), 1, "uma Comida pela jogada do topo");
+}
+
+/// CR 601.2i + CR 607.2h: a historic spell cast from the top through the
+/// permission makes a Food; the permission is spent for the turn.
+#[test]
+fn fourth_doctor_makes_food_when_you_cast_a_historic_spell_from_the_top() {
+    let mut s = fourth_doctor_board();
+    let second = add_ornithopter(&mut s, Zone::Library);
+    let first = add_ornithopter(&mut s, Zone::Library);
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, first), "conjura do topo");
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&first].zone, Zone::Battlefield);
+    assert_eq!(foods_of(&runner, P0), 1, "uma Comida pela mágica do topo");
+    assert!(
+        !try_cast(&mut runner, second),
+        "a permissão vale uma vez por turno"
+    );
+    assert_eq!(foods_of(&runner, P0), 1);
+}
+
+/// CR 607.2h: plays that don't use the permission make no Food.
+#[test]
+fn fourth_doctor_makes_no_food_for_plays_from_your_hand() {
+    let mut s = fourth_doctor_board();
+    let den = s
+        .add_land_to_hand(P0, "Ancient Den")
+        .as_artifact_land()
+        .from_oracle_text(ANCIENT_DEN)
+        .id();
+    let thopter = add_ornithopter(&mut s, Zone::Hand);
+    let mut runner = s.build();
+    play_land(&mut runner, den);
+    assert!(try_cast(&mut runner, thopter), "conjura da mão");
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&thopter].zone, Zone::Battlefield);
+    assert_eq!(foods_of(&runner, P0), 0, "nada saiu do topo");
+}
