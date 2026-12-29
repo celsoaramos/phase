@@ -174,6 +174,52 @@ fn flip_through_replacement(
     }
 }
 
+/// CR 118.1 + CR 705.1: what flipping one coin as a cost left behind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CostCoinFlip {
+    /// The flip settled inline (or was prevented, CR 614.6): the instruction
+    /// is carried out (CR 118.11).
+    Settled,
+    /// CR 614.1a: Krark's Thumb doubled the flip; the flipper must keep one on
+    /// the `CoinFlipKeepChoice` already set, settled by
+    /// [`settle_cost_flip_keep`].
+    AwaitingKeep,
+}
+
+/// CR 118.1 + CR 705.1: flip one coin as a cost (Karplusan Minotaur's
+/// cumulative upkeep, "Flip a coin."). The flip runs through the same CR 614
+/// pipeline and CR 705.3 indicated-result handling as a resolving flip; no
+/// branch follows it, so the paying authority owns any keep-choice pause.
+pub(crate) fn flip_coin_as_cost(
+    state: &mut GameState,
+    player: PlayerId,
+    events: &mut Vec<GameEvent>,
+) -> CostCoinFlip {
+    // CR 705.3: each "flip a coin" instruction is its own set of coins.
+    let mut set = FlipSet::Unstarted;
+    match flip_through_replacement(state, player, &mut set, events) {
+        CoinFlipOutcome::Resolved(_) | CoinFlipOutcome::Prevented => CostCoinFlip::Settled,
+        CoinFlipOutcome::Suspended => CostCoinFlip::AwaitingKeep,
+    }
+}
+
+/// CR 614.1a + CR 705.1 + CR 705.2: settle the kept flip of a coin flipped as
+/// a cost. Only the kept flip happens, so only it is recorded and seen by
+/// "whenever you win/lose a coin flip" triggers.
+pub(crate) fn settle_cost_flip_keep(
+    state: &mut GameState,
+    player: PlayerId,
+    won: bool,
+    events: &mut Vec<GameEvent>,
+) {
+    events.push(GameEvent::CoinFlipped {
+        player_id: player,
+        won,
+    });
+    record_resolution_flip(state, player, won);
+    state.players_who_flipped_coins_this_turn.insert(player);
+}
+
 /// CR 705.2: record one settled flip on the resolution's coin-flip record: the
 /// flip's result overwrites the latest result, and a won flip adds to the flips
 /// this flipper has won during the resolution ("if you win two or more flips",

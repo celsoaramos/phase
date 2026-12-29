@@ -4147,6 +4147,27 @@ pub(super) fn handle_resolution_choice(
                 }
             }
             let kept: Vec<bool> = keep_indices.iter().map(|&index| results[index]).collect();
+            // CR 118.1 + CR 118.12 + CR 614.1a: a coin flipped as a cost (an
+            // unless payment of "flip a coin", Karplusan Minotaur) has no
+            // coin-flip frame: the parked payment owns the keep choice. Settle
+            // the kept flip, then pay the cost's unpaid legs.
+            if state.resolution_stack.active_coin_flip().is_none()
+                && matches!(
+                    state.pending_cost_move_resume,
+                    Some(crate::types::game_state::PendingCostMoveResume::CounterAdditionUnlessPayment { .. })
+                )
+            {
+                crate::game::effects::flip_coin::settle_cost_flip_keep(
+                    state, player, kept[0], events,
+                );
+                state.waiting_for = WaitingFor::Priority { player };
+                let wf = super::engine_payment_choices::resume_counter_addition_unless_payment(
+                    state,
+                    events,
+                    super::engine::CostMoveDrainBoundary::PriorityBoundary,
+                )?;
+                return Ok(ResolutionChoiceOutcome::WaitingFor(wf));
+            }
             let wf = resume_coin_flip_frame(state, player, events, |state, pending, events| {
                 crate::game::effects::flip_coin::resume_after_keep(state, pending, kept, events)
             })?;

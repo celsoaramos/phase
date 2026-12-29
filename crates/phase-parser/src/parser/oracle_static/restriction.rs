@@ -4495,26 +4495,29 @@ pub(crate) fn try_parse_persistent_exile_play_permission(
     };
     let condition = super::evasion::combine_conditions(leading_condition, trailing_condition);
 
-    // Optional "you may look at cards exiled with <self>, and " preamble
+    // Optional "you may look at cards exiled with <self>, and " /
+    // "each player may look at cards they exiled with <self>, and " preamble
     // (CR 601.3f). When present, the play clause uses the "those cards" anaphor
     // rather than re-naming the source; when absent, the play clause names the
     // source directly via "from among cards exiled with <self>".
     let after_look = strip_look_at_exiled_preamble(rest);
     let uses_anaphor = after_look.is_some();
-    let rest = after_look.unwrap_or(rest);
 
     // CR 406.6 + CR 607.1: The permission's subject names its grantee — "you
     // may …" grants the source's controller the whole pool; "each player may …
     // cards they exiled with ~" (Uba Mask) grants every player the pool cards
-    // they exiled. The look-at preamble is a "you" shape only, so its anaphoric
-    // play clause stays controller-scoped.
-    let (rest, grantee) = if uses_anaphor {
-        (
-            nom_tag_lower(rest, rest, "you may ")?,
-            ExileCastGrantee::SourceController,
-        )
-    } else {
-        parse_exile_play_grantee(rest).ok()?
+    // they exiled. After a look-at preamble the play clause's subject repeats
+    // the preamble's grantee: "you may …" or, after "each player may look at
+    // cards they exiled …", "they may …" (Shared Fate).
+    let (rest, grantee) = match after_look {
+        Some((rest, grantee)) => {
+            let subject = match grantee {
+                ExileCastGrantee::EachPlayerOwnExiles => "they may ",
+                ExileCastGrantee::SourceController | ExileCastGrantee::ActivePlayer => "you may ",
+            };
+            (nom_tag_lower(rest, rest, subject)?, grantee)
+        }
+        None => parse_exile_play_grantee(rest).ok()?,
     };
 
     // CR 102.1: "during each player's turn, that player may <one play> from
@@ -5194,14 +5197,28 @@ fn parse_exile_play_grantee(input: &str) -> OracleResult<'_, ExileCastGrantee> {
 }
 
 /// CR 601.3f + CR 113.6b: Strip the "you may look at cards exiled with
-/// <self>, and " informational preamble. Returns the remainder after the
-/// conjunction when present, else `None`.
-fn strip_look_at_exiled_preamble(lower: &str) -> Option<&str> {
-    let rest = std::iter::once("you may look at cards exiled with ")
-        .chain(std::iter::once("you may look at the cards exiled with "))
-        .find_map(|prefix| nom_tag_lower(lower, lower, prefix))?;
+/// <self>, and " informational preamble, or its each-player form "each player
+/// may look at cards they exiled with <self>, and " (Shared Fate). Returns the
+/// remainder after the conjunction and the grantee the preamble names, else
+/// `None`.
+pub(super) fn strip_look_at_exiled_preamble(lower: &str) -> Option<(&str, ExileCastGrantee)> {
+    let (rest, grantee) = alt((
+        value(
+            ExileCastGrantee::SourceController,
+            preceded(
+                tag::<_, _, OracleError<'_>>("you may look at "),
+                alt((tag("cards exiled with "), tag("the cards exiled with "))),
+            ),
+        ),
+        value(
+            ExileCastGrantee::EachPlayerOwnExiles,
+            tag("each player may look at cards they exiled with "),
+        ),
+    ))
+    .parse(lower)
+    .ok()?;
     let rest = strip_self_reference(rest)?;
-    nom_tag_lower(rest, rest, ", and ")
+    Some((nom_tag_lower(rest, rest, ", and ")?, grantee))
 }
 
 /// CR 113.6b + CR 201.5: Strip a self-reference token (`~` normalized name, or

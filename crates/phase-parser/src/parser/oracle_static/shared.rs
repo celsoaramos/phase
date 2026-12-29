@@ -4001,6 +4001,40 @@ fn split_static_ignore_permission(
     ))
 }
 
+/// CR 406.3 + CR 406.6 + CR 305.1: "Each player may look at cards they exiled
+/// with ~, and they may play lands and cast spells from among those cards."
+/// (Shared Fate) is two statics in one sentence: a look permission over the face-down
+/// cards each player exiled with the source (CR 406.3: face-down exiles can be
+/// examined only when instructions allow it), and the each-player exile-play
+/// permission over the same cards. The permission half is the shared persistent
+/// exile-play parser's; the look half reuses `MayLookAtFaceDown`, scoped to the
+/// source's pool and to the scoped player's own exiles (CR 109.5: "they" is
+/// each player in turn).
+#[inline(never)]
+fn parse_each_player_look_and_play_exiled(
+    text: &str,
+    lower: &str,
+) -> Option<Vec<StaticDefinition>> {
+    let (_, grantee) = super::restriction::strip_look_at_exiled_preamble(lower)?;
+    if grantee != crate::types::statics::ExileCastGrantee::EachPlayerOwnExiles {
+        return None;
+    }
+    let permission = super::restriction::try_parse_persistent_exile_play_permission(text, lower)?;
+    let look = StaticDefinition::new(StaticMode::MayLookAtFaceDown)
+        .affected(TargetFilter::And {
+            filters: vec![
+                TargetFilter::ExiledBySource,
+                TargetFilter::Typed(TypedFilter::default().properties(vec![
+                    FilterProp::ExiledBy {
+                        controller: ControllerRef::ScopedPlayer,
+                    },
+                ])),
+            ],
+        })
+        .description(text.to_string());
+    Some(vec![look, permission])
+}
+
 fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     let stripped = strip_reminder_text(text);
     let lower = stripped.to_lowercase();
@@ -4028,6 +4062,10 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     }
 
     if let Some(defs) = parse_gated_top_card_look_and_cast(&tp) {
+        return defs;
+    }
+
+    if let Some(defs) = parse_each_player_look_and_play_exiled(&stripped, &lower) {
         return defs;
     }
 

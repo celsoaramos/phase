@@ -729,6 +729,21 @@ pub(crate) fn player_choice_holder_mut(
             .active_repeat_for_mut()
             .map(|repeat| PlayerChoiceHolder::RepeatTemplate(repeat.ability.as_mut()));
     }
+    // CR 614.6 + CR 608.2c: a choice made by the action replacing a draw
+    // ("that player exiles the top card of one of their opponents' libraries
+    // instead") parks its following instructions just outside the paused
+    // post-replacement/draw pair, so the replaced draw keeps its replacement
+    // as its immediate parent. Those instructions still own the answer.
+    if state
+        .resolution_stack
+        .outer_ability_continuation_of_active_post_replacement_draw_pair()
+        .is_some_and(|frame| owns(&frame.pending.chain))
+    {
+        return state
+            .resolution_stack
+            .outer_ability_continuation_of_active_post_replacement_draw_pair_mut()
+            .map(|frame| PlayerChoiceHolder::Continuation(frame.pending.chain.as_mut()));
+    }
     None
 }
 
