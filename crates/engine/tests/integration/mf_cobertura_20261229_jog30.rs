@@ -1056,3 +1056,107 @@ fn spiteful_repossession_damages_by_the_land_difference() {
         .count();
     assert_eq!(treasures, 3, "one Treasure per damage dealt");
 }
+
+// ---------------------------------------------------------------------------
+// Dimir Strandcatcher
+// ---------------------------------------------------------------------------
+
+const DIMIR_STRANDCATCHER: &str = "Flying\nWhenever you attack, surveil X, where X is the number \
+of opponents being attacked.\nAt the beginning of each end step, if three or more cards were put \
+into your graveyard from anywhere other than the battlefield this turn, draw a card.";
+
+/// Three players. P0's two 2/2s attack the players in `defenders`; returns how
+/// many cards the surveil looks at.
+fn strandcatcher_surveil(defenders: [PlayerId; 2]) -> usize {
+    let mut sc = GameScenario::new_n_player(3, 53);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_from_oracle(P0, "Dimir Strandcatcher", 1, 3, DIMIR_STRANDCATCHER);
+    let attackers = [
+        sc.add_creature(P0, "Urso A", 2, 2).id(),
+        sc.add_creature(P0, "Urso B", 2, 2).id(),
+    ];
+    for i in 0..5 {
+        sc.add_card_to_library_top(P0, &format!("Carta {i}"));
+    }
+    let mut runner = sc.build();
+    for id in attackers {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&id)
+            .unwrap()
+            .summoning_sick = false;
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (attackers[0], AttackTarget::Player(defenders[0])),
+            (attackers[1], AttackTarget::Player(defenders[1])),
+        ])
+        .expect("attack");
+    for _ in 0..10 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::SurveilChoice { cards, .. } => return cards.len(),
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            other => panic!("strandcatcher: {other:?}"),
+        }
+    }
+    panic!("no surveil prompt");
+}
+
+/// CR 701.25a + CR 508.6: surveil X counts the opponents being attacked.
+#[test]
+fn strandcatcher_surveils_once_per_opponent_attacked() {
+    assert_eq!(strandcatcher_surveil([P1, P2]), 2, "two opponents attacked");
+    // Control: both creatures attack the same opponent.
+    assert_eq!(strandcatcher_surveil([P1, P1]), 1, "one opponent attacked");
+}
+
+/// Three players. P0 controls `creatures` 2/2s and resolves `spell_text` (no
+/// targets) in the main phase; returns how many cards P0 drew at the end step.
+fn strandcatcher_end_step(spell_text: &str, creatures: usize) -> usize {
+    use engine::types::mana::ManaCost;
+    let mut sc = GameScenario::new_n_player(3, 59);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_from_oracle(P0, "Dimir Strandcatcher", 1, 3, DIMIR_STRANDCATCHER);
+    for i in 0..creatures {
+        sc.add_creature(P0, &format!("Urso {i}"), 2, 2);
+    }
+    for i in 0..8 {
+        sc.add_card_to_library_top(P0, &format!("Carta {i}"));
+    }
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Feitiço", false, spell_text)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    runner.cast(spell).resolve();
+    let hand_before = runner.state().players[0].hand.len();
+    runner.advance_to_combat();
+    runner.declare_attackers(&[]).expect("no attack");
+    runner.advance_to_end_step();
+    for _ in 0..10 {
+        if runner.state().stack.is_empty() {
+            break;
+        }
+        act(&mut runner, GameAction::PassPriority);
+    }
+    runner.state().players[0].hand.len() - hand_before
+}
+
+/// CR 603.4: the end-step draw needs three cards put into your graveyard from
+/// anywhere other than the battlefield this turn.
+#[test]
+fn strandcatcher_draws_after_three_cards_milled() {
+    // The spell itself and two milled cards: three cards from the stack and
+    // the library.
+    assert_eq!(strandcatcher_end_step("You mill two cards.", 0), 1);
+    // Control: only the spell and one milled card.
+    assert_eq!(strandcatcher_end_step("You mill a card.", 0), 0);
+    // Control: three creatures dying come from the battlefield and do not
+    // count; only the spell does.
+    assert_eq!(
+        strandcatcher_end_step("Destroy all creatures with power 2 or greater.", 3),
+        0
+    );
+}

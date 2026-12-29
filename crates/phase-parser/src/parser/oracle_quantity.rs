@@ -5048,6 +5048,7 @@ fn parse_for_each_clause_with_they_controller(
         tag::<_, _, OracleError<'_>>("player being attacked"),
         tag("players being attacked"),
         tag("opponent being attacked"),
+        tag("opponents being attacked"),
     )))
     .parse(clause)
     .is_ok()
