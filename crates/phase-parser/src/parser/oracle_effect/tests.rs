@@ -55979,6 +55979,32 @@ fn reveal_until_then_cast_bottoms_revealed_cards_not_cast() {
     }
 }
 
+/// CR 608.2c + CR 109.5 + CR 701.9a: "deals 5 damage to each opponent who
+/// discarded their hand this way" (Snort) narrows the recipients to the
+/// opponents who performed the discard during this resolution.
+#[test]
+fn damage_each_opponent_who_discarded_their_hand_this_way() {
+    let def = parse_effect_chain(
+        "Each player may discard their hand and draw five cards. Then Snort deals 5 damage to each opponent who discarded their hand this way.",
+        AbilityKind::Spell,
+    );
+    let mut node = Some(&def);
+    let mut found = None;
+    while let Some(current) = node {
+        if let Effect::DamageEachPlayer { player_filter, .. } = &*current.effect {
+            found = Some(player_filter.clone());
+        }
+        node = current.sub_ability.as_deref();
+    }
+    assert_eq!(
+        found,
+        Some(PlayerFilter::PerformedActionThisWay {
+            relation: crate::types::ability::PlayerRelation::Opponent,
+            action: crate::types::event_kinds::PlayerActionKind::Discard,
+        })
+    );
+}
+
 /// CR 608.2c / CR 701.20a: Thought Dissector — "{X}, {T}: Target opponent reveals
 /// cards from the top of their library until an artifact card or X cards are revealed,
 /// whichever comes first. If an artifact card is revealed this way, put it onto the

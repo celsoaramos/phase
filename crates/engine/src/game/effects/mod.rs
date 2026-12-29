@@ -35761,8 +35761,14 @@ fn resolve_chain_body(
     // discard accounting so controller-only "discard your hand, then draw that
     // many" chains (Tolarian Winds) stamp `last_effect_count`.
     let parent_events = &events[events_before..];
+    // CR 701.9a + CR 608.2c: a player's own discard that completed without a
+    // choice ("Each player may discard their hand" — Snort) is a discard by
+    // this effect too; its receipt names who discarded "this way".
     if progress == ResolutionProgress::Complete
-        && matches!(ability.effect, Effect::DiscardCard { .. })
+        && matches!(
+            ability.effect,
+            Effect::DiscardCard { .. } | Effect::Discard { .. }
+        )
         && ability.context.discard_cause == DiscardCause::Effect
     {
         settle_discard_result(state, ability.source_id, parent_events);

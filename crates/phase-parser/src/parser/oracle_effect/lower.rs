@@ -10656,6 +10656,20 @@ fn parse_damage_each_relative_player_difference(
     })
 }
 
+/// CR 608.2c + CR 109.5: "who discarded their hand this way" (Snort) — the
+/// recipients are the players of `relation` who performed the instruction's
+/// action during this resolution.
+fn damage_recipient_performed_this_way(
+    input: &str,
+    relation: crate::types::ability::PlayerRelation,
+) -> OracleResult<'_, PlayerFilter> {
+    let (rest, action) = crate::parser::oracle_quantity::parse_who_action_this_way(input)?;
+    Ok((
+        rest,
+        PlayerFilter::PerformedActionThisWay { relation, action },
+    ))
+}
+
 pub(super) fn parse_damage_player_scope(
     input: &str,
 ) -> nom::IResult<&str, PlayerFilter, OracleError<'_>> {
@@ -15451,9 +15465,13 @@ fn try_parse_damage_with_remainder_body<'a>(
             {
                 let narrowed = damage_player_relation(&player_filter).and_then(|relation| {
                     all_consuming(terminated(
-                        preceded(multispace0, |input| {
-                            super::parse_player_relative_clause(input, relation, ctx)
-                        }),
+                        preceded(
+                            multispace0,
+                            alt((
+                                |input| damage_recipient_performed_this_way(input, relation),
+                                |input| super::parse_player_relative_clause(input, relation, ctx),
+                            )),
+                        ),
                         opt(tag(".")),
                     ))
                     .parse(rem)

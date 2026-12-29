@@ -2592,3 +2592,78 @@ fn dragonhawk_deals_two_damage_for_each_card_still_exiled() {
 fn dragonhawk_does_not_count_a_card_played_from_exile() {
     assert_eq!(dragonhawk(true), 18);
 }
+
+// ---------------------------------------------------------------------------
+// Snort
+// ---------------------------------------------------------------------------
+
+const SNORT: &str = "Each player may discard their hand and draw five cards. Then Snort deals 5 \
+damage to each opponent who discarded their hand this way.\n\
+Flashback {5}{R} (You may cast this card from your graveyard for its flashback cost. Then exile \
+it.)";
+
+/// CR 701.9a + CR 608.2c: P0 casts Snort; only P1 discards their hand (two
+/// cards) and draws five. Snort deals 5 damage to P1 only: P2 kept their hand
+/// and P0 is not an opponent.
+#[test]
+fn snort_damages_only_opponents_who_discarded_their_hand() {
+    let mut sc = GameScenario::new_n_player(3, 63);
+    sc.at_phase(Phase::PreCombatMain);
+    let snort = sc
+        .add_spell_to_hand_from_oracle(P0, "Snort", false, SNORT)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let p1_hand: Vec<ObjectId> = (0..2)
+        .map(|i| sc.add_card_to_hand(P1, &format!("Mão de P1 {i}")))
+        .collect();
+    let p2_hand = sc.add_card_to_hand(P2, "Mão de P2");
+    sc.add_card_to_hand(P0, "Mão de P0");
+    for player in [P0, P1, P2] {
+        let names: Vec<String> = (0..6).map(|i| format!("Grimório {i}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        sc.with_library_top(player, &names);
+    }
+    let mut runner = sc.build();
+    runner.cast(snort).commit();
+    let mut asked = Vec::new();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                asked.push(player);
+                act(
+                    &mut runner,
+                    GameAction::DecideOptionalEffect {
+                        accept: player == P1,
+                    },
+                )
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(&mut runner, action);
+            }
+        }
+    }
+    asked.sort();
+    assert_eq!(asked, vec![P0, P1, P2], "each player is asked");
+    let state = runner.state();
+    assert!(p1_hand
+        .iter()
+        .all(|id| state.objects[id].zone == Zone::Graveyard));
+    assert_eq!(state.players[1].hand.len(), 5);
+    assert_eq!(state.players[2].hand.len(), 1);
+    assert_eq!(state.objects[&p2_hand].zone, Zone::Hand);
+    assert_eq!(state.players[0].hand.len(), 1);
+    assert_eq!(
+        (
+            state.players[0].life,
+            state.players[1].life,
+            state.players[2].life
+        ),
+        (20, 15, 20)
+    );
+}

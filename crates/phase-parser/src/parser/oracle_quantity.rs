@@ -3988,9 +3988,15 @@ fn parse_drew_arm(input: &str) -> nom::IResult<&str, PlayerActionKind, OracleErr
     Ok((input, PlayerActionKind::Draw))
 }
 
+/// "discarded a card" / "discarded their hand" → `Discard` (CR 701.9a; Snort:
+/// "each opponent who discarded their hand this way").
 fn parse_discarded_arm(input: &str) -> nom::IResult<&str, PlayerActionKind, OracleError<'_>> {
     let (input, _) = tag("discarded ").parse(input)?;
-    value(PlayerActionKind::Discard, tag("a card")).parse(input)
+    value(
+        PlayerActionKind::Discard,
+        alt((tag("a card"), tag("their hand"))),
+    )
+    .parse(input)
 }
 
 /// Normalize the two existing "<object phrase> <verb> this way" tails to a
