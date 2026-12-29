@@ -42,9 +42,9 @@ const WITH_GREAT_POWER_TEXT: &str = "Enchant creature you control\nEnchanted cre
 const EMPYRIAL_ARCHANGEL_TEXT: &str =
     "All damage that would be dealt to you is dealt to this creature instead.";
 
-/// Verbatim Treacherous Link — "…is dealt to its controller instead", a recipient
-/// the durable grammar deliberately does not support. It must now DECLINE rather
-/// than install a global prevention field.
+/// Verbatim Treacherous Link — "…is dealt to its controller instead". Its shield
+/// watches only the enchanted creature, so it must never become a global
+/// prevention field.
 const TREACHEROUS_LINK_TEXT: &str = "Enchant creature\nAll damage that would be dealt to enchanted creature is dealt to its controller instead.";
 
 /// CR 701.3a/b/c + CR 613.7e: Attach through the engine's SINGLE ATTACH
@@ -407,11 +407,11 @@ fn illegal_attachment_host_makes_redirect_do_nothing() {
     assert_eq!(runner.state().objects[&host].damage_marked, 0);
 }
 
-/// The live-bug guard. Treacherous Link's "…is dealt to its controller instead"
-/// recipient is unsupported, and the handler used to emit
+/// The live-bug guard. Treacherous Link's handler used to emit
 /// `Prevention { All }` with `damage_target_filter: null` — a shield matching
-/// EVERY damage event to every object and player in the game. With the anchored
-/// spine it declines outright, so unrelated damage lands normally.
+/// EVERY damage event to every object and player in the game. The anchored
+/// spine scopes it to the enchanted creature (`valid_card: AttachedTo`), so
+/// unrelated damage lands normally.
 ///
 /// Revert guard: with the old handler, the first assertion fails (the unrelated
 /// player takes no damage at all).

@@ -10007,9 +10007,39 @@ fn is_replacement_marker_tail(after_instead_lower: &str) -> bool {
         return true;
     }
     nom_parse_lower(tail, |input| {
-        all_consuming(preceded(tag("of "), nom_primitives::parse_number)).parse(input)
+        all_consuming(preceded(
+            tag("of "),
+            alt((
+                value((), nom_primitives::parse_number),
+                parse_putting_into_hand_tail,
+            )),
+        ))
+        .parse(input)
     })
     .is_some()
+}
+
+/// CR 614.1a + CR 608.2c: "putting <it | them | that card | those cards> into <your |
+/// its owner's | their owners'> hand[s]" — the hand delivery an "instead of …"
+/// override names and replaces ("put those cards onto the battlefield instead of
+/// putting them into your hand" — The Five Doctors).
+fn parse_putting_into_hand_tail(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            tag("putting "),
+            alt((tag("those cards"), tag("that card"), tag("them"), tag("it"))),
+            tag(" into "),
+            alt((
+                tag("your"),
+                tag("its owner's"),
+                tag("their owner's"),
+                tag("their owners'"),
+            )),
+            alt((tag(" hands"), tag(" hand"))),
+        ),
+    )
+    .parse(input)
 }
 
 // Keep gap construction off the conditional parser's recursive frame.

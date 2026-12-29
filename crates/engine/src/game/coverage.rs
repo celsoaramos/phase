@@ -2959,6 +2959,7 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
         }
         PlayerFilter::ParentObjectTargetOwner => "the parent target's owner",
         PlayerFilter::GrantingObjectCaster => "the player who cast the granting object",
+        PlayerFilter::GrantingEffectController { .. } => "the controller of the granting effect",
         PlayerFilter::TargetPlayer => "the target player",
         PlayerFilter::ScopedPlayer => "that player",
         PlayerFilter::DeclaredPlayers { .. } => "each of the target players",
@@ -14311,6 +14312,10 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
         PlayerFilter::ParentObjectTargetOwner => ("ParentObjectTargetOwner", Handled),
         // CR 201.5a: installing the grant replaces it with the caster's `SpecificPlayer`.
         PlayerFilter::GrantingObjectCaster => ("GrantingObjectCaster", Handled),
+        // CR 109.5 + CR 602.2: produced only as a granted ability's activator
+        // permission, bound to the granting effect's controller as the grant is
+        // installed (`layers`), and read by `casting::player_may_begin_activating`.
+        PlayerFilter::GrantingEffectController { .. } => ("GrantingEffectController", Handled),
         // CR 115.1: resolved from the declared player target by
         // `speed_effects::players_for_filter`.
         PlayerFilter::TargetPlayer => ("TargetPlayer", Handled),

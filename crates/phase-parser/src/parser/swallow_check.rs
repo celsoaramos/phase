@@ -1362,6 +1362,19 @@ fn detect_optional_you_may(
     if any_static_grants_capped_activated_abilities(parsed) {
         return;
     }
+    // CR 109.5 + CR 602.2: "Only you may activate this ability" after a quoted
+    // grant (Martyrdom) is the granted ability's activator permission, carried
+    // as its `activator_filter`, not an optional effect. Exempt only that
+    // sentence: any other "you may" in the unit is still checked.
+    if any_ability_grants_activation_to_granting_effect_controller(parsed)
+        // allow-noncombinator: swallow detector marker scan on classified text
+        && !cleaned
+            .replace("only you may activate this ability", "")
+            // allow-noncombinator: swallow detector marker scan on classified text
+            .contains("you may ")
+    {
+        return;
+    }
     // CR 702.138a: escape printed as its definition (Squee, Dubious Monarch)
     // becomes `Keyword::Escape`, an alternative cost the player may choose —
     // the "you may cast" is that choice, not a resolution-time option. Gated
@@ -1888,6 +1901,41 @@ fn any_static_grants_capped_activated_abilities(parsed: &ParsedAbilities) -> boo
                 ContinuousModification::GrantAllActivatedAbilitiesOf { cap: Some(_), .. }
             )
         })
+    })
+}
+
+/// CR 602.2: does any spell or activated ability grant an activated ability
+/// restricted to the granting effect's controller ("… gains "…" Only you may
+/// activate this ability." — Martyrdom)?
+fn any_ability_grants_activation_to_granting_effect_controller(parsed: &ParsedAbilities) -> bool {
+    parsed.abilities.iter().any(|def| {
+        visit_ability_def(def, &mut |effect| {
+            let Effect::GenericEffect {
+                static_abilities, ..
+            } = effect
+            else {
+                return ControlFlow::Continue(());
+            };
+            let grants = static_abilities
+                .iter()
+                .flat_map(|grant| grant.modifications.iter())
+                .any(|modification| {
+                    matches!(
+                        modification,
+                        ContinuousModification::GrantAbility { definition }
+                            if matches!(
+                                definition.activator_filter,
+                                Some(PlayerFilter::GrantingEffectController { .. })
+                            )
+                    )
+                });
+            if grants {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+        .is_break()
     })
 }
 
@@ -2532,6 +2580,13 @@ fn effect_is_replacement_carrier(effect: &Effect) -> bool {
                 // rebound to the moved object at resolution
                 // (`rebind_child_to_forwarded_objects`, CR 400.7j — Spirit-Sister's Call).
                 ContinuousModification::GrantReplacement { .. } => true,
+                // CR 614.1a + CR 614.9: a quoted activated ability whose effect
+                // creates the replacement ("{0}: The next 1 damage that would be
+                // dealt to … is dealt to this creature instead." — Martyrdom)
+                // carries the "instead" in the ability it grants.
+                ContinuousModification::GrantAbility { definition } => {
+                    def_tree_has_target_replacement(definition)
+                }
                 _ => false,
             }),
         _ => false,

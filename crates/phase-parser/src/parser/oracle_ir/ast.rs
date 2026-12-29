@@ -661,6 +661,15 @@ pub(crate) enum ContinuationAst {
     /// cards ("Put the chosen cards into your hand and the rest on the bottom of your
     /// library" — Niv-Mizzet Reborn): that move is added before the placement.
     PutChoiceRemainderOnBottom { chosen_destination: Option<Zone> },
+    /// CR 401.4 + CR 701.20e: "Put all but N of them on the bottom of your
+    /// library [in a random order]" after a look at the top cards (Aladdin's
+    /// Lamp): the looker keeps N of the looked-at cards on top and puts the
+    /// rest on the bottom. Patches the preceding `Dig` into its library
+    /// reorder form (kept on top, remainder on the bottom).
+    DigAllButOnBottom {
+        kept_on_top: u32,
+        rest_order: DigRestOrder,
+    },
     /// "[You] put the chosen cards into your hand" after a choice among library
     /// cards, with no instruction for the rest (Guided Passage): the chosen
     /// cards leave the library and the unchosen cards stay where they are.
