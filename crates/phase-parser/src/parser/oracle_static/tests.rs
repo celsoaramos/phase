@@ -17616,6 +17616,36 @@ fn quoted_static_then_equip_grants_one_equip() {
     );
 }
 
+/// CR 509.1a + CR 611.2a: the "can't …" member of a loss conjunction is a
+/// restriction granted to the same recipient (Immovable Rod), not a keyword
+/// the loss list drops.
+#[test]
+fn loss_conjunction_keeps_its_combat_restriction() {
+    let mods = parse_continuous_modifications("loses all abilities and can't attack or block.");
+    assert!(
+        mods.iter()
+            .any(|m| matches!(m, ContinuousModification::RemoveAllAbilities { .. })),
+        "{mods:?}"
+    );
+    for mode in [StaticMode::CantAttack, StaticMode::CantBlock] {
+        assert!(
+            mods.contains(&ContinuousModification::AddStaticMode { mode: mode.clone() }),
+            "{mode:?} missing: {mods:?}"
+        );
+    }
+    let keyword = parse_continuous_modifications("loses flying and can't block.");
+    assert!(keyword.contains(&ContinuousModification::RemoveKeyword {
+        keyword: Keyword::Flying
+    }));
+    assert!(keyword.contains(&ContinuousModification::AddStaticMode {
+        mode: StaticMode::CantBlock
+    }));
+    // Control: a plain loss grants no restriction.
+    assert!(!parse_continuous_modifications("loses flying.")
+        .iter()
+        .any(|m| matches!(m, ContinuousModification::AddStaticMode { .. })));
+}
+
 #[test]
 fn split_keyword_list_mixed_keywords_and_protection() {
     // expand_protection_parts lowercases protection fragments

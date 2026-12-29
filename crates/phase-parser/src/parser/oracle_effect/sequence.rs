@@ -6595,7 +6595,8 @@ fn entry_modifier_grant_conjunct_prepend(
     Some(format!("{subject} "))
 }
 
-/// Shared subject-reattach for a continuous "gain(s)/get(s)" conjunct-1: returns
+/// Shared subject-reattach for a continuous "gain(s)/get(s)/lose(s)/become(s)"
+/// conjunct-1: returns
 /// the subject text (with a trailing space) to prepend onto conjunct-2 so it
 /// parses as its own subject-predicate clause. `""` when the subject was already
 /// lifted (verb at offset 0); `"it "` for a targeted subject (anaphor); the
@@ -6611,44 +6612,45 @@ fn continuous_grant_subject_prepend(before_and: &str) -> Option<String> {
     // " gain" mid-string) and return a bogus non-empty subject. A verb at
     // offset 0 unambiguously means the subject was already lifted.
     let anchor_start = {
-        let r: nom::IResult<&str, &str, OracleError<'_>> =
-            alt((tag("gain "), tag("gains "), tag("get "), tag("gets ")))
-                .parse(before_lower.as_str());
+        let r: nom::IResult<&str, &str, OracleError<'_>> = alt((
+            tag("gain "),
+            tag("gains "),
+            tag("get "),
+            tag("gets "),
+            tag("lose "),
+            tag("loses "),
+        ))
+        .parse(before_lower.as_str());
         r.is_ok()
     };
     if anchor_start {
         return Some(String::new());
     }
-    // Conjunct 1 must be a continuous predicate: locate the gain/get verb.
-    let subject_text = take_until::<_, _, OracleError<'_>>(" gain")
-        .parse(before_lower.as_str())
-        .ok()
-        .and_then(|(after, before_verb)| {
-            // Confirm a real " gain " / " gains " verb boundary.
-            alt((tag::<_, _, OracleError<'_>>(" gains "), tag(" gain ")))
-                .parse(after)
-                .ok()?;
-            // Map the verb position back onto the original-case slice and keep
-            // only the local sentence's subject.
-            let subject = local_subject_before_continuous_verb(before_and, before_verb.len())?;
-            (!subject.is_empty()).then_some(subject)
-        })
-        .or_else(|| {
-            take_until::<_, _, OracleError<'_>>(" get")
-                .parse(before_lower.as_str())
-                .ok()
-                .and_then(|(after, before_verb)| {
-                    // Confirm a real " get " / " gets " verb boundary.
-                    alt((tag::<_, _, OracleError<'_>>(" gets "), tag(" get ")))
-                        .parse(after)
-                        .ok()?;
-                    // Map the verb position back onto the original-case slice
-                    // and keep only the local sentence's subject.
-                    let subject =
-                        local_subject_before_continuous_verb(before_and, before_verb.len())?;
-                    (!subject.is_empty()).then_some(subject)
-                })
-        })?;
+    // Conjunct 1 must be a continuous predicate: locate its verb. Gain/get
+    // keep their priority; CR 613.1f + CR 611.2a: an ability loss ("loses all
+    // abilities and can't attack or block", Immovable Rod) and CR 611.2a: a
+    // self-animation ("becomes a 2/2 … until end of turn and can't be blocked
+    // this turn", Dimir Keyrune) are continuous predicates too.
+    let subject_text = [
+        (" gain", [" gains ", " gain "]),
+        (" get", [" gets ", " get "]),
+        (" lose", [" loses ", " lose "]),
+        (" become", [" becomes ", " become "]),
+    ]
+    .into_iter()
+    .find_map(|(stem, [third_person, plain])| {
+        let (after, before_verb) = take_until::<_, _, OracleError<'_>>(stem)
+            .parse(before_lower.as_str())
+            .ok()?;
+        // Confirm a real verb boundary.
+        alt((tag::<_, _, OracleError<'_>>(third_person), tag(plain)))
+            .parse(after)
+            .ok()?;
+        // Map the verb position back onto the original-case slice and keep
+        // only the local sentence's subject.
+        let subject = local_subject_before_continuous_verb(before_and, before_verb.len())?;
+        (!subject.is_empty()).then_some(subject)
+    })?;
     // Targeted subject → anaphor; non-targeted set subject → literal subject.
     let subject_lower = subject_text.to_ascii_lowercase();
     let targeted = alt((

@@ -2132,7 +2132,9 @@ pub(super) fn parse_continuous_modifications_for(
             }
             if let Some(kw) = map_keyword(part) {
                 modifications.push(ContinuousModification::RemoveKeyword { keyword: kw });
+                continue;
             }
+            push_restriction_conjunct_modes(&mut modifications, part_lower.as_str());
         }
     }
 
@@ -2422,13 +2424,26 @@ pub(crate) fn push_grant_clause_modifications(
         return;
     }
 
-    if let Some(modes) = parse_restriction_modes(part_lower.as_str()) {
-        for mode in modes {
-            if static_mode_needs_grant_propagation(&mode) {
-                modifications.push(ContinuousModification::AddStaticMode { mode });
-            }
+    push_restriction_conjunct_modes(modifications, part_lower.as_str());
+}
+
+/// CR 508.1d + CR 509.1a + CR 611.2a: a "can't …" member of a grant or loss
+/// conjunction ("gains flying and can't block", "loses all abilities and can't
+/// attack or block" — Immovable Rod) grants its restriction modes to the same
+/// recipient. Returns whether the member was a restriction.
+fn push_restriction_conjunct_modes(
+    modifications: &mut Vec<ContinuousModification>,
+    part_lower: &str,
+) -> bool {
+    let Some(modes) = parse_restriction_modes(part_lower) else {
+        return false;
+    };
+    for mode in modes {
+        if static_mode_needs_grant_propagation(&mode) {
+            modifications.push(ContinuousModification::AddStaticMode { mode });
         }
     }
+    true
 }
 
 /// Extract quoted ability text from Oracle text and parse each into a typed AbilityDefinition.

@@ -844,3 +844,108 @@ fn brotherhood_scribe_pumps_on_own_turn() {
 fn brotherhood_scribe_ignores_energy_on_opponents_turn() {
     assert_eq!(scribe_energy(false), (Some(1), Some(2)));
 }
+
+// ---------------------------------------------------------------------------
+// Immovable Rod / Dimir Keyrune — a continuous predicate ("loses all
+// abilities", "becomes a 2/2 …") followed by "and can't attack or block" /
+// "and can't be blocked this turn".
+// ---------------------------------------------------------------------------
+
+const IMMOVABLE_ROD: &str = "You may choose not to untap this artifact during your untap step.\nWhenever this artifact becomes untapped, venture into the dungeon.\n{3}{W}, {T}: For as long as this artifact remains tapped, another target permanent loses all abilities and can't attack or block.";
+const DIMIR_KEYRUNE: &str = "{T}: Add {U} or {B}.\n{U}{B}: This artifact becomes a 2/2 blue and black Horror artifact creature until end of turn and can't be blocked this turn.";
+
+fn activate_costed(runner: &mut GameRunner, source: ObjectId, target: Option<ObjectId>) {
+    let index = runner.state().objects[&source]
+        .abilities
+        .iter()
+        .position(|a| matches!(a.cost, Some(ref cost) if !matches!(cost, engine::types::ability::AbilityCost::Tap)))
+        .expect("the costed ability");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index: index,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the ability is activatable");
+    for _ in 0..8 {
+        match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(target.expect("a target"))),
+                    })
+                    .expect("legal target");
+            }
+            WaitingFor::Priority { .. } => break,
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    runner.advance_until_stack_empty();
+}
+
+/// CR 613.1f + CR 611.2a: the target loses its abilities and can neither attack
+/// nor block while the Rod stays tapped; another creature is untouched.
+#[test]
+fn immovable_rod_target_loses_abilities_and_cannot_attack_or_block() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mut mana = colorless(3);
+    mana.push(ManaUnit::new(ManaType::White, ObjectId(0), false, vec![]));
+    scenario.with_mana_pool(P0, mana);
+    let rod = scenario
+        .add_artifact_from_oracle(P0, "Immovable Rod", IMMOVABLE_ROD)
+        .id();
+    let drake = scenario
+        .add_creature(P1, "Drake", 2, 2)
+        .with_keyword(Keyword::Flying)
+        .id();
+    let other = scenario.add_creature(P1, "Other", 2, 2).id();
+    let attacker = scenario.add_creature(P0, "Attacker", 2, 2).id();
+    let mut runner = scenario.build();
+    activate_costed(&mut runner, rod, Some(drake));
+
+    let state = runner.state();
+    assert!(state.objects[&rod].tapped, "reach: the Rod paid {{T}}");
+    assert!(!state.objects[&drake].has_keyword(&Keyword::Flying));
+    assert!(engine::game::combat::creature_cant_attack(state, drake));
+    assert!(!engine::game::combat::can_block_pair(
+        state, drake, attacker
+    ));
+    assert!(!engine::game::combat::creature_cant_attack(state, other));
+    assert!(engine::game::combat::can_block_pair(state, other, attacker));
+}
+
+/// CR 611.2a + CR 509.1b: the animated Keyrune can't be blocked this turn.
+#[test]
+fn dimir_keyrune_animates_unblockable() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_mana_pool(
+        P0,
+        vec![
+            ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![]),
+            ManaUnit::new(ManaType::Black, ObjectId(0), false, vec![]),
+        ],
+    );
+    let keyrune = scenario
+        .add_artifact_from_oracle(P0, "Dimir Keyrune", DIMIR_KEYRUNE)
+        .id();
+    let bear = scenario.add_creature(P0, "Bear", 2, 2).id();
+    let mut runner = scenario.build();
+    assert!(!engine::game::combat::has_cant_be_blocked_static(
+        runner.state(),
+        keyrune
+    ));
+    activate_costed(&mut runner, keyrune, None);
+    let state = runner.state();
+    let obj = &state.objects[&keyrune];
+    assert_eq!((obj.power, obj.toughness), (Some(2), Some(2)));
+    assert!(obj.card_types.core_types.contains(&CoreType::Creature));
+    assert!(engine::game::combat::has_cant_be_blocked_static(
+        state, keyrune
+    ));
+    assert!(
+        !engine::game::combat::has_cant_be_blocked_static(state, bear),
+        "only the Keyrune"
+    );
+}
