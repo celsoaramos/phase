@@ -1801,3 +1801,90 @@ fn fell_shepherd_returns_only_creatures_that_died_this_turn() {
         "not your graveyard"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Glint Raker
+// ---------------------------------------------------------------------------
+
+const GLINT_RAKER: &str = "Flying\n\
+This creature gets +X/+0, where X is the greatest mana value among artifacts you control.\n\
+Whenever this creature deals combat damage to a player, you may reveal that many cards from the \
+top of your library. Put an artifact card revealed this way into your hand and the rest into your \
+graveyard.";
+
+/// CR 701.20a + CR 608.2c: Glint Raker (3 power with a mana value 2
+/// artifact) reveals three cards, puts ONE artifact among them into your hand
+/// and the rest — the other artifact included — into your graveyard; a card
+/// below the revealed ones stays in the library.
+#[test]
+fn glint_raker_keeps_one_revealed_artifact_and_mills_the_rest() {
+    let mut sc = GameScenario::new_n_player(3, 55);
+    sc.at_phase(Phase::PreCombatMain);
+    let raker = sc
+        .add_creature_from_oracle(P0, "Glint Raker", 1, 3, GLINT_RAKER)
+        .id();
+    sc.add_artifact_from_oracle(P0, "Bugiganga", "")
+        .with_mana_cost(ManaCost::generic(2));
+    let below = sc.add_card_to_library_top(P0, "Abaixo");
+    let art_b = sc.add_card_to_library_top(P0, "Artefato B");
+    let plain = sc.add_card_to_library_top(P0, "Comum");
+    let art_a = sc.add_card_to_library_top(P0, "Artefato A");
+    let mut runner = sc.build();
+    for id in [art_a, art_b] {
+        let obj = runner.state_mut().objects.get_mut(&id).unwrap();
+        obj.card_types.core_types.push(CoreType::Artifact);
+        obj.base_card_types = obj.card_types.clone();
+    }
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&raker)
+        .unwrap()
+        .summoning_sick = false;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(raker, AttackTarget::Player(P1))])
+        .expect("Glint Raker attacks");
+    let mut offered = None;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if offered.is_some() && runner.state().stack.is_empty() => {
+                break
+            }
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::OptionalEffectChoice { .. } => act(
+                &mut runner,
+                GameAction::DecideOptionalEffect { accept: true },
+            ),
+            WaitingFor::DigChoice {
+                cards,
+                selectable_cards,
+                ..
+            } => {
+                offered = Some((cards.clone(), selectable_cards.clone()));
+                act(&mut runner, GameAction::SelectCards { cards: vec![art_b] });
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(&mut runner, action);
+            }
+        }
+    }
+    let (cards, selectable) = offered.expect("the revealed cards are offered");
+    assert_eq!(cards.len(), 3, "3 combat damage reveals three: {cards:?}");
+    assert!(selectable.contains(&art_a) && selectable.contains(&art_b));
+    assert!(!selectable.contains(&plain), "only an artifact may be kept");
+    let state = runner.state();
+    assert_eq!(state.players[1].life, 17);
+    assert_eq!(state.objects[&art_b].zone, Zone::Hand);
+    assert_eq!(
+        state.objects[&art_a].zone,
+        Zone::Graveyard,
+        "only one artifact is kept"
+    );
+    assert_eq!(state.objects[&plain].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&below].zone, Zone::Library);
+}

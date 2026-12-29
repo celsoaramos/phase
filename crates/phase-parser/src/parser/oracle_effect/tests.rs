@@ -54169,6 +54169,39 @@ fn suppression_ray_counter_keeps_parent_target_behind_its_choice() {
     assert_eq!(targets, vec![TargetFilter::ParentTarget]);
 }
 
+/// CR 701.20a + CR 608.2c: "Put an artifact card revealed this way into your
+/// hand and the rest into your graveyard" (Glint Raker) keeps one artifact of
+/// the revealed pile and mills the rest — for a fixed or an event-sized reveal.
+#[test]
+fn revealed_this_way_keep_fuses_into_the_reveal() {
+    for text in [
+        "Reveal the top three cards of your library. Put an artifact card revealed this way into your hand and the rest into your graveyard.",
+        "You may reveal that many cards from the top of your library. Put an artifact card revealed this way into your hand and the rest into your graveyard.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::Dig {
+            keep_count,
+            filter,
+            destination,
+            rest_destination,
+            reveal,
+            ..
+        } = &*def.effect
+        else {
+            panic!("{text}: expected Dig, got {:?}", def.effect);
+        };
+        assert_eq!(*keep_count, Some(1), "{text}");
+        assert!(*reveal);
+        assert_eq!(*destination, Some(Zone::Hand));
+        assert_eq!(*rest_destination, Some(Zone::Graveyard), "{text}");
+        assert!(
+            matches!(filter, TargetFilter::Typed(t) if t.type_filters.contains(&TypeFilter::Artifact)),
+            "{filter:?}"
+        );
+        assert!(def.sub_ability.is_none(), "{text}: {:?}", def.sub_ability);
+    }
+}
+
 /// CR 701.20a + CR 608.2c: "until you reveal a number of Zombie creature cards
 /// equal to the number of Zombies sacrificed this way" (Empty the Laboratory)
 /// counts the sacrificed set, not one card.

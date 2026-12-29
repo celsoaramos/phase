@@ -11551,6 +11551,18 @@ pub(super) fn parse_dig_from_among(
         });
     }
 
+    // CR 701.20a + CR 608.2c: "put a<n> <filter> card revealed this way into
+    // your hand [and the rest into your graveyard]" (Glint Raker) after a
+    // reveal names the revealed pile, as "from among them" does. A mass keep
+    // ("all … revealed this way") keeps its own route.
+    if revealed_this_way_keep_head(lower) {
+        if let Some(continuation) =
+            parse_revealed_this_way_keep(lower, original, destination, enter_tapped, ctx)
+        {
+            return Some(continuation);
+        }
+    }
+
     // CR 701.20e + CR 608.2c: "put/return/reveal … <filter> from among them/those
     // cards …" — the more specific grammar; try before the bare "put N of them"
     // idiom so "any number of Equipment cards from among them" never falls into
@@ -11803,6 +11815,97 @@ pub(super) fn parse_dig_from_among(
     }
 
     None
+}
+
+/// CR 701.20a + CR 608.2c: whether `lower` opens with a bounded keep over the
+/// cards "revealed this way" — "[you may] put|return <count> <filter> revealed
+/// this way …". A mass "all"/"each" keep is not this head.
+fn revealed_this_way_keep_head(lower: &str) -> bool {
+    let Ok((_, before)) =
+        take_until::<_, _, OracleError<'_>>(" revealed this way").parse(lower.trim_start())
+    else {
+        return false;
+    };
+    matches!(
+        parse_dig_keep_lead(before),
+        Ok((after, (_, DigKeepVerb::Put | DigKeepVerb::Return)))
+            if alt((tag::<_, _, OracleError<'_>>("all "), tag("each ")))
+                .parse(after)
+                .is_err()
+    )
+}
+
+/// CR 701.20a + CR 608.2c: the bounded keep "[you may] put <count> <filter>
+/// revealed this way <destination> [and the rest <destination>]" over the
+/// cards the preceding reveal revealed. The count reads as in the milled-set
+/// keep: an article or number is that many, made optional by "you may".
+fn parse_revealed_this_way_keep(
+    lower: &str,
+    original: &str,
+    destination: Option<Zone>,
+    enter_tapped: bool,
+    ctx: &mut ParseContext,
+) -> Option<ContinuationAst> {
+    let (_, before) = take_until::<_, _, OracleError<'_>>(" revealed this way")
+        .parse(lower.trim_start())
+        .ok()?;
+    let (after_put, (you_may, _)) = parse_dig_keep_lead(before).ok()?;
+    destination?;
+    let optional = you_may.is_some();
+    let (filter_text, quantity) = alt((
+        map(
+            preceded(
+                tag::<_, _, OracleError<'_>>("up to "),
+                nom_primitives::parse_number,
+            ),
+            PutCount::up,
+        ),
+        map(nom_primitives::parse_article, |_| {
+            if optional {
+                PutCount::up(1)
+            } else {
+                PutCount::exactly(1)
+            }
+        }),
+        map(nom_primitives::parse_number, |n| {
+            if optional {
+                PutCount::up(n)
+            } else {
+                PutCount::exactly(n)
+            }
+        }),
+    ))
+    .parse(after_put)
+    .ok()?;
+    let (filter, rest) = parse_dig_from_among_filter(filter_text.trim_start(), ctx);
+    if !rest.trim().is_empty() {
+        return Some(ContinuationAst::DigFromAmongFilterUnreadable {
+            fragment: original.to_owned(),
+        });
+    }
+    let (rest_destination, rest_order, rest_library_position) =
+        parse_of_them_rest_destination(lower).map_or(
+            (None, DigRestOrder::Preserve, None),
+            |(destination, order, position)| (Some(destination), order, position),
+        );
+    Some(ContinuationAst::DigFromAmong {
+        quantity,
+        filter,
+        destination,
+        rest_destination,
+        rest_split_top_count: None,
+        rest_order,
+        rest_library_position,
+        enters_under: None,
+        face_down_profile: None,
+        enter_tapped,
+        enters_attacking: false,
+        reveal_verb: false,
+        caused_by: None,
+        enter_with_counters: Vec::new(),
+        constraint: None,
+        selection: Default::default(),
+    })
 }
 
 /// CR 701.20e + CR 608.2c: "put one into your hand and exile the rest" after a
@@ -14425,6 +14528,12 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         // Dig form — `parse_dig_from_among` returns a `DigFromAmong`
         // continuation which, in `apply_clause_continuation`, pushes a
         // `TrackedSetFiltered`-targeted sub-ability when the source is a `Mill`.
+        // CR 701.20a + CR 608.2c: "put an artifact card revealed this way into
+        // your hand and the rest into your graveyard" after a public reveal
+        // (Glint Raker) is that reveal's own kept selection.
+        Effect::Dig { reveal: true, .. } if revealed_this_way_keep_head(&lower) => {
+            parse_dig_from_among(&lower, text, ctx)
+        }
         Effect::Dig { .. } | Effect::Mill { .. }
             if (nom_primitives::scan_contains(&lower, "from among them")
                 || nom_primitives::scan_contains(&lower, "from among those cards")
