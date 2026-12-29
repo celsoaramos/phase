@@ -709,3 +709,77 @@ fn equipment_grant_lines_parse_one_equip() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Haldir, Lórien Lieutenant — "{5}{G}: Until end of turn, other Elves you
+// control gain vigilance and get +1/+1 for each +1/+1 counter on Haldir."
+// ---------------------------------------------------------------------------
+
+const HALDIR: &str = "Haldir enters with X +1/+1 counters on it.\nVigilance\n{5}{G}: Until end of turn, other Elves you control gain vigilance and get +1/+1 for each +1/+1 counter on Haldir.";
+
+/// Returns (elf, non-elf, haldir) after activating Haldir with `counters`.
+fn haldir_activated(counters: u32) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mut mana = colorless(5);
+    mana.push(ManaUnit::new(ManaType::Green, ObjectId(0), false, vec![]));
+    scenario.with_mana_pool(P0, mana);
+    let haldir = scenario
+        .add_creature_from_oracle(P0, "Haldir, Lórien Lieutenant", 0, 0, HALDIR)
+        .with_subtypes(vec!["Elf", "Soldier"])
+        .id();
+    scenario.with_counter(haldir, CounterType::Plus1Plus1, counters);
+    let elf = scenario
+        .add_creature(P0, "Elf Warrior", 2, 2)
+        .with_subtypes(vec!["Elf"])
+        .id();
+    let bear = scenario.add_creature(P0, "Bear", 2, 2).id();
+    let mut runner = scenario.build();
+    let index = runner.state().objects[&haldir]
+        .abilities
+        .iter()
+        .position(|a| a.cost.is_some())
+        .expect("Haldir's activated ability");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: haldir,
+            ability_index: index,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Haldir's ability is activatable");
+    runner.advance_until_stack_empty();
+    (runner, elf, bear, haldir)
+}
+
+/// CR 613.1f + CR 613.4c: other Elves gain vigilance and +1/+1 per counter.
+#[test]
+fn haldir_gives_other_elves_vigilance_and_counter_scaled_pump() {
+    let (runner, elf, bear, haldir) = haldir_activated(3);
+    let elf_obj = &runner.state().objects[&elf];
+    assert_eq!((elf_obj.power, elf_obj.toughness), (Some(5), Some(5)));
+    assert!(
+        elf_obj.has_keyword(&Keyword::Vigilance),
+        "the Elf gains vigilance"
+    );
+    let bear_obj = &runner.state().objects[&bear];
+    assert_eq!((bear_obj.power, bear_obj.toughness), (Some(2), Some(2)));
+    assert!(
+        !bear_obj.has_keyword(&Keyword::Vigilance),
+        "non-Elves are untouched"
+    );
+    let haldir_obj = &runner.state().objects[&haldir];
+    assert_eq!(
+        (haldir_obj.power, haldir_obj.toughness),
+        (Some(3), Some(3)),
+        "\"other\" Elves: Haldir keeps only its own counters"
+    );
+}
+
+/// Control: with no counters the Elf still gains vigilance but no P/T.
+#[test]
+fn haldir_with_no_counters_grants_only_vigilance() {
+    let (runner, elf, _, _) = haldir_activated(0);
+    let elf_obj = &runner.state().objects[&elf];
+    assert_eq!((elf_obj.power, elf_obj.toughness), (Some(2), Some(2)));
+    assert!(elf_obj.has_keyword(&Keyword::Vigilance));
+}

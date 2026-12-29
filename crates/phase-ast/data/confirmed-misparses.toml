@@ -869,7 +869,6 @@ face = [
   { key = "gyrus, waker of corpses", class = "dropped_qualifier", clauses = ["Whenever Gyrus attacks, you may exile target creature card with lesser power from your graveyard."] },
   { key = "hades, sorcerer of eld", class = "wrong_object", clauses = ["If a card or token would be put into your graveyard from anywhere, exile it instead."] },
   { key = "hakka, whispering raven", class = "wrong_object", clauses = ["Whenever Hakka deals combat damage to a player, return it to its owner's hand, then scry 2."] },
-  { key = "haldir, lórien lieutenant", class = "missing_effect", clauses = ["{5}{G}: Until end of turn, other Elves you control gain vigilance and get +1/+1 for each +1/+1 counter on Haldir."] },
   { key = "halo fountain", class = "cost_wrong", clauses = ["{W}{W}, {T}, Untap two tapped creatures you control: Draw a card.", "{W}{W}{W}{W}{W}, {T}, Untap fifteen tapped creatures you control: You win the game."] },
   { key = "halvar, god of battle", class = "target_wrong", clauses = ["At the beginning of each combat, you may attach target Aura or Equipment attached to a creature you control to target creature you control."] },
   { key = "hammerfest boomtacular", class = "dropped_qualifier", clauses = ["Whenever you cast a spell with a Goblin Explosioneers watermark, this enchantment deals 2 damage to any target."] },

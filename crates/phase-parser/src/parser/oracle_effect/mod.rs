@@ -29675,6 +29675,16 @@ fn try_parse_for_each_effect(text: &str, ctx: &mut ParseContext) -> Option<Parse
         });
     }
 
+    // CR 613.1f + CR 613.4c: "gain vigilance and get +1/+1 for each …" (Haldir,
+    // Lórien Lieutenant) is one continuous effect with a keyword grant beside
+    // the scaled P/T change. The numeric pump AST keeps only the P/T half, so
+    // decline: the subject continuous-clause builder lowers both halves.
+    if matches!(numeric_ast, Some(NumericImperativeAst::Pump { .. }))
+        && for_each_base_grants_beyond_pt(numeric_base)
+    {
+        return None;
+    }
+
     // Delegate to parse_numeric_imperative_ast — it already handles draw, gain/lose life,
     // pump, scry, surveil, mill. Replace fixed counts with the for-each quantity, then
     // thread subject through for effects that carry a target.
@@ -30700,6 +30710,23 @@ fn census_recipient_is_controller(effect: &Effect) -> bool {
         }
         _ => false,
     }
+}
+
+/// CR 613.1f: whether a subject-stripped "for each" base ("gain vigilance and
+/// get +1/+1") changes more than power and toughness — read through the shared
+/// continuous-modification authority, so every grant shape it knows counts.
+fn for_each_base_grants_beyond_pt(base: &str) -> bool {
+    crate::parser::oracle_static::parse_continuous_modifications(base)
+        .iter()
+        .any(|modification| {
+            !matches!(
+                modification,
+                ContinuousModification::AddPower { .. }
+                    | ContinuousModification::AddToughness { .. }
+                    | ContinuousModification::AddDynamicPower { .. }
+                    | ContinuousModification::AddDynamicToughness { .. }
+            )
+        })
 }
 
 fn thread_for_each_subject(effect: Effect, original: &str, ctx: &mut ParseContext) -> Effect {
