@@ -577,3 +577,84 @@ fn throne_of_the_grim_captain_cannot_craft_without_a_pirate() {
     assert!(attempt.is_err(), "the materials can't be paid");
     assert_eq!(runner.state().objects[&throne].zone, Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------------------
+// Mana Clash
+// ---------------------------------------------------------------------------
+
+const MANA_CLASH: &str = "You and target opponent each flip a coin. Mana Clash deals 1 damage \
+to each player whose coin comes up tails. Repeat this process until both players' coins come up \
+heads on the same flip.";
+
+/// Casts Mana Clash (free) from P0 at `opponent` on a three-player table with
+/// the given seed; returns the flips in order and the final life totals.
+fn mana_clash(seed: u64, opponent: PlayerId) -> (Vec<(PlayerId, bool)>, [i32; 3]) {
+    use engine::types::events::GameEvent;
+    use engine::types::mana::ManaCost;
+    let mut sc = GameScenario::new_n_player(3, seed);
+    sc.at_phase(Phase::PreCombatMain);
+    let clash = sc
+        .add_spell_to_hand_from_oracle(P0, "Mana Clash", false, MANA_CLASH)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    let outcome = runner.cast(clash).target_player(opponent).resolve();
+    let flips: Vec<(PlayerId, bool)> = outcome
+        .events()
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::CoinFlipped { player_id, won } => Some((*player_id, *won)),
+            _ => None,
+        })
+        .collect();
+    let state = runner.state();
+    let life = [0, 1, 2].map(|i| state.players[i].life);
+    (flips, life)
+}
+
+/// CR 705.2 + CR 608.2c: each round you and the target opponent flip; each of
+/// you takes 1 damage per tails, and rounds repeat until both coins come up
+/// heads together. The third player never flips and takes nothing.
+#[test]
+fn mana_clash_repeats_until_both_coins_come_up_heads() {
+    let mut saw_a_second_round = false;
+    for seed in 1..=12 {
+        let (flips, life) = mana_clash(seed, P1);
+        assert!(
+            !flips.is_empty() && flips.len() % 2 == 0,
+            "rounds of two flips"
+        );
+        assert!(flips
+            .iter()
+            .all(|(player, _)| *player == P0 || *player == P1));
+        let rounds: Vec<&[(PlayerId, bool)]> = flips.chunks(2).collect();
+        let (last, earlier) = rounds.split_last().unwrap();
+        assert!(
+            last.iter().all(|(_, won)| *won),
+            "the last round is two heads"
+        );
+        assert!(
+            earlier
+                .iter()
+                .all(|round| round.iter().any(|(_, won)| !won)),
+            "every earlier round had a tails"
+        );
+        saw_a_second_round |= !earlier.is_empty();
+        let tails = |p: PlayerId| flips.iter().filter(|(q, won)| *q == p && !won).count() as i32;
+        assert_eq!(life[0], 20 - tails(P0), "seed {seed}: one damage per tails");
+        assert_eq!(life[1], 20 - tails(P1), "seed {seed}: one damage per tails");
+        assert_eq!(life[2], 20, "the other opponent is untouched");
+    }
+    assert!(saw_a_second_round, "some seed needs more than one round");
+}
+
+/// Control case: targeting the other opponent moves the clash to P2; P1 never
+/// flips and takes nothing.
+#[test]
+fn mana_clash_only_involves_you_and_the_target_opponent() {
+    let (flips, life) = mana_clash(5, P2);
+    assert!(flips
+        .iter()
+        .all(|(player, _)| *player == P0 || *player == P2));
+    assert_eq!(life[1], 20);
+}

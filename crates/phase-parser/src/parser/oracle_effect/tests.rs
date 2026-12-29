@@ -129706,3 +129706,56 @@ fn chefs_kiss_reselects_the_spell_and_copy_targets_at_random() {
         }
     ));
 }
+
+/// CR 705.2 + CR 608.2c: Mana Clash — the damage goes to each player whose
+/// coin came up tails, and the round repeats while any coin of the round came
+/// up tails.
+#[test]
+fn mana_clash_damages_tails_players_and_repeats_until_both_heads() {
+    use crate::types::ability::{CoinFlipResult, PlayerRelation, RepeatContinuation};
+    use crate::types::event_kinds::PlayerActionKind;
+    let def = parse_effect_chain(
+        "You and target opponent each flip a coin. Mana Clash deals 1 damage to each player \
+         whose coin comes up tails. Repeat this process until both players' coins come up heads \
+         on the same flip.",
+        AbilityKind::Spell,
+    );
+    let tails = PlayerFilter::PerformedActionThisWay {
+        relation: PlayerRelation::All,
+        action: PlayerActionKind::FlippedCoin {
+            result: CoinFlipResult::Lost,
+        },
+    };
+    let mut node = Some(&def);
+    let mut damage = None;
+    while let Some(ability) = node {
+        assert!(
+            !matches!(&*ability.effect, Effect::Unimplemented { .. }),
+            "{def:#?}"
+        );
+        if let Effect::DamageEachPlayer { player_filter, .. } = &*ability.effect {
+            damage = Some(player_filter.clone());
+        }
+        node = ability.sub_ability.as_deref();
+    }
+    assert_eq!(
+        damage,
+        Some(tails.clone()),
+        "only the tails players are hit"
+    );
+    let Some(RepeatContinuation::WhileCondition {
+        condition,
+        max_iterations: None,
+    }) = &def.repeat_until
+    else {
+        panic!("expected a repeat while a tails came up: {def:#?}");
+    };
+    assert!(
+        matches!(condition.as_ref(), AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref { qty: QuantityRef::PlayerCount { filter } },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        } if *filter == tails),
+        "{condition:?}"
+    );
+}

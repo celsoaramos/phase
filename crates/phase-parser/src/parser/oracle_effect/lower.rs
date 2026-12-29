@@ -10089,22 +10089,7 @@ fn strip_coin_flip_result_clause(
     };
     let lower = rest.to_lowercase();
     let (result, after) = nom_on_lower(rest, &lower, |i| {
-        preceded(
-            (
-                tag("whose "),
-                alt((tag("coins "), tag("coin "))),
-                alt((tag("comes "), tag("come "), tag("came "))),
-                tag("up "),
-            ),
-            terminated(
-                alt((
-                    value(CoinFlipResult::Lost, tag("tails")),
-                    value(CoinFlipResult::Won, tag("heads")),
-                )),
-                tag(" "),
-            ),
-        )
-        .parse(i)
+        terminated(parse_coin_flip_result_relative, tag(" ")).parse(i)
     })?;
     Some((
         PlayerFilter::PerformedActionThisWay {
@@ -10112,6 +10097,51 @@ fn strip_coin_flip_result_clause(
             action: PlayerActionKind::FlippedCoin { result },
         },
         after.to_string(),
+    ))
+}
+
+/// CR 705.1 + CR 705.2: "whose coin comes up {tails|heads}" — the relative
+/// clause naming the players whose flip of this resolution came up with that
+/// result. In the engine's flip vocabulary heads is `Won` and tails is `Lost`.
+pub(crate) fn parse_coin_flip_result_relative(
+    input: &str,
+) -> OracleResult<'_, crate::types::ability::CoinFlipResult> {
+    use crate::types::ability::CoinFlipResult;
+    preceded(
+        (
+            tag("whose "),
+            alt((tag("coins "), tag("coin "))),
+            alt((tag("comes "), tag("come "), tag("came "))),
+            tag("up "),
+        ),
+        alt((
+            value(CoinFlipResult::Lost, tag("tails")),
+            value(CoinFlipResult::Won, tag("heads")),
+        )),
+    )
+    .parse(input)
+}
+
+/// CR 120.3 + CR 705.2: "each player whose coin comes up tails" as a damage
+/// recipient (Mana Clash) — the players of that relation whose flip of this
+/// resolution came up with that result.
+pub(crate) fn parse_damage_each_coin_flip_scope(input: &str) -> OracleResult<'_, PlayerFilter> {
+    use crate::types::ability::PlayerRelation;
+    use crate::types::event_kinds::PlayerActionKind;
+    let (rest, base) = preceded(tag("each "), parse_damage_player_scope).parse(input)?;
+    let relation = match base {
+        PlayerFilter::Opponent => PlayerRelation::Opponent,
+        PlayerFilter::All => PlayerRelation::All,
+        _ => return Err(oracle_err(input)),
+    };
+    let (rest, result) = preceded(multispace1, parse_coin_flip_result_relative).parse(rest)?;
+    let (rest, _) = opt(tag(".")).parse(rest)?;
+    Ok((
+        rest,
+        PlayerFilter::PerformedActionThisWay {
+            relation,
+            action: PlayerActionKind::FlippedCoin { result },
+        },
     ))
 }
 
@@ -15215,6 +15245,20 @@ fn try_parse_damage_with_remainder_body<'a>(
         // `amount`, never by re-reading the Oracle phrase. Tried before the plain
         // each-player scope so the relative clause is consumed rather than left as
         // a remainder that would widen the damage to every player.
+        // CR 120.3 + CR 705.2: "… to each player whose coin comes up tails"
+        // (Mana Clash) — only the players whose flip came up tails.
+        if let Ok((_, player_filter)) =
+            all_consuming(parse_damage_each_coin_flip_scope).parse(after_to_for_classification)
+        {
+            return Some((
+                Effect::DamageEachPlayer {
+                    amount,
+                    player_filter,
+                    damage_source: None,
+                },
+                "",
+            ));
+        }
         if let Some(player_filter) = parse_damage_each_chosen_number_scope(
             after_to_for_classification,
             chosen_number_extremum_of(&amount),

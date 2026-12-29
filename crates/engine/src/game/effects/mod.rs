@@ -30955,6 +30955,12 @@ fn resolve_ability_chain_with_root_result(
                     // doesn't reach the flip can't satisfy the gate on a prior
                     // iteration's stale result.
                     state.resolution_coin_flip = None;
+                    // CR 705.2 + CR 608.2c: the same boundary for "each player
+                    // whose coin comes up tails" — a player's flip of a prior
+                    // round is not a flip of this one (Mana Clash).
+                    state.player_actions_this_way.retain(|(_, action)| {
+                        !matches!(action, PlayerActionKind::FlippedCoin { .. })
+                    });
                     // CR 608.2c: intra-loop boundary — a `RepeatDirectiveReached`
                     // predicate reads only THIS pass's directive. Every pass
                     // (first entry, driver re-entry, paused-pass drain) passes

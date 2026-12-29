@@ -18472,7 +18472,21 @@ fn parse_effect_clause_inner_with_damage_context(
     // otherwise stop before the relative clause and drop it silently, applying
     // the effect to EVERY object, so the clause fails closed.
     let lower_head = text.to_lowercase();
-    if nom_primitives::scan_contains(&lower_head, "whose coin comes up") {
+    // The player damage-recipient form ("deals 1 damage to each player whose
+    // coin comes up tails" — Mana Clash) IS modeled: the recipients are read
+    // from the resolution's flip ledger (`lower::parse_damage_each_coin_flip_scope`).
+    let is_player_damage_recipient =
+        nom_primitives::scan_at_word_boundaries(lower_head.trim_end_matches('.'), |i| {
+            preceded(
+                tag::<_, _, OracleError<'_>>("damage to "),
+                all_consuming(lower::parse_damage_each_coin_flip_scope),
+            )
+            .parse(i)
+        })
+        .is_some();
+    if nom_primitives::scan_contains(&lower_head, "whose coin comes up")
+        && !is_player_damage_recipient
+    {
         return parsed_clause(Effect::unimplemented("per_object_coin_flip_outcome", text));
     }
     // CR 608.2c: a body that still opens with "who" is the relative clause of
@@ -62044,6 +62058,42 @@ fn try_parse_repeat_until_stop_conditions(
                 filter: TargetFilter::Any,
                 destination: Some(Zone::Battlefield),
                 arrival_controller: None,
+            }),
+            max_iterations: None,
+        });
+    }
+    // CR 705.2 + CR 608.2c: "Repeat this process until both players' coins
+    // come up heads on the same flip" (Mana Clash) — the round is followed again
+    // while any player's coin of this round came up tails.
+    if (
+        tag::<_, _, OracleError<'_>>("repeat this process until "),
+        alt((
+            tag("both players' coins come up heads"),
+            tag("each player's coin comes up heads"),
+            tag("all players' coins come up heads"),
+        )),
+        opt(tag(" on the same flip")),
+        eof,
+    )
+        .parse(trimmed)
+        .is_ok()
+    {
+        use crate::types::ability::{CoinFlipResult, PlayerRelation};
+        use crate::types::event_kinds::PlayerActionKind;
+        return Some(crate::types::ability::RepeatContinuation::WhileCondition {
+            condition: Box::new(AbilityCondition::QuantityCheck {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::PlayerCount {
+                        filter: PlayerFilter::PerformedActionThisWay {
+                            relation: PlayerRelation::All,
+                            action: PlayerActionKind::FlippedCoin {
+                                result: CoinFlipResult::Lost,
+                            },
+                        },
+                    },
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 1 },
             }),
             max_iterations: None,
         });
