@@ -7736,3 +7736,72 @@ fn instructions_after_a_repeated_process_follow_its_end_marker() {
         "{nodes:#?}"
     );
 }
+
+/// CR 603.4 + CR 120.2a: "if equipped creature didn't deal combat damage to a
+/// creature this turn, sacrifice it" (Thirsting Axe) reads the attached
+/// creature's combat damage to creatures, with the negated polarity, and its
+/// "it" is that creature, not the Equipment. Wolverine's affirmative self form
+/// keeps its at-least-one reading.
+#[test]
+fn attached_subject_damage_history_gate_binds_the_body_anaphor() {
+    use crate::types::ability::{
+        Comparator, DamageKindFilter, FilterProp, QuantityExpr, QuantityRef, TriggerCondition,
+        TypedFilter,
+    };
+    let axe = parse(
+        "Equipped creature gets +4/+0.\nAt the beginning of your end step, if equipped creature didn't deal combat damage to a creature this turn, sacrifice it.\nEquip {2}",
+        "Thirsting Axe",
+        &[],
+        &["Artifact"],
+        &["Equipment"],
+    );
+    let trigger = &axe.triggers[0];
+    let equipped =
+        TargetFilter::Typed(TypedFilter::creature().properties(vec![FilterProp::EquippedBy]));
+    match &trigger.condition {
+        Some(TriggerCondition::QuantityComparison {
+            lhs:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::DamageDealtThisTurn {
+                            source,
+                            target,
+                            damage_kind,
+                            ..
+                        },
+                },
+            comparator,
+            rhs,
+        }) => {
+            assert_eq!(**source, equipped);
+            assert_eq!(**target, TargetFilter::Typed(TypedFilter::creature()));
+            assert_eq!(*damage_kind, DamageKindFilter::CombatOnly);
+            assert_eq!(*comparator, Comparator::LT);
+            assert_eq!(*rhs, QuantityExpr::Fixed { value: 1 });
+        }
+        other => panic!("expected a damage-history gate, got {other:#?}"),
+    }
+    match &*trigger.execute.as_ref().unwrap().effect {
+        Effect::Sacrifice { target, .. } => assert_eq!(*target, equipped),
+        other => panic!("expected the equipped creature sacrificed, got {other:?}"),
+    }
+
+    let wolverine = parse(
+        "At the beginning of each end step, if Wolverine dealt damage to another creature this turn, put a +1/+1 counter on him.",
+        "Wolverine, Best There Is",
+        &[],
+        &["Creature"],
+        &["Human", "Mutant", "Hero"],
+    );
+    assert!(
+        matches!(
+            &wolverine.triggers[0].condition,
+            Some(TriggerCondition::QuantityComparison {
+                comparator: Comparator::GE,
+                ..
+            })
+        ),
+        "{:#?}",
+        wolverine.triggers[0].condition
+    );
+}

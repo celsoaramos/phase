@@ -1443,14 +1443,42 @@ fn parse_source_dealt_damage_this_turn(input: &str) -> OracleResult<'_, StaticCo
     // forms. The optional combat/noncombat qualifier is delegated to the shared
     // `parse_damage_kind_qualifier` (CR 120.2a / CR 120.2b), so both damage
     // classes are recognized here rather than "combat" alone.
-    let (rest, _) = alt((
-        tag("~"),
-        tag("this creature"),
-        tag("this permanent"),
-        tag("it"),
+    //
+    // CR 301.5 + CR 303.4: the attached subject ("if equipped creature didn't
+    // deal combat damage to a creature this turn", Thirsting Axe) names the
+    // object the source is attached to as the condition is checked; its damage
+    // records are read by that object's identity, whatever it was attached to
+    // when the damage was dealt.
+    let (rest, source) = alt((
+        value(
+            TargetFilter::SelfRef,
+            alt((
+                tag("~"),
+                tag("this creature"),
+                tag("this permanent"),
+                tag("it"),
+            )),
+        ),
+        value(
+            TargetFilter::Typed(TypedFilter::creature().properties(vec![FilterProp::EquippedBy])),
+            tag("equipped creature"),
+        ),
+        value(
+            TargetFilter::Typed(TypedFilter::creature().properties(vec![FilterProp::EnchantedBy])),
+            tag("enchanted creature"),
+        ),
     ))
     .parse(input)?;
-    let (rest, _) = tag(" dealt ").parse(rest)?;
+    // The polarity axis: "dealt" asks for at least one matching record,
+    // "didn't deal" / "did not deal" for none.
+    let (rest, comparator) = alt((
+        value(Comparator::GE, tag(" dealt ")),
+        value(
+            Comparator::LT,
+            alt((tag(" didn't deal "), tag(" did not deal "))),
+        ),
+    ))
+    .parse(rest)?;
     // CR 120.2a / CR 120.2b: the shared damage-class axis — see
     // `parse_damage_kind_qualifier`. Delegating (rather than the former
     // `opt(tag("combat "))`) newly accepts the "noncombat" spelling on the
@@ -1480,15 +1508,16 @@ fn parse_source_dealt_damage_this_turn(input: &str) -> OracleResult<'_, StaticCo
     let (rest, _) = tag(" this turn").parse(rest)?;
     Ok((
         rest,
-        make_quantity_ge(
+        make_quantity_comparison(
             QuantityRef::DamageDealtThisTurn {
-                source: Box::new(TargetFilter::SelfRef),
+                source: Box::new(source),
                 target: Box::new(target),
                 aggregate: AggregateFunction::Sum,
                 group_by: None,
                 damage_kind,
                 channel: DamageChannel::Total,
             },
+            comparator,
             1,
         ),
     ))

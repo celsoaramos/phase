@@ -44317,3 +44317,112 @@ fn stroke_of_luck_loses_one_life_for_each_card_put_into_hand() {
         assert_eq!(life, 20 - hand.len() as i32, "{chosen}: {hand:?}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Thirsting Axe — "At the beginning of your end step, if equipped creature
+// didn't deal combat damage to a creature this turn, sacrifice it."
+// ---------------------------------------------------------------------------
+
+const THIRSTING_AXE: &str = "Equipped creature gets +4/+0.\nAt the beginning of your end step, if equipped creature didn't deal combat damage to a creature this turn, sacrifice it.\nEquip {2}";
+
+/// Como a combate da criatura de P0 se dá na Thirsting Axe.
+#[derive(Clone, Copy)]
+enum AxeCombat {
+    /// Não ataca.
+    NoAttack,
+    /// Ataca e não é bloqueada: dano de combate só ao jogador.
+    Unblocked,
+    /// Ataca e é bloqueada: dano de combate a uma criatura.
+    Blocked,
+}
+
+/// O 2/4 de P0 combate como `combat`; a Axe é presa a ele antes do combate, ou
+/// só na segunda fase principal se `equip_after_combat`. Devolve a zona da
+/// criatura depois do gatilho da etapa final, e a da Axe.
+fn thirsting_axe(combat: AxeCombat, equip_after_combat: bool) -> (Zone, Zone) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let axe = s
+        .add_artifact_from_oracle(P0, "Thirsting Axe", THIRSTING_AXE)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let bear = s.add_creature(P0, "Urso", 2, 4).id();
+    let blocker = s.add_creature(P1, "Muralha", 0, 8).id();
+    let mut runner = s.build();
+    if !equip_after_combat {
+        equip(&mut runner, axe, bear);
+    }
+    runner.advance_to_combat();
+    if matches!(combat, AxeCombat::NoAttack) {
+        runner.declare_attackers(&[]).expect("não ataca");
+    } else {
+        runner
+            .declare_attackers(&[(bear, AttackTarget::Player(P1))])
+            .expect("ataca");
+        for _ in 0..8 {
+            if runner.waiting_for_kind() == "DeclareBlockers" {
+                break;
+            }
+            runner.act(GameAction::PassPriority).expect("passa");
+        }
+        let blocks: &[(ObjectId, ObjectId)] = match combat {
+            AxeCombat::Blocked => &[(blocker, bear)],
+            _ => &[],
+        };
+        runner.declare_blockers(blocks).expect("bloqueios");
+        runner.combat_damage();
+        resolve_stack(&mut runner);
+    }
+    if equip_after_combat {
+        runner.advance_to_phase(Phase::PostCombatMain);
+        equip(&mut runner, axe, bear);
+    }
+    assert_eq!(
+        runner.state().objects[&axe].attached_to,
+        Some(engine::game::game_object::AttachTarget::Object(bear)),
+        "a Axe está presa ao urso"
+    );
+    runner.advance_to_end_step();
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    (st.objects[&bear].zone, st.objects[&axe].zone)
+}
+
+/// CR 120.2a + CR 603.4: bloqueada, a criatura causou dano de combate a uma
+/// criatura e fica.
+#[test]
+fn thirsting_axe_keeps_a_creature_that_dealt_combat_damage_to_a_creature() {
+    assert_eq!(
+        thirsting_axe(AxeCombat::Blocked, false),
+        (Zone::Battlefield, Zone::Battlefield)
+    );
+}
+
+/// CR 701.21a: dano de combate só ao jogador, ou nenhum, não basta: a criatura
+/// equipada é sacrificada e a Axe fica.
+#[test]
+fn thirsting_axe_sacrifices_a_creature_that_dealt_no_combat_damage_to_a_creature() {
+    assert_eq!(
+        thirsting_axe(AxeCombat::Unblocked, false),
+        (Zone::Graveyard, Zone::Battlefield)
+    );
+    assert_eq!(
+        thirsting_axe(AxeCombat::NoAttack, false),
+        (Zone::Graveyard, Zone::Battlefield)
+    );
+}
+
+/// CR 608.2i: o gatilho lê a criatura equipada quando a etapa final começa;
+/// não importa se a Axe estava presa a ela quando o dano foi causado.
+#[test]
+fn thirsting_axe_reads_damage_dealt_before_it_was_attached() {
+    assert_eq!(
+        thirsting_axe(AxeCombat::Blocked, true),
+        (Zone::Battlefield, Zone::Battlefield)
+    );
+    assert_eq!(
+        thirsting_axe(AxeCombat::Unblocked, true),
+        (Zone::Graveyard, Zone::Battlefield)
+    );
+}
