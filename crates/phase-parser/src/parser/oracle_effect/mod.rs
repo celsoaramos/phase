@@ -33458,21 +33458,10 @@ fn try_split_targeted_compound(text: &str, ctx: &mut ParseContext) -> Option<Par
     }
 
     // The remainder must start with " and " to be a compound connector.
-    // Do NOT trim — the leading space is the boundary marker. CR 608.2c: the
-    // serial-comma form ", and " joins the next instruction when that
-    // instruction opens with when it happens ("untap all creatures you
-    // control, and after this phase, there is an additional combat phase" —
-    // Lightning Runner). A serial comma before a new subject is left to the
-    // subject-predicate grammar.
-    let (after_and, _) = alt((
-        tag::<_, _, OracleError<'_>>(" and "),
-        terminated(
-            tag(", and "),
-            peek(alt((tag("after this "), tag("at the beginning of ")))),
-        ),
-    ))
-    .parse(remainder)
-    .ok()?;
+    // Do NOT trim — the leading space is the boundary marker.
+    let (after_and, _) = tag::<_, _, OracleError<'_>>(" and ")
+        .parse(remainder)
+        .ok()?;
 
     let sub_text = after_and.trim();
     if sub_text.is_empty() {
