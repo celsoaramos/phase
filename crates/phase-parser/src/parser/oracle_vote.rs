@@ -965,6 +965,29 @@ fn parse_object_vote_block(
         None => (input, None),
     };
 
+    // CR 701.38b + CR 608.2c: "For each <noun> with one or more votes,
+    // <body>" (Trap the Trespassers) — every candidate that got a vote
+    // undergoes the body, with "that many" reading its own votes.
+    if let Some(body) = parse_each_voted_object_clause(input) {
+        let mut outcome = parse_effect_chain_with_context_and_provenance(
+            body,
+            kind,
+            &mut ParseContext::default(),
+        )
+        .value;
+        bind_object_outcome_to_voted_object(&mut outcome)?;
+        return Some(object_vote_ir(
+            outcome,
+            VoteTally::PerVote,
+            candidate_filter,
+            ballot,
+            starting_with,
+            voter_scope,
+            visibility,
+            no_votes,
+        ));
+    }
+
     // Outcome sentence: "Exile each <noun> with the most votes [or tied…]",
     // "Destroy each <noun> with the most votes [or tied…]" or "Return each
     // card with the most votes [or tied…] to your hand" (Custodi Squire).
@@ -986,10 +1009,15 @@ fn parse_object_vote_block(
         // CR 701.8a: destroy each winning permanent.
         ObjectVoteOutcome::Destroy => {
             return Some(object_vote_ir(
-                kind,
-                Effect::Destroy {
-                    target: TargetFilter::Any,
-                    cant_regenerate: false,
+                AbilityDefinition::new(
+                    kind,
+                    Effect::Destroy {
+                        target: TargetFilter::Any,
+                        cant_regenerate: false,
+                    },
+                ),
+                VoteTally::TopVotes {
+                    tie: TieResolution::AllTied,
                 },
                 candidate_filter,
                 ballot,
@@ -1018,8 +1046,10 @@ fn parse_object_vote_block(
         enters_modified_if: None,
     };
     Some(object_vote_ir(
-        kind,
-        exile,
+        AbilityDefinition::new(kind, exile),
+        VoteTally::TopVotes {
+            tie: TieResolution::AllTied,
+        },
         candidate_filter,
         ballot,
         starting_with,
@@ -1029,12 +1059,73 @@ fn parse_object_vote_block(
     ))
 }
 
-/// CR 701.38b: an object vote whose winners each undergo `outcome`, followed
-/// by the instruction that reads an empty tally, if the card has one.
+/// CR 701.38b + CR 608.2c: "For each <noun> with one or more votes, <body>"
+/// as the whole outcome sentence; returns the body.
+fn parse_each_voted_object_clause(input: &str) -> Option<&str> {
+    let (sentence, rest) = read_sentence(input);
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let (body, _) = (
+        tag_no_case::<_, _, OracleError<'_>>("for each "),
+        take_until(" with one or more votes, "),
+        tag_no_case(" with one or more votes, "),
+    )
+        .parse(sentence)
+        .ok()?;
+    (!body.trim().is_empty()).then_some(body)
+}
+
+/// CR 701.38b + CR 608.2c: an object vote's outcome acts on the voted object
+/// ("it", injected as its target when it resolves), and its "that many" reads
+/// that object's votes (`QuantityRef::VoteCount` without a choice, bound per
+/// object by the tally). Fails closed when the body is not about that object.
+fn bind_object_outcome_to_voted_object(outcome: &mut AbilityDefinition) -> Option<()> {
+    // "it" with no antecedent in the body reads as the source; here it is the
+    // voted object, injected as the template's target, which every later
+    // instruction reads as its parent's target.
+    let names_voted_object = |filter: Option<&TargetFilter>| {
+        matches!(
+            filter,
+            Some(TargetFilter::SelfRef | TargetFilter::ParentTarget)
+        )
+    };
+    if !names_voted_object(outcome.effect.target_filter()) {
+        return None;
+    }
+    *outcome.effect.target_filter_mut()? = TargetFilter::Any;
+    let mut link = Some(outcome);
+    let mut root = true;
+    while let Some(node) = link {
+        if matches!(&*node.effect, Effect::Unimplemented { .. }) {
+            return None;
+        }
+        if !std::mem::take(&mut root) && names_voted_object(node.effect.target_filter()) {
+            *node.effect.target_filter_mut()? = TargetFilter::ParentTarget;
+        }
+        if let Some(count) = node.effect.count_expr_mut() {
+            if matches!(
+                count,
+                QuantityExpr::Ref {
+                    qty: QuantityRef::EventContextAmount
+                }
+            ) {
+                *count = QuantityExpr::Ref {
+                    qty: QuantityRef::VoteCount { choice_index: None },
+                };
+            }
+        }
+        link = node.sub_ability.as_deref_mut();
+    }
+    Some(())
+}
+
+/// CR 701.38b: an object vote whose winners each undergo `outcome_template`,
+/// followed by the instruction that reads an empty tally, if the card has one.
 #[allow(clippy::too_many_arguments)]
 fn object_vote_ir(
-    kind: AbilityKind,
-    outcome: Effect,
+    outcome_template: AbilityDefinition,
+    tally_mode: VoteTally,
     candidate_filter: TargetFilter,
     ballot: BallotObligation,
     starting_with: ControllerRef,
@@ -1048,12 +1139,10 @@ fn object_vote_ir(
             per_choice_effect: Vec::new(),
             starting_with,
             voter_scope,
-            tally_mode: VoteTally::TopVotes {
-                tie: TieResolution::AllTied,
-            },
+            tally_mode,
             subject: VoteSubject::Objects {
                 candidate_filter,
-                outcome_template: Box::new(AbilityDefinition::new(kind, outcome)),
+                outcome_template: Box::new(outcome_template),
                 ballot,
             },
             visibility,

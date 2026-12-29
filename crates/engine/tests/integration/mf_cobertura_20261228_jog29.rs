@@ -1439,3 +1439,108 @@ fn aminatou_right_each_player_takes_from_the_player_to_their_right() {
     );
 }
 
+const TRAP_THE_TRESPASSERS: &str =
+    "Secret council — Each player secretly votes for a creature you \
+don't control, then those votes are revealed. For each creature with one or more votes, put that \
+many stun counters on it, then tap it. (If a permanent with a stun counter would become untapped, \
+remove one from it instead.)";
+
+/// After Trap the Trespassers: each creature's stun counters and whether it
+/// is tapped, in [Guard (P0), Wolf (P1), Crow (P2), Bull (P2)].
+#[derive(Debug, PartialEq)]
+struct Trap {
+    offered: Vec<Vec<String>>,
+    stun: [u32; 4],
+    tapped: [bool; 4],
+}
+
+/// Three players; P0 casts Trap the Trespassers and the votes go `ballots`
+/// in turn order from P0.
+fn cast_trap(ballots: [&str; 3]) -> Trap {
+    let mut sc = GameScenario::new_n_player(3, 29);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Trap the Trespassers", false, TRAP_THE_TRESPASSERS)
+        .id();
+    let creatures = [
+        sc.add_creature(P0, "Guard", 2, 2).id(),
+        sc.add_creature(P1, "Wolf", 3, 3).id(),
+        sc.add_creature(P2, "Crow", 1, 1).id(),
+        sc.add_creature(P2, "Bull", 4, 4).id(),
+    ];
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    let mut ballots = ballots.iter();
+    let mut offered = Vec::new();
+    for _ in 0..64 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::VoteChoice { options, .. } => {
+                let ballot = ballots.next().expect("a ballot per player");
+                let candidate_index = options
+                    .iter()
+                    .position(|option| option == ballot)
+                    .expect("the ballot names an offered creature");
+                let mut sorted = options.clone();
+                sorted.sort();
+                offered.push(sorted);
+                GameAction::SubmitVoteCandidate {
+                    candidate_index: candidate_index as u32,
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        act(&mut runner, action);
+    }
+    assert!(ballots.next().is_none(), "every player voted");
+    let state = runner.state();
+    Trap {
+        offered,
+        stun: creatures.map(|id| {
+            state.objects[&id]
+                .counters
+                .get(&CounterType::Stun)
+                .copied()
+                .unwrap_or(0)
+        }),
+        tapped: creatures.map(|id| state.objects[&id].tapped),
+    }
+}
+
+#[test]
+fn trap_the_trespassers_stuns_each_voted_creature_by_its_votes() {
+    // P0 → Wolf, P1 → Wolf (its own creature: P0 doesn't control it), P2 →
+    // Crow: Wolf got two votes, Crow one, Bull none.
+    let trap = cast_trap(["wolf", "wolf", "crow"]);
+    let eligible = vec!["bull".to_string(), "crow".to_string(), "wolf".to_string()];
+    assert_eq!(
+        trap,
+        Trap {
+            offered: vec![eligible.clone(), eligible.clone(), eligible],
+            stun: [0, 2, 1, 0],
+            tapped: [false, true, true, false],
+        },
+        "each player votes among the creatures P0 doesn't control; a voted \
+         creature gets one stun counter per vote and is tapped"
+    );
+}
+
+#[test]
+fn trap_the_trespassers_with_every_vote_on_one_creature_spares_the_rest() {
+    let trap = cast_trap(["bull", "bull", "bull"]);
+    assert_eq!(
+        (trap.stun, trap.tapped),
+        ([0, 0, 0, 3], [false, false, false, true]),
+        "three votes put three stun counters on Bull alone"
+    );
+}

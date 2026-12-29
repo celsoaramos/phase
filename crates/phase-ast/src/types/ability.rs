@@ -35812,8 +35812,11 @@ pub enum VoteSubject {
     /// CR 701.38b: vote among objects matching `candidate_filter`, enumerated
     /// at resolution. `outcome_template` resolves once per winning object with
     /// that object injected as its single target (see
-    /// `vote::resolve_top_votes_tally`). For object votes `choices` /
-    /// `per_choice_effect` are empty at parse time.
+    /// `vote::resolve_top_votes_tally`). Under `VoteTally::PerVote` every
+    /// object with one or more votes wins, and an unindexed
+    /// `QuantityRef::VoteCount` in an instruction's count reads that object's
+    /// own votes ("put that many stun counters on it" — Trap the Trespassers).
+    /// For object votes `choices` / `per_choice_effect` are empty at parse time.
     Objects {
         candidate_filter: TargetFilter,
         outcome_template: Box<AbilityDefinition>,
