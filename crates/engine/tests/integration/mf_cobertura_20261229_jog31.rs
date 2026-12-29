@@ -1009,3 +1009,145 @@ fn iridian_maelstrom_spares_only_creatures_that_are_all_colors() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Shared prompt driver for the cards below
+// ---------------------------------------------------------------------------
+
+/// Drives prompts until the stack empties: names `color` at a color choice,
+/// accepts optional effects, and otherwise takes the first legal action. Every
+/// non-priority prompt is recorded as its debug text.
+fn drive_naming(runner: &mut GameRunner, color: &str, seen: &mut Vec<String>) {
+    for _ in 0..80 {
+        let waiting = runner.state().waiting_for.clone();
+        match waiting {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => act(runner, GameAction::PassPriority),
+            WaitingFor::NamedChoice { ref options, .. } => {
+                seen.push(format!("{waiting:?}"));
+                let choice = options
+                    .iter()
+                    .find(|o| o.eq_ignore_ascii_case(color))
+                    .cloned()
+                    .unwrap_or_else(|| options[0].clone());
+                act(runner, GameAction::ChooseOption { choice });
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                seen.push(format!("{waiting:?}"));
+                act(runner, GameAction::DecideOptionalEffect { accept: true })
+            }
+            _ => {
+                seen.push(format!("{waiting:?}"));
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(runner, action);
+            }
+        }
+    }
+    panic!("the stack never emptied");
+}
+
+fn mana(color: ManaType, count: usize) -> Vec<ManaUnit> {
+    (0..count)
+        .map(|_| ManaUnit::new(color, ObjectId(0), false, vec![]))
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Sudden Demise
+// ---------------------------------------------------------------------------
+
+const SUDDEN_DEMISE: &str =
+    "Choose a color. Sudden Demise deals X damage to each creature of the chosen color.";
+
+/// CR 105.4 + CR 120.3: Sudden Demise deals X damage only to creatures of the
+/// chosen color, whoever controls them.
+#[test]
+fn sudden_demise_damages_only_creatures_of_the_chosen_color() {
+    use engine::types::mana::{ManaColor, ManaCostShard};
+    let mut sc = GameScenario::new_n_player(3, 44);
+    sc.at_phase(Phase::PreCombatMain);
+    let red_p1 = sc
+        .add_creature(P1, "Vermelha de P1", 2, 2)
+        .with_color(vec![ManaColor::Red])
+        .id();
+    let red_p0 = sc
+        .add_creature(P0, "Vermelha de P0", 3, 3)
+        .with_color(vec![ManaColor::Red])
+        .id();
+    let blue_p2 = sc
+        .add_creature(P2, "Azul de P2", 2, 2)
+        .with_color(vec![ManaColor::Blue])
+        .id();
+    let demise = sc
+        .add_spell_to_hand_from_oracle(P0, "Sudden Demise", false, SUDDEN_DEMISE)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Red],
+            generic: 0,
+        })
+        .id();
+    sc.with_mana_pool(P0, mana(ManaType::Red, 3));
+    let mut runner = sc.build();
+    runner.cast(demise).x(2).commit();
+    let mut seen = Vec::new();
+    drive_naming(&mut runner, "Red", &mut seen);
+    let state = runner.state();
+    assert_eq!(state.objects[&red_p1].zone, Zone::Graveyard, "{seen:?}");
+    assert_eq!(state.objects[&red_p0].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&red_p0].damage_marked, 2);
+    assert_eq!(state.objects[&blue_p2].zone, Zone::Battlefield);
+    assert_eq!(
+        state.objects[&blue_p2].damage_marked, 0,
+        "blue is not the chosen color"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Paradise Plume
+// ---------------------------------------------------------------------------
+
+const PARADISE_PLUME: &str = "As this artifact enters, choose a color.\n\
+Whenever a player casts a spell of the chosen color, you may gain 1 life.\n\
+{T}: Add one mana of the chosen color.";
+
+/// CR 105.4 + CR 601.2: Paradise Plume's trigger fires for a spell of the
+/// chosen color only.
+#[test]
+fn paradise_plume_gains_life_only_for_spells_of_the_chosen_color() {
+    use engine::types::mana::ManaColor;
+    let mut sc = GameScenario::new_n_player(3, 45);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["A", "B", "C"]);
+    let plume = sc
+        .add_artifact_to_hand_from_oracle(P0, "Paradise Plume", PARADISE_PLUME)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let green = sc
+        .add_spell_to_hand_from_oracle(P0, "Verde", true, "Draw a card.")
+        .with_mana_cost(ManaCost::zero())
+        .with_color(vec![ManaColor::Green])
+        .id();
+    let red = sc
+        .add_spell_to_hand_from_oracle(P0, "Vermelho", true, "Draw a card.")
+        .with_mana_cost(ManaCost::zero())
+        .with_color(vec![ManaColor::Red])
+        .id();
+    let mut runner = sc.build();
+    let mut seen = Vec::new();
+    runner.cast(plume).commit();
+    drive_naming(&mut runner, "Green", &mut seen);
+    assert_eq!(runner.state().objects[&plume].zone, Zone::Battlefield);
+    let life = runner.state().players[0].life;
+    runner.cast(red).commit();
+    drive_naming(&mut runner, "Green", &mut seen);
+    assert_eq!(
+        runner.state().players[0].life,
+        life,
+        "a red spell gains nothing"
+    );
+    runner.cast(green).commit();
+    drive_naming(&mut runner, "Green", &mut seen);
+    assert_eq!(runner.state().players[0].life, life + 1, "{seen:?}");
+}

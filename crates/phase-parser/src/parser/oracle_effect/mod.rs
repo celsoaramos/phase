@@ -3928,6 +3928,10 @@ fn chain_discards_chosen_color(def: &AbilityDefinition) -> bool {
         }
     }
     matches!(&*def.effect, Effect::Discard { filter: Some(filter), .. } if reads(filter))
+        // CR 105.4 + CR 608.2c: a mass instruction over the objects of the
+        // chosen color ("deals X damage to each creature of the chosen color"
+        // — Sudden Demise) reads the color the chain's own choice named.
+        || crate::types::ability::mass_all_target_filter(&def.effect).is_some_and(reads)
         || effect_counts_chosen_color(&def.effect)
         || def
             .sub_ability

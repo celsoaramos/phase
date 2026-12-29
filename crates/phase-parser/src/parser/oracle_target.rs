@@ -6084,6 +6084,27 @@ fn parse_type_phrase_folding_unbound<'a>(
         }
     }
 
+    // CR 105.4 + CR 608.2c: the anaphor "of the chosen color" (Sudden Demise:
+    // "each creature of the chosen color"; Paradise Plume: "a spell of the
+    // chosen color") reads the color its source chose — an earlier "choose a
+    // color" instruction or an as-enters choice names it, so no choice is
+    // injected here. "of that color" stays out: it may name an object's color.
+    if let Ok((rest, prop)) = preceded(
+        multispace0::<_, OracleError<'_>>,
+        value(
+            FilterProp::IsChosenColor,
+            terminated(
+                tag("of the chosen color"),
+                not(satisfy(|c: char| c.is_alphanumeric())),
+            ),
+        ),
+    )
+    .parse(&lower[pos..])
+    {
+        properties.push(prop);
+        pos = lower.len() - rest.len();
+    }
+
     // CR 115.2: A spell or ability may target an object in a zone other than
     // the battlefield only when it specifies that zone, so the trailing zone
     // phrase must be parsed onto the target filter. Zone phrases may trail "of
@@ -21330,6 +21351,20 @@ mod tests {
         );
     }
 
+    /// CR 105.4: "of the chosen color" (Sudden Demise, Paradise Plume) reads the
+    /// source's chosen color; "of that color" is not claimed by this arm.
+    #[test]
+    fn type_phrase_reads_of_the_chosen_color() {
+        for text in ["creature of the chosen color", "spell of the chosen color"] {
+            let (f, rest) = parse_type_phrase_folding(text);
+            assert!(rest.trim().is_empty(), "{text}: remainder '{rest}'");
+            let TargetFilter::Typed(tf) = f else {
+                panic!("expected Typed filter, got {f:?}");
+            };
+            assert!(tf.properties.contains(&FilterProp::IsChosenColor), "{text}");
+        }
+    }
+
     /// CR 105.2: Iridian Maelstrom — "creature that isn't all colors" keeps
     /// the five-color predicate, negated; "that's all colors" is the positive.
     #[test]
@@ -33579,8 +33614,10 @@ mod tests {
             ws.properties
         );
 
-        // ANAPHOR NEGATIVE — `ChainBound` must not widen the arm to the anaphor
-        // forms; those stay with `parse_pre_controller_chosen_filter_suffix`.
+        // ANAPHOR — `ChainBound` must not widen the printed-choice arm to the
+        // anaphor form: "of the chosen color" reads a choice made elsewhere, so
+        // it is read (Fork: by the anaphor arm, CR 105.4) but declares no
+        // printed choice for the injector.
         let mut anaphor_ctx = ParseContext {
             chosen_color_qualifier: ChosenColorQualifierScope::ChainBound,
             ..Default::default()
@@ -33589,14 +33626,14 @@ mod tests {
             parse_type_phrase_folding_with_ctx("permanents of the chosen color", &mut anaphor_ctx);
         let anaphor = typed_leg(&anaphor_filter).expect("typed");
         assert!(
-            !anaphor
+            anaphor
                 .properties
                 .iter()
                 .any(|p| matches!(p, FilterProp::IsChosenColor)),
-            "the anaphor form must NOT be consumed by this arm, got {:?}",
+            "the anaphor arm reads the chosen color, got {:?}",
             anaphor.properties
         );
-        assert_eq!(anaphor_rest.trim_start(), "of the chosen color");
+        assert_eq!(anaphor_rest.trim_start(), "");
         assert!(anaphor_ctx.pending_printed_color_choice.is_none());
 
         // CLONE CASE — `ParseContext` derives `Clone`, so `ChainBound` is

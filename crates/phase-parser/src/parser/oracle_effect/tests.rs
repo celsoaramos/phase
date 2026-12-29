@@ -85286,10 +85286,25 @@ fn anaphor_color_cards_are_unchanged_by_the_printed_qualifier_arm() {
         );
     }
 
-    for (name, parsed) in [
-        ("Sudden Demise", &sudden_demise),
-        ("Dromar, the Banisher", &dromar),
-    ] {
+    // Sudden Demise's "each creature of the chosen color" IS read: the damage
+    // population is limited to the colour its own "Choose a color." named
+    // (CR 105.4 + CR 608.2c), with no clause left unimplemented.
+    {
+        let nodes = all_card_defs(&sudden_demise);
+        assert!(
+            nodes
+                .iter()
+                .any(|d| effect_filter_has_chosen_color(&d.effect)),
+            "Sudden Demise: the damage is limited to the chosen colour"
+        );
+        assert_eq!(
+            nodes.iter().filter(|d| is_unimplemented_def(d)).count(),
+            0,
+            "Sudden Demise: no clause may lower to Unimplemented"
+        );
+    }
+
+    for (name, parsed) in [("Dromar, the Banisher", &dromar)] {
         let nodes = all_card_defs(parsed);
         // POSITIVE REACH-GUARD: the card's own `Choose a color.` is present on
         // whichever surface carries it, so the negatives below are not vacuous
