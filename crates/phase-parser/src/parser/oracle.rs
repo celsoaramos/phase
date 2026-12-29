@@ -18985,7 +18985,9 @@ mod linked_exile_return_line_tests {
             ),
             (
                 "repeat_until",
-                Box::new(|d| d.repeat_until = Some(RepeatContinuation::ControllerChoice)),
+                Box::new(|d| {
+                    d.repeat_until = Some(RepeatContinuation::PlayerChoice { decider: None })
+                }),
             ),
             (
                 "modal",

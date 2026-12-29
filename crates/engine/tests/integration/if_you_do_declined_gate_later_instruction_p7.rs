@@ -1293,7 +1293,7 @@ fn a_declined_gate_that_would_repeat_its_later_instructions_resolves_nothing_aft
             })
         }),
         ("controller choice", |gate| {
-            gate.repeat_until = Some(RepeatContinuation::ControllerChoice)
+            gate.repeat_until = Some(RepeatContinuation::PlayerChoice { decider: None })
         }),
         ("until stop", |gate| {
             gate.repeat_until = Some(RepeatContinuation::UntilStopConditions {

@@ -13389,7 +13389,7 @@ mod tests {
 
         let repeat_until = GameState::new_two_player(112);
         let mut repeat_ability = resolved_draw(112);
-        repeat_ability.repeat_until = Some(RepeatContinuation::ControllerChoice);
+        repeat_ability.repeat_until = Some(RepeatContinuation::PlayerChoice { decider: None });
         let mut repeat_until = resume_priority_fixture(restore_v1_repeat_until_fixture(
             repeat_until,
             PendingRepeatUntil {

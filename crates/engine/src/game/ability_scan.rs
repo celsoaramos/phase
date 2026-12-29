@@ -579,7 +579,7 @@ fn resolved_ability_axes(a: &ResolvedAbility, mode: ScanMode) -> Axes<'_> {
 /// boolean-stop variants read no dynamic resource.
 fn scan_repeat_continuation(r: &RepeatContinuation, mode: ScanMode) -> Axes<'_> {
     match r {
-        RepeatContinuation::ControllerChoice | RepeatContinuation::AsManyTimesAsChosen => {
+        RepeatContinuation::PlayerChoice { .. } | RepeatContinuation::AsManyTimesAsChosen => {
             Axes::NONE
         }
         RepeatContinuation::UntilStopConditions {
@@ -1393,7 +1393,13 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
         }
-        Effect::GainControlAll { target } | Effect::MutualGainControlAll { target, .. } => {
+        Effect::GainControlAll { target, recipient } => {
+            let mut acc = Axes::NONE;
+            acc = acc.or(scan_target_filter(target, target_ctx, mode));
+            acc = acc.or(scan_target_filter(recipient, target_ctx, mode));
+            acc
+        }
+        Effect::MutualGainControlAll { target, .. } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc

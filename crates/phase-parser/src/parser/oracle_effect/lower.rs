@@ -405,7 +405,7 @@ pub(super) fn patch_population_head_tap_anaphor(def: &mut AbilityDefinition) {
             // creatures … Untap them" (Hot Pursuit) — the runtime publishes the
             // whole controlled population, members already controlled included
             // (`GainControlAll` arm of `affected_objects_from_events`).
-            Effect::GainControlAll { target } => is_broadcast_population_filter(target),
+            Effect::GainControlAll { target, .. } => is_broadcast_population_filter(target),
             // Same authority the runtime publish arm selects with, so a head can
             // never be routed here and then declined there (or vice versa).
             Effect::GenericEffect {
@@ -7919,11 +7919,12 @@ pub(super) fn probe_each_player_target_fanout(
                 }
                 (spec, target_phrase, stripped)
             }
-            // CR 115.1 + CR 603.3d: an unquantified "target" in a bare
-            // declaration ("choose target permanent that player controls" —
-            // Vaevictis Asmadi, the Dire) names one required target for every
-            // seat; a seat with no legal target leaves the ability without one.
-            // An action verb keeps its own route (Turf War's counter).
+            // CR 115.1 + CR 603.3d: an unquantified "target" names one required
+            // target for every seat, in a bare declaration ("choose target
+            // permanent that player controls" — Vaevictis Asmadi, the Dire) or
+            // an action ("put a contested counter on target land that player
+            // controls" — Turf War); a seat with no legal target leaves the
+            // ability without one.
             None => (
                 MultiTargetSpec::fixed(1, 1),
                 scan_required_fanout_target(body)?,
@@ -7941,10 +7942,8 @@ pub(super) fn probe_each_player_target_fanout(
         &mut scratch,
         super::DamageTargetContext::InheritedTargets,
     );
-    let declaration_only = matches!(clause.effect, Effect::TargetOnly { .. });
     (is_per_player_target_fanout_clause(&clause, &population)
-        && fully_parsed_fanout_target(target_remainder, &clause)
-        && (declaration_only || qualified || is_optional_single_target(&spec)))
+        && fully_parsed_fanout_target(target_remainder, &clause))
     .then_some(EachPlayerTargetFanoutAdmission {
         body: body.to_string(),
         population,
@@ -8835,6 +8834,16 @@ fn strip_each_player_subject_with_discard_antecedent(
     if strip_each_scope_who_didnt_verb_filter_this_way_subject(text).is_some()
         || strip_each_scope_who_didnt_subject(text).is_some()
     {
+        return (None, text.to_string());
+    }
+
+    // CR 110.2 + CR 613.1b: "each player gains control of all <permanents>
+    // controlled by the next player in the chosen direction" (Aminatou) is
+    // one control change over every matching permanent, with each recipient
+    // read from the permanent's controller before any change. Stripping the
+    // subject would fan the change out seat by seat, so a permanent handed on
+    // early would move again. Decline so the whole clause reaches its reader.
+    if super::try_parse_each_player_gains_all_from_chosen_neighbor(text).is_some() {
         return (None, text.to_string());
     }
 

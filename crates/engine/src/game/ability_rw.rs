@@ -2020,7 +2020,7 @@ fn legacy_target_constraint(c: &TargetSelectionConstraint) -> bool {
 fn legacy_repeat_continuation(r: &RepeatContinuation) -> bool {
     match r {
         RepeatContinuation::WhileCondition { condition, .. } => legacy_ability_condition(condition),
-        RepeatContinuation::ControllerChoice
+        RepeatContinuation::PlayerChoice { .. }
         | RepeatContinuation::AsManyTimesAsChosen
         | RepeatContinuation::UntilStopConditions { .. } => false,
     }
@@ -3450,7 +3450,6 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::DoublePT { target, .. }
         | Effect::DoublePTAll { target, .. }
         | Effect::GainControl { target }
-        | Effect::GainControlAll { target }
         | Effect::MutualGainControlAll { target, .. }
         | Effect::ControlNextTurn { target, .. }
         | Effect::Bounce { target, .. }
@@ -3768,6 +3767,7 @@ fn legacy_effect(x: &Effect) -> bool {
             player_b: target_b,
         } => legacy_target_filter(target_a) || legacy_target_filter(target_b),
         Effect::GiveControl { target, recipient }
+        | Effect::GainControlAll { target, recipient }
         | Effect::CopyTokenBlockingAttacker {
             source_filter: target,
             owner: recipient,
@@ -5344,7 +5344,7 @@ fn rw_modal_choice(m: &ModalChoice) -> RwProfile {
 
 fn rw_repeat_continuation(r: &RepeatContinuation) -> RwProfile {
     match r {
-        RepeatContinuation::ControllerChoice | RepeatContinuation::AsManyTimesAsChosen => {
+        RepeatContinuation::PlayerChoice { .. } | RepeatContinuation::AsManyTimesAsChosen => {
             RwProfile::empty()
         }
         RepeatContinuation::UntilStopConditions {
@@ -6806,7 +6806,10 @@ fn rw_effect(
 
         // ---- Control (SetMembership external) ----
         Effect::GainControl { target: _ }
-        | Effect::GainControlAll { target: _ }
+        | Effect::GainControlAll {
+            target: _,
+            recipient: TargetFilter::Controller,
+        }
         | Effect::MutualGainControlAll { .. }
         | Effect::ExchangeControl {
             target_a: _,
@@ -6823,7 +6826,10 @@ fn rw_effect(
         // ability keyed to its own population members. Both are profiled through
         // the one filter profiler (which also records the member-bound bit), so a
         // same-event group of distinct sources cannot take the auto-order path.
-        Effect::GiveControl { target, recipient } => {
+        // CR 110.2 + CR 613.1b: a mass change whose recipient is read per
+        // object (Aminatou) profiles its recipient like a handoff.
+        Effect::GiveControl { target, recipient }
+        | Effect::GainControlAll { target, recipient } => {
             let mut p = ext_write(StateKind::SetMembership);
             p.writes_membership_external_census.merge(Census::Any);
             p.writes_membership_external_zones.merge(ZoneSpan::Any);

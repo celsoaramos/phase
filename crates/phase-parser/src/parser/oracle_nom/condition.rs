@@ -38,7 +38,8 @@ use crate::types::ability::{
     DamageGroupKey, DamageKindFilter, FilterProp, NumberQuality, ObjectProperty, ObjectScope,
     Parity, PlayerFilter, PlayerRelation, PlayerScope, PropertyAggregate, PtStat, PtValueScope,
     QuantityExpr, QuantityRef, SharedQuality, SharedQualityRelation, SourceExclusion,
-    StaticCondition, TargetFilter, TrackedAnaphorSource, TypeFilter, TypedFilter, ZoneRef,
+    StaticCondition, TargetFilter, ThisWayCause, TrackedAnaphorSource, TypeFilter, TypedFilter,
+    ZoneRef,
 };
 use crate::types::ability::{AttackSubject, CombatHistoryScope};
 use crate::types::ability::{TurnStartValue, TurnWindow};
@@ -688,6 +689,10 @@ fn parse_state_presence_conditions(input: &str) -> OracleResult<'_, StaticCondit
         // <hand-size predicate>" OR "a player has more <property> than each
         // other player" (the unique-leader tail).
         parse_a_player_has_property_condition,
+        // CR 608.2c + CR 202.3: "you discarded the card with the greatest mana
+        // value among those cards or tied for greatest" — before the "you have"
+        // family, which shares no prefix with it.
+        parse_agent_moved_superlative_among_chain_set,
         parse_you_have_conditions,
         parse_parent_target_controller_more_life_than_you,
         parse_that_player_has_conditions,
@@ -5178,6 +5183,95 @@ fn parse_you_control_superlative_object_condition(
         },
     };
     Ok((rest, condition))
+}
+
+/// CR 608.2c + CR 202.3: "<agent> <participle> the <noun> with the
+/// <superlative> <property> among those cards or tied for <superlative>
+/// [<property>]" (Cait, Cage Brawler: "if you discarded the card with the
+/// greatest mana value among those cards or tied for greatest"). "Those cards"
+/// are the members the previous instruction moved by that cause, from every
+/// player; the agent's own members must reach the superlative of all of them,
+/// and the agent must have moved at least one. Only the tied form is read: the
+/// strict form compares against the other players' members, a population no
+/// chain-set reference names.
+fn parse_agent_moved_superlative_among_chain_set(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, agent) = value(ControllerRef::You, tag("you ")).parse(input)?;
+    // CR 701.9a + CR 701.17a: only a discard or a mill moves a card its agent
+    // owns, which is what lets the owner stand for the agent below.
+    let (rest, cause) = verify(nom_quantity::parse_this_way_cause_participle, |cause| {
+        matches!(cause, ThisWayCause::Discarded | ThisWayCause::Milled)
+    })
+    .parse(rest)?;
+    let (rest, _) = (
+        tag(" the "),
+        alt((tag("card"), tag("permanent"), tag("creature"))),
+        tag(" with the "),
+    )
+        .parse(rest)?;
+    let (rest, function) = parse_superlative_adjective(rest)?;
+    let (rest, _) = tag(" ").parse(rest)?;
+    let (rest, property) = parse_property_keyword(rest)?;
+    let (rest, _) = (tag(" among "), nom_quantity::parse_bare_card_set_anaphor).parse(rest)?;
+    let (rest, _) = (
+        alt((tag(" or is tied for "), tag(" or tied for "))),
+        opt(tag("the ")),
+        verify(parse_superlative_adjective, |tied| *tied == function),
+        opt(preceded(
+            tag(" "),
+            verify(parse_property_keyword, |tied| *tied == property),
+        )),
+        peek(alt((eof, tag("."), tag(",")))),
+    )
+        .parse(rest)?;
+    let comparator = match function {
+        AggregateFunction::Max => Comparator::GE,
+        AggregateFunction::Min => Comparator::LE,
+        AggregateFunction::Sum | AggregateFunction::DistinctCardTypes => {
+            return Err(oracle_err(input))
+        }
+    };
+    // CR 701.9a + CR 109.4: a moved card has no controller, so the agent is
+    // read as the card's owner — a discarded card leaves its owner's hand.
+    let agent_filter = TargetFilter::Typed(
+        TypedFilter::card().properties(vec![FilterProp::Owned { controller: agent }]),
+    );
+    let chain_set = |filter: Option<TargetFilter>| CardTypeSetSource::TrackedSet {
+        set: TrackedAnaphorSource::ChainSet,
+        caused_by: Some(cause),
+        filter,
+    };
+    let aggregate = |source| {
+        PropertyAggregate::new(function, property, source)
+            .map(|aggregate| QuantityExpr::Ref {
+                qty: QuantityRef::PropertyAggregate(aggregate),
+            })
+            .map_err(|_| oracle_err(input))
+    };
+    let own = aggregate(chain_set(Some(agent_filter.clone())))?;
+    let all = aggregate(chain_set(None))?;
+    Ok((
+        rest,
+        StaticCondition::And {
+            conditions: vec![
+                StaticCondition::QuantityComparison {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::FilteredTrackedSetSize {
+                            filter: Box::new(agent_filter),
+                            caused_by: Some(cause),
+                            destination: None,
+                        },
+                    },
+                    comparator: Comparator::GE,
+                    rhs: QuantityExpr::Fixed { value: 1 },
+                },
+                StaticCondition::QuantityComparison {
+                    lhs: own,
+                    comparator,
+                    rhs: all,
+                },
+            ],
+        },
+    ))
 }
 
 /// CR 109.4: how many of a superlative's candidates a "you control …" gate
@@ -33673,4 +33767,87 @@ fn serial_condition_list_joins_every_member() {
         "there are five colors among permanents you control plus one, and you have 20 life"
     )
     .map_or(true, |(rest, _)| !rest.is_empty()));
+}
+
+#[cfg(test)]
+mod chain_set_superlative_tests {
+    use super::*;
+
+    fn condition(text: &str) -> StaticCondition {
+        let (rest, condition) = parse_inner_condition(text).expect("the condition parses");
+        assert_eq!(rest, "", "{text}");
+        condition
+    }
+
+    /// CR 608.2c + CR 202.3: the agent's discards must reach the greatest mana
+    /// value among every discard of the instruction, and the agent must have
+    /// discarded something.
+    #[test]
+    fn agent_superlative_among_chain_set_compares_own_against_all() {
+        let parsed = condition(
+            "you discarded the card with the greatest mana value among those cards or tied for greatest",
+        );
+        let StaticCondition::And { conditions } = &parsed else {
+            panic!("{parsed:?}");
+        };
+        let [StaticCondition::QuantityComparison {
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+            ..
+        }, StaticCondition::QuantityComparison {
+            lhs:
+                QuantityExpr::Ref {
+                    qty: QuantityRef::PropertyAggregate(own),
+                },
+            comparator: Comparator::GE,
+            rhs:
+                QuantityExpr::Ref {
+                    qty: QuantityRef::PropertyAggregate(all),
+                },
+        }] = conditions.as_slice()
+        else {
+            panic!("{conditions:?}");
+        };
+        assert_eq!(own.function(), AggregateFunction::Max);
+        assert_eq!(own.property(), ObjectProperty::ManaValue);
+        assert!(matches!(
+            own.source(),
+            CardTypeSetSource::TrackedSet {
+                caused_by: Some(ThisWayCause::Discarded),
+                filter: Some(_),
+                ..
+            }
+        ));
+        assert!(matches!(
+            all.source(),
+            CardTypeSetSource::TrackedSet {
+                caused_by: Some(ThisWayCause::Discarded),
+                filter: None,
+                ..
+            }
+        ));
+        // The tie tail may restate its property.
+        assert_eq!(
+            condition(
+                "you discarded the card with the greatest mana value among those cards or is tied for the greatest mana value"
+            ),
+            parsed
+        );
+    }
+
+    /// Reach guards: the strict form, a mismatched tie, and a cause whose
+    /// agent need not own the card are not read.
+    #[test]
+    fn agent_superlative_among_chain_set_refuses_other_shapes() {
+        for text in [
+            "you discarded the card with the greatest mana value among those cards",
+            "you discarded the card with the greatest mana value among those cards or tied for least",
+            "you exiled the card with the greatest mana value among those cards or tied for greatest",
+        ] {
+            assert!(
+                !matches!(parse_inner_condition(text), Ok(("", _))),
+                "{text}"
+            );
+        }
+    }
 }

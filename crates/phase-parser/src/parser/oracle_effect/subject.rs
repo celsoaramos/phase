@@ -5340,6 +5340,15 @@ fn parse_subject_application_for(
     if let Ok((_, filter)) = your_opponent_subject.parse(lower.as_str()) {
         return subject_filter_application(filter, false);
     }
+    // CR 701.38a + CR 608.2c: "the voter" ("For each fellowship vote, the voter
+    // chooses a creature they control" — Elrond of the White Council) is the
+    // player whose ballot the per-vote body is resolving, its scoped player.
+    if all_consuming(tag::<_, _, OracleError<'_>>("the voter"))
+        .parse(lower.as_str())
+        .is_ok()
+    {
+        return subject_filter_application(TargetFilter::ScopedPlayer, false);
+    }
     // CR 506.3d: "defending player" as subject — resolves from combat state.
     if lower == "defending player" {
         return Some(SubjectApplication {
@@ -11509,6 +11518,7 @@ pub(crate) fn starts_with_subject_prefix(lower: &str) -> bool {
             value((), tag("your opponents ")),
             value((), tag("any number of ")),
             value((), tag("defending player ")),
+            value((), tag("the voter ")),
             value((), tag("each of ")),
             value((), tag("each opponent ")),
             value((), tag("each player ")),

@@ -17362,6 +17362,7 @@ mod tests {
                 target: TargetFilter::Typed(
                     TypedFilter::creature().controller(ControllerRef::TargetPlayer),
                 ),
+                recipient: TargetFilter::Controller,
             },
             vec![],
             ObjectId(900),
@@ -17892,6 +17893,7 @@ mod tests {
                 target: TargetFilter::Typed(
                     TypedFilter::creature().controller(ControllerRef::TargetPlayer),
                 ),
+                recipient: TargetFilter::Controller,
             },
             1,
             1,
@@ -31858,6 +31860,7 @@ mod tests {
                 target: TargetFilter::Typed(
                     TypedFilter::creature().controller(ControllerRef::TargetPlayer),
                 ),
+                recipient: TargetFilter::Controller,
             },
             vec![],
             ObjectId(900),

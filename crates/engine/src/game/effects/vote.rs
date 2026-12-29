@@ -20,7 +20,8 @@
 
 use crate::types::ability::{
     AbilityDefinition, BallotObligation, ControllerRef, Effect, EffectError, EffectKind,
-    QuantityExpr, ResolvedAbility, TargetRef, TieResolution, VoteSubject, VoteTally, VoterScope,
+    QuantityExpr, QuantityRef, ResolvedAbility, TargetRef, TieResolution, VoteSubject, VoteTally,
+    VoterScope,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
@@ -454,6 +455,37 @@ pub(crate) fn resolve_tally_step(
     // resolution; the parent's depth-0 entry handled all top-level resets.
     state.last_vote_ballots = ballots.clone();
 
+    // CR 701.38b + CR 608.2c: an object vote whose outcome is taken per vote
+    // ("For each creature with one or more votes, put that many stun counters
+    // on it, then tap it" — Trap the Trespassers) resolves `outcome_template`
+    // once for each candidate that got a vote, in candidate order, with that
+    // object injected as its single target and its vote count bound to the
+    // object's own tally.
+    if let Some(template) = outcome_template {
+        let mut progress = ResolutionProgress::Complete;
+        for (idx, _) in tallies.iter().enumerate().filter(|(_, votes)| **votes > 0) {
+            let Some(&candidate) = candidate_objects.get(idx) else {
+                continue;
+            };
+            let mut chain = build_resolved_from_def_with_chain_root(
+                template,
+                source_id,
+                controller,
+                chain_root_targets.to_vec(),
+            );
+            chain.set_unpinned_targets(vec![TargetRef::Object(candidate)]);
+            bind_candidate_vote_count(&mut chain, idx as u32);
+            progress =
+                progress.combined_with(resolve_ability_chain_step(state, &chain, events, 1)?);
+        }
+        events.push(GameEvent::EffectResolved {
+            kind: EffectKind::Vote,
+            source_id,
+            subject: None,
+        });
+        return Ok(progress);
+    }
+
     // CR 701.38a + CR 608.2c: each choice with at least one vote resolves its
     // outcome once, in choice order, carrying the voter of every ballot cast
     // for it.
@@ -490,6 +522,24 @@ pub(crate) fn resolve_tally_step(
             });
             Ok(progress)
         }
+    }
+}
+
+/// CR 701.38 + CR 608.2c: inside an object vote's per-vote outcome, the
+/// unindexed vote count of each instruction's count ("that many") names the
+/// votes the resolving candidate received.
+fn bind_candidate_vote_count(chain: &mut ResolvedAbility, candidate_index: u32) {
+    let mut link = Some(chain);
+    while let Some(node) = link {
+        if let Some(QuantityExpr::Ref {
+            qty: QuantityRef::VoteCount { choice_index },
+        }) = node.effect.count_expr_mut()
+        {
+            if choice_index.is_none() {
+                *choice_index = Some(candidate_index);
+            }
+        }
+        link = node.sub_ability.as_deref_mut();
     }
 }
 

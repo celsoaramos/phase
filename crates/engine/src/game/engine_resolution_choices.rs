@@ -3273,7 +3273,21 @@ fn finalize_standard_search_selection(
                 && effects::continuation_reads_search_result(&continuation.chain)
         });
     if continuation_consumes_tracked_set {
-        effects::publish_fresh_tracked_set(state, chosen.to_vec());
+        // CR 101.4 + CR 608.2c: one seat of a per-player search ("For each
+        // player, search that player's library for a card and exile it ...
+        // those cards") performs part of one instruction, so its found card
+        // joins the set its earlier seats started instead of replacing it.
+        let joins_clause_set = state
+            .active_ability_continuation()
+            .is_some_and(|continuation| {
+                effects::bound_to_a_player_by_an_instruction(&continuation.chain)
+            })
+            && state.chain_tracked_set_id.is_some();
+        if joins_clause_set {
+            effects::publish_tracked_set(state, chosen.to_vec());
+        } else {
+            effects::publish_fresh_tracked_set(state, chosen.to_vec());
+        }
     }
     let mut has_delivery = false;
     if state.active_ability_continuation().is_some() {
@@ -4799,10 +4813,12 @@ pub(super) fn handle_resolution_choice(
             }
         }
         // CR 107.1c + CR 608.2c: "you may repeat this process any number of
-        // times" — after one iteration resolved, the controller decides
-        // whether to run the process again.
+        // times" — after one iteration resolved, the deciding player (the
+        // controller, or the player the directive names) decides whether to
+        // run the process again. The resolution stays the controller's, so the
+        // resumed state is handed back to the controller's seat.
         (
-            WaitingFor::RepeatDecision { player, ability },
+            WaitingFor::RepeatDecision { player: _, ability },
             GameAction::DecideOptionalEffect { accept },
         ) => {
             if accept {
@@ -4819,9 +4835,9 @@ pub(super) fn handle_resolution_choice(
                 // there via `append_to_sub_chain`) instead of resolving
                 // immediately, and only drains in one batch when the
                 // controller eventually declines.
-                set_priority(state, player);
+                set_priority(state, ability.controller);
                 // Re-resolve one more process pass. `ability` retains
-                // `repeat_until: Some(ControllerChoice)`, so this hits the
+                // `repeat_until: Some(PlayerChoice)`, so this hits the
                 // `repeat_until` dispatch, runs `resolve_chain_body` once, and
                 // re-sets `WaitingFor::RepeatDecision` (or, on an inner choice,
                 // pauses and parks its repeat-until frame). depth = 1: each
@@ -4840,7 +4856,11 @@ pub(super) fn handle_resolution_choice(
                 ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
             } else {
                 // CR 107.1c: declining ends the loop; drain any trailing chain.
-                ResolutionChoiceOutcome::WaitingFor(finish_with_continuation(state, player, events))
+                ResolutionChoiceOutcome::WaitingFor(finish_with_continuation(
+                    state,
+                    ability.controller,
+                    events,
+                ))
             }
         }
         (

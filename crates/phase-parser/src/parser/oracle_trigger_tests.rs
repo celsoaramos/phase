@@ -54565,3 +54565,67 @@ fn trigger_cause_controller_shuffle_scopes_that_player() {
     assert_eq!(probe.mode, TriggerMode::Shuffled);
     assert_eq!(probe.constraint, None);
 }
+
+/// CR 603.4 + CR 608.2c + CR 608.2d: "if that player controls one or more
+/// lands with contested counters on them, that creature's controller gains
+/// control of one of those lands of their choice and untaps it" (Turf War) —
+/// "those lands" is the intervening-if population, chosen as the effect
+/// resolves by the dealer's controller, who takes it; "it" is the chosen land.
+#[test]
+fn intervening_population_is_chosen_and_taken_by_the_dealers_controller() {
+    let trigger = parse_trigger_line(
+        "Whenever a creature deals combat damage to a player, if that player controls one or \
+         more lands with contested counters on them, that creature's controller gains control \
+         of one of those lands of their choice and untaps it.",
+        "Turf War",
+    );
+    let choice = trigger.execute.as_deref().expect("a body");
+    let Effect::ChooseObjectsIntoTrackedSet {
+        chooser,
+        filter: TargetFilter::Typed(lands),
+        min: 1,
+        max: Some(1),
+        ..
+    } = choice.effect.as_ref()
+    else {
+        panic!("a choice of one land: {:?}", choice.effect);
+    };
+    assert_eq!(*chooser, TargetFilter::TriggeringSourceController);
+    assert_eq!(lands.type_filters, vec![TypeFilter::Land]);
+    assert_eq!(lands.controller, Some(ControllerRef::TriggeringPlayer));
+    assert_eq!(lands.properties.len(), 1, "{lands:?}");
+    let give = choice.sub_ability.as_deref().expect("the control change");
+    assert!(
+        matches!(
+            give.effect.as_ref(),
+            Effect::GiveControl {
+                target: TargetFilter::TrackedSet { .. },
+                recipient: TargetFilter::TriggeringSourceController,
+            }
+        ),
+        "{:?}",
+        give.effect
+    );
+    let untap = give.sub_ability.as_deref().expect("the untap");
+    assert!(
+        matches!(untap.effect.as_ref(), Effect::SetTapState { .. }),
+        "{:?}",
+        untap.effect
+    );
+
+    // A noun that is not the population's own is left to the other readers.
+    let other = parse_trigger_line(
+        "Whenever a creature deals combat damage to a player, if that player controls one or \
+         more lands with contested counters on them, that creature's controller gains control \
+         of one of those creatures of their choice.",
+        "Not Turf War",
+    );
+    assert!(
+        !matches!(
+            other.execute.as_deref().map(|def| def.effect.as_ref()),
+            Some(Effect::ChooseObjectsIntoTrackedSet { .. })
+        ),
+        "{:?}",
+        other.execute
+    );
+}

@@ -2514,7 +2514,7 @@ pub(crate) fn drain_pending_continuation(state: &mut GameState, events: &mut Vec
     }
     // CR 608.2c: After the iteration's choice and any chained
     // continuation have fully drained (state is back at priority), resume a
-    // paused "repeat this process" loop — re-set the `ControllerChoice` repeat
+    // paused "repeat this process" loop — re-set the `PlayerChoice` repeat
     // prompt.
     if matches!(state.waiting_for, WaitingFor::Priority { .. })
         && state.active_ability_continuation().is_none()
@@ -3245,12 +3245,21 @@ fn drain_active_repeat_until(state: &mut GameState, events: &mut Vec<GameEvent>)
         return;
     }
     match &ability.repeat_until {
-        // CR 107.1c: the iteration's choice has resolved — prompt the
-        // controller whether to repeat the process. (An "as many times as you
-        // choose" run is parked as `ControllerChoice`; the arm is shared for
+        // CR 107.1c: the iteration's choice has resolved — prompt the deciding
+        // player whether to repeat the process. (An "as many times as you
+        // choose" run is parked as `PlayerChoice`; its own arm is kept for
         // exhaustiveness.)
-        Some(RepeatContinuation::ControllerChoice | RepeatContinuation::AsManyTimesAsChosen) => {
+        Some(RepeatContinuation::PlayerChoice { decider }) => {
             // CR 104.1: no repeat prompt after a recorded game end.
+            if game_has_ended(state) {
+                return;
+            }
+            // CR 800.4a: a deciding player who left the game prompts no one.
+            if let Some(player) = repeat_decider(state, &ability, decider.as_ref()) {
+                state.waiting_for = WaitingFor::RepeatDecision { player, ability };
+            }
+        }
+        Some(RepeatContinuation::AsManyTimesAsChosen) => {
             if game_has_ended(state) {
                 return;
             }
@@ -13738,9 +13747,8 @@ fn effect_fields_read_filter_population(
                 })
         }
         Effect::GainControl { target } => has_filter(target),
-        Effect::GainControlAll { target } | Effect::MutualGainControlAll { target, .. } => {
-            has_filter(target)
-        }
+        Effect::GainControlAll { target, recipient } => has_filter(target) || has_filter(recipient),
+        Effect::MutualGainControlAll { target, .. } => has_filter(target),
         Effect::ControlNextTurn { target, .. } => has_filter(target),
         Effect::Attach {
             attachment, target, ..
@@ -16457,7 +16465,15 @@ fn is_player_scope_local_continuation(
     // iteration (so their recipients rebind together) — never detached as the
     // unscoped tail. Detecting via recipient filter rather than effect kind
     // keeps the rule generic across body families (Token, Draw, etc.).
-    if effect_has_iteration_bound_recipient(parent) && effect_has_iteration_bound_recipient(child) {
+    // CR 101.4 + CR 608.2e: EXCEPT a chosen discard ("you and defending player
+    // each draw a card, then discard a card" — Cait, Cage Brawler). Run inside
+    // the seat, one seat would discard before the next one chooses; detached,
+    // it is its own fan-out, whose coordinator takes every seat's choice in
+    // APNAP order before any card is discarded.
+    if effect_has_iteration_bound_recipient(parent)
+        && effect_has_iteration_bound_recipient(child)
+        && !matches!(child, Effect::Discard { selection, .. } if selection.is_chosen())
+    {
         return true;
     }
     let generic_local_continuation = matches!(
@@ -17278,10 +17294,10 @@ pub(crate) fn fan_out_control_boundary(template: &ResolvedAbility) -> FanOutCont
 /// Each entry partitions the action's members by recipient on its own (each
 /// seat takes what that seat owns), so a seat's population is exactly what the
 /// printed text hands that seat. A population that drops the selected
-/// recipient (Aminatou's −6 "controlled by the next player in the chosen
-/// direction", Scrambleverse's "for which they were chosen") would publish
-/// changes no printed instruction makes, so those producers stay unsupported
-/// (CR 608.2c, CR 608.2e).
+/// recipient (Scrambleverse's "for which they were chosen") would publish
+/// changes no printed instruction makes, so such producers stay unsupported
+/// (CR 608.2c, CR 608.2e). Aminatou's −6 is not a fan-out: it parses as one
+/// mass change with a per-object recipient.
 pub(crate) fn allowlisted_fan_out_control_populations() -> [TargetFilter; 4] {
     use crate::types::ability::{ControllerRef, FilterProp, TypedFilter};
     let owned_by_seat = || FilterProp::Owned {
@@ -17409,10 +17425,11 @@ fn fan_out_head_is_allowlisted(head: &ResolvedAbility) -> bool {
         announced_usage_key: _,
         control_change_instruction: _, // the carrier this classification stamps
     } = head;
-    let Effect::GainControlAll { target } = effect else {
+    let Effect::GainControlAll { target, recipient } = effect else {
         return false;
     };
     allowlisted_fan_out_control_populations().contains(target)
+        && *recipient == TargetFilter::Controller
         && sub_ability.is_none()
         && else_ability.is_none()
         && coin_branches.is_none()
@@ -21045,7 +21062,7 @@ fn affected_objects_from_events(
         // whole population, including members its controller already
         // controlled (those emit no `ControllerChanged`), so publish the
         // resolver's own population after the changed members.
-        Effect::GainControlAll { target } => {
+        Effect::GainControlAll { target, .. } => {
             let mut members: Vec<ObjectId> = events
                 .iter()
                 .filter_map(|event| match event {
@@ -27968,6 +27985,26 @@ fn extend_clause_ledger(ledger: &mut Vec<ObjectId>, additions: Vec<ObjectId>) {
     ledger.dedup();
 }
 
+/// CR 107.1c + CR 608.2d: the player who decides whether a "may repeat this
+/// process" loop runs again — the ability's controller, or the player the
+/// directive names ("That opponent may repeat this process" — Trade Secrets).
+/// `None` when that player can't be found (CR 800.4a: they left the game).
+pub(crate) fn repeat_decider(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    decider: Option<&TargetFilter>,
+) -> Option<PlayerId> {
+    let Some(filter) = decider else {
+        return Some(ability.controller);
+    };
+    crate::game::targeting::resolve_effect_player_ref(state, ability, filter).filter(|player| {
+        state
+            .players
+            .iter()
+            .any(|seat| seat.id == *player && !seat.is_eliminated)
+    })
+}
+
 /// CR 608.2c: does any node of a detached tail gate on the clause's "this way"
 /// ledger (`condition_depends_on_zone_change_this_way`)? Such a tail must read
 /// every seat's moves, so a paused clause carries them on its sidecar.
@@ -28111,7 +28148,7 @@ fn repeat_continuation_reads_created_referent(
             condition,
             max_iterations: _,
         } => condition_depends_on_last_created(condition),
-        RepeatContinuation::ControllerChoice
+        RepeatContinuation::PlayerChoice { .. }
         | RepeatContinuation::AsManyTimesAsChosen
         | RepeatContinuation::UntilStopConditions { .. } => false,
     }
@@ -30789,7 +30826,7 @@ fn resolve_ability_chain_with_root_result(
             // controller stops: they are parked as this resolution's
             // continuation, which the declined repeat decision drains
             // (`finish_with_continuation`). Each run is the sentence under
-            // `ControllerChoice`, so it re-prompts after it resolves; the
+            // `PlayerChoice`, so it re-prompts after it resolves; the
             // decision itself is the instruction's "you may", so the run is no
             // longer optional.
             Some(RepeatContinuation::AsManyTimesAsChosen) => {
@@ -30801,7 +30838,7 @@ fn resolve_ability_chain_with_root_result(
                     apply_parent_chain_context(&mut tail, ability, None, state);
                     prepend_to_pending_continuation(state, *tail);
                 }
-                run.repeat_until = Some(RepeatContinuation::ControllerChoice);
+                run.repeat_until = Some(RepeatContinuation::PlayerChoice { decider: None });
                 run.optional = false;
                 state.waiting_for = WaitingFor::RepeatDecision {
                     player: ability.controller,
@@ -30809,7 +30846,7 @@ fn resolve_ability_chain_with_root_result(
                 };
                 Ok(ResolutionProgress::Waiting)
             }
-            Some(RepeatContinuation::ControllerChoice) => {
+            Some(RepeatContinuation::PlayerChoice { decider }) => {
                 let stack_depth_before_iteration = state.resolution_stack.capture_child_boundary();
                 let progress = with_iteration_return_result_occurrence(state, ability, |state| {
                     resolve_chain_body(state, ability, events, depth, payment_choice.take())
@@ -30831,13 +30868,17 @@ fn resolve_ability_chain_with_root_result(
                         None,
                         stack_depth_before_iteration,
                     );
-                } else {
+                } else if let Some(player) = repeat_decider(state, ability, decider.as_ref()) {
                     // CR 107.1c: after the iteration fully resolved, prompt the
-                    // controller to repeat the process or stop.
+                    // deciding player to repeat the process or stop.
                     state.waiting_for = WaitingFor::RepeatDecision {
-                        player: ability.controller,
+                        player,
                         ability: Box::new(ability.clone()),
                     };
+                } else {
+                    // CR 800.4a: the deciding player left the game; nobody can
+                    // choose to repeat the process.
+                    return Ok(progress);
                 }
                 Ok(match progress {
                     ResolutionProgress::Complete => ResolutionProgress::Waiting,
@@ -32972,10 +33013,31 @@ fn resolve_chain_body(
             }
             _ => None,
         };
+        // CR 608.2c: the detached tail, and not the clause's own seat chain,
+        // reads the clause's result set.
+        let remaining_seats_join_clause_set = after_scope
+            .as_deref()
+            .is_some_and(chain_references_tracked_set)
+            && !scoped_template
+                .sub_ability
+                .as_deref()
+                .is_some_and(chain_references_tracked_set);
         let after_scope_owned_by_sidecar = after_scope_needs_linked_exile
             || after_scope_needs_created_union
             || after_scope_needs_zone_change_ledger
             || seat_count_destination.is_some();
+        // CR 101.4 + CR 608.2c: when that set is what each seat chooses and
+        // moves one at a time ("search that player's library for a card and
+        // exile it ... those cards", "each opponent exiles a creature ... the
+        // creature they exiled"), it names every seat's objects and only
+        // those: the clause starts its own set, which each later seat extends.
+        // A tail the sidecar carries reads the sidecar's own record instead.
+        let seats_extend_clause_set = remaining_seats_join_clause_set
+            && !after_scope_owned_by_sidecar
+            && matches!(
+                scoped_template.effect,
+                Effect::SearchLibrary { .. } | Effect::ChangeZone { .. }
+            );
 
         if should_collect_player_scope_sacrifice_choices(&scoped_template) {
             progress = start_player_scope_sacrifice_choices(
@@ -33004,8 +33066,19 @@ fn resolve_chain_body(
         }
 
         // CR 101.4 + CR 608.2f: collect every choice before delivering any
-        // discard. An optional discard's detached tail reads the settled batch.
-        if (after_scope.is_none() || scoped_template.optional)
+        // discard. An optional discard's detached tail reads the settled batch;
+        // a mandatory one's reads the delivered batch when it is one
+        // instruction read once (Cait, Cage Brawler: "Put two +1/+1 counters
+        // on Cait if you discarded ..."). A tail that asks for a per-seat
+        // "that many", or that goes over the players again ("Each player who
+        // discarded a card with the greatest mana value among cards discarded
+        // this way loses life ..." — Scythe Specter), reads the per-seat
+        // results that only the per-seat route publishes.
+        if (after_scope.is_none()
+            || scoped_template.optional
+            || after_scope
+                .as_deref()
+                .is_some_and(|tail| tail.player_scope.is_none() && !tail_reads_effect_count(tail)))
             && scoped_discard::should_collect_player_scope_choices(&scoped_template)
         {
             progress = scoped_discard::start_player_scope_choices(
@@ -33234,6 +33307,9 @@ fn resolve_chain_body(
         } else {
             &matching_players
         };
+        if seats_extend_clause_set {
+            publish_fresh_tracked_set(state, Vec::new());
+        }
         for (i, pid) in seats.iter().enumerate() {
             // CR 608.2c + CR 101.3: Each scoped iteration is a fresh
             // sub-resolution of the scoped template — read the whole
@@ -33248,7 +33324,7 @@ fn resolve_chain_body(
             // safety: no corpus card relies on cross-iteration carry-over
             // of this flag.
             state.cost_payment_failed_flag = false;
-            let Some(scoped) = bind_seat_created_referent(
+            let Some(mut scoped) = bind_seat_created_referent(
                 state,
                 bind_scoped_seat(&scoped_template, controller, *pid),
                 *pid,
@@ -33257,6 +33333,17 @@ fn resolve_chain_body(
             .into_leg() else {
                 continue;
             };
+            // CR 101.4 + CR 608.2c: as for the parked seats below, a seat after
+            // the first repeats the instruction for another player.
+            if i > 0
+                && seats_extend_clause_set
+                && matches!(
+                    scoped.instruction_join,
+                    None | Some(crate::types::ability::InstructionJoin::Own)
+                )
+            {
+                scoped.instruction_join = Some(crate::types::ability::InstructionJoin::Repeat);
+            }
             let seat_events_before = events.len();
             progress = resolve_ability_chain_step(state, &scoped, events, depth + 1)?;
             if collects_seat_results {
@@ -33365,6 +33452,21 @@ fn resolve_chain_body(
                     // false (it ran for a player who DID perform the action), so
                     // the per-opponent fan-out is not truncated after the first.
                     remaining_scoped.sub_link = SubAbilityLink::SequentialSibling;
+                    // CR 101.4 + CR 608.2c: a later seat performs the same
+                    // instruction for another player, so when only the
+                    // following instruction reads its result ("deals damage
+                    // to each opponent equal to the power of the creature they
+                    // exiled"), the objects this seat chooses join the set the
+                    // earlier seats began.
+                    if seats_extend_clause_set
+                        && matches!(
+                            remaining_scoped.instruction_join,
+                            None | Some(crate::types::ability::InstructionJoin::Own)
+                        )
+                    {
+                        remaining_scoped.instruction_join =
+                            Some(crate::types::ability::InstructionJoin::Repeat);
+                    }
                     // CR 608.2c: a `NoReferent` leg replaces a seat that would
                     // otherwise be skipped (so what follows always ran); every
                     // route through it, the "otherwise" leg included, ends at the
@@ -49895,7 +49997,7 @@ mod tests {
                 })
             }),
             ("controller choice", |gate| {
-                gate.repeat_until = Some(RepeatContinuation::ControllerChoice)
+                gate.repeat_until = Some(RepeatContinuation::PlayerChoice { decider: None })
             }),
             ("until stop", |gate| {
                 gate.repeat_until = Some(RepeatContinuation::UntilStopConditions {
@@ -60948,6 +61050,7 @@ mod tests {
                 target: TargetFilter::Typed(
                     TypedFilter::creature().controller(ControllerRef::TargetPlayer),
                 ),
+                recipient: TargetFilter::Controller,
             },
             vec![TargetRef::Player(PlayerId(1))],
             source,
@@ -63480,7 +63583,7 @@ mod tests {
             ObjectId(100),
             PlayerId(0),
         );
-        ability.repeat_until = Some(RepeatContinuation::ControllerChoice);
+        ability.repeat_until = Some(RepeatContinuation::PlayerChoice { decider: None });
 
         let mut events = Vec::new();
         resolve_ability_chain(&mut state, &ability, &mut events, 0).unwrap();
@@ -63533,7 +63636,7 @@ mod tests {
 
     #[test]
     fn repeat_until_paused_resume_resets_prompt_after_inner_choice() {
-        // CR 107.1c: when a `ControllerChoice` iteration pauses on an inner
+        // CR 107.1c: when a `PlayerChoice` iteration pauses on an inner
         // player choice, the repeat-until frame is parked and
         // `drain_pending_continuation` re-sets `WaitingFor::RepeatDecision`
         // once the choice drains.
@@ -63548,7 +63651,7 @@ mod tests {
             ObjectId(100),
             PlayerId(0),
         );
-        ability.repeat_until = Some(RepeatContinuation::ControllerChoice);
+        ability.repeat_until = Some(RepeatContinuation::PlayerChoice { decider: None });
 
         state.waiting_for = WaitingFor::Priority {
             player: PlayerId(0),

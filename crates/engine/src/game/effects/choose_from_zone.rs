@@ -7193,7 +7193,8 @@ mod tests {
             Zone::Graveyard,
         );
         let mut ability = each_player_choice_with_gain_life_tail(ObjectId(320));
-        ability.repeat_until = Some(crate::types::ability::RepeatContinuation::ControllerChoice);
+        ability.repeat_until =
+            Some(crate::types::ability::RepeatContinuation::PlayerChoice { decider: None });
         let mut events = Vec::new();
         install_test_carrier(&mut state, ObjectId(320), PlayerId(0));
 
