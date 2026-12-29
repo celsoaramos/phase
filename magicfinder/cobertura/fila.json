@@ -1582,10 +1582,10 @@
   },
   {
    "carta": "Nahiri's Wrath",
-   "estado": "bloqueada",
-   "grupo": 204,
-   "motivo": "Custo adicional 'discard X cards' e dano igual ao valor de mana total das cartas descartadas a até X alvos não existem.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec51): teste de motor com 3 jogadores. O custo adicional \"discard X cards\" e o dano igual ao valor de mana total dos cards descartados, lido dos objetos pagos pelo custo, a cada um de até X alvos (CR 601.2h + CR 608.2h); caso de controle com um alvo só.",
+   "branch": "card/mf-cobertura-20261228-mec51",
+   "grupo": 204
   },
   {
    "carta": "Angrath, Minotaur Pirate",
@@ -2077,10 +2077,10 @@
   },
   {
    "carta": "Shared Fate",
-   "estado": "bloqueada",
-   "grupo": 276,
-   "motivo": "comprar vira exilar o topo do grimório de um oponente, e cada jogador joga o que exilou: falta a reposição de compra com exílio por jogador e a permissão ligada",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec51): teste de motor com 3 jogadores e caso de controle. A compra vira a escolha de um oponente por quem compraria e o exílio virado para baixo do topo da biblioteca dele, feito pelo mesmo jogador (CR 121.6 + CR 614.6 + CR 608.2d); cada jogador vê e joga só os cards que ele mesmo exilou com a fonte, inclusive na compra da etapa de compra.",
+   "branch": "card/mf-cobertura-20261228-mec51",
+   "grupo": 276
   },
   {
    "carta": "Battlefield Thaumaturge",
@@ -3713,9 +3713,9 @@
   },
   {
    "carta": "Karplusan Minotaur",
-   "estado": "bloqueada",
-   "motivo": "os gatilhos de moeda agora jogam certo (o alvo do dano da moeda perdida é anunciado por um oponente, testado), mas o custo de manutenção cumulativa \"Flip a coin\" segue sem pagamento: a escolha do Krark's Thumb (CR 614.1a) teria de suspender e retomar o pagamento da manutenção, e o pagador determinístico de custo-efeito não carrega isso, então o gatilho de manutenção não é instalado",
-   "branch": "card/mf-cobertura-20261224-mec38",
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec51): teste de motor joga a carta, com caso de controle. O custo \"Flip a coin\" da manutenção cumulativa passa a ser pagável: cada perna lança uma moeda pelo mesmo caminho de substituição do efeito (Krark's Thumb deixa lançar duas e ficar com uma), registra o lançamento e dispara os gatilhos de ganhar/perder a moeda; sem pagar, a criatura é sacrificada sem lançar moeda (CR 702.24a + CR 705.1 + CR 614.1a).",
+   "branch": "card/mf-cobertura-20261228-mec51",
    "grupo": 81
   },
   {
@@ -11478,7 +11478,8 @@
   {
    "carta": "Captain's Maneuver",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: The next X damage that would be dealt to target creature, planeswalker, or player this turn is dealt to another target creature, planeswalker, or player instead"
+   "motivo": "o X variável fica pronto na próxima branch da faixa C, mas falta o destinatário original jogador (\"target creature, planeswalker, or player\": o escudo hoje fica num objeto) e o destino \"another target creature, planeswalker, or player\" (outro alvo que pode ser jogador).",
+   "branch": null
   },
   {
    "carta": "Aura Barbs",
@@ -11521,8 +11522,9 @@
   },
   {
    "carta": "Shield Dancer",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_replacement: {2}{W}: The next time target attacking creature would deal combat damage to ~ this turn, that creature deals that damage to itself instead."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec51): teste de motor com 3 jogadores e caso de controle. O dano de combate da criatura atacante alvo ao Shield Dancer é causado por ela a ela mesma: destino novo \"a própria fonte do dano\" (CR 614.9), com a fonte capturada pelo alvo e reconferida no dano (CR 115.1 + CR 609.7a/b).",
+   "branch": "card/mf-cobertura-20261228-mec51"
   },
   {
    "carta": "Sentinel",
@@ -11752,8 +11754,9 @@
   },
   {
    "carta": "Rampaging Soulrager",
-   "estado": "bloqueada",
-   "motivo": "lacuna Static:Unrecognized(there are two or more unlocked doors among Rooms you control: This creature gets +3/+0 as long as there are two or more unlocked doors among Rooms you control."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec51): \"+3/+0 as long as there are two or more unlocked doors among Rooms you control\" já é lido e jogado, com os testes de motor que contam as portas destrancadas dos Rooms do controlador (CR 709.5c); fica o teste de que a leitura sai sem lacuna.",
+   "branch": "card/mf-cobertura-20261228-mec51"
   },
   {
    "carta": "Sword of the Ages",
@@ -12431,8 +12434,9 @@
   },
   {
    "carta": "Veiled Serpent",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:Unsupported unless clause: it becomes a 4/4 Serpent creature with \"~ can't attack unless defending player controls an Island.\" (unless: defending player controls an island.\")"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec51): teste de motor com 3 jogadores e caso de controle. Quando um oponente conjura uma mágica, o encantamento vira uma criatura Serpente 4/4 e deixa de ser encantamento: a animação com tipo de card escrito troca os tipos anteriores (CR 205.1a), e seguem aditivos \"artifact creature\", \"in addition to its other types\" e \"It's still a land.\" (CR 205.1b). Não pode atacar o jogador sem Ilha.",
+   "branch": "card/mf-cobertura-20261228-mec51"
   },
   {
    "carta": "Clockwork Beast",
@@ -13062,7 +13066,8 @@
   {
    "carta": "Hazduhr the Abbot",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_replacement: {X}, {T}: The next X damage that would be dealt this turn to target white creature you control is dealt to ~ instead."
+   "motivo": "nesta publicação o redirecionamento \"the next X damage\" ainda só aceita número fixo; a quantidade variável (X anunciado como limite, CR 614.9 + CR 107.3a) já está pronta e testada na próxima branch da faixa C, que marca a carta como corrigida.",
+   "branch": null
   },
   {
    "carta": "Fungal Shambler",
