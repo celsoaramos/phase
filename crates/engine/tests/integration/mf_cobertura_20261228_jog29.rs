@@ -1274,32 +1274,33 @@ fn over_the_top() -> OverTheTop {
     sc.add_land(P0, "Forest");
     sc.add_creature(P1, "Urso de P1", 2, 2);
     sc.add_land(P2, "Swamp");
-    let mut names: Vec<(&'static str, ObjectId)> = Vec::new();
     // Added bottom first: the last one added is the top card.
-    names.push((
-        "Fica de P0",
-        sc.add_creature_to_library_top(P0, "Fica de P0", 1, 1).id(),
-    ));
-    names.push((
-        "Raio de P0",
-        sc.add_spell_to_library_top(P0, "Raio de P0", true).id(),
-    ));
-    names.push((
-        "Golem de P0",
-        sc.add_creature_to_library_top(P0, "Golem de P0", 4, 4).id(),
-    ));
-    names.push((
-        "Fica de P1",
-        sc.add_creature_to_library_top(P1, "Fica de P1", 1, 1).id(),
-    ));
-    names.push((
-        "Plains de P1",
-        sc.add_land_to_library_top(P1, "Plains de P1").id(),
-    ));
-    names.push((
-        "Fica de P2",
-        sc.add_creature_to_library_top(P2, "Fica de P2", 1, 1).id(),
-    ));
+    let names: Vec<(&'static str, ObjectId)> = vec![
+        (
+            "Fica de P0",
+            sc.add_creature_to_library_top(P0, "Fica de P0", 1, 1).id(),
+        ),
+        (
+            "Raio de P0",
+            sc.add_spell_to_library_top(P0, "Raio de P0", true).id(),
+        ),
+        (
+            "Golem de P0",
+            sc.add_creature_to_library_top(P0, "Golem de P0", 4, 4).id(),
+        ),
+        (
+            "Fica de P1",
+            sc.add_creature_to_library_top(P1, "Fica de P1", 1, 1).id(),
+        ),
+        (
+            "Plains de P1",
+            sc.add_land_to_library_top(P1, "Plains de P1").id(),
+        ),
+        (
+            "Fica de P2",
+            sc.add_creature_to_library_top(P2, "Fica de P2", 1, 1).id(),
+        ),
+    ];
     let spell = sc
         .add_spell_to_hand_from_oracle(P0, "Over the Top", false, OVER_THE_TOP)
         .with_mana_cost(engine::types::mana::ManaCost::zero())
