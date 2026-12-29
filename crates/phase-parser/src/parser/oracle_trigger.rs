@@ -1368,13 +1368,22 @@ fn parse_attack_verb(input: &str) -> OracleResult<'_, ()> {
 }
 
 fn parse_one_of_your_opponents(input: &str) -> OracleResult<'_, ()> {
-    value(
-        (),
-        (
-            opt(tag::<_, _, OracleError<'_>>("another ")),
-            tag("one of your opponents"),
+    alt((
+        // CR 508.3a + CR 102.3: "attacks one or more of your opponents" (Jolene,
+        // the Plunder Queen) names the same opponent scope as "one of your
+        // opponents"; the batched attack head fires once for the declaration.
+        value(
+            (),
+            tag::<_, _, OracleError<'_>>("one or more of your opponents"),
         ),
-    )
+        value(
+            (),
+            (
+                opt(tag::<_, _, OracleError<'_>>("another ")),
+                tag("one of your opponents"),
+            ),
+        ),
+    ))
     .parse(input)
 }
 

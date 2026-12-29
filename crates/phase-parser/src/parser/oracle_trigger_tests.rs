@@ -34202,6 +34202,25 @@ fn breena_attaches_defending_life_intervening_if() {
     );
 }
 
+/// CR 508.3a + CR 102.3: "attacks one or more of your opponents" (Jolene, the
+/// Plunder Queen) scopes the attack to opponents, like "one of your opponents".
+#[test]
+fn trigger_player_attacks_one_or_more_of_your_opponents() {
+    let def = parse_trigger_line(
+        "Whenever a player attacks one or more of your opponents, that attacking player creates a Treasure token.",
+        "Jolene, the Plunder Queen",
+    );
+    assert_eq!(def.mode, TriggerMode::Attacks);
+    assert_eq!(def.valid_source, Some(TargetFilter::Player));
+    assert_eq!(
+        def.valid_target,
+        Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::Opponent)
+        ))
+    );
+    assert_eq!(def.attack_target_filter, Some(AttackTargetFilter::Player));
+}
+
 #[test]
 fn ellie_brick_master_attack_token_trigger() {
     // Issue #1325: attack trigger creates Cordyceps Infected for the attacking player.

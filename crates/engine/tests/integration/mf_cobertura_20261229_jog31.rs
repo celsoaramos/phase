@@ -1283,3 +1283,64 @@ fn mirko_returns_only_a_creature_card_with_less_power() {
         Some(1)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Jolene, the Plunder Queen
+// ---------------------------------------------------------------------------
+
+const JOLENE: &str = "Whenever a player attacks one or more of your opponents, that attacking \
+player creates a Treasure token.\n\
+If you would create one or more Treasure tokens, instead create those tokens plus an additional \
+Treasure token.\n\
+Sacrifice five Treasures: Put five +1/+1 counters on Jolene.";
+
+/// P0 attacks `defender` while `jolene` controls Jolene; returns how many
+/// Treasures P0 controls afterwards.
+fn jolene_treasures(jolene: PlayerId, defender: PlayerId) -> usize {
+    let mut sc = GameScenario::new_n_player(3, 48);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_from_oracle(jolene, "Jolene, the Plunder Queen", 2, 2, JOLENE);
+    let attacker = sc.add_creature(P0, "Atacante", 2, 2).id();
+    let mut runner = sc.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(defender))])
+        .expect("P0 attacks");
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(&mut runner, action);
+            }
+        }
+    }
+    let state = runner.state();
+    state
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let obj = &state.objects[id];
+            obj.controller == P0 && obj.card_types.subtypes.iter().any(|s| s == "Treasure")
+        })
+        .count()
+}
+
+/// CR 508.3a + CR 614.1a: attacking an opponent of Jolene's controller makes
+/// the attacker create a Treasure; Jolene's controller gets one more.
+#[test]
+fn jolene_rewards_attacks_on_your_opponents() {
+    assert_eq!(jolene_treasures(P0, P1), 2, "P0's own Jolene adds one");
+    assert_eq!(jolene_treasures(P1, P2), 1, "P2 is an opponent of P1");
+}
+
+/// CR 102.3: attacking Jolene's controller is not attacking one of their
+/// opponents.
+#[test]
+fn jolene_ignores_attacks_on_its_controller() {
+    assert_eq!(jolene_treasures(P1, P1), 0);
+}
