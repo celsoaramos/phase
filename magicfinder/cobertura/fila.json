@@ -91,10 +91,10 @@
   },
   {
    "carta": "C.A.M.P.",
-   "estado": "bloqueada",
-   "grupo": 3,
-   "motivo": "a condição 'If that creature shares a color with the mana that land produced' é descartada e o token Junk é criado sempre; falta a condição de cor compartilhada com o mana produzido.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec49): teste de motor joga a carta, com caso de controle. \"If that creature shares a color with the mana that land produced\": compara as cores da criatura com o mana do evento que disparou o gatilho; mana incolor não tem cor (CR 106.1a + CR 106.12a + CR 106.1b + CR 608.2c).",
+   "branch": "card/mf-cobertura-20261228-mec50",
+   "grupo": 3
   },
   {
    "carta": "Dementia Sliver",
@@ -105,10 +105,10 @@
   },
   {
    "carta": "Midnight Crusader Shuttle",
-   "estado": "bloqueada",
-   "grupo": 3,
-   "motivo": "falta 'and it's attacking that player' (a criatura roubada não entra atacando) e o 'If you gain control of a creature this way' é descartado.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec49): teste de motor joga a carta, com caso de controle. na escolha vilã, o ramo de roubo restringe a criatura ao jogador da escolha e dura até o fim do turno; \"If you gain control of a creature this way, tap it, and it's attacking that player\" vira a criatura roubada e a põe atacando esse jogador (CR 701.55a + CR 613.1b + CR 611.2a + CR 508.4).",
+   "branch": "card/mf-cobertura-20261228-mec50",
+   "grupo": 3
   },
   {
    "carta": "The Mimeoplasm",
@@ -168,10 +168,10 @@
   },
   {
    "carta": "Henzie \"Toolbox\" Torre",
-   "estado": "bloqueada",
-   "grupo": 4,
-   "motivo": "a redução 'Blitz costs you pay cost {1} less for each time you've cast your commander from the command zone this game' é descartada.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec49): teste de motor joga a carta, com caso de controle. \"Blitz costs you pay cost {1} less for each time you've cast your commander from the command zone this game\": redução de custo só para as mágicas conjuradas pela variante nomeada (CR 601.2f + CR 118.9).",
+   "branch": "card/mf-cobertura-20261228-mec50",
+   "grupo": 4
   },
   {
    "carta": "Widespread Brutality",
@@ -382,10 +382,10 @@
   },
   {
    "carta": "Yidris, Maelstrom Wielder",
-   "estado": "bloqueada",
-   "grupo": 23,
-   "motivo": "Cascata concedida 'as you cast spells from your hand' (palavra-chave concedida a mágicas na pilha, por origem) não é representável.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec49): teste de motor joga a carta (3 jogadores) com controle. Depois do dano de combate de Yidris, as mágicas conjuradas da mão no turno ganham cascata (concessão CastWithKeyword até o fim do turno); sem dano de combate, ou conjurando do cemitério, não (CR 611.2a + CR 702.85a).",
+   "branch": "card/mf-cobertura-20261228-mec50",
+   "grupo": 23
   },
   {
    "carta": "Mirkwood Trapper",
@@ -756,9 +756,9 @@
   {
    "carta": "Frenzied Saddlebrute",
    "estado": "bloqueada",
-   "grupo": 78,
-   "motivo": "\"can attack your opponents … as though those creatures had haste\": não há estático de atacar como se tivesse ímpeto restrito aos oponentes",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"can attack your opponents and planeswalkers your opponents control as though those creatures had haste\": o ímpeto vale só contra os oponentes do controlador da Saddlebrute; conceder Haste a todas as criaturas deixaria as criaturas do oponente atacarem o próprio controlador. Falta permissão de ataque por defensor.",
+   "branch": null,
+   "grupo": 78
   },
   {
    "carta": "Deification",
@@ -2021,10 +2021,10 @@
   },
   {
    "carta": "Coram, the Undertaker",
-   "estado": "bloqueada",
-   "grupo": 268,
-   "motivo": "Jogar terreno e conjurar mágica 'from among cards in graveyards that were put there from libraries this turn' não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec49): teste de motor joga a carta, com caso de controle. \"play a land and cast a spell from among cards in graveyards that were put there from libraries this turn\" vira permissão de cemitério com uma vaga de terreno e uma de mágica por turno (CR 305.1 + CR 601.2a), alcançando todos os cemitérios (CR 404.1) e só os cards que vieram de um grimório neste turno (CR 400.7).",
+   "branch": "card/mf-cobertura-20261228-mec50",
+   "grupo": 268
   },
   {
    "carta": "Ian Malcolm, Chaotician",
@@ -2259,9 +2259,9 @@
   },
   {
    "carta": "Faceless One",
-   "estado": "bloqueada",
-   "motivo": "a escolha de cor antes do jogo (CR 903.4b) não existe na partida: falta o prompt pré-jogo, a cor escolhida persistida no objeto entre zonas (CR 607.2p) e a característica \"~ is the chosen color\" na camada 5",
-   "branch": "card/mf-cobertura-20261222-mec25",
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec49): teste de motor joga a carta, com caso de controle. \"~ is the chosen color\" vira a característica de cor ligada à escolha feita antes do jogo, valendo em todas as zonas e acompanhando o objeto entre zonas; quando o baralho deixa a cor em aberto, o dono escolhe depois do passo do companion e a cor entra na identidade do commander (CR 903.4b + CR 607.2p + CR 604.3).",
+   "branch": "card/mf-cobertura-20261228-mec50",
    "grupo": 302
   },
   {
@@ -2440,9 +2440,9 @@
   },
   {
    "carta": "Clara Oswald",
-   "estado": "bloqueada",
-   "motivo": "a escolha de cor antes do jogo (CR 903.4b) não existe na partida: falta o prompt pré-jogo, a cor escolhida persistida no objeto entre zonas (CR 607.2p) e a característica de cor escolhida na camada 5",
-   "branch": "card/mf-cobertura-20261222-mec25",
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec49): teste de motor joga a carta, com caso de controle. \"~ is the chosen color\" vira a característica de cor ligada à escolha feita antes do jogo, valendo em todas as zonas e acompanhando o objeto entre zonas; quando o baralho deixa a cor em aberto, o dono escolhe depois do passo do companion e a cor entra na identidade do commander (CR 903.4b + CR 607.2p + CR 604.3).",
+   "branch": "card/mf-cobertura-20261228-mec50",
    "grupo": 330
   },
   {
@@ -2481,10 +2481,10 @@
   },
   {
    "carta": "Ethereal Valkyrie",
-   "estado": "bloqueada",
-   "grupo": 336,
-   "motivo": "'Its foretell cost is its mana cost reduced by {2}' não tem como ser representado: a permissão de Foretell guarda um custo fixo, e aqui o custo depende do card exilado e só se conhece na resolução. O card exilado ficaria prevenido com custo errado, então a frase segue sem suporte.",
-   "branch": "card/mf-cobertura-20261219-cel9"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec49): teste de motor joga a carta, com caso de controle. O card exilado da mão fica previsto com o custo dado pelo efeito (seu custo de mana reduzido em {2}, CR 702.143d), ligado ao card escolhido no exílio (CR 608.2c), e um Foretell próprio continua disponível como segunda opção.",
+   "branch": "card/mf-cobertura-20261228-mec50",
+   "grupo": 336
   },
   {
    "carta": "Scrambleverse",
@@ -3098,10 +3098,10 @@
   },
   {
    "carta": "Forger's Foundry",
-   "estado": "bloqueada",
-   "grupo": 440,
-   "motivo": "\"quando gastar esta mana numa mágica instantânea ou feitiço de valor 3 ou menos, pode exilá-la ao resolver\": falta o gatilho de gasto de mana que muda o destino da mágica",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "estado": "corrigida",
+   "motivo": "o gatilho de gasto de mana aceita o filtro com valor de mana e o exílio na resolução; a mágica fica exilada com o artefato e a segunda habilidade a conjura de graça (testado)",
+   "branch": "card/mf-cobertura-20261228-mec50",
+   "grupo": 440
   },
   {
    "carta": "Savior of Ollenbock",
@@ -4439,9 +4439,9 @@
   },
   {
    "carta": "Falkenrath Gorger",
-   "estado": "bloqueada",
-   "motivo": "conceder loucura a cartas fora do campo: o motor só monta a substituição de descarte da loucura a partir da palavra-chave IMPRESSA (synthesize_madness_intrinsics); concessão por estática não teria a substituição",
-   "branch": "card/mf-cobertura-20261218-16"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec49): teste de motor joga a carta, com casos de controle. Cada card de criatura Vampiro do dono fora do campo ganha loucura com custo igual ao custo de mana: o descarte vai para o exílio e o gatilho oferece conjurar pelo custo de mana; loucura impressa mantém o próprio custo (CR 702.35a + CR 613.1f + CR 113.6b).",
+   "branch": "card/mf-cobertura-20261228-mec50"
   },
   {
    "carta": "Tom, Bert, and William",
@@ -5525,9 +5525,10 @@
   },
   {
    "carta": "Rowan Kenrith",
-   "estado": "bloqueada",
-   "grupo": 346,
-   "motivo": "o +2 (\"During target player's next turn, each creature that player controls attacks if able\") precisa do \"attacks if able\" sem janela própria; aceitar essa forma faria Magnetic Web, Viashino Bey, War's Toll e Ekundu Cyclops (\"se X atacar, Y ataca se puder\") parecerem prontas com o efeito sem prazo"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec49): teste de motor joga a carta, com caso de controle. o +2 (\"During target player's next turn, each creature that player controls attacks if able\") obriga o ataque só no turno do jogador alvo; sem janela declarada a forma solta continua recusada (CR 508.1d).",
+   "branch": "card/mf-cobertura-20261228-mec50",
+   "grupo": 346
   },
   {
    "carta": "Sivitri, Dragon Master",
@@ -6475,8 +6476,9 @@
   {
    "carta": "Martyrdom",
    "estado": "bloqueada",
-   "grupo": 2,
-   "motivo": "o redirecionamento concedido funciona, mas \"Only you may activate this ability\" não tem restrição de ativador relativa a quem concedeu (activator_filter só conhece controlador/qualquer/oponente)."
+   "motivo": "a habilidade concedida já é lida (redireciona o próximo 1 de dano para a criatura), mas \"Only you may activate this ability\" exige fixar o conjurador do Martyrdom como único ativador da habilidade concedida; o motor só fixa o conjurador em filtros de alvo, não no filtro de ativador (CR 602.2), e a checagem de ativação trata qualquer filtro desconhecido como \"controlador\".",
+   "branch": null,
+   "grupo": 2
   },
   {
    "carta": "Anthem of Rakdos",
@@ -9302,8 +9304,9 @@
   },
   {
    "carta": "Revel in Silence",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: or activate planeswalkers' loyalty abilities"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec49): teste de motor joga a carta (3 jogadores) com controle. Os oponentes não conjuram mágicas nem ativam habilidades de lealdade no turno, mas ativam as outras habilidades; quem conjurou não é afetado (CR 101.2 + CR 602.5 + CR 606.1).",
+   "branch": "card/mf-cobertura-20261228-mec50"
   },
   {
    "carta": "Thought Dissector",
@@ -9482,7 +9485,8 @@
   {
    "carta": "Kaldring, the Rimestaff",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: it enters tapped"
+   "motivo": "\"If you do, it enters tapped\": a permissão de jogar do cemitério criada por CastFromZone não carrega estado de entrada (só a estática do Edgar e o land_enter_tapped do PlayFromExile têm); falta o campo na permissão do efeito e a substituição na entrada tanto de mágica de permanente quanto de terreno jogado.",
+   "branch": null
   },
   {
    "carta": "Forcefield",
@@ -9609,8 +9613,9 @@
   },
   {
    "carta": "Gideon, Battle-Forged",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: [+2]: Up to one target creature an opponent controls attacks ~ during its controller's next turn if able."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec49): teste de motor joga a carta (3 jogadores) com controle. O +2 obriga a criatura alvo a atacar Gideon no próximo turno do controlador dela (não antes, e a exigência acaba depois daquele turno); sem alvo, ninguém é obrigado (CR 508.1d + CR 611.2a + CR 115.6).",
+   "branch": "card/mf-cobertura-20261228-mec50"
   },
   {
    "carta": "Lwaxana Troi, Charming Guest",
@@ -9649,8 +9654,9 @@
   },
   {
    "carta": "Mairsil, the Pretender",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:static_structure: ~ has all activated abilities of all cards you own in exile with cage counters on them. You may activate each of those abilities only once each turn."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec49): teste de motor joga a carta, com caso de controle. \"all cards you own in exile with cage counters on them\" ganha o eixo de dono (CR 108.3) e o limite \"only once each turn\" fica no grant (CR 602.5b + CR 602.5c); \"exile … from your hand or graveyard\" escolhe de qualquer das duas zonas (CR 400.1).",
+   "branch": "card/mf-cobertura-20261228-mec50"
   },
   {
    "carta": "Tyrant's Choice",
@@ -9720,13 +9726,15 @@
   },
   {
    "carta": "Strangling Grasp",
-   "estado": "bloqueada",
-   "motivo": "lacuna SilentDrop:1_of_2: Enchant creature or planeswalker an opponent controls"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec49): teste de motor joga a carta (3 jogadores) com controle. A linha Enchant é lida mesmo sem a palavra-chave do MTGJSON na face Aura; na manutenção do controlador da Aura, o controlador da permanente encantada sacrifica uma permanente que não é terreno à escolha dele e esse jogador perde 1 vida (CR 702.5a + CR 608.2c + CR 704.5m).",
+   "branch": "card/mf-cobertura-20261228-mec50"
   },
   {
    "carta": "Toralf's Hammer",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:granter_reference_unreached: Equipped creature has \"{1}{R}, {T}, Unattach Toralf's Hammer: It deals 3 damage to any target. Return Toralf's Hammer to its owner's hand.\""
+   "estado": "corrigida",
+   "motivo": "o \"It deals\" depois do custo de desatar o equipamento passa a ser o próprio equipamento (fonte do dano, como dizem as regras da carta); dano, volta para a mão e +3/+0 em lendária testados",
+   "branch": "card/mf-cobertura-20261228-mec50"
   },
   {
    "carta": "Hot Pursuit",
@@ -9766,7 +9774,8 @@
   {
    "carta": "Thran Turbine",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unbound_subject: This mana can't be spent to cast spells"
+   "motivo": "\"Esta mana não pode ser gasta para conjurar mágicas\": falta uma restrição de mana que proíba toda conjuração (variante nova de ManaRestriction, com mudança de protocolo); fica para um bloco de mana.",
+   "branch": null
   },
   {
    "carta": "Grip of Chaos",
@@ -9782,8 +9791,9 @@
   },
   {
    "carta": "Public Enemy",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:static_structure: All creatures attack enchanted creature's controller each combat if able."
+   "estado": "corrigida",
+   "motivo": "\"All creatures attack enchanted creature's controller each combat if able\" agora vira exigência de ataque concedida a cada criatura com o defensor = controlador da criatura encantada; testes de motor com três jogadores e controle movendo a Aura.",
+   "branch": "card/mf-cobertura-20261228-mec50"
   },
   {
    "carta": "Araumi of the Dead Tide",
@@ -9798,8 +9808,9 @@
   },
   {
    "carta": "Haldan, Avid Arcanist",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:static_structure: You may play lands and cast noncreature spells from among cards you exiled that have fetch counters on them, and you may spend mana as though it were mana of an"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec49): teste de motor joga a carta com Pako (3 jogadores), com controle. \"cards you exiled\" lê o jogador que exilou a carta (não o dono); P0 joga o terreno e conjura a mágica não criatura exilada com marcador de busca, pagando mana como de qualquer cor, mas não o card de criatura (CR 406.2 + CR 109.5 + CR 305.1 + CR 609.4b).",
+   "branch": "card/mf-cobertura-20261228-mec50"
   },
   {
    "carta": "Spellweaver Helix",
@@ -10105,7 +10116,7 @@
   {
    "carta": "The Five Doctors",
    "estado": "bloqueada",
-   "motivo": "Três defeitos juntos: \"If this spell was kicked, … instead\" vira um irmão solto em vez de envolver a entrega da busca; no plural, \"reveal them, and put them into your hand\" gera duas entregas e o corpo \"put those cards onto the battlefield\" não acha nada; a cauda \"instead of putting them into your hand\" não é aceita como marcador.",
+   "motivo": "Parcialmente resolvida no parser (a cauda \"instead of putting them into your hand\" vira marcador de substituição e a ordem fica presa à entrega da busca), mas a carta segue bloqueada por duas peças de motor: (1) \"reveal them, and put them into your hand\" no plural, depois de uma busca de quantidade fixa, ainda gera uma segunda entrega (o absorvedor plural do motor só cobre buscas \"up to X, where X is…\"); (2) \"Search your library and/or graveyard\" exige que o jogador escolha em quais zonas procura (CR 608.2d), e o motor junta as zonas numa busca só, sem essa escolha, então embaralha mesmo quando só o cemitério foi procurado. É a mesma lacuna das outras cartas \"library and/or graveyard\" marcadas condition_wrong.",
    "branch": null
   },
   {
@@ -10121,8 +10132,9 @@
   },
   {
    "carta": "Wiretapping",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:Whenever you draw your first card during each of your draw steps: Whenever you draw your first card during each of your draw steps, draw a card. Then if you have nine or more cards in hand, you may play the exiled card without"
+   "estado": "corrigida",
+   "motivo": "o gatilho \"Whenever you draw your first card during each of your draw steps\" agora é lido (Drawn + primeira compra da etapa de compra); teste de motor com nove cards jogando o card escondido e controle com cinco.",
+   "branch": "card/mf-cobertura-20261228-mec50"
   },
   {
    "carta": "Gather Specimens",
@@ -10183,7 +10195,8 @@
   {
    "carta": "Dust of Moments",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: Remove two time counters from each permanent and each suspended card"
+   "motivo": "\"each permanent and each suspended card\" é uma população em duas zonas (campo + exílio): o divisor de orações corta em \" and each\", os resolvedores de colocar/remover marcadores em massa só enumeram uma zona e não há substantivo \"suspended card\" para população; exige mudança no divisor, em dois caminhos do parser e em dois resolvedores para uma carta.",
+   "branch": null
   },
   {
    "carta": "Incite Rebellion",
@@ -10846,7 +10859,8 @@
   {
    "carta": "Disciple of Caelus Nin",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: Permanents can't phase in."
+   "motivo": "o estático \"Permanentes não podem entrar em fase\" já é suportado, mas a entrada (\"começando por você, cada jogador escolhe até cinco permanentes que controla; as que não foram escolhidas saem de fase\") vira escolha de alvos só do controlador. Falta a escolha por jogador, em ordem de turno, com saída de fase do resto.",
+   "branch": null
   },
   {
    "carta": "Meddle",
@@ -10925,8 +10939,9 @@
   },
   {
    "carta": "Spatial Binding",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: Pay 1 life: Until your next upkeep, target permanent can't phase out."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec49): \"até sua próxima manutenção, a permanente alvo não pode sair de fase\" vira o estático novo CantPhaseOut (CR 702.26a + CR 101.2), consultado pela única autoridade de saída de fase; teste de motor com 3 jogadores: a criatura com fase escolhida fica em fase na etapa de desvirar do dono, a outra sai, e depois da manutenção do controlador a trava acaba; controle sem ativar.",
+   "branch": "card/mf-cobertura-20261228-mec50"
   },
   {
    "carta": "Nether Shadow",
@@ -11789,7 +11804,8 @@
   {
    "carta": "Wall of Dust",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: can't attack during its controller's next turn"
+   "motivo": "\"essa criatura não pode atacar durante o próximo turno do controlador dela\": o motor só tem janela dormente (vale só durante aquele turno) para restrições de jogo; um efeito contínuo transitório começa a valer na hora e proibiria atacar já num combate extra deste turno. Falta uma janela \"durante o próximo turno de X\" para efeitos contínuos.",
+   "branch": null
   },
   {
    "carta": "Camouflage",
@@ -11990,8 +12006,9 @@
   },
   {
    "carta": "Henge Walker",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:enters_with_gate: Adamant — If at least three mana of the same color was spent to cast this spell, ~ enters with a +1/+1 counter on it."
+   "estado": "corrigida",
+   "motivo": "o portão Adamant \"three mana of the same color\" agora mede a maior quantidade de mana de uma só cor gasta; o marcador +1/+1 entra só com três de uma mesma cor (testes de motor com controle).",
+   "branch": "card/mf-cobertura-20261228-mec50"
   },
   {
    "carta": "Paladin of Prahv",
@@ -12007,8 +12024,9 @@
   },
   {
    "carta": "Chaos Lord",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:effect_structure: ~ can attack as though it had haste unless it entered this turn."
+   "estado": "corrigida",
+   "motivo": "a condição \"if the number of permanents is even\" agora acompanha o gatilho de manutenção (antes o controle mudava sempre) e \"can attack as though it had haste unless it entered this turn\" vira ímpeto condicionado; testes de motor com três jogadores e controle.",
+   "branch": "card/mf-cobertura-20261228-mec50"
   },
   {
    "carta": "Kemba's Legion",
@@ -12023,8 +12041,9 @@
   },
   {
    "carta": "Roiling Horror",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:static_structure: ~'s power and toughness are each equal to your life total minus the life total of an opponent with the most life."
+   "estado": "corrigida",
+   "motivo": "\"your life total minus the life total of an opponent with the most life\" agora é lido (vida do controlador menos a maior vida entre os oponentes); testes de motor com três jogadores e controle negativo.",
+   "branch": "card/mf-cobertura-20261228-mec50"
   },
   {
    "carta": "Hakim, Loreweaver",
@@ -12035,7 +12054,8 @@
   {
    "carta": "Falling Timber",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:prevent_damage_recipient_target_role: prevent all combat damage another target creature would deal"
+   "motivo": "\"If this spell was kicked, prevent all combat damage another target creature would deal this turn\": a frase passa a ser lida, mas o motor ainda pede o alvo da parte com kicker mesmo sem o kicker (a condição \"was kicked\" não tem origem e o registro de pagamento não distingue \"não pago\" de \"sem registro\", CR 601.2c) e o escudo da segunda parte lê o espaço de alvo 0 da raiz, isto é, a primeira criatura. Faltam as duas peças no motor.",
+   "branch": null
   },
   {
    "carta": "Rise",
@@ -12094,7 +12114,8 @@
   {
    "carta": "Hipparion",
    "estado": "bloqueada",
-   "motivo": "lacuna Static:Unrecognized(you pay {1}): This creature can't block creatures with power 3 or greater unless you pay {1}."
+   "motivo": "o imposto de combate (CR 509.1d) só cobre \"can't block\" inteiro; \"can't block creatures with power 3 or greater unless you pay {1}\" depende de qual atacante é bloqueado, e a declaração de bloqueio entregue ao cálculo do imposto não carrega o atacante bloqueado.",
+   "branch": null
   },
   {
    "carta": "Glyph of Delusion",
@@ -12197,8 +12218,9 @@
   },
   {
    "carta": "Razor Boomerang",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:granter_reference_unreached: Equipped creature has \"{T}, Unattach Razor Boomerang: It deals 1 damage to any target. Return Razor Boomerang to its owner's hand.\""
+   "estado": "corrigida",
+   "motivo": "mesma correção do Toralf's Hammer: o Boomerang é a fonte do dano de 1 e volta para a mão (testado)",
+   "branch": "card/mf-cobertura-20261228-mec50"
   },
   {
    "carta": "Pale Moon",
@@ -12418,8 +12440,9 @@
   },
   {
    "carta": "Ertai's Familiar",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: {U}: Until your next upkeep, ~ can't phase out."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec49): \"{U}: até sua próxima manutenção, esta criatura não pode sair de fase\" usa o mesmo CantPhaseOut; teste de motor com 3 jogadores: com a trava ela não sai de fase na próxima etapa de desvirar e não mói; controle sem a trava: sai de fase e mói três cards.",
+   "branch": "card/mf-cobertura-20261228-mec50"
   },
   {
    "carta": "Flaming Gambit",
@@ -12428,9 +12451,9 @@
   },
   {
    "carta": "The Prismatic Piper",
-   "estado": "bloqueada",
-   "motivo": "\"If ~ is your commander, choose a color before the game begins. ~ is the chosen color\": a escolha antes do jogo é lida, mas falta o pedido da escolha quando o baralho deixa a cor em aberto e a cor na camada 5 (o próprio leitor deixa a frase como lacuna por isso)",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec49): teste de motor joga a carta, com caso de controle. \"~ is the chosen color\" vira a característica de cor ligada à escolha feita antes do jogo, valendo em todas as zonas e acompanhando o objeto entre zonas; quando o baralho deixa a cor em aberto, o dono escolhe depois do passo do companion e a cor entra na identidade do commander (CR 903.4b + CR 607.2p + CR 604.3).",
+   "branch": "card/mf-cobertura-20261228-mec50"
   },
   {
    "carta": "Windwright Mage",
@@ -13248,8 +13271,9 @@
   },
   {
    "carta": "Fiery Bombardment",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_quantity: Chroma — {2}, Sacrifice a creature: ~ deals damage to any target equal to the number of red mana symbols in the sacrificed creature's mana cost."
+   "estado": "corrigida",
+   "motivo": "\"the number of red mana symbols in the sacrificed creature's mana cost\" agora é lido sobre a criatura sacrificada, pelo custo de mana registrado quando ela saiu do campo; testes de motor com três jogadores (híbrido conta) e controle sem vermelho.",
+   "branch": "card/mf-cobertura-20261228-mec50"
   },
   {
    "carta": "Wojek Apothecary",
@@ -13299,7 +13323,8 @@
   {
    "carta": "Stabilizer",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: Players can't cycle cards."
+   "motivo": "\"Players can't cycle cards\" pede um eixo de proibição por palavra-chave na proibição de ativação (CR 602.5 + CR 702.29a); a habilidade de reciclar já é marcada, mas a proibição só filtra pela permanente e pelo tipo de habilidade, e acrescentar o eixo mexe em cerca de 30 construções para uma única carta.",
+   "branch": null
   },
   {
    "carta": "Defiling Tears",
@@ -13657,7 +13682,8 @@
   {
    "carta": "Bone Shaman",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: Creatures dealt damage by ~ this turn can't be regenerated this turn."
+   "motivo": "falta um filtro de objeto \"dealt damage by this creature this turn\" (só existe para jogadores e como condição de substituição) e a concessão em camada de \"can't be regenerated\" às criaturas que ele feriu (CR 701.19c).",
+   "branch": null
   },
   {
    "carta": "Noble Banneret",
