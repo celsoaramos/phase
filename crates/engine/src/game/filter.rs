@@ -3722,7 +3722,8 @@ fn player_filter_contains_input(
         | PlayerFilter::TargetPlayer
         | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
-        | PlayerFilter::GrantingObjectCaster => false,
+        | PlayerFilter::GrantingObjectCaster
+        | PlayerFilter::GrantingEffectController { .. } => false,
     }
 }
 

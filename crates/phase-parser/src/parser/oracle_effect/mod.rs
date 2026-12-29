@@ -23684,7 +23684,8 @@ fn player_filter_reads_chain_local_result(filter: &PlayerFilter) -> bool {
         | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::VotedRelativeToController { .. }
-        | PlayerFilter::GrantingObjectCaster => false,
+        | PlayerFilter::GrantingObjectCaster
+        | PlayerFilter::GrantingEffectController { .. } => false,
     }
 }
 

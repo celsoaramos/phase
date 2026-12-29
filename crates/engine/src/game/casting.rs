@@ -35906,8 +35906,12 @@ pub(crate) fn player_may_begin_activating(
         Some(PlayerFilter::SourceOwner) => source
             .and_then(|source| state.objects.get(&source))
             .is_some_and(|obj| obj.owner == player),
+        // CR 109.5 + CR 602.2: "Only you may activate this ability" written by
+        // the effect that granted it (Martyrdom) admits that effect's controller,
+        // bound as the grant was installed, whoever controls the object now.
+        Some(PlayerFilter::GrantingEffectController { player: bound }) => *bound == Some(player),
         // Activator permission is only modeled for controller / all / opponent /
-        // defending player / source owner today.
+        // defending player / source owner / granting-effect controller today.
         Some(_) => player == source_controller,
     }
 }
@@ -40905,6 +40909,7 @@ fn player_filter_reads_chosen_target(filter: &PlayerFilter, read: TargetRead) ->
         | PlayerFilter::VotedFor { .. }
         | PlayerFilter::VotedRelativeToController { .. }
         | PlayerFilter::GrantingObjectCaster
+        | PlayerFilter::GrantingEffectController { .. }
         | PlayerFilter::ChosenPlayer { .. } => false,
     }
 }

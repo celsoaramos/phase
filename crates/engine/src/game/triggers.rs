@@ -21878,7 +21878,7 @@ pub(crate) fn player_filter_binding_diverges(player: &PlayerFilter, reader: Bind
         | PlayerFilter::TargetPlayer
         | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
-        | PlayerFilter::GrantingObjectCaster
+        | PlayerFilter::GrantingObjectCaster | PlayerFilter::GrantingEffectController { .. }
         | PlayerFilter::ChosenPlayer { .. }
         // CR 608.2c: ledgers a RESOLUTION publishes — the zone-change and action
         // "this way" lists, the CR 701.38 vote ballots and the tracked sets.
@@ -25869,7 +25869,7 @@ fn evaluate_trigger_condition_with_source(
             | PlayerFilter::TargetPlayer
             | PlayerFilter::ScopedPlayer
             | PlayerFilter::DeclaredPlayers { .. }
-            | PlayerFilter::GrantingObjectCaster
+            | PlayerFilter::GrantingObjectCaster | PlayerFilter::GrantingEffectController { .. }
             | PlayerFilter::ChosenPlayer { .. }
             // CR 102.1: a controls-a-permanent population predicate is
             // set-valued — it has no single-player "whose turn" semantic.

@@ -12507,3 +12507,147 @@ fn treacherous_link_reads_without_gaps() {
         Vec::<String>::new()
     );
 }
+
+const MARTYRDOM: &str = "Until end of turn, target creature you control gains \"{0}: The next 1 damage that would be dealt to target creature, planeswalker, or player this turn is dealt to this creature instead.\" Only you may activate this ability.";
+/// The same grant without its closing sentence: the default CR 602.2 permission.
+const MARTYRDOM_WITHOUT_ACTIVATOR: &str = "Until end of turn, target creature you control gains \"{0}: The next 1 damage that would be dealt to target creature, planeswalker, or player this turn is dealt to this creature instead.\"";
+
+/// Three players: P0 casts `oracle` on its own 2/20 creature, then the creature
+/// passes to P1's control. Returns the runner and `[creature, damage source]`.
+fn martyrdom_board(oracle: &str) -> (GameRunner, [ObjectId; 2]) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut scenario = GameScenario::new_n_player(3, 11);
+    scenario.at_phase(Phase::PreCombatMain);
+    let martyr = scenario.add_creature(P0, "Martyr Bear", 2, 20).id();
+    let source = scenario
+        .add_creature(engine::types::player::PlayerId(2), "Damage Source", 3, 3)
+        .id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Martyrdom", true, oracle)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White, ManaCostShard::White],
+            generic: 1,
+        })
+        .id();
+    scenario.with_mana_pool(
+        P0,
+        [ManaType::White, ManaType::White, ManaType::Colorless]
+            .into_iter()
+            .map(|t| ManaUnit::new(t, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Martyrdom is cast");
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(martyr)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Graveyard);
+    let granted = runner.state().objects[&martyr].abilities.len();
+    assert_eq!(granted, 1, "the creature has the granted ability");
+    // CR 108.4 + CR 613.1b: the creature changes control after the grant.
+    let obj = runner.state_mut().objects.get_mut(&martyr).unwrap();
+    obj.controller = P1;
+    obj.base_controller = Some(P1);
+    (runner, [martyr, source])
+}
+
+/// Martyrdom: "Only you may activate this ability" is the spell's own text, so
+/// its "you" is Martyrdom's controller (CR 109.5). The permission stays with P0
+/// after P1 gains control of the creature (CR 602.2): P0 activates it and the
+/// next 1 damage to P0 is dealt to the creature instead; P1 may not.
+#[test]
+fn martyrdom_keeps_the_granted_ability_for_its_caster_after_a_control_change() {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    let (mut runner, [martyr, source]) = martyrdom_board(MARTYRDOM);
+    assert!(engine::game::casting::can_activate_ability_now(
+        runner.state(),
+        P0,
+        martyr,
+        0
+    ));
+    assert!(!engine::game::casting::can_activate_ability_now(
+        runner.state(),
+        P1,
+        martyr,
+        0
+    ));
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: martyr,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("P0 activates the granted ability");
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Player(P0)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    let life = runner.life(P0);
+    deal(&mut runner, source, TargetRef::Player(P0));
+    assert_eq!(runner.life(P0), life - 2, "1 of the 3 damage is redirected");
+    assert_eq!(runner.state().objects[&martyr].damage_marked, 1);
+}
+
+/// Control case: without the closing sentence the granted ability follows the
+/// creature's controller (CR 602.2) — P1 may activate it, P0 no longer may.
+#[test]
+fn a_grant_without_the_activator_sentence_follows_the_creatures_controller() {
+    let (runner, [martyr, _]) = martyrdom_board(MARTYRDOM_WITHOUT_ACTIVATOR);
+    assert!(!engine::game::casting::can_activate_ability_now(
+        runner.state(),
+        P0,
+        martyr,
+        0
+    ));
+    assert!(
+        !engine::game::casting::object_permits_non_controller_activation(
+            runner.state(),
+            P0,
+            &runner.state().objects[&martyr]
+        )
+    );
+    let (runner, [martyr, _]) = martyrdom_board(MARTYRDOM);
+    assert!(
+        engine::game::casting::object_permits_non_controller_activation(
+            runner.state(),
+            P0,
+            &runner.state().objects[&martyr]
+        )
+    );
+}
+
+#[test]
+fn martyrdom_reads_without_gaps() {
+    assert_eq!(
+        gaps_with_subtypes("Martyrdom", &[], &["Instant"], &[], MARTYRDOM),
+        Vec::<String>::new()
+    );
+}
