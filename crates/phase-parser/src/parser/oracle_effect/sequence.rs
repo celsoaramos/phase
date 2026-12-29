@@ -4299,6 +4299,12 @@ fn split_comma_clause_boundary(current: &str, remainder: &str) -> Option<(Clause
         if starts_clause_text_or_conjugated(after_and) || starts_with_damage_clause(after_and) {
             return Some((ClauseBoundary::Comma, whitespace_len));
         }
+        // CR 500.8 + CR 608.2c: ", and after this phase, there is an additional
+        // combat phase" (Lightning Runner) is its own instruction, exactly as the
+        // bare " and after this phase …" form already splits (Breath of Fury).
+        if super::imperative::parse_additional_phase_grant(after_and).is_ok() {
+            return Some((ClauseBoundary::Comma, whitespace_len));
+        }
         // CR 608.2c: ", and <permanents> you control gain …" after a complete clause is a new
         // instruction; a comma inside the head means a serial subject list ("Auras, Equipment,
         // and … you control"). A mana-spent-gated head is owned by `starts_mana_spent_conjunct`.
@@ -5629,9 +5635,11 @@ fn starts_up_to_target_combat_clause_lower(s: &str) -> OracleResult<'_, ()> {
 /// "This process" is a back-reference to the whole ability (Crooked Scales), so
 /// the directive always stays a chain-level chunk: the bare-and splitter splits
 /// it off, and the coin-outcome guard in `split_clause_sequence` never keeps it
-/// inside an outcome body. The counted, "for <kind>" and "any number of times"
-/// shapes do not match.
-fn parse_terminal_repeat_process_directive(input: &str) -> OracleResult<'_, ()> {
+/// inside an outcome body. The chunk loop's coin fold then makes it the tail of
+/// the outcome it closes and loops the chain root
+/// (`attach_outcome_repeat_directive`). The counted, "for <kind>" and "any
+/// number of times" shapes do not match.
+pub(super) fn parse_terminal_repeat_process_directive(input: &str) -> OracleResult<'_, ()> {
     value(
         (),
         terminated(tag("repeat this process"), (opt(tag(".")), eof)),

@@ -22,7 +22,7 @@ use nom::branch::alt;
 use nom::bytes::complete::{tag, take_till1, take_until};
 use nom::combinator::{all_consuming, eof, map, map_opt, not, opt, peek, recognize, rest, value};
 use nom::multi::separated_list1;
-use nom::sequence::{pair, preceded, terminated};
+use nom::sequence::{delimited, pair, preceded, terminated};
 use nom::Parser;
 
 use super::oracle_ir::context::{
@@ -2298,36 +2298,63 @@ fn parse_hand_size_attr_clause(input: &str) -> OracleResult<'_, (QuantityRef, i3
 /// clauses above, the subject noun here IS the zone itself rather than a
 /// possessive population word — the implicit population is every player in
 /// the game (CR 102.1), since each player owns exactly one graveyard (CR
-/// 404.1). Reuses the exact same `PlayerFilter::PlayerAttribute` +
-/// `QuantityRef::GraveyardSize` building blocks the hand-size class already
-/// uses, just with `PlayerRelation::All` and no leading population word — a
-/// sibling zone noun ("hand", "library") would extend this the same way if a
-/// future card needs it.
+/// 404.1). The grammar is [`parse_graveyard_with_cards_population`].
 fn parse_for_each_graveyard_size_clause(clause: &str) -> Option<QuantityRef> {
-    let (n, rest) = nom_on_lower(clause, clause, |input| {
-        let (input, _) = tag("graveyard with ").parse(input)?;
-        let (input, n) = nom_primitives::parse_number(input)?;
-        let (input, _) = tag(" or more cards in it").parse(input)?;
-        Ok((input, n))
-    })?;
-    if !rest.is_empty() {
-        return None;
-    }
-    Some(QuantityRef::PlayerCount {
-        filter: PlayerFilter::PlayerAttribute {
+    let (filter, rest) = nom_on_lower(clause, clause, parse_graveyard_with_cards_population)?;
+    rest.is_empty()
+        .then_some(QuantityRef::PlayerCount { filter })
+}
+
+/// CR 404.1 + CR 102.1: "graveyard with <N> or more cards in it" / "graveyard
+/// with a[n] <types> card in it" names the players whose graveyard meets the
+/// condition — one graveyard per player, so the population is every player
+/// filtered by an attribute of their own graveyard. The size form reads
+/// `QuantityRef::GraveyardSize` (Master's Councillors); the typed form counts
+/// the cards of those types (CR 205.2a) in it, at least one ("for each
+/// graveyard with an instant or sorcery card in it" — Mysterious Stranger).
+pub(crate) fn parse_graveyard_with_cards_population(input: &str) -> OracleResult<'_, PlayerFilter> {
+    let (input, _) = tag("graveyard with ").parse(input)?;
+    let (input, (attr, n)) = alt((
+        // A raw `n as i32` would wrap values above `i32::MAX` (e.g.
+        // `2_147_483_648` → `i32::MIN`), making the `GE` threshold vacuous —
+        // reject rather than silently wrap.
+        map_opt(
+            terminated(nom_primitives::parse_number, tag(" or more cards")),
+            |n| {
+                let attr = QuantityRef::GraveyardSize {
+                    player: PlayerScope::ScopedPlayer,
+                };
+                i32::try_from(n).ok().map(|n| (attr, n))
+            },
+        ),
+        map(
+            delimited(
+                alt((tag("an "), tag("a "))),
+                nom_quantity::parse_type_filter_list,
+                tag(" card"),
+            ),
+            |card_types| {
+                let attr = QuantityRef::ZoneCardCount {
+                    zone: ZoneRef::Graveyard,
+                    card_types,
+                    filter: None,
+                    scope: CountScope::ScopedPlayer,
+                };
+                (attr, 1)
+            },
+        ),
+    ))
+    .parse(input)?;
+    let (input, _) = tag(" in it").parse(input)?;
+    Ok((
+        input,
+        PlayerFilter::PlayerAttribute {
             relation: PlayerRelation::All,
-            attr: Box::new(QuantityRef::GraveyardSize {
-                player: PlayerScope::ScopedPlayer,
-            }),
+            attr: Box::new(attr),
             comparator: Comparator::GE,
-            // A raw `n as i32` would wrap values above `i32::MAX` (e.g.
-            // `2_147_483_648` → `i32::MIN`), making the `GE` threshold vacuous
-            // — reject rather than silently wrap.
-            value: Box::new(QuantityExpr::Fixed {
-                value: i32::try_from(n).ok()?,
-            }),
+            value: Box::new(QuantityExpr::Fixed { value: n }),
         },
-    })
+    ))
 }
 
 /// CR 121.1: "who drew N or more cards this turn" → the candidate's draw count.

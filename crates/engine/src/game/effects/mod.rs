@@ -1064,21 +1064,41 @@ pub(crate) fn candidate_player_scalar_with_state(
             ))
         }
         // CR 400.1 + CR 401.3 (library) / CR 402.1 (hand) / CR 404.1 (graveyard):
-        // unfiltered count of one of the candidate's own zones, read through the
-        // storage authorities so a shared-library or shared-graveyard format
-        // counts the pile. Exile is shared (CR 400.1) and a typed/filtered count
-        // fails closed.
+        // count of one of the candidate's own zones, read through the storage
+        // authorities so a shared-library or shared-graveyard format counts the
+        // pile. A card-type list keeps only the cards of those types ("each
+        // graveyard with an instant or sorcery card in it" — Mysterious
+        // Stranger; CR 205.2a). Exile is shared (CR 400.1) and a count with an
+        // object filter fails closed.
         QuantityRef::ZoneCardCount {
             zone,
             card_types,
             filter: None,
             ..
-        } if card_types.is_empty() => {
-            let len = match zone {
-                ZoneRef::Library => state.library_of(candidate.id).len(),
-                ZoneRef::Graveyard => state.graveyard_of(candidate.id).len(),
-                ZoneRef::Hand => candidate.hand.len(),
+        } => {
+            let cards = match zone {
+                ZoneRef::Library => state.library_of(candidate.id),
+                ZoneRef::Graveyard => state.graveyard_of(candidate.id),
+                ZoneRef::Hand => &candidate.hand,
                 ZoneRef::Exile => return None,
+            };
+            let len = if card_types.is_empty() {
+                cards.len()
+            } else {
+                cards
+                    .iter()
+                    .filter_map(|id| state.objects.get(id))
+                    .filter(|obj| {
+                        obj.is_represented_by_a_card()
+                            && card_types.iter().any(|tf| {
+                                crate::game::filter::type_filter_matches(
+                                    tf,
+                                    obj,
+                                    &state.all_creature_types,
+                                )
+                            })
+                    })
+                    .count()
             };
             Some(crate::game::arithmetic::usize_to_i32_saturating(len))
         }
@@ -4123,31 +4143,29 @@ fn drain_active_repeat_for(state: &mut GameState, events: &mut Vec<GameEvent>) {
             if member.is_none() && kind.is_none() {
                 settle_entries_before_repeat_occurrence(state, events, &ability);
             }
-            let iter_effective: &ResolvedAbility = if member.is_some()
-                || kind.is_some()
-                || player_member.is_some()
-            {
-                iter_ability = (*ability).clone();
-                // CR 608.2c + CR 109.5: the resumed repetition's player.
-                if let Some(player) = player_member {
-                    iter_ability.set_scoped_player_recursive(player);
-                }
-                if per_object {
-                    // CR 608.2c: each repetition resolves the choice alone —
-                    // the following instruction belongs to the end of the
-                    // repetition, and the member keys the answer, not a
-                    // parent target.
-                    iter_ability.sub_ability = None;
-                } else if let Some(member) = member {
-                    bind_iteration_member(&mut iter_ability, member);
-                }
-                if let Some(kind) = kind {
-                    rebind_iterated_counter_kind(state, &mut iter_ability, kind);
-                }
-                &iter_ability
-            } else {
-                &ability
-            };
+            let iter_effective: &ResolvedAbility =
+                if member.is_some() || kind.is_some() || player_member.is_some() {
+                    iter_ability = (*ability).clone();
+                    // CR 608.2c + CR 109.5: the resumed repetition's player.
+                    if let Some(player) = player_member {
+                        iter_ability.set_scoped_player_recursive(player);
+                    }
+                    if per_object {
+                        // CR 608.2c: each repetition resolves the choice alone —
+                        // the following instruction belongs to the end of the
+                        // repetition, and the member keys the answer, not a
+                        // parent target.
+                        iter_ability.sub_ability = None;
+                    } else if let Some(member) = member {
+                        bind_iteration_member(&mut iter_ability, member);
+                    }
+                    if let Some(kind) = kind {
+                        rebind_iterated_counter_kind(state, &mut iter_ability, kind);
+                    }
+                    &iter_ability
+                } else {
+                    &ability
+                };
             let stack_depth_before_iteration = state.resolution_stack.capture_child_boundary();
             // CR 608.2c + CR 109.5: Drive the FULL chain (parent effect +
             // sub_ability + line-1660 continuation wiring) for each resumed
@@ -23679,6 +23697,22 @@ fn bind_connive_sibling_to_all_members(
 /// complete object list with its one current member while retaining independent
 /// player targets. Ordinary member loops retain the established first-slot
 /// binding for their independent target slots.
+/// CR 608.2c + CR 109.4: a token whose recipient is derived from the parent
+/// OBJECT ("For each creature destroyed this way, its controller creates a 2/2
+/// … token" — The Phasing of Zhalfir) reads the iteration member through its
+/// `owner`, which is not one of the effect's target slots. Without this the
+/// member-driven loop binds nothing and every token goes to the ability's
+/// controller.
+fn token_owner_reads_parent_object(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::Token {
+            owner: TargetFilter::ParentTargetController | TargetFilter::ParentTargetOwner,
+            ..
+        }
+    )
+}
+
 fn rebind_member_driven_parent_target(ability: &mut ResolvedAbility, member: ObjectId) {
     // The member is this iteration's object, not an announced target: it is
     // written unpinned, while every retained (player) occurrence keeps its own
@@ -23766,16 +23800,13 @@ fn iterated_player_members(
     else {
         return None;
     };
-    let names_iterated_player = std::iter::successors(Some(effective), |node| {
-        node.sub_ability.as_deref()
-    })
-    .any(node_references_scoped_player);
+    let names_iterated_player =
+        std::iter::successors(Some(effective), |node| node.sub_ability.as_deref())
+            .any(node_references_scoped_player);
     if ability.player_scope.is_some() || !names_iterated_player {
         return None;
     }
-    Some(crate::game::quantity::player_count_matching_ids_for_ability(
-        state, filter, effective,
-    ))
+    Some(crate::game::quantity::player_count_matching_ids_for_ability(state, filter, effective))
 }
 
 /// CR 608.2c: whether the repeated chain reads the iterated target — in its
@@ -23969,6 +24000,19 @@ fn bind_iteration_member(ability: &mut ResolvedAbility, member: ObjectId) {
             sub.targets.clear();
             sub.push_target(TargetRef::Object(member));
         }
+        return;
+    }
+    // CR 608.2c + CR 109.4: "its controller creates a … token" reads the member
+    // through the token's `owner`. The parent anaphor takes the FIRST target, so
+    // an inherited player slot (the Saga's controller on a chapter trigger)
+    // would shadow the member: put the member first.
+    if token_owner_reads_parent_object(&ability.effect)
+        && !ability
+            .targets
+            .iter()
+            .any(|target| matches!(target, TargetRef::Object(_)))
+    {
+        ability.insert_target(0, TargetRef::Object(member), None);
         return;
     }
     if effect_iterates_over_parent_target(&ability.effect)
@@ -24734,8 +24778,7 @@ fn optional_instruction_is_infeasible(
                 // CR 608.2d: an untargeted free public-zone pick with nothing
                 // castable is impossible whatever follows it, so an "If you do"
                 // rider (Jarsyl, Dark Age Scion) does not run on a no-op.
-                if let Some(true) = cast_from_zone::public_pick_eligible_is_empty(state, ability)
-                {
+                if let Some(true) = cast_from_zone::public_pick_eligible_is_empty(state, ability) {
                     return true;
                 }
                 // CR 406.6 + CR 607.2a + CR 608.2d (issue #10325): "the exiled card" with
@@ -35040,7 +35083,9 @@ fn resolve_chain_body(
                             caused_by,
                             destination,
                         },
-                }) if effect_refs_parent_target(&effective.effect) => {
+                }) if effect_refs_parent_target(&effective.effect)
+                    || token_owner_reads_parent_object(&effective.effect) =>
+                {
                     crate::game::quantity::filtered_tracked_set_member_ids(
                         state,
                         filter,
@@ -77928,15 +77973,17 @@ mod tests {
             read(&state, 1, &zone_count(ZoneRef::Exile, vec![], None)),
             None
         );
-        // Typed or filtered counts need object inspection — fail closed.
+        // CR 205.2a: a typed count keeps only the cards of those types; these
+        // bare ids hold no card objects, so no creature card is counted.
         assert_eq!(
             read(
                 &state,
                 1,
                 &zone_count(ZoneRef::Library, vec![TypeFilter::Creature], None)
             ),
-            None
+            Some(0)
         );
+        // An object filter needs the full filter context — fail closed.
         assert_eq!(
             read(
                 &state,

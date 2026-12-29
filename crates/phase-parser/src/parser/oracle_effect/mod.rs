@@ -10797,7 +10797,10 @@ fn try_parse_opponent_blocker_cap(lower: &str) -> Option<ParsedEffectClause> {
 /// Handles blanket "can't cast spells" prohibitions from instant/sorcery effects (e.g., Silence).
 /// Must be called AFTER try_parse_cast_only_from_zones_restriction (which handles the more
 /// specific "can't cast spells from anywhere other than" variant).
-fn try_parse_cant_cast_spells_effect(tp: TextPair<'_>) -> Option<ParsedEffectClause> {
+fn try_parse_cant_cast_spells_effect(
+    tp: TextPair<'_>,
+    ctx: &ParseContext,
+) -> Option<ParsedEffectClause> {
     let (scope_tp, expiry, duration) = strip_temporary_restriction_duration_prefix(tp);
 
     let (affected_players, predicate) = nom_on_lower(scope_tp.original, scope_tp.lower, |input| {
@@ -10866,6 +10869,7 @@ fn try_parse_cant_cast_spells_effect(tp: TextPair<'_>) -> Option<ParsedEffectCla
         affected_players,
         expiry,
         duration,
+        ctx,
     )
 }
 
@@ -10920,6 +10924,7 @@ fn parse_cant_cast_predicate(
     affected_players: RestrictionPlayerScope,
     expiry: RestrictionExpiry,
     duration: Option<Duration>,
+    ctx: &ParseContext,
 ) -> Option<ParsedEffectClause> {
     // CR 101.2: "can cast only N more spell[s] [this turn]" (Irencrag Feat).
     if let Ok((_, allowed)) = (
@@ -10986,10 +10991,13 @@ fn parse_cant_cast_predicate(
             // carries a trailing qualifier the shared type-phrase grammar reads
             // ("spells with the chosen name" — Academic Probation). Tried before
             // the bare "spells" arm, which would otherwise claim the noun and
-            // leave the qualifier behind.
+            // leave the qualifier behind. CR 608.2k: the caller's antecedents
+            // let "that spell" name a cast trigger's spell (Living
+            // Breakthrough).
             |input| {
                 peek(tag::<_, _, OracleError<'_>>("spells with ")).parse(input)?;
-                let (filter, rest) = parse_type_phrase_folding(input);
+                let (filter, rest) =
+                    parse_type_phrase_folding_with_ctx(input, &mut ctx.clone_player_antecedents());
                 let qualified = !matches!(filter, TargetFilter::Any)
                     && rest.len() < input.len() - "spells".len()
                     && input.ends_with(rest);
@@ -19435,7 +19443,7 @@ fn parse_effect_clause_inner_with_damage_context(
 
     // CR 101.2: "Your opponents can't cast spells this turn" — blanket temporary prohibition.
     // Must run AFTER cast_only_from_zones (more specific "from zones" check).
-    if let Some(clause) = try_parse_cant_cast_spells_effect(tp) {
+    if let Some(clause) = try_parse_cant_cast_spells_effect(tp, ctx) {
         return clause;
     }
 
@@ -45715,6 +45723,7 @@ fn lower_subject_predicate_ast_body(
                     },
                     RestrictionExpiry::EndOfTurn,
                     None,
+                    ctx,
                 ) {
                     return clause;
                 }
@@ -45736,6 +45745,7 @@ fn lower_subject_predicate_ast_body(
                     RestrictionPlayerScope::ParentTargetedPlayer,
                     RestrictionExpiry::EndOfTurn,
                     None,
+                    ctx,
                 ) {
                     let mut prohibition =
                         AbilityDefinition::new(AbilityKind::Spell, restriction.effect);
@@ -60162,24 +60172,32 @@ fn fuse_choose_then_is_attacking(text: &str) -> Option<String> {
 /// conjunction into two sentences so each reaches its own reader.
 /// "Choose a noncreature, nonland card from among them and copy it" (Capricious
 /// Hellraiser) is the same pair over the cards the previous instruction moved.
+/// "Choose one of them at random and copy it" (Mysterious Stranger) is the
+/// same pair under the sentence's leading "If …" gate, which covers the copy
+/// too: it is split at ", then", so the copy stays a step of the gated
+/// instruction rather than a new sentence.
 fn split_choose_exiled_and_copy(text: &str) -> Option<String> {
     let lower = text.to_ascii_lowercase();
-    let (anchor, head) = [
-        (" exiled this way", " exiled this way and copy it"),
-        (" from among them", " from among them and copy it"),
+    let (anchor, head_len, joint) = [
+        (" exiled this way", ". Copy"),
+        (" from among them", ". Copy"),
+        (" of them at random", ", then copy"),
+        (" of them", ", then copy"),
     ]
     .into_iter()
-    .find_map(|(anchor, needle)| {
-        nom_primitives::split_once_on(lower.as_str(), needle)
+    .find_map(|(anchor, joint)| {
+        let needle = format!("{anchor} and copy it");
+        nom_primitives::split_once_on(lower.as_str(), &needle)
             .ok()
-            .map(|(_, (head, _))| (anchor, head))
+            .map(|(_, (head, _))| (anchor, head.len(), joint))
     })?;
+    let head = &lower[..head_len];
     let (_, _) = take_until::<_, _, OracleError<'_>>("choose ")
         .parse(head)
         .ok()?;
     let at = head.len() + anchor.len();
     Some(format!(
-        "{}. Copy{}",
+        "{}{joint}{}",
         &text[..at],
         &text[at + " and copy".len()..]
     ))
@@ -66606,6 +66624,61 @@ fn open_coin_flip_outcome(clauses: &[ClauseIr]) -> Option<(CoinFlipResult, bool)
     Some((open, definition_targets_self_source(printed)))
 }
 
+/// CR 608.2c + CR 705.2: "If you {win|lose} the flip, A and repeat this
+/// process." The terminal directive (split off as the next chunk, because "this
+/// process" is the whole ability) closes the outcome's own instruction list: the
+/// outcome is the gate that decides whether the whole ability is followed again,
+/// so the directive becomes the outcome branch's tail. When A ends in "unless you
+/// pay <cost>", the directive belongs to the paid alternative ("destroy target
+/// creature you control unless you pay {3} and repeat this process", Crooked
+/// Scales): CR 118.12a — paying instead of letting A happen is what repeats, so
+/// the directive is gated on the payment, read through the optional-effect
+/// signal a paid unless-cost sets. Returns whether the directive was attached;
+/// the caller swallows the directive chunk and loops the chain root.
+#[inline(never)]
+fn attach_outcome_repeat_directive(
+    branch: &mut AbilityDefinition,
+    boundary: Option<ClauseBoundary>,
+    next_chunk: Option<&str>,
+) -> bool {
+    // Only the bare " and repeat this process" conjunct of the same sentence
+    // (the bare-and split leaves a comma boundary): after a sentence break the
+    // directive stays chain-level.
+    let Some(next) = next_chunk.filter(|_| boundary == Some(ClauseBoundary::Comma)) else {
+        return false;
+    };
+    let next_lower = next.trim().to_lowercase();
+    if sequence::parse_terminal_repeat_process_directive(&next_lower).is_err() {
+        return false;
+    }
+    let mut tail = branch;
+    while tail.sub_ability.is_some() {
+        tail = tail.sub_ability.as_deref_mut().expect("checked above");
+    }
+    let mut directive = AbilityDefinition::new(
+        tail.kind,
+        Effect::RuntimeHandled {
+            handler: crate::types::ability::RuntimeHandler::RepeatProcess,
+        },
+    );
+    if tail.unless_pay.is_some() {
+        directive = directive.condition(AbilityCondition::effect_performed());
+    }
+    tail.sub_ability = Some(Box::new(directive));
+    true
+}
+
+/// CR 608.2c: the chain-root loop of a process whose "repeat this process"
+/// directive was reached during the pass.
+fn repeat_directive_reached_loop() -> crate::types::ability::RepeatContinuation {
+    crate::types::ability::RepeatContinuation::WhileCondition {
+        condition: Box::new(AbilityCondition::EffectOutcome {
+            signal: EffectOutcomeSignal::RepeatDirectiveReached,
+        }),
+        max_iterations: None,
+    }
+}
+
 fn parse_coin_flip_outcome(
     text: &str,
     next_sentence: Option<&str>,
@@ -67403,6 +67476,13 @@ fn scoped_player_attack_prohibition_clause(text: &str) -> Option<ParsedEffectCla
             },
         },
     }))
+}
+
+/// CR 115.1 + CR 601.2c: whether the clause is a per-player target fanout,
+/// whose "for each …" prefix names the seats rather than a repeat count.
+#[inline(never)]
+fn admits_each_player_target_fanout(text: &str, ctx: &ParseContext) -> bool {
+    lower::probe_each_player_target_fanout(text, ctx).is_some()
 }
 
 fn parse_effect_chain_ir_body(
@@ -69544,6 +69624,18 @@ fn parse_effect_chain_ir_body(
             if swallowed_next {
                 swallowed_chunk_indices.push(chunk_idx + 1);
             }
+            // CR 608.2c: "<outcome>, A and repeat this process" — the directive
+            // closes this outcome (see `attach_outcome_repeat_directive`).
+            let repeats_process = !swallowed_next
+                && attach_outcome_repeat_directive(
+                    &mut branch_def,
+                    chunk.boundary_after,
+                    chunks.get(chunk_idx + 1).map(|next| next.text.as_str()),
+                );
+            if repeats_process {
+                swallowed_chunk_indices.push(chunk_idx + 1);
+                pending_repeat_until = Some(repeat_directive_reached_loop());
+            }
             // CR 608.2c + CR 705.2: the outcomes of one flip are mutually exclusive
             // branches, like an "If …, A on it. Otherwise, B it." pair. When the
             // outcome printed just before this one acted on the source, this
@@ -69599,6 +69691,9 @@ fn parse_effect_chain_ir_body(
                     },
                 )
                 .push();
+            if repeats_process {
+                builder.note_repeated_process_boundary();
+            }
             continue;
         }
 
@@ -70803,6 +70898,10 @@ fn parse_effect_chain_ir_body(
             // CR 608.2c: "for each card exiled this way, the player who
             // exiled it may play it" is one per-card grant.
             || is_object_exiler_play_grant(&text.to_lowercase())
+            // CR 115.1 + CR 404.1: "for each graveyard with <cards> in it,
+            // exile target <card> from that graveyard" declares one target per
+            // seat; the fanout probe below reads the prefix.
+            || admits_each_player_target_fanout(&text, ctx)
         {
             (None, text, None, None, None)
         } else if let Some(body) = strip_for_each_chosen_set_member_prefix(&text, builder.clauses())
@@ -71019,7 +71118,7 @@ fn parse_effect_chain_ir_body(
         ) {
             (Some(scope), _, _) => (Some(scope), text, false),
             (None, Some((scope, stripped)), _) => (Some(scope), stripped.to_string(), true),
-            (None, None, Some(fanout)) => (None, fanout.body(&text).to_string(), false),
+            (None, None, Some(fanout)) => (None, fanout.body().to_string(), false),
             (None, None, None) => {
                 if let Some((group, stripped)) = chain_plural_player_group(builder.clauses())
                     .zip(strip_each_of_them_subject(&text))
@@ -81753,8 +81852,11 @@ mod additional_phase_recipient_subject_tests {
         assert!(parsed.triggers.is_empty());
     }
 
+    /// CR 608.2c + CR 500.8 + CR 107.14: Lightning Runner — "If you pay" names
+    /// the energy payment just offered, and the serial-comma ", and" joins the
+    /// untap and the added combat phase, both gated on that payment.
     #[test]
-    fn lightning_runner_full_oracle_keeps_payment_compound_unsupported() {
+    fn lightning_runner_full_oracle_gates_untap_and_combat_on_the_payment() {
         let text = "Double strike, haste\nWhenever this creature attacks, you get {E}{E} (two energy counters), then you may pay eight {E}. If you pay, untap all creatures you control, and after this phase, there is an additional combat phase.";
         let parsed = parse_oracle_text(
             text,
@@ -81763,39 +81865,45 @@ mod additional_phase_recipient_subject_tests {
             &["Creature".into()],
             &["Human".into(), "Warrior".into()],
         );
+        assert!(
+            parsed.parse_warnings.is_empty(),
+            "{:?}",
+            parsed.parse_warnings
+        );
         assert_eq!(parsed.triggers.len(), 1);
         let execute = parsed.triggers[0]
             .execute
             .as_ref()
             .expect("attack trigger body");
-        let mut pending = vec![execute.as_ref()];
-        let mut saw_gap = false;
-        while let Some(def) = pending.pop() {
-            assert!(
-                !matches!(
-                    *def.effect,
-                    Effect::AdditionalPhase { .. } | Effect::SetTapState { .. }
-                ),
-                "payment-gated semantics must not leak: {def:?}"
-            );
-            if matches!(&*def.effect, Effect::Unimplemented { name, .. } if name == "additional_phase")
-            {
-                saw_gap = true;
-            }
-            pending.extend(
-                [def.sub_ability.as_deref(), def.else_ability.as_deref()]
-                    .into_iter()
-                    .flatten(),
-            );
-        }
+        assert!(matches!(*execute.effect, Effect::GainEnergy { .. }));
+        let pay = execute.sub_ability.as_deref().expect("the energy payment");
+        assert!(matches!(*pay.effect, Effect::PayCost { .. }));
+        assert!(pay.optional);
+        let untap = pay.sub_ability.as_deref().expect("the untap");
         assert!(
-            saw_gap,
-            "the production trigger body reaches canonical additional_phase refusal"
+            matches!(*untap.effect, Effect::SetTapState { .. }),
+            "{untap:?}"
         );
+        assert_eq!(
+            untap.condition,
+            Some(crate::types::ability::AbilityCondition::effect_performed())
+        );
+        let combat = untap.sub_ability.as_deref().expect("the added combat");
+        assert!(
+            matches!(
+                *combat.effect,
+                Effect::AdditionalPhase {
+                    recipient: ExtraPhaseRecipient::NoPlayer,
+                    ..
+                }
+            ),
+            "{combat:?}"
+        );
+        assert!(combat.sub_ability.is_none() && combat.else_ability.is_none());
         assert!(parsed.abilities.is_empty());
         assert_eq!(
             recipients("Lightning Runner", "Creature", None, text),
-            vec![None]
+            vec![Some(ExtraPhaseRecipient::NoPlayer)]
         );
     }
 

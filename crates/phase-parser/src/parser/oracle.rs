@@ -17950,6 +17950,9 @@ mod scheme_tests;
 #[cfg(test)]
 #[path = "mf_cobertura_20261210_tests.rs"]
 mod mf_cobertura_20261210_tests;
+#[cfg(test)]
+#[path = "mf_relatos_20261216_tests.rs"]
+mod mf_relatos_20261216_tests;
 
 #[cfg(test)]
 #[path = "mf_relatos_20261217_tests.rs"]

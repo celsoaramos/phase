@@ -3459,7 +3459,8 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                             OnMiss::Ignore,
                         );
                         let mut attached = false;
-                        if let Some(bound_index) = bound {
+                        if let Some(bound_index) = bound.map(|i| first_of_conditional_run(&defs, i))
+                        {
                             let d = &mut defs[bound_index];
                             {
                                 let mut else_def = else_def.clone();
@@ -7426,6 +7427,25 @@ fn instead_replaces_optional_payment_continuation(root: &AbilityDefinition) -> b
 /// binding wherever the definition finally lands.
 fn carry_linked_exile_return(def: &mut AbilityDefinition, clause_ir: &ClauseIr) {
     def.linked_exile_return = clause_ir.parsed.linked_exile_return;
+}
+
+/// CR 608.2c: "If X, A, B, and C. Otherwise, D." — every instruction of the
+/// compound result shares the condition, and a false condition skips the
+/// first of them together with the continuation it carries. "Otherwise" is
+/// the alternative to that whole run, so it belongs on the run's first
+/// instruction (Gandalf, Westward Voyager); a separate sentence (a sequential
+/// sibling) starts a new run.
+fn first_of_conditional_run(defs: &[AbilityDefinition], bound_index: usize) -> usize {
+    let mut first = bound_index;
+    while first > 0
+        && defs[first].sub_link != SubAbilityLink::SequentialSibling
+        && defs[first - 1].condition.is_some()
+        && defs[first - 1].condition == defs[first].condition
+        && defs[first - 1].else_ability.is_none()
+    {
+        first -= 1;
+    }
+    first
 }
 
 #[cfg(test)]

@@ -76,7 +76,14 @@ pub fn resolve(
             .filter(|id| matches_target_filter(state, *id, &effective_filter, &ctx))
             .filter(|id| copy_castable_from_original_zone(state, *id, ability.controller))
             .collect();
+    }
 
+    // CR 608.2c + CR 707.12a: the copy of "it" — the tracked-set anaphor —
+    // offers its cast whether the card arrived as the chain's set or as the
+    // pick a zone choice handed on ("choose one of them … and copy it. You may
+    // cast the copy"). The resumed cast of already chosen copies names no
+    // filter (`TargetFilter::None`) and casts them.
+    if references_tracked_set(target_filter) {
         // CR 608.2d: "cast the copies if able" with no cap or set bound leaves
         // nothing to choose — every castable copy is cast below.
         let choice_needed = obligation.is_may() || count.is_some() || constraint.is_some();

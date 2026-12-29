@@ -356,10 +356,17 @@ fn two_branch_fixture(
     assert_eq!(*run, CoinFlipRun::single());
     for branch in [win, lose] {
         assert!(matches!(branch.effect.as_ref(), Effect::Destroy { .. }));
-        assert!(branch.sub_ability.is_none());
     }
-    // Printed text: the losing outcome carries its unless-pay {3} (never reached on a win).
+    assert!(win.sub_ability.is_none());
+    // Printed text: the losing outcome carries its unless-pay {3} (never reached on a win),
+    // and paying it reaches the "repeat this process" directive (CR 118.12a + CR 608.2c).
     assert!(lose.unless_pay.is_some());
+    assert!(lose
+        .sub_ability
+        .as_deref()
+        .is_some_and(
+            |directive| directive.effect.is_repeat_directive() && directive.sub_ability.is_none()
+        ));
 
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
@@ -548,8 +555,7 @@ const GOBLIN_BANGCHUCKERS: &str = "{T}: Flip a coin. If you win the flip, this c
 /// Real card: Crooked Scales with its printed Oracle text. CR 602.2b + CR 601.2c: both outcome
 /// targets are announced on activation, before the flip; CR 705.2 + CR 608.2c: a won flip
 /// destroys only the announced opponent's creature; the losing outcome's unless-pay {3} is never
-/// offered, and "repeat this process" (parsed as an Unimplemented root sub-ability that does
-/// nothing) has no effect.
+/// offered, so its "repeat this process" (reached only by paying) never repeats the flip.
 #[test]
 fn crooked_scales_printed_text_announces_both_targets_and_a_won_flip_destroys_only_the_opponents_creature(
 ) {
@@ -634,15 +640,21 @@ fn crooked_scales_printed_text_announces_both_targets_and_a_won_flip_destroys_on
 
 /// Real card: Crooked Scales with its printed Oracle text, losing the flip. CR 705.2 + CR 608.2c:
 /// the lose outcome uses the target announced for it. CR 118.12a: "destroy target creature you
-/// control unless you pay {3}" asks the activating player (CR 109.5) for the payment; declining
-/// destroys only the announced own creature and ends the ability, and paying spends the {3}.
-/// Paying {3} should also repeat the process (CR 118.12a); the engine parses "repeat this
-/// process" as an `Unimplemented` root sub-ability, so the repeat is not implemented and this row
-/// does not assert what follows a payment (tracked follow-up).
+/// control unless you pay {3} and repeat this process" asks the activating player (CR 109.5) for
+/// the payment each time the flip is lost. Declining destroys only the announced own creature and
+/// ends the ability; paying spares it and the whole process is followed again with the same
+/// announced targets (CR 608.2c), so a later won flip destroys the announced opponent's creature
+/// and a later declined loss destroys the announced own creature.
 #[test]
-fn crooked_scales_printed_text_lost_flip_asks_for_the_payment_and_destroys_the_announced_own_creature_only_when_declined(
-) {
-    for pay in [false, true] {
+fn crooked_scales_printed_text_lost_flip_repeats_while_the_payment_is_made() {
+    // (flip outcomes, answers to each offered unless-cost)
+    let rows: [(&[bool], &[bool]); 4] = [
+        (&[false], &[false]),
+        (&[false, true], &[true]),
+        (&[false, false, true], &[true, true]),
+        (&[false, false], &[true, false]),
+    ];
+    for (outcomes, answers) in rows {
         let mut scenario = GameScenario::new();
         scenario.at_phase(Phase::PreCombatMain);
         let source = scenario
@@ -652,10 +664,11 @@ fn crooked_scales_printed_text_lost_flip_asks_for_the_payment_and_destroys_the_a
         let own_distractor = scenario.add_creature(P0, "Own Distractor", 3, 3).id();
         let opposing = scenario.add_creature(P1, "Chosen Opponent", 4, 4).id();
         let opposing_distractor = scenario.add_creature(P1, "Opponent Distractor", 5, 5).id();
-        // {4} for the activation, plus {3} when the test pays the unless-cost.
-        mana(&mut scenario, if pay { 7 } else { 4 });
+        let paid = answers.iter().filter(|&&pay| pay).count();
+        // {4} for the activation, plus {3} for each unless-cost the row pays.
+        mana(&mut scenario, 4 + 3 * paid);
         let mut runner = scenario.build();
-        pin_outcomes(&mut runner, &[false, false]);
+        pin_outcomes(&mut runner, outcomes);
         let mut events = runner
             .act(GameAction::ActivateAbility {
                 source_id: source,
@@ -682,58 +695,52 @@ fn crooked_scales_printed_text_lost_flip_asks_for_the_payment_and_destroys_the_a
                     .events,
             );
         }
-        // Resolve until the unless-cost is offered.
-        for _ in 0..20 {
-            if matches!(runner.state().waiting_for, WaitingFor::UnlessPayment { .. }) {
-                break;
-            }
-            events.extend(
-                runner
-                    .act(GameAction::PassPriority)
-                    .expect("pass priority toward the lost flip")
-                    .events,
-            );
+        let mut offered = 0usize;
+        for _ in 0..40 {
+            let action = match &runner.state().waiting_for {
+                WaitingFor::UnlessPayment { player, .. } => {
+                    assert_eq!(
+                        *player, P0,
+                        "the activating player, here also the active player, is asked (CR 109.5)"
+                    );
+                    let pay = answers[offered];
+                    offered += 1;
+                    GameAction::PayUnlessCost { pay }
+                }
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                other => panic!("unexpected prompt: {other:?}"),
+            };
+            events.extend(runner.act(action).expect("resolve the activation").events);
         }
-        let WaitingFor::UnlessPayment { player, .. } = &runner.state().waiting_for else {
-            panic!(
-                "the lost flip offers the unless-cost: {:?}",
-                runner.state().waiting_for
-            );
-        };
         assert_eq!(
-            *player, P0,
-            "the activating player, here also the active player, is asked (CR 109.5)"
+            offered,
+            answers.len(),
+            "one offer per lost flip: {outcomes:?}"
         );
-        events.extend(
-            runner
-                .act(GameAction::PayUnlessCost { pay })
-                .expect("answer the unless-cost")
-                .events,
-        );
-        assert_eq!(
-            pool(&runner),
-            0,
-            "the activation's {{4}} and, when paid, the unless-cost's {{3}} were spent"
-        );
-        if pay {
-            // CR 118.12a: paying should repeat the process; "repeat this process" parses as an
-            // Unimplemented root sub-ability, so the repeat is not implemented and nothing after
-            // the payment is asserted here (tracked follow-up).
-            continue;
-        }
-        finish(&mut runner, &mut events);
         assert_eq!(
             flips(&events),
-            vec![false],
-            "declining ends the ability: no repeat (CR 118.12a)"
+            outcomes.to_vec(),
+            "each payment repeats the flip; a win or a decline ends the ability"
         );
+        assert_eq!(pool(&runner), 0, "the {{4}} and each paid {{3}} were spent");
+        let won = outcomes.last() == Some(&true);
+        let (destroyed, kept) = if won {
+            (opposing, own)
+        } else {
+            (own, opposing)
+        };
         assert_eq!(
-            runner.state().objects[&own].zone,
+            runner.state().objects[&destroyed].zone,
             Zone::Graveyard,
-            "declining destroys the announced own creature"
+            "{outcomes:?}: the announced target of the last outcome is destroyed"
         );
-        for untouched in [own_distractor, opposing, opposing_distractor, source] {
-            assert_eq!(runner.state().objects[&untouched].zone, Zone::Battlefield);
+        for untouched in [kept, own_distractor, opposing_distractor, source] {
+            assert_eq!(
+                runner.state().objects[&untouched].zone,
+                Zone::Battlefield,
+                "{outcomes:?}"
+            );
         }
         assert_finished(&runner);
     }
@@ -3092,7 +3099,7 @@ fn thumb_completed_empty_choice_restores_and_runs_only_independent_instructions(
 
 // Real cards: the coin ability is Crooked Scales' printed text with its {4},{T} cost removed (the
 // test is about declaration order, not payment), followed by Shattering Blow's printed text as an
-// independent successor (replacing the parse's Unimplemented "repeat this process" sub-ability),
+// independent successor,
 // optionally nested as the win outcome of an outer made-up coin. None of the 86 printed coin-flip
 // cards in the exported card data has two outcome-declared targets followed by a later independent
 // targeted instruction. Nearest printed card: Chaotic Strike ("Cast this spell only during combat
@@ -3247,13 +3254,12 @@ fn chaotic_strike_loss_still_draws_without_pumping_either_creature() {
 }
 
 // Real cards: the coin ability is Crooked Scales' printed text with its cost removed, followed by a
-// made-up independent "gain 2 life" tail (replacing the parse's Unimplemented "repeat this process"
-// sub-ability); Final Death (printed) exiles announced targets in response. None of the 86 printed
-// coin-flip cards in the exported card data has two outcome-declared targets followed by an
-// independent instruction. Nearest printed card: Chaotic Strike ("Cast this spell only during
-// combat after blockers are declared. / Flip a coin. If you win the flip, target creature gets
-// +1/+1 until end of turn. / Draw a card.") -- an outcome-declared target followed by an
-// independent instruction after the coin.
+// made-up independent "gain 2 life" tail; Final Death (printed) exiles announced targets in
+// response. None of the 86 printed coin-flip cards in the exported card data has two
+// outcome-declared targets followed by an independent instruction. Nearest printed card: Chaotic
+// Strike ("Cast this spell only during combat after blockers are declared. / Flip a coin. If you
+// win the flip, target creature gets +1/+1 until end of turn. / Draw a card.") -- an
+// outcome-declared target followed by an independent instruction after the coin.
 #[test]
 fn illegal_coin_children_do_not_substitute_distractors_or_suppress_a_legal_tail() {
     for removed in [0, 1, 2, 3] {
@@ -3438,7 +3444,7 @@ fn separate_coin_target_occurrences_allow_the_same_creature() {
 // flip, destroy target creature you control unless you pay {3} and repeat this process."); Invert
 // Polarity ("Choose target spell, then flip a coin. If you win the flip, gain control of that spell
 // and you may choose new targets for it. If you lose the flip, counter that spell.") -- Scales:
-// same two branch targets, no tail, Unimplemented suffix; Invert Polarity: lets a player choose new
+// same two branch targets, no tail; Invert Polarity: lets a player choose new
 // targets for a spell.
 #[test]
 fn restored_retarget_changes_only_the_addressed_coin_or_later_occurrence() {
@@ -4164,12 +4170,11 @@ fn three_seat_borrowed_source_and_target_keep_controller_and_incarnation_authori
 
 // Real cards: none of the 86 printed coin-flip cards in the exported card data exhibits this shape:
 // A two-branch targeted coin whose win target is made optional (up to one) with possibly no legal
-// choice, then a mandatory loss target and an independent artifact-target tail (the tail replaces
-// the parse's Unimplemented "repeat this process" sub-ability; the cost is removed and the win
-// target made optional by the test). Nearest printed card: Crooked Scales ("{4}, {T}: Flip a coin.
-// If you win the flip, destroy target creature an opponent controls. If you lose the flip, destroy
-// target creature you control unless you pay {3} and repeat this process.") -- Same two branch
-// targets; neither is optional, there is no tail, and the repeat suffix is Unimplemented.
+// choice, then a mandatory loss target and an independent artifact-target tail (the cost is
+// removed and the win target made optional by the test). Nearest printed card: Crooked Scales
+// ("{4}, {T}: Flip a coin. If you win the flip, destroy target creature an opponent controls. If
+// you lose the flip, destroy target creature you control unless you pay {3} and repeat this
+// process.") -- Same two branch targets; neither is optional and there is no tail.
 #[test]
 fn optional_empty_coin_slot_does_not_steal_the_later_target() {
     for empty in [false, true] {

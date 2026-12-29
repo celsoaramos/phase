@@ -1355,6 +1355,12 @@ fn is_blocked_by_cant_cast_spells(
 fn captured_cast_name_property(prop: &FilterProp) -> bool {
     match prop {
         FilterProp::Named { .. } => true,
+        // CR 608.2h: a mana value fixed as the restriction was created
+        // (Living Breakthrough) reads nothing from its source.
+        FilterProp::Cmc {
+            value: QuantityExpr::Fixed { .. },
+            ..
+        } => true,
         FilterProp::AnyOf { props } => {
             !props.is_empty() && props.iter().all(captured_cast_name_property)
         }
@@ -1574,8 +1580,10 @@ fn is_blocked_by_cant_cast_spells_for(
                         );
                     }
 
-                    // CR 611.2a + CR 601.3: a captured name keeps prohibiting
-                    // casts for the stated duration even if its source is gone.
+                    // CR 611.2a + CR 601.3: a captured name or mana value keeps
+                    // prohibiting casts for the stated duration even if its
+                    // source is gone. The bare `Card` noun of "spells with …"
+                    // narrows nothing a spell has.
                     let TargetFilter::Typed(TypedFilter {
                         type_filters,
                         controller: None,
@@ -1584,7 +1592,7 @@ fn is_blocked_by_cant_cast_spells_for(
                     else {
                         return false;
                     };
-                    type_filters.is_empty()
+                    type_filters.iter().all(|t| matches!(t, TypeFilter::Card))
                         && !properties.is_empty()
                         && properties.iter().all(captured_cast_name_property)
                         && super::filter::spell_object_matches_filter_from_for(

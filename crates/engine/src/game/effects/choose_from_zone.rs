@@ -1035,6 +1035,16 @@ pub(crate) fn resolve_random_in_chain(
         .copied()
         .collect();
     ability.set_unpinned_targets(picked.iter().map(|&id| TargetRef::Object(id)).collect());
+    // CR 608.2c + CR 707.12: "choose one of them at random and copy it" — the
+    // copy is of the card the game picked. As an answered zone choice does, the
+    // pick reaches a `CastCopyOfCard` step by target, and the chain's set keeps
+    // every card the pick was made among (a gate on how many were exiled
+    // still reads it).
+    if let Some(sub) = ability.sub_ability.as_deref_mut() {
+        if matches!(sub.effect, Effect::CastCopyOfCard { .. }) {
+            sub.set_unpinned_targets(picked.iter().map(|&id| TargetRef::Object(id)).collect());
+        }
+    }
     publish_gathered_pick(state, gather_role, picked);
 
     events.push(GameEvent::EffectResolved {
