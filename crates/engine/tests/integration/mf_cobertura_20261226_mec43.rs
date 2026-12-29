@@ -11156,3 +11156,766 @@ fn fiery_bombardment_face_has_no_coverage_gap() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Karplusan Minotaur — "Cumulative upkeep—Flip a coin." (CR 702.24a + CR 118.1:
+// one coin flipped per age counter as the cost; CR 705.2: each flip is won or
+// lost by the flipper and triggers the matching ability. CR 614.1a + CR
+// 118.12: under Krark's Thumb each flip asks for a keep choice, which parks
+// the payment until the flipper keeps one.)
+// ---------------------------------------------------------------------------
+
+const KARPLUSAN_MINOTAUR: &str = "Cumulative upkeep\u{2014}Flip a coin. (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)\nWhenever you win a coin flip, this creature deals 1 damage to any target.\nWhenever you lose a coin flip, this creature deals 1 damage to any target of an opponent's choice.";
+
+/// What Karplusan Minotaur's upkeep left: its zone, age counters, each
+/// player's life, and the coin flips that happened (won = true).
+type KarplusanOutcome = (Zone, u32, [i32; 3], Vec<bool>);
+
+/// Runs Karplusan Minotaur's upkeep with one age counter already on it (so the
+/// tick makes two flips owed) and answers the payment prompt. The RNG is
+/// pinned at the prompt so the coins come up as `coins`; with Krark's Thumb,
+/// each keep prompt keeps the coin at the next index of `keeps`. The winner's
+/// trigger targets P1; the loser's trigger, chosen by an opponent, targets P0.
+fn karplusan_upkeep(pay: bool, thumb: bool, coins: &[bool], keeps: &[usize]) -> KarplusanOutcome {
+    use engine::types::ability::{AbilityCost, Effect, TargetRef};
+    use engine::types::actions::GameAction;
+    use engine::types::events::GameEvent;
+    use engine::types::game_state::{RandomDraw, WaitingFor};
+    use rand::Rng;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::Untap);
+    let minotaur = sc
+        .add_creature(P0, "Karplusan Minotaur", 3, 3)
+        .with_subtypes(vec!["Minotaur", "Warrior"])
+        .from_oracle_text_with_keywords(&["Cumulative upkeep"], KARPLUSAN_MINOTAUR)
+        .id();
+    if thumb {
+        sc.add_artifact_from_oracle(
+            P0,
+            "Krark's Thumb",
+            "If you would flip a coin, instead flip two coins and ignore one.",
+        );
+    }
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&minotaur)
+        .expect("Karplusan Minotaur exists")
+        .counters
+        .insert(CounterType::Age, 1);
+    runner.auto_advance_to_main_phase();
+    runner.advance_until_stack_empty();
+    match &runner.state().waiting_for {
+        WaitingFor::UnlessPayment { cost, .. } => {
+            let AbilityCost::Composite { costs } = cost else {
+                panic!("two age counters owe two flips, got {cost:?}");
+            };
+            assert_eq!(costs.len(), 2, "one flip per age counter: {costs:?}");
+            assert!(
+                costs.iter().all(|leg| matches!(
+                    leg,
+                    AbilityCost::EffectCost { effect } if matches!(**effect, Effect::FlipCoins { .. })
+                )),
+                "each leg flips a coin: {costs:?}"
+            );
+        }
+        other => panic!("expected the cumulative-upkeep payment prompt, got {other:?}"),
+    }
+    let seed = (0..100_000u64)
+        .find(|&seed| {
+            let mut rng = engine::types::game_state::GameRng::seed_from_u64(seed);
+            coins
+                .iter()
+                .all(|&won| rng.draw(RandomDraw::Outcome).random_bool(0.5) == won)
+        })
+        .expect("a seed yields the requested coins");
+    {
+        let state = runner.state_mut();
+        state.rng_seed = seed;
+        state.rng_word_pos = 0;
+        state.rng = engine::types::game_state::GameRng::seed_from_u64(seed);
+    }
+    let mut flips = Vec::new();
+    let mut record = |events: &[GameEvent], flips: &mut Vec<bool>| {
+        flips.extend(events.iter().filter_map(|event| match event {
+            GameEvent::CoinFlipped { player_id, won } if *player_id == P0 => Some(*won),
+            _ => None,
+        }));
+    };
+    let events = runner
+        .act(GameAction::PayUnlessCost { pay })
+        .expect("answering the upkeep cost is legal")
+        .events;
+    record(&events, &mut flips);
+    let mut keeps = keeps.iter();
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::CoinFlipKeepChoice { player, .. } => {
+                assert_eq!(player, P0, "the flipper keeps a coin");
+                GameAction::SelectCoinFlips {
+                    keep_indices: vec![*keeps.next().expect("a keep index per prompt")],
+                }
+            }
+            WaitingFor::TriggerTargetSelection { player, .. }
+            | WaitingFor::TargetSelection { player, .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Player(if player == P0 { P1 } else { P0 })),
+            },
+            // CR 603.3b: both coin-flip triggers wait together; their controller orders them.
+            WaitingFor::OrderTriggers { triggers, .. } => GameAction::OrderTriggers {
+                order: (0..triggers.len()).collect(),
+            },
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        let events = runner.act(action).expect("act").events;
+        record(&events, &mut flips);
+    }
+    assert!(keeps.next().is_none(), "every keep index was used");
+    let state = runner.state();
+    let obj = &state.objects[&minotaur];
+    (
+        obj.zone,
+        obj.counters.get(&CounterType::Age).copied().unwrap_or(0),
+        [
+            state.players[0].life,
+            state.players[1].life,
+            state.players[2].life,
+        ],
+        flips,
+    )
+}
+
+#[test]
+fn karplusan_minotaur_pays_one_flip_per_age_counter_and_each_flip_triggers() {
+    assert_eq!(
+        karplusan_upkeep(true, false, &[true, false], &[]),
+        (Zone::Battlefield, 2, [19, 19, 20], vec![true, false]),
+        "two flips: the win pings P1, the loss pings P0 by an opponent's choice"
+    );
+}
+
+#[test]
+fn karplusan_minotaur_unpaid_is_sacrificed_without_flipping() {
+    assert_eq!(
+        karplusan_upkeep(false, false, &[true, false], &[]),
+        (Zone::Graveyard, 0, [20, 20, 20], vec![]),
+        "declining sacrifices it and flips no coin"
+    );
+}
+
+#[test]
+fn karplusan_minotaur_under_krarks_thumb_keeps_one_coin_per_flip() {
+    // Four coins: the first doubled flip shows (lose, win) and keeps the win;
+    // the second shows (win, lose) and keeps the loss. Only kept flips happen.
+    assert_eq!(
+        karplusan_upkeep(true, true, &[false, true, true, false], &[1, 1]),
+        (Zone::Battlefield, 2, [19, 19, 20], vec![true, false]),
+        "each keep choice settles one flip and the payment resumes"
+    );
+}
+
+#[test]
+fn karplusan_minotaur_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Karplusan Minotaur",
+        &["Cumulative upkeep"],
+        &["Creature"],
+        &["Minotaur", "Warrior"],
+        KARPLUSAN_MINOTAUR,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+const SHARED_FATE: &str = "If a player would draw a card, that player exiles the top card of one of their opponents' libraries face down instead.\nEach player may look at cards they exiled with this enchantment, and they may play lands and cast spells from among those cards.";
+
+/// Three players: P0 controls Shared Fate and a "{T}: Target player draws a
+/// card." artifact; each player's library holds a land card on top. P0 makes
+/// `drawer` draw, and the drawer's opponent choice is answered with `chosen`.
+/// Returns the runner, the top cards `[P0, P1, P2]`, and the choice prompt as
+/// `(chooser, options)`.
+fn shared_fate_draw(
+    drawer: engine::types::player::PlayerId,
+    chosen: engine::types::player::PlayerId,
+) -> (
+    GameRunner,
+    [ObjectId; 3],
+    (engine::types::player::PlayerId, Vec<String>),
+) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::card_type::CoreType;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 31);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_enchantment_from_oracle(P0, "Shared Fate", SHARED_FATE);
+    let peek = sc
+        .add_artifact_from_oracle(P0, "Peeking Lens", "{T}: Target player draws a card.")
+        .id();
+    let tops = [
+        sc.add_card_to_library_top(P0, "Fate Plains"),
+        sc.add_card_to_library_top(P1, "Fate Island"),
+        sc.add_card_to_library_top(PlayerId(2), "Fate Swamp"),
+    ];
+    let mut runner = sc.build();
+    for id in tops {
+        let obj = runner.state_mut().objects.get_mut(&id).unwrap();
+        obj.card_types.core_types.push(CoreType::Land);
+        obj.base_card_types = obj.card_types.clone();
+    }
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: peek,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the draw ability can be activated");
+    let mut prompt = None;
+    for _ in 0..30 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Player(drawer)),
+            },
+            WaitingFor::NamedChoice {
+                player, options, ..
+            } => {
+                assert!(prompt.is_none(), "one opponent choice per draw");
+                prompt = Some((player, options));
+                GameAction::ChooseOption {
+                    choice: chosen.0.to_string(),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("act");
+    }
+    (
+        runner,
+        tops,
+        prompt.expect("the drawing player chooses an opponent"),
+    )
+}
+
+fn can_play_land_now(runner: &GameRunner, land: ObjectId) -> bool {
+    use engine::types::actions::GameAction;
+    engine::ai_support::legal_actions(runner.state())
+        .iter()
+        .any(
+            |action| matches!(action, GameAction::PlayLand { object_id, .. } if *object_id == land),
+        )
+}
+
+fn seen_name(runner: &GameRunner, viewer: engine::types::player::PlayerId, id: ObjectId) -> String {
+    engine::game::visibility::filter_state_for_viewer(runner.state(), viewer).objects[&id]
+        .name
+        .clone()
+}
+
+/// CR 121.6 + CR 614.6 + CR 608.2d + CR 102.3: an opponent's draw is replaced:
+/// that player chooses one of THEIR opponents (Shared Fate's controller
+/// included) and exiles the top card of that player's library face down. The
+/// card is recorded as exiled by the drawing player (CR 406.6), so only they
+/// may look at it (CR 406.3) and play it — not Shared Fate's controller.
+#[test]
+fn shared_fate_opponent_draw_exiles_a_chosen_opponents_top_card_face_down() {
+    use engine::types::player::PlayerId;
+    let p2 = PlayerId(2);
+    let (runner, [p0_top, p1_top, p2_top], (chooser, mut options)) = shared_fate_draw(P1, p2);
+    options.sort();
+    assert_eq!(chooser, P1, "the drawing player makes the choice");
+    assert_eq!(
+        options,
+        vec!["0".to_string(), "2".to_string()],
+        "CR 102.3: the drawing player's opponents"
+    );
+    let state = runner.state();
+    let card = &state.objects[&p2_top];
+    assert_eq!(
+        card.zone,
+        Zone::Exile,
+        "the chosen opponent's top card is exiled"
+    );
+    assert!(card.face_down, "CR 406.3: exiled face down");
+    assert_eq!(card.exiled_by, Some(P1), "the drawing player exiled it");
+    assert_eq!(
+        state.objects[&p1_top].zone,
+        Zone::Library,
+        "the draw never happened"
+    );
+    assert_eq!(
+        state.objects[&p0_top].zone,
+        Zone::Library,
+        "no other library is touched"
+    );
+    assert_eq!(
+        seen_name(&runner, P1, p2_top),
+        "Fate Swamp",
+        "its exiler may look at it"
+    );
+    assert_ne!(seen_name(&runner, P0, p2_top), "Fate Swamp");
+    assert_ne!(seen_name(&runner, p2, p2_top), "Fate Swamp");
+    assert!(
+        !can_play_land_now(&runner, p2_top),
+        "Shared Fate's controller may not play a card another player exiled"
+    );
+}
+
+/// CR 121.6 + CR 305.1 + CR 406.3a: the controller's own draw is replaced the
+/// same way, and the controller may play the face-down land they exiled from
+/// an opponent's library; it enters the battlefield face up under their
+/// control.
+#[test]
+fn shared_fate_controller_plays_the_land_they_exiled_from_an_opponent() {
+    use engine::types::actions::GameAction;
+    let (mut runner, [p0_top, p1_top, _], (chooser, mut options)) = shared_fate_draw(P0, P1);
+    options.sort();
+    assert_eq!(chooser, P0);
+    assert_eq!(options, vec!["1".to_string(), "2".to_string()]);
+    assert_eq!(runner.state().objects[&p0_top].zone, Zone::Library);
+    assert_eq!(runner.state().objects[&p1_top].exiled_by, Some(P0));
+    assert_eq!(seen_name(&runner, P0, p1_top), "Fate Island");
+    assert_ne!(seen_name(&runner, P1, p1_top), "Fate Island");
+    assert!(can_play_land_now(&runner, p1_top));
+    let card_id = runner.state().objects[&p1_top].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: p1_top,
+            card_id,
+        })
+        .expect("the exiled land can be played");
+    let land = &runner.state().objects[&p1_top];
+    assert_eq!(land.zone, Zone::Battlefield);
+    assert_eq!(land.controller, P0);
+    assert!(!land.face_down, "it is played face up");
+}
+
+#[test]
+fn shared_fate_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Shared Fate", &[], &["Enchantment"], &[], SHARED_FATE);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+/// The turn's draw goes through the same replacement: the active player picks
+/// which opponent's library to exile from, and the rest of the replacement
+/// (the exile) runs after that choice.
+#[test]
+fn shared_fate_replaces_the_draw_step_draw() {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 31);
+    sc.at_phase(Phase::Upkeep);
+    sc.add_enchantment_from_oracle(P0, "Shared Fate", SHARED_FATE);
+    let own_top = sc.add_card_to_library_top(P0, "Fate Plains");
+    let chosen_top = sc.add_card_to_library_top(P1, "Fate Island");
+    let other_top = sc.add_card_to_library_top(PlayerId(2), "Fate Swamp");
+    let mut runner = sc.build();
+    let hand_before = runner.state().players[0].hand.len();
+    let mut chooser = None;
+    for _ in 0..12 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::NamedChoice { player, .. } => {
+                chooser = Some(player);
+                GameAction::ChooseOption {
+                    choice: "1".to_string(),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().phase == Phase::PreCombatMain => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("act");
+    }
+    let state = runner.state();
+    assert_eq!(chooser, Some(P0), "the drawing player chooses the opponent");
+    assert_eq!(state.objects[&chosen_top].zone, Zone::Exile);
+    assert!(state.objects[&chosen_top].face_down);
+    assert_eq!(state.objects[&chosen_top].exiled_by, Some(P0));
+    assert_eq!(
+        state.objects[&own_top].zone,
+        Zone::Library,
+        "no card is drawn"
+    );
+    assert_eq!(state.objects[&other_top].zone, Zone::Library);
+    assert_eq!(state.players[0].hand.len(), hand_before);
+}
+
+// ---- Nahiri's Wrath --------------------------------------------------------
+
+const NAHIRIS_WRATH: &str = "As an additional cost to cast this spell, discard X cards.\nNahiri's Wrath deals damage equal to the total mana value of the discarded cards to each of up to X target creatures and/or planeswalkers.";
+
+/// Three players: P0 casts Nahiri's Wrath with X = 2, discarding a card of
+/// mana value 3 and one of mana value 2. The damage is their total (5), dealt
+/// to each target: P1's 5/5 dies and P2's planeswalker drops from 6 to 1
+/// loyalty. The untargeted creature and the card kept in hand are untouched.
+#[test]
+fn nahiris_wrath_deals_the_discarded_cards_total_mana_value_to_each_target() {
+    use engine::types::mana::{ManaType, ManaUnit};
+    use engine::types::player::PlayerId;
+    let p2 = PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 41);
+    sc.at_phase(Phase::PreCombatMain);
+    let wrath = sc
+        .add_spell_to_hand_from_oracle(P0, "Nahiri's Wrath", false, NAHIRIS_WRATH)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 2,
+        })
+        .id();
+    let three = sc
+        .add_creature_to_hand(P0, "Discarded Three", 3, 3)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 2,
+        })
+        .id();
+    let two = sc
+        .add_creature_to_hand(P0, "Discarded Two", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        })
+        .id();
+    let kept = sc
+        .add_creature_to_hand(P0, "Kept Seven", 7, 7)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 6,
+        })
+        .id();
+    let big = sc.add_creature(P1, "Wrath Target", 5, 5).id();
+    let walker = sc
+        .add_planeswalker_from_oracle(p2, "Wrath Walker", "Nahiri", 6, "+1: You gain 1 life.")
+        .id();
+    let bystander = sc.add_creature(P1, "Untargeted Bear", 2, 2).id();
+    sc.with_mana_pool(
+        P0,
+        [ManaType::Red, ManaType::Colorless, ManaType::Colorless]
+            .iter()
+            .map(|&kind| ManaUnit::new(kind, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = sc.build();
+
+    let outcome = runner
+        .cast(wrath)
+        .x(2)
+        .target_objects(&[big, walker])
+        .pay_cost_with(&[three, two])
+        .resolve();
+
+    assert_eq!(outcome.zone_of(three), Zone::Graveyard);
+    assert_eq!(outcome.zone_of(two), Zone::Graveyard);
+    assert_eq!(
+        outcome.zone_of(kept),
+        Zone::Hand,
+        "only X cards are discarded"
+    );
+    assert_eq!(
+        outcome.zone_of(big),
+        Zone::Graveyard,
+        "5 damage kills the 5/5"
+    );
+    let state = outcome.state();
+    assert_eq!(state.objects[&walker].zone, Zone::Battlefield);
+    assert_eq!(
+        state.objects[&walker].loyalty,
+        Some(1),
+        "5 damage removes 5 of 6 loyalty"
+    );
+    assert_eq!(state.objects[&bystander].damage_marked, 0);
+}
+
+/// "up to X": with X = 2 a single target is legal, and it still takes the
+/// whole total (here 3 + 2 = 5).
+#[test]
+fn nahiris_wrath_may_target_fewer_than_x() {
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut sc = GameScenario::new_n_player(3, 42);
+    sc.at_phase(Phase::PreCombatMain);
+    let wrath = sc
+        .add_spell_to_hand_from_oracle(P0, "Nahiri's Wrath", false, NAHIRIS_WRATH)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 2,
+        })
+        .id();
+    let three = sc
+        .add_creature_to_hand(P0, "Discarded Three", 3, 3)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 2,
+        })
+        .id();
+    let two = sc
+        .add_creature_to_hand(P0, "Discarded Two", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        })
+        .id();
+    let target = sc.add_creature(P1, "Lone Target", 4, 6).id();
+    sc.with_mana_pool(
+        P0,
+        [ManaType::Red, ManaType::Colorless, ManaType::Colorless]
+            .iter()
+            .map(|&kind| ManaUnit::new(kind, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = sc.build();
+
+    let outcome = runner
+        .cast(wrath)
+        .x(2)
+        .target_objects(&[target])
+        .pay_cost_with(&[three, two])
+        .resolve();
+
+    assert_eq!(outcome.zone_of(target), Zone::Battlefield);
+    assert_eq!(outcome.state().objects[&target].damage_marked, 5);
+}
+
+#[test]
+fn nahiris_wrath_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Nahiri's Wrath", &[], &["Sorcery"], &[], NAHIRIS_WRATH);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+// ---- Veiled Serpent ---------------------------------------------------------
+
+const VEILED_SERPENT: &str = "When an opponent casts a spell, if this permanent is an enchantment, it becomes a 4/4 Serpent creature with \"This creature can't attack unless defending player controls an Island.\"\nCycling {2} ({2}, Discard this card: Draw a card.)";
+
+/// Builds a three-player game with P0's Veiled Serpent and an instant in
+/// `caster`'s hand, casts that instant in P0's main phase (priority passed
+/// round to the caster), and resolves everything. P2 controls an Island; P1
+/// does not.
+fn veiled_serpent_after_cast_by(caster: engine::types::player::PlayerId) -> (GameRunner, ObjectId) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::mana::{ManaType, ManaUnit};
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 51);
+    sc.at_phase(Phase::PreCombatMain);
+    let serpent = sc
+        .add_enchantment_from_oracle(P0, "Veiled Serpent", VEILED_SERPENT)
+        .id();
+    sc.add_basic_land(PlayerId(2), ManaColor::Blue);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(caster, "Opening Gambit", true, "You gain 1 life.")
+        .with_mana_cost(ManaCost::generic(1))
+        .id();
+    sc.with_mana_pool(
+        caster,
+        vec![ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            false,
+            vec![],
+        )],
+    );
+    let mut runner = sc.build();
+    for _ in 0..6 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { player } if player == caster => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    runner.cast(spell).resolve();
+    runner.advance_until_stack_empty();
+    (runner, serpent)
+}
+
+/// CR 603.4 + CR 205.1a: an opponent's spell turns the enchantment into a 4/4
+/// Serpent creature, which is no longer an enchantment (so the "if this
+/// permanent is an enchantment" check stops it from happening again); it can't
+/// attack the player without an Island (P1) but can attack the one who
+/// controls one (P2).
+#[test]
+fn veiled_serpent_becomes_a_serpent_when_an_opponent_casts_a_spell() {
+    use engine::game::combat::AttackTarget;
+    use engine::types::card_type::CoreType;
+    use engine::types::player::PlayerId;
+    let (mut runner, serpent) = veiled_serpent_after_cast_by(P1);
+    let obj = &runner.state().objects[&serpent];
+    assert!(obj.card_types.core_types.contains(&CoreType::Creature));
+    assert!(
+        !obj.card_types.core_types.contains(&CoreType::Enchantment),
+        "CR 205.1a: becoming a creature replaces its card types"
+    );
+    assert!(obj.card_types.subtypes.iter().any(|s| s == "Serpent"));
+    assert_eq!((obj.power, obj.toughness), (Some(4), Some(4)));
+
+    runner.advance_to_phase(Phase::DeclareAttackers);
+    let mut no_island = GameRunner::from_state(runner.state().clone());
+    assert!(
+        no_island
+            .declare_attackers(&[(serpent, AttackTarget::Player(P1))])
+            .is_err(),
+        "P1 controls no Island"
+    );
+    runner
+        .declare_attackers(&[(serpent, AttackTarget::Player(PlayerId(2)))])
+        .expect("P2 controls an Island");
+    assert!(runner.state().objects[&serpent].tapped);
+}
+
+/// Control: its controller's own spell does not trigger it.
+#[test]
+fn veiled_serpent_ignores_its_controllers_spell() {
+    use engine::types::card_type::CoreType;
+    let (runner, serpent) = veiled_serpent_after_cast_by(P0);
+    let obj = &runner.state().objects[&serpent];
+    assert!(!obj.card_types.core_types.contains(&CoreType::Creature));
+}
+
+#[test]
+fn veiled_serpent_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Veiled Serpent", &[], &["Enchantment"], &[], VEILED_SERPENT);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+// ---- Rampaging Soulrager: coverage -----------------------------------------
+// Its behaviour is played by the engine tests in mf_cobertura_20261226_jog23
+// (unlocked doors among Rooms); this pins that the reading has no gap left.
+
+#[test]
+fn rampaging_soulrager_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Rampaging Soulrager",
+        &[],
+        &["Creature"],
+        &["Spirit"],
+        "This creature gets +3/+0 as long as there are two or more unlocked doors among Rooms you control.",
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+const SHIELD_DANCER: &str = "{2}{W}: The next time target attacking creature would deal combat damage to this creature this turn, that creature deals that damage to itself instead.";
+
+struct ShieldDancerRun {
+    runner: GameRunner,
+    dancer: ObjectId,
+    big: ObjectId,
+    small: ObjectId,
+    p0_life_before: i32,
+}
+
+/// Three players. P1 (active) attacks P0 with a 3/3 and a 2/2; P0's Shield
+/// Dancer (1/3) blocks the 3/3 and the 2/2 is unblocked. With `activate`, P0
+/// activates the Dancer in the declare blockers step targeting the 3/3; then
+/// combat damage is dealt.
+fn shield_dancer_run(activate: bool) -> ShieldDancerRun {
+    use engine::game::combat::AttackTarget;
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 71);
+    sc.at_phase(Phase::PreCombatMain);
+    let dancer = sc
+        .add_creature_from_oracle(P0, "Shield Dancer", 1, 3, SHIELD_DANCER)
+        .id();
+    let big = sc.add_creature(P1, "Big Raider", 3, 3).id();
+    let small = sc.add_creature(P1, "Small Raider", 2, 2).id();
+    let mut runner = sc.build();
+    {
+        let st = runner.state_mut();
+        st.active_player = P1;
+        st.priority_player = P1;
+        st.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (big, AttackTarget::Player(P0)),
+            (small, AttackTarget::Player(P0)),
+        ])
+        .expect("attackers declared");
+    for _ in 0..12 {
+        match &runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    runner
+        .declare_blockers(&[(dancer, big)])
+        .expect("the Dancer blocks the 3/3");
+    if activate {
+        let mut activated = false;
+        for _ in 0..30 {
+            let state = runner.state();
+            let action =
+                match &state.waiting_for {
+                    WaitingFor::Priority { player } if *player == P0 && !activated => {
+                        activated = true;
+                        for unit in colorless_pool(2).into_iter().chain([
+                            engine::types::mana::ManaUnit::new(
+                                engine::types::mana::ManaType::White,
+                                ObjectId(0),
+                                false,
+                                vec![],
+                            ),
+                        ]) {
+                            runner.state_mut().players[0].mana_pool.add(unit);
+                        }
+                        GameAction::ActivateAbility {
+                            source_id: dancer,
+                            ability_index: 0,
+                            payment_mode: Default::default(),
+                        }
+                    }
+                    WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(big)),
+                    },
+                    WaitingFor::Priority { .. } if activated && state.stack.is_empty() => break,
+                    WaitingFor::Priority { .. } => GameAction::PassPriority,
+                    other => panic!("unexpected prompt {other:?}"),
+                };
+            runner.act(action).expect("accepted");
+        }
+        assert!(activated, "P0 got priority in the declare blockers step");
+    }
+    let p0_life_before = runner.state().players[0].life;
+    runner.combat_damage();
+    ShieldDancerRun {
+        runner,
+        dancer,
+        big,
+        small,
+        p0_life_before,
+    }
+}
+
+/// CR 614.9 + CR 510.2: the targeted 3/3's combat damage to the Dancer is
+/// dealt to the 3/3 itself instead, so the 3/3 dies and the Dancer survives;
+/// the unblocked 2/2's damage to P0 is not affected.
+#[test]
+fn shield_dancer_turns_the_attackers_damage_back_on_itself() {
+    let run = shield_dancer_run(true);
+    let state = run.runner.state();
+    assert_eq!(state.objects[&run.big].zone, Zone::Graveyard, "3 to itself");
+    assert_eq!(state.objects[&run.dancer].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&run.dancer].damage_marked, 0);
+    assert_eq!(state.objects[&run.small].zone, Zone::Battlefield);
+    assert_eq!(state.players[0].life, run.p0_life_before - 2);
+}
+
+#[test]
+fn without_shield_dancer_activation_the_dancer_takes_the_damage() {
+    // Control: no activation — the 3/3 kills the 1/3 Dancer and survives.
+    let run = shield_dancer_run(false);
+    let state = run.runner.state();
+    assert_eq!(state.objects[&run.dancer].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&run.big].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&run.big].damage_marked, 1);
+    assert_eq!(state.players[0].life, run.p0_life_before - 2);
+}

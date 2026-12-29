@@ -389,6 +389,7 @@ pub fn resolve(
                 ),
                 // These destinations retain their existing damage-time identities.
                 DamageRedirectTarget::DamageSourceController
+                | DamageRedirectTarget::DamageSource
                 | DamageRedirectTarget::SourceObject
                 | DamageRedirectTarget::AttachedToSource => (recipient, None),
             };
@@ -562,6 +563,10 @@ pub(crate) fn resolve_redirect_recipient(
             .objects
             .get(&prospective_damage_source_id)
             .map(|obj| TargetRef::Player(obj.controller)),
+        // CR 614.9: the source of the prospective damage itself ("that creature
+        // deals that damage to itself instead"); `redirect_recipient_is_legal`
+        // rechecks that it is still a creature, planeswalker or battle.
+        DamageRedirectTarget::DamageSource => Some(TargetRef::Object(prospective_damage_source_id)),
         DamageRedirectTarget::SourceObject => Some(TargetRef::Object(replacement_host_id)),
         // CR 614.9: the latched object or player; `redirect_recipient_is_legal`
         // rechecks it live on every damage event.

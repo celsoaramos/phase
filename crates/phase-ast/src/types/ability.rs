@@ -3119,6 +3119,12 @@ pub enum DamageRedirectTarget {
     /// "...to ~ instead" / "...dealt to this creature instead" — the replacement
     /// source object itself (Beacon of Destiny).
     SourceObject,
+    /// CR 614.9: "...that creature deals that damage to itself instead" — the
+    /// prospective damage source object, read when the damage event is
+    /// replaced (Shield Dancer). The object counterpart of
+    /// `DamageSourceController`; meaningful only when the shield names a
+    /// source.
+    DamageSource,
     /// CR 614.9: "...to any target / to target creature instead" — a battle,
     /// creature, planeswalker or player chosen as a target of the creating spell
     /// or ability (spell: CR 115.1a + CR 601.2c; activated ability: CR 115.1c +
@@ -24700,6 +24706,19 @@ impl AbilityCost {
                 count,
                 target: TargetFilter::Controller | TargetFilter::OriginalController,
             } => !count.is_up_to(),
+            // CR 118.1 + CR 705.1: "Flip a coin" performed as a cost (Karplusan
+            // Minotaur's cumulative upkeep). Flipping asks the payer nothing; a
+            // Krark's Thumb keep choice (CR 614.1a) parks the payment. One coin
+            // per instruction: a repeated cost is a `Composite` of these.
+            Effect::FlipCoins {
+                flips:
+                    CoinFlipRun::Exactly {
+                        count: QuantityExpr::Fixed { value: 1 },
+                    },
+                win_effect: None,
+                lose_effect: None,
+                flipper: TargetFilter::Controller,
+            } => true,
             _ => false,
         }
     }
