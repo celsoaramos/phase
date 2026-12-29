@@ -790,10 +790,9 @@ fn parse_search_target_player(lower: &str, ctx: &ParseContext) -> Option<TargetF
     use nom::sequence::preceded;
 
     let has_declared_player = ctx.declared_player_scope.is_some();
-    let that_player_is_triggering = matches!(
-        super::imperative::that_player_library_filter(ctx),
-        TargetFilter::TriggeringPlayer
-    );
+    let that_player = super::imperative::that_player_library_filter(ctx);
+    let that_player_is_triggering = matches!(that_player, TargetFilter::TriggeringPlayer);
+    let that_player_is_scoped = matches!(that_player, TargetFilter::ScopedPlayer);
 
     // CR 701.23a: The possessive determiner identifies the searched player; the
     // zone(s) that follow ("library" for a single-zone tutor, or "graveyard,
@@ -815,6 +814,19 @@ fn parse_search_target_player(lower: &str, ctx: &ParseContext) -> Option<TargetF
                     ),
                     verify(tag("that player's "), |_: &str| {
                         !has_declared_player && that_player_is_triggering
+                    }),
+                ),
+                // CR 701.23a + CR 109.5: "For each player, search that player's
+                // library" (Jace, Architect of Thought) names the iterated
+                // player's library, and "search" is still your instruction: the
+                // object-relative `Typed` controller form keeps you the searcher,
+                // where `ScopedPlayer` would make that player search.
+                value(
+                    TargetFilter::Typed(
+                        TypedFilter::default().controller(ControllerRef::ScopedPlayer),
+                    ),
+                    verify(tag("that player's "), |_: &str| {
+                        !has_declared_player && that_player_is_scoped
                     }),
                 ),
                 value(
@@ -3637,6 +3649,37 @@ mod tests {
         );
         assert!(details.up_to);
         assert_eq!(details.count, QuantityExpr::Fixed { value: 15 });
+        assert_eq!(details.target_player, Some(TargetFilter::ParentTarget));
+    }
+
+    /// CR 701.23a + CR 109.5: under a per-player scope, "search that player's
+    /// library" names the iterated player's library through the object-relative
+    /// `Typed` form (you search it); a declared player still binds first, and
+    /// the bare anaphor with no scope stays unbound.
+    #[test]
+    fn search_that_players_library_under_a_player_scope_names_the_scoped_library() {
+        let scoped = || ParseContext {
+            relative_player_scope: Some(ControllerRef::ScopedPlayer),
+            ..Default::default()
+        };
+        let details = parse_search_library_details(
+            "search that player's library for a nonland card and exile it",
+            &mut scoped(),
+        );
+        assert_eq!(
+            details.target_player,
+            Some(TargetFilter::Typed(
+                TypedFilter::default().controller(ControllerRef::ScopedPlayer)
+            ))
+        );
+        let mut declared = ParseContext {
+            declared_player_scope: Some(ControllerRef::DeclaredPlayer {
+                group: crate::types::ability::ChosenGroupId::declared_player(0),
+            }),
+            ..scoped()
+        };
+        let details =
+            parse_search_library_details("search that player's library for a card", &mut declared);
         assert_eq!(details.target_player, Some(TargetFilter::ParentTarget));
     }
 

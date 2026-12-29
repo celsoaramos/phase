@@ -36724,13 +36724,18 @@ impl TargetFilter {
         }
         // CR 603.2 + CR 701.23a: a contentless player-scoped filter controlled by the
         // triggering player ("search that player's library") reads the player from the
-        // trigger event at resolution; it is never announced as a target.
+        // trigger event at resolution; it is never announced as a target. CR 101.4 +
+        // CR 109.5: so does one controlled by the player a per-player instruction
+        // iterates ("For each player, search that player's library").
         if matches!(
             self,
             TargetFilter::Typed(tf)
                 if tf.type_filters.is_empty()
                     && tf.properties.is_empty()
-                    && matches!(tf.controller, Some(ControllerRef::TriggeringPlayer))
+                    && matches!(
+                        tf.controller,
+                        Some(ControllerRef::TriggeringPlayer | ControllerRef::ScopedPlayer)
+                    )
         ) {
             return true;
         }

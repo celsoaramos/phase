@@ -1743,14 +1743,31 @@ fn resolve_as_caster(
     // destination rider is translated, so a snapshot taken after the clear
     // would drop the rider (Strago and Relm class).
     let enters_with_modifications = cast_from_zone_enters_with_modifications(ability);
+    // CR 608.2g: "You may cast those cards without paying their mana costs"
+    // names several cards at once; the player casts any of them, in the order
+    // they choose, while the ability resolves — not later, under a permission.
+    let casts_several_during_resolution = target_ids.len() > 1 && duration.is_none();
     if driver.is_during_resolution()
         && without_paying
         && alt_ability_cost.is_none()
-        && is_per_opponent_fanout
+        && (is_per_opponent_fanout || casts_several_during_resolution)
         && !target_ids.is_empty()
     {
         let count = u8::try_from(target_ids.len()).ok();
-        let zones = vec![Zone::Graveyard];
+        let zones = if is_per_opponent_fanout {
+            vec![Zone::Graveyard]
+        } else {
+            let mut zones: Vec<Zone> = Vec::new();
+            for zone in target_ids
+                .iter()
+                .filter_map(|id| state.objects.get(id).map(|object| object.zone))
+            {
+                if !zones.contains(&zone) {
+                    zones.push(zone);
+                }
+            }
+            zones
+        };
         let face_policy = crate::types::ability::ResolutionCastFacePolicy::new(
             freeze_resolution_cast_filter(state, ability, target_filter.clone(), None),
             ability.source_id,

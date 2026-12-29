@@ -7,7 +7,7 @@ use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
-use engine::types::game_state::WaitingFor;
+use engine::types::game_state::{CastOfferKind, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
@@ -891,4 +891,146 @@ fn biomantic_mastery_draws_for_both_target_players() {
 #[test]
 fn biomantic_mastery_counts_the_caster_as_the_other_player() {
     assert_eq!(biomantic_mastery(P1, P0), 3);
+}
+
+const JACE: &str = "+1: Until your next turn, whenever a creature an opponent controls attacks, \
+it gets -1/-0 until end of turn.\n\u{2212}2: Reveal the top three cards of your library. An \
+opponent separates those cards into two piles. Put one pile into your hand and the other on the \
+bottom of your library in any order.\n\u{2212}8: For each player, search that player's library \
+for a nonland card and exile it, then that player shuffles. You may cast those cards without \
+paying their mana costs.";
+
+struct JaceRun {
+    runner: GameRunner,
+    /// Each player's nonland card, by seat.
+    spells: [ObjectId; 3],
+    /// (searcher, searched library) of every search prompt, in order.
+    searches: Vec<(PlayerId, Option<PlayerId>)>,
+    /// Who was offered each cast.
+    offers: Vec<PlayerId>,
+}
+
+/// Three players. P0 activates Jace's −8; every library holds one creature
+/// card (the only nonland card) under two lands. The searcher picks the
+/// creature in each search, and every cast offer is answered with `cast`.
+fn jace_ultimate(cast: bool) -> JaceRun {
+    use engine::types::ability::AbilityCost;
+    use engine::types::mana::{ManaCost, ManaCostShard};
+    let mut sc = GameScenario::new_n_player(3, 28);
+    sc.at_phase(Phase::PreCombatMain);
+    let jace = sc
+        .add_planeswalker_from_oracle(P0, "Jace, Architect of Thought", "Jace", 8, JACE)
+        .id();
+    let spells = [P0, P1, P2].map(|player| {
+        sc.add_land_to_library_top(player, "Plains");
+        let spell = sc
+            .add_creature_to_library_top(player, &format!("Criatura {}", player.0), 4, 4)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::Green],
+                generic: 5,
+            })
+            .id();
+        sc.add_land_to_library_top(player, "Island");
+        spell
+    });
+    let mut runner = sc.build();
+    let ultimate = runner.state().objects[&jace]
+        .abilities
+        .iter()
+        .position(|ability| ability.cost == Some(AbilityCost::Loyalty { amount: -8 }))
+        .expect("a −8 loyalty ability");
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: jace,
+            ability_index: ultimate,
+            payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+        },
+    );
+    let mut searches = Vec::new();
+    let mut offers = Vec::new();
+    for _ in 0..80 {
+        let st = runner.state();
+        let action = match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::SearchChoice {
+                player,
+                library_owner,
+                cards,
+                ..
+            } => {
+                searches.push((player, library_owner));
+                assert_eq!(cards.len(), 1, "only the creature card is nonland");
+                GameAction::SelectCards { cards }
+            }
+            WaitingFor::CastOffer {
+                player,
+                kind: CastOfferKind::FreeCastWindow { candidates, .. },
+            } => {
+                offers.push(player);
+                GameAction::FreeCastWindowChoice {
+                    selection: if cast {
+                        candidates.first().copied()
+                    } else {
+                        None
+                    },
+                }
+            }
+            WaitingFor::CastOffer { player, .. }
+            | WaitingFor::OptionalEffectChoice { player, .. } => {
+                offers.push(player);
+                GameAction::DecideOptionalEffect { accept: cast }
+            }
+            WaitingFor::EffectZoneChoice { player, cards, .. } => {
+                offers.push(player);
+                GameAction::SelectCards {
+                    cards: if cast { cards } else { Vec::new() },
+                }
+            }
+            other => panic!("Jace −8: {other:?}"),
+        };
+        act(&mut runner, action);
+    }
+    JaceRun {
+        runner,
+        spells,
+        searches,
+        offers,
+    }
+}
+
+/// CR 701.23a + CR 109.5: "search that player's library" is the controller's
+/// search of each player's library in turn; the three exiled cards form one
+/// set, and the controller may cast all of them (CR 608.2c).
+#[test]
+fn jace_ultimate_searches_every_library_and_casts_all_three() {
+    let run = jace_ultimate(true);
+    assert_eq!(
+        run.searches,
+        vec![(P0, Some(P0)), (P0, Some(P1)), (P0, Some(P2))],
+        "the controller searches each player's library"
+    );
+    assert!(
+        run.offers.iter().all(|&p| p == P0),
+        "offers: {:?}",
+        run.offers
+    );
+    let state = run.runner.state();
+    for spell in run.spells {
+        let obj = &state.objects[&spell];
+        assert_eq!(obj.zone, Zone::Battlefield, "{} was cast", obj.name);
+        assert_eq!(obj.controller, P0, "{} is the caster's", obj.name);
+    }
+}
+
+/// Control: declining leaves every found card in exile.
+#[test]
+fn jace_ultimate_declined_leaves_the_cards_exiled() {
+    let run = jace_ultimate(false);
+    assert_eq!(run.searches.len(), 3);
+    let state = run.runner.state();
+    for spell in run.spells {
+        assert_eq!(state.objects[&spell].zone, Zone::Exile);
+    }
 }

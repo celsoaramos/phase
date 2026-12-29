@@ -32931,6 +32931,18 @@ fn resolve_chain_body(
             || after_scope_needs_zone_change_ledger
             || seat_count_destination.is_some();
 
+        // CR 101.4 + CR 608.2c: a per-player search whose following
+        // instruction reads "those cards" names every seat's found cards, and
+        // only those: the clause starts its own set, which each seat's search
+        // extends (`finalize_standard_search_selection`).
+        if matches!(scoped_template.effect, Effect::SearchLibrary { .. })
+            && after_scope
+                .as_deref()
+                .is_some_and(chain_references_tracked_set)
+        {
+            publish_fresh_tracked_set(state, Vec::new());
+        }
+
         if should_collect_player_scope_sacrifice_choices(&scoped_template) {
             progress = start_player_scope_sacrifice_choices(
                 state,

@@ -3273,7 +3273,21 @@ fn finalize_standard_search_selection(
                 && effects::continuation_reads_search_result(&continuation.chain)
         });
     if continuation_consumes_tracked_set {
-        effects::publish_fresh_tracked_set(state, chosen.to_vec());
+        // CR 101.4 + CR 608.2c: one seat of a per-player search ("For each
+        // player, search that player's library for a card and exile it ...
+        // those cards") performs part of one instruction, so its found card
+        // joins the set its earlier seats started instead of replacing it.
+        let joins_clause_set = state
+            .active_ability_continuation()
+            .is_some_and(|continuation| {
+                effects::bound_to_a_player_by_an_instruction(&continuation.chain)
+            })
+            && state.chain_tracked_set_id.is_some();
+        if joins_clause_set {
+            effects::publish_tracked_set(state, chosen.to_vec());
+        } else {
+            effects::publish_fresh_tracked_set(state, chosen.to_vec());
+        }
     }
     let mut has_delivery = false;
     if state.active_ability_continuation().is_some() {
