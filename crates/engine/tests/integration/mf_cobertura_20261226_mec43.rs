@@ -9081,8 +9081,6 @@ fn cast_foretold(runner: &mut GameRunner, id: ObjectId) -> bool {
 #[test]
 fn ethereal_valkyrie_foretells_a_card_for_its_mana_cost_reduced_by_two() {
     use engine::types::ability::CastingPermission;
-    use engine::types::actions::GameAction;
-    use engine::types::game_state::WaitingFor;
     let (mut runner, bear, lands) = valkyrie_foretells_big_bear();
     let foretold_turn = runner.state().turn_number;
     {
