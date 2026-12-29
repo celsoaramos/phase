@@ -1392,7 +1392,6 @@ face = [
   { key = "murasa sproutling", class = "dropped_qualifier", clauses = ["When this creature enters, if it was kicked, return target card with a kicker ability from your graveyard to your hand."] },
   { key = "murderous redcap avatar", class = "dropped_qualifier", clauses = ["Whenever a creature you control enters with a counter on it, you may have it deal damage equal to its power to any target."] },
   { key = "murkfiend liege", class = "wrong_duration", clauses = ["Untap all green and/or blue creatures you control during each other player's untap step."] },
-  { key = "murmurs from beyond", class = "wrong_zone", clauses = ["An opponent chooses one of them.", "Put that card into your graveyard and the rest into your hand."] },
   { key = "muse seeker", class = "condition_wrong", clauses = ["Whenever you cast an instant or sorcery spell, draw a card."] },
   { key = "my will is irresistible", class = "wrong_object", clauses = ["When you set this scheme in motion, choose up to three nonland permanents you don't control.", "Target opponent chooses one of those permanents.", "You gain control of the rest."] },
   { key = "mycosynthwave", class = "missing_effect", clauses = ["Players may spend mana as though it were mana of any color.", "Whenever chaos ensues, the next spell you cast this turn has affinity for artifacts."] },
