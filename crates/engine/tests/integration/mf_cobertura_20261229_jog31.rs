@@ -1647,3 +1647,74 @@ fn clouds_limit_break_blade_beam_destroys_creatures_with_different_controllers()
 fn clouds_limit_break_blade_beam_refuses_two_creatures_of_one_controller() {
     assert!(blade_beam(&[0, 1]).is_err(), "P1 controls both");
 }
+
+// ---------------------------------------------------------------------------
+// Empty the Laboratory
+// ---------------------------------------------------------------------------
+
+const EMPTY_THE_LABORATORY: &str = "Sacrifice X Zombies, then reveal cards from the top of your \
+library until you reveal a number of Zombie creature cards equal to the number of Zombies \
+sacrificed this way. Put those cards onto the battlefield and the rest on the bottom of your \
+library in a random order.";
+
+/// CR 701.20a + CR 701.21a: with X = 2, Empty the Laboratory sacrifices two
+/// Zombies and reveals until two Zombie creature cards; those enter the
+/// battlefield, the other revealed cards go to the bottom, and a third Zombie
+/// deeper in the library stays put.
+#[test]
+fn empty_the_laboratory_reveals_as_many_zombies_as_were_sacrificed() {
+    use engine::types::mana::ManaCostShard;
+    let mut sc = GameScenario::new_n_player(3, 53);
+    sc.at_phase(Phase::PreCombatMain);
+    let sacrificed: Vec<ObjectId> = (0..2)
+        .map(|i| {
+            sc.add_creature(P0, &format!("Zumbi {i}"), 2, 2)
+                .with_subtypes(vec!["Zombie"])
+                .id()
+        })
+        .collect();
+    let deep = sc
+        .add_creature_to_library_top(P0, "Zumbi Fundo", 2, 2)
+        .with_subtypes(vec!["Zombie"])
+        .id();
+    let z2 = sc
+        .add_creature_to_library_top(P0, "Zumbi Dois", 2, 2)
+        .with_subtypes(vec!["Zombie"])
+        .id();
+    let other = sc.add_creature_to_library_top(P0, "Elfo", 1, 1).id();
+    let z1 = sc
+        .add_creature_to_library_top(P0, "Zumbi Um", 2, 2)
+        .with_subtypes(vec!["Zombie"])
+        .id();
+    let lab = sc
+        .add_spell_to_hand_from_oracle(P0, "Empty the Laboratory", false, EMPTY_THE_LABORATORY)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Blue, ManaCostShard::Blue],
+            generic: 0,
+        })
+        .id();
+    sc.with_mana_pool(P0, mana(ManaType::Blue, 4));
+    let mut runner = sc.build();
+    runner.cast(lab).x(2).commit();
+    let mut seen = Vec::new();
+    drive_naming(&mut runner, "", &mut seen);
+    let state = runner.state();
+    for id in &sacrificed {
+        assert_eq!(state.objects[id].zone, Zone::Graveyard, "{seen:?}");
+    }
+    assert_eq!(state.objects[&z1].zone, Zone::Battlefield, "{seen:?}");
+    assert_eq!(state.objects[&z2].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&other].zone, Zone::Library);
+    assert_eq!(state.objects[&deep].zone, Zone::Library);
+    let library = &state.players[0].library;
+    assert_eq!(
+        library.front(),
+        Some(&deep),
+        "the unrevealed Zombie stays on top"
+    );
+    assert_eq!(
+        library.back(),
+        Some(&other),
+        "the revealed non-Zombie goes to the bottom"
+    );
+}

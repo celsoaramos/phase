@@ -24898,6 +24898,41 @@ fn try_parse_reveal_until(tp: TextPair, player: TargetFilter) -> Option<ParsedEf
     if let Some((possessor, rest_orig)) = active_result {
         let player = reveal_player_for_possessor(player, possessor);
         let rest_lower = &count_tp.lower[count_tp.lower.len() - rest_orig.len()..];
+        // CR 701.20a + CR 608.2c: "until you reveal a number of <filter> cards
+        // equal to <quantity>" (Empty the Laboratory) — the count follows the
+        // filter noun. Read before the article arm, which would take "a" as one.
+        if let Ok((after, filter_text)) = preceded(
+            tag::<_, _, OracleError<'_>>("a number of "),
+            terminated(take_until(" cards equal to "), tag(" cards equal to ")),
+        )
+        .parse(rest_lower)
+        {
+            // The quantity is the whole remainder of the clause ("the number of
+            // Zombies sacrificed this way"), read by the shared quantity grammar.
+            let count = crate::parser::oracle_quantity::parse_cda_quantity(
+                after.trim().trim_end_matches('.'),
+            );
+            let Some(count) = count else {
+                return Some(parsed_clause(Effect::unimplemented(
+                    "reveal_until_equal_count",
+                    count_tp.original,
+                )));
+            };
+            return Some(parsed_clause(Effect::RevealUntil {
+                player,
+                filter: build_reveal_until_filter(filter_text),
+                count,
+                matched_disposition: RevealUntilDisposition::KeepEach,
+                kept_destination: Zone::Hand,
+                rest_destination: Zone::Library,
+                rest_order: DigRestOrder::Random,
+                enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+                enters_attacking: false,
+                kept_optional_to: None,
+                enters_under: None,
+                kept_destination_if: None,
+            }));
+        }
         let (after_count_lower, raw_count) = parse_reveal_until_count(rest_lower).ok()?;
         let inline_tail = parse_reveal_until_inline_kept_tail(after_count_lower)
             .ok()

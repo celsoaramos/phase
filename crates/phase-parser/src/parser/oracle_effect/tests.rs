@@ -54169,6 +54169,41 @@ fn suppression_ray_counter_keeps_parent_target_behind_its_choice() {
     assert_eq!(targets, vec![TargetFilter::ParentTarget]);
 }
 
+/// CR 701.20a + CR 608.2c: "until you reveal a number of Zombie creature cards
+/// equal to the number of Zombies sacrificed this way" (Empty the Laboratory)
+/// counts the sacrificed set, not one card.
+#[test]
+fn reveal_until_a_number_of_cards_equal_to_quantity() {
+    let def = parse_effect_chain(
+        "Sacrifice X Zombies, then reveal cards from the top of your library until you reveal a number of Zombie creature cards equal to the number of Zombies sacrificed this way. Put those cards onto the battlefield and the rest on the bottom of your library in a random order.",
+        AbilityKind::Spell,
+    );
+    let reveal = def
+        .sub_ability
+        .as_ref()
+        .expect("reveal-until follows the sacrifice");
+    let Effect::RevealUntil {
+        filter,
+        count,
+        kept_destination,
+        ..
+    } = &*reveal.effect
+    else {
+        panic!("expected RevealUntil, got {:?}", reveal.effect);
+    };
+    assert!(
+        matches!(count, QuantityExpr::Ref { .. }),
+        "count must read the sacrificed set, got {count:?}"
+    );
+    assert!(
+        matches!(filter, TargetFilter::Typed(t)
+            if t.type_filters.contains(&TypeFilter::Creature)
+                && t.type_filters.contains(&TypeFilter::Subtype("Zombie".to_string()))),
+        "{filter:?}"
+    );
+    assert_eq!(*kept_destination, Zone::Battlefield);
+}
+
 /// CR 115.1 + CR 601.2c: "with different controllers" (Cloud's Limit Break) is
 /// the same target-set relation as "controlled by different players".
 #[test]
