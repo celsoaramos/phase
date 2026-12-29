@@ -142,6 +142,35 @@ fn strip_cost_mod_mana_value_qualifier(prefix: &str) -> (&str, Option<FilterProp
     }
 }
 
+/// CR 108.3 + CR 601.2f: peel a trailing "but don't own" after the caster
+/// phrase ("Spells you cast but don't own cost {1} less" — Gonti, Canny
+/// Acquisitor): the spell's owner is someone other than the static's
+/// controller.
+fn strip_cost_mod_unowned_qualifier(prefix: &str) -> (&str, Option<FilterProp>) {
+    let unowned = |i| {
+        terminated(
+            alt((
+                tag::<_, _, OracleError<'_>>("but don't own"),
+                tag("but don’t own"),
+                tag("but do not own"),
+            )),
+            nom::combinator::eof,
+        )
+        .parse(i)
+    };
+    match nom_primitives::scan_at_word_boundaries_with_offset(prefix, unowned) {
+        Some((offset, _, _)) => (
+            prefix[..offset].trim_end(),
+            Some(FilterProp::Not {
+                prop: Box::new(FilterProp::Owned {
+                    controller: ControllerRef::You,
+                }),
+            }),
+        ),
+        None => (prefix, None),
+    }
+}
+
 /// Compose an optional qualifier into the cost-modifier spell filter.
 /// A typed filter absorbs the prop directly; an `Or` (or any non-`Typed`)
 /// filter is `And`-wrapped with a card+prop leaf; a bare mana-value gate with no
@@ -952,6 +981,7 @@ pub(crate) fn try_parse_cost_modification(
         let (without_chosen, mana_value_prop) = strip_cost_mod_mana_value_qualifier(without_chosen);
         let (without_chosen, pt_prop) =
             crate::parser::oracle_nom::filter::split_spell_pt_qualifier(without_chosen).ok()?;
+        let (without_chosen, unowned_prop) = strip_cost_mod_unowned_qualifier(without_chosen);
         let type_desc = without_chosen
             // CR 611.2a: "<type> spells you cast this turn cost …" — the duration
             // after the caster phrase hid the type words from the trims below, so
@@ -1008,8 +1038,11 @@ pub(crate) fn try_parse_cost_modification(
         };
         // CR 202.3: fold the peeled mana-value gate back into the spell filter.
         compose_cost_mod_property(
-            compose_cost_mod_property(base_filter, mana_value_prop),
-            pt_prop,
+            compose_cost_mod_property(
+                compose_cost_mod_property(base_filter, mana_value_prop),
+                pt_prop,
+            ),
+            unowned_prop,
         )
     } else {
         None

@@ -1981,3 +1981,44 @@ fn monastery_siege_dragons_taxes_spells_that_target_you_or_your_permanents() {
         "targets another player"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Gonti, Canny Acquisitor
+// ---------------------------------------------------------------------------
+
+const GONTI: &str = "Spells you cast but don't own cost {1} less to cast.\n\
+Whenever one or more creatures you control deal combat damage to a player, look at the top card \
+of that player's library, then exile it face down. You may play that card for as long as it \
+remains exiled, and mana of any type can be spent to cast that spell.";
+
+/// P0 (with Gonti and three red mana) casts a {2}{R} spell owned by `owner`
+/// from exile; returns how much mana P0 spent.
+fn gonti_spent(owner: PlayerId) -> usize {
+    let mut sc = GameScenario::new_n_player(3, 57);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_from_oracle(P0, "Gonti, Canny Acquisitor", 5, 5, GONTI);
+    let spell = sc
+        .add_spell_to_exile(owner, "Feitiço", false)
+        .from_oracle_text("You gain 1 life.")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![engine::types::mana::ManaCostShard::Red],
+            generic: 2,
+        })
+        .id();
+    sc.with_mana_pool(P0, mana(ManaType::Red, 3));
+    let mut runner = sc.build();
+    grant_cast_from_exile(&mut runner, spell, P0);
+    runner.cast(spell).commit();
+    resolve_all(&mut runner);
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Graveyard);
+    3 - runner.state().players[0].mana_pool.units().count()
+}
+
+/// CR 108.3 + CR 601.2f: Gonti reduces only the spells its controller casts
+/// but doesn't own.
+#[test]
+fn gonti_reduces_only_spells_you_dont_own() {
+    assert_eq!(gonti_spent(P1), 2, "a spell P1 owns costs {{1}} less");
+    assert_eq!(gonti_spent(P2), 2);
+    assert_eq!(gonti_spent(P0), 3, "a spell P0 owns is not reduced");
+}

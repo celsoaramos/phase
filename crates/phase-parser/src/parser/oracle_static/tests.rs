@@ -36212,6 +36212,25 @@ fn thats_a_subject_no_controller() {
     }
 }
 
+/// CR 108.3 + CR 601.2f: "Spells you cast but don't own cost {1} less to cast"
+/// (Gonti, Canny Acquisitor) reduces only spells another player owns.
+#[test]
+fn cost_modifier_spells_you_cast_but_dont_own() {
+    let def =
+        parse_static_line("Spells you cast but don't own cost {1} less to cast.").expect("parses");
+    let StaticMode::ModifyCost { spell_filter, .. } = &def.mode else {
+        panic!("expected ModifyCost, got {:?}", def.mode);
+    };
+    let Some(TargetFilter::Typed(tf)) = spell_filter else {
+        panic!("expected a typed spell filter, got {spell_filter:?}");
+    };
+    assert!(tf.properties.contains(&FilterProp::Not {
+        prop: Box::new(FilterProp::Owned {
+            controller: ControllerRef::You,
+        }),
+    }));
+}
+
 /// CR 601.2f + CR 115.1: Monastery Siege — "Spells your opponents cast that
 /// target you or a permanent you control cost {2} more to cast" keeps both
 /// target legs instead of taxing every opponent spell.
