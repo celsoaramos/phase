@@ -13518,6 +13518,75 @@ fn parse_oneshot_next_time_damage_dealt_redirect(norm_lower: &str) -> Option<Eff
     })
 }
 
+/// CR 614.1a + CR 614.5 + CR 115.1: one-shot substitution of the whole next
+/// damage event dealt to a declared target — "the next time damage would be
+/// dealt to target creature this turn, `<effect>` instead" (Kill-Suit
+/// Cultist: "destroy that creature instead").
+///
+/// The shield is installed on the chosen object, so the recipient scope is
+/// that object (`valid_card: SelfRef`, the shape a printed "if damage would be
+/// dealt to ~, `<effect>` instead" uses) and the substitute's anaphor ("that
+/// creature" / "it") names it. It is spent by the single event it replaces
+/// (CR 614.5) and lapses at cleanup if unused (CR 514.2). The substitute is a
+/// replacement, not a prevention effect (CR 615.1a): no damage is dealt and
+/// none is prevented. A recipient that is not a declared object target, or a
+/// redirect body ("that damage is dealt to …", the Mirrorwood Treefolk
+/// production) declines.
+///
+/// Returns the declared recipient and the shield; the caller declares the
+/// target and installs the shield on it as a `ParentTarget` rider.
+pub(crate) fn parse_oneshot_next_time_damage_dealt_substitute(
+    norm_lower: &str,
+) -> Option<(TargetFilter, ReplacementDefinition)> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("the next time damage would be dealt to ")
+        .parse(norm_lower)
+        .ok()?;
+    let (rest, recipient_text) = take_until::<_, _, OracleError<'_>>(" this turn, ")
+        .parse(rest)
+        .ok()?;
+    let (recipient, leftover) = crate::parser::oracle_target::parse_target(recipient_text);
+    if !leftover.trim().is_empty() || !matches!(recipient, TargetFilter::Typed(_)) {
+        return None;
+    }
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" this turn, ")
+        .parse(rest)
+        .ok()?;
+    if tag::<_, _, OracleError<'_>>("that damage ")
+        .parse(rest)
+        .is_ok()
+    {
+        return None;
+    }
+    let (rest, body) = take_until::<_, _, OracleError<'_>>(" instead")
+        .parse(rest)
+        .ok()?;
+    let _ = (
+        tag::<_, _, OracleError<'_>>(" instead"),
+        opt(char('.')),
+        eof,
+    )
+        .parse(rest)
+        .ok()?;
+    let mut ctx = ParseContext {
+        subject: Some(TargetFilter::SelfRef),
+        in_replacement: true,
+        ..ParseContext::default()
+    };
+    let substitute =
+        parse_effect_chain_with_context_and_provenance(body, AbilityKind::Spell, &mut ctx).value;
+    if matches!(substitute.effect.as_ref(), Effect::Unimplemented { .. }) {
+        return None;
+    }
+    let mut replacement = ReplacementDefinition::new(ReplacementEvent::DamageDone)
+        .execute(substitute)
+        .valid_card(TargetFilter::SelfRef);
+    // CR 614.5: "the next time" — spent by the single event it replaces.
+    replacement.consume_on_apply = true;
+    // CR 514.2: "this turn" — an unused shield ends at cleanup.
+    replacement.expiry = Some(crate::types::ability::RestrictionExpiry::EndOfTurn);
+    Some((recipient, replacement))
+}
+
 /// CR 614.9 + CR 115.4: the redirect destination of the "the next N damage …
 /// is dealt to `<destination>` instead" productions, shared by the passive
 /// chosen-recipient form and the active chosen-source form. `~` (the source
@@ -35417,6 +35486,42 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             "the next time damage would be dealt to ~ and/or you this turn, that damage is dealt to any target instead."
         )
         .is_none());
+    }
+
+    /// CR 614.1a + CR 614.5: "the next time damage would be dealt to target
+    /// creature this turn, `<effect>` instead" reads the declared recipient and
+    /// a one-shot, this-turn shield scoped to the object it is installed on.
+    #[test]
+    fn next_time_damage_to_a_target_reads_the_substitute() {
+        let (recipient, shield) = parse_oneshot_next_time_damage_dealt_substitute(
+            "the next time damage would be dealt to target creature this turn, destroy that creature instead.",
+        )
+        .expect("the substitute form parses");
+        assert!(matches!(recipient, TargetFilter::Typed(_)));
+        assert_eq!(shield.event, ReplacementEvent::DamageDone);
+        assert_eq!(shield.valid_card, Some(TargetFilter::SelfRef));
+        assert!(shield.consume_on_apply);
+        assert_eq!(
+            shield.expiry,
+            Some(crate::types::ability::RestrictionExpiry::EndOfTurn)
+        );
+        assert!(matches!(
+            shield.execute.as_deref().map(|e| e.effect.as_ref()),
+            Some(Effect::Destroy { .. })
+        ));
+        // Control cases: a redirect body belongs to the Mirrorwood Treefolk
+        // production, the source itself is not a declared target, and an
+        // unparsed substitute declines rather than install a blank shield.
+        for text in [
+            "the next time damage would be dealt to target creature this turn, that damage is dealt to ~ instead.",
+            "the next time damage would be dealt to ~ this turn, destroy it instead.",
+            "the next time damage would be dealt to target creature this turn, frobnicate it instead.",
+        ] {
+            assert!(
+                parse_oneshot_next_time_damage_dealt_substitute(text).is_none(),
+                "{text}"
+            );
+        }
     }
 
     #[test]

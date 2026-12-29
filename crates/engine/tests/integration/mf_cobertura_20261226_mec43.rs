@@ -12651,3 +12651,111 @@ fn martyrdom_reads_without_gaps() {
         Vec::<String>::new()
     );
 }
+
+const KILL_SUIT_CULTIST: &str = "This creature attacks each combat if able.\n{B}, Sacrifice this creature: The next time damage would be dealt to target creature this turn, destroy that creature instead.";
+
+/// Kill-Suit Cultist on P0's side, P2's "Victim" (2/5) and P1's "Bystander"
+/// (2/5) as possible recipients, and P1's "Damage Source". P0 activates the
+/// Cultist's ability targeting the Victim and the stack resolves.
+fn kill_suit_board(victim_indestructible: bool) -> (GameRunner, [ObjectId; 4]) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut scenario = GameScenario::new_n_player(3, 11);
+    scenario.at_phase(Phase::PreCombatMain);
+    let cultist = scenario
+        .add_creature_from_oracle(P0, "Kill-Suit Cultist", 1, 1, KILL_SUIT_CULTIST)
+        .id();
+    let mut victim = scenario.add_creature(engine::types::player::PlayerId(2), "Victim", 2, 5);
+    if victim_indestructible {
+        victim.with_keyword(Keyword::Indestructible);
+    }
+    let victim = victim.id();
+    let bystander = scenario.add_creature(P1, "Bystander", 2, 5).id();
+    let source = scenario.add_creature(P1, "Damage Source", 3, 3).id();
+    scenario.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(ManaType::Black, ObjectId(0), false, vec![])],
+    );
+    let mut runner = scenario.build();
+    let index = runner.state().objects[&cultist]
+        .abilities
+        .iter()
+        .position(|a| a.kind == engine::types::ability::AbilityKind::Activated)
+        .expect("the Cultist has its activated ability");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: cultist,
+            ability_index: index,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("P0 activates the Cultist");
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(victim)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    assert_eq!(
+        runner.state().objects[&cultist].zone,
+        Zone::Graveyard,
+        "the Cultist was sacrificed as a cost"
+    );
+    (runner, [cultist, victim, bystander, source])
+}
+
+/// Kill-Suit Cultist: the next damage to the target is replaced by its
+/// destruction (CR 614.1a) — 3 damage to a 2/5 destroys it. Damage to another
+/// creature is untouched.
+#[test]
+fn kill_suit_cultist_destroys_the_target_instead_of_damaging_it() {
+    use engine::types::ability::TargetRef;
+    let (mut runner, [_, victim, bystander, source]) = kill_suit_board(false);
+    deal(&mut runner, source, TargetRef::Object(bystander));
+    assert_eq!(runner.state().objects[&bystander].damage_marked, 3);
+    assert_eq!(runner.state().objects[&bystander].zone, Zone::Battlefield);
+    deal(&mut runner, source, TargetRef::Object(victim));
+    assert_eq!(
+        runner.state().objects[&victim].zone,
+        Zone::Graveyard,
+        "the damage is replaced by destroying the creature"
+    );
+}
+
+/// The substitute replaces the damage rather than adding to it (CR 614.6): an
+/// indestructible target survives the destruction and has no damage marked.
+/// The shield is spent by that one event (CR 614.5): the next damage is dealt.
+#[test]
+fn kill_suit_cultist_replaces_the_damage_once() {
+    use engine::types::ability::TargetRef;
+    let (mut runner, [_, victim, _, source]) = kill_suit_board(true);
+    deal(&mut runner, source, TargetRef::Object(victim));
+    assert_eq!(runner.state().objects[&victim].zone, Zone::Battlefield);
+    assert_eq!(
+        runner.state().objects[&victim].damage_marked,
+        0,
+        "no damage was dealt"
+    );
+    deal(&mut runner, source, TargetRef::Object(victim));
+    assert_eq!(runner.state().objects[&victim].damage_marked, 3);
+}
+
+#[test]
+fn kill_suit_cultist_reads_without_gaps() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Kill-Suit Cultist",
+            &[],
+            &["Creature"],
+            &["Goblin", "Berserker"],
+            KILL_SUIT_CULTIST
+        ),
+        Vec::<String>::new()
+    );
+}
