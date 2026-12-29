@@ -581,10 +581,10 @@
   },
   {
    "carta": "The Fourth Doctor",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 52,
-   "motivo": "O gatilho 'When you do, create a Food token' ligado ao uso da permissão de jogar do topo do grimório fica como modo desconhecido: o motor não registra que a jogada usou aquela permissão (CR 603.12).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "lido e jogado: uma vez por turno você pode jogar um terreno histórico ou conjurar uma mágica histórica do topo do grimório, e quando faz isso cria uma Comida; o gatilho está ligado à permissão (CR 607.2h), então jogar da mão ou por outra permissão não cria nada; testes fourth_doctor_makes_food_when_you_play_a_historic_land_from_the_top, fourth_doctor_makes_food_when_you_cast_a_historic_spell_from_the_top e fourth_doctor_makes_no_food_for_plays_from_your_hand",
+   "branch": "card/mf-cobertura-20261229-cel58"
   },
   {
    "carta": "Model of Unity",
@@ -1062,10 +1062,10 @@
   },
   {
    "carta": "Verrak, Warped Sengir",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 128,
-   "motivo": "Copiar habilidade cujo custo inclui pagar vida e 'pay that much life again' não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "lido e jogado: quando você ativa uma habilidade que não é de mana e pagou vida para ativá-la, pode pagar essa mesma vida de novo para copiá-la; só a vida do custo da própria ativação conta (símbolo phyrexiano pago com vida incluído), e uma ativação desfeita descarta o registro; testes verrak_repays_the_life_paid_to_activate_and_copies_the_ability, verrak_copies_an_ability_whose_cost_paid_life, verrak_repays_only_the_life_of_the_activations_own_cost, verrak_copies_a_phyrexian_symbol_paid_with_life e verrak_ignores_an_ability_paid_without_life",
+   "branch": "card/mf-cobertura-20261229-cel58"
   },
   {
    "carta": "Karn's Sylex",
@@ -3126,10 +3126,10 @@
   },
   {
    "carta": "Sacred Ground",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 444,
-   "motivo": "o gatilho \"a spell or ability an opponent controls causes a land to be put into your graveyard from the battlefield\" precisa da causa da mudança de zona, e o registro de mudança de zona do motor não guarda a fonte que a causou (só descarte e destruição carregam a fonte)",
-   "branch": "card/mf-cobertura-20261219-cel5"
+   "motivo": "lido e jogado: quando uma mágica ou habilidade que um oponente controla põe um terreno seu no cemitério vindo do campo, o terreno volta ao campo; um terreno destruído pela sua própria mágica fica no cemitério; testes sacred_ground_returns_a_land_an_opponents_spell_destroys e sacred_ground_ignores_your_own_spell",
+   "branch": "card/mf-cobertura-20261229-cel58"
   },
   {
    "carta": "Kaust, Eyes of the Glade",
@@ -7577,8 +7577,9 @@
   },
   {
    "carta": "Lim-Dûl's Vault",
-   "estado": "bloqueada",
-   "motivo": "'As many times as you choose, you may pay 1 life, …' é laço aberto que o jogador repete pagando a cada volta, e 'the last cards you looked at this way' pede o conjunto da última volta; o motor não tem repetição opcional sem limite"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: olha as cinco do topo; a cada pagamento de 1 de vida põe essas cinco no fundo na ordem que quiser e olha as cinco seguintes, quantas vezes quiser; depois embaralha o resto do grimório e põe as últimas cartas olhadas no topo na ordem que quiser; a ordem do fundo é decidida antes da olhada seguinte e a olhada continua válida enquanto o jogador decide se repete; testes lim_duls_vault_without_paying_shuffles_and_puts_the_first_five_on_top e lim_duls_vault_each_payment_bottoms_the_cards_and_looks_at_the_next_five",
+   "branch": "card/mf-cobertura-20261229-cel58"
   },
   {
    "carta": "Patriarch's Bidding",
@@ -9048,9 +9049,9 @@
   },
   {
    "carta": "Nihiloor",
-   "estado": "bloqueada",
-   "motivo": "duas peças faltando: (1) na entrada, o laço \"for each opponent\" não liga \"target creature that player controls\" ao oponente da volta (o alvo sai como criatura sua); (2) \"Whenever you attack with a creature an opponent owns\" não é lido como gatilho por atacante (CR 508.3a), e \"that player\" precisa ser o dono dessa criatura",
-   "branch": "card/mf-cobertura-20261225-cel50"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: ao entrar, para cada oponente, vira até uma criatura desvirada sua; cada criatura virada gera o seu próprio gatilho reflexivo, que mira uma criatura daquele oponente com poder até o da criatura virada e ganha o controle dela enquanto você controlar Nihiloor; ao atacar com criatura que um oponente possui, você ganha 2 e o dono dela perde 2; testes nihiloor_takes_one_creature_from_each_opponent_per_creature_tapped, nihiloor_drains_the_owner_of_each_attacking_creature_an_opponent_owns e nihiloor_ignores_attackers_you_own",
+   "branch": "card/mf-cobertura-20261229-cel58"
   },
   {
    "carta": "Bargaining Table",
@@ -9286,9 +9287,9 @@
   },
   {
    "carta": "Bell Borca, Spectral Sergeant",
-   "estado": "bloqueada",
-   "motivo": "\"Note the mana value of each card as it's put into exile\" e o poder igual ao maior número anotado no turno: falta o registro de valores anotados por objeto, que se apaga no fim do turno",
-   "branch": "card/mf-cobertura-20261225-cel50"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: anota o valor de mana de cada card que vai para o exílio (ficha não conta) e o poder é o maior número anotado no turno; as anotações acabam com o turno e com o objeto; na manutenção exila o card do topo e você pode jogá-lo no turno; testes bell_borca_notes_exiled_mana_values_and_reads_the_greatest, bell_borca_power_is_the_greatest_mana_value_noted_this_turn, bell_borca_notes_expire_with_the_turn_and_the_object, bell_borca_upkeep_exile_sets_its_power e bell_borca_does_not_note_an_exiled_token; a medição acusa Swallow:Duration_ThisTurn, mas o aviso é falso: o \"this turn\" do poder escolhe quais anotações contam (a quantidade NotedForSourceThisTurn, que zera a cada turno, como mostra bell_borca_notes_expire_with_the_turn_and_the_object), e não é a duração de um efeito; o \"this turn\" da permissão de jogar está lido como UntilEndOfTurn",
+   "branch": "card/mf-cobertura-20261229-cel58"
   },
   {
    "carta": "Rakdos Charm",
@@ -10012,9 +10013,9 @@
   },
   {
    "carta": "Hero of Bretagard",
-   "estado": "bloqueada",
-   "motivo": "o gatilho em lote \"one or more cards are put into exile from your hand or a spell or ability you control exiles one or more permanents\" não é lido: falta o gatilho de exílio em lote com as duas origens (mão ou permanentes exilados por algo seu)",
-   "branch": "card/mf-cobertura-20261225-cel50"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: um gatilho em lote para cards exilados da sua mão (inclusive pré-dizer) ou permanentes exiladas por mágica ou habilidade que você controla, com tantos marcadores +1/+1 quantos objetos o lote moveu; exílio feito pelo oponente a partir do campo e exílio de cemitérios não contam; testes hero_counts_a_card_foretold_from_your_hand, hero_counts_each_permanent_your_spell_exiles_at_once, hero_ignores_an_opponents_exile_from_the_battlefield_but_not_from_your_hand e hero_ignores_exile_from_graveyards",
+   "branch": "card/mf-cobertura-20261229-cel58"
   },
   {
    "carta": "Long List of the Ents",
@@ -10165,9 +10166,9 @@
   },
   {
    "carta": "Smoldering Stagecoach",
-   "estado": "bloqueada",
-   "motivo": "dar cascata à próxima mágica instantânea e à próxima mágica feitiço conjuradas no turno não é modelado: falta a concessão de palavra-chave às próximas mágicas por tipo (CR 702.85a)",
-   "branch": "card/mf-cobertura-20261225-cel50"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: tripulado e atacando, a próxima mágica instantânea e a próxima mágica feitiço que você conjurar no turno ganham cascata, cada concessão gasta pela sua mágica; o segundo instantâneo não ganha; testes smoldering_stagecoach_gives_the_next_instant_and_sorcery_cascade e smoldering_stagecoach_grants_nothing_without_attacking",
+   "branch": "card/mf-cobertura-20261229-cel58"
   },
   {
    "carta": "Gideon, Martial Paragon",
@@ -10392,8 +10393,9 @@
   },
   {
    "carta": "The Madcap Jester",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:Whenever a spell or ability you control causes one or more cards to be e: Whenever a spell or ability you control causes one or more cards to be exiled from an opponent's library, you may play those cards until the end of your next tu"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: no ataque cada oponente exila o card do topo e, como a causa é uma habilidade sua, você pode jogar esses cards até o fim do seu próximo turno; quando a causa é do oponente, só ele ganha a permissão; testes com 3 jogadores madcap_jester_lets_you_play_the_cards_its_attack_exiles e madcap_jester_ignores_exiles_an_opponent_causes",
+   "branch": "card/mf-cobertura-20261229-cel58"
   },
   {
    "carta": "Yume, Chronicler of Valor",
@@ -10786,9 +10788,9 @@
   },
   {
    "carta": "Serene Sleuth",
-   "estado": "bloqueada",
-   "motivo": "\"each creature you control is no longer goaded\": falta um efeito que retire a designação de goad (CR 701.15); é efeito novo com todos os pontos de registro",
-   "branch": "card/mf-cobertura-20261225-cel50"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: no começo do combate do seu turno investiga uma vez por criatura provocada sua e depois cada criatura sua deixa de estar provocada (por todos os jogadores); habilidades impressas de provocar não são apagadas; testes serene_sleuth_investigates_per_goaded_creature_then_ends_their_goad e serene_sleuth_ends_the_goad_of_each_creature_you_control",
+   "branch": "card/mf-cobertura-20261229-cel58"
   },
   {
    "carta": "Tolabow, Loch Rascal",
