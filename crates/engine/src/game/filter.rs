@@ -14240,6 +14240,22 @@ fn matches_filter_prop(
                     .is_some_and(|exiled| names_shared(&obj.name, &exiled.name))
             })
         }
+        // CR 607.2a + CR 400.7: the candidate is in exile NOW and in this
+        // source's linked exile pile — the declared-target form of
+        // `TargetFilter::ExiledBySource` (Dino DNA). Reads the live object, as
+        // that arm does, so a card that left exile no longer matches.
+        FilterProp::ExiledWithSource => {
+            state
+                .objects
+                .get(&object_id)
+                .is_some_and(|live| live.zone == Zone::Exile)
+                && crate::game::players::exiled_by_source_holds(
+                    state,
+                    source.id,
+                    source.trigger_source,
+                    object_id,
+                )
+        }
         // CR 201.2 + CR 201.2a: Matches if the object's name equals the name of
         // any permanent on the battlefield (optionally narrowed by controller).
         // Name equality is `names_shared` — the shared CR 201.2a rule — so an

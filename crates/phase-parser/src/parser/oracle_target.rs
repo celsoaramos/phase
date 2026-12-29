@@ -705,6 +705,43 @@ mod r2_exile_modifier_tests {
 /// Prefer `parse_target_with_ctx` when a `ParseContext` is available — diagnostics
 /// from the fallback path (TargetFallback) are accumulated there. This wrapper
 /// creates a temporary context whose diagnostics are discarded.
+/// CR 115.1 + CR 607.2a + CR 406.6: "target creature card exiled with this
+/// artifact" (Dino DNA) is chosen as the ability is put on the stack. The type
+/// phrase reads "exiled with ~" as the pile reference
+/// `TargetFilter::ExiledBySource`, which is resolved without a target; under a
+/// printed "target" the pile becomes the predicate `FilterProp::ExiledWithSource`
+/// on the phrase's typed leg, so the card is a declared target in exile.
+fn declare_exile_link_target(filter: TargetFilter) -> TargetFilter {
+    let TargetFilter::And { filters } = filter else {
+        return filter;
+    };
+    let typed_legs = filters
+        .iter()
+        .filter(|leg| matches!(leg, TargetFilter::Typed(_)))
+        .count();
+    if typed_legs != 1 || !filters.contains(&TargetFilter::ExiledBySource) {
+        return TargetFilter::And { filters };
+    }
+    let mut legs: Vec<TargetFilter> = filters
+        .into_iter()
+        .filter(|leg| *leg != TargetFilter::ExiledBySource)
+        .collect();
+    for leg in &mut legs {
+        if let TargetFilter::Typed(typed) = leg {
+            let in_exile = FilterProp::InZone { zone: Zone::Exile };
+            if !typed.properties.contains(&in_exile) {
+                typed.properties.push(in_exile);
+            }
+            typed.properties.push(FilterProp::ExiledWithSource);
+        }
+    }
+    if legs.len() == 1 {
+        legs.remove(0)
+    } else {
+        TargetFilter::And { filters: legs }
+    }
+}
+
 pub fn parse_target(text: &str) -> (TargetFilter, &str) {
     parse_target_with_ctx(text, &mut ParseContext::default())
 }
@@ -2114,6 +2151,7 @@ fn parse_target_with_referent<'a>(
             fold_cross_zone_target_leg(filter, rest_after_type_phrase, ctx, referent);
         let type_phrase_end = lower.len() - rest_after_type_phrase.len();
         let (filter, rest) = parse_target_not_named_suffix(filter, rest_after_type_phrase);
+        let filter = declare_exile_link_target(filter);
         // CR 109.2b: a "spell" reference targets a spell on the stack. An
         // object-headed coordinated list whose later leg is a player
         // ("creature token, player, or planeswalker") is still one target
