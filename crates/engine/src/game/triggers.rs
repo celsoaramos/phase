@@ -56985,7 +56985,7 @@ pub mod tests {
         // yet carry `RepeatDecision`'s.
         contexts.push(candidate(&mut state, "(d) repeat", &|pending| {
             pending.ability.repeat_until =
-                Some(crate::types::ability::RepeatContinuation::ControllerChoice);
+                Some(crate::types::ability::RepeatContinuation::PlayerChoice { decider: None });
         }));
         contexts.push(candidate(&mut state, "(e) inherited target", &|pending| {
             pending

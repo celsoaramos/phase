@@ -769,3 +769,75 @@ fn cait_stays_small_when_the_defender_discards_the_greater_card() {
     assert_eq!(run.counters, 0);
     assert_eq!(run.graveyards, [1, 1, 0]);
 }
+
+const TRADE_SECRETS: &str = "Target opponent draws two cards, then you draw up to four cards. \
+That opponent may repeat this process as many times as they choose.";
+
+/// Three players. P0 casts Trade Secrets targeting P1 and draws `p0_draws`
+/// cards on every pass; P1 answers each repeat prompt with the next entry of
+/// `repeats`. Returns each player's hand size afterwards and who was asked.
+fn trade_secrets(repeats: &[bool], p0_draws: usize) -> ([usize; 3], Vec<PlayerId>) {
+    let mut sc = GameScenario::new_n_player(3, 28);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Trade Secrets", false, TRADE_SECRETS)
+        .id();
+    for player in [P0, P1, P2] {
+        for n in 0..20 {
+            sc.add_card_to_library_top(player, &format!("Carta {n}"));
+        }
+    }
+    let mut runner = sc.build();
+    runner.cast(spell).target_player(P1).commit();
+    let mut answers = repeats.iter().copied();
+    let mut asked = Vec::new();
+    for _ in 0..80 {
+        let st = runner.state();
+        let action = match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            // CR 608.2d: the drawing player announces how many of "up to
+            // four" cards they draw.
+            WaitingFor::ChooseOneOfBranch { player, .. } => {
+                assert_eq!(player, P0, "the controller chooses its own draw");
+                GameAction::ChooseBranch { index: p0_draws }
+            }
+            WaitingFor::RepeatDecision { player, .. } => {
+                asked.push(player);
+                GameAction::DecideOptionalEffect {
+                    accept: answers.next().expect("an answer for each prompt"),
+                }
+            }
+            other => panic!("Trade Secrets: {other:?}"),
+        };
+        act(&mut runner, action);
+    }
+    assert!(answers.next().is_none(), "every answer was asked for");
+    let state = runner.state();
+    ([0, 1, 2].map(|i| state.players[i].hand.len()), asked)
+}
+
+/// CR 107.1c + CR 608.2d: the targeted opponent, not the caster, decides each
+/// repetition; each pass draws them two cards and the caster up to four. The
+/// third player is never asked and draws nothing.
+#[test]
+fn trade_secrets_repeats_while_the_target_opponent_chooses() {
+    let (hands, asked) = trade_secrets(&[true, true, false], 4);
+    assert_eq!(asked, vec![P1, P1, P1]);
+    assert_eq!(hands, [12, 6, 0]);
+}
+
+/// Control: the opponent stops after the first pass.
+#[test]
+fn trade_secrets_runs_once_when_the_opponent_declines() {
+    let (hands, asked) = trade_secrets(&[false], 4);
+    assert_eq!(asked, vec![P1]);
+    assert_eq!(hands, [4, 2, 0]);
+}
+
+/// CR 608.2d: "up to four" lets the caster draw fewer.
+#[test]
+fn trade_secrets_caster_may_draw_fewer() {
+    let (hands, _) = trade_secrets(&[true, false], 1);
+    assert_eq!(hands, [2, 4, 0]);
+}

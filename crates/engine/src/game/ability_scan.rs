@@ -579,7 +579,7 @@ fn resolved_ability_axes(a: &ResolvedAbility, mode: ScanMode) -> Axes<'_> {
 /// boolean-stop variants read no dynamic resource.
 fn scan_repeat_continuation(r: &RepeatContinuation, mode: ScanMode) -> Axes<'_> {
     match r {
-        RepeatContinuation::ControllerChoice | RepeatContinuation::AsManyTimesAsChosen => {
+        RepeatContinuation::PlayerChoice { .. } | RepeatContinuation::AsManyTimesAsChosen => {
             Axes::NONE
         }
         RepeatContinuation::UntilStopConditions {

@@ -6540,7 +6540,8 @@ mod tests {
     #[test]
     fn payment_outcome_override_expires_before_fresh_repeat_iteration() {
         let mut root = payment_root(5);
-        root.repeat_until = Some(crate::types::ability::RepeatContinuation::ControllerChoice);
+        root.repeat_until =
+            Some(crate::types::ability::RepeatContinuation::PlayerChoice { decider: None });
         root.context.optional_effect_performed = true;
         root.condition = Some(AbilityCondition::effect_performed());
         let mut unpaid = payment_root(3);

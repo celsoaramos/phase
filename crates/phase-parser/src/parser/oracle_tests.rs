@@ -18476,8 +18476,8 @@ fn repeat_this_process_you_may_sets_controller_choice() {
     );
     assert_eq!(
         def.repeat_until,
-        Some(RepeatContinuation::ControllerChoice),
-        "expected repeat_until = ControllerChoice, got {:?}",
+        Some(RepeatContinuation::PlayerChoice { decider: None }),
+        "expected repeat_until = PlayerChoice, got {:?}",
         def.repeat_until,
     );
 }

@@ -75429,7 +75429,7 @@ fn repeat_process_directive_you_may_stays_controller_choice() {
     assert!(matches!(
         try_parse_repeat_process_directive("you may repeat this process", &mut ctx),
         Some(RepeatProcessOutcome::Continuation(
-            RepeatContinuation::ControllerChoice
+            RepeatContinuation::PlayerChoice { decider: None }
         ))
     ));
 }
@@ -105480,9 +105480,66 @@ fn repeat_process_directive_conditional_or_uncapped_is_not_a_counted_repeat() {
     assert!(matches!(
         try_parse_repeat_process_directive("you may repeat this process", &mut ctx),
         Some(RepeatProcessOutcome::Continuation(
-            RepeatContinuation::ControllerChoice
+            RepeatContinuation::PlayerChoice { decider: None }
         ))
     ));
+}
+
+/// CR 107.1c + CR 608.2d: the subject of "may" decides each repetition. A
+/// targeted player named by the directive ("That opponent may repeat this
+/// process as many times as they choose" — Trade Secrets) is the decider; the
+/// controller's own "may" names none. "As many times as <they> choose" is the
+/// uncapped decision.
+#[test]
+fn repeat_directive_reads_the_deciding_player() {
+    let mut ctx = ParseContext::default();
+    let decider_of = |outcome: Option<RepeatProcessOutcome>| match outcome {
+        Some(RepeatProcessOutcome::Continuation(RepeatContinuation::PlayerChoice { decider })) => {
+            Some(decider)
+        }
+        _ => None,
+    };
+    for text in [
+        "that opponent may repeat this process as many times as they choose",
+        "that player may repeat this process any number of times",
+    ] {
+        assert_eq!(
+            decider_of(try_parse_repeat_process_directive(text, &mut ctx)),
+            Some(Some(TargetFilter::Player)),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        decider_of(try_parse_repeat_process_directive(
+            "you may repeat this process as many times as you choose",
+            &mut ctx
+        )),
+        Some(None)
+    );
+    // Reach guard: a named decider is read only for the "may" decision.
+    assert!(try_parse_repeat_process_directive(
+        "that opponent may repeat this process two more times",
+        &mut ctx
+    )
+    .is_none());
+
+    // The whole spell: the decider is the opponent the process targeted.
+    let def = parse_effect_chain(
+        "Target opponent draws two cards, then you draw up to four cards. That opponent may repeat this process as many times as they choose.",
+        AbilityKind::Spell,
+    );
+    assert_eq!(
+        def.repeat_until,
+        Some(RepeatContinuation::PlayerChoice {
+            decider: Some(TargetFilter::Player),
+        })
+    );
+    // Reach guard: with no targeted player there is no "that opponent".
+    let untargeted = parse_effect_chain(
+        "Each opponent draws a card. That opponent may repeat this process as many times as they choose.",
+        AbilityKind::Spell,
+    );
+    assert_eq!(untargeted.repeat_until, None, "{untargeted:#?}");
 }
 
 /// CR 608.2c: the splitter cuts only the terminal bare directive, so counted /

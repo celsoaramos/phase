@@ -61751,7 +61751,7 @@ enum RepeatProcessOutcome {
 /// stripped via the shared condition helpers and threaded into a
 /// `WhileCondition` predicate; the trailing "once"/"N times" sets its
 /// `max_iterations` cap. With no condition, "you may repeat …" maps to
-/// `ControllerChoice`, "if you do, repeat …" to a `WhileCondition` on the
+/// `PlayerChoice`, "if you do, repeat …" to a `WhileCondition` on the
 /// process's own "you may" (`OptionalEffectPerformed`), and the bare form is the
 /// structural `Bare` outcome (reached only through the gate of the comma-joined
 /// clause it trails).
@@ -61794,7 +61794,21 @@ fn try_parse_repeat_process_directive(
 
     let body_lower = body.to_lowercase();
     let (parsed_directive, _) = nom_on_lower(body.as_str(), &body_lower, |i| {
-        let (i, you_may) = opt(tag::<_, _, OracleError<'_>>("you may ")).parse(i)?;
+        // CR 107.1c + CR 608.2d: the subject of "may" decides each repetition —
+        // "you", or the targeted player the process named ("That opponent may
+        // repeat this process …" — Trade Secrets).
+        let (i, may_subject) = opt(alt((
+            value(None, tag::<_, _, OracleError<'_>>("you may ")),
+            value(
+                Some(TargetFilter::Player),
+                (
+                    alt((tag("that opponent"), tag("that player"))),
+                    tag(" may "),
+                ),
+            ),
+        )))
+        .parse(i)?;
+        let you_may = may_subject.clone();
         // The bare/"if you do" forms have no condition and no "you may"; the bare
         // form is `Bare`.
         let (i, if_you_do) = opt(alt((
@@ -61824,6 +61838,16 @@ fn try_parse_repeat_process_directive(
             value(Some(2u32), tag(" twice")),
             value(Some(3u32), tag(" three times")),
             value(None, tag(" any number of times")),
+            // CR 107.1c: "as many times as <the decider> choose(s)" is the
+            // uncapped decision.
+            value(
+                None,
+                (
+                    tag(" as many times as "),
+                    alt((tag("you"), tag("they"))),
+                    tag(" choose"),
+                ),
+            ),
         )))
         .parse(i)?;
         // `cap_token` distinguishes "no cap token" (`None`) from "any number of
@@ -61834,17 +61858,17 @@ fn try_parse_repeat_process_directive(
         eof(i)?;
         Ok((
             i,
-            (
-                cap,
-                cap_token,
-                you_may.is_some(),
-                if_you_do.is_some(),
-                more_times,
-            ),
+            (cap, cap_token, you_may, if_you_do.is_some(), more_times),
         ))
     })?;
 
-    let (cap, cap_token, you_may, if_you_do, more_times) = parsed_directive;
+    let (cap, cap_token, may_subject, if_you_do, more_times) = parsed_directive;
+    let you_may = may_subject.is_some();
+    // Only the "may" form names a decider; every other form is the
+    // controller's process.
+    if matches!(may_subject, Some(Some(_))) && (condition.is_some() || more_times.is_some()) {
+        return None;
+    }
     if let Some(condition) = condition {
         return Some(RepeatProcessOutcome::Continuation(
             RepeatContinuation::WhileCondition {
@@ -61862,7 +61886,9 @@ fn try_parse_repeat_process_directive(
     }
     if you_may {
         return Some(RepeatProcessOutcome::Continuation(
-            RepeatContinuation::ControllerChoice,
+            RepeatContinuation::PlayerChoice {
+                decider: may_subject.flatten(),
+            },
         ));
     }
     // CR 608.2c + CR 118.12: "If you do, repeat this process" (Cultivator Colossus,
@@ -68270,13 +68296,32 @@ fn parse_effect_chain_ir_body(
         //     game-state-predicate loop (`WhileCondition`): re-follow the chain
         //     while the leading condition holds, capped by the trailing count.
         //   - "you may repeat this process [any number of times]" → a
-        //     per-iteration controller decision (`ControllerChoice`).
+        //     per-iteration controller decision (`PlayerChoice`).
         //   - "if you do, repeat this process" → `WhileCondition` on the
         //     process's own "you may" (`OptionalEffectPerformed`).
         //   - bare "repeat this process" — the structural `Bare` outcome when it
         //     trails a comma-joined clause (reached only through that clause's
         //     gate); after a sentence break it is consumed without a predicate.
-        if let Some(outcome) = try_parse_repeat_process_directive(normalized_text, ctx) {
+        // CR 608.2d: a named decider ("that opponent") is the player the
+        // process targeted; with no targeted player the directive stays unread.
+        if let Some(outcome) =
+            try_parse_repeat_process_directive(normalized_text, ctx).filter(|outcome| {
+                !matches!(
+                    outcome,
+                    RepeatProcessOutcome::Continuation(
+                        crate::types::ability::RepeatContinuation::PlayerChoice {
+                            decider: Some(_),
+                        }
+                    )
+                ) || builder.clauses_mut().first().is_some_and(|first| {
+                    first
+                        .parsed
+                        .effect
+                        .target_filter()
+                        .is_some_and(TargetFilter::denotes_player_target)
+                })
+            })
+        {
             match outcome {
                 RepeatProcessOutcome::Continuation(continuation) => {
                     pending_repeat_until = Some(continuation);

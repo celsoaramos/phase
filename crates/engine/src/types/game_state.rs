@@ -7365,7 +7365,7 @@ pub struct PendingRepeatUntil {
     /// CR 104.4b: the stop-predicate inputs as they stood BEFORE the paused
     /// iteration began. `None` means no baseline was recorded (a legacy
     /// payload, or a continuation mode that carries no progress guard:
-    /// `ControllerChoice` re-prompts the player every iteration, and
+    /// `PlayerChoice` re-prompts the player every iteration, and
     /// `WhileCondition` is bounded by its own `max_iterations`). `None` can
     /// never cause a stop — it costs at most one extra iteration, which is the
     /// safe direction to fail.

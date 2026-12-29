@@ -2494,7 +2494,7 @@ pub(crate) fn drain_pending_continuation(state: &mut GameState, events: &mut Vec
     }
     // CR 608.2c: After the iteration's choice and any chained
     // continuation have fully drained (state is back at priority), resume a
-    // paused "repeat this process" loop — re-set the `ControllerChoice` repeat
+    // paused "repeat this process" loop — re-set the `PlayerChoice` repeat
     // prompt.
     if matches!(state.waiting_for, WaitingFor::Priority { .. })
         && state.active_ability_continuation().is_none()
@@ -3225,12 +3225,21 @@ fn drain_active_repeat_until(state: &mut GameState, events: &mut Vec<GameEvent>)
         return;
     }
     match &ability.repeat_until {
-        // CR 107.1c: the iteration's choice has resolved — prompt the
-        // controller whether to repeat the process. (An "as many times as you
-        // choose" run is parked as `ControllerChoice`; the arm is shared for
+        // CR 107.1c: the iteration's choice has resolved — prompt the deciding
+        // player whether to repeat the process. (An "as many times as you
+        // choose" run is parked as `PlayerChoice`; its own arm is kept for
         // exhaustiveness.)
-        Some(RepeatContinuation::ControllerChoice | RepeatContinuation::AsManyTimesAsChosen) => {
+        Some(RepeatContinuation::PlayerChoice { decider }) => {
             // CR 104.1: no repeat prompt after a recorded game end.
+            if game_has_ended(state) {
+                return;
+            }
+            // CR 800.4a: a deciding player who left the game prompts no one.
+            if let Some(player) = repeat_decider(state, &ability, decider.as_ref()) {
+                state.waiting_for = WaitingFor::RepeatDecision { player, ability };
+            }
+        }
+        Some(RepeatContinuation::AsManyTimesAsChosen) => {
             if game_has_ended(state) {
                 return;
             }
@@ -27889,6 +27898,26 @@ fn extend_clause_ledger(ledger: &mut Vec<ObjectId>, additions: Vec<ObjectId>) {
     ledger.dedup();
 }
 
+/// CR 107.1c + CR 608.2d: the player who decides whether a "may repeat this
+/// process" loop runs again — the ability's controller, or the player the
+/// directive names ("That opponent may repeat this process" — Trade Secrets).
+/// `None` when that player can't be found (CR 800.4a: they left the game).
+pub(crate) fn repeat_decider(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    decider: Option<&TargetFilter>,
+) -> Option<PlayerId> {
+    let Some(filter) = decider else {
+        return Some(ability.controller);
+    };
+    crate::game::targeting::resolve_effect_player_ref(state, ability, filter).filter(|player| {
+        state
+            .players
+            .iter()
+            .any(|seat| seat.id == *player && !seat.is_eliminated)
+    })
+}
+
 /// CR 608.2c: does any node of a detached tail gate on the clause's "this way"
 /// ledger (`condition_depends_on_zone_change_this_way`)? Such a tail must read
 /// every seat's moves, so a paused clause carries them on its sidecar.
@@ -28032,7 +28061,7 @@ fn repeat_continuation_reads_created_referent(
             condition,
             max_iterations: _,
         } => condition_depends_on_last_created(condition),
-        RepeatContinuation::ControllerChoice
+        RepeatContinuation::PlayerChoice { .. }
         | RepeatContinuation::AsManyTimesAsChosen
         | RepeatContinuation::UntilStopConditions { .. } => false,
     }
@@ -30710,7 +30739,7 @@ fn resolve_ability_chain_with_root_result(
             // controller stops: they are parked as this resolution's
             // continuation, which the declined repeat decision drains
             // (`finish_with_continuation`). Each run is the sentence under
-            // `ControllerChoice`, so it re-prompts after it resolves; the
+            // `PlayerChoice`, so it re-prompts after it resolves; the
             // decision itself is the instruction's "you may", so the run is no
             // longer optional.
             Some(RepeatContinuation::AsManyTimesAsChosen) => {
@@ -30722,7 +30751,7 @@ fn resolve_ability_chain_with_root_result(
                     apply_parent_chain_context(&mut tail, ability, None, state);
                     prepend_to_pending_continuation(state, *tail);
                 }
-                run.repeat_until = Some(RepeatContinuation::ControllerChoice);
+                run.repeat_until = Some(RepeatContinuation::PlayerChoice { decider: None });
                 run.optional = false;
                 state.waiting_for = WaitingFor::RepeatDecision {
                     player: ability.controller,
@@ -30730,7 +30759,7 @@ fn resolve_ability_chain_with_root_result(
                 };
                 Ok(ResolutionProgress::Waiting)
             }
-            Some(RepeatContinuation::ControllerChoice) => {
+            Some(RepeatContinuation::PlayerChoice { decider }) => {
                 let stack_depth_before_iteration = state.resolution_stack.capture_child_boundary();
                 let progress = with_iteration_return_result_occurrence(state, ability, |state| {
                     resolve_chain_body(state, ability, events, depth, payment_choice.take())
@@ -30752,13 +30781,17 @@ fn resolve_ability_chain_with_root_result(
                         None,
                         stack_depth_before_iteration,
                     );
-                } else {
+                } else if let Some(player) = repeat_decider(state, ability, decider.as_ref()) {
                     // CR 107.1c: after the iteration fully resolved, prompt the
-                    // controller to repeat the process or stop.
+                    // deciding player to repeat the process or stop.
                     state.waiting_for = WaitingFor::RepeatDecision {
-                        player: ability.controller,
+                        player,
                         ability: Box::new(ability.clone()),
                     };
+                } else {
+                    // CR 800.4a: the deciding player left the game; nobody can
+                    // choose to repeat the process.
+                    return Ok(progress);
                 }
                 Ok(match progress {
                     ResolutionProgress::Complete => ResolutionProgress::Waiting,
@@ -49770,7 +49803,7 @@ mod tests {
                 })
             }),
             ("controller choice", |gate| {
-                gate.repeat_until = Some(RepeatContinuation::ControllerChoice)
+                gate.repeat_until = Some(RepeatContinuation::PlayerChoice { decider: None })
             }),
             ("until stop", |gate| {
                 gate.repeat_until = Some(RepeatContinuation::UntilStopConditions {
@@ -63355,7 +63388,7 @@ mod tests {
             ObjectId(100),
             PlayerId(0),
         );
-        ability.repeat_until = Some(RepeatContinuation::ControllerChoice);
+        ability.repeat_until = Some(RepeatContinuation::PlayerChoice { decider: None });
 
         let mut events = Vec::new();
         resolve_ability_chain(&mut state, &ability, &mut events, 0).unwrap();
@@ -63408,7 +63441,7 @@ mod tests {
 
     #[test]
     fn repeat_until_paused_resume_resets_prompt_after_inner_choice() {
-        // CR 107.1c: when a `ControllerChoice` iteration pauses on an inner
+        // CR 107.1c: when a `PlayerChoice` iteration pauses on an inner
         // player choice, the repeat-until frame is parked and
         // `drain_pending_continuation` re-sets `WaitingFor::RepeatDecision`
         // once the choice drains.
@@ -63423,7 +63456,7 @@ mod tests {
             ObjectId(100),
             PlayerId(0),
         );
-        ability.repeat_until = Some(RepeatContinuation::ControllerChoice);
+        ability.repeat_until = Some(RepeatContinuation::PlayerChoice { decider: None });
 
         state.waiting_for = WaitingFor::Priority {
             player: PlayerId(0),

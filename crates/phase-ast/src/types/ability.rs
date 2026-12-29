@@ -45151,7 +45151,7 @@ impl RepeatForTiming {
 /// per-iteration whether to re-follow the resolving ability's instructions.
 ///
 /// Three forms are modeled: the controller-decision form ("you may repeat this
-/// process any number of times", `ControllerChoice`), the stop-predicate form
+/// process any number of times", `PlayerChoice`), the stop-predicate form
 /// ("repeat this process until …", `UntilStopConditions`, Tainted Pact), and
 /// the game-state-predicate form ("[if condition,] repeat this process
 /// [once]", `WhileCondition`). The optional-put pause semantics that the
@@ -45161,9 +45161,14 @@ impl RepeatForTiming {
 #[serde(tag = "type", content = "data")]
 pub enum RepeatContinuation {
     /// CR 107.1c: "you may repeat this process [any number of times]" — after
-    /// each iteration fully resolves, the controller is prompted
-    /// (`WaitingFor::RepeatDecision`) to repeat or stop.
-    ControllerChoice,
+    /// each iteration fully resolves, a player is prompted
+    /// (`WaitingFor::RepeatDecision`) to repeat or stop. `decider` names that
+    /// player ("That opponent may repeat this process as many times as they
+    /// choose" — Trade Secrets); `None` is the ability's controller.
+    PlayerChoice {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        decider: Option<TargetFilter>,
+    },
     /// CR 107.1c + CR 608.2c: "As many times as you choose, <instruction>" —
     /// the repetition covers THIS instruction alone, and the controller decides
     /// before every run, the first included (zero runs is a legal choice), whether

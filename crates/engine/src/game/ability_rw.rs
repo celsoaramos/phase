@@ -2020,7 +2020,7 @@ fn legacy_target_constraint(c: &TargetSelectionConstraint) -> bool {
 fn legacy_repeat_continuation(r: &RepeatContinuation) -> bool {
     match r {
         RepeatContinuation::WhileCondition { condition, .. } => legacy_ability_condition(condition),
-        RepeatContinuation::ControllerChoice
+        RepeatContinuation::PlayerChoice { .. }
         | RepeatContinuation::AsManyTimesAsChosen
         | RepeatContinuation::UntilStopConditions { .. } => false,
     }
@@ -5335,7 +5335,7 @@ fn rw_modal_choice(m: &ModalChoice) -> RwProfile {
 
 fn rw_repeat_continuation(r: &RepeatContinuation) -> RwProfile {
     match r {
-        RepeatContinuation::ControllerChoice | RepeatContinuation::AsManyTimesAsChosen => {
+        RepeatContinuation::PlayerChoice { .. } | RepeatContinuation::AsManyTimesAsChosen => {
             RwProfile::empty()
         }
         RepeatContinuation::UntilStopConditions {
