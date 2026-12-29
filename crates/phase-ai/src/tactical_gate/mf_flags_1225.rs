@@ -37,7 +37,7 @@ use engine::types::zones::Zone;
 use super::GateDecision;
 use crate::policies::context::PolicyContext;
 
-fn creatures(state: &GameState, player: PlayerId) -> impl Iterator<Item = &GameObject> {
+pub(super) fn creatures(state: &GameState, player: PlayerId) -> impl Iterator<Item = &GameObject> {
     state
         .battlefield
         .iter()
@@ -48,11 +48,11 @@ fn creatures(state: &GameState, player: PlayerId) -> impl Iterator<Item = &GameO
         })
 }
 
-fn power(object: &GameObject) -> i32 {
+pub(super) fn power(object: &GameObject) -> i32 {
     object.power.unwrap_or(0).max(0)
 }
 
-fn sole_opponent(state: &GameState, player: PlayerId) -> Option<PlayerId> {
+pub(super) fn sole_opponent(state: &GameState, player: PlayerId) -> Option<PlayerId> {
     match players::opponents(state, player)[..] {
         [opponent] => Some(opponent),
         _ => None,
@@ -103,7 +103,7 @@ fn rewards_the_goad(state: &GameState, player: PlayerId) -> bool {
         })
 }
 
-fn activation_cost<'a>(ctx: &PolicyContext<'a>) -> Option<&'a AbilityCost> {
+pub(super) fn activation_cost<'a>(ctx: &PolicyContext<'a>) -> Option<&'a AbilityCost> {
     let GameAction::ActivateAbility {
         source_id,
         ability_index,
@@ -121,7 +121,7 @@ fn activation_cost<'a>(ctx: &PolicyContext<'a>) -> Option<&'a AbilityCost> {
         .as_ref()
 }
 
-fn taps_itself(cost: &AbilityCost) -> bool {
+pub(super) fn taps_itself(cost: &AbilityCost) -> bool {
     match cost {
         AbilityCost::Tap => true,
         AbilityCost::Composite { costs } => costs.iter().any(taps_itself),

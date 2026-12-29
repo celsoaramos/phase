@@ -123,6 +123,7 @@ mod mf_flags_1227d;
 mod mf_flags_1228c;
 mod mf_flags_1229;
 mod mf_flags_1229b;
+mod mf_flags_1229d;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -668,6 +669,10 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
         // just come in. Flag e7c81014: Drown in the Loch on a tapped token in its own turn.
         .or_else(|| mf_flags_1229b::assess_tap_on_an_idle_creature(ctx))
         .or_else(|| mf_flags_1229b::assess_flexible_answer_in_own_turn(ctx))
+        // 29/12/2026 (flag 53bbe788): Cleansing Nova into Blood Artist at 8 life. Flag
+        // 41d56898: outlast on the best blocker under lethal power.
+        .or_else(|| mf_flags_1229d::assess_sweep_the_drain_makes_lethal(ctx))
+        .or_else(|| mf_flags_1229d::assess_self_counter_with_a_needed_blocker(ctx))
     {
         return decision;
     }
