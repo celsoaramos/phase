@@ -38001,6 +38001,8 @@ fn render_net_reaches_every_nested_description_carrier() {
         copy_modifications: vec![granted("each_player_copy_chosen")],
         scale: None,
         choose_scope: CopyChooseScope::Chooser,
+        order: Default::default(),
+        outcome: Default::default(),
     }));
     tags.push("each_player_copy_chosen");
 
@@ -38174,6 +38176,7 @@ fn render_net_reaches_every_nested_description_carrier() {
         subject: VoteSubject::Objects {
             candidate_filter: TargetFilter::Any,
             outcome_template: Box::new(ability("vote_outcome_template")),
+            ballot: Default::default(),
         },
         visibility: VoteVisibility::Open,
     }));
@@ -38322,6 +38325,8 @@ fn guard_walk_reaches_every_continuous_modification_carrier() {
                 copy_modifications: vec![marked()],
                 scale: None,
                 choose_scope: CopyChooseScope::Chooser,
+                order: Default::default(),
+                outcome: Default::default(),
             },
         ),
         (
@@ -39615,7 +39620,9 @@ fn selvalas_stampede_binds_each_vote_tally_to_its_instruction() {
     };
     assert_eq!(choices, &["wild".to_string(), "free".to_string()]);
     let tally = |choice_index| QuantityExpr::Ref {
-        qty: QuantityRef::VoteCount { choice_index },
+        qty: QuantityRef::VoteCount {
+            choice_index: Some(choice_index),
+        },
     };
     let wild = &per_choice_effect[0];
     assert!(
@@ -45524,7 +45531,8 @@ fn fiery_gambit_stoppable_flip_run_gates_each_tier_on_wins_and_no_loss() {
     assert_eq!(
         flips,
         &CoinFlipRun::UntilLoss {
-            stop: CoinFlipStop::OnLossOrFlipperChoice
+            stop: CoinFlipStop::OnLossOrFlipperChoice,
+            limit: None,
         }
     );
     let veto = AbilityCondition::Not {
@@ -45536,7 +45544,9 @@ fn fiery_gambit_stoppable_flip_run_gates_each_tier_on_wins_and_no_loss() {
         conditions: vec![
             AbilityCondition::QuantityCheck {
                 lhs: QuantityExpr::Ref {
-                    qty: QuantityRef::CoinFlipsWon,
+                    qty: QuantityRef::CoinFlips {
+                        result: Some(crate::types::ability::CoinFlipResult::Won),
+                    },
                 },
                 comparator: Comparator::GE,
                 rhs: QuantityExpr::Fixed { value: n },

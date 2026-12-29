@@ -11534,6 +11534,7 @@ pub fn player_filter_contains(filter: &PlayerFilter, leaf: &dyn Fn(&TargetFilter
         PlayerFilter::Controller
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::HasLostTheGame
@@ -11553,6 +11554,7 @@ pub fn player_filter_contains(filter: &PlayerFilter, leaf: &dyn Fn(&TargetFilter
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
         | PlayerFilter::VotedFor { .. }
+        | PlayerFilter::VotedRelativeToController { .. }
         | PlayerFilter::ParentObjectTargetController
         | PlayerFilter::PlayerAttribute { .. }
         | PlayerFilter::ChosenPlayer { .. }
@@ -11876,6 +11878,7 @@ pub fn player_filter_grammar_any(
         PlayerFilter::Controller
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::HasLostTheGame
@@ -11895,6 +11898,7 @@ pub fn player_filter_grammar_any(
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
         | PlayerFilter::VotedFor { .. }
+        | PlayerFilter::VotedRelativeToController { .. }
         | PlayerFilter::ParentObjectTargetController
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::ParentObjectTargetOwner
@@ -12042,8 +12046,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
-        | QuantityRef::CoinFlipsWon
-        | QuantityRef::CoinFlipsLost
+        | QuantityRef::CoinFlips { .. }
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
@@ -12086,7 +12089,8 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
-        | QuantityRef::VoteCount { .. } => false,
+        | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. } => false,
     }
 }
 
@@ -12702,6 +12706,7 @@ pub fn rewrite_player_filter_props<C>(
         PlayerFilter::Controller
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::HasLostTheGame
@@ -12721,6 +12726,7 @@ pub fn rewrite_player_filter_props<C>(
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
         | PlayerFilter::VotedFor { .. }
+        | PlayerFilter::VotedRelativeToController { .. }
         | PlayerFilter::ParentObjectTargetController
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::ParentObjectTargetOwner
@@ -12995,8 +13001,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
-        | QuantityRef::CoinFlipsWon
-        | QuantityRef::CoinFlipsLost
+        | QuantityRef::CoinFlips { .. }
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
@@ -13039,7 +13044,8 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
-        | QuantityRef::VoteCount { .. } => {}
+        | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. } => {}
     }
 }
 
@@ -15483,6 +15489,7 @@ fn player_filter_has_unsupported_selected_ref(player: &PlayerFilter) -> bool {
         PlayerFilter::Controller
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::HasLostTheGame
@@ -15502,6 +15509,7 @@ fn player_filter_has_unsupported_selected_ref(player: &PlayerFilter) -> bool {
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
         | PlayerFilter::VotedFor { .. }
+        | PlayerFilter::VotedRelativeToController { .. }
         | PlayerFilter::GrantingObjectCaster => false,
     }
 }
@@ -15668,6 +15676,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         QuantityRef::HandSize { player }
         | QuantityRef::LifeTotal { player }
         | QuantityRef::GraveyardSize { player }
+        | QuantityRef::VotesReceived { player }
         | QuantityRef::StartingLifeTotal { player, .. }
         | QuantityRef::StartingDeckSize { player, .. }
         | QuantityRef::LifeLost { player, .. }
@@ -15777,7 +15786,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
-        | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
+        | QuantityRef::CoinFlips { .. }
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::ChosenNumber
@@ -17327,12 +17336,15 @@ pub enum QuantityRef {
         #[serde(default, skip_serializing_if = "DieRollSet::is_this_resolution")]
         rolls: DieRollSet,
     },
-    /// CR 705.2: the coin flips the controller has won during this resolution —
-    /// "if you win two or more flips" (Fiery Gambit) after a flip run.
-    CoinFlipsWon,
-    /// CR 705.2: the coin flips the controller has lost during this
-    /// resolution — "for each flip you lose" (Yusri, Fortune's Flame).
-    CoinFlipsLost,
+    /// CR 705.2: the coin flips the controller has flipped during this
+    /// resolution with the given result — won ("if you win two or more
+    /// flips", Fiery Gambit), lost ("for each flip you lose", Yusri, Fortune's
+    /// Flame) — or every flip whatever its result (`None`: "draw two cards for
+    /// each flip", Squee's Revenge).
+    CoinFlips {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<CoinFlipResult>,
+    },
     /// CR 120.1 + CR 603.2c + CR 608.2c: Count distinct players named by the
     /// current triggering event batch, after applying a player filter relative
     /// to the resolving ability's controller. Used by "for each opponent dealt
@@ -17869,7 +17881,19 @@ pub enum QuantityRef {
     /// multiple ballots, so a single player can contribute more than one to
     /// the tally). Used by vote-tally effects ("for each X vote, do Y") whose
     /// per-choice count is bound to this ref during vote-block parsing.
-    VoteCount { choice_index: u32 },
+    /// `None` counts every ballot cast in the vote, whatever it chose ("If no
+    /// creature got votes" — Vault 11: Voter's Dilemma).
+    VoteCount { choice_index: Option<u32> },
+    /// CR 701.38b + CR 608.2c: Number of votes `player` received in the most
+    /// recent vote whose choices are players ("Each player secretly votes for
+    /// another player" — Mob Verdict; "votes for a player" — Círdan the
+    /// Shipwright), summed from `state.last_vote_ballots`, whose entries name
+    /// the player voted for in a player vote. Counts votes, not voters (CR
+    /// 701.38d). A separate reference from `VoteCount`: that one keys the
+    /// tally by a listed choice, this one by the player a ballot named,
+    /// resolved per `player` (the controller, or each player an "each player"
+    /// instruction iterates).
+    VotesReceived { player: PlayerScope },
 }
 
 /// Which name stickers a [`QuantityRef::NameStickerLetterCount`] reads.
@@ -17956,6 +17980,7 @@ impl QuantityRef {
             QuantityRef::HandSize { player }
             | QuantityRef::LifeTotal { player }
             | QuantityRef::GraveyardSize { player }
+            | QuantityRef::VotesReceived { player }
             | QuantityRef::LifeLost { player, .. }
             | QuantityRef::PartySize { player }
             | QuantityRef::Speed { player }
@@ -18029,8 +18054,7 @@ impl QuantityRef {
             | QuantityRef::PreviousEffectAmount { .. }
             | QuantityRef::PreviousEffectCount
             | QuantityRef::DieRollResults { .. }
-            | QuantityRef::CoinFlipsWon
-            | QuantityRef::CoinFlipsLost
+            | QuantityRef::CoinFlips { .. }
             | QuantityRef::UnspentMana { .. }
             | QuantityRef::EventContextAmount
             | QuantityRef::AntecedentExcessDamage
@@ -18210,7 +18234,7 @@ impl QuantityRef {
                 letters: _,
             }
             | QuantityRef::PreviousEffectAmount { .. }
-            | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
+            | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. }
             | QuantityRef::LifeLost { .. }
             | QuantityRef::PartySize { .. }
             | QuantityRef::UnspentMana { .. }
@@ -18253,7 +18277,8 @@ impl QuantityRef {
             | QuantityRef::ColorsInCommandersColorIdentity
             | QuantityRef::CommanderCastFromCommandZoneCount { .. }
             | QuantityRef::CommanderManaValue { .. }
-            | QuantityRef::VoteCount { .. } => false,
+            | QuantityRef::VoteCount { .. }
+            | QuantityRef::VotesReceived { .. } => false,
         }
     }
 
@@ -18272,6 +18297,7 @@ impl QuantityRef {
             QuantityRef::HandSize { player }
             | QuantityRef::LifeTotal { player }
             | QuantityRef::GraveyardSize { player }
+            | QuantityRef::VotesReceived { player }
             | QuantityRef::LifeLost { player, .. }
             | QuantityRef::PartySize { player }
             | QuantityRef::Speed { player }
@@ -18345,8 +18371,7 @@ impl QuantityRef {
             | QuantityRef::PreviousEffectAmount { .. }
             | QuantityRef::PreviousEffectCount
             | QuantityRef::DieRollResults { .. }
-            | QuantityRef::CoinFlipsWon
-            | QuantityRef::CoinFlipsLost
+            | QuantityRef::CoinFlips { .. }
             | QuantityRef::UnspentMana { .. }
             | QuantityRef::EventContextAmount
             | QuantityRef::AntecedentExcessDamage
@@ -18647,6 +18672,67 @@ pub enum CopyChooseScope {
     /// objects — "a copy of one of those creatures" picks from the set an
     /// earlier instruction chose, across every controller (Benthic Anomaly).
     Any,
+    /// CR 102.1 + CR 103.1: objects controlled by "the next player in that
+    /// direction" — the chooser's seat-neighbor in the direction chosen earlier
+    /// in the same resolution and recorded on the source (Order of Succession,
+    /// after "Choose left or right"). Resolved live through
+    /// `game::players::neighbor`; with no direction chosen there is no pool.
+    NeighborInChosenDirection,
+}
+
+/// CR 101.4 + CR 608.2c: the order in which [`Effect::EachPlayerCopyChosen`]'s
+/// players make their choices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "type")]
+pub enum ChooserOrder {
+    /// CR 101.4: APNAP order — active player first, then in turn order.
+    #[default]
+    Apnap,
+    /// CR 102.1 + CR 103.1: "starting with you and proceeding in the chosen
+    /// direction" — the ability's controller first, then each next seat in the
+    /// direction recorded on the source (Order of Succession).
+    FromControllerInChosenDirection,
+}
+
+impl ChooserOrder {
+    /// Serde skip-helper: `Apnap` is the default and is omitted from JSON.
+    pub fn is_apnap(&self) -> bool {
+        matches!(self, Self::Apnap)
+    }
+}
+
+/// CR 608.2c: what [`Effect::EachPlayerCopyChosen`] does with each player's
+/// chosen object once every player has chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "type")]
+pub enum ChosenObjectOutcome {
+    /// CR 707.2: the player creates a token that's a copy of the first object
+    /// they chose (with the effect's `copy_modifications` and `scale`).
+    #[default]
+    Copy,
+    /// CR 613.1b: the player gains control of the object they chose ("Each
+    /// player gains control of the creature they chose", Order of Succession).
+    /// Carries no copy modification or scale.
+    GainControl,
+}
+
+impl ChosenObjectOutcome {
+    /// Serde skip-helper: `Copy` is the default and is omitted from JSON.
+    pub fn is_copy(&self) -> bool {
+        matches!(self, Self::Copy)
+    }
+}
+
+/// CR 701.38: How a voter's ballots relate to the controller's ballots in the
+/// same vote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum VoteAgreement {
+    /// "voted for a choice you voted for": at least one of the player's votes
+    /// is for a choice the controller also voted for.
+    SharedChoice,
+    /// "voted for a choice you didn't vote for": at least one of the player's
+    /// votes is for a choice the controller cast no vote for.
+    UnsharedChoice,
 }
 
 /// CR 102.1 / CR 102.2 / CR 109.5: Relative player set for player filters that
@@ -18787,6 +18873,9 @@ pub enum PlayerFilter {
     Opponent,
     /// CR 506.2: The defending player for the source creature's attack.
     DefendingPlayer,
+    /// CR 102.1: the active player — "the player whose turn it is" ("target
+    /// opponent whose turn it is", The Beamtown Bullies). Read live.
+    ActivePlayer,
     /// Each opponent who lost life this turn (life_lost_this_turn > 0).
     OpponentLostLife,
     /// Each opponent who gained life this turn (life_gained_this_turn > 0).
@@ -19016,6 +19105,16 @@ pub enum PlayerFilter {
         /// object-pool votes. Widened to `u32` so boards with >255 object
         /// candidates (token-heavy games) are addressable without aliasing.
         choice_index: u32,
+    },
+    /// CR 701.38 + CR 603.2: Each player in `relation` whose ballots in the
+    /// vote that just ended relate to the controller's ballots as `agreement`
+    /// says — "each opponent who voted for a choice you voted for" (Erestor of
+    /// the Council, Model of Unity) / "… a choice you didn't vote for" (Grudge
+    /// Keeper). Read from the ballots of the `VoteResolved` event that
+    /// triggered the resolving ability ("Whenever players finish voting").
+    VotedRelativeToController {
+        relation: PlayerRelation,
+        agreement: VoteAgreement,
     },
     /// CR 109.4 + CR 608.2c: The controller of the first object target of
     /// the resolving ability ("reduce that opponent's speed" anaphoring the
@@ -19417,7 +19516,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::PlayerEnergy { .. } | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::Variable { .. } | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution | QuantityRef::PreviousEffectAmount { .. }
-        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost | QuantityRef::UnspentMana { .. }
+        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. } | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount | QuantityRef::EventContextSourceCostX
         | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceModesChosen | QuantityRef::CrimesCommittedThisTurn
@@ -19432,7 +19531,8 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::AdditionalCostCountersRemoved
         | QuantityRef::ConvokedCreatureCount | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ColorsInCommandersColorIdentity | QuantityRef::CommanderCastFromCommandZoneCount { .. }
-        | QuantityRef::VoteCount { .. } => ObjectScopeRead::Unscoped,
+        | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. } => ObjectScopeRead::Unscoped,
     }
 }
 
@@ -28281,6 +28381,16 @@ pub enum Effect {
         /// existing card-data/fixture (Mindslaver et al.) deserializes unchanged.
         #[serde(default)]
         window: ControlWindow,
+        /// CR 723.1 + CR 723.5: the player who gains control of `target`. The
+        /// ability's controller by default ("you control target player"); a
+        /// declared player slot when the text names another player as the
+        /// controller ("the first player controls the second player", Cruel
+        /// Entertainment).
+        #[serde(
+            default = "default_target_filter_controller",
+            skip_serializing_if = "target_filter_is_controller"
+        )]
+        controller: TargetFilter,
     },
     Attach {
         #[serde(
@@ -30836,6 +30946,14 @@ pub enum Effect {
         /// existing records and Human—Time Lord Meta-Crisis are unchanged.
         #[serde(default)]
         choose_scope: CopyChooseScope,
+        /// CR 101.4: the order the players choose in. APNAP by default.
+        #[serde(default, skip_serializing_if = "ChooserOrder::is_apnap")]
+        order: ChooserOrder,
+        /// CR 608.2c: what each player does with what they chose. A copy by
+        /// default; `GainControl` takes `copy_modifications: []` and `scale:
+        /// None`.
+        #[serde(default, skip_serializing_if = "ChosenObjectOutcome::is_copy")]
+        outcome: ChosenObjectOutcome,
     },
     /// CR 702.110b: Exploit — sacrifice a creature you control (optional).
     /// The controller may sacrifice any creature they control, including the exploiter itself.
@@ -34030,6 +34148,7 @@ fn quantity_ref_recipient_read_with(
         QuantityRef::HandSize { player }
         | QuantityRef::LifeTotal { player }
         | QuantityRef::GraveyardSize { player }
+        | QuantityRef::VotesReceived { player }
         | QuantityRef::StartingLifeTotal { player }
         | QuantityRef::StartingDeckSize { player }
         | QuantityRef::LifeLost { player, .. }
@@ -34103,6 +34222,7 @@ fn quantity_ref_recipient_read_with(
             PlayerFilter::Controller
             | PlayerFilter::Opponent
             | PlayerFilter::DefendingPlayer
+            | PlayerFilter::ActivePlayer
             | PlayerFilter::OpponentLostLife
             | PlayerFilter::OpponentGainedLife
             | PlayerFilter::HasLostTheGame
@@ -34124,6 +34244,7 @@ fn quantity_ref_recipient_read_with(
             | PlayerFilter::OpponentOfTriggeringPlayer
             | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
             | PlayerFilter::VotedFor { .. }
+            | PlayerFilter::VotedRelativeToController { .. }
             | PlayerFilter::ParentObjectTargetController
             | PlayerFilter::ChosenPlayer { .. }
             | PlayerFilter::ParentObjectTargetOwner
@@ -34177,7 +34298,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
-        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
+        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. }
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
@@ -35320,6 +35441,10 @@ fn is_target_filter_parent_target_owner(filter: &TargetFilter) -> bool {
     matches!(filter, TargetFilter::ParentTargetOwner)
 }
 
+fn target_filter_is_controller(filter: &TargetFilter) -> bool {
+    matches!(filter, TargetFilter::Controller)
+}
+
 fn target_filter_is_self_ref(filter: &TargetFilter) -> bool {
     matches!(filter, TargetFilter::SelfRef)
 }
@@ -35574,6 +35699,11 @@ pub enum VoterScope {
     /// graveyard and separate them into two piles. An opponent chooses one of
     /// those piles."). Pile separation only — never a voter set.
     Controller,
+    /// CR 115.1 + CR 701.38c: the controller and the player the ability
+    /// targets each make one choice ("You and target opponent each secretly
+    /// choose 1, 2, or 3" — Expert-Level Safe). A choice, not a vote, so
+    /// "while voting" grants don't apply to it.
+    ControllerAndTargetPlayer,
 }
 
 /// Card-defined: how a completed top-tally vote selects winners among the
@@ -35648,7 +35778,46 @@ pub enum VoteSubject {
     Objects {
         candidate_filter: TargetFilter,
         outcome_template: Box<AbilityDefinition>,
+        /// Whether each voter must cast their vote or may cast none ("votes
+        /// for up to one creature" — Vault 11: Voter's Dilemma).
+        #[serde(default, skip_serializing_if = "BallotObligation::is_required")]
+        ballot: BallotObligation,
     },
+    /// CR 701.38b: vote among players ("votes for a player" / "votes for
+    /// another player"), enumerated at resolution. The tally carries no
+    /// per-choice effect: the instructions that follow read how many votes
+    /// each player received (`QuantityRef::VotesReceived`).
+    Players { eligibility: VotePlayerEligibility },
+}
+
+/// CR 701.38a: Whether a voter must cast the vote an `Effect::Vote` gives
+/// them. Card text can let a voter vote for "up to one" of the choices, in
+/// which case they may cast no vote at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "type")]
+pub enum BallotObligation {
+    /// "votes for a creature": every voter casts their vote.
+    #[default]
+    Required,
+    /// "votes for up to one creature": a voter may decline to vote.
+    Optional,
+}
+
+impl BallotObligation {
+    pub fn is_required(&self) -> bool {
+        matches!(self, BallotObligation::Required)
+    }
+}
+
+/// CR 701.38b: Which players a voter may vote for in a player vote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "type")]
+pub enum VotePlayerEligibility {
+    /// "votes for a player": any player in the game, the voter included.
+    #[default]
+    AnyPlayer,
+    /// "votes for another player": any player other than the voter.
+    OtherThanVoter,
 }
 
 /// Card-defined: whether an `Effect::Vote`'s ballots are public as cast or
@@ -48981,6 +49150,11 @@ pub enum CoinFlipRun {
         /// unit (`{"type":"UntilLoss"}`) reading as the loss-only run.
         #[serde(default, skip_serializing_if = "CoinFlipStop::is_on_loss")]
         stop: CoinFlipStop,
+        /// CR 705.2 + CR 608.2h: "flip a coin N times or until you lose a flip,
+        /// whichever comes first" (Squee's Revenge) — the run also ends once it
+        /// has flipped `limit` coins. Resolved once, when the run starts.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<QuantityExpr>,
     },
 }
 
@@ -49027,14 +49201,16 @@ impl CoinFlipRun {
     pub fn until_loss() -> Self {
         CoinFlipRun::UntilLoss {
             stop: CoinFlipStop::OnLoss,
+            limit: None,
         }
     }
 
-    /// The flip count of an `Exactly` run; `UntilLoss` has no count.
+    /// The flip count of an `Exactly` run, or the most coins a limited
+    /// `UntilLoss` run flips; an unlimited `UntilLoss` run has no count.
     pub fn count_expr(&self) -> Option<&QuantityExpr> {
         match self {
             CoinFlipRun::Exactly { count } => Some(count),
-            CoinFlipRun::UntilLoss { .. } => None,
+            CoinFlipRun::UntilLoss { limit, .. } => limit.as_ref(),
         }
     }
 
@@ -49042,11 +49218,12 @@ impl CoinFlipRun {
     pub fn count_expr_mut(&mut self) -> Option<&mut QuantityExpr> {
         match self {
             CoinFlipRun::Exactly { count } => Some(count),
-            CoinFlipRun::UntilLoss { .. } => None,
+            CoinFlipRun::UntilLoss { limit, .. } => limit.as_mut(),
         }
     }
 
-    /// Visit every quantity expression the run carries (CR 608.2h: the `Exactly` count).
+    /// Visit every quantity expression the run carries (CR 608.2h: the
+    /// `Exactly` count, or the `UntilLoss` limit).
     pub fn for_each_quantity_expr<'a>(&'a self, f: &mut dyn FnMut(&'a QuantityExpr)) {
         if let Some(count) = self.count_expr() {
             f(count);
@@ -56757,7 +56934,9 @@ mod tests {
 
         // The vote-layer use case: rebind the count slot to a typed VoteCount.
         *draw.count_expr_mut().expect("Draw has a count slot") = QuantityExpr::Ref {
-            qty: QuantityRef::VoteCount { choice_index: 0 },
+            qty: QuantityRef::VoteCount {
+                choice_index: Some(0),
+            },
         };
         assert!(draw
             .count_expr()

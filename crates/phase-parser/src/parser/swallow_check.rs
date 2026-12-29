@@ -73,7 +73,7 @@ use crate::types::keywords::{Keyword, WardCost};
 use crate::types::mana::{ManaColor, ManaCost, ManaExpiry, ManaSpellGrant};
 use crate::types::replacements::ReplacementEvent;
 use crate::types::statics::ActivationExemption;
-use crate::types::statics::{CastCostMode, StaticMode};
+use crate::types::statics::{CastCostMode, ExtraVoteObligation, StaticMode};
 use crate::types::triggers::TriggerMode;
 use crate::types::zones::Zone;
 use crate::types::Supertype;
@@ -1813,6 +1813,12 @@ fn static_mode_is_optional_permission(mode: &StaticMode) -> bool {
             // CR 107.4f: "For each {C} in a cost, you may pay 2 life rather than
             // pay that mana." K'rrik class — per-payment substitution is opt-in.
             | StaticMode::PayLifeAsColoredMana { .. }
+            // CR 701.38d: "While voting, you may vote an additional time" — the
+            // voter decides, as they vote, whether to cast the additional vote
+            // (`VoteChoice.optional_votes`, declined with `DecideOptionalEffect`).
+            | StaticMode::GrantsExtraVote {
+                obligation: ExtraVoteObligation::May,
+            }
             // CR 602.5e: "You may activate [abilities] any time you could
             // cast an instant" is an activation-timing permission, not an
             // optional effect to execute during resolution.
@@ -3336,6 +3342,17 @@ fn def_tree_has_apnap_ordering(def: &AbilityDefinition) -> bool {
     if matches!(&*def.effect, Effect::Vote { .. }) {
         return true;
     }
+    // CR 101.4 + CR 103.1: "starting with you and proceeding in the chosen
+    // direction" is carried as the each-player choice's typed order.
+    if matches!(
+        &*def.effect,
+        Effect::EachPlayerCopyChosen {
+            order: crate::types::ability::ChooserOrder::FromControllerInChosenDirection,
+            ..
+        }
+    ) {
+        return true;
+    }
     if let Effect::CreateDelayedTrigger { effect, .. } = &*def.effect {
         if def_tree_has_apnap_ordering(effect) {
             return true;
@@ -4090,14 +4107,14 @@ fn detect_dynamic_qty(
         })
     };
     // CR 705.2: or the resolution's tally of won/lost flips read after the
-    // run (`CoinFlipsWon` / `CoinFlipsLost` — Yusri, Fortune's Flame).
+    // run (`CoinFlips { Won }` / `CoinFlips { Lost }` — Yusri, Fortune's Flame).
     let flip_count_carried = |won: bool| {
         evidence.any_quantity_ref(|qty| {
-            if won {
-                matches!(qty, QuantityRef::CoinFlipsWon)
-            } else {
-                matches!(qty, QuantityRef::CoinFlipsLost)
-            }
+            matches!(
+                qty,
+                QuantityRef::CoinFlips { result: Some(result) }
+                    if *result == crate::types::ability::CoinFlipResult::from_won(won)
+            )
         })
     };
     let names_won = names_flip_quantifier(true);
@@ -7279,6 +7296,32 @@ fn lone_scope_free_top_votes(parsed: &ParsedAbilities) -> Option<(Vec<String>, u
     }
 }
 
+/// CR 701.38a: whether the unit's vote's `Breaker` branch is a no-op — the
+/// choice an unqualified lone threshold sentence leaves unnamed.
+fn lone_top_votes_breaker_does_nothing(parsed: &ParsedAbilities, breaker: u8) -> bool {
+    let mut does_nothing = false;
+    for root in unit_roots(parsed) {
+        let _ = visit_ability_def(root, &mut |effect| {
+            if let Effect::Vote {
+                per_choice_effect,
+                tally_mode:
+                    VoteTally::TopVotes {
+                        tie: TieResolution::Breaker(index),
+                    },
+                ..
+            } = effect
+            {
+                does_nothing |= *index == breaker
+                    && per_choice_effect
+                        .get(usize::from(breaker))
+                        .is_some_and(|branch| matches!(*branch.effect, Effect::NoOp));
+            }
+            ControlFlow::Continue(())
+        });
+    }
+    does_nothing
+}
+
 /// Whether a threshold sentence carries the "or the vote is tied" qualifier.
 enum ThresholdKind {
     Plain,
@@ -7351,7 +7394,17 @@ fn strip_represented_vote_threshold_sentences(stripped: &str, parsed: &ParsedAbi
             ThresholdKind::Plain => None,
         })
         .collect();
-    let tie_matches_carrier = tie_breakers == [breaker_choice.as_str()];
+    // CR 701.38a: the tie goes to the choice the "or the vote is tied"
+    // sentence names — or, when no sentence carries that qualifier (Trial of
+    // a Time Lord IV: "If guilty gets more votes, …"), to a choice no sentence
+    // names, whose branch does nothing: a tie (or the other choice winning)
+    // then has no effect, exactly as written.
+    let tie_matches_carrier = tie_breakers == [breaker_choice.as_str()]
+        || (tie_breakers.is_empty()
+            && !thresholds
+                .iter()
+                .any(|(choice, _)| choice == breaker_choice)
+            && lone_top_votes_breaker_does_nothing(parsed, breaker));
     let each_choice_named_once = thresholds.iter().enumerate().all(|(index, (choice, _))| {
         !thresholds[..index]
             .iter()
@@ -9145,7 +9198,7 @@ mod tests {
     use crate::types::identifiers::TrackedSetId;
     use crate::types::keywords::{Keyword, WardCost};
     use crate::types::mana::{ManaCost, ManaSpellGrant};
-    use crate::types::statics::StaticMode;
+    use crate::types::statics::{ExtraVoteObligation, StaticMode};
     use crate::types::triggers::TriggerMode;
     use crate::types::zones::Zone;
     use std::collections::BTreeSet; // the non-phrase set-equality guard
@@ -12557,8 +12610,8 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
     }
 
     #[test]
-    fn apnap_protection_racket_reports_turn_order_as_swallowed() {
-        use crate::types::ability::PlayerFilter;
+    fn apnap_protection_racket_carries_turn_order() {
+        use crate::types::ability::{ControllerRef, PlayerFilter, TurnOrderAnchor};
 
         let parsed = parse_named(
             "At the beginning of your upkeep, repeat the following process for each opponent in turn order. Reveal the top card of your library. That player may pay life equal to that card's mana value. If they do, exile that card. Otherwise, put it into your hand.",
@@ -12579,31 +12632,32 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             Some(PlayerFilter::Opponent),
             "repeat-for-each-opponent-in-turn-order must stamp player_scope = Opponent"
         );
-
-        // KNOWN GAP, pinned deliberately — and this test is why `APNAP` never fired once
-        // across 35,396 faces.
-        //
-        // The assertion directly above is the whole problem: `player_scope = Opponent` is
-        // the ONLY thing this card's "in turn order" clause leaves behind. That says WHO
-        // acts. It says nothing about the ORDER they act in, which is the sole subject of
-        // CR 101.4. The ordering fact is dropped.
-        //
-        // The old evidence check listed `"player_scope":` among its APNAP markers, so a
-        // card reading "...for each opponent IN TURN ORDER" parsed `player_scope` FROM THE
-        // VERY CLAUSE that raises the expectation, and the detector excused itself. The
-        // evidence was implied by the expectation — vacuous by construction — and this
-        // test asserted that vacuity was correct. It passed for exactly the reason the
-        // detector was broken.
-        //
-        // Typed evidence for CR 101.4 is `starting_with` (on `AbilityDefinition` or
-        // `Effect::Vote`), and this card has neither. Flip this when the turn-order
-        // iteration is given a typed ordering carrier; until then it is a tripwire.
+        // CR 101.4: `player_scope` says WHO acts; "in turn order" says in what
+        // ORDER, starting with the active player — carried as the typed anchor,
+        // which is the evidence the APNAP detector reads.
+        assert_eq!(
+            execute.starting_with,
+            Some(TurnOrderAnchor::Player(ControllerRef::ActivePlayer))
+        );
         assert!(
-            has_swallowed_detector(&parsed, "APNAP"),
-            "player_scope says WHO, not in what ORDER: the turn-order fact is swallowed. \
-             Warnings: {:?}",
+            !has_swallowed_detector(&parsed, "APNAP"),
+            "the turn order is carried. Warnings: {:?}",
             parsed.parse_warnings
         );
+    }
+
+    /// A per-player instruction with no printed order carries no anchor, so
+    /// a process that names "turn order" only through `player_scope` still
+    /// cannot excuse the APNAP detector.
+    #[test]
+    fn repeat_process_without_turn_order_carries_no_anchor() {
+        let parsed = parse_named(
+            "At the beginning of your upkeep, repeat the following process for each opponent. Reveal the top card of your library. That player may pay life equal to that card's mana value. If they do, exile that card. Otherwise, put it into your hand.",
+            "Protection Racket Variant",
+            &["Enchantment"],
+        );
+        let execute = parsed.triggers[0].execute.as_ref().expect("execute");
+        assert_eq!(execute.starting_with, None);
     }
 
     #[test]
@@ -15060,21 +15114,16 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
         );
     }
 
-    /// CR 701.38d is a TIMING rule for a player who already has multiple votes
-    /// ("those votes all happen at the same time the player would otherwise have
-    /// voted") — it does NOT make the printed "While voting, you may vote an
-    /// additional time." optional. The runtime forces every allocated ballot:
-    /// `game/effects/vote.rs`'s `votes_per_session_for` allocates `1 + extras`
-    /// at vote-session start, and `engine_resolution_choices.rs`'s
-    /// `append_vote_ballot_and_advance` re-opens `WaitingFor::VoteChoice` for
-    /// the same player whenever `remaining_votes > 1` — no action declines an
-    /// allocated extra vote. The printed "you may" is therefore not represented,
-    /// so the Optional_YouMay warning must survive (red-honest). Both printed
-    /// carriers are pinned: Ballot Broker (the vote static alone) and The
-    /// Valeyard (the vote static beside its unrelated villainous-choice
-    /// sibling).
+    /// CR 701.38d: "While voting, you may vote an additional time." is an
+    /// optional additional vote: the static carries `ExtraVoteObligation::May`,
+    /// and the vote session lets the voter decline it
+    /// (`VoteChoice.optional_votes`), so the printed "you may" is represented
+    /// and raises no Optional_YouMay warning. Both printed carriers are pinned:
+    /// Ballot Broker (the vote static alone) and The Valeyard (the vote static
+    /// beside its unrelated villainous-choice sibling). Control: the mandatory
+    /// form ("you get an additional vote") carries `Must`.
     #[test]
-    fn grants_extra_vote_stays_red_until_the_vote_session_can_decline() {
+    fn grants_extra_vote_may_form_is_a_declinable_permission() {
         let ballot_broker = parse_named(
             "While voting, you may vote an additional time. (The votes can be for different \
              choices or for the same choice.)",
@@ -15082,10 +15131,10 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             &["Creature"],
         );
         assert!(
-            ballot_broker
-                .statics
-                .iter()
-                .any(|s| matches!(s.mode, StaticMode::GrantsExtraVote)),
+            ballot_broker.statics.iter().any(|s| s.mode
+                == StaticMode::GrantsExtraVote {
+                    obligation: ExtraVoteObligation::May
+                }),
             "reach: Ballot Broker's static must parse as GrantsExtraVote, got {:#?}",
             ballot_broker.statics
         );
@@ -15094,9 +15143,8 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             "reach: Ballot Broker must parse with zero Unimplemented: {ballot_broker:#?}"
         );
         assert!(
-            has_swallowed_detector(&ballot_broker, "Optional_YouMay"),
-            "the extra ballot is forced, not offered — the printed 'you may' has no decline \
-             path and must stay red: {:?}",
+            !has_swallowed_detector(&ballot_broker, "Optional_YouMay"),
+            "the declinable extra ballot represents the printed 'you may': {:?}",
             ballot_broker.parse_warnings
         );
 
@@ -15110,10 +15158,10 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             &["Artifact", "Creature"],
         );
         assert!(
-            representative
-                .statics
-                .iter()
-                .any(|s| matches!(s.mode, StaticMode::GrantsExtraVote)),
+            representative.statics.iter().any(|s| s.mode
+                == StaticMode::GrantsExtraVote {
+                    obligation: ExtraVoteObligation::Must
+                }),
             "Brago's Representative's static must parse as GrantsExtraVote, got {:#?}",
             representative.statics
         );
@@ -15128,10 +15176,10 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             &["Creature"],
         );
         assert!(
-            valeyard
-                .statics
-                .iter()
-                .any(|s| matches!(s.mode, StaticMode::GrantsExtraVote)),
+            valeyard.statics.iter().any(|s| s.mode
+                == StaticMode::GrantsExtraVote {
+                    obligation: ExtraVoteObligation::May
+                }),
             "reach: The Valeyard's vote static must parse as GrantsExtraVote, got {:#?}",
             valeyard.statics
         );
@@ -15140,19 +15188,18 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             "reach: The Valeyard must parse with zero Unimplemented: {valeyard:#?}"
         );
         assert!(
-            has_swallowed_detector(&valeyard, "Optional_YouMay"),
-            "the extra ballot is forced, not offered — the printed 'you may' has no decline \
-             path and must stay red: {:?}",
+            !has_swallowed_detector(&valeyard, "Optional_YouMay"),
+            "the declinable extra ballot represents the printed 'you may': {:?}",
             valeyard.parse_warnings
         );
     }
 
-    /// Hostile sibling of `grants_extra_vote_stays_red_until_the_vote_session_can_decline`:
-    /// the same vote-family carrier shape with the sibling mode
+    /// Hostile sibling of `grants_extra_vote_may_form_is_a_declinable_permission`:
+    /// the same vote-family carrier shape with only the sibling mode
     /// (`GrantsExtraVillainousChoice`) and the printed vote "you may" — the
-    /// villainous-choice mode is a CR 701.55 replacement, and the vote mode is a
-    /// forced-allocation static with no decline path, so neither is a CR 701.38d
-    /// "you may" permission and the unrepresented "you may" must still warn.
+    /// villainous-choice mode is a CR 701.55 replacement, not a CR 701.38d "you
+    /// may" permission, and no vote static carries the printed "you may", so the
+    /// unrepresented "you may" must still warn.
     #[test]
     fn grants_extra_villainous_choice_is_not_an_optional_permission() {
         let hostile = parsed_with_statics(vec![StaticDefinition::new(
@@ -15170,9 +15217,13 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             "reach: the villainous-choice static must be present"
         );
         assert!(
-            !super::static_mode_is_optional_permission(&StaticMode::GrantsExtraVote),
-            "red-honesty control: the vote static is not a permission — the runtime forces \
-             every allocated ballot, so the printed 'you may' has no decline path"
+            super::static_mode_is_optional_permission(&StaticMode::GrantsExtraVote {
+                obligation: ExtraVoteObligation::May
+            }) && !super::static_mode_is_optional_permission(&StaticMode::GrantsExtraVote {
+                obligation: ExtraVoteObligation::Must
+            }),
+            "control: only the declinable vote static is a permission, and this unit holds \
+             neither, so its printed vote 'you may' stays unrepresented"
         );
         assert!(
             !super::static_mode_is_optional_permission(&StaticMode::GrantsExtraVillainousChoice),
@@ -18459,19 +18510,22 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
     /// card-wide suppression actually broke: a single unparseable line silenced every
     /// detector on the whole card (measured: 2,563 faces).
     ///
-    /// Line 0 is unsupported. Line 1 is Protection Racket's upkeep trigger, which
-    /// parses cleanly and drops its "in turn order" clause (CR 101.4). The audit must
-    /// still report line 1.
+    /// Line 0 is unsupported. Line 1 ("Creatures you control can't block this
+    /// turn.") parses cleanly into a static and drops its "this turn" duration.
+    /// The audit must still report line 1.
     ///
     /// REVERT DISCRIMINATOR: in `check_swallowed_clauses`, pass the card-wide `result`
     /// instead of the unit-scoped `scoped` to `any_ability_has_unimplemented` (i.e.
     /// restore the card-wide rule) and line 0's `Unimplemented` suppresses line 1 —
-    /// the `APNAP` assertion below goes red. Watched fail→pass.
+    /// the `Duration_ThisTurn` assertion below goes red.
+    ///
+    /// (Protection Racket's upkeep trigger served as line 1 until its "in turn
+    /// order" clause was carried as a typed turn-order anchor.)
     #[test]
     fn unsupported_unit_does_not_suppress_the_audit_of_a_sibling_unit() {
         let parsed = parse_named(
             "Whenever this enchantment untaps, chronoshift the aetheric weave.\n\
-             At the beginning of your upkeep, repeat the following process for each opponent in turn order. Reveal the top card of your library. That player may pay life equal to that card's mana value. If they do, exile that card. Otherwise, put it into your hand.",
+             Creatures you control can't block this turn.",
             "Synthetic Mixed-Support Card",
             &["Enchantment"],
         );
@@ -18494,37 +18548,15 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
         // REACH GUARD 2 (non-vacuity): the sibling must have REACHED expectation
         // comparison — it parsed, so its warning cannot be an artifact of its own failure.
         assert!(
-            parsed
-                .triggers
-                .iter()
-                .filter_map(|trigger| trigger.execute.as_ref())
-                .any(|execute| !def_tree_has_unimplemented(execute)),
-            "the Protection Racket upkeep trigger must parse without Unimplemented"
+            !parsed.statics.is_empty(),
+            "the can't-block line must parse into a static"
         );
 
         // THE CLAIM: the supported sibling is still audited even though line 0 is
         // unsupported. Card-wide suppression would silence exactly this.
         assert!(
-            has_swallowed_detector(&parsed, "APNAP"),
+            has_swallowed_detector(&parsed, "Duration_ThisTurn"),
             "the unsupported line 0 must NOT suppress the swallowed-clause audit of line 1"
-        );
-
-        // ...and the diagnostic is attributed to the line that raised it, not to line 0.
-        let apnap_line = parsed
-            .parse_warnings
-            .iter()
-            .find_map(|warning| match warning {
-                OracleDiagnostic::SwallowedClause {
-                    detector,
-                    line_index,
-                    ..
-                } if detector == "APNAP" => Some(*line_index),
-                _ => None,
-            })
-            .expect("APNAP diagnostic must exist");
-        assert_eq!(
-            apnap_line, 1,
-            "the swallowed clause belongs to line 1 (the trigger), not to the unsupported line 0"
         );
     }
 
@@ -22856,18 +22888,54 @@ mod name_flip_vote_exemption_tests {
         }
     }
 
-    /// Trial of a Time Lord's only threshold sentence names no tie outcome, so
-    /// the strip finds no breaker clause and the sentence keeps reporting even
-    /// though its branch-headed scope passes the carrier gate.
+    /// Trial of a Time Lord's only threshold sentence names no tie outcome: the
+    /// tie goes to the unnamed choice, whose branch does nothing, so the
+    /// sentence is represented (the engine plays both outcomes in
+    /// mf_cobertura_20261228_jog28).
     #[test]
-    fn vote_with_only_an_unqualified_threshold_keeps_warning() {
+    fn vote_with_only_an_unqualified_threshold_is_represented() {
         let parsed = parse(&TRIAL_OF_A_TIME_LORD);
         assert!(audit_ran(&parsed));
         assert!(
             has_top_votes_vote(&parsed),
             "Trial of a Time Lord: no TopVotes vote"
         );
-        assert!(warns(&parsed, "Condition_If"));
+        assert!(
+            !warns(&parsed, "Condition_If"),
+            "{:?}",
+            parsed.parse_warnings
+        );
+        assert!(!warns(&parsed, "APNAP"), "{:?}", parsed.parse_warnings);
+    }
+
+    /// SYNTHETIC. Nearest printed card: Trial of a Time Lord; differs by its
+    /// unnamed choice's branch doing something, so a tie would not be "no
+    /// effect" and the lone unqualified sentence keeps reporting.
+    #[test]
+    fn unqualified_threshold_with_an_acting_tie_branch_keeps_warning() {
+        let mut parsed = parse(&TRIAL_OF_A_TIME_LORD);
+        let mut changed = false;
+        for trigger in &mut parsed.triggers {
+            let Some(execute) = trigger.execute.as_deref_mut() else {
+                continue;
+            };
+            if let Effect::Vote {
+                per_choice_effect, ..
+            } = &mut *execute.effect
+            {
+                *per_choice_effect[0].effect = Effect::Draw {
+                    count: QuantityExpr::Fixed { value: 1 },
+                    target: TargetFilter::Controller,
+                };
+                changed = true;
+            }
+        }
+        assert!(changed, "fixture lost its vote");
+        let unit = "if guilty gets more votes, the owner of each card exiled with this saga puts that card on the bottom of their library.";
+        assert_eq!(
+            strip_represented_vote_threshold_sentences(unit, &parsed),
+            unit
+        );
     }
 
     /// Plea's vote line as the unit text the audit would hand the strip (lower
@@ -23036,8 +23104,8 @@ mod name_flip_vote_exemption_tests {
     /// Mutalith Vortex Beast's "for each flip you win / lose" are carried by the
     /// per-flip branches of its one-coin-per-opponent flip, so neither reports.
     /// A lost-flip count after an N-coin run is carried by its repeat over the
-    /// run's lost flips (`QuantityRef::CoinFlipsLost`, CR 705.2), exactly as the
-    /// won-flip count is carried by `CoinFlipsWon`. Ral Zarek's "for each coin
+    /// run's lost flips (`QuantityRef::CoinFlips { Lost }`, CR 705.2), exactly as the
+    /// won-flip count is carried by `CoinFlips { Won }`. Ral Zarek's "for each coin
     /// that comes up heads" is the run's heads count (CR 705.2), so it is
     /// carried and does not report.
     #[test]
@@ -23070,7 +23138,9 @@ mod name_flip_vote_exemption_tests {
                     && matches!(
                         def.repeat_for,
                         Some(QuantityExpr::Ref {
-                            qty: QuantityRef::CoinFlipsLost
+                            qty: QuantityRef::CoinFlips {
+                                result: Some(crate::types::ability::CoinFlipResult::Lost)
+                            }
                         })
                     )
             }),

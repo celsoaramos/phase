@@ -3691,6 +3691,7 @@ fn player_filter_contains_input(
         PlayerFilter::Controller
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::HasLostTheGame
@@ -3710,6 +3711,7 @@ fn player_filter_contains_input(
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
         | PlayerFilter::VotedFor { .. }
+        | PlayerFilter::VotedRelativeToController { .. }
         | PlayerFilter::ParentObjectTargetController
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::ParentObjectTargetOwner
@@ -3991,8 +3993,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
-        | QuantityRef::CoinFlipsWon
-        | QuantityRef::CoinFlipsLost
+        | QuantityRef::CoinFlips { .. }
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
@@ -4035,7 +4036,8 @@ fn quantity_ref_contains_input(
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
-        | QuantityRef::VoteCount { .. } => false,
+        | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. } => false,
     }
 }
 

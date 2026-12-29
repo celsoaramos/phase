@@ -3169,7 +3169,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. }
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
@@ -3212,7 +3212,8 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
-        | QuantityRef::VoteCount { .. } => false,
+        | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. } => false,
     }
 }
 
@@ -3293,6 +3294,7 @@ fn player_filter_uses_filter_prop(
         PlayerFilter::Controller
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::HasLostTheGame
@@ -3312,6 +3314,7 @@ fn player_filter_uses_filter_prop(
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
         | PlayerFilter::VotedFor { .. }
+        | PlayerFilter::VotedRelativeToController { .. }
         | PlayerFilter::ParentObjectTargetController
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::GrantingObjectCaster
@@ -17756,8 +17759,27 @@ fn activated_pile_ir(text: &str, ctx: &ParseContext) -> Option<AbilityIr> {
     })
 }
 
+/// CR 701.38 + CR 608.2c: a vote or secret-choice block is one effect on an
+/// activated ability too ("{1}, {T}: You and target opponent each secretly
+/// choose 1, 2, or 3. … If they match, … Otherwise, …" — Expert-Level Safe),
+/// as on the spell and trigger paths.
+fn activated_vote_ir(text: &str, ctx: &ParseContext) -> Option<AbilityIr> {
+    let vote = crate::parser::oracle_vote::parse_vote_block_ir(text, AbilityKind::Activated, ctx)?;
+    Some(AbilityIr {
+        source_text: text.to_string(),
+        body: vote.effect_chain(AbilityKind::Activated),
+        shell: AbilityShellIr::default(),
+        die_results: vec![],
+        root_transforms: vec![],
+        modal: None,
+    })
+}
+
 fn parse_activated_effect_ir(text: &str, ctx: &mut ParseContext) -> AbilityIr {
     if let Some(ir) = activated_pile_ir(text, ctx) {
+        return ir;
+    }
+    if let Some(ir) = activated_vote_ir(text, ctx) {
         return ir;
     }
     ctx.resolved_chain_root = ctx.activated_chain_root;
@@ -18129,6 +18151,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                 subject: VoteSubject::Objects {
                     candidate_filter: TargetFilter::Any,
                     outcome_template: Box::new(failure()),
+                    ballot: Default::default(),
                 },
                 visibility: VoteVisibility::Open,
             },
@@ -18188,6 +18211,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                 subject: VoteSubject::Objects {
                     candidate_filter: TargetFilter::Any,
                     outcome_template: Box::new(clean()),
+                    ballot: Default::default(),
                 },
                 visibility: VoteVisibility::Open,
             },
@@ -18225,6 +18249,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                 subject: VoteSubject::Objects {
                     candidate_filter: TargetFilter::Any,
                     outcome_template: payload("vote_outcome"),
+                    ballot: Default::default(),
                 },
                 visibility: VoteVisibility::Open,
             },

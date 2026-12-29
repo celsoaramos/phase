@@ -1939,8 +1939,14 @@ fn bind_that_many_to_chosen_number(def: &mut AbilityDefinition, prev: Option<&Ab
         Effect::Mill { count, .. } | Effect::Draw { count, .. } => Some(count),
         // CR 705.1: "choose a number between 1 and 5. Flip that many coins"
         // (Yusri, Fortune's Flame) flips the number just chosen.
+        // CR 705.2: "choose a number. Flip a coin that many times or until you
+        // lose a flip" (Squee's Revenge) caps the run at the number chosen.
         Effect::FlipCoins {
-            flips: crate::types::ability::CoinFlipRun::Exactly { count },
+            flips:
+                crate::types::ability::CoinFlipRun::Exactly { count }
+                | crate::types::ability::CoinFlipRun::UntilLoss {
+                    limit: Some(count), ..
+                },
             ..
         } => Some(count),
         other => scalar_amount_mut(other),
@@ -6357,6 +6363,8 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // CR 608.2c + CR 608.2d: "it" after a one-object choice reads the tracked
     // set the choice published, not an announced parent target.
     bind_single_object_choice_anaphor(&mut result);
+    // CR 701.50c: several announced targets that connive do so one at a time.
+    connive_each_announced_target_in_turn(&mut result);
     // CR 608.2c + CR 613.1f: persist a standalone "choose a [type] card exiled
     // with ~" pick as the host's last chosen card (Koh, the Face Stealer).
     append_remember_card_to_standalone_exiled_choice(&mut result);
@@ -6925,6 +6933,83 @@ fn bind_single_object_choice_anaphor(def: &mut AbilityDefinition) {
         {
             super::rewrite_parent_targets_to_tracked_set(&mut sub.effect, false);
         }
+        node = sub;
+    }
+}
+
+/// Whether a target announcement can name more than one object.
+fn announces_several_targets(spec: &crate::types::ability::MultiTargetSpec) -> bool {
+    !matches!(spec.max, Some(QuantityExpr::Fixed { value }) if value <= 1)
+}
+
+/// CR 701.50c: "If multiple permanents are instructed to connive at the same
+/// time, the first player in APNAP order who controls ... one or more of those
+/// permanents chooses one of them and it connives. Then this process is
+/// repeated for each remaining instruction to connive." An instruction that
+/// makes several announced targets connive ("Each of X target creatures you
+/// control connive" — Change of Plans; "Choose two target creatures you
+/// control. Each of them connives.") is therefore one connive per target, in
+/// turn: the connive iterates the announced targets, each repetition binding
+/// one of them (`ObjectCount { ParentTarget }`, the "for each of them" loop),
+/// and the runtime asks for the order between them. A connive that announces
+/// its own targets first hands the announcement to a `TargetOnly` head, as the
+/// separate "Choose two target creatures" sentence does, so the loop reads
+/// those targets as its members.
+fn connive_each_announced_target_in_turn(def: &mut AbilityDefinition) {
+    let mut node = def;
+    let mut announced_several = false;
+    loop {
+        let own_announcement = node
+            .multi_target
+            .as_ref()
+            .is_some_and(announces_several_targets);
+        let connive_target = match &*node.effect {
+            Effect::Connive { target, .. } => Some(target.clone()),
+            _ => None,
+        };
+        let iterates = node.repeat_for.is_none()
+            && match &connive_target {
+                Some(TargetFilter::ParentTarget) => announced_several,
+                Some(TargetFilter::Typed(_)) => own_announcement,
+                _ => false,
+            };
+        if iterates {
+            if let Some(declared @ TargetFilter::Typed(_)) = connive_target {
+                // The announcing node keeps everything that belongs to the
+                // ability as a whole (cost, X, prompts, condition); only the
+                // connive moves below it.
+                let Effect::Connive { count, .. } =
+                    std::mem::replace(&mut *node.effect, Effect::TargetOnly { target: declared })
+                else {
+                    unreachable!("matched a connive above");
+                };
+                let mut connive = AbilityDefinition::new(
+                    node.kind,
+                    Effect::Connive {
+                        target: TargetFilter::ParentTarget,
+                        count,
+                    },
+                );
+                connive.sub_ability = node.sub_ability.take();
+                node.sub_ability = Some(Box::new(connive));
+                node = node.sub_ability.as_deref_mut().expect("just installed");
+                announced_several = true;
+            }
+            node.repeat_for = Some(QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::ParentTarget,
+                },
+            });
+        }
+        if node.multi_target.is_some() {
+            announced_several = node
+                .multi_target
+                .as_ref()
+                .is_some_and(announces_several_targets);
+        }
+        let Some(sub) = node.sub_ability.as_deref_mut() else {
+            return;
+        };
         node = sub;
     }
 }

@@ -1024,6 +1024,8 @@ pub(super) fn enforce_per_opponent_choice_tail(ir: &mut EffectChainIr) {
                 copy_modifications,
                 scale: None,
                 choose_scope: CopyChooseScope::Any,
+                order: crate::types::ability::ChooserOrder::Apnap,
+                outcome: crate::types::ability::ChosenObjectOutcome::Copy,
             });
             clause.player_scope = Some(PlayerFilter::Controller);
         }
@@ -1424,6 +1426,7 @@ mod tests {
             copy_modifications,
             scale: None,
             choose_scope: CopyChooseScope::Any,
+            ..
         } = &tail.parsed.effect
         else {
             panic!("the controller's copy pick: {:?}", tail.parsed.effect);

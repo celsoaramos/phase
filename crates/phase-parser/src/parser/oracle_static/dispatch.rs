@@ -10,7 +10,7 @@ use super::{
 };
 use crate::parser::oracle_nom::target::{controller_phrase_among, ControllerPhrase};
 use crate::types::ability::{CardPlayMode, Designation};
-use crate::types::statics::ProhibitionScope;
+use crate::types::statics::{ExtraVoteObligation, ProhibitionScope};
 use nom::combinator::peek;
 
 /// CR 604.1 + CR 607.2e: routing gate for "Note the [property] of each
@@ -1843,25 +1843,30 @@ pub(crate) fn parse_static_line_inner(
         // The optional comma after "while voting" is a single `opt` axis rather
         // than two flat full-sentence permutations (CLAUDE.md: compose
         // combinators, don't enumerate permutations).
-        let res: nom::IResult<&str, (), OracleError<'_>> = nom::combinator::value(
-            (),
-            (
-                nom::bytes::complete::tag("while voting"),
-                nom::combinator::opt(nom::bytes::complete::tag(",")),
-                // "you get an additional vote" (Brago's Representative) is the
-                // mandatory form: the runtime casts every allocated ballot, so
-                // it reads exactly; the "you may" form's decline is not modeled
-                // and stays flagged by the swallow check.
+        let res: nom::IResult<&str, ExtraVoteObligation, OracleError<'_>> =
+            nom::sequence::preceded(
+                (
+                    nom::bytes::complete::tag("while voting"),
+                    nom::combinator::opt(nom::bytes::complete::tag(",")),
+                ),
+                // CR 701.38d: "you may vote an additional time" lets the voter
+                // decline the additional vote; "you get an additional vote"
+                // (Brago's Representative) always casts it.
                 nom::branch::alt((
-                    nom::bytes::complete::tag(" you may vote an additional time"),
-                    nom::bytes::complete::tag(" you get an additional vote"),
+                    nom::combinator::value(
+                        ExtraVoteObligation::May,
+                        nom::bytes::complete::tag(" you may vote an additional time"),
+                    ),
+                    nom::combinator::value(
+                        ExtraVoteObligation::Must,
+                        nom::bytes::complete::tag(" you get an additional vote"),
+                    ),
                 )),
-            ),
-        )
-        .parse(lower_trim);
-        if res.is_ok() {
+            )
+            .parse(lower_trim);
+        if let Ok((_, obligation)) = res {
             return Some(
-                StaticDefinition::new(StaticMode::GrantsExtraVote)
+                StaticDefinition::new(StaticMode::GrantsExtraVote { obligation })
                     .affected(TargetFilter::Player)
                     .description(text.to_string()),
             );

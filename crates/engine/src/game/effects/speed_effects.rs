@@ -23,6 +23,8 @@ pub(crate) fn players_for_filter(
             .filter(|player| !player.is_eliminated && player.id != controller)
             .map(|player| player.id)
             .collect(),
+        // CR 102.1: the player whose turn it is.
+        PlayerFilter::ActivePlayer => vec![state.active_player],
         PlayerFilter::DefendingPlayer => {
             crate::game::targeting::resolve_event_context_target_for_event_or_state(
                 state,
@@ -280,6 +282,23 @@ pub(crate) fn players_for_filter(
                 .map(|player| player.id)
                 .collect()
         }
+        // CR 701.38 + CR 603.2: each player in `relation` whose ballots in the
+        // vote that triggered this ability share (or don't share) a choice with
+        // the controller's ballots.
+        PlayerFilter::VotedRelativeToController {
+            relation,
+            agreement,
+        } => state
+            .players
+            .iter()
+            .filter(|player| !player.is_eliminated)
+            .filter(|player| {
+                crate::game::quantity::voted_relative_to_controller(
+                    state, player.id, controller, *relation, *agreement,
+                )
+            })
+            .map(|player| player.id)
+            .collect(),
         // CR 608.2c + CR 701.38: Players who cast a vote for the recorded
         // choice index in the most recent vote within the current top-level
         // resolution. Read directly off the transient ballot ledger.

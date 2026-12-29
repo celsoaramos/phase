@@ -2389,7 +2389,13 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::DistinctCounterKindsAmong { filter } => {
             format!("# of counter kinds among {}", fmt_target(filter))
         }
-        QuantityRef::VoteCount { choice_index } => format!("# of votes for choice {choice_index}"),
+        QuantityRef::VoteCount {
+            choice_index: Some(choice_index),
+        } => format!("# of votes for choice {choice_index}"),
+        QuantityRef::VoteCount { choice_index: None } => "# of votes cast".to_string(),
+        QuantityRef::VotesReceived { player } => {
+            format!("# of votes received ({})", fmt_player_scope(player))
+        }
         QuantityRef::PreviousEffectAmount { channel, aggregate } => match (channel, aggregate) {
             // Byte-identical to the pre-change string, so no existing card's
             // coverage signature moves. Must stay FIRST: the Excess-channel
@@ -2415,8 +2421,11 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         },
         QuantityRef::PreviousEffectCount => "count from preceding effect".into(),
         QuantityRef::DieRollResults { .. } => "die results rolled this way".into(),
-        QuantityRef::CoinFlipsWon => "coin flips won this way".into(),
-        QuantityRef::CoinFlipsLost => "coin flips lost this way".into(),
+        QuantityRef::CoinFlips { result } => match result {
+            Some(crate::types::ability::CoinFlipResult::Won) => "coin flips won this way".into(),
+            Some(crate::types::ability::CoinFlipResult::Lost) => "coin flips lost this way".into(),
+            None => "coin flips this way".into(),
+        },
         QuantityRef::TrackedSetSize => "cards moved".into(),
         QuantityRef::FilteredTrackedSetSize { filter, .. } => {
             format!("filtered tracked set ({})", fmt_target(filter))
@@ -2767,6 +2776,7 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
         PlayerFilter::Controller => "you",
         PlayerFilter::Opponent => "each opponent",
         PlayerFilter::DefendingPlayer => "defending player",
+        PlayerFilter::ActivePlayer => "the player whose turn it is",
         PlayerFilter::OpponentLostLife => "each opponent who lost life this turn",
         PlayerFilter::OpponentGainedLife => "each opponent who gained life this turn",
         PlayerFilter::HasLostTheGame => "each player who has lost the game",
@@ -2917,6 +2927,12 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
         // CR 701.38: distinct ballots are distinct predicates.
         PlayerFilter::VotedFor { choice_index } => {
             return format!("each player who voted for choice {choice_index}");
+        }
+        PlayerFilter::VotedRelativeToController {
+            relation,
+            agreement,
+        } => {
+            return format!("each {relation:?} player whose votes are {agreement:?} with yours");
         }
         PlayerFilter::ParentObjectTargetController => "the parent target's controller",
         // CR 607.2d: the slot index selects WHICH stored choice is read.
@@ -4689,8 +4705,11 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 }
             };
             match flips {
-                CoinFlipRun::UntilLoss { .. } => {
+                CoinFlipRun::UntilLoss { limit, .. } => {
                     d.push(("mode".into(), "until lose".into()));
+                    if let Some(limit) = limit {
+                        d.push(("at most".into(), format!("{limit:?}")));
+                    }
                     push_flipper(&mut d);
                 }
                 CoinFlipRun::Exactly { count } => {
@@ -5197,8 +5216,12 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             target,
             grant_extra_turn_after,
             window,
+            controller,
         } => {
             d.push(("player".into(), fmt_target(target)));
+            if !matches!(controller, TargetFilter::Controller) {
+                d.push(("controller".into(), fmt_target(controller)));
+            }
             if *grant_extra_turn_after {
                 d.push(("extra turn after".into(), "yes".into()));
             }
@@ -13393,7 +13416,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::Speed { .. }
@@ -13450,7 +13473,8 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::DistinctColorsAmong { .. }
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::TargetCount { .. }
-        | QuantityRef::VoteCount { .. } => Handled,
+        | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. } => Handled,
     }
 }
 
@@ -14039,11 +14063,11 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         }
         QuantityRef::DistinctCounterKindsAmong { .. } => ("DistinctCounterKindsAmong", Handled),
         QuantityRef::VoteCount { .. } => ("VoteCount", Handled),
+        QuantityRef::VotesReceived { .. } => ("VotesReceived", Handled),
         QuantityRef::PreviousEffectAmount { .. } => ("PreviousEffectAmount", Handled),
         QuantityRef::PreviousEffectCount => ("PreviousEffectCount", Handled),
         QuantityRef::DieRollResults { .. } => ("DieRollResults", Handled),
-        QuantityRef::CoinFlipsWon => ("CoinFlipsWon", Handled),
-        QuantityRef::CoinFlipsLost => ("CoinFlipsLost", Handled),
+        QuantityRef::CoinFlips { .. } => ("CoinFlips", Handled),
         QuantityRef::TrackedSetSize => ("TrackedSetSize", Handled),
         QuantityRef::FilteredTrackedSetSize { .. } => ("FilteredTrackedSetSize", Handled),
         QuantityRef::ExiledFromHandThisResolution => ("ExiledFromHandThisResolution", Handled),
@@ -14211,6 +14235,7 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
         ),
         PlayerFilter::Opponent => ("Opponent", Handled),
         PlayerFilter::DefendingPlayer => ("DefendingPlayer", Handled),
+        PlayerFilter::ActivePlayer => ("ActivePlayer", Handled),
         PlayerFilter::OpponentLostLife => ("OpponentLostLife", Handled),
         PlayerFilter::OpponentGainedLife => ("OpponentGainedLife", Handled),
         PlayerFilter::HasLostTheGame => ("HasLostTheGame", Handled),
@@ -14246,6 +14271,7 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
             ("OpponentOfTriggeringPlayerNotAttacked", Handled)
         }
         PlayerFilter::VotedFor { .. } => ("VotedFor", Handled),
+        PlayerFilter::VotedRelativeToController { .. } => ("VotedRelativeToController", Handled),
         PlayerFilter::ParentObjectTargetController => ("ParentObjectTargetController", Handled),
         // Resolved by `choose_one_of::choosing_players` (chosen-player / parent
         // target owner anchors for villainous-choice choosers).
@@ -25816,6 +25842,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                     subject: VoteSubject::Objects {
                         candidate_filter: TargetFilter::Any,
                         outcome_template: payload("vote_object_outcome"),
+                        ballot: Default::default(),
                     },
                     visibility: VoteVisibility::Open,
                 },

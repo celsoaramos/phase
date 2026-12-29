@@ -2142,10 +2142,21 @@ pub fn candidate_actions_broad_with_probe(
             actor,
             player,
             candidate_objects,
+            remaining_votes,
+            optional_votes,
             ..
         } => {
             let actor = actor.resolve(*player);
-            if candidate_objects.is_empty() {
+            // CR 701.38d: once only optional votes remain, declining them is
+            // legal too.
+            let decline = (*optional_votes >= *remaining_votes).then(|| {
+                candidate(
+                    GameAction::DecideOptionalEffect { accept: false },
+                    TacticalClass::Selection,
+                    Some(actor),
+                )
+            });
+            let ballots: Vec<_> = if candidate_objects.is_empty() {
                 // CR 701.38: named vote — each option is a legal ballot.
                 options
                     .iter()
@@ -2174,7 +2185,8 @@ pub fn candidate_actions_broad_with_probe(
                         )
                     })
                     .collect()
-            }
+            };
+            ballots.into_iter().chain(decline).collect()
         }
         WaitingFor::ModeChoice {
             player,

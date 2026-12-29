@@ -25,17 +25,18 @@ use super::ability::{
     AdditionalCostInstance, AdditionalCostInstanceKey, AdditionalCostInstancePayment,
     AdditionalCostOrigin, AttackSubject, BeholdCostAction, CastTimingPermission, CastVariantPaid,
     CastingPermission, CategoryChooserScope, ChoiceType, ChoiceValue, ChooseFromZoneConstraint,
-    ChosenAttribute, CoinFlipResult, CommittedDamageRecipient, ContinuousModification,
-    ControlWindow, CopiableValues, CopyChooseScope, CopyScale, CopyTargetPurpose,
-    CostPaidObjectSnapshot, CounterCostSelection, DamageContextSnapshot, DamageInstructionResult,
-    DelayedTriggerCondition, DelayedTriggerKind, DigRestOrder, DigRestRemainder, DigRestSplitScope,
-    Duration, EffectKind, EntryAttackDestination, FaceDownProfile, GameRestriction, KeywordAction,
-    KickerVariant, LibraryPosition, ModalChoice, PermanentEntryMode, PileSource, QuantityExpr,
-    ReplacementDefinition, ResolvedAbility, ReturnResultId, SearchDestinationSplit,
-    SearchOrderingHint, SearchSelectionConstraint, StackAbilityKind, StaticCondition,
-    TapCreaturesSelectionMode, TargetFilter, TargetRef, ThisWayCause, TriggerBaseSetInstanceRef,
-    TriggerCondition, TriggerDefinition, TriggerDefinitionOccurrenceRef, TriggerDefinitionRef,
-    TriggerEntry, TriggerGrantProducerKey, TriggerProducerOrigin,
+    ChosenAttribute, ChosenObjectOutcome, CoinFlipResult, CommittedDamageRecipient,
+    ContinuousModification, ControlWindow, CopiableValues, CopyChooseScope, CopyScale,
+    CopyTargetPurpose, CostPaidObjectSnapshot, CounterCostSelection, DamageContextSnapshot,
+    DamageInstructionResult, DelayedTriggerCondition, DelayedTriggerKind, DigRestOrder,
+    DigRestRemainder, DigRestSplitScope, Duration, EffectKind, EntryAttackDestination,
+    FaceDownProfile, GameRestriction, KeywordAction, KickerVariant, LibraryPosition, ModalChoice,
+    PermanentEntryMode, PileSource, QuantityExpr, ReplacementDefinition, ResolvedAbility,
+    ReturnResultId, SearchDestinationSplit, SearchOrderingHint, SearchSelectionConstraint,
+    StackAbilityKind, StaticCondition, TapCreaturesSelectionMode, TargetFilter, TargetRef,
+    ThisWayCause, TriggerBaseSetInstanceRef, TriggerCondition, TriggerDefinition,
+    TriggerDefinitionOccurrenceRef, TriggerDefinitionRef, TriggerEntry, TriggerGrantProducerKey,
+    TriggerProducerOrigin,
 };
 use super::actions::{DebugCardCreationKind, GameAction, ResolveAllScope};
 use super::attribution::ObjectAttribution;
@@ -9271,6 +9272,24 @@ pub struct PendingVoteBallotIteration {
     pub later_choices: Vec<PendingVoteChoice>,
 }
 
+/// CR 701.38d: the votes one player casts in a vote session, all at the time
+/// they would otherwise vote: `votes` in all, of which the last `optional` may
+/// be declined (the additional votes "While voting, you may vote an additional
+/// time" grants — Tivit, Seller of Secrets; Ballot Broker; The Valeyard).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct VoteAllotment {
+    pub votes: u32,
+    #[serde(default)]
+    pub optional: u32,
+}
+
+impl VoteAllotment {
+    /// `votes` votes, none of which may be declined.
+    pub fn mandatory(votes: u32) -> Self {
+        Self { votes, optional: 0 }
+    }
+}
+
 /// CR 701.38a + CR 608.2c: one per-choice outcome of a "For each <choice>
 /// vote, <effect>" tally that has yet to resolve: the choice's body and the
 /// voter of each ballot cast for it, in ballot order.
@@ -18402,6 +18421,30 @@ pub struct PendingTriggerOrder {
     /// resumes the suspended state instead of falling back to bare Priority.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_after_ordering: Option<Box<WaitingFor>>,
+}
+
+/// CR 701.38b: the ballot of a player vote (`VoteSubject::Players` — "votes
+/// for another player", Mob Verdict; "votes for a player", Círdan the
+/// Shipwright): the players in the game when the vote began, and whether a
+/// voter may vote for themselves.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayerVoteCandidates {
+    pub players: Vec<PlayerId>,
+    pub eligibility: super::ability::VotePlayerEligibility,
+}
+
+impl PlayerVoteCandidates {
+    /// CR 701.38b: the players `voter` may vote for, in seat order.
+    pub fn offered_to(&self, voter: PlayerId) -> Vec<PlayerId> {
+        self.players
+            .iter()
+            .copied()
+            .filter(|player| match self.eligibility {
+                super::ability::VotePlayerEligibility::AnyPlayer => true,
+                super::ability::VotePlayerEligibility::OtherThanVoter => *player != voter,
+            })
+            .collect()
+    }
 }
 
 /// CR 101.4 + CR 608.2 (Battlebond friend-or-foe keyword action — no explicit
@@ -29224,6 +29267,14 @@ pub enum WaitingFor {
         /// CR 701.38d: Remaining votes this player must cast before passing
         /// the turn to the next voter. Always >= 1 when this state is entered.
         remaining_votes: u32,
+        /// CR 701.38d: how many of `remaining_votes` this player may decline —
+        /// the additional votes a "you may vote an additional time" static
+        /// grants. They come after the player's other votes, so declining
+        /// (`DecideOptionalEffect { accept: false }`) is legal only once
+        /// `optional_votes == remaining_votes`, and it ends this player's
+        /// voting.
+        #[serde(default)]
+        optional_votes: u32,
         /// Lowercase choice identifiers as defined in `Effect::Vote.choices`.
         /// Persisted on `WaitingFor` (not just on the ability) so multiplayer
         /// state filtering and the frontend modal can render the prompt
@@ -29236,7 +29287,7 @@ pub enum WaitingFor {
         /// starting voter. Each entry is `(player_id, total_votes)` where
         /// `total_votes` is computed at vote-session start (CR 701.38d: extra
         /// votes resolve at the same time the player would otherwise vote).
-        remaining_voters: Vec<(PlayerId, u32)>,
+        remaining_voters: Vec<(PlayerId, VoteAllotment)>,
         /// Vote tallies indexed parallel to `options`. `tallies[i]` is the
         /// number of votes cast for `options[i]` so far.
         tallies: Vec<u32>,
@@ -29309,6 +29360,13 @@ pub enum WaitingFor {
         /// serialized before this field existed.
         #[serde(default)]
         chain_root_targets: Vec<super::ability::TargetRef>,
+        /// CR 701.38b: For player votes, the players a ballot may name. Then
+        /// `options` / `option_labels` / `tallies` show the current voter's
+        /// choices (a voter of "another player" is not offered themselves),
+        /// and each ballot records the player it names
+        /// (`vote::player_ballot_entry`). `None` for named and object votes.
+        #[serde(default)]
+        candidate_players: Option<PlayerVoteCandidates>,
     },
     /// CR 608.2d + CR 700.3: "An opponent separates" — in multiplayer the
     /// controller chooses which opponent will perform the partition. With a
@@ -29577,6 +29635,11 @@ pub enum WaitingFor {
         /// from, so live re-validation (CR 608.2c) uses the right controller.
         #[serde(default)]
         choose_scope: CopyChooseScope,
+        /// CR 608.2c: what the completed choice set does — a copy, or each
+        /// chooser gaining control of their pick. The client reads it to word
+        /// the prompt.
+        #[serde(default, skip_serializing_if = "ChosenObjectOutcome::is_copy")]
+        outcome: ChosenObjectOutcome,
         source_id: ObjectId,
         source_controller: PlayerId,
         /// Players still to choose after the current one (APNAP order).

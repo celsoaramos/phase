@@ -3439,6 +3439,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
     if let WaitingFor::VoteChoice {
         player,
         remaining_votes,
+        optional_votes,
         ref options,
         ref option_labels,
         ref remaining_voters,
@@ -3453,12 +3454,14 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
         visibility,
         ref chain_root_targets,
         ballots: _,
+        ref candidate_players,
     } = state.waiting_for
     {
         if visibility == crate::types::ability::VoteVisibility::Secret {
             filtered.waiting_for = WaitingFor::VoteChoice {
                 player,
                 remaining_votes,
+                optional_votes,
                 options: options.clone(),
                 option_labels: option_labels.clone(),
                 remaining_voters: remaining_voters.clone(),
@@ -3473,6 +3476,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
                 outcome_template: outcome_template.clone(),
                 visibility,
                 chain_root_targets: chain_root_targets.clone(),
+                candidate_players: candidate_players.clone(),
             };
         }
     }
@@ -8473,6 +8477,7 @@ mod tests {
                     copy_modifications: Vec::new(),
                     scale: None,
                     choose_scope: Default::default(),
+                    outcome: Default::default(),
                     source_id: paid,
                     source_controller: owner,
                     remaining_players: Vec::new(),

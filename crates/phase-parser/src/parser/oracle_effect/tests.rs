@@ -40862,6 +40862,100 @@ fn strip_exact_target_prefix_uppercase_x_keeps_original_remainder() {
     );
 }
 
+/// CR 115.1a + CR 701.50c: "Each of X target creatures you control connive"
+/// announces exactly X targets (the distributive "each of" keeps the filter)
+/// and connives them one at a time: a `TargetOnly` head carries the
+/// announcement and the connive iterates the announced targets. The same
+/// iteration applies to "Each of them connives" after a separate announcement,
+/// while a single target keeps its plain connive.
+#[test]
+fn several_announced_targets_connive_one_at_a_time() {
+    let each_of_x = parse_effect_chain(
+        "Each of X target creatures you control connive.",
+        AbilityKind::Spell,
+    );
+    let Effect::TargetOnly { target } = &*each_of_x.effect else {
+        panic!("announcement head, got {:?}", each_of_x.effect);
+    };
+    let TargetFilter::Typed(typed) = target else {
+        panic!("typed target, got {target:?}");
+    };
+    assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
+    assert_eq!(typed.controller, Some(ControllerRef::You));
+    assert_eq!(
+        each_of_x.multi_target,
+        Some(MultiTargetSpec::exact(QuantityExpr::Ref {
+            qty: QuantityRef::Variable {
+                name: "X".to_string()
+            }
+        }))
+    );
+    let per_target_loop = Some(QuantityExpr::Ref {
+        qty: QuantityRef::ObjectCount {
+            filter: TargetFilter::ParentTarget,
+        },
+    });
+    let connive = each_of_x.sub_ability.as_deref().expect("connive");
+    assert!(matches!(
+        &*connive.effect,
+        Effect::Connive {
+            target: TargetFilter::ParentTarget,
+            ..
+        }
+    ));
+    assert_eq!(connive.repeat_for, per_target_loop);
+
+    let each_of_them = parse_effect_chain(
+        "Choose two target creatures you control. Each of them connives.",
+        AbilityKind::Spell,
+    );
+    let connive = each_of_them.sub_ability.as_deref().expect("connive");
+    assert!(matches!(&*connive.effect, Effect::Connive { .. }));
+    assert_eq!(connive.repeat_for, per_target_loop);
+
+    let single = parse_effect_chain("Target creature you control connives.", AbilityKind::Spell);
+    assert!(matches!(&*single.effect, Effect::Connive { .. }));
+    assert_eq!(single.repeat_for, None);
+}
+
+/// CR 107.1c + CR 608.2d: "You may have any number of them phase out" chooses,
+/// as it resolves, any number of the earlier instruction's targets, and phases
+/// out the chosen objects (the choice's tracked set), not every target.
+#[test]
+fn any_number_of_them_chooses_among_the_targets_before_acting() {
+    let def = parse_effect_chain(
+        "Tap two target creatures. You may have any number of them phase out.",
+        AbilityKind::Spell,
+    );
+    let choice = def.sub_ability.as_deref().expect("choice");
+    assert!(
+        matches!(
+            &*choice.effect,
+            Effect::ChooseObjectsIntoTrackedSet {
+                chooser: TargetFilter::Controller,
+                filter: TargetFilter::ParentTarget,
+                min: 0,
+                max: None,
+                cardinality: Some(ObjectSelectionCardinality::AnyNumber),
+                ..
+            }
+        ),
+        "got {:?}",
+        choice.effect
+    );
+    let action = choice.sub_ability.as_deref().expect("phase out");
+    assert!(
+        matches!(
+            &*action.effect,
+            Effect::PhaseOut {
+                target: TargetFilter::TrackedSet { .. }
+            }
+        ),
+        "got {:?}",
+        action.effect
+    );
+}
+
 #[test]
 fn strip_exact_target_prefix_no_match() {
     assert!(strip_exact_target_prefix("target creature").is_none());
@@ -44682,7 +44776,9 @@ fn ral_zarek_extra_turns_count_the_heads_after_the_run() {
             Effect::ExtraTurn {
                 target: TargetFilter::Controller,
                 count: QuantityExpr::Ref {
-                    qty: QuantityRef::CoinFlipsWon
+                    qty: QuantityRef::CoinFlips {
+                        result: Some(CoinFlipResult::Won)
+                    }
                 },
             }
         ),
@@ -62411,7 +62507,9 @@ fn ral_zarek_flip_five_coins_skip_turn_per_heads() {
     assert_eq!(
         skip_count,
         &QuantityExpr::Ref {
-            qty: QuantityRef::CoinFlipsWon
+            qty: QuantityRef::CoinFlips {
+                result: Some(CoinFlipResult::Won)
+            }
         }
     );
     assert!(
@@ -62564,7 +62662,9 @@ fn single_flip_does_not_absorb_a_following_clause() {
     assert_eq!(
         draw.repeat_for,
         Some(QuantityExpr::Ref {
-            qty: QuantityRef::CoinFlipsWon
+            qty: QuantityRef::CoinFlips {
+                result: Some(CoinFlipResult::Won)
+            }
         })
     );
 
@@ -73887,8 +73987,8 @@ fn parse_minds_aglow_emits_player_scope_all_and_variable_x() {
 
 /// CR 101.4 + CR 608.2f: "Repeat the following process for each opponent
 /// in turn order. <body>" stamps `player_scope = Opponent` on the
-/// produced clause and leaves `starting_with` unset (APNAP from active
-/// player is the default iteration order). Protection Racket [NCC] is
+/// produced clause and carries "in turn order" as the typed anchor that
+/// starts the iteration with the active player. Protection Racket [NCC] is
 /// the prototype; the parser must handle the class, not the card.
 #[test]
 fn parse_repeat_for_each_opponent_in_turn_order_emits_player_scope_opponent() {
@@ -73897,7 +73997,12 @@ fn parse_repeat_for_each_opponent_in_turn_order_emits_player_scope_opponent() {
             AbilityKind::Spell,
         );
     assert_eq!(def.player_scope, Some(PlayerFilter::Opponent));
-    assert_eq!(def.starting_with, None);
+    assert_eq!(
+        def.starting_with,
+        Some(crate::types::ability::TurnOrderAnchor::Player(
+            ControllerRef::ActivePlayer
+        ))
+    );
 }
 
 /// CR 101.4 + CR 608.2f: "for each player" variant stamps
@@ -78273,6 +78378,7 @@ fn each_player_copy_chosen_human_time_lord_trigger() {
             copy_modifications,
             scale,
             choose_scope,
+            ..
         } => {
             assert_eq!(
                 *choose_scope,
@@ -84574,6 +84680,7 @@ fn player_filter_has_chosen_color(pf: &PlayerFilter) -> bool {
         PlayerFilter::Controller
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
+        | PlayerFilter::ActivePlayer
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::HasLostTheGame
@@ -84593,6 +84700,7 @@ fn player_filter_has_chosen_color(pf: &PlayerFilter) -> bool {
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
         | PlayerFilter::VotedFor { .. }
+        | PlayerFilter::VotedRelativeToController { .. }
         | PlayerFilter::ParentObjectTargetController
         | PlayerFilter::PlayerAttribute { .. }
         | PlayerFilter::ChosenPlayer { .. }
@@ -89849,6 +89957,7 @@ fn counter_gate_rebind_reaches_vote_per_choice_and_object_outcome() {
                 AbilityKind::Spell,
                 event_context_put_counter(TargetFilter::Any),
             )),
+            ballot: Default::default(),
         },
         visibility: VoteVisibility::Open,
     };
@@ -107870,16 +107979,30 @@ fn one_of_those_two_cards_is_bounded_only_as_a_free_immediate_cast() {
         ),
         "got {free:?}"
     );
-    for tail in [
-        "You may cast one of those two cards.",
-        "You may play one of those two cards without paying its mana cost.",
-    ] {
-        let effect = cast_step(tail);
-        assert!(
-            matches!(&effect, Effect::Unimplemented { name, .. } if name == "bounded_batch_cast"),
-            "{tail}: got {effect:?}"
-        );
-    }
+    // CR 608.2g + CR 305.2a: the free Play sibling opens the same window.
+    let play = cast_step("You may play one of those two cards without paying its mana cost.");
+    assert!(
+        matches!(
+            &play,
+            Effect::CastFromZone {
+                mode: CardPlayMode::Play,
+                driver: CastFromZoneDriver::ResolutionWindow {
+                    bounds: ResolutionCastWindow {
+                        max_casts: Some(1),
+                        ..
+                    },
+                },
+                ..
+            }
+        ),
+        "got {play:?}"
+    );
+    let tail = "You may cast one of those two cards.";
+    let effect = cast_step(tail);
+    assert!(
+        matches!(&effect, Effect::Unimplemented { name, .. } if name == "bounded_batch_cast"),
+        "{tail}: got {effect:?}"
+    );
     // A duration, leading or trailing, is split off before this parser runs
     // and is rejected by the existing duration seam instead.
     for tail in [
@@ -110984,7 +111107,9 @@ fn token_where_x_count_binds_the_token_pt() {
 #[test]
 fn caller_bound_count_reaches_the_first_chunk_only() {
     let bound = QuantityExpr::Ref {
-        qty: QuantityRef::VoteCount { choice_index: 0 },
+        qty: QuantityRef::VoteCount {
+            choice_index: Some(0),
+        },
     };
     let mut ctx = ParseContext {
         caller_bound_count: Some(bound.clone()),
@@ -111623,7 +111748,9 @@ fn count_slot_preserves_derived_readings() {
             &QuantityExpr::Multiply {
                 factor: 2,
                 inner: Box::new(QuantityExpr::Ref {
-                    qty: QuantityRef::VoteCount { choice_index: 0 },
+                    qty: QuantityRef::VoteCount {
+                        choice_index: Some(0)
+                    },
                 }),
             },
         ),
@@ -111647,7 +111774,9 @@ fn count_slot_preserves_derived_readings() {
             "Draw",
             "count",
             &QuantityExpr::Ref {
-                qty: QuantityRef::VoteCount { choice_index: 0 },
+                qty: QuantityRef::VoteCount {
+                    choice_index: Some(0)
+                },
             }
         ),
         "P3: {truth}"
@@ -114341,11 +114470,23 @@ fn durational_and_batch_play_forms_keep_their_drivers() {
         "got {effect:?}"
     );
 
-    // (d) "one of those two cards" Play has no resolution-scoped batch window
-    // that plays lands: it stays an honest gap.
+    // (d) CR 608.2g + CR 305.2a: a free "one of those two cards" Play opens
+    // the one-card resolution window, which plays a land among them too.
     let effect = parse_effect("you may play one of those two cards without paying its mana cost");
     assert!(
-        matches!(&effect, Effect::Unimplemented { name, .. } if name == "bounded_batch_cast"),
+        matches!(
+            &effect,
+            Effect::CastFromZone {
+                mode: Play,
+                driver: CastFromZoneDriver::ResolutionWindow {
+                    bounds: ResolutionCastWindow {
+                        max_casts: Some(1),
+                        ..
+                    },
+                },
+                ..
+            }
+        ),
         "got {effect:?}"
     );
 
@@ -127820,7 +127961,9 @@ fn those_players_control_counts_the_declared_player_targets() {
 #[test]
 fn for_each_flip_won_counts_after_the_run() {
     let won = QuantityExpr::Ref {
-        qty: QuantityRef::CoinFlipsWon,
+        qty: QuantityRef::CoinFlips {
+            result: Some(CoinFlipResult::Won),
+        },
     };
     for (name, text, types, subtypes) in [
         (
@@ -128237,9 +128380,19 @@ fn coin_flip_tallies_and_a_turn_long_hand_free_cast_parse_from_one_chain() {
         })
     };
     assert!(matches!(&*chain[2].effect, Effect::Draw { .. }));
-    assert_eq!(repeat_of(chain[2]), Some(QuantityRef::CoinFlipsWon));
+    assert_eq!(
+        repeat_of(chain[2]),
+        Some(QuantityRef::CoinFlips {
+            result: Some(CoinFlipResult::Won)
+        })
+    );
     assert!(matches!(&*chain[3].effect, Effect::DealDamage { .. }));
-    assert_eq!(repeat_of(chain[3]), Some(QuantityRef::CoinFlipsLost));
+    assert_eq!(
+        repeat_of(chain[3]),
+        Some(QuantityRef::CoinFlips {
+            result: Some(CoinFlipResult::Lost)
+        })
+    );
     let grant = chain[4];
     assert!(matches!(
         &*grant.effect,
@@ -128265,7 +128418,9 @@ fn coin_flip_tallies_and_a_turn_long_hand_free_cast_parse_from_one_chain() {
         &def.condition,
         Some(StaticCondition::QuantityComparison {
             lhs: QuantityExpr::Ref {
-                qty: QuantityRef::CoinFlipsWon
+                qty: QuantityRef::CoinFlips {
+                    result: Some(CoinFlipResult::Won)
+                }
             },
             comparator: Comparator::EQ,
             rhs: QuantityExpr::Fixed { value: 5 },
@@ -128703,6 +128858,327 @@ fn owner_chosen_counted_look_binds_from_among_them_to_the_shown_cards() {
         .properties
         .iter()
         .any(|prop| matches!(prop, FilterProp::InTrackedSet { .. })));
+}
+
+/// CR 723.1 + CR 723.5 + CR 115.3: numbered player slots control each other's
+/// next turns. The second slot is a player other than the first, and each
+/// control effect names its controller and controlled player by slot, in
+/// either order — so the generic block reads any pairing the text prints.
+#[test]
+fn numbered_players_control_each_others_next_turns_by_slot() {
+    let def = parse_effect_chain(
+        "Choose target player and another target player. The first player controls the second \
+         player during the second player's next turn, and the second player controls the first \
+         player during the first player's next turn.",
+        AbilityKind::Spell,
+    );
+    assert_eq!(
+        *def.effect,
+        Effect::TargetOnly {
+            target: TargetFilter::Player
+        }
+    );
+    let second = def.sub_ability.as_deref().expect("second slot");
+    assert_eq!(
+        *second.effect,
+        Effect::TargetOnly {
+            target: crate::parser::oracle_target::another_target_player_filter()
+        }
+    );
+    let control = |controller: usize, controlled: usize| Effect::ControlNextTurn {
+        target: TargetFilter::ParentTargetSlot { index: controlled },
+        grant_extra_turn_after: false,
+        window: ControlWindow::NextTurn,
+        controller: TargetFilter::ParentTargetSlot { index: controller },
+    };
+    let first_control = second.sub_ability.as_deref().expect("first control");
+    assert_eq!(*first_control.effect, control(0, 1));
+    let second_control = first_control
+        .sub_ability
+        .as_deref()
+        .expect("second control");
+    assert_eq!(*second_control.effect, control(1, 0));
+
+    // One sentence alone, in the other order.
+    let def = parse_effect_chain(
+        "Choose target player and another target player. The second player controls the first \
+         player during the first player's next turn.",
+        AbilityKind::Spell,
+    );
+    let control_only = def
+        .sub_ability
+        .as_deref()
+        .and_then(|second| second.sub_ability.as_deref())
+        .expect("control");
+    assert_eq!(*control_only.effect, control(1, 0));
+    assert!(control_only.sub_ability.is_none());
+}
+
+/// The possessive must name the controlled player: "during the first player's
+/// next turn" after "controls the second player" is not a CR 723.1 control
+/// window, so the block declines.
+#[test]
+fn numbered_player_control_declines_a_mismatched_turn_owner() {
+    let def = parse_effect_chain(
+        "Choose target player and another target player. The first player controls the second \
+         player during the first player's next turn.",
+        AbilityKind::Spell,
+    );
+    let tail = def
+        .sub_ability
+        .as_deref()
+        .and_then(|second| second.sub_ability.as_deref())
+        .expect("tail clause");
+    assert!(!matches!(*tail.effect, Effect::ControlNextTurn { .. }));
+}
+
+/// CR 102.1 + CR 103.1 + CR 613.1b: a leading "Choose left or right" lets the
+/// each-player choice proceed in the chosen direction and draw from "the next
+/// player in that direction", and "gains control of the <noun> they chose" is
+/// the control outcome. Without the direction choice, "that direction" names
+/// nothing and the block declines.
+#[test]
+fn each_player_chooses_in_the_chosen_direction_and_gains_control() {
+    let def = parse_effect_chain(
+        "Choose left or right. Starting with you and proceeding in the chosen direction, each \
+         player chooses a creature controlled by the next player in that direction. Each player \
+         gains control of the creature they chose.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*def.effect, Effect::Choose { .. }),
+        "the direction choice comes first, got {:?}",
+        def.effect
+    );
+    let each = def.sub_ability.as_deref().expect("each-player choice");
+    assert_eq!(each.player_scope, Some(PlayerFilter::All));
+    assert_eq!(
+        *each.effect,
+        Effect::EachPlayerCopyChosen {
+            choose_filter: TargetFilter::Typed(TypedFilter::creature()),
+            min: 1,
+            max: 1,
+            copy_modifications: Vec::new(),
+            scale: None,
+            choose_scope: CopyChooseScope::NeighborInChosenDirection,
+            order: ChooserOrder::FromControllerInChosenDirection,
+            outcome: ChosenObjectOutcome::GainControl,
+        }
+    );
+
+    // A fixed neighbor with the control outcome needs no direction choice.
+    let def = parse_effect_chain(
+        "Each player chooses a creature controlled by the player to their left. Each player \
+         gains control of the creature they chose.",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(
+        &*def.effect,
+        Effect::EachPlayerCopyChosen {
+            choose_scope: CopyChooseScope::Neighbor {
+                direction: SeatDirection::Left
+            },
+            order: ChooserOrder::Apnap,
+            outcome: ChosenObjectOutcome::GainControl,
+            ..
+        }
+    ));
+
+    // "That direction" with no direction chosen is not read.
+    let def = parse_effect_chain(
+        "Each player chooses a creature controlled by the next player in that direction. Each \
+         player gains control of the creature they chose.",
+        AbilityKind::Spell,
+    );
+    assert!(!matches!(&*def.effect, Effect::EachPlayerCopyChosen { .. }));
+}
+
+/// CR 101.4 + CR 608.2c + CR 109.5: in a "repeat the following process for
+/// each opponent in turn order" process, "your library" stays the printed
+/// controller's, "that player" is the iterated opponent, and the order starts
+/// with the active player.
+#[test]
+fn repeated_player_process_binds_you_and_that_player() {
+    let def = parse_effect_chain(
+        "Repeat the following process for each opponent in turn order. Reveal the top card of \
+         your library. That player may pay life equal to that card's mana value. If they do, \
+         exile that card. Otherwise, put it into your hand.",
+        AbilityKind::Spell,
+    );
+    assert_eq!(def.player_scope, Some(PlayerFilter::Opponent));
+    assert_eq!(
+        def.starting_with,
+        Some(crate::types::ability::TurnOrderAnchor::Player(
+            ControllerRef::ActivePlayer
+        ))
+    );
+    assert!(matches!(
+        &*def.effect,
+        Effect::RevealTop {
+            player: TargetFilter::OriginalController,
+            ..
+        }
+    ));
+    let pay = def.sub_ability.as_deref().expect("the life payment");
+    assert!(matches!(
+        &*pay.effect,
+        Effect::PayCost {
+            payer: TargetFilter::ScopedPlayer,
+            ..
+        }
+    ));
+}
+
+/// CR 102.1 + CR 110.2a: "target opponent whose turn it is puts … onto the
+/// battlefield under their control" — the targeted player is the active
+/// opponent, and the card enters under that targeted player's control.
+#[test]
+fn targeted_active_opponent_puts_a_card_onto_the_battlefield_under_their_control() {
+    let def = parse_effect_chain(
+        "Target opponent whose turn it is puts target nonlegendary creature card from your \
+         graveyard onto the battlefield under their control.",
+        AbilityKind::Activated,
+    );
+    let Effect::TargetOnly { target } = &*def.effect else {
+        panic!("the targeted player slot: {:?}", def.effect);
+    };
+    assert_eq!(
+        target,
+        &TargetFilter::And {
+            filters: vec![
+                TargetFilter::Typed(TypedFilter {
+                    type_filters: Vec::new(),
+                    controller: Some(ControllerRef::Opponent),
+                    properties: Vec::new(),
+                }),
+                TargetFilter::PlayerMatching {
+                    player: Box::new(PlayerFilter::ActivePlayer),
+                },
+            ],
+        }
+    );
+    let put = def.sub_ability.as_deref().expect("the put instruction");
+    assert!(
+        matches!(
+            &*put.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                enters_under: Some(ControllerRef::TargetPlayer),
+                ..
+            }
+        ),
+        "{:?}",
+        put.effect
+    );
+}
+
+/// CR 107.1c + CR 107.3f + CR 608.2c + CR 608.2g: after "pay any amount of
+/// {E}", "you paid one or more {E} this way" and "that many" read the amount
+/// paid (X), a bare "from the top" is the library just named, and "play one
+/// of those cards without paying its mana cost" plays one card as the
+/// instruction resolves.
+#[test]
+fn paid_amount_gates_and_counts_the_following_instructions() {
+    let def = parse_effect_chain(
+        "Pay any amount of {E}. If you paid one or more {E} this way, shuffle your library, \
+         then exile that many cards from the top. You may play one of those cards without \
+         paying its mana cost.",
+        AbilityKind::Spell,
+    );
+    let paid_x = QuantityExpr::Ref {
+        qty: QuantityRef::Variable {
+            name: "X".to_string(),
+        },
+    };
+    let at_least_one = AbilityCondition::QuantityCheck {
+        lhs: paid_x.clone(),
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    };
+    assert!(matches!(
+        &*def.effect,
+        Effect::PayCost {
+            cost: AbilityCost::PayEnergy { .. },
+            ..
+        }
+    ));
+    let shuffle = def.sub_ability.as_deref().expect("the shuffle");
+    assert!(matches!(&*shuffle.effect, Effect::Shuffle { .. }));
+    assert_eq!(shuffle.condition.as_ref(), Some(&at_least_one));
+    let exile = shuffle.sub_ability.as_deref().expect("the exile");
+    let Effect::ExileTop { player, count, .. } = &*exile.effect else {
+        panic!("the exile from the top: {:?}", exile.effect);
+    };
+    assert_eq!((player, count), (&TargetFilter::Controller, &paid_x));
+    let play = exile.sub_ability.as_deref().expect("the play");
+    assert!(
+        matches!(
+            &*play.effect,
+            Effect::CastFromZone {
+                mode: CardPlayMode::Play,
+                without_paying_mana_cost: true,
+                driver: crate::types::ability::CastFromZoneDriver::ResolutionWindow { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        play.effect
+    );
+}
+
+/// CR 705.2 + CR 608.2c: "Flip a coin that many times or until you lose a
+/// flip, whichever comes first" after "choose a number" is an until-loss run
+/// capped at the chosen number; "if you win all the flips" means no flip was
+/// lost, and "for each flip" counts every flip of the run.
+#[test]
+fn capped_until_loss_run_reads_the_chosen_number_and_counts_every_flip() {
+    let def = parse_effect_chain(
+        "Choose a number. Flip a coin that many times or until you lose a flip, whichever \
+         comes first. If you win all the flips, draw two cards for each flip.",
+        AbilityKind::Spell,
+    );
+    let flip = def.sub_ability.as_deref().expect("the flips");
+    assert_eq!(
+        &*flip.effect,
+        &Effect::FlipCoins {
+            flips: CoinFlipRun::UntilLoss {
+                stop: crate::types::ability::CoinFlipStop::OnLoss,
+                limit: Some(QuantityExpr::Ref {
+                    qty: QuantityRef::PlayerChosenNumber {
+                        player: PlayerScope::Controller,
+                    },
+                }),
+            },
+            win_effect: None,
+            lose_effect: None,
+            flipper: TargetFilter::Controller,
+        }
+    );
+    let draw = flip.sub_ability.as_deref().expect("the draw");
+    assert_eq!(
+        draw.condition,
+        Some(AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::CoinFlips {
+                    result: Some(CoinFlipResult::Lost),
+                },
+            },
+            comparator: Comparator::EQ,
+            rhs: QuantityExpr::Fixed { value: 0 },
+        })
+    );
+    let Effect::Draw { count, .. } = &*draw.effect else {
+        panic!("the draw: {:?}", draw.effect);
+    };
+    assert_eq!(
+        count,
+        &QuantityExpr::Multiply {
+            factor: 2,
+            inner: Box::new(QuantityExpr::Ref {
+                qty: QuantityRef::CoinFlips { result: None },
+            }),
+        }
+    );
 }
 
 /// CR 608.2c + CR 303.4f + CR 707.2: "for each <host>, create a token that's a

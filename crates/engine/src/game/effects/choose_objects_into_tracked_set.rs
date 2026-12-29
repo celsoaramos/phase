@@ -69,6 +69,10 @@ pub fn resolve(
     // ability controller, so bind the filter context controller to the
     // chooser (mirrors `pay.rs`'s payer-rebinding pattern).
     let ctx = FilterContext::from_ability_with_controller(ability, chooser);
+    // CR 608.2c + CR 608.2d: "any number of them" chooses among the objects an
+    // earlier instruction targeted; the parent-target leg names those objects.
+    let filter =
+        crate::game::filter::concretize_mass_population_parent_legs(state, ability, &filter);
     let eligible = eligible_targets(state, &filter, &ctx, eligibility.as_ref());
 
     // "<count> of them chosen at random" (Chaos Defiler; analogous to CR 701.9b's

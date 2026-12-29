@@ -11957,7 +11957,9 @@ fn assert_copies_batched_after_the_run(exec: &AbilityDefinition, run: &str) {
             &*copy.effect,
             Effect::CopyTokenOf {
                 count: QuantityExpr::Ref {
-                    qty: QuantityRef::CoinFlipsWon
+                    qty: QuantityRef::CoinFlips {
+                        result: Some(crate::types::ability::CoinFlipResult::Won)
+                    }
                 },
                 ..
             }
@@ -22950,6 +22952,7 @@ fn caught_in_a_parallel_universe_lowers_to_left_neighbor_copy_chosen() {
             copy_modifications,
             scale,
             choose_scope,
+            ..
         } => {
             assert_eq!((*min, *max), (1, 1), "chooses a (single) creature");
             assert!(
@@ -35192,6 +35195,7 @@ fn cast_trigger_lowers_to_control_next_turn_effect() {
             target,
             grant_extra_turn_after,
             window: _,
+            ..
         } => {
             assert!(*grant_extra_turn_after);
             assert_eq!(

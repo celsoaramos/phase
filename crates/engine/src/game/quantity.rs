@@ -2805,8 +2805,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
-        | QuantityRef::CoinFlipsWon
-        | QuantityRef::CoinFlipsLost
+        | QuantityRef::CoinFlips { .. }
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::Speed { .. }
@@ -2859,6 +2858,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. }
         | QuantityRef::DistinctColorsAmong { .. }
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::EnteredThisTurn { .. }
@@ -3215,7 +3215,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. }
         | QuantityRef::LifeLost { .. }
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
@@ -3266,6 +3266,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. }
         | QuantityRef::TargetCount { .. }
         | QuantityRef::CommanderCastFromCommandZoneCount { .. } => false,
     }
@@ -3578,7 +3579,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. }
         | QuantityRef::LifeLost { .. }
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::Speed { .. }
@@ -3639,7 +3640,8 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::TargetCount { .. }
-        | QuantityRef::VoteCount { .. } => CharacteristicKinds::EMPTY,
+        | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. } => CharacteristicKinds::EMPTY,
     }
 }
 
@@ -3916,7 +3918,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::CoinFlipsLost
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. }
         | QuantityRef::LifeLost { .. }
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
@@ -3967,6 +3969,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::VoteCount { .. }
+        | QuantityRef::VotesReceived { .. }
         | QuantityRef::TargetCount { .. }
         | QuantityRef::CommanderCastFromCommandZoneCount { .. } => false,
     }
@@ -4448,6 +4451,40 @@ fn enclosing_trigger_event_excess(state: &GameState) -> Option<i32> {
 /// Single authority for `ControllerRef::TriggeringPlayer` resolution — `filter.rs`
 /// calls this rather than duplicating the detection/resolution dual-path. Lives
 /// here because this module owns the `DETECTION_TRIGGER_EVENT` thread-local.
+/// CR 701.38 + CR 603.2: whether `player` is in `relation` to `controller` and
+/// voted, in the vote whose end triggered the resolving ability ("Whenever
+/// players finish voting"), for a choice that `agreement` relates to the
+/// controller's own ballots. Like the other trigger-event player filters it
+/// reads `state.current_trigger_event` directly: with no `VoteResolved`
+/// trigger event nobody matches.
+pub(crate) fn voted_relative_to_controller(
+    state: &GameState,
+    player: PlayerId,
+    controller: PlayerId,
+    relation: crate::types::ability::PlayerRelation,
+    agreement: crate::types::ability::VoteAgreement,
+) -> bool {
+    use crate::types::ability::VoteAgreement;
+    if !crate::game::players::matches_relation(state, player, controller, relation) {
+        return false;
+    }
+    let Some(GameEvent::VoteResolved { ballots, .. }) = state.current_trigger_event.as_ref() else {
+        return false;
+    };
+    let controller_voted_for = |choice: u32| {
+        ballots
+            .iter()
+            .any(|&(voter, c)| voter == controller && c == choice)
+    };
+    ballots
+        .iter()
+        .filter(|&&(voter, _)| voter == player)
+        .any(|&(_, choice)| match agreement {
+            VoteAgreement::SharedChoice => controller_voted_for(choice),
+            VoteAgreement::UnsharedChoice => !controller_voted_for(choice),
+        })
+}
+
 pub(crate) fn triggering_event_player(state: &GameState) -> Option<PlayerId> {
     state
         .current_trigger_event
@@ -6245,6 +6282,23 @@ fn resolve_ref(
                 )
             },
         ),
+        // CR 701.38b + CR 701.38d: votes the scoped player(s) received in the
+        // latest player vote — each ballot of a player vote names the player
+        // voted for (`vote::player_ballot_entry`), and a player granted extra
+        // votes casts several ballots, so ballots are counted, not voters.
+        QuantityRef::VotesReceived { player: scope } => {
+            resolve_per_zone_scalar(state, None, scope, controller, ctx, targets, ability, |p| {
+                usize_to_i32_saturating(
+                    state
+                        .last_vote_ballots
+                        .iter()
+                        .filter(|(_, named)| {
+                            crate::game::effects::vote::ballot_names_player(*named, p.id)
+                        })
+                        .count(),
+                )
+            })
+        }
         // CR 810.9a + CR 810.4 + CR 904.5: current shared-resource life
         // (team total in 2HG, individual total elsewhere) minus the selected
         // controller's rules starting total. Single controller bind — no
@@ -7457,16 +7511,16 @@ fn resolve_ref(
             rolls: DieRollSet::TriggeringEvents,
         } => count.count(&triggering_die_results(state)),
         // CR 705.2: only the player who flips wins or loses the flip, so the
-        // count is the controller's won flips on the resolution's coin record.
-        QuantityRef::CoinFlipsWon => state
+        // count is the controller's flips with that result (or all of them)
+        // on the resolution's coin record.
+        QuantityRef::CoinFlips { result } => state
             .resolution_coin_flip
             .filter(|record| record.flipper == controller)
-            .map_or(0, |record| i32::from(record.won_flips)),
-        // CR 705.2: the flips the controller lost during this resolution.
-        QuantityRef::CoinFlipsLost => state
-            .resolution_coin_flip
-            .filter(|record| record.flipper == controller)
-            .map_or(0, |record| i32::from(record.lost_flips)),
+            .map_or(0, |record| match result {
+                Some(crate::types::ability::CoinFlipResult::Won) => i32::from(record.won_flips),
+                Some(crate::types::ability::CoinFlipResult::Lost) => i32::from(record.lost_flips),
+                None => i32::from(record.won_flips) + i32::from(record.lost_flips),
+            }),
         // CR 608.2c: "for each [thing] this way" — read the most recent tracked set size.
         // CR 700.2 + CR 608.2c: "highest id" == "the set the currently-resolving
         // instruction published" — the ordering argument is written once, on
@@ -7778,11 +7832,12 @@ fn resolve_ref(
         // ballots — rather than counting distinct voters — is the consequence of
         // CR 701.38d: a player granted multiple votes casts multiple ballots, so
         // a single player can contribute more than one to a choice's tally.
+        // With no choice named, every ballot of the vote counts.
         QuantityRef::VoteCount { choice_index } => usize_to_i32_saturating(
             state
                 .last_vote_ballots
                 .iter()
-                .filter(|(_, ballot_choice)| *ballot_choice == *choice_index)
+                .filter(|(_, ballot_choice)| choice_index.is_none_or(|c| *ballot_choice == c))
                 .count(),
         ),
         // CR 305.6: Count distinct basic land types among lands controlled by
@@ -12459,6 +12514,8 @@ pub(crate) fn player_count_matching_ids(
                 && match filter {
                     PlayerFilter::Controller => p.id == controller,
                     PlayerFilter::Opponent => p.id != controller,
+                    // CR 102.1: the player whose turn it is.
+                    PlayerFilter::ActivePlayer => p.id == state.active_player,
                     PlayerFilter::DefendingPlayer => {
                         crate::game::targeting::resolve_event_context_target_for_event_or_state(
                             state,
@@ -12625,6 +12682,15 @@ pub(crate) fn player_count_matching_ids(
                     // CR 608.2c + CR 701.38: Match each player who cast a
                     // vote for the recorded choice index in the most
                     // recent vote within the current top-level resolution.
+                    // CR 701.38 + CR 603.2: each player in `relation` whose ballots in the
+                    // vote that triggered this ability share (or don't share) a choice
+                    // with the controller's ballots.
+                    PlayerFilter::VotedRelativeToController {
+                        relation,
+                        agreement,
+                    } => crate::game::quantity::voted_relative_to_controller(
+                        state, p.id, controller, *relation, *agreement,
+                    ),
                     PlayerFilter::VotedFor { choice_index } => state
                         .last_vote_ballots
                         .iter()
@@ -30361,10 +30427,14 @@ mod tests {
         state.last_vote_ballots.push_back((PlayerId(1), 0));
 
         let choice0 = QuantityExpr::Ref {
-            qty: QuantityRef::VoteCount { choice_index: 0 },
+            qty: QuantityRef::VoteCount {
+                choice_index: Some(0),
+            },
         };
         let choice1 = QuantityExpr::Ref {
-            qty: QuantityRef::VoteCount { choice_index: 1 },
+            qty: QuantityRef::VoteCount {
+                choice_index: Some(1),
+            },
         };
         // 3 ballots for choice 0 (votes, not the 2 distinct voters).
         assert_eq!(

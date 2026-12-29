@@ -15486,6 +15486,7 @@ mod tests {
         WaitingFor::VoteChoice {
             player: subject,
             remaining_votes: 1,
+            optional_votes: 0,
             options: vec!["friend".to_string(), "foe".to_string()],
             option_labels: vec!["Friend".to_string(), "Foe".to_string()],
             remaining_voters: Vec::new(),
@@ -15497,6 +15498,7 @@ mod tests {
             actor: engine::types::game_state::VoteActor::Delegated(controller),
             tally_mode: engine::types::ability::VoteTally::PerVote,
             candidate_objects: engine::im::Vector::new(),
+            candidate_players: None,
             outcome_template: None,
             visibility: engine::types::ability::VoteVisibility::Open,
             chain_root_targets: Vec::new(),
@@ -15943,6 +15945,7 @@ mod tests {
         state.waiting_for = WaitingFor::VoteChoice {
             player: controller,
             remaining_votes: 1,
+            optional_votes: 0,
             options: vec!["evidence".to_string(), "bribery".to_string()],
             option_labels: vec!["Evidence".to_string(), "Bribery".to_string()],
             remaining_voters: Vec::new(),
@@ -15957,6 +15960,7 @@ mod tests {
             outcome_template: None,
             visibility: engine::types::ability::VoteVisibility::Open,
             chain_root_targets: Vec::new(),
+            candidate_players: None,
         };
         let action = fallback_action_default(&state).expect("fallback returns an action");
         assert!(

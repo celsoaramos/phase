@@ -4542,6 +4542,7 @@ pub(super) fn lower_targeted_action_ast(ast: TargetedImperativeAst) -> Effect {
             target,
             grant_extra_turn_after,
             window,
+            controller: TargetFilter::Controller,
         },
         TargetedImperativeAst::Earthbend {
             target,
@@ -10289,7 +10290,30 @@ fn try_parse_two_targets(rest: &str, ctx: &mut ParseContext) -> Option<ChooseImp
         &target_a,
         TargetFilter::Typed(tf) if tf.controller == Some(ControllerRef::Opponent)
     );
-    let (target_b, rem_b) = if target_a_is_opponent {
+    // CR 115.3 + CR 601.2c: "target player and another target player" — the
+    // second slot is a player other than the one already chosen, never the
+    // any-target "another target" shape.
+    let another_player_after_player = target_a
+        .is_player_scope()
+        .then(|| {
+            nom_on_lower(target_b_text, &target_b_text.to_ascii_lowercase(), |i| {
+                value(
+                    (),
+                    terminated(
+                        tag::<_, _, E>("another target player"),
+                        not(satisfy(|c: char| c.is_alphanumeric())),
+                    ),
+                )
+                .parse(i)
+            })
+        })
+        .flatten();
+    let (target_b, rem_b) = if let Some((_, rest)) = another_player_after_player {
+        (
+            crate::parser::oracle_target::another_target_player_filter(),
+            rest,
+        )
+    } else if target_a_is_opponent {
         ctx.with_player_scope(ControllerRef::TargetOpponent, |ctx| {
             parse_target_with_ctx(target_b_text, ctx)
         })
@@ -16386,7 +16410,20 @@ fn parse_dynamic_exile_from_top<'a>(
     // Form A: "that many cards from the top of <owner>'s library"
     if let Ok((after_noun, _)) = tag::<_, _, OracleError<'_>>("that many cards ").parse(rest_lower)
     {
-        let (after_lib, player) = parse_from_top_of_library_owner(after_noun, ctx)?;
+        // CR 401.1: a bare "from the top" names the library the sentence just
+        // named ("shuffle your library, then exile that many cards from the
+        // top" — Vault 112: Sadistic Simulation); the instruction is yours.
+        let elided_library = |input: &'a str| {
+            terminated(
+                tag::<_, _, OracleError<'_>>("from the top"),
+                peek(alt((eof, tag("."), tag(",")))),
+            )
+            .parse(input)
+            .ok()
+            .map(|(rest, _)| (rest, TargetFilter::Controller))
+        };
+        let (after_lib, player) = parse_from_top_of_library_owner(after_noun, ctx)
+            .or_else(|| elided_library(after_noun))?;
         return Some((
             after_lib,
             player,
@@ -21017,6 +21054,9 @@ pub(super) fn parse_imperative_family_ast(
             if let Some(ast) = parse_flip_until_loss(lower) {
                 return Some(ast);
             }
+            if let Some(ast) = parse_flip_n_times_or_until_loss(lower) {
+                return Some(ast);
+            }
             // CR 705.1 + CR 107.1: "flip N coins" / "flip X coins" — N-coin form.
             if let Some(ast) = try_parse_flip_n_coins(lower) {
                 return Some(ast);
@@ -22142,7 +22182,48 @@ fn parse_flip_until_loss(lower: &str) -> Option<ImperativeFamilyAst> {
         .parse(lower)
         .ok()?;
     Some(ImperativeFamilyAst::FlipCoins {
-        flips: CoinFlipRun::UntilLoss { stop },
+        flips: CoinFlipRun::UntilLoss { stop, limit: None },
+    })
+}
+
+/// CR 705.2 + CR 608.2c: "flip a coin <N> times or until you lose a flip,
+/// whichever comes first" (Squee's Revenge) — an until-loss run that also ends
+/// once it has flipped N coins. "that many" names an amount the sentence before
+/// it set (a chosen number), bound later like any other "that many".
+#[inline(never)]
+fn parse_flip_n_times_or_until_loss(lower: &str) -> Option<ImperativeFamilyAst> {
+    use crate::types::ability::CoinFlipStop;
+    let (_, (_, limit, _)) = (
+        alt((
+            tag::<_, _, OracleError<'_>>("flip a coin "),
+            tag("flips a coin "),
+        )),
+        terminated(
+            alt((
+                value(
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::EventContextAmount,
+                    },
+                    tag("that many"),
+                ),
+                map(nom_primitives::parse_number, |n| QuantityExpr::Fixed {
+                    value: i32::try_from(n).unwrap_or(i32::MAX),
+                }),
+            )),
+            tag(" times"),
+        ),
+        alt((
+            tag(" or until you lose a flip, whichever comes first"),
+            tag(" or until they lose a flip, whichever comes first"),
+        )),
+    )
+        .parse(lower)
+        .ok()?;
+    Some(ImperativeFamilyAst::FlipCoins {
+        flips: CoinFlipRun::UntilLoss {
+            stop: CoinFlipStop::OnLoss,
+            limit: Some(limit),
+        },
     })
 }
 
@@ -29331,6 +29412,7 @@ mod tests {
                 target,
                 grant_extra_turn_after,
                 window,
+                ..
             } => {
                 assert!(matches!(target, TargetFilter::Player));
                 assert!(!grant_extra_turn_after);
@@ -29362,6 +29444,7 @@ mod tests {
                 target,
                 grant_extra_turn_after,
                 window,
+                ..
             } => {
                 assert_eq!(
                     target,
@@ -29395,6 +29478,7 @@ mod tests {
                 target,
                 grant_extra_turn_after,
                 window,
+                ..
             } => {
                 assert_eq!(
                     target,

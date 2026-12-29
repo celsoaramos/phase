@@ -1238,6 +1238,8 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             copy_modifications: _,
             scale: _,
             choose_scope: _,
+            order: _,
+            outcome: _,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(choose_filter, target_ctx, mode));
@@ -1400,9 +1402,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             target,
             grant_extra_turn_after: _,
             window: _,
+            controller,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
+            acc = acc.or(scan_target_filter(controller, target_ctx, mode));
             acc
         }
         Effect::Attach {
@@ -1502,10 +1506,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             visibility: _,
         } => {
             let subject = match subject {
-                VoteSubject::Named => Axes::NONE,
+                VoteSubject::Named | VoteSubject::Players { .. } => Axes::NONE,
                 VoteSubject::Objects {
                     candidate_filter,
                     outcome_template,
+                    ballot: _,
                 } => scan_target_filter(candidate_filter, target_ctx, mode)
                     .or(ability_definition_axes(outcome_template, mode)),
             };
@@ -2437,7 +2442,9 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         } => {
             let flips = match flips {
                 CoinFlipRun::Exactly { count } => scan_quantity_expr(count, mode),
-                CoinFlipRun::UntilLoss { .. } => Axes::NONE,
+                CoinFlipRun::UntilLoss { limit, .. } => limit
+                    .as_ref()
+                    .map_or(Axes::NONE, |limit| scan_quantity_expr(limit, mode)),
             };
             [win_effect, lose_effect].into_iter().flatten().fold(
                 Axes::CONSERVATIVE
@@ -3963,9 +3970,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
         QuantityRef::PreviousEffectCount => Axes::NONE,
         // CR 706.4: reads this resolution's die-result list, a transient scalar
         // set like the previous-effect count; no resource or event axis.
-        QuantityRef::DieRollResults { .. }
-        | QuantityRef::CoinFlipsWon
-        | QuantityRef::CoinFlipsLost => Axes::NONE,
+        QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlips { .. } => Axes::NONE,
         // `window` is bound and ignored on purpose: both windows read the same
         // per-player journal class (the this-turn counter or its turn-boundary
         // snapshot), so neither changes an axis. A new field forces a decision.
@@ -4536,6 +4541,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc
         }
         QuantityRef::VoteCount { choice_index: _ } => Axes::NONE,
+        QuantityRef::VotesReceived { player } => scan_player_scope(player),
     }
 }
 
@@ -7136,6 +7142,7 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
         PlayerFilter::SourceOwner => Axes::NONE,
         PlayerFilter::Opponent => Axes::NONE,
         PlayerFilter::DefendingPlayer => Axes::NONE,
+        PlayerFilter::ActivePlayer => Axes::NONE,
         PlayerFilter::OpponentLostLife => Axes {
             event: false,
             sibling: SiblingReads::None,
@@ -7284,6 +7291,19 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
             that_player: true,
         },
         PlayerFilter::VotedFor { choice_index: _ } => Axes::NONE,
+        // CR 701.38 + CR 603.2: reads the ballots of the triggering
+        // `VoteResolved` event, relative to the controller.
+        PlayerFilter::VotedRelativeToController {
+            relation: _,
+            agreement: _,
+        } => Axes {
+            event: true,
+            sibling: SiblingReads::None,
+            projected: false,
+            source_counters: false,
+            history: HistoryReads::NONE,
+            that_player: false,
+        },
         PlayerFilter::ParentObjectTargetController => Axes {
             event: true,
             sibling: SiblingReads::None,
@@ -9703,7 +9723,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::CantCauseSacrificeOrExile { .. }
         | StaticMode::CantCauseForcedAction { .. }
         | StaticMode::CastWithFlash
-        | StaticMode::GrantsExtraVote
+        | StaticMode::GrantsExtraVote { .. }
         | StaticMode::GrantsExtraVillainousChoice
         | StaticMode::ReduceActionCost { .. }
         | StaticMode::ModifyActivationLimit { .. }

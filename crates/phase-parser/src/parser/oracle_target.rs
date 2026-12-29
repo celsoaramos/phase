@@ -1238,6 +1238,23 @@ fn parse_target_player_dealt_damage_by_source(
     ))
 }
 
+/// CR 115.3 + CR 601.2c: "another target player" after an earlier player
+/// target — a player slot that excludes the targets already chosen. A bare
+/// untyped "other than earlier targets" is the CR 115.4 any-target shape; the
+/// player leg keeps the slot to players.
+pub(crate) fn another_target_player_filter() -> TargetFilter {
+    TargetFilter::And {
+        filters: vec![
+            TargetFilter::PlayerMatching {
+                player: Box::new(PlayerFilter::All),
+            },
+            TargetFilter::Typed(
+                TypedFilter::default().properties(vec![FilterProp::OtherThanEarlierTargets]),
+            ),
+        ],
+    }
+}
+
 /// CR 115.1 + CR 603.2: "another target player" inside a trigger whose event
 /// names a player ("Whenever a player casts …, choose another target player",
 /// The Lord of Pain) and with no earlier player target in the chain: the slot
