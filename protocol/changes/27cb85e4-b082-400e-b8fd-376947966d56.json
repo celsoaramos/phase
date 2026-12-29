@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "DamageRedirectTarget ganhou DamageSource (Shield Dancer): um efeito de substituição de dano com esse destino não é lido por par antigo."
+}
