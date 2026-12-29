@@ -9170,7 +9170,9 @@ pub(super) fn apply_clause_continuation(
                     } else {
                         *keep_count = new_keep;
                         *keep_count_expr = new_keep_expr;
-                        *up_to = new_up_to;
+                        // CR 701.20a: a revealed pool is public, so "put a land
+                        // card from among them" must take a qualifying card.
+                        *up_to = new_up_to && !(*reveal && matches!(quantity, PutCount::One));
                         *filter = card_filter;
                         // CR 701.20b + CR 608.2c: When `destination` is None the kept
                         // cards are NOT auto-routed by the Dig resolver; downstream sub_abilities
@@ -9356,6 +9358,9 @@ pub(super) fn apply_clause_continuation(
                                 count: match &quantity {
                                     PutCount::Up(max) => QuantityExpr::up_to(max.clone()),
                                     PutCount::Exactly(n) => n.clone(),
+                                    PutCount::One => {
+                                        QuantityExpr::up_to(QuantityExpr::Fixed { value: 1 })
+                                    }
                                     PutCount::All | PutCount::AnyNumber => {
                                         QuantityExpr::Fixed { value: 1 }
                                     }
@@ -9365,9 +9370,15 @@ pub(super) fn apply_clause_continuation(
                             },
                         )));
                     }
-                    PutCount::AnyNumber | PutCount::Up(_) | PutCount::Exactly(_) => {
+                    PutCount::AnyNumber
+                    | PutCount::Up(_)
+                    | PutCount::Exactly(_)
+                    | PutCount::One => {
                         let is_any_number = matches!(quantity, PutCount::AnyNumber);
-                        let is_up_to = matches!(quantity, PutCount::AnyNumber | PutCount::Up(_));
+                        let is_up_to = matches!(
+                            quantity,
+                            PutCount::AnyNumber | PutCount::Up(_) | PutCount::One
+                        );
                         let mut def = AbilityDefinition::new(
                             kind,
                             Effect::ChangeZone {
@@ -11625,12 +11636,14 @@ pub(super) fn parse_dig_from_among(
         // (a public action) vs "put"/"return" (a private look) so the patch arm can
         // promote the Dig to `reveal: true` even when the kept card routes to a
         // fixed destination (Fertile Thicket).
-        let (after_put, verb) = alt((
+        let (after_put, verb, you_may) = alt((
             parse_dig_keep_lead,
             value((None, DigKeepVerb::Put), tag("puts ")),
         ))
         .parse(before_from)
-        .map_or((before_from, None), |(rest, (_, verb))| (rest, Some(verb)));
+        .map_or((before_from, None, false), |(rest, (may, verb))| {
+            (rest, Some(verb), may.is_some())
+        });
         let reveal_verb = verb == Some(DigKeepVerb::Reveal);
         // CR 701.13a + CR 608.2c: "exile <n> from among them" is the Dig's kept
         // selection; the kept cards go to exile.
@@ -11669,8 +11682,15 @@ pub(super) fn parse_dig_from_among(
         {
             (PutCount::AnyNumber, rest)
         } else if let Ok((rest, _)) = nom_primitives::parse_article.parse(after_put) {
-            // "a creature card" / "an artifact card" — up_to 1 (player may choose none)
-            (PutCount::up(1), rest)
+            // "a creature card" / "an artifact card": "you may" makes it a
+            // may-pick (CR 608.2d); the bare instruction is `One`, mandatory
+            // from a revealed pool (CR 701.20a).
+            let quantity = if you_may {
+                PutCount::up(1)
+            } else {
+                PutCount::One
+            };
+            (quantity, rest)
         } else if let Some((expr, remainder)) = parse_count_expr(after_put).ok()? {
             // CR 701.20e: explicit count — literal ("two creature cards" → exactly
             // 2, `Fixed`, identical lowering) or dynamic ("X cards from among them"
@@ -20615,17 +20635,19 @@ mod tests {
     /// fails honestly.
     #[test]
     fn dig_from_among_keep_lead_vocabulary() {
-        for (lead, reveal_verb, destination) in [
-            ("you may reveal ", true, Zone::Hand),
-            ("you may put ", false, Zone::Hand),
-            ("you may return ", false, Zone::Hand),
-            ("you may exile ", false, Zone::Exile),
-            ("reveal ", true, Zone::Hand),
-            ("put ", false, Zone::Hand),
-            ("puts ", false, Zone::Hand),
-            ("return ", false, Zone::Hand),
-            ("exile ", false, Zone::Exile),
-            ("", false, Zone::Hand),
+        // CR 608.2d: "you may" makes the article keep a may-pick; the bare
+        // instruction is `One` (mandatory from a revealed pool, CR 701.20a).
+        for (lead, reveal_verb, destination, expected) in [
+            ("you may reveal ", true, Zone::Hand, PutCount::up(1)),
+            ("you may put ", false, Zone::Hand, PutCount::up(1)),
+            ("you may return ", false, Zone::Hand, PutCount::up(1)),
+            ("you may exile ", false, Zone::Exile, PutCount::up(1)),
+            ("reveal ", true, Zone::Hand, PutCount::One),
+            ("put ", false, Zone::Hand, PutCount::One),
+            ("puts ", false, Zone::Hand, PutCount::One),
+            ("return ", false, Zone::Hand, PutCount::One),
+            ("exile ", false, Zone::Exile, PutCount::One),
+            ("", false, Zone::Hand, PutCount::One),
         ] {
             let fragment = format!("{lead}a creature card from among them into your hand");
             let mut ctx = ParseContext::default();
@@ -20638,7 +20660,7 @@ mod tests {
                 }) => {
                     assert_eq!(parsed_reveal, reveal_verb, "{fragment:?}");
                     assert_eq!(parsed_destination, Some(destination), "{fragment:?}");
-                    assert_eq!(quantity, PutCount::up(1), "{fragment:?}");
+                    assert_eq!(quantity, expected, "{fragment:?}");
                 }
                 other => panic!("{fragment:?} must parse as a keep, got {other:?}"),
             }

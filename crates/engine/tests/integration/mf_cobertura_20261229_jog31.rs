@@ -2854,3 +2854,101 @@ fn velomachus_declined_cast_bottoms_all_seven() {
     assert_eq!(library.len(), 8);
     assert_eq!(library.first(), Some(&eighth));
 }
+
+// ---------------------------------------------------------------------------
+// Cavalier of Thorns
+// ---------------------------------------------------------------------------
+
+const CAVALIER_OF_THORNS: &str = "Reach\n\
+When this creature enters, reveal the top five cards of your library. Put a land card from among \
+them onto the battlefield and the rest into your graveyard.\n\
+When this creature dies, you may exile it. If you do, put another target card from your \
+graveyard on top of your library.";
+
+/// Casts Cavalier of Thorns with the top five cards of P0's library being
+/// four plain cards and, if `with_land`, a land. Returns the runner at the
+/// first prompt (or with the stack empty), plus the land and the five cards.
+fn cavalier(with_land: bool) -> (GameRunner, Option<ObjectId>, Vec<ObjectId>) {
+    let mut sc = GameScenario::new_n_player(3, 66);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_card_to_library_top(P0, "Sexta");
+    let mut five: Vec<ObjectId> = (0..4)
+        .map(|i| sc.add_card_to_library_top(P0, &format!("Carta {i}")))
+        .collect();
+    let land = if with_land {
+        let id = sc.add_land_to_library_top(P0, "Bosque").id();
+        five.push(id);
+        Some(id)
+    } else {
+        five.push(sc.add_card_to_library_top(P0, "Carta 4"));
+        None
+    };
+    let cavalier = sc
+        .add_creature_to_hand_from_oracle(P0, "Cavalier of Thorns", 5, 6, CAVALIER_OF_THORNS)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    runner.cast(cavalier).commit();
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            _ => break,
+        }
+    }
+    (runner, land, five)
+}
+
+/// CR 608.2c + CR 609.3: "Put a land card from among them onto the
+/// battlefield" is an instruction, not an option — with a land among the five
+/// revealed cards, keeping none is refused; the land enters and the other four
+/// go to the graveyard.
+#[test]
+fn cavalier_of_thorns_must_put_the_revealed_land_onto_the_battlefield() {
+    let (mut runner, land, five) = cavalier(true);
+    let land = land.unwrap();
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::DigChoice { .. }),
+        "got {:?}",
+        runner.state().waiting_for
+    );
+    assert!(
+        runner
+            .act(GameAction::SelectCards { cards: vec![] })
+            .is_err(),
+        "keeping no land is not a legal answer"
+    );
+    act(&mut runner, GameAction::SelectCards { cards: vec![land] });
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            _ => act(&mut runner, GameAction::PassPriority),
+        }
+    }
+    let state = runner.state();
+    assert_eq!(state.objects[&land].zone, Zone::Battlefield);
+    for id in five.iter().filter(|id| **id != land) {
+        assert_eq!(state.objects[id].zone, Zone::Graveyard);
+    }
+}
+
+/// CR 609.3: with no land among them, all five revealed cards go to the
+/// graveyard.
+#[test]
+fn cavalier_of_thorns_without_a_land_mills_all_five() {
+    let (mut runner, _, five) = cavalier(false);
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::DigChoice { .. } => {
+                act(&mut runner, GameAction::SelectCards { cards: vec![] })
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    let state = runner.state();
+    for id in &five {
+        assert_eq!(state.objects[id].zone, Zone::Graveyard);
+    }
+}

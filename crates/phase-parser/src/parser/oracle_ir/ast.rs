@@ -1073,6 +1073,12 @@ pub(crate) enum PutCount {
     Up(QuantityExpr),
     /// "exactly N" — dynamic form ("put X cards from among them", Stargaze).
     Exactly(QuantityExpr),
+    /// "a/an <filter> card" with no "you may" — one card. CR 701.20a: from a
+    /// REVEALED pool every player sees whether a qualifying card is there, so
+    /// the instruction must take one when one is present (Cavalier of Thorns:
+    /// "Put a land card from among them onto the battlefield"). From a pool
+    /// only looked at it keeps the existing may-pick lowering.
+    One,
 }
 
 impl PutCount {
@@ -1100,6 +1106,7 @@ impl PutCount {
             PutCount::Up(e) => (None, Some(e.clone()), true),
             PutCount::Exactly(QuantityExpr::Fixed { value }) => (Some(*value as u32), None, false),
             PutCount::Exactly(e) => (None, Some(e.clone()), false),
+            PutCount::One => (Some(1), None, true),
         }
     }
 }
