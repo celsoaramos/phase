@@ -1166,3 +1166,88 @@ fn tectonic_edge_activates_against_one_opponent_with_four_lands() {
 fn tectonic_edge_refused_when_lands_are_split_across_opponents() {
     assert!(!tectonic_edge_activates(2, 2));
 }
+
+// ------------------------------------------------------- March of the Canonized
+
+const MARCH_OF_THE_CANONIZED: &str = "When this enchantment enters, create X 1/1 white Vampire creature tokens with lifelink.\nAt the beginning of your upkeep, if your devotion to white and black is seven or greater, create a 4/3 white and black Vampire Demon creature token with flying.";
+
+/// P0's March of the Canonized beside a permanent with `white` {W} and three
+/// {B}, from the end of P2's turn through P0's upkeep. Before anything
+/// resolves in that upkeep, `raise` more {W} are added to the devotee's cost.
+/// Returns whether the upkeep trigger ever went on the stack and how many
+/// Vampire Demon tokens P0 ends up with by P0's draw step.
+fn march_upkeep(white: usize, raise: usize) -> (bool, usize) {
+    use engine::types::mana::{ManaCost, ManaCostShard};
+    let shards = |w: usize| {
+        let mut shards = vec![ManaCostShard::White; w];
+        shards.extend([ManaCostShard::Black; 3]);
+        shards
+    };
+    let mut scenario = GameScenario::new_n_player(3, 20);
+    scenario.at_phase(Phase::End);
+    scenario
+        .add_creature(P0, "March of the Canonized", 0, 0)
+        .as_enchantment()
+        .from_oracle_text(MARCH_OF_THE_CANONIZED);
+    let devotee = {
+        let mut builder = scenario.add_creature(P0, "Devotee", 1, 1);
+        builder.with_mana_cost(ManaCost::Cost {
+            shards: shards(white),
+            generic: 0,
+        });
+        builder.id()
+    };
+    for player in [P0, P1, P2] {
+        scenario.with_library_top(player, &["Card A", "Card B"]);
+    }
+    let mut runner = scenario.build();
+    give_turn(&mut runner, P2);
+    let mut on_stack = false;
+    for _ in 0..400 {
+        let state = runner.state();
+        if state.active_player == P0 && state.phase == Phase::Draw {
+            break;
+        }
+        if state.active_player == P0 && state.phase == Phase::Upkeep && !state.stack.is_empty() {
+            if !on_stack {
+                runner
+                    .state_mut()
+                    .objects
+                    .get_mut(&devotee)
+                    .unwrap()
+                    .mana_cost = ManaCost::Cost {
+                    shards: shards(white + raise),
+                    generic: 0,
+                };
+            }
+            on_stack = true;
+        }
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt before P0's draw step: {other:?}"),
+        };
+        runner.act(action).expect("passing priority is legal");
+    }
+    let demons = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| runner.state().objects[id].name == "Vampire Demon")
+        .count();
+    (on_stack, demons)
+}
+
+/// CR 700.5 + CR 603.4: devotion to white and black of seven (four {W} and
+/// three {B}) at the beginning of upkeep creates the Vampire Demon.
+#[test]
+fn march_of_the_canonized_creates_the_demon_at_seven_devotion() {
+    assert_eq!(march_upkeep(4, 0), (true, 1));
+}
+
+/// CR 603.4: the condition is an intervening-if. With devotion six when the
+/// upkeep begins the ability doesn't trigger at all, so devotion reaching
+/// seven before the step's priority passes creates nothing.
+#[test]
+fn march_of_the_canonized_does_not_trigger_below_seven_devotion() {
+    assert_eq!(march_upkeep(3, 1), (false, 0));
+}

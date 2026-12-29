@@ -54629,3 +54629,38 @@ fn intervening_population_is_chosen_and_taken_by_the_dealers_controller() {
         other.execute
     );
 }
+
+/// CR 700.5 + CR 603.4: "if your devotion to <colors> is N or greater" is an
+/// intervening-if — it lands on the trigger, read over the same `Devotion` ref
+/// the resolution would use (March of the Canonized). A land-count gate of the
+/// same shape is the control: it already hoisted.
+#[test]
+fn extract_if_condition_devotion_is_intervening() {
+    use crate::types::ability::{DevotionColors, QuantityExpr, QuantityRef};
+    use crate::types::mana::ManaColor;
+    let (cleaned, cond) = extract_if_condition(
+        "if your devotion to white and black is seven or greater, create a 4/3 white and black Vampire Demon creature token with flying.",
+    );
+    assert_eq!(
+        cond,
+        Some(TriggerCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::Devotion {
+                    colors: DevotionColors::Fixed(vec![ManaColor::White, ManaColor::Black]),
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 7 },
+        })
+    );
+    assert!(
+        // allow-noncombinator: test assertion verifying clause excision
+        !cleaned.contains("devotion"),
+        "intervening-if clause must be excised, got: {cleaned}",
+    );
+    let (_, control) = extract_if_condition("if you control seven or more lands, draw a card.");
+    assert!(matches!(
+        control,
+        Some(TriggerCondition::QuantityComparison { .. })
+    ));
+}

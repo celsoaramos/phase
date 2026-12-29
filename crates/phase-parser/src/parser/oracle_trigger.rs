@@ -10195,6 +10195,25 @@ pub fn static_condition_to_trigger_condition(sc: &StaticCondition) -> Option<Tri
             })
         }
 
+        // CR 700.5 + CR 603.4: "if your devotion to <colors> is N or greater"
+        // is an intervening-if over the controller's devotion, checked when the
+        // trigger event happens and again on resolution (March of the
+        // Canonized). Lowered to the shared quantity comparison so both checks
+        // read the same `Devotion` ref.
+        StaticCondition::DevotionGE { colors, threshold } => {
+            Some(TriggerCondition::QuantityComparison {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::Devotion {
+                        colors: crate::types::ability::DevotionColors::Fixed(colors.clone()),
+                    },
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed {
+                    value: i32::try_from(*threshold).unwrap_or(i32::MAX),
+                },
+            })
+        }
+
         // CR 725.1 + CR 109.5: Monarch status bridges directly, carrying its
         // subject scope. Never collapse `player` to `Controller` here.
         StaticCondition::IsMonarch { player } => Some(TriggerCondition::IsMonarch {
@@ -10276,7 +10295,6 @@ pub fn static_condition_to_trigger_condition(sc: &StaticCondition) -> Option<Tri
         | StaticCondition::SourceExertedThisTurn
         | StaticCondition::IsRingBearer
         | StaticCondition::RingLevelAtLeast { .. }
-        | StaticCondition::DevotionGE { .. }
         | StaticCondition::ChosenColorIs { .. }
         | StaticCondition::SpeedGE { .. }
         | StaticCondition::RecipientHasCounters { .. }
@@ -10775,6 +10793,44 @@ fn parse_source_suspected_intervening_if(input: &str) -> OracleResult<'_, Trigge
     } else {
         condition
     };
+    Ok((rest, condition))
+}
+
+/// CR 700.5 + CR 603.4: "if your devotion to <color>[ and <color>] is N or
+/// greater" / "is less than N" — a devotion intervening-if (March of the
+/// Canonized). Built from the same `DevotionGE` the static path produces and
+/// lowered through `static_condition_to_trigger_condition`, so the trigger
+/// checks devotion when its event happens and again on resolution. Consumed by
+/// `scan_preceded` in `extract_if_condition`.
+fn parse_devotion_intervening_if(input: &str) -> OracleResult<'_, TriggerCondition> {
+    let (rest, _) = tag("if your devotion to ").parse(input)?;
+    let (rest, colors) = separated_list1(
+        alt((tag(", and "), tag(" and "), tag(", "))),
+        nom_primitives::parse_color,
+    )
+    .parse(rest)?;
+    let (rest, _) = tag(" is ").parse(rest)?;
+    let (rest, condition) = alt((
+        map(
+            terminated(nom_primitives::parse_number, tag(" or greater")),
+            |threshold| StaticCondition::DevotionGE {
+                colors: colors.clone(),
+                threshold,
+            },
+        ),
+        map(
+            preceded(tag("less than "), nom_primitives::parse_number),
+            |threshold| StaticCondition::Not {
+                condition: Box::new(StaticCondition::DevotionGE {
+                    colors: colors.clone(),
+                    threshold,
+                }),
+            },
+        ),
+    ))
+    .parse(rest)?;
+    let condition =
+        static_condition_to_trigger_condition(&condition).ok_or_else(|| oracle_err(input))?;
     Ok((rest, condition))
 }
 
@@ -12405,6 +12461,13 @@ fn extract_if_condition_with_card_name(
     if let Some((before, condition, rest)) =
         scan_preceded(&lower, parse_typed_attacked_this_combat_conjunction)
     {
+        let pos = before.len();
+        let clause_len = lower.len() - before.len() - rest.len();
+        return IfExtraction::hoisted(strip_condition_clause(text, pos, clause_len), condition);
+    }
+
+    // CR 700.5 + CR 603.4: devotion intervening-if (March of the Canonized).
+    if let Some((before, condition, rest)) = scan_preceded(&lower, parse_devotion_intervening_if) {
         let pos = before.len();
         let clause_len = lower.len() - before.len() - rest.len();
         return IfExtraction::hoisted(strip_condition_clause(text, pos, clause_len), condition);
