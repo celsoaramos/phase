@@ -18295,14 +18295,6 @@ fn apply_non_priority_pass_action(
                 ConvokeMode::Improvise => crate::types::mana::ManaType::Colorless,
                 ConvokeMode::Delve => unreachable!("delve uses its own ManaPayment arm"),
             };
-            // CR 702.51a + CR 702.126a: one tap for each mana of the cost.
-            if matches!(mode, ConvokeMode::Convoke | ConvokeMode::Improvise)
-                && !super::casting::convoke_tap_has_mana_to_pay(state, *player, resolved_mana_type)
-            {
-                return Err(EngineError::ActionNotAllowed(
-                    "The cost has no such mana left for another tap".to_string(),
-                ));
-            }
             // CR 701.26a + CR 508.1f: route the convoke tap through the single
             // authority so a "can't become tapped" creature is refused (no
             // summoning sickness check — CR 702.51a + CR 302.6).

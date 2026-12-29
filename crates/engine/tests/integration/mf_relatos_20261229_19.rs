@@ -206,7 +206,7 @@ fn a_failed_search_offers_no_delivery_choice() {
 }
 
 /// Convoke (relato b7cc7eb4): cada criatura virada paga um mana do custo (CR 702.51a), e
-/// depois de coberto o custo nenhuma outra pode ser virada.
+/// depois de coberto o custo nenhuma outra é oferecida.
 #[test]
 fn convoke_stops_offering_creatures_once_the_cost_is_covered() {
     use engine::types::mana::{ManaCostShard, ManaType};
@@ -264,20 +264,20 @@ fn convoke_stops_offering_creatures_once_the_cost_is_covered() {
             .expect("the cost still has that mana");
     }
     assert_eq!(taps(&runner), 0, "the cost is covered");
-    for mana_type in [ManaType::Colorless, ManaType::Red] {
-        assert!(runner
-            .act(GameAction::TapForConvoke {
-                object_id: goblins[8],
-                mana_type,
-            })
-            .is_err());
-    }
+    // Um toque a mais, mandado fora da lista, é aceito e desvira quando o custo é pago.
+    runner
+        .act(GameAction::TapForConvoke {
+            object_id: goblins[8],
+            mana_type: ManaType::Red,
+        })
+        .expect("a surplus tap is legal");
     runner.act(GameAction::PassPriority).expect("it is paid");
     let tapped = goblins
         .iter()
         .filter(|id| runner.state().objects[id].tapped)
         .count();
     assert_eq!(tapped, 5);
+    assert!(!runner.state().objects[&goblins[8]].tapped);
 }
 
 /// Prosper, Tome-Bound com Decadent Dragon no exílio (relato 5ee2e8c9): "you may play that

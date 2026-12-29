@@ -31702,9 +31702,12 @@ pub(crate) fn waterbend_taps_remaining(state: &GameState, player: PlayerId) -> u
 
 /// CR 702.51a + CR 702.126a: a permanent is tapped "for each" mana of the spell's
 /// total cost — generic mana for a colorless marker, a colored pip for a marker of
-/// its color — so a tap past what the cost asks for pays nothing and isn't allowed.
+/// its color — so a tap past what the cost asks for pays nothing and isn't offered.
 /// `true` when one more marker of `mana_type` still has mana to stand in for. An
 /// unlocked cost (an unchosen X, or no mana cost at hand) caps nothing.
+/// Only the offer is capped: a tap submitted anyway (a colored creature toward generic
+/// mana, or a surplus one) stays legal, and `cleanup_unused_convoke_payments` untaps
+/// what the payment didn't use.
 pub(crate) fn convoke_tap_has_mana_to_pay(
     state: &GameState,
     player: PlayerId,
