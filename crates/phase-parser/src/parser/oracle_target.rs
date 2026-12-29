@@ -2206,6 +2206,11 @@ fn parse_target_with_referent<'a>(
         "those tokens",
         "those auras",
         "the revealed cards",
+        // CR 701.20e + CR 608.2c: the cards an earlier look in this resolution
+        // showed the player (Lim-Dûl's Vault: "put the last cards you looked at
+        // this way on top in any order").
+        "the last cards you looked at this way",
+        "the cards you looked at this way",
         // CR 603.7 + CR 707.12: "those exiled cards" / "the copies" — the cards a
         // prior clause (or, for Baron Helmut Zemo's Boast, the activation COST)
         // exiled and published into the tracked set. Ordered before "those cards"

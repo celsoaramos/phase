@@ -2367,6 +2367,11 @@ pub(crate) fn relative_player_scope_for_condition(cond_lower: &str) -> Option<Co
         // `AttachedTo`, which is used only to decide whether the Aura's trigger
         // fires.
         Some(ControllerRef::EnchantedPlayer)
+    } else if condition_names_attacking_creature_owner(cond_lower) {
+        // CR 108.3 + CR 608.2c: "Whenever you attack with a creature an opponent
+        // owns, … that player loses 2 life" (Nihiloor) — "that player" is the
+        // attacking creature's owner, read from the trigger's object.
+        Some(ControllerRef::ParentTargetOwner)
     } else if condition_introduces_defending_player(cond_lower) {
         if strip_attack_unblocked_qualifier(cond_lower).0 {
             // CR 509.3g: an "attacks … and isn't blocked" event is the unblocked
@@ -24627,6 +24632,12 @@ fn try_parse_special_trigger_pattern(lower: &str) -> Option<(TriggerMode, Trigge
         return Some(result);
     }
 
+    // CR 508.3c: "whenever [a player] attacks with [a creature]" — one trigger
+    // per such creature declared as an attacker.
+    if let Some(result) = try_parse_attack_with_a_creature(lower) {
+        return Some(result);
+    }
+
     if let Some(result) = try_parse_one_or_more_die(lower) {
         return Some(result);
     }
@@ -25971,6 +25982,72 @@ fn try_parse_attack_with_n_creatures(lower: &str) -> Option<(TriggerMode, Trigge
     });
 
     Some((mode, def))
+}
+
+/// CR 508.3c + CR 603.2: "whenever [a player] attacks with [a creature]" triggers
+/// if a creature that player controls is declared as an attacker, once for each
+/// such creature (Nihiloor: "Whenever you attack with a creature an opponent
+/// owns"). The creature phrase is the trigger's subject, and the attacking player
+/// is its controller.
+fn try_parse_attack_with_a_creature(lower: &str) -> Option<(TriggerMode, TriggerDefinition)> {
+    let (subject, actor) = preceded(
+        alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when "))),
+        terminated(
+            alt((
+                value(Some(ControllerRef::You), tag("you attack with ")),
+                value(
+                    Some(ControllerRef::Opponent),
+                    tag("an opponent attacks with "),
+                ),
+                value(
+                    Some(ControllerRef::Opponent),
+                    tag("another player attacks with "),
+                ),
+                value(None, tag("a player attacks with ")),
+            )),
+            alt((tag("a "), tag("an "))),
+        ),
+    )
+    .parse(lower)
+    .ok()?;
+    let (filter, remainder) = parse_type_phrase_folding(subject);
+    if !remainder.trim().is_empty() {
+        return None;
+    }
+    let TargetFilter::Typed(mut attacker) = filter else {
+        return None;
+    };
+    if !attacker.type_filters.contains(&TypeFilter::Creature) {
+        return None;
+    }
+    if attacker.controller.is_none() {
+        attacker.controller = actor;
+    }
+    let mut def = make_base();
+    def.mode = TriggerMode::Attacks;
+    def.valid_card = Some(TargetFilter::Typed(attacker));
+    Some((TriggerMode::Attacks, def))
+}
+
+/// CR 108.3 + CR 508.3c + CR 608.2c: an attack-with head whose creature is
+/// owned by a third person ("you attack with a creature an opponent owns")
+/// introduces that owner as "that player".
+fn condition_names_attacking_creature_owner(cond_lower: &str) -> bool {
+    nom_primitives::scan_at_word_boundaries(cond_lower, |input| {
+        value(
+            (),
+            (
+                alt((
+                    tag::<_, _, OracleError<'_>>("you attack with "),
+                    tag("attacks with "),
+                )),
+                take_until(" an opponent owns"),
+                tag(" an opponent owns"),
+            ),
+        )
+        .parse(input)
+    })
+    .is_some()
 }
 
 /// Parse "whenever one or more [subject] die" patterns.

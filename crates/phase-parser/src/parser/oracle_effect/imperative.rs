@@ -13238,11 +13238,13 @@ fn parse_battlefield_combined_creature_qualifier(input: &str) -> OracleResult<'_
 /// bottom", optionally followed by the order the placed cards take ("in a
 /// random order" / "in any order"). Anchored at end of input so a longer
 /// destination ("on the bottom of …") never matches here.
-fn abbreviated_bottom_placement_tail(input: &str) -> OracleResult<'_, ()> {
-    value(
-        (),
+fn abbreviated_library_placement_tail(input: &str) -> OracleResult<'_, LibraryPosition> {
+    terminated(
+        alt((
+            value(LibraryPosition::Bottom, tag("on the bottom")),
+            value(LibraryPosition::Top, tag("on top")),
+        )),
         (
-            tag("on the bottom"),
             opt(alt((tag(" in a random order"), tag(" in any order")))),
             opt(tag(".")),
             eof,
@@ -13535,7 +13537,11 @@ pub(super) fn parse_put_ast(
 
     // "put that card on top" / "put it on top" / "put them on top" —
     // abbreviated form used after "shuffle" in search-and-put-on-top tutors (41 cards).
-    if lower.ends_with("on top") {
+    // CR 401.4: an ordering instruction may follow ("Then shuffle and put the
+    // last cards you looked at this way on top in any order" — Lim-Dûl's Vault).
+    if nom_primitives::scan_at_word_boundaries(lower, abbreviated_library_placement_tail)
+        == Some(LibraryPosition::Top)
+    {
         return Some(PutImperativeAst::TopOfLibrary);
     }
 
@@ -13555,7 +13561,9 @@ pub(super) fn parse_put_ast(
     // instruction may follow ("They put the rest on the bottom in a random
     // order" — The Borg Queen); it orders the placed cards and names no other
     // destination.
-    if nom_primitives::scan_at_word_boundaries(lower, abbreviated_bottom_placement_tail).is_some() {
+    if nom_primitives::scan_at_word_boundaries(lower, abbreviated_library_placement_tail)
+        == Some(LibraryPosition::Bottom)
+    {
         return Some(PutImperativeAst::BottomOfLibrary);
     }
 

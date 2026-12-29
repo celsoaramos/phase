@@ -6960,3 +6960,146 @@ fn top_of_library_permission_carries_its_when_you_do_trigger() {
     );
     assert!(!format!("{def:?}").contains("Unimplemented"), "{def:#?}");
 }
+
+/// CR 107.1c + CR 608.2c: an "As many times as you choose" sentence repeats
+/// every instruction it lists, not only the first, and the sentence after it
+/// resolves once. CR 701.20e + CR 401.4: "the last cards you looked at this way
+/// … on top in any order" places the latest look's whole pile on top.
+#[test]
+fn repeated_sentence_keeps_its_instruction_list_and_the_look_returns_on_top() {
+    use crate::types::ability::{DigRestOrder, DigSource, QuantityExpr, SubAbilityLink};
+    use crate::types::zones::Zone;
+    let def = parse(
+        "Look at the top five cards of your library. As many times as you choose, you may pay 1 life, put those cards on the bottom of your library in any order, then look at the top five cards of your library. Then shuffle and put the last cards you looked at this way on top in any order.",
+        "Lim-Dûl's Vault",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    assert!(!format!("{def:?}").contains("Unimplemented"), "{def:#?}");
+    let look = &def.abilities[0];
+    let repeated = look.sub_ability.as_deref().expect("repeated sentence");
+    assert!(repeated.repeat_until.is_some(), "{repeated:#?}");
+    assert!(matches!(&*repeated.effect, Effect::PayCost { .. }));
+    // The bottom placement and the new look stay inside the repeated sentence.
+    let bottom = repeated.sub_ability.as_deref().expect("bottom placement");
+    assert_ne!(bottom.sub_link, SubAbilityLink::SequentialSibling);
+    assert!(matches!(
+        &*bottom.effect,
+        Effect::Dig {
+            source: DigSource::PriorLook,
+            rest_destination: Some(Zone::Library),
+            rest_split_top_count: None,
+            ..
+        }
+    ));
+    let relook = bottom.sub_ability.as_deref().expect("new look");
+    assert_ne!(relook.sub_link, SubAbilityLink::SequentialSibling);
+    assert!(matches!(
+        &*relook.effect,
+        Effect::Dig {
+            source: DigSource::Library,
+            count: QuantityExpr::Fixed { value: 5 },
+            ..
+        }
+    ));
+    let shuffle = relook.sub_ability.as_deref().expect("final sentence");
+    assert_eq!(shuffle.sub_link, SubAbilityLink::SequentialSibling);
+    assert!(matches!(&*shuffle.effect, Effect::Shuffle { .. }));
+    let on_top = shuffle.sub_ability.as_deref().expect("top placement");
+    assert!(
+        matches!(
+            &*on_top.effect,
+            Effect::Dig {
+                source: DigSource::PriorLook,
+                rest_destination: Some(Zone::Library),
+                rest_split_top_count: Some(QuantityExpr::Fixed { value: 5 }),
+                rest_order: DigRestOrder::PlayerChoice,
+                ..
+            }
+        ),
+        "{on_top:#?}"
+    );
+}
+
+/// Control: a single-instruction repeated sentence still repeats alone, and a
+/// bare "on top in any order" placement of an untracked noun is still a top
+/// placement.
+#[test]
+fn single_instruction_repeat_and_bare_top_placement_keep_their_shape() {
+    use crate::types::ability::{LibraryPosition, SubAbilityLink};
+    let dance = parse(
+        "Shuffle your library. As many times as you choose, you may exile the top card of your library. If the total mana value of the cards exiled this way is 13 or less, you may cast any number of spells from among cards exiled this way without paying their mana costs.",
+        "Dance with Calamity",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let exile = dance.abilities[0].sub_ability.as_deref().expect("repeat");
+    assert!(exile.repeat_until.is_some());
+    assert!(matches!(&*exile.effect, Effect::ExileTop { .. }));
+    let after = exile.sub_ability.as_deref().expect("cast sentence");
+    assert_eq!(after.sub_link, SubAbilityLink::SequentialSibling);
+
+    let tutor = parse(
+        "Search your library for an instant or sorcery card, reveal it, then shuffle and put that card on top.",
+        "Mystical Tutor",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    assert!(
+        format!("{tutor:?}").contains(&format!("{:?}", LibraryPosition::Top)),
+        "{tutor:#?}"
+    );
+}
+
+/// CR 603.12 + CR 608.2c + CR 508.3c: Nihiloor — the "When you do" reflexive
+/// after "for each opponent, tap …" repeats with each instance and names that
+/// instance's opponent; "Whenever you attack with a creature an opponent owns"
+/// is an attack trigger per such creature, and "that player" is its owner.
+#[test]
+fn per_opponent_reflexive_repeats_with_its_instance_and_attack_trigger_names_the_owner() {
+    use crate::types::ability::{
+        AbilityCondition, ControllerRef, RepeatForTiming, SubAbilityLink, TypedFilter,
+    };
+    use crate::types::triggers::TriggerMode;
+    let def = parse(
+        "When Nihiloor enters, for each opponent, tap up to one untapped creature you control. When you do, gain control of target creature that player controls with power less than or equal to the tapped creature's power for as long as you control Nihiloor.\nWhenever you attack with a creature an opponent owns, you gain 2 life and that player loses 2 life.",
+        "Nihiloor",
+        &[],
+        &["Creature"],
+        &["Horror"],
+    );
+    assert!(!format!("{def:?}").contains("Unimplemented"), "{def:#?}");
+    let enters = def.triggers[0].execute.as_deref().expect("enters body");
+    assert_eq!(enters.repeat_timing, RepeatForTiming::SimultaneousInstances);
+    assert!(matches!(&*enters.effect, Effect::SetTapState { .. }));
+    let reflexive = enters.sub_ability.as_deref().expect("reflexive");
+    assert_eq!(reflexive.sub_link, SubAbilityLink::ContinuationStep);
+    assert_eq!(reflexive.condition, Some(AbilityCondition::WhenYouDo));
+    let Effect::GainControl {
+        target: TargetFilter::Typed(TypedFilter { controller, .. }),
+    } = &*reflexive.effect
+    else {
+        panic!("gain control of a creature: {reflexive:#?}");
+    };
+    assert_eq!(*controller, Some(ControllerRef::ScopedPlayer));
+
+    let attack = &def.triggers[1];
+    assert_eq!(attack.mode, TriggerMode::Attacks);
+    let drain = attack
+        .execute
+        .as_deref()
+        .and_then(|e| e.sub_ability.as_deref());
+    assert!(
+        matches!(
+            drain.map(|d| &*d.effect),
+            Some(Effect::LoseLife {
+                target: Some(TargetFilter::ParentTargetOwner),
+                ..
+            })
+        ),
+        "{attack:#?}"
+    );
+}

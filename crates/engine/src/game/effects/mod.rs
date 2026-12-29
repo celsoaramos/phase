@@ -7808,6 +7808,10 @@ fn waits_for_resolution_choice(waiting_for: &WaitingFor) -> bool {
             // wait for it, or the sub-ability would run while the remainder is
             // still sitting undistributed.
             | WaitingFor::DigRestSplitChoice { .. }
+            // CR 608.2d + CR 608.2c: so is the order of looked-at cards put on
+            // the bottom "in any order"; a later instruction ("then look at the
+            // top five cards" — Lim-Dûl's Vault) sees the library only after it.
+            | WaitingFor::DigBottomOrder { .. }
             | WaitingFor::SurveilChoice { .. }
             | WaitingFor::RevealChoice { .. }
             | WaitingFor::SearchChoice { .. }

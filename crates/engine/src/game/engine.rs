@@ -13837,23 +13837,31 @@ pub(super) fn ripple_resolution_cast_in_flight(state: &GameState) -> bool {
 /// not keep the window open. A new top-level resolution also ends it
 /// (`effects::reset_top_level_resolution_state`).
 fn private_look_outlives_action_boundary(state: &GameState) -> bool {
-    matches!(
-        state.waiting_for,
-        WaitingFor::OptionalEffectChoice { .. } | WaitingFor::RevealChoice { .. }
-    ) || state
-        .resolution_stack
-        .ability_continuations()
-        .any(|parked| {
-            triggers::any_reachable_link(&parked.chain, &|link| {
-                matches!(
-                    link.effect,
-                    Effect::Dig {
-                        source: DigSource::PriorLook,
-                        ..
-                    }
-                )
-            })
-        })
+    let reads_prior_look = |link: &ResolvedAbility| {
+        matches!(
+            link.effect,
+            Effect::Dig {
+                source: DigSource::PriorLook,
+                ..
+            }
+        )
+    };
+    let prompt_owns_look = match &state.waiting_for {
+        WaitingFor::OptionalEffectChoice { .. } | WaitingFor::RevealChoice { .. } => true,
+        // CR 107.1c + CR 701.20e: a repeated process that places the cards
+        // looked at ("As many times as you choose, … put those cards on the
+        // bottom …" — Lim-Dûl's Vault) still owns the look while its controller
+        // decides whether to run it again.
+        WaitingFor::RepeatDecision { ability, .. } => {
+            triggers::any_reachable_link(ability, &reads_prior_look)
+        }
+        _ => false,
+    };
+    prompt_owns_look
+        || state
+            .resolution_stack
+            .ability_continuations()
+            .any(|parked| triggers::any_reachable_link(&parked.chain, &reads_prior_look))
 }
 
 fn filter_operates_on_revealed_cards(state: &GameState, filter: &TargetFilter) -> bool {

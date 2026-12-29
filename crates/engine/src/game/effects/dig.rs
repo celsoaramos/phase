@@ -510,6 +510,60 @@ pub(crate) fn looked_cards(state: &GameState, ability: &ResolvedAbility) -> Opti
     })
 }
 
+/// CR 401.2 + CR 401.4 + CR 701.20e: place a prior look's whole pile split
+/// between the top and the bottom of its library. A pile of two or more cards
+/// parks the shared split prompt, whose completion ends the look and resumes
+/// the resolution; a smaller pile has one arrangement and is placed at once.
+fn place_prior_look_split(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    cards: &[ObjectId],
+    top_count: usize,
+    rest_order: DigRestOrder,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let completion = BatchCompletion::DigPriorLookRestComplete {
+        player: ability.controller,
+        source_id: ability.source_id,
+    };
+    if cards.len() >= 2 {
+        crate::game::engine_resolution_choices::split_rest_pile_or_park(
+            state,
+            ability.controller,
+            cards,
+            top_count,
+            rest_order,
+            Some(ability.source_id),
+            completion,
+            events,
+        );
+        return Ok(());
+    }
+    let (top, bottom) = cards.split_at(top_count.min(cards.len()));
+    match crate::game::engine_resolution_choices::route_rest_split_then(
+        state,
+        top,
+        bottom,
+        Some(ability.source_id),
+        None,
+        events,
+    ) {
+        crate::game::zone_pipeline::BatchMoveResult::Done => {}
+        crate::game::zone_pipeline::BatchMoveResult::NeedsChoice => {
+            crate::game::zone_pipeline::defer_completion_on_pause(state, completion);
+            return Ok(());
+        }
+    }
+    state.private_look_ids.clear();
+    state.private_look_player = None;
+    events.push(GameEvent::EffectResolved {
+        kind: EffectKind::Dig,
+        source_id: ability.source_id,
+        subject: None,
+    });
+    Ok(())
+}
+
 /// CR 701.20e + CR 608.2c: Resolve a Dig whose card set comes from a
 /// preceding look-only Dig (`source: DigSource::PriorLook`). Two sub-paths:
 ///
@@ -572,6 +626,13 @@ fn resolve_from_prior_look(
     // the gating action, e.g. the optional sacrifice). Route all looked-at
     // cards to rest_dest without any interactive prompt.
     if raw_keep_count == 0 {
+        // CR 401.2 + CR 401.4 + CR 701.20e: a top placement of the looked-at set
+        // ("put the last cards you looked at this way on top in any order" —
+        // Lim-Dûl's Vault) is the split route, where the player arranges a
+        // pile of two or more cards.
+        if let (Some(Zone::Library), Some(top_count)) = (rest_dest, rest_split_top) {
+            return place_prior_look_split(state, ability, &cards, top_count, rest_order, events);
+        }
         if let Some(dest) = rest_dest {
             // CR 701.20e + CR 608.2c: If the rest cards are being placed on the
             // bottom of the library in any order (PlayerChoice) and there are 2
