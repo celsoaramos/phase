@@ -6426,6 +6426,27 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // CR 701.23a + CR 608.2c: a gated search's own delivery and shuffle are
     // decided by the search's gate, once.
     super::drop_regated_search_continuation_conditions(&mut result);
+    // CR 608.2c + CR 614.1a: an override naming an earlier hand delivery sits under it.
+    super::seat_override_under_restated_hand_delivery(&mut result);
+    // CR 701.23a + CR 608.2d: an "and/or" zone list is the searcher's election.
+    let elective_searches: Vec<Vec<Zone>> = ir
+        .clauses
+        .iter()
+        .filter_map(|clause| match &clause.parsed.effect {
+            Effect::SearchLibrary {
+                source_zones,
+                target_player: None,
+                ..
+            } if clause.source.fragment().is_some_and(|fragment| {
+                super::search::search_zone_list_is_elective(&fragment.to_ascii_lowercase())
+            }) =>
+            {
+                Some(source_zones.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    super::elect_searched_zones(&mut result, &elective_searches);
     // CR 110.2 + CR 608.2c: "an opponent gains control of them" — fail closed
     // where the runtime cannot hand control to the chosen player.
     super::fail_closed_chosen_recipient_gain_control(&mut result);

@@ -21141,8 +21141,17 @@ fn hunger_tide_rises_chapter_iv_sacrifice_search_put_chain() {
     let search = def
         .sub_ability
         .as_deref()
-        .expect("Sacrifice should chain SearchLibrary");
-    match &*search.effect {
+        .expect("Sacrifice should chain the search");
+    // CR 608.2d: "library and/or graveyard" is the searcher's zone election —
+    // every named zone, or the graveyard alone.
+    let Effect::ChooseOneOf { branches, .. } = &*search.effect else {
+        panic!("expected the zone election, got {:?}", search.effect);
+    };
+    assert!(matches!(
+        &*branches[1].effect,
+        Effect::SearchLibrary { source_zones, .. } if *source_zones == vec![Zone::Graveyard]
+    ));
+    match &*branches[0].effect {
         Effect::SearchLibrary {
             source_zones,
             filter,
@@ -119582,6 +119591,63 @@ fn if_you_search_your_library_this_way_shuffle_is_gated() {
             },
         })
     );
+}
+
+/// CR 701.23a + CR 608.2d: an "and/or" zone list is the searcher's election, announced as the effect
+/// applies: the search becomes a choice between every named zone and the same zones without the library,
+/// and the delivery and the gated shuffle stay after it. A list joined by "and" names zones that are all
+/// searched (control), and so does a single zone.
+#[test]
+fn and_or_zone_list_is_a_zone_election() {
+    let elected = [
+        (
+            "Search your library and/or graveyard for a card named Mu Yanling, reveal it, and put it into your hand. If you search your library this way, shuffle.",
+            vec![Zone::Graveyard, Zone::Library],
+            vec![Zone::Graveyard],
+        ),
+        (
+            "You may search your graveyard, hand, and/or library for an Aura card and put it onto the battlefield attached to ~. If you search your library this way, shuffle.",
+            vec![Zone::Graveyard, Zone::Hand, Zone::Library],
+            vec![Zone::Graveyard, Zone::Hand],
+        ),
+    ];
+    for (text, every, without_library) in elected {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::ChooseOneOf {
+            branches, chooser, ..
+        } = &*def.effect
+        else {
+            panic!("{text}: expected the zone election, got {:?}", def.effect);
+        };
+        assert_eq!(*chooser, crate::types::ability::PlayerFilter::Controller);
+        let zones: Vec<_> = branches
+            .iter()
+            .map(|branch| match &*branch.effect {
+                Effect::SearchLibrary { source_zones, .. } => source_zones.clone(),
+                other => panic!("{text}: branch is not a search: {other:?}"),
+            })
+            .collect();
+        assert_eq!(zones, vec![every, without_library], "{text}");
+        assert!(branches.iter().all(|branch| branch.sub_ability.is_none()));
+        let delivery = def.sub_ability.as_deref().expect("the delivery follows");
+        assert!(
+            matches!(&*delivery.effect, Effect::ChangeZone { .. }),
+            "{text}: {:?}",
+            delivery.effect
+        );
+    }
+    for text in [
+        // A printed "and" list: both zones are searched.
+        "Search your library and graveyard for a card named Nissa, Nature's Artisan, reveal it, put it into your hand, then shuffle.",
+        "Search your library for a card, put it into your hand, then shuffle.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        assert!(
+            matches!(&*def.effect, Effect::SearchLibrary { .. }),
+            "{text}: every named zone is searched: {:?}",
+            def.effect
+        );
+    }
 }
 
 /// The guard is the controller's own library search only: another reading keeps its prior parse (no gate on

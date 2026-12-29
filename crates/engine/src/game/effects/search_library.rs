@@ -2654,6 +2654,22 @@ mod tests {
 
         let mut events = Vec::new();
         resolve_ability_chain(&mut state, &resolved, &mut events, 0).unwrap();
+        // CR 608.2d: "and/or" lets the searcher elect the zones; the first branch
+        // searches every listed zone, library included.
+        assert!(matches!(
+            state.waiting_for,
+            WaitingFor::ChooseOneOfBranch {
+                player: PlayerId(0),
+                ..
+            }
+        ));
+        let election = apply(
+            &mut state,
+            PlayerId(0),
+            GameAction::ChooseBranch { index: 0 },
+        )
+        .unwrap();
+        events.extend(election.events);
         assert!(matches!(
             state.waiting_for,
             WaitingFor::SearchChoice {

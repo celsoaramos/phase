@@ -12231,3 +12231,168 @@ fn personal_incarnation_reads_without_gaps() {
         Vec::<String>::new()
     );
 }
+
+const THE_FIVE_DOCTORS: &str = "Kicker {5}\nSearch your library and/or graveyard for up to five Doctor cards, reveal them, and put them into your hand. If you search your library this way, shuffle. If this spell was kicked, put those cards onto the battlefield instead of putting them into your hand.";
+
+/// What a cast of The Five Doctors did: the library and graveyard Doctors, the
+/// cards the search offered, the zone elections asked and the shuffles made.
+struct FiveDoctorsRun {
+    runner: GameRunner,
+    found: [ObjectId; 2],
+    offered: Vec<ObjectId>,
+    elections: usize,
+    shuffles: usize,
+    /// Every object the resolution put into a hand.
+    to_hand: Vec<ObjectId>,
+}
+
+/// Casts The Five Doctors with or without its kicker, answers the zone election
+/// (CR 608.2d) with or without the library, and picks every Doctor offered.
+fn five_doctors(kicked: bool, with_library: bool) -> FiveDoctorsRun {
+    use engine::types::actions::GameAction;
+    use engine::types::events::{GameEvent, PlayerActionKind};
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "The Five Doctors", false, THE_FIVE_DOCTORS)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 5,
+            shards: vec![ManaCostShard::Green],
+        })
+        .from_oracle_text_with_keywords(&["Kicker"], THE_FIVE_DOCTORS)
+        .id();
+    let in_library = scenario
+        .add_creature_to_library_top(P0, "Library Doctor", 2, 2)
+        .with_subtypes(vec!["Time Lord", "Doctor"])
+        .id();
+    let in_graveyard = scenario
+        .add_creature_to_graveyard(P0, "Graveyard Doctor", 3, 3)
+        .with_subtypes(vec!["Time Lord", "Doctor"])
+        .id();
+    scenario.add_creature_to_library_top(P0, "Not a Doctor", 1, 1);
+    for _ in 0..11 {
+        scenario.add_basic_land(P0, ManaColor::Green);
+    }
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast The Five Doctors");
+    let (mut offered, mut elections, mut shuffles) = (Vec::new(), 0, 0);
+    let mut to_hand = Vec::new();
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::OptionalCostChoice { player: P0, .. } => GameAction::DecideOptionalCost {
+                index: usize::from(!kicked),
+            },
+            WaitingFor::ChooseOneOfBranch { player: P0, .. } => {
+                elections += 1;
+                GameAction::ChooseBranch {
+                    index: usize::from(!with_library),
+                }
+            }
+            WaitingFor::SearchChoice { cards, .. } => {
+                offered = cards.clone();
+                GameAction::SelectCards {
+                    cards: cards.clone(),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        let result = runner.act(action).expect("the step is legal");
+        shuffles += result
+            .events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    GameEvent::PlayerPerformedAction {
+                        player_id: P0,
+                        action: PlayerActionKind::ShuffledLibrary,
+                        ..
+                    }
+                )
+            })
+            .count();
+        to_hand.extend(result.events.iter().filter_map(|event| match event {
+            GameEvent::ZoneChanged {
+                object_id,
+                to: Zone::Hand,
+                ..
+            } => Some(*object_id),
+            _ => None,
+        }));
+    }
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Graveyard);
+    assert!(runner.state().resolution_stack.is_empty());
+    FiveDoctorsRun {
+        runner,
+        found: [in_library, in_graveyard],
+        offered,
+        elections,
+        shuffles,
+        to_hand,
+    }
+}
+
+#[test]
+fn the_five_doctors_kicked_puts_the_found_doctors_onto_the_battlefield() {
+    let run = five_doctors(true, true);
+    assert_eq!(run.elections, 1);
+    assert_eq!(run.offered.len(), 2, "only Doctors are offered");
+    for id in run.found {
+        let object = &run.runner.state().objects[&id];
+        assert_eq!(object.zone, Zone::Battlefield);
+        assert_eq!(object.controller, P0);
+        // CR 614.1a: "instead" replaces the hand delivery; the cards never
+        // pass through the hand on their way to the battlefield.
+        assert!(!run.to_hand.contains(&id), "{id:?} went through the hand");
+    }
+    assert_eq!(run.shuffles, 1, "the library was searched");
+}
+
+#[test]
+fn the_five_doctors_unkicked_puts_the_found_doctors_into_hand() {
+    // Control: without the kicker the printed delivery stands.
+    let run = five_doctors(false, true);
+    assert_eq!(run.offered.len(), 2);
+    for id in run.found {
+        assert_eq!(run.runner.state().objects[&id].zone, Zone::Hand);
+    }
+    assert_eq!(run.shuffles, 1);
+}
+
+#[test]
+fn the_five_doctors_searching_only_the_graveyard_does_not_shuffle() {
+    // CR 608.2d + CR 701.24a: electing not to search the library offers only the
+    // graveyard Doctor, and "if you search your library this way" is false.
+    let run = five_doctors(false, false);
+    let [in_library, in_graveyard] = run.found;
+    assert_eq!(run.elections, 1);
+    assert_eq!(run.offered, vec![in_graveyard]);
+    assert_eq!(run.runner.state().objects[&in_graveyard].zone, Zone::Hand);
+    assert_eq!(run.runner.state().objects[&in_library].zone, Zone::Library);
+    assert_eq!(run.shuffles, 0);
+}
+
+#[test]
+fn the_five_doctors_reads_without_gaps() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "The Five Doctors",
+            &["Kicker"],
+            &["Sorcery"],
+            &[],
+            THE_FIVE_DOCTORS
+        ),
+        Vec::<String>::new()
+    );
+}

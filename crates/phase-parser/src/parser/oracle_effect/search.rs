@@ -1130,23 +1130,53 @@ fn parse_name_terminator(input: &str) -> Result<(&str, ()), nom::Err<OracleError
     .parse(input)
 }
 
+/// CR 701.23a + CR 608.2d: How a zone-list separator joins the zones. "and"
+/// (and a bare comma) names zones that are all searched; "and/or" and "or"
+/// leave the searcher to choose which of them to search as the effect applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SearchZoneConnective {
+    Every,
+    Elective,
+}
+
 /// CR 701.23a: Match a separator between zones in a zone list — handles commas,
 /// "and", "or", and the "and/or" conjunction in any combination. Longer forms
 /// are tried first so the list parser consumes the whole connective.
-fn parse_search_zone_separator(input: &str) -> Result<(&str, ()), nom::Err<OracleError<'_>>> {
-    value(
-        (),
-        alt((
-            tag(", and/or "),
-            tag(", and "),
-            tag(", or "),
-            tag(" and/or "),
-            tag(" and "),
-            tag(" or "),
-            tag(", "),
-        )),
-    )
+fn parse_search_zone_connective(input: &str) -> OracleResult<'_, SearchZoneConnective> {
+    alt((
+        value(SearchZoneConnective::Elective, tag(", and/or ")),
+        value(SearchZoneConnective::Every, tag(", and ")),
+        value(SearchZoneConnective::Elective, tag(", or ")),
+        value(SearchZoneConnective::Elective, tag(" and/or ")),
+        value(SearchZoneConnective::Every, tag(" and ")),
+        value(SearchZoneConnective::Elective, tag(" or ")),
+        value(SearchZoneConnective::Every, tag(", ")),
+    ))
     .parse(input)
+}
+
+fn parse_search_zone_separator(input: &str) -> Result<(&str, ()), nom::Err<OracleError<'_>>> {
+    value((), parse_search_zone_connective).parse(input)
+}
+
+/// CR 701.23a + CR 608.2d: Whether a search clause's zone list leaves the choice
+/// of zones to the searcher ("search your library and/or graveyard", "your
+/// graveyard, hand, and/or library") rather than naming zones that are all
+/// searched ("search your library and graveyard"). The list's final connective
+/// decides: an enumeration carries its "and/or" on the last item.
+pub(super) fn search_zone_list_is_elective(lower: &str) -> bool {
+    fn run(input: &str) -> OracleResult<'_, Vec<SearchZoneConnective>> {
+        let (input, _) = take_until("search ").parse(input)?;
+        let (input, _) = tag("search ").parse(input)?;
+        // The controller's own zones: a searcher named by a target or a player
+        // scope ("target player searches their …") makes its own election.
+        let (input, _) = tag("your ").parse(input)?;
+        let (_, region) = take_until(" for ").parse(input)?;
+        let (region, _) = parse_zone_word(region)?;
+        nom::multi::many1(terminated(parse_search_zone_connective, parse_zone_word)).parse(region)
+    }
+    run(lower)
+        .is_ok_and(|(_, connectives)| connectives.last() == Some(&SearchZoneConnective::Elective))
 }
 
 /// CR 701.23a: The zone list of a "search <possessive> <zones> for …" clause:

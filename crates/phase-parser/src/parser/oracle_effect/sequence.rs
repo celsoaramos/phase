@@ -186,8 +186,17 @@ fn is_search_result_reveal_clause(lower: &str) -> bool {
 }
 
 pub(super) fn search_result_reveal_number(lower: &str) -> Option<AnaphorNumber> {
-    all_consuming(delimited(
-        tag::<_, _, OracleError<'_>>("reveal "),
+    all_consuming(parse_search_result_reveal)
+        .parse(lower.trim())
+        .ok()
+        .map(|(_, number)| number)
+}
+
+/// "reveal <it | that card | the card | them | those cards>[.]" — the reveal of a
+/// search's found cards, with the grammatical number of its anaphor.
+fn parse_search_result_reveal(input: &str) -> OracleResult<'_, AnaphorNumber> {
+    delimited(
+        tag("reveal "),
         alt((
             value(
                 AnaphorNumber::Singular,
@@ -199,10 +208,21 @@ pub(super) fn search_result_reveal_number(lower: &str) -> Option<AnaphorNumber> 
             ),
         )),
         opt(tag(".")),
-    ))
-    .parse(lower.trim())
-    .ok()
-    .map(|(_, number)| number)
+    )
+    .parse(input)
+}
+
+/// CR 701.20a + CR 701.23a: the number of a reveal written as the last item of
+/// the search's own sentence ("search your library … for up to five Doctor cards,
+/// reveal them"), where the reveal is folded into the search clause instead of
+/// standing as a clause of its own.
+pub(super) fn trailing_search_reveal_number(lower: &str) -> Option<AnaphorNumber> {
+    let lower = lower.trim();
+    let (offset, number, _) =
+        nom_primitives::scan_last_at_word_boundaries_with_offset(lower, |input| {
+            terminated(parse_search_result_reveal, eof).parse(input)
+        })?;
+    lower[..offset].trim_end().ends_with(',').then_some(number)
 }
 
 /// CR 701.23a + CR 406.3: compose the optional continuation connector, the
@@ -16896,8 +16916,18 @@ mod tests {
         let mut saw_originless_exile = false;
         let mut saw_face_down_intent = false;
         while let Some(current) = node {
-            if let Effect::SearchLibrary { source_zones, .. } = &*current.effect {
-                saw_multi_zone_search = source_zones.iter().any(|zone| *zone != Zone::Library);
+            // CR 608.2d: "and/or" makes the zone list an election between
+            // branches; each branch keeps the searched non-library zones.
+            let searches: Vec<&Effect> = match &*current.effect {
+                Effect::ChooseOneOf { branches, .. } => {
+                    branches.iter().map(|branch| &*branch.effect).collect()
+                }
+                effect => vec![effect],
+            };
+            for effect in searches {
+                if let Effect::SearchLibrary { source_zones, .. } = effect {
+                    saw_multi_zone_search |= source_zones.iter().any(|zone| *zone != Zone::Library);
+                }
             }
             if let Effect::ChangeZone {
                 origin: None,

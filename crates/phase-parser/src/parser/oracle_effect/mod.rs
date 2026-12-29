@@ -4130,6 +4130,210 @@ pub(super) fn propagate_guess_branch_condition_to_continuations(ability: &mut Ab
     }
 }
 
+/// CR 701.23a + CR 608.2d: "search your library and/or graveyard" (and the
+/// "graveyard, hand, and/or library" lists) leaves the searcher to announce, as
+/// the effect applies, which of the named zones they search. Searching the
+/// library is the election that changes the game (it is a library search, it
+/// makes "if you search your library this way, shuffle" true, and a library
+/// search can be prohibited), so the search becomes a choice between searching
+/// every named zone and searching them without the library. The searched zone
+/// sets come from the chain's own "and/or" search clauses (`elective`), in
+/// source order; a search whose zones are all searched ("your library and
+/// graveyard") is never in that list and stays as it is.
+#[inline(never)]
+pub(super) fn elect_searched_zones(ability: &mut AbilityDefinition, elective: &[Vec<Zone>]) {
+    fn zone_word(zone: Zone) -> &'static str {
+        match zone {
+            Zone::Library => "library",
+            Zone::Graveyard => "graveyard",
+            Zone::Hand => "hand",
+            _ => "zone",
+        }
+    }
+    fn describe(zones: &[Zone]) -> String {
+        let words: Vec<&str> = zones.iter().map(|zone| zone_word(*zone)).collect();
+        let list = match words.as_slice() {
+            [] => String::new(),
+            [only] => (*only).to_string(),
+            [first, second] => format!("{first} and {second}"),
+            [init @ .., last] => format!("{}, and {last}", init.join(", ")),
+        };
+        format!("Search your {list}")
+    }
+    fn visit(node: &mut AbilityDefinition, elective: &mut std::slice::Iter<'_, Vec<Zone>>) {
+        let elected = match node.effect.as_ref() {
+            Effect::SearchLibrary {
+                source_zones,
+                target_player: None,
+                ..
+            } if source_zones.len() >= 2 && source_zones.contains(&Zone::Library) => elective
+                .as_slice()
+                .first()
+                .is_some_and(|zones| zones == source_zones),
+            _ => false,
+        };
+        if elected {
+            elective.next();
+            let every = node.effect.as_ref().clone();
+            let mut without_library = every.clone();
+            if let Effect::SearchLibrary { source_zones, .. } = &mut without_library {
+                source_zones.retain(|zone| *zone != Zone::Library);
+            }
+            let branch = |effect: Effect| {
+                let description = match &effect {
+                    Effect::SearchLibrary { source_zones, .. } => describe(source_zones),
+                    _ => String::new(),
+                };
+                let mut def = AbilityDefinition::new(node.kind, effect);
+                def.description = Some(description);
+                def
+            };
+            let branches = vec![branch(every), branch(without_library)];
+            node.effect = Box::new(Effect::ChooseOneOf {
+                chooser: PlayerFilter::Controller,
+                branches,
+                kind: ChooseOneOfKind::Ordinary,
+            });
+        }
+        if let Some(sub) = node.sub_ability.as_deref_mut() {
+            visit(sub, elective);
+        }
+        if let Some(other) = node.else_ability.as_deref_mut() {
+            visit(other, elective);
+        }
+    }
+    if elective.is_empty() {
+        return;
+    }
+    visit(ability, &mut elective.iter());
+}
+
+/// CR 608.2c + CR 614.1a: "put those cards onto the battlefield instead of putting them
+/// into your hand" (The Five Doctors) replaces the earlier hand delivery it names, not
+/// the instruction printed just before it ("If you search your library this way,
+/// shuffle"). An override swaps with its parent node, so seat it directly under that
+/// delivery; the instructions in between keep their place after it and run either way.
+/// A plural "those cards" body restates the delivery's own objects, so it becomes the
+/// delivery's move of those found cards (CR 608.2c) with the override's destination.
+#[inline(never)]
+pub(super) fn seat_override_under_restated_hand_delivery(ability: &mut AbilityDefinition) {
+    fn is_zone_move(effect: &Effect) -> bool {
+        matches!(
+            effect,
+            Effect::ChangeZone { .. } | Effect::ChangeZoneAll { .. }
+        )
+    }
+    fn override_destination(node: &AbilityDefinition) -> Option<Zone> {
+        if !node
+            .condition
+            .as_ref()
+            .is_some_and(AbilityCondition::is_instead_override)
+        {
+            return None;
+        }
+        match node.effect.as_ref() {
+            Effect::ChangeZone { destination, .. } | Effect::ChangeZoneAll { destination, .. }
+                if *destination != Zone::Hand =>
+            {
+                Some(*destination)
+            }
+            _ => None,
+        }
+    }
+    let placeholder = AbilityDefinition::new(ability.kind, Effect::NoOp);
+    let mut spine = Vec::new();
+    let mut cursor = Some(Box::new(std::mem::replace(ability, placeholder)));
+    while let Some(mut node) = cursor {
+        cursor = node.sub_ability.take();
+        spine.push(*node);
+    }
+    // CR 608.2c: "reveal them, and put them into your hand" restates the search's
+    // own hand delivery as a second move of the same found cards. An override that
+    // replaces the hand delivery replaces the move that actually carries them, so
+    // the restatement folds into the delivery it repeats; left in place it would
+    // put the cards into the hand before the override moved them on.
+    if let Some(restated) = spine.windows(2).position(|pair| {
+        matches!(
+            pair[0].effect.as_ref(),
+            Effect::ChangeZone {
+                destination: Zone::Hand,
+                ..
+            }
+        ) && matches!(
+            pair[1].effect.as_ref(),
+            Effect::ChangeZone {
+                destination: Zone::Hand,
+                target: TargetFilter::TrackedSet { .. } | TargetFilter::ParentTarget,
+                ..
+            }
+        ) && pair[1].condition.is_none()
+    }) {
+        let restatement = restated + 1;
+        let names_override = spine.get(restatement + 1..).is_some_and(|later| {
+            later
+                .iter()
+                .find(|node| is_zone_move(&node.effect) || override_destination(node).is_some())
+                .is_some_and(|node| override_destination(node).is_some())
+        });
+        if names_override {
+            spine.remove(restatement);
+        }
+    }
+    let seat = spine.iter().enumerate().find_map(|(delivery, node)| {
+        if !matches!(
+            node.effect.as_ref(),
+            Effect::ChangeZone {
+                destination: Zone::Hand,
+                ..
+            }
+        ) {
+            return None;
+        }
+        let between = spine.get(delivery + 1..)?;
+        let offset = between.iter().position(|later| {
+            is_zone_move(&later.effect) || override_destination(later).is_some()
+        })?;
+        // Another move intervening ends the search; at offset 0 the override is
+        // already the delivery's child and only its body is restated.
+        override_destination(&between[offset])
+            .is_some()
+            .then_some((delivery, delivery + 1 + offset))
+    });
+    if let Some((delivery, found)) = seat {
+        let mut node = spine.remove(found);
+        if let (
+            Effect::ChangeZoneAll {
+                destination,
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            },
+            Effect::ChangeZone { .. },
+        ) = (node.effect.as_ref(), spine[delivery].effect.as_ref())
+        {
+            let destination = *destination;
+            let mut restated = spine[delivery].effect.as_ref().clone();
+            if let Effect::ChangeZone {
+                destination: moved_to,
+                target,
+                ..
+            } = &mut restated
+            {
+                *moved_to = destination;
+                // The found cards the delivery was about to move.
+                *target = TargetFilter::ParentTarget;
+            }
+            node.effect = Box::new(restated);
+        }
+        spine.insert(delivery + 1, node);
+    }
+    let mut rebuilt: Option<Box<AbilityDefinition>> = None;
+    while let Some(mut node) = spine.pop() {
+        node.sub_ability = rebuilt;
+        rebuilt = Some(Box::new(node));
+    }
+    *ability = *rebuilt.expect("the spine holds at least the root");
+}
+
 /// CR 701.23a + CR 608.2c: a gated search skips its continuation steps when its
 /// condition is false, and the delivery and "then shuffle" that follow a search
 /// complete that one search instruction. Gating them on the SAME condition again
@@ -65412,8 +65616,15 @@ fn adjacent_search_result_owners(
             return None;
         }
         prefix
-    } else if required_reveal.is_some() {
-        return None;
+    } else if let Some(number) = required_reveal {
+        // CR 701.20a + CR 608.2c: the reveal may be the last item of the search's
+        // own sentence ("Search … for up to five Doctor cards, reveal them, and put
+        // them into your hand" — The Five Doctors), folded into the search clause.
+        let fragment = last.source.fragment()?;
+        if sequence::trailing_search_reveal_number(&fragment.to_ascii_lowercase()) != Some(number) {
+            return None;
+        }
+        clauses
     } else {
         clauses
     };

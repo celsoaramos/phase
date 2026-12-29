@@ -13,7 +13,8 @@
 //! Parser regressions in `oracle_effect` assert the lowered AST shape; this
 //! module drives the production Saga pipeline: lore-counter turn-based action →
 //! chapter-IV `CounterAdded` trigger on the stack → sacrifice choice →
-//! multi-zone `SearchChoice` → single battlefield arrival for the picked card.
+//! zone election ("library and/or graveyard", CR 608.2d) → `SearchChoice` →
+//! single battlefield arrival for the picked card.
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::triggers::drain_order_triggers_with_identity;
@@ -116,7 +117,9 @@ fn resolve_chapter_iv_choices(
     runner: &mut GameRunner,
     sacrifice: &[ObjectId],
     search_pick: ObjectId,
+    with_library: bool,
 ) {
+    let mut elections = 0;
     for _ in 0..64 {
         drain_order_triggers(runner);
 
@@ -159,6 +162,17 @@ fn resolve_chapter_iv_choices(
                     );
                 }
             }
+            // CR 608.2d: "library and/or graveyard" — the controller chooses whether
+            // the library is among the zones searched.
+            WaitingFor::ChooseOneOfBranch { player, .. } => {
+                assert_eq!(*player, P0);
+                elections += 1;
+                runner
+                    .act(GameAction::ChooseBranch {
+                        index: usize::from(!with_library),
+                    })
+                    .expect("zone election accepted");
+            }
             WaitingFor::SearchChoice {
                 player,
                 cards,
@@ -188,6 +202,7 @@ fn resolve_chapter_iv_choices(
         "chapter IV must finish after the search put (and shuffle when applicable), got {:?}",
         runner.state().waiting_for
     );
+    assert_eq!(elections, 1, "chapter IV asks for its zone election once");
 }
 
 #[test]
@@ -223,7 +238,7 @@ fn hunger_tide_chapter_iv_library_search_puts_creature_once() {
     let too_expensive = add_library_creature(state, 21, P0, "Too Expensive", ManaCost::generic(5));
 
     trigger_chapter_iv_via_saga_lore_counter(&mut runner, saga_id);
-    resolve_chapter_iv_choices(&mut runner, &[fodder_a, fodder_b], finder);
+    resolve_chapter_iv_choices(&mut runner, &[fodder_a, fodder_b], finder, true);
 
     let state = runner.state();
     assert_eq!(
@@ -279,7 +294,8 @@ fn hunger_tide_chapter_iv_graveyard_search_puts_creature_once() {
     let _library_also = add_library_creature(state, 30, P0, "Library Also", ManaCost::generic(1));
 
     trigger_chapter_iv_via_saga_lore_counter(&mut runner, saga_id);
-    resolve_chapter_iv_choices(&mut runner, &[fodder], graveyard_finder);
+    // Electing the graveyard alone still finds the graveyard creature.
+    resolve_chapter_iv_choices(&mut runner, &[fodder], graveyard_finder, false);
 
     let state = runner.state();
     assert_eq!(

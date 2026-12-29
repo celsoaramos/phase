@@ -9,12 +9,10 @@
 //! production cast / activate / trigger path; the found card is a real printed card loaded from the
 //! card database by name, a textless filler, the printed Rune of Sustenance where the found card's
 //! own text matters, or the synthetic `FICTIONAL_CHOICE_AURA` where no printed card's text parses.
-//! Not asserted: a shuffle after a graveyard or hand find with the library searchable. The engine
-//! pools the zones into one search and has no action for the printed zone election (CR 608.2d: the
-//! player announces the choice while applying the effect), so the 37 cards keep their
-//! `confirmed-misparses.toml` rows and stay unsupported; this file proves the guard, not the
-//! election. For the two peers, as for the 37 cards, a graveyard-only election is not proven here;
-//! they are not claimed beyond their existing coverage status.
+//! The zone list is the searcher's election (CR 608.2d: the player announces the choice while
+//! applying the effect): every member asks once whether to search the library with the other named
+//! zones or the other zones alone. Electing without the library finds a graveyard or hand card with no
+//! library search and no shuffle, and hides the library's cards.
 //!
 //! Dark Supplicant and Arachnus Spinner are not claimed: their printed found cards are Scion of
 //! Darkness and Arachnus Web, which the committed card data does not faithfully parse
@@ -793,6 +791,11 @@ struct Obs {
     frames_at_choice: Option<usize>,
     /// Whether `drive` serialized and restored the state at the copy choice.
     restored: bool,
+    /// CR 608.2d: the zone election to answer: `false` searches every named zone
+    /// (library included), `true` searches them without the library.
+    elect_without_library: bool,
+    /// How many zone elections (`ChooseOneOfBranch`) the searcher was asked.
+    elections: usize,
 }
 
 fn variant_name(w: &WaitingFor) -> String {
@@ -844,8 +847,8 @@ fn round_trip(runner: &GameRunner) -> GameRunner {
 }
 
 /// Answer every prompt the way a player who wants the found card would (or declines the optional search when
-/// `accept` is false); there is no zone question to answer. When `restore_at_choice` is true the state is
-/// serialized and restored at the copy choice, before the choice is answered.
+/// `accept` is false); the zone election follows `obs.elect_without_library`. When `restore_at_choice` is
+/// true the state is serialized and restored at the copy choice, before the choice is answered.
 fn drive(
     runner: &mut GameRunner,
     found: ObjectId,
@@ -886,6 +889,14 @@ fn drive(
             WaitingFor::ReplacementChoice { .. } => {
                 obs.prompts.push(name);
                 runner.act(GameAction::ChooseReplacement { index: 0 })
+            }
+            // CR 608.2d: the searcher announces which of the named zones they search.
+            WaitingFor::ChooseOneOfBranch { player: P0, .. } => {
+                obs.prompts.push(name);
+                obs.elections += 1;
+                runner.act(GameAction::ChooseBranch {
+                    index: usize::from(obs.elect_without_library),
+                })
             }
             WaitingFor::CopyTargetChoice { valid_targets, .. } => {
                 obs.prompts.push(name);
@@ -933,6 +944,11 @@ fn run_case(spec: &Spec, variant: &str) -> Obs {
     run_case_deciding(spec, variant, true, false)
 }
 
+/// The `run_case` route where the searcher elects not to search the library.
+fn run_case_without_library(spec: &Spec, variant: &str) -> Obs {
+    run_case_electing(spec, variant, true, false, true)
+}
+
 /// The `run_case` route with a save/restore at the copy choice.
 fn run_case_restoring(spec: &Spec, variant: &str) -> Obs {
     run_case_deciding(spec, variant, true, true)
@@ -941,6 +957,16 @@ fn run_case_restoring(spec: &Spec, variant: &str) -> Obs {
 /// `variant`: first letter G(raveyard) / H(and) / L(ibrary) / X (exile: no zone the search can see) holds
 /// the found card; a trailing M puts a printed Mindlock Orb on the battlefield.
 fn run_case_deciding(spec: &Spec, variant: &str, accept: bool, restore_at_choice: bool) -> Obs {
+    run_case_electing(spec, variant, accept, restore_at_choice, false)
+}
+
+fn run_case_electing(
+    spec: &Spec,
+    variant: &str,
+    accept: bool,
+    restore_at_choice: bool,
+    elect_without_library: bool,
+) -> Obs {
     let mut scn = GameScenario::new();
     // The Sanctum flow's witness is a beginning-of-upkeep trigger (CR 503.1a + CR 500.6): it starts
     // one step earlier so the engine's own turn structure puts the trigger on the stack; every other
@@ -1111,7 +1137,10 @@ fn run_case_deciding(spec: &Spec, variant: &str, accept: bool, restore_at_choice
             &mut Vec::new()
         ));
     }
-    let mut obs = Obs::default();
+    let mut obs = Obs {
+        elect_without_library,
+        ..Obs::default()
+    };
     match start {
         Start::Cast { targets, player } => {
             let mut c = runner.cast(src);
@@ -1208,6 +1237,7 @@ fn library_search_shuffles_once_for_every_member() {
         let search_counted = o.searched == 1;
         if o.stuck.is_some()
             || !o.completed
+            || o.elections != 1
             || !found_elsewhere
             || !search_counted
             || o.shuffles != 1
@@ -1216,6 +1246,49 @@ fn library_search_shuffles_once_for_every_member() {
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// CR 701.23a + CR 608.2d + CR 701.24a: the "and/or" zone list is the searcher's election, announced as
+/// the effect applies. A searcher who elects to search without the library still finds the graveyard (or
+/// hand) card, but performs no library search, so "if you search your library this way" is false and
+/// nothing shuffles — with the library searchable and no prohibition in play.
+#[test]
+fn electing_not_to_search_the_library_does_not_shuffle_for_every_member() {
+    let mut failures = Vec::new();
+    for spec in SPECS {
+        let variant = spec
+            .variants
+            .iter()
+            .find(|variant| matches!(**variant, "G" | "H"))
+            .expect("every member has a graveyard or hand variant");
+        let o = run_case_without_library(spec, variant);
+        // Reach guard: the election was asked and the found card left its start zone.
+        let found_it = o.pick_offered
+            && o.moves_of_found >= 1
+            && matches!(o.found_zone, Some(Zone::Hand | Zone::Battlefield));
+        if o.stuck.is_some()
+            || !o.completed
+            || o.elections != 1
+            || !found_it
+            || o.searched != 0
+            || o.shuffles != 0
+        {
+            failures.push(format!("{}: {o:?}", spec.name));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// CR 701.23a: a searcher who elects to search without the library is not offered the library's cards.
+#[test]
+fn electing_not_to_search_the_library_hides_the_library_card() {
+    let o = run_case_without_library(spec_named("Ashiok's Forerunner"), "L");
+    assert_eq!(o.elections, 1, "{o:?}");
+    assert!(o.stuck.is_none() && o.completed, "{o:?}");
+    assert!(!o.pick_offered, "the library card is not offered: {o:?}");
+    assert_eq!(o.searched, 0, "{o:?}");
+    assert_eq!(o.shuffles, 0, "{o:?}");
+    assert_eq!(o.found_zone, Some(Zone::Library), "{o:?}");
 }
 
 /// CR 701.23b + CR 701.24a: a library search that finds no card is still a search of the library, so the
