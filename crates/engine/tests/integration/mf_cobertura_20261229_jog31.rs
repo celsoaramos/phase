@@ -822,3 +822,72 @@ fn don_andres_ignores_creature_spells_and_spells_you_own() {
     assert_eq!(don_andres(P1, true), Vec::<bool>::new());
     assert_eq!(don_andres(P0, false), Vec::<bool>::new());
 }
+
+// ---------------------------------------------------------------------------
+// Midnight Arsonist
+// ---------------------------------------------------------------------------
+
+const MIDNIGHT_ARSONIST: &str = "When this creature enters, destroy up to X target artifacts \
+without mana abilities, where X is the number of Vampires you control.";
+
+/// CR 605.1a + CR 601.2c: Midnight Arsonist destroys up to X artifacts without
+/// mana abilities (X = Vampires you control); an artifact with a mana ability
+/// is not a legal target.
+#[test]
+fn midnight_arsonist_destroys_only_artifacts_without_mana_abilities() {
+    let mut sc = GameScenario::new_n_player(3, 40);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature(P0, "Vampiro", 1, 1)
+        .with_subtypes(vec!["Vampire"]);
+    let rock = sc
+        .add_artifact_from_oracle(P1, "Pedra de Mana", "{T}: Add {C}.")
+        .id();
+    let relic = sc
+        .add_artifact_from_oracle(P1, "Relíquia", "{T}: You gain 1 life.")
+        .id();
+    let idol = sc
+        .add_artifact_from_oracle(P2, "Ídolo", "{1}: Scry 1.")
+        .id();
+    let arsonist = sc
+        .add_creature_to_hand_from_oracle(P0, "Midnight Arsonist", 3, 2, MIDNIGHT_ARSONIST)
+        .with_subtypes(vec!["Vampire"])
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    runner.cast(arsonist).commit();
+    let mut legal = None;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::TriggerTargetSelection { target_slots, .. }
+            | WaitingFor::TargetSelection { target_slots, .. } => {
+                legal = Some(target_slots[0].legal_targets.clone());
+                act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(relic), TargetRef::Object(idol)],
+                    },
+                );
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(&mut runner, action);
+            }
+        }
+    }
+    let legal = legal.expect("the trigger asks for targets");
+    assert!(legal.contains(&TargetRef::Object(relic)));
+    assert!(legal.contains(&TargetRef::Object(idol)));
+    assert!(
+        !legal.contains(&TargetRef::Object(rock)),
+        "an artifact with a mana ability is not a legal target"
+    );
+    let state = runner.state();
+    assert_eq!(state.objects[&relic].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&idol].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&rock].zone, Zone::Battlefield);
+}

@@ -4313,20 +4313,34 @@ pub(crate) fn parse_direct_attacker_target(input: &str) -> OracleResult<'_, Targ
 // Keep the combinator's filter temporaries off the recursive type-phrase frame.
 #[inline(never)]
 fn parse_ability_or_cost_suffix(input: &str) -> OracleResult<'_, FilterProp> {
-    preceded(
-        terminated(tag("with"), space1),
-        alt((
-            nom_filter::parse_mana_ability,
-            value(
-                FilterProp::HasXInManaCost,
-                verify(nom_filter::parse_x_in_cost_predicate, |slot| {
-                    *slot == nom_filter::CostSlot::Mana
-                }),
+    alt((
+        preceded(
+            terminated(tag("with"), space1),
+            alt((
+                nom_filter::parse_mana_ability,
+                value(
+                    FilterProp::HasXInManaCost,
+                    verify(nom_filter::parse_x_in_cost_predicate, |slot| {
+                        *slot == nom_filter::CostSlot::Mana
+                    }),
+                ),
+                nom_filter::parse_no_abilities,
+                nom_filter::parse_has_abilities,
+            )),
+        ),
+        // CR 605.1a: "without mana abilities" / "without a mana ability"
+        // (Midnight Arsonist: "target artifacts without mana abilities") is the
+        // negation of the same object predicate.
+        map(
+            preceded(
+                terminated(tag("without"), space1),
+                nom_filter::parse_mana_ability,
             ),
-            nom_filter::parse_no_abilities,
-            nom_filter::parse_has_abilities,
-        )),
-    )
+            |prop| FilterProp::Not {
+                prop: Box::new(prop),
+            },
+        ),
+    ))
     .parse(input)
 }
 
@@ -21280,6 +21294,30 @@ mod tests {
             "plural head must attach HasManaAbility, got {:?} (rest: '{rest}')",
             tf.properties
         );
+    }
+
+    /// CR 605.1a: "without mana abilities" (Midnight Arsonist) negates the
+    /// mana-ability predicate rather than dropping it.
+    #[test]
+    fn type_phrase_without_mana_abilities_negates_the_predicate() {
+        for text in [
+            "artifacts without mana abilities",
+            "artifact without a mana ability",
+        ] {
+            let (f, rest) = parse_type_phrase_folding(text);
+            assert!(rest.trim().is_empty(), "{text}: remainder '{rest}'");
+            let TargetFilter::Typed(tf) = f else {
+                panic!("expected Typed filter, got {f:?}");
+            };
+            assert_eq!(tf.type_filters, vec![TypeFilter::Artifact], "{text}");
+            assert_eq!(
+                tf.properties,
+                vec![FilterProp::Not {
+                    prop: Box::new(FilterProp::HasManaAbility)
+                }],
+                "{text}"
+            );
+        }
     }
 
     #[test]
