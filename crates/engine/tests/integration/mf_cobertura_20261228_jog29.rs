@@ -841,3 +841,54 @@ fn trade_secrets_caster_may_draw_fewer() {
     let (hands, _) = trade_secrets(&[true, false], 1);
     assert_eq!(hands, [2, 4, 0]);
 }
+
+const BIOMANTIC_MASTERY: &str = "Draw a card for each creature target player controls, then draw \
+a card for each creature another target player controls.";
+
+/// Three players: P0 controls one creature, P1 two and P2 three. P0 casts
+/// Biomantic Mastery at `first` and then `second`, and the hand P0 ends with
+/// is returned.
+fn biomantic_mastery(first: PlayerId, second: PlayerId) -> usize {
+    let mut sc = GameScenario::new_n_player(3, 28);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Biomantic Mastery", false, BIOMANTIC_MASTERY)
+        .id();
+    for (player, creatures) in [(P0, 1), (P1, 2), (P2, 3)] {
+        for n in 0..creatures {
+            sc.add_creature(player, &format!("Criatura {} {n}", player.0), 2, 2);
+        }
+        for n in 0..10 {
+            sc.add_card_to_library_top(player, &format!("Carta {n}"));
+        }
+    }
+    let mut runner = sc.build();
+    runner.cast(spell).target_players(&[first, second]).commit();
+    for _ in 0..20 {
+        let st = runner.state();
+        match st.waiting_for {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            ref other => panic!("Biomantic Mastery: {other:?}"),
+        }
+    }
+    let state = runner.state();
+    assert_eq!(state.players[1].hand.len(), 0, "only the caster draws");
+    assert_eq!(state.players[2].hand.len(), 0, "only the caster draws");
+    state.players[0].hand.len()
+}
+
+/// CR 115.1 + CR 601.2c: each count reads its own target player — two
+/// creatures for P1 and three for P2.
+#[test]
+fn biomantic_mastery_draws_for_both_target_players() {
+    assert_eq!(biomantic_mastery(P1, P2), 5);
+    assert_eq!(biomantic_mastery(P2, P1), 5);
+}
+
+/// Control: "another target player" may be the caster, whose one creature
+/// counts instead of P2's three.
+#[test]
+fn biomantic_mastery_counts_the_caster_as_the_other_player() {
+    assert_eq!(biomantic_mastery(P1, P0), 3);
+}
