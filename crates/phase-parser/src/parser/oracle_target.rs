@@ -12968,6 +12968,10 @@ enum ProvenanceTime {
 /// `fold_type_phrase_zone` applies, so the duration stripper leaves it there.
 pub(crate) fn zone_provenance_suffix_at_end(lower: &str) -> bool {
     nom_primitives::scan_at_word_boundaries(lower, |suffix| {
+        if let Some((_, _, consumed)) = parse_put_into_zone_this_turn_suffix(suffix) {
+            return all_consuming((multispace0, opt(alt((tag("."), tag(",")))), multispace0))
+                .parse(&suffix[consumed..]);
+        }
         let (history, (props, _, _)) =
             parse_zone_suffix_nom(suffix, NounPhraseOwnership::Unestablished)?;
         let zone = zone_for_scope(&props).ok_or_else(|| oracle_err(suffix))?;
@@ -13001,6 +13005,17 @@ fn fold_type_phrase_zone(
         if controller.is_none() {
             *controller = zone_ctrl;
         }
+    } else if let Some((zone_props, zone_ctrl, consumed)) =
+        parse_put_into_zone_this_turn_suffix(&input[pos..])
+    {
+        // CR 400.7: "cards that were put into your graveyard from the
+        // battlefield this turn" names the zone inside the history clause.
+        extend_zone_properties(properties, zone_props);
+        pos += consumed;
+        if controller.is_none() {
+            *controller = zone_ctrl;
+        }
+        return pos;
     }
 
     let zone = zone_for_scope(properties);
@@ -13168,6 +13183,50 @@ pub(crate) fn parse_graveyard_pool_provenance_suffix(
     // to a this-turn pool by a `ZoneChangedThisTurn` result, so the pool path
     // refuses instead and the shape stays an honest gap.
     parse_zone_change_provenance(input, to, true).map(|(prop, consumed)| (vec![prop], consumed))
+}
+
+/// CR 400.7 + CR 404.2: "that (were|was) put into <zone> from <origin> this
+/// turn" (Fell Shepherd) — the history clause names the zone the population is
+/// in. A card that left that zone since is a new object (CR 400.7), so the
+/// population is the cards still there whose latest move was from `origin`.
+/// The time is required: the zone-change history only covers this turn.
+fn parse_put_into_zone_this_turn_suffix(
+    input: &str,
+) -> Option<(Vec<FilterProp>, Option<ControllerRef>, usize)> {
+    let trimmed = input.trim_start();
+    let offset = input.len() - trimmed.len();
+    let (rest, (qual, zone, from)) = (
+        tag::<_, _, OracleError<'_>>("that "),
+        alt((tag("were "), tag("was "))),
+        alt((tag("put "), tag("placed "))),
+        tag("into "),
+        parse_zone_qual,
+        parse_zone_word,
+        tag(" from "),
+        // CR 400.3: a possessive origin ("from your library") names whose zone
+        // the card left, which must agree with the destination's owner; only
+        // the ownerless origins are read here, the owned ones stay with the
+        // productions that check that agreement.
+        alt((
+            value(Zone::Battlefield, tag("the battlefield")),
+            value(Zone::Exile, tag("exile")),
+            value(Zone::Library, tag("a library")),
+            value(Zone::Hand, tag("a hand")),
+        )),
+        tag(" this turn"),
+    )
+        .map(|(_, _, _, _, qual, zone, _, from, _)| (qual, zone, from))
+        .parse(trimmed)
+        .ok()?;
+    if from == zone {
+        return None;
+    }
+    let (mut props, controller) = lower_zone_qual(FilterProp::InZone { zone }, &qual);
+    props.push(FilterProp::ZoneChangedThisTurn {
+        from: Some(from),
+        to: Some(zone),
+    });
+    Some((props, controller, offset + trimmed.len() - rest.len()))
 }
 
 /// CR 701.17a + CR 701.9a + CR 400.7: two or more graveyard histories joined
@@ -29244,6 +29303,36 @@ mod tests {
             rest.trim().is_empty(),
             "expected empty remainder, got: {rest:?}"
         );
+    }
+
+    /// CR 400.7: Fell Shepherd — "creature cards that were put into your
+    /// graveyard from the battlefield this turn" names the graveyard inside
+    /// the history clause.
+    #[test]
+    fn type_phrase_cards_put_into_zone_from_battlefield_this_turn() {
+        let (filter, rest) = parse_type_phrase_folding(
+            "creature cards that were put into your graveyard from the battlefield this turn",
+        );
+        assert!(rest.trim().is_empty(), "remainder {rest:?}");
+        let TargetFilter::Typed(tf) = filter else {
+            panic!("expected typed filter, got {filter:?}");
+        };
+        assert_eq!(tf.controller, Some(ControllerRef::You));
+        assert!(tf.properties.contains(&FilterProp::InZone {
+            zone: Zone::Graveyard
+        }));
+        assert!(tf.properties.contains(&FilterProp::ZoneChangedThisTurn {
+            from: Some(Zone::Battlefield),
+            to: Some(Zone::Graveyard),
+        }));
+        assert!(zone_provenance_suffix_at_end(
+            "all creature cards that were put into your graveyard from the battlefield this turn."
+        ));
+        // Without the time limiter the clause is not a this-turn pool.
+        let (filter, _) = parse_type_phrase_folding(
+            "creature cards that were put into your graveyard from the battlefield",
+        );
+        assert!(!format!("{filter:?}").contains("ZoneChangedThisTurn"));
     }
 
     #[test]

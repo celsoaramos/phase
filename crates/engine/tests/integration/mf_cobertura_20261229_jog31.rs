@@ -1718,3 +1718,86 @@ fn empty_the_laboratory_reveals_as_many_zombies_as_were_sacrificed() {
         "the revealed non-Zombie goes to the bottom"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Fell Shepherd
+// ---------------------------------------------------------------------------
+
+const FELL_SHEPHERD: &str = "Whenever this creature deals combat damage to a player, you may \
+return to your hand all creature cards that were put into your graveyard from the battlefield \
+this turn.\n\
+{B}, Sacrifice another creature: Target creature gets -2/-2 until end of turn.";
+
+/// CR 400.7 + CR 510.3a: Fell Shepherd returns only your creature cards that
+/// died this turn — not one that was already in your graveyard, nor an
+/// opponent's creature that died this turn.
+#[test]
+fn fell_shepherd_returns_only_creatures_that_died_this_turn() {
+    let mut sc = GameScenario::new_n_player(3, 54);
+    sc.at_phase(Phase::PreCombatMain);
+    let shepherd = sc
+        .add_creature_from_oracle(P0, "Fell Shepherd", 8, 6, FELL_SHEPHERD)
+        .id();
+    let mine = sc.add_creature(P0, "Minha", 2, 2).id();
+    let theirs = sc.add_creature(P2, "Dela", 2, 2).id();
+    let old = sc.add_creature_to_graveyard(P0, "Antiga", 1, 1).id();
+    let murders: Vec<ObjectId> = (0..2)
+        .map(|i| {
+            sc.add_spell_to_hand_from_oracle(P0, &format!("Murder {i}"), true, MURDER)
+                .with_mana_cost(ManaCost::zero())
+                .id()
+        })
+        .collect();
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&shepherd)
+        .unwrap()
+        .summoning_sick = false;
+    runner.cast(murders[0]).target_objects(&[mine]).resolve();
+    runner.cast(murders[1]).target_objects(&[theirs]).resolve();
+    assert_eq!(runner.state().objects[&mine].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&theirs].zone, Zone::Graveyard);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(shepherd, AttackTarget::Player(P1))])
+        .expect("Fell Shepherd attacks");
+    let mut seen = Vec::new();
+    let mut accepted = false;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if accepted && runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::OptionalEffectChoice { .. } => {
+                accepted = true;
+                act(
+                    &mut runner,
+                    GameAction::DecideOptionalEffect { accept: true },
+                )
+            }
+            other => {
+                seen.push(format!("{other:?}"));
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(&mut runner, action);
+            }
+        }
+    }
+    assert!(accepted, "the trigger offers its optional return: {seen:?}");
+    let state = runner.state();
+    assert_eq!(state.players[1].life, 12, "the Shepherd's damage landed");
+    assert_eq!(state.objects[&mine].zone, Zone::Hand, "it died this turn");
+    assert_eq!(
+        state.objects[&old].zone,
+        Zone::Graveyard,
+        "it was there before"
+    );
+    assert_eq!(
+        state.objects[&theirs].zone,
+        Zone::Graveyard,
+        "not your graveyard"
+    );
+}
