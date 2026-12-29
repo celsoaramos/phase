@@ -11732,9 +11732,11 @@ fn veiled_serpent_after_cast_by(caster: engine::types::player::PlayerId) -> (Gam
     (runner, serpent)
 }
 
-/// CR 603.4 + CR 205.1b: an opponent's spell turns the enchantment into a 4/4
-/// Serpent creature that is still an enchantment; it can't attack the player
-/// without an Island (P1) but can attack the one who controls one (P2).
+/// CR 603.4 + CR 205.1a: an opponent's spell turns the enchantment into a 4/4
+/// Serpent creature, which is no longer an enchantment (so the "if this
+/// permanent is an enchantment" check stops it from happening again); it can't
+/// attack the player without an Island (P1) but can attack the one who
+/// controls one (P2).
 #[test]
 fn veiled_serpent_becomes_a_serpent_when_an_opponent_casts_a_spell() {
     use engine::game::combat::AttackTarget;
@@ -11744,8 +11746,8 @@ fn veiled_serpent_becomes_a_serpent_when_an_opponent_casts_a_spell() {
     let obj = &runner.state().objects[&serpent];
     assert!(obj.card_types.core_types.contains(&CoreType::Creature));
     assert!(
-        obj.card_types.core_types.contains(&CoreType::Enchantment),
-        "it stays an enchantment"
+        !obj.card_types.core_types.contains(&CoreType::Enchantment),
+        "CR 205.1a: becoming a creature replaces its card types"
     );
     assert!(obj.card_types.subtypes.iter().any(|s| s == "Serpent"));
     assert_eq!((obj.power, obj.toughness), (Some(4), Some(4)));

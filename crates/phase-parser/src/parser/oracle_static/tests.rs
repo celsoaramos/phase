@@ -6341,8 +6341,9 @@ fn life_and_limb_real_text_dual_subject_animation() {
 // CR 205.1a vs CR 205.1b: compound-subject animation splits across two handlers.
 // Additive predicates ("in addition to their other types") route to
 // `parse_compound_all_subjects_type_change`; bare "are <P/T> <type> creatures"
-// compounds route to `parse_compound_all_subjects_type_replacement` with subtype
-// replacement semantics (RemoveAllSubtypes + AddSubtype).
+// compounds route to `parse_compound_all_subjects_type_replacement` with type
+// and subtype replacement semantics (SetCardTypes + RemoveAllSubtypes +
+// AddSubtype).
 #[test]
 fn compound_subject_animation_replacement_predicate() {
     use crate::types::card_type::{CoreType, SubtypeSet};
@@ -6378,8 +6379,9 @@ fn compound_subject_animation_replacement_predicate() {
         CM::RemoveAllSubtypes {
             set: SubtypeSet::Creature,
         },
-        CM::AddType {
-            core_type: CoreType::Creature,
+        // CR 205.1a: "are 2/2 Zombie creatures" sets the card types.
+        CM::SetCardTypes {
+            core_types: vec![CoreType::Creature],
         },
         CM::AddSubtype {
             subtype: "Zombie".to_string(),

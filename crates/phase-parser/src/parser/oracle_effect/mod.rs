@@ -22719,6 +22719,48 @@ fn retained_type_duration_binding(clauses: &[ClauseIr]) -> RetainedTypeDurationB
         .unwrap_or(RetainedTypeDurationBinding::Standalone)
 }
 
+/// CR 205.1b: a separate "It's still a land." / "They're still lands."
+/// sentence makes the immediately preceding animation keep ALL the object's
+/// prior card types and subtypes, so that animation's type-setting reading
+/// (CR 205.1a: `SetCardTypes` plus the `RemoveAllSubtypes` per granted set)
+/// becomes the additive one (`AddType`, no subtype removal).
+#[inline(never)]
+fn retain_prior_types_of_governing_animation(clauses: &mut [ClauseIr]) {
+    let Some(clause) = clauses
+        .iter_mut()
+        .rev()
+        .find(|clause| !matches!(clause.disposition, ClauseDisposition::Continue { .. }))
+    else {
+        return;
+    };
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &mut clause.parsed.effect
+    else {
+        return;
+    };
+    for definition in static_abilities.iter_mut() {
+        if !definition
+            .modifications
+            .iter()
+            .any(|modification| matches!(modification, ContinuousModification::SetCardTypes { .. }))
+        {
+            continue;
+        }
+        definition.modifications = std::mem::take(&mut definition.modifications)
+            .into_iter()
+            .flat_map(|modification| match modification {
+                ContinuousModification::SetCardTypes { core_types } => core_types
+                    .into_iter()
+                    .map(|core_type| ContinuousModification::AddType { core_type })
+                    .collect(),
+                ContinuousModification::RemoveAllSubtypes { .. } => Vec::new(),
+                other => vec![other],
+            })
+            .collect();
+    }
+}
+
 fn type_changing_clause_binding(clause: &ClauseIr) -> Option<RetainedTypeDurationBinding> {
     match &clause.parsed.effect {
         Effect::GenericEffect {
@@ -67336,8 +67378,7 @@ fn parse_effect_chain_ir_body(
         }
         // CR 508.1d + CR 608.2c: "for each opponent, create … tokens that
         // attack that opponent this turn if able" repeats per opponent.
-        if let Some(per_player) = per_player_token_attack_requirement_clause(normalized_text, ctx)
-        {
+        if let Some(per_player) = per_player_token_attack_requirement_clause(normalized_text, ctx) {
             let (clause, repeat_for) = *per_player;
             builder
                 .clause(
@@ -72193,6 +72234,7 @@ fn parse_effect_chain_ir_body(
             (chain, repeat_for)
         } else if let Some(retained_type_clause) = retained_type_clause {
             let duration_binding = retained_type_duration_binding(builder.clauses());
+            retain_prior_types_of_governing_animation(builder.clauses_mut());
             (retained_type_clause.lower(duration_binding), repeat_for)
         } else if let Some(draw) = difference_draw {
             (draw, repeat_for)

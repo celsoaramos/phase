@@ -125900,10 +125900,24 @@ fn anaphoric_copula_animation_and_retained_type_bind_to_the_prior_objects() {
             "{definition:#?}"
         );
     }
+    // CR 205.1b: "They're still lands" keeps every prior type, so the
+    // animation adds Creature instead of setting the card types (CR 205.1a)
+    // and leaves the land subtypes in place.
     assert!(statics[0].modifications.iter().any(|m| matches!(
         m,
         ContinuousModification::AddType {
             core_type: CoreType::Creature
+        }
+    )));
+    assert!(!statics[0].modifications.iter().any(|m| matches!(
+        m,
+        ContinuousModification::SetCardTypes { .. }
+            | ContinuousModification::RemoveAllSubtypes { .. }
+    )));
+    assert!(statics[1].modifications.iter().any(|m| matches!(
+        m,
+        ContinuousModification::AddType {
+            core_type: CoreType::Land
         }
     )));
     assert!(

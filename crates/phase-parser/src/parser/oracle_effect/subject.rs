@@ -10,7 +10,8 @@ use nom::Parser;
 
 use super::animation::{
     animation_modifications_with_replacement, has_in_addition_to_other_colors,
-    has_in_addition_to_other_types, parse_animation_spec, split_in_addition_tail,
+    has_in_addition_to_other_types, parse_animation_spec, retains_prior_card_types,
+    split_in_addition_tail,
 };
 use super::imperative;
 use super::lower::BOUNDED_TARGET_CARDINALITIES;
@@ -8639,7 +8640,7 @@ fn build_become_clause(
     // subtypes (so e.g. a Human Soldier that becomes a Frog is only a Frog) unless
     // it says "in addition to its other types", which stays additive. Mirrors the
     // static type-change path's suffix detection.
-    let is_additive = has_in_addition_to_other_types(&become_text);
+    let is_additive = retains_prior_card_types(&become_text);
     let mut modifications = animation_modifications_with_replacement(&animation, is_additive);
     // CR 105.3: "in addition to its other colors" makes the granted color
     // ADDITIVE — Possessed Goat "becomes a black Demon in addition to its other
@@ -8805,8 +8806,8 @@ fn try_parse_become_and_attack_if_able(
     let (animation_text, animation_duration) = super::strip_trailing_duration(animation_text);
     let animation_duration = animation_duration?;
     let animation = parse_animation_spec(animation_text, ctx)?;
-    // CR 205.1a: non-additive "becomes a [type]" replaces subtypes.
-    let is_additive = has_in_addition_to_other_types(animation_text);
+    // CR 205.1a: non-additive "becomes a [type]" replaces types and subtypes.
+    let is_additive = retains_prior_card_types(animation_text);
     let modifications = animation_modifications_with_replacement(&animation, is_additive);
     if modifications.is_empty() {
         return None;
