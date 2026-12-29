@@ -1592,3 +1592,58 @@ fn hedonists_trove_lets_you_play_lands_it_exiled() {
     assert_eq!(runner.state().objects[&land].zone, Zone::Battlefield);
     assert_eq!(runner.state().objects[&land].controller, P0);
 }
+
+// ---------------------------------------------------------------------------
+// Cloud's Limit Break
+// ---------------------------------------------------------------------------
+
+const CLOUDS_LIMIT_BREAK: &str = "Tiered (Choose one additional cost.)\n\
+• Cross-Slash — {0} — Destroy target tapped creature.\n\
+• Blade Beam — {1} — Destroy any number of target tapped creatures with different controllers.\n\
+• Omnislash — {3}{W} — Destroy all tapped creatures.";
+
+fn blade_beam(targets: &[usize]) -> Result<Vec<Zone>, String> {
+    let mut sc = GameScenario::new_n_player(3, 52);
+    sc.at_phase(Phase::PreCombatMain);
+    let creatures = [
+        sc.add_creature(P1, "P1 A", 2, 2).id(),
+        sc.add_creature(P1, "P1 B", 2, 2).id(),
+        sc.add_creature(P2, "P2 A", 2, 2).id(),
+    ];
+    let cloud = sc
+        .add_spell_to_hand_from_oracle(P0, "Cloud's Limit Break", true, CLOUDS_LIMIT_BREAK)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    sc.with_mana_pool(P0, mana(ManaType::White, 2));
+    let mut runner = sc.build();
+    for id in creatures {
+        runner.state_mut().objects.get_mut(&id).unwrap().tapped = true;
+    }
+    let chosen: Vec<ObjectId> = targets.iter().map(|&i| creatures[i]).collect();
+    runner
+        .cast(cloud)
+        .modes(&[1])
+        .target_objects(&chosen)
+        .try_resolve()
+        .map_err(|err| format!("{err:?}"))?;
+    Ok(creatures
+        .iter()
+        .map(|id| runner.state().objects[id].zone)
+        .collect())
+}
+
+/// CR 115.1 + CR 601.2c: Blade Beam destroys tapped creatures with different
+/// controllers.
+#[test]
+fn clouds_limit_break_blade_beam_destroys_creatures_with_different_controllers() {
+    assert_eq!(
+        blade_beam(&[0, 2]).expect("P1 and P2 control them"),
+        vec![Zone::Graveyard, Zone::Battlefield, Zone::Graveyard]
+    );
+}
+
+/// CR 601.2c: two creatures of the same controller are not a legal target set.
+#[test]
+fn clouds_limit_break_blade_beam_refuses_two_creatures_of_one_controller() {
+    assert!(blade_beam(&[0, 1]).is_err(), "P1 controls both");
+}

@@ -12633,6 +12633,23 @@ fn equal_quality_target_bound(input: &str) -> OracleResult<'_, TargetSelectionCo
     .parse(input)
 }
 
+/// CR 115.1 + CR 601.2c: a "with <relation>" target-set bound — "with equal
+/// toughness", or "with different controllers" (Cloud's Limit Break: "any
+/// number of target tapped creatures with different controllers"), which is
+/// the same relation as "controlled by different players".
+fn with_relation_target_bound(input: &str) -> OracleResult<'_, TargetSelectionConstraint> {
+    alt((
+        equal_quality_target_bound,
+        value(
+            TargetSelectionConstraint::ObjectControllers {
+                relation: crate::types::ability::SharedQualityRelation::DoesNotShare,
+            },
+            tag("with different controllers"),
+        ),
+    ))
+    .parse(input)
+}
+
 /// CR 115.1 + CR 601.2c: the target-set relation printed after the target noun
 /// ("target creatures with equal toughness"), found at a word boundary.
 pub(super) fn parse_equal_quality_target_constraint(
@@ -12640,7 +12657,7 @@ pub(super) fn parse_equal_quality_target_constraint(
 ) -> Option<TargetSelectionConstraint> {
     let lower = text.to_lowercase();
     let (before, constraint, _) =
-        nom_primitives::scan_preceded(&lower, equal_quality_target_bound)?;
+        nom_primitives::scan_preceded(&lower, with_relation_target_bound)?;
     nom_primitives::scan_contains(before, "target ").then_some(constraint)
 }
 
@@ -12651,7 +12668,7 @@ pub(super) fn is_assembly_target_set_constraint(remainder: &str) -> bool {
         value((), tag(CONTROLLED_BY_SAME_PLAYER)),
         value((), preceded(tag(" "), tag(SAME_ZONE_OWNER_GRAVEYARD))),
         value((), preceded(tag(" "), total_target_bound)),
-        value((), preceded(tag(" "), equal_quality_target_bound)),
+        value((), preceded(tag(" "), with_relation_target_bound)),
     ))
     .parse(lower.as_str());
     matches!(constraint, Ok((rest, ())) if super::imperative::terminal_punctuation_only(rest))

@@ -1315,6 +1315,33 @@ pub fn target_constraints_from_modal(modal: &ModalChoice) -> Vec<TargetSelection
         .collect()
 }
 
+/// CR 700.2 + CR 601.2c: the group restrictions on the targets of a chosen
+/// mode set — the modal's own target constraints plus, when exactly one mode is
+/// chosen, that mode's own ("Destroy any number of target tapped creatures
+/// with different controllers" — Cloud's Limit Break's Blade Beam). A group
+/// restriction spans the whole selection, so a mode's constraint is exact only
+/// when that mode's targets are the whole selection; with several modes chosen
+/// the mode-level constraint has no per-mode scope here and is not applied.
+pub fn target_constraints_for_chosen_modes(
+    modal: &ModalChoice,
+    mode_abilities: &[AbilityDefinition],
+    indices: &[usize],
+) -> Vec<TargetSelectionConstraint> {
+    let mut constraints = target_constraints_from_modal(modal);
+    if let [only] = indices {
+        for constraint in mode_abilities
+            .get(*only)
+            .map(|mode| mode.target_constraints.as_slice())
+            .unwrap_or_default()
+        {
+            if !constraints.contains(constraint) {
+                constraints.push(constraint.clone());
+            }
+        }
+    }
+    constraints
+}
+
 pub fn modal_choice_for_player(
     state: &GameState,
     player: crate::types::player::PlayerId,

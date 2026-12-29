@@ -28276,7 +28276,6 @@ fn target_pricing_chains(
         modal,
         &crate::types::ability::SpellContext::default(),
     );
-    let constraints = target_constraints_from_modal(&modal);
     super::ability_utils::generate_modal_index_sequences(&modal)
         .into_iter()
         .filter(|indices| indices.iter().all(|idx| !unavailable_modes.contains(idx)))
@@ -28288,7 +28287,13 @@ fn target_pricing_chains(
                 player,
             )
             .ok()?;
-            with_slots(chain, constraints.clone())
+            // CR 601.2c: the chosen mode's own group restriction on its targets.
+            let constraints = super::ability_utils::target_constraints_for_chosen_modes(
+                &modal,
+                &mode_abilities,
+                &indices,
+            );
+            with_slots(chain, constraints)
         })
         .collect()
 }

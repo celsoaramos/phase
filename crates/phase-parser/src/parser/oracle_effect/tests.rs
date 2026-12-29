@@ -54169,6 +54169,31 @@ fn suppression_ray_counter_keeps_parent_target_behind_its_choice() {
     assert_eq!(targets, vec![TargetFilter::ParentTarget]);
 }
 
+/// CR 115.1 + CR 601.2c: "with different controllers" (Cloud's Limit Break) is
+/// the same target-set relation as "controlled by different players".
+#[test]
+fn any_number_of_targets_with_different_controllers_sets_target_constraints() {
+    let def = parse_effect_chain(
+        "Destroy any number of target tapped creatures with different controllers.",
+        AbilityKind::Spell,
+    );
+    assert_eq!(
+        def.target_constraints,
+        vec![TargetSelectionConstraint::ObjectControllers {
+            relation: SharedQualityRelation::DoesNotShare
+        }]
+    );
+    let Effect::Destroy { target, .. } = &*def.effect else {
+        panic!("expected Destroy, got {:?}", def.effect);
+    };
+    assert!(
+        matches!(target, TargetFilter::Typed(t)
+            if t.type_filters.contains(&TypeFilter::Creature)
+                && t.properties.contains(&FilterProp::Tapped)),
+        "{target:?}"
+    );
+}
+
 #[test]
 fn choose_two_target_creatures_controlled_by_different_players_sets_target_constraints() {
     let def = parse_effect_chain(
