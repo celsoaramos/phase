@@ -6329,12 +6329,24 @@ fn parse_type_phrase_folding_unbound<'a>(
     // had counters put on it this way"). The resolver publishes the affected
     // set when counters are placed; `TrackedSetFiltered` intersects it with the
     // type filter.
+    //
+    // CR 120.1 + CR 608.2c: "<type> dealt damage this way" is the same linkage to
+    // the objects the preceding damage instruction dealt damage to (Aurelia's
+    // Fury: "Tap each creature dealt damage this way"); the damage resolver
+    // publishes the damaged objects.
     let mut counters_put_this_way = false;
     let remaining_counters = lower[pos..].trim_start();
     let counters_offset = lower[pos..].len() - remaining_counters.len();
     if let Ok((rest, _)) = alt((
         tag::<_, _, OracleError<'_>>("that had counters put on it this way"),
         tag::<_, _, OracleError<'_>>("that had a counter put on it this way"),
+        value(
+            "",
+            (
+                opt(alt((tag("that was "), tag("that were ")))),
+                tag("dealt damage this way"),
+            ),
+        ),
     ))
     .parse(remaining_counters)
     {

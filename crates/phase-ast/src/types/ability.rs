@@ -11579,6 +11579,7 @@ pub fn player_filter_contains(filter: &PlayerFilter, leaf: &dyn Fn(&TargetFilter
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
@@ -11925,6 +11926,7 @@ pub fn player_filter_grammar_any(
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
@@ -12756,6 +12758,7 @@ pub fn rewrite_player_filter_props<C>(
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
@@ -15542,6 +15545,7 @@ fn player_filter_has_unsupported_selected_ref(player: &PlayerFilter) -> bool {
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
@@ -19138,6 +19142,13 @@ pub enum PlayerFilter {
         relation: PlayerRelation,
         function: AggregateFunction,
     },
+    /// CR 120.1 + CR 608.2c: the players matching `relation` who were dealt
+    /// damage during the current top-level resolution — "players dealt damage
+    /// this way can't cast noncreature spells this turn" (Aurelia's Fury),
+    /// "each player dealt damage this way gets an emblem" (Chandra, Roaring
+    /// Flame). Read from the damage history recorded since the resolution
+    /// began, so a fully prevented hit (no damage dealt) matches no one.
+    DealtDamageThisWay { relation: PlayerRelation },
     /// "each player who [verb]ed a card this way" — scoped to players who owned objects
     /// that changed zones in the preceding effect (tracked via `last_zone_changed_ids`).
     ZoneChangedThisWay,
@@ -34384,6 +34395,7 @@ fn quantity_ref_recipient_read_with(
             | PlayerFilter::AllExcept { .. }
             | PlayerFilter::HighestSpeed
             | PlayerFilter::DieRollRankThisWay { .. }
+            | PlayerFilter::DealtDamageThisWay { .. }
             | PlayerFilter::ZoneChangedThisWay
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::OwnersOfCardsExiledBySource

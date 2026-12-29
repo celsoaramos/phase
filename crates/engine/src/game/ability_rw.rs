@@ -2591,6 +2591,7 @@ fn legacy_player_filter(x: &PlayerFilter) -> bool {
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
@@ -8714,6 +8715,9 @@ fn rw_player_filter(x: &PlayerFilter) -> RwProfile {
             }
             p
         }
+        // CR 120.1 + CR 608.2c: the players this resolution's damage reached,
+        // read from the same damage journal as `OpponentDealtDamage`.
+        PlayerFilter::DealtDamageThisWay { relation: _ } => reads_player_of(StateKind::JournalLife),
         // D5 carrier.
         PlayerFilter::TriggeringPlayer => legacy_ref(),
         // CR 608.2h + CR 608.2k: a live read of the trigger event object's

@@ -36982,6 +36982,18 @@ declare_game_state! {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub die_rolls_this_way: Option<Box<Vec<PlayerDieResult>>>,
 
+    /// CR 120.1 + CR 608.2c: where the current top-level resolution's damage
+    /// begins in `damage_dealt_this_turn` — the records from this index on were
+    /// dealt "this way" ("players dealt damage this way", Aurelia's Fury). Set
+    /// where the top-level chain starts, like `player_actions_this_way`; the
+    /// turn's damage history only grows until the turn ends, so the index stays
+    /// valid for the whole resolution. Read only while a resolution runs, so it
+    /// is not part of the game position: INTENTIONALLY omitted from
+    /// `impl PartialEq for GameState` (CR 104.4b — it follows the length of the
+    /// damage history, an accumulator the loop projection strips).
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub damage_this_way_from: usize,
+
     /// CR 608.2c: Numeric result from the preceding effect in a sub_ability chain.
     /// Set after resolve_effect for effects producing a numeric result (life loss,
     /// damage, counter removal). Read by QuantityRef::PreviousEffectAmount.
@@ -47058,6 +47070,14 @@ impl GameState {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// CR 120.1 + CR 608.2c: the damage dealt during the current top-level
+    /// resolution, oldest first.
+    pub fn damage_records_this_way(&self) -> impl Iterator<Item = &DamageRecord> {
+        self.damage_dealt_this_turn
+            .iter()
+            .skip(self.damage_this_way_from)
+    }
+
     /// CR 706.4: record one surviving die result and its roller.
     pub(crate) fn record_die_roll_this_way(&mut self, player: PlayerId, result: i32) {
         self.die_rolls_this_way
@@ -47782,6 +47802,7 @@ impl GameState {
             player_actions_this_way: HashSet::new(),
             settled_discards_this_way: None,
             die_rolls_this_way: None,
+            damage_this_way_from: 0,
             last_effect_amount: None,
             last_effect_excess_amount: None,
             die_result_this_resolution: None,
@@ -52141,6 +52162,7 @@ impl GameState {
             player_actions_this_way: _,
             settled_discards_this_way: _,
             die_rolls_this_way: _,
+            damage_this_way_from: _,
             last_effect_amount: _,
             last_effect_excess_amount: _,
             die_result_this_resolution: _,
@@ -53847,6 +53869,9 @@ fn _gamestate_partition_is_total(s: &GameState) {
         player_actions_this_way: _,
         settled_discards_this_way: _,
         die_rolls_this_way: _,
+        // EXCLUDED from `impl PartialEq for GameState`: a resolution-scoped index into
+        // the damage history, read only while a resolution runs.
+        damage_this_way_from: _,
         last_effect_amount: _,
         last_effect_excess_amount: _,
         die_result_this_resolution: _,

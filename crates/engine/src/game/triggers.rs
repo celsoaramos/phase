@@ -22018,6 +22018,7 @@ pub(crate) fn player_filter_binding_diverges(player: &PlayerFilter, reader: Bind
         // CR 102.1: the active player is global game state.
         | PlayerFilter::ActivePlayer
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::OpponentAttackingEnchantedPlayer => false,
@@ -25886,6 +25887,7 @@ fn evaluate_trigger_condition_with_source(
             | PlayerFilter::SourceChosenPlayers { .. }
             | PlayerFilter::HighestSpeed
             | PlayerFilter::DieRollRankThisWay { .. }
+            | PlayerFilter::DealtDamageThisWay { .. }
             | PlayerFilter::ZoneChangedThisWay
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::VotedFor { .. }

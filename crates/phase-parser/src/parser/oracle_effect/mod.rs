@@ -10799,6 +10799,12 @@ fn try_parse_cant_cast_spells_effect(
     let (scope_tp, expiry, duration) = strip_temporary_restriction_duration_prefix(tp);
 
     let (affected_players, predicate) = nom_on_lower(scope_tp.original, scope_tp.lower, |input| {
+        // CR 120.1 + CR 608.2c + CR 109.5: "players dealt damage this way" —
+        // the chunk's player scope iterates those players, so the prohibition
+        // binds each one in turn.
+        if let Ok((rest, _)) = lower::parse_dealt_damage_this_way_players(input) {
+            return Ok((rest, RestrictionPlayerScope::ScopedPlayer));
+        }
         let scope = alt((
             value(
                 RestrictionPlayerScope::OpponentsOfSourceController,
@@ -23500,14 +23506,16 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
 /// "this way" player filters read transient ledgers that a shared-tail
 /// conjunct itself appends to (a Draw conjunct adds its player to
 /// `PerformedActionThisWay(Draw)`; a Mill's zone changes feed
-/// `ZoneChangedThisWay` / `TrackedSetPossessor`; the vote ledger is chain-local
-/// too), so the count would grow between conjuncts (CR 608.2c + CR 608.2h).
+/// `ZoneChangedThisWay` / `TrackedSetPossessor`; a damage conjunct feeds
+/// `DealtDamageThisWay`; the vote ledger is chain-local too), so the count
+/// would grow between conjuncts (CR 608.2c + CR 608.2h).
 /// Exhaustive on purpose, like the quantity classifier.
 fn player_filter_reads_chain_local_result(filter: &PlayerFilter) -> bool {
     match filter {
         PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::TrackedSetPossessor { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::VotedFor { .. } => true,
         PlayerFilter::AllExcept { exclude, .. } => player_filter_reads_chain_local_result(exclude),
         PlayerFilter::SourceChosenPlayers { except } => except
@@ -70858,6 +70866,8 @@ fn parse_effect_chain_ir_body(
                         .zip(strip_those_players_subject(&text))
                 {
                     (Some(population), stripped, true)
+                } else if let Some(scope) = lower::dealt_damage_this_way_prohibition_scope(&text) {
+                    (Some(scope), text, false)
                 } else {
                     let subject_worded = nom_on_lower(&text, &text.to_lowercase(), |i| {
                         value((), tag("each ")).parse(i)

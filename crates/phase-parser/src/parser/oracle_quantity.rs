@@ -4446,6 +4446,24 @@ fn parse_this_way_destination_tail(input: &str) -> Option<Option<Zone>> {
 /// recent tracked set (the cards moved "this way").
 fn parse_filtered_tracked_set_this_way(clause: &str) -> Option<QuantityRef> {
     let (filter, rest) = parse_type_phrase_folding(clause);
+    // CR 120.1 + CR 608.2c: "<type> dealt damage this way" — the type phrase
+    // itself already bound the published set; count its members of that type.
+    if let TargetFilter::TrackedSetFiltered {
+        id: crate::types::identifiers::TrackedSetId(0),
+        filter: inner,
+        caused_by: None,
+    } = &filter
+    {
+        let typed_specific = matches!(&**inner, TargetFilter::Typed(typed)
+            if typed.type_filters.iter().any(|t| !matches!(t, TypeFilter::Card)));
+        return (typed_specific && rest.trim().is_empty()).then(|| {
+            QuantityRef::FilteredTrackedSetSize {
+                filter: inner.clone(),
+                caused_by: None,
+                destination: None,
+            }
+        });
+    }
     let TargetFilter::Typed(ref typed) = filter else {
         return None;
     };

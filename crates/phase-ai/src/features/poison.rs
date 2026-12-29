@@ -274,6 +274,7 @@ fn scope_reaches_only_opponents(scope: &PlayerFilter) -> bool {
         | PlayerFilter::HasLostTheGame
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner

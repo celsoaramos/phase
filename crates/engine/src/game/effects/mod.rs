@@ -652,6 +652,12 @@ pub fn matches_player_scope(
                             state, p.id, controller, *relation, *function,
                         )
                     }
+                    // CR 120.1 + CR 608.2c: dealt damage during this resolution.
+                    PlayerFilter::DealtDamageThisWay { relation } => {
+                        crate::game::players::was_dealt_damage_this_way(
+                            state, p.id, controller, *relation,
+                        )
+                    }
                     PlayerFilter::HighestSpeed => {
                         let highest_speed = state
                             .players
@@ -16732,6 +16738,7 @@ fn scope_keeps_scoped_whole_hand_shuffle_local(scope: &PlayerFilter) -> bool {
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         // Resolution-local ledgers ("… this way") and linked-exile piles.
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
@@ -20243,6 +20250,7 @@ fn player_filter_references_tracked_set(filter: &PlayerFilter) -> bool {
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
@@ -31715,6 +31723,9 @@ fn reset_top_level_resolution_state(state: &mut GameState) {
     state.player_actions_this_way.clear();
     state.settled_discards_this_way = None;
     state.die_rolls_this_way = None;
+    // CR 120.1 + CR 608.2c: "dealt damage this way" reads only the damage this
+    // resolution deals.
+    state.damage_this_way_from = state.damage_dealt_this_turn.len();
 }
 
 /// The per-resolution counters `resolve_ability_chain` keeps for a top-level
@@ -41667,6 +41678,7 @@ fn scoped_player_matches_filter(
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::TriggeringPlayer

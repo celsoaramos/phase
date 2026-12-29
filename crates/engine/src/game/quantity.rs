@@ -12656,6 +12656,12 @@ pub(crate) fn player_count_matching_ids(
                             state, p.id, controller, *relation, *function,
                         )
                     }
+                    // CR 120.1 + CR 608.2c: dealt damage during this resolution.
+                    PlayerFilter::DealtDamageThisWay { relation } => {
+                        crate::game::players::was_dealt_damage_this_way(
+                            state, p.id, controller, *relation,
+                        )
+                    }
                     PlayerFilter::HighestSpeed => {
                         let highest_speed = state
                             .players

@@ -7549,3 +7549,69 @@ fn ungated_put_the_rest_still_patches_the_look() {
     assert_eq!(*rest_destination, Some(Zone::Hand));
     assert!(parsed.abilities[0].sub_ability.is_none());
 }
+
+/// CR 120.1 + CR 608.2c: "players dealt damage this way" / "each <player |
+/// opponent> dealt damage this way" scope the instruction to the players the
+/// preceding damage reached; a prohibition keeps its subject and binds it to
+/// the scoped player.
+#[test]
+fn dealt_damage_this_way_players_scope_the_following_instruction() {
+    use crate::parser::oracle_effect::parse_effect_chain;
+    use crate::types::ability::{
+        AbilityKind, GameRestriction, PlayerFilter, PlayerRelation, RestrictionPlayerScope,
+    };
+    let scoped = |relation| Some(PlayerFilter::DealtDamageThisWay { relation });
+    let fury = parse_effect_chain(
+        "~ deals X damage divided as you choose among any number of targets. Tap each creature dealt damage this way. Players dealt damage this way can't cast noncreature spells this turn.",
+        AbilityKind::Spell,
+    );
+    let tap = fury.sub_ability.as_deref().expect("the tap");
+    let Effect::SetTapState { target, .. } = &*tap.effect else {
+        panic!("expected SetTapState, got {:?}", tap.effect);
+    };
+    assert!(
+        matches!(
+            target,
+            TargetFilter::TrackedSetFiltered {
+                caused_by: None,
+                ..
+            }
+        ),
+        "{target:?}"
+    );
+    let silence = tap.sub_ability.as_deref().expect("the prohibition");
+    assert_eq!(silence.player_scope, scoped(PlayerRelation::All));
+    let Effect::AddRestriction {
+        restriction: GameRestriction::ProhibitActivity {
+            affected_players, ..
+        },
+    } = &*silence.effect
+    else {
+        panic!("expected AddRestriction, got {:?}", silence.effect);
+    };
+    assert_eq!(*affected_players, RestrictionPlayerScope::ScopedPlayer);
+
+    let emblem = parse_effect_chain(
+        "~ deals 6 damage to each opponent. Each player dealt damage this way gets an emblem with \"At the beginning of your upkeep, this emblem deals 3 damage to you.\"",
+        AbilityKind::Activated,
+    );
+    let gets = emblem.sub_ability.as_deref().expect("the emblem");
+    assert_eq!(gets.player_scope, scoped(PlayerRelation::All));
+    assert!(
+        matches!(&*gets.effect, Effect::CreateEmblem { .. }),
+        "{:?}",
+        gets.effect
+    );
+
+    let discard = parse_effect_chain(
+        "~ deals 2 damage to each player. Each opponent dealt damage this way discards a card.",
+        AbilityKind::Spell,
+    );
+    let discards = discard.sub_ability.as_deref().expect("the discard");
+    assert_eq!(discards.player_scope, scoped(PlayerRelation::Opponent));
+    assert!(
+        matches!(&*discards.effect, Effect::Discard { .. }),
+        "{:?}",
+        discards.effect
+    );
+}

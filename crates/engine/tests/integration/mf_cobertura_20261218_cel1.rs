@@ -43921,3 +43921,188 @@ fn nine_fingers_keene_declining_the_gate_moves_it_with_the_rest() {
     expected.push("Portão Novo".to_string());
     assert_eq!(sorted(out.hand), sorted(expected));
 }
+
+const AURELIAS_FURY: &str = "Aurelia's Fury deals X damage divided as you choose among any number of targets. Tap each creature dealt damage this way. Players dealt damage this way can't cast noncreature spells this turn.";
+
+/// CR 120.1 + CR 608.2c + CR 701.26a + CR 101.2: three players. P0 casts
+/// Aurelia's Fury with X = 3, dividing 1 to P1, 1 to P1's "Urso" and 1 to P2's
+/// "Ogro". The two creatures dealt damage are tapped (P2's "Muro", not dealt
+/// damage, stays untapped); P1, dealt damage, can't cast its instant this turn,
+/// while P2 (only its creature was dealt damage; an earlier spell's damage to P2
+/// was not dealt this way) and P0 still can.
+#[test]
+fn aurelias_fury_taps_damaged_creatures_and_silences_damaged_players() {
+    use engine::game::casting::can_cast_object_now;
+    use engine::types::mana::{ManaColor, ManaCostShard};
+    const P2: PlayerId = PlayerId(2);
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let urso = scenario.add_creature(P1, "Urso", 2, 2).id();
+    let ogro = scenario.add_creature(P2, "Ogro", 3, 3).id();
+    let muro = scenario.add_creature(P2, "Muro", 0, 4).id();
+    let fury = {
+        let mut b =
+            scenario.add_spell_to_hand_from_oracle(P0, "Aurelia's Fury", true, AURELIAS_FURY);
+        b.with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Red, ManaCostShard::White],
+            generic: 0,
+        });
+        b.id()
+    };
+    let mut instant = |scenario: &mut GameScenario, player: PlayerId, name: &str| {
+        let mut b = scenario.add_spell_to_hand_from_oracle(player, name, true, "Draw a card.");
+        b.with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 1,
+        });
+        let id = b.id();
+        scenario.add_basic_land(player, ManaColor::Blue);
+        id
+    };
+    let p0_instant = instant(&mut scenario, P0, "Saque 0");
+    let p1_instant = instant(&mut scenario, P1, "Saque 1");
+    let p2_instant = instant(&mut scenario, P2, "Saque 2");
+    let choque = {
+        let mut b = scenario.add_spell_to_hand_from_oracle(
+            P0,
+            "Choque",
+            true,
+            "Choque deals 1 damage to target player.",
+        );
+        b.with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 0,
+        });
+        b.id()
+    };
+    let mut runner = scenario.build();
+    for (player, id) in [(P0, p0_instant), (P1, p1_instant), (P2, p2_instant)] {
+        assert!(
+            can_cast_object_now(runner.state(), player, id),
+            "{player:?} before"
+        );
+    }
+    let pool = &mut runner.state_mut().players[0].mana_pool;
+    for color in [
+        ManaType::Red,
+        ManaType::Red,
+        ManaType::Red,
+        ManaType::Red,
+        ManaType::Red,
+        ManaType::White,
+    ] {
+        pool.add(ManaUnit::new(color, ObjectId(0), false, vec![]));
+    }
+    // Damage dealt to P2 earlier this turn, by another spell, is not dealt
+    // "this way" by Aurelia's Fury.
+    runner.cast(choque).target_players(&[P2]).resolve();
+    runner
+        .cast(fury)
+        .x(3)
+        .target_players(&[P1])
+        .target_objects(&[urso, ogro])
+        .distribute_among(&[
+            (TargetRef::Player(P1), 1),
+            (TargetRef::Object(urso), 1),
+            (TargetRef::Object(ogro), 1),
+        ])
+        .resolve();
+    let st = runner.state();
+    assert_eq!(st.players[1].life, 19);
+    assert_eq!(st.players[2].life, 19, "only Choque dealt damage to P2");
+    assert!(st.objects[&urso].tapped, "Urso was dealt damage");
+    assert!(st.objects[&ogro].tapped, "Ogro was dealt damage");
+    assert!(!st.objects[&muro].tapped, "Muro was not dealt damage");
+    assert!(
+        !can_cast_object_now(st, P1, p1_instant),
+        "P1 was dealt damage"
+    );
+    assert!(
+        can_cast_object_now(st, P2, p2_instant),
+        "P2 was not dealt damage"
+    );
+    assert!(
+        can_cast_object_now(st, P0, p0_instant),
+        "P0 was not dealt damage"
+    );
+}
+
+const CHANDRA_ROARING_FLAME: &str = "[+1]: Chandra deals 2 damage to target player or planeswalker.\n[\u{2212}2]: Chandra deals 2 damage to target creature.\n[\u{2212}7]: Chandra deals 6 damage to each opponent. Each player dealt damage this way gets an emblem with \"At the beginning of your upkeep, this emblem deals 3 damage to you.\"";
+
+/// CR 120.1 + CR 608.2c + CR 114.2: three players. Chandra's −7 deals 6 damage
+/// to each opponent, and each player dealt damage this way — both opponents,
+/// not Chandra's controller — gets the emblem (before, the clause gave no
+/// emblem and dealt 3 damage to every player).
+#[test]
+fn chandra_roaring_flame_emblem_goes_to_each_player_dealt_damage() {
+    const P2: PlayerId = PlayerId(2);
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let chandra = {
+        let mut b = scenario.add_planeswalker_from_oracle(
+            P0,
+            "Chandra, Roaring Flame",
+            "Chandra",
+            7,
+            CHANDRA_ROARING_FLAME,
+        );
+        b.from_oracle_text_with_keywords(&["Transform"], CHANDRA_ROARING_FLAME);
+        b.id()
+    };
+    let mut runner = scenario.build();
+    runner.activate(chandra, 2).resolve();
+    let st = runner.state();
+    let lives: Vec<i32> = st.players.iter().map(|p| p.life).collect();
+    assert_eq!(lives, vec![20, 14, 14]);
+    let emblem_owners: Vec<PlayerId> = {
+        let mut owners: Vec<PlayerId> = st
+            .objects
+            .values()
+            .filter(|obj| obj.zone == Zone::Command)
+            .map(|obj| obj.controller)
+            .collect();
+        owners.sort();
+        owners
+    };
+    assert_eq!(emblem_owners, vec![P1, P2]);
+}
+
+const AGGRAVATE: &str = "Aggravate deals 1 damage to each creature target player controls. Each creature dealt damage this way attacks this turn if able.";
+
+/// CR 120.1 + CR 608.2c + CR 508.1d: three players. Aggravate targets P1: each
+/// creature P1 controls is dealt 1 damage and must attack this turn; P2's
+/// creature, not dealt damage, is not bound (before, "each creature dealt
+/// damage this way" read as every creature).
+#[test]
+fn aggravate_binds_only_the_creatures_it_dealt_damage() {
+    use engine::game::functioning_abilities::active_static_definitions;
+    use engine::types::mana::ManaCostShard;
+    use engine::types::statics::StaticMode;
+    const P2: PlayerId = PlayerId(2);
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let urso = scenario.add_creature(P1, "Urso", 2, 2).id();
+    let ogro = scenario.add_creature(P1, "Ogro", 3, 3).id();
+    let lobo = scenario.add_creature(P2, "Lobo", 2, 2).id();
+    let aggravate = {
+        let mut b = scenario.add_spell_to_hand_from_oracle(P0, "Aggravate", true, AGGRAVATE);
+        b.with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red, ManaCostShard::Red],
+            generic: 3,
+        });
+        b.id()
+    };
+    let mut runner = scenario.build();
+    let pool = &mut runner.state_mut().players[0].mana_pool;
+    for _ in 0..5 {
+        pool.add(ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![]));
+    }
+    runner.cast(aggravate).target_players(&[P1]).resolve();
+    let st = runner.state();
+    let must_attack = |id: ObjectId| {
+        active_static_definitions(st, &st.objects[&id]).any(|sd| sd.mode == StaticMode::MustAttack)
+    };
+    assert_eq!(st.objects[&urso].damage_marked, 1);
+    assert!(must_attack(urso) && must_attack(ogro));
+    assert!(!must_attack(lobo), "Lobo was not dealt damage");
+}

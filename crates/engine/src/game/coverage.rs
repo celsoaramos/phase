@@ -2891,6 +2891,18 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 .join(" and ");
         }
         PlayerFilter::HighestSpeed => "each player with the highest speed",
+        PlayerFilter::DealtDamageThisWay { relation } => {
+            return match relation {
+                PlayerRelation::Controller => "you, if you were dealt damage this way",
+                PlayerRelation::Opponent => "each opponent dealt damage this way",
+                PlayerRelation::All => "each player dealt damage this way",
+                PlayerRelation::AttackedByTriggeringPlayer => {
+                    "each player being attacked who was dealt damage this way"
+                }
+                PlayerRelation::Defending => "each defending player dealt damage this way",
+            }
+            .to_string();
+        }
         PlayerFilter::DieRollRankThisWay { relation, function } => {
             let who = match relation {
                 PlayerRelation::Controller => "you",
@@ -14279,6 +14291,7 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
         PlayerFilter::HighestSpeed => ("HighestSpeed", Handled),
         // CR 706.2: resolved by `players::has_die_roll_rank_this_way`.
         PlayerFilter::DieRollRankThisWay { .. } => ("DieRollRankThisWay", Handled),
+        PlayerFilter::DealtDamageThisWay { .. } => ("DealtDamageThisWay", Handled),
         // CR 109.4: the ability's controller alone. Resolved by
         // `speed_effects::players_for_filter` and `matches_player_scope`.
         PlayerFilter::Controller => ("Controller", Handled),

@@ -8623,6 +8623,9 @@ pub(super) fn strip_player_scope_subject_with_discard_antecedent(
     target_anchor_in_scope: bool,
     discard_antecedent_in_scope: bool,
 ) -> (Option<PlayerFilter>, String) {
+    if let Some((scope, body)) = strip_dealt_damage_this_way_subject(text) {
+        return (Some(scope), body);
+    }
     let (scope, stripped) = strip_linked_exile_owner_subject(text);
     if scope.is_some() {
         return (scope, stripped);
@@ -8643,6 +8646,62 @@ pub(super) fn strip_player_scope_subject_with_discard_antecedent(
         target_anchor_in_scope,
         discard_antecedent_in_scope,
     )
+}
+
+/// CR 120.1 + CR 608.2c: the players a preceding damage instruction of this
+/// resolution dealt damage to — "players dealt damage this way" (Aurelia's
+/// Fury), "each player dealt damage this way" (Chandra, Roaring Flame), with
+/// "opponents" narrowing the set to the controller's opponents.
+pub(super) fn parse_dealt_damage_this_way_players(i: &str) -> OracleResult<'_, PlayerFilter> {
+    terminated(
+        alt((
+            value(
+                PlayerFilter::DealtDamageThisWay {
+                    relation: PlayerRelation::All,
+                },
+                alt((tag("each player"), tag("players"))),
+            ),
+            value(
+                PlayerFilter::DealtDamageThisWay {
+                    relation: PlayerRelation::Opponent,
+                },
+                alt((tag("each opponent"), tag("opponents"))),
+            ),
+        )),
+        tag(" dealt damage this way "),
+    )
+    .parse(i)
+}
+
+/// CR 120.1 + CR 608.2c + CR 109.5: "<players dealt damage this way> <verb>" —
+/// every player the preceding damage reached performs the instruction for
+/// themself. A "can't" predicate is left whole for the prohibition reader (see
+/// [`dealt_damage_this_way_prohibition_scope`]).
+#[inline(never)]
+fn strip_dealt_damage_this_way_subject(text: &str) -> Option<(PlayerFilter, String)> {
+    let (scope, rest, prohibition) = split_dealt_damage_this_way_subject(text)?;
+    (!prohibition).then(|| (scope, subject::deconjugate_verb(rest)))
+}
+
+/// CR 101.2 + CR 120.1 + CR 109.5: the player scope of "players dealt damage
+/// this way can't …" (Aurelia's Fury). The chunk loop iterates the scope; the
+/// clause keeps its subject, which the prohibition reader binds to the scoped
+/// player, so the clause shell must not peel it.
+#[inline(never)]
+pub(super) fn dealt_damage_this_way_prohibition_scope(text: &str) -> Option<PlayerFilter> {
+    let (scope, _, prohibition) = split_dealt_damage_this_way_subject(text)?;
+    prohibition.then_some(scope)
+}
+
+#[inline(never)]
+fn split_dealt_damage_this_way_subject(text: &str) -> Option<(PlayerFilter, &str, bool)> {
+    let lower = text.to_lowercase();
+    let (scope, rest) = nom_on_lower(text, &lower, parse_dealt_damage_this_way_players)?;
+    let rest_lower = rest.to_lowercase();
+    let prohibition = alt((tag::<_, _, OracleError<'_>>("can't "), tag("cannot ")))
+        .parse(rest_lower.as_str())
+        .is_ok();
+    Some((scope, rest, prohibition))
 }
 
 /// CR 109.5 + CR 608.2c: "you and each <population> <verb>" — the controller
@@ -10214,6 +10273,7 @@ fn strip_performed_action_this_way_clause(
         | PlayerFilter::AnyOf { .. }
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
