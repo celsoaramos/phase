@@ -1909,7 +1909,7 @@ fn flag_source_combat_pairing(p: &mut RwProfile, target: &TargetFilter) {
         matches!(
             prop,
             FilterProp::CombatRelation {
-                subject: CombatRelationSubject::Source,
+                subject: CombatRelationSubject::Source | CombatRelationSubject::SourceHost,
                 ..
             }
         )
@@ -2191,6 +2191,7 @@ fn legacy_ability_condition(x: &AbilityCondition) -> bool {
         | AbilityCondition::ChosenLabelIs { .. }
         | AbilityCondition::SpellCastWithVariantThisTurn { .. }
         | AbilityCondition::AbilityUseCountThisTurn { .. }
+        | AbilityCondition::SourceStatBecameThisWay { .. }
         | AbilityCondition::RevealedHasCardType { .. }
         | AbilityCondition::SourceEnteredThisTurn
         | AbilityCondition::AdditionalCostPaid { .. }
@@ -3155,7 +3156,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         // `targets`, so `trigger_has_no_ordering_input` refuses the group first.
         FilterProp::CombatRelation {
             relation: _,
-            subject: CombatRelationSubject::Source,
+            subject: CombatRelationSubject::Source | CombatRelationSubject::SourceHost,
         } => true,
         FilterProp::CombatRelation {
             relation: _,
@@ -8043,6 +8044,12 @@ fn rw_ability_condition(x: &AbilityCondition) -> RwProfile {
             p
         }
         AbilityCondition::SourceIsTapped => reads_src_of(StateKind::TapState),
+        // CR 603.12: the source's own current power/toughness.
+        AbilityCondition::SourceStatBecameThisWay { stat: _, value: _ } => {
+            let mut p = reads_src_of(StateKind::ObjectPt);
+            p.current_pt_reads.add(PtReadScope::Source);
+            p
+        }
         AbilityCondition::ControllerControlsMatching { filter } => board_membership_read(filter),
         AbilityCondition::ScopedPlayerMatches { filter } => rw_player_filter(filter),
         AbilityCondition::TriggeringSpellTargetsFilter { filter: _ }

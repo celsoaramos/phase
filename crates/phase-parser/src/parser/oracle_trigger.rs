@@ -846,6 +846,7 @@ fn rewrite_cost_x_in_condition(cond: &mut crate::types::ability::AbilityConditio
         | AbilityCondition::DayNightIsNeither
         | AbilityCondition::DayNightIs { .. }
         | AbilityCondition::AbilityUseCountThisTurn { .. }
+        | AbilityCondition::SourceStatBecameThisWay { .. }
         | AbilityCondition::SourceLacksKeyword { .. }
         | AbilityCondition::PlayerAttackedPlayer { .. }
         | AbilityCondition::ScopedPlayerMatches { .. } => {}
@@ -2814,6 +2815,17 @@ pub(crate) fn parse_trigger_line_with_index_ir(
         // CR 603.1 + CR 608.2k: what the condition names decides whether a
         // bare "it" in the body can only be the ability's own object.
         trigger_condition_objects: trigger_condition_objects(&cond_lower, &partial_def),
+        // CR 509.1g + CR 603.2c: "one of those creatures" names the subject's
+        // block partners only under the "by one or more" head.
+        trigger_block_subject: (condition == TriggerMode::BlocksOrBecomesBlocked
+            && partial_def.batched)
+            .then(|| {
+                partial_def
+                    .valid_card
+                    .as_ref()
+                    .and_then(block_pairing_subject)
+            })
+            .flatten(),
         departure_subject_noun: if !partial_def.batched
             && matches!(partial_def.valid_card, Some(TargetFilter::Typed(_)))
             && (condition == TriggerMode::LeavesBattlefield
@@ -3654,6 +3666,7 @@ fn condition_binds_scoped_player(condition: &AbilityCondition) -> bool {
         | AbilityCondition::CostPaidObjectMatchesFilter { .. }
         | AbilityCondition::DayNightIs { .. }
         | AbilityCondition::AbilityUseCountThisTurn { .. }
+        | AbilityCondition::SourceStatBecameThisWay { .. }
         | AbilityCondition::SourceLacksKeyword { .. } => false,
     }
 }
@@ -21817,6 +21830,31 @@ fn try_parse_event(
         let mut def = make_base();
         def.mode = TriggerMode::BlocksOrBecomesBlocked;
         def.valid_card = Some(subject.clone());
+        // CR 509.3e + CR 603.2c: "by one or more <type>" fires once for the
+        // whole declaration, and only if a creature of that type is involved
+        // (Dwarven Soldier's Orcs, Serra Inquisitors' black creatures).
+        if let Ok((_, (minimum, filter))) = preceded(
+            tag::<_, _, OracleError<'_>>(" by "),
+            parse_count_qualified_block_filter,
+        )
+        .parse(after_compound)
+        {
+            let Some(relation) = block_pairing_subject(subject) else {
+                return Some(unknown_trigger_definition(full_lower));
+            };
+            def.batched = true;
+            if minimum > 1 || filter_narrows_beyond_creature(&filter) {
+                def.condition = Some(block_partner_count_condition(filter, minimum, relation));
+            }
+            return Some((TriggerMode::BlocksOrBecomesBlocked, def));
+        }
+        // A quantifier the count grammar did not read must not be dropped.
+        if tag::<_, _, OracleError<'_>>(" by one or more ")
+            .parse(after_compound)
+            .is_ok()
+        {
+            return Some(unknown_trigger_definition(full_lower));
+        }
         def.valid_target = parse_becomes_blocked_by_filter(after_compound);
         return Some((TriggerMode::BlocksOrBecomesBlocked, def));
     }
@@ -25311,7 +25349,15 @@ fn parse_count_qualified_block_filter(input: &str) -> OracleResult<'_, (i32, Tar
     let minimum = i32::try_from(minimum).map_err(|_| oracle_err(input))?;
     let (filter, remainder) = parse_type_phrase_folding(noun);
     let creature_filter = matches!(&filter, TargetFilter::Typed(typed)
-        if typed.type_filters.iter().any(|kind| matches!(kind, TypeFilter::Creature)));
+    if typed.type_filters.iter().any(|kind| match kind {
+        TypeFilter::Creature => true,
+        // CR 205.3m: "one or more Orcs" (Dwarven Soldier) names creatures
+        // by a creature type alone.
+        TypeFilter::Subtype(name) => {
+            crate::types::card_type::noncreature_subtype_set(name).is_none()
+        }
+        _ => false,
+    }));
     if !creature_filter {
         return Err(oracle_err(noun));
     }
@@ -25331,6 +25377,26 @@ fn source_block_count_condition(filter: TargetFilter, minimum: i32) -> TriggerCo
             defender: None,
         },
     );
+    block_partner_count_condition(filter, minimum, CombatRelationSubject::Source)
+}
+
+/// CR 509.1g: the combat-relation subject a block trigger's own subject is.
+fn block_pairing_subject(subject: &TargetFilter) -> Option<CombatRelationSubject> {
+    match subject {
+        TargetFilter::SelfRef => Some(CombatRelationSubject::Source),
+        TargetFilter::AttachedTo => Some(CombatRelationSubject::SourceHost),
+        _ => None,
+    }
+}
+
+/// CR 509.3e + CR 509.3f: at the event, `subject` blocks or is blocked by at
+/// least `minimum` creatures matching `filter`. CR 603.4: an event qualifier,
+/// never rechecked on resolution (`EventTime` is stripped when stacking).
+fn block_partner_count_condition(
+    filter: TargetFilter,
+    minimum: i32,
+    subject: CombatRelationSubject,
+) -> TriggerCondition {
     let filter = add_property(
         filter,
         FilterProp::CombatRelation {
@@ -25338,7 +25404,7 @@ fn source_block_count_condition(filter: TargetFilter, minimum: i32) -> TriggerCo
                 direction: BlockPairDirection::Either,
                 scope: None,
             },
-            subject: CombatRelationSubject::Source,
+            subject,
         },
     );
     TriggerCondition::EventTime {

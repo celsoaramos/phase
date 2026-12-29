@@ -20630,6 +20630,7 @@ pub(crate) fn gate_binding_diverges(condition: &AbilityCondition, reader: Bindin
         | AbilityCondition::SourceEnteredThisTurn
         | AbilityCondition::SourceIsTapped
         | AbilityCondition::SourceAttachedToCreature
+        | AbilityCondition::SourceStatBecameThisWay { .. }
         | AbilityCondition::SourceLacksKeyword { .. } => false,
     }
 }
@@ -22001,6 +22002,8 @@ fn combat_relation_subject_binding_diverges(
         // both legs — the same authority `ObjectScope::Source` is adjudicated
         // non-divergent under.
         CombatRelationSubject::Source => false,
+        // CR 301.5 + CR 303.4: the source's host, latched on the same context.
+        CombatRelationSubject::SourceHost => false,
         // CR 603.2: reads `state.current_trigger_event` alone, like
         // `PlayerFilter::TriggeringPlayer` — the fire-time leg sees `None`,
         // so the hoist must decline.

@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Combat-relation subject naming the object the source is attached to (SourceHost)"
+}

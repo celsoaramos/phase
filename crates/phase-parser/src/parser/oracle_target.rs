@@ -163,6 +163,37 @@ pub(crate) fn trigger_batch_member_choice(text: &str, ctx: &ParseContext) -> Opt
     ))
 }
 
+/// CR 509.1g + CR 603.2c + CR 608.2d: "one of those creatures" as the object of
+/// the opening instruction of a "blocks or becomes blocked by one or more
+/// creatures" trigger (Godsend): one of the creatures the trigger's subject
+/// blocked or was blocked by this combat, chosen as the instruction resolves.
+/// `Some` only when the enclosing condition recorded that subject.
+pub(crate) fn trigger_block_partner_choice(text: &str, ctx: &ParseContext) -> Option<TargetFilter> {
+    let subject = ctx.trigger_block_subject?;
+    if !matches!(ctx.chain_prior_publishers, ChainPriorPublishers::Absent) {
+        return None;
+    }
+    let lower = text.trim().to_ascii_lowercase();
+    all_consuming(terminated(
+        alt((
+            tag::<_, _, OracleError<'_>>("one of those creatures"),
+            tag("one of them"),
+        )),
+        opt(tag(".")),
+    ))
+    .parse(lower.as_str())
+    .ok()?;
+    Some(TargetFilter::Typed(TypedFilter::creature().properties(
+        vec![FilterProp::CombatRelation {
+            relation: CombatRelation::BlockPairing {
+                direction: BlockPairDirection::Either,
+                scope: Some(CombatHistoryScope::ThisCombat),
+            },
+            subject,
+        }],
+    )))
+}
+
 pub(crate) fn resolve_pronoun_target(ctx: &mut ParseContext, pronoun: &str) -> TargetFilter {
     debug_assert!(
         is_bare_object_pronoun(pronoun),
@@ -9573,9 +9604,9 @@ fn parse_combat_relation_suffix(text: &str, ctx: &ParseContext) -> Option<(Filte
                 },
                 subject: CombatRelationSubject::EventParentTarget,
             },
-            CombatRelationSubject::ParentTarget | CombatRelationSubject::AnaphoricTarget => {
-                return None
-            }
+            CombatRelationSubject::ParentTarget
+            | CombatRelationSubject::AnaphoricTarget
+            | CombatRelationSubject::SourceHost => return None,
         };
         return Some((prop, text.len() - rest.len()));
     }

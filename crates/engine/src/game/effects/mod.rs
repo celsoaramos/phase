@@ -6282,11 +6282,14 @@ fn freeze_reflexive_attachment_pool(
 /// when the reflexive resolves would see the reflexive's own resolution
 /// counted, so it is settled here too. The parser composes that tally with
 /// `WhenYouDo` only as this trigger event, never as an intervening "if".
+/// "When its power becomes 20 this way, …" (Inferno of the Star Mounts) likewise:
+/// a later change of the power does not undo that it became 20.
 fn settle_reflexive_trigger_event(condition: &mut Option<AbilityCondition>) {
     let is_trigger_event = |member: &AbilityCondition| {
         matches!(
             member,
             AbilityCondition::ZoneChangedThisWay { .. }
+                | AbilityCondition::SourceStatBecameThisWay { .. }
                 | AbilityCondition::AbilityUseCountThisTurn {
                     tally: AbilityUseTally::Resolved,
                     ..
@@ -13200,6 +13203,7 @@ fn condition_reads_filter_population(
         | AbilityCondition::DayNightIsNeither
         | AbilityCondition::DayNightIs { .. }
         | AbilityCondition::AbilityUseCountThisTurn { .. }
+        | AbilityCondition::SourceStatBecameThisWay { .. }
         | AbilityCondition::SourceLacksKeyword { .. }
         | AbilityCondition::ChosenLabelIs { .. } => false,
     }
@@ -16355,6 +16359,7 @@ fn should_resolve_subability_on_optional_decline(ability: &ResolvedAbility) -> b
             | AbilityCondition::DayNightIsNeither
             | AbilityCondition::DayNightIs { .. }
             | AbilityCondition::AbilityUseCountThisTurn { .. }
+            | AbilityCondition::SourceStatBecameThisWay { .. }
             | AbilityCondition::SourceLacksKeyword { .. }
             | AbilityCondition::ScopedPlayerMatches { .. }
             // CR 508.6: a live game-state gate, not a decline-alternative
@@ -24681,10 +24686,10 @@ fn optional_instruction_is_infeasible(
             // unprobed.
             let resolves_play_now = mode.is_play() && driver.is_during_resolution();
             if matches!(mode, CardPlayMode::Cast) || resolves_play_now {
-                // CR 608.2d: an untargeted free graveyard pick with nothing
+                // CR 608.2d: an untargeted free public-zone pick with nothing
                 // castable is impossible whatever follows it, so an "If you do"
                 // rider (Jarsyl, Dark Age Scion) does not run on a no-op.
-                if let Some(true) = cast_from_zone::graveyard_pick_eligible_is_empty(state, ability)
+                if let Some(true) = cast_from_zone::public_pick_eligible_is_empty(state, ability)
                 {
                     return true;
                 }
@@ -41136,6 +41141,17 @@ pub fn evaluate_condition(
         // For the untapped sense, wrap with `Not`. No battlefield zone guard
         // (ability conditions; zone constrained by functioning-abilities path).
         AbilityCondition::SourceIsTapped => eval_source_is_tapped(state, ability.source_id),
+        // CR 603.12 + CR 208.1 + CR 400.7: read off the live permanent only. A source
+        // that left was not changed by this resolution, whatever its last known power.
+        AbilityCondition::SourceStatBecameThisWay { stat, value } => {
+            state.objects.get(&ability.source_id).is_some_and(|source| {
+                source.zone == Zone::Battlefield
+                    && ability
+                        .source_incarnation
+                        .is_none_or(|announced| announced == source.incarnation)
+                    && crate::game::filter::current_pt_stat(source, *stat) == Some(*value)
+            })
+        }
         // CR 113.7a + CR 608.2h: "if this permanent is attached to a creature
         // you control" reads the resolving ability's exact source relationship.
         AbilityCondition::SourceAttachedToCreature => {

@@ -4686,6 +4686,7 @@ pub(crate) fn rebind_declared_groups_in_condition(
         | AbilityCondition::DayNightIsNeither
         | AbilityCondition::DayNightIs { .. }
         | AbilityCondition::AbilityUseCountThisTurn { .. }
+        | AbilityCondition::SourceStatBecameThisWay { .. }
         | AbilityCondition::ChosenLabelIs { .. }
         | AbilityCondition::SourceLacksKeyword { .. }
         // `PlayerScope` endpoints name no declared groups (no rebind target).
@@ -12792,6 +12793,37 @@ fn seeded_event_parent_target_ref(
     }))
 }
 
+/// CR 301.5 + CR 303.4 + CR 400.7: the incarnations of the object the filter's
+/// source is attached to: the live one, plus the ones this combat's block ledger
+/// recorded, so a host that left the battlefield after the ability triggered
+/// still names the creatures it blocked or was blocked by (CR 608.2h).
+fn combat_relation_host_refs(
+    state: &GameState,
+    source: &SourceContext<'_>,
+) -> Vec<ObjectIncarnationRef> {
+    let host = match source.trigger_source {
+        Some(context) => context.attached_to,
+        None => state
+            .objects
+            .get(&source.id)
+            .and_then(|object| object.attached_to),
+    };
+    let Some(host) = host.and_then(|target| target.as_object()) else {
+        return Vec::new();
+    };
+    let mut refs: Vec<ObjectIncarnationRef> = live_incarnation(state, host).into_iter().collect();
+    if let Some(combat) = state.combat.as_ref() {
+        for pair in &combat.creature_blocked_attackers_this_combat {
+            for side in [pair.blocker, pair.attacker] {
+                if side.object_id == host && !refs.contains(&side) {
+                    refs.push(side);
+                }
+            }
+        }
+    }
+    refs
+}
+
 fn combat_relation_subject_refs(
     state: &GameState,
     subject: CombatRelationSubject,
@@ -12814,6 +12846,7 @@ fn combat_relation_subject_refs(
             })
             .into_iter()
             .collect(),
+        CombatRelationSubject::SourceHost => combat_relation_host_refs(state, source),
         CombatRelationSubject::AnaphoricTarget => source
             .ability
             .map(|ability| {
@@ -13342,6 +13375,12 @@ fn resolve_filter_threshold(
             },
         ),
     }
+}
+
+/// CR 208.1: the permanent's current value of `stat`; `None` when it has no power/toughness.
+pub(crate) fn current_pt_stat(obj: &GameObject, stat: PtStat) -> Option<i32> {
+    (obj.power.is_some() && obj.toughness.is_some())
+        .then(|| pt_value_from_pair(stat, obj.power, obj.toughness))
 }
 
 fn pt_value_from_pair(stat: PtStat, power: Option<i32>, toughness: Option<i32>) -> i32 {
