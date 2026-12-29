@@ -23116,8 +23116,19 @@ fn try_parse_event(
                 def.valid_card = Some(subject.clone());
             }
             SimpleEvent::BecomesUntapped => {
+                // CR 603.2 + CR 502.3: a trailing "during <window>" qualifier
+                // ("becomes untapped during your untap step" — The Ninth Doctor)
+                // is part of the trigger event, as in the Enters, Dies and
+                // damage arms. A window the shared combinator cannot type
+                // declines the head so the line stays coverage-red rather than
+                // firing on every untap.
+                let (remaining, window) = peel_trailing_event_window(remaining);
+                if has_untyped_event_window(remaining) {
+                    return None;
+                }
                 def.mode = TriggerMode::Untaps;
                 def.valid_card = Some(subject.clone());
+                attach_event_window(&mut def, window);
             }
             SimpleEvent::TurnFaceUp => {
                 def.mode = TriggerMode::TurnFaceUp;

@@ -98,3 +98,113 @@ fn planar_chaos_lets_the_spell_resolve_when_its_caster_wins_the_flip() {
     assert_eq!(gain, 3, "the uncountered spell resolves");
     assert_eq!(zone, Zone::Graveyard);
 }
+
+// ------------------------------------------------------------- The Ninth Doctor
+
+const NINTH_DOCTOR: &str = "Haste\nInto the TARDIS \u{2014} Whenever The Ninth Doctor becomes untapped during your untap step, you get an additional upkeep step after this step.";
+
+/// Pass from P2's end step through P0's next turn up to its draw step,
+/// counting the upkeep steps P0's turn begins.
+fn upkeeps_of_p0_next_turn(runner: &mut GameRunner) -> usize {
+    let mut upkeeps = 0;
+    for _ in 0..400 {
+        let state = runner.state();
+        if state.active_player == P0 && state.phase == Phase::Draw {
+            return upkeeps;
+        }
+        let action = match &state.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt before P0's draw step: {other:?}"),
+        };
+        let result = runner.act(action).expect("passing priority is legal");
+        upkeeps += result
+            .events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    GameEvent::PhaseChanged {
+                        phase: Phase::Upkeep
+                    }
+                )
+            })
+            .count();
+    }
+    panic!("P0's draw step was never reached");
+}
+
+/// P0's Ninth Doctor, `tapped` or not, at the end of P2's turn (P0 is next).
+fn ninth_doctor_board(tapped: bool) -> (GameRunner, ObjectId) {
+    let mut scenario = GameScenario::new_n_player(3, 20);
+    scenario.at_phase(Phase::End);
+    let doctor = scenario
+        .add_creature_from_oracle(P0, "The Ninth Doctor", 3, 3, NINTH_DOCTOR)
+        .id();
+    for player in [P0, P1, P2] {
+        scenario.with_library_top(player, &["Card A", "Card B"]);
+    }
+    let mut runner = scenario.build();
+    give_turn(&mut runner, P2);
+    runner.state_mut().objects.get_mut(&doctor).unwrap().tapped = tapped;
+    (runner, doctor)
+}
+
+/// CR 502.3 + CR 603.2 + CR 500.9: untapping in P0's untap step triggers, and
+/// P0's turn gets a second upkeep step.
+#[test]
+fn ninth_doctor_untapping_in_your_untap_step_adds_an_upkeep() {
+    let (mut runner, doctor) = ninth_doctor_board(true);
+    assert_eq!(upkeeps_of_p0_next_turn(&mut runner), 2);
+    assert!(!runner.state().objects[&doctor].tapped);
+}
+
+/// Control: nothing to untap, so the turn has its one upkeep.
+#[test]
+fn ninth_doctor_already_untapped_adds_no_upkeep() {
+    let (mut runner, _) = ninth_doctor_board(false);
+    assert_eq!(upkeeps_of_p0_next_turn(&mut runner), 1);
+}
+
+/// Control: an untap outside the untap step (a spell in the main phase) does
+/// not trigger.
+#[test]
+fn ninth_doctor_untapped_by_a_spell_does_not_trigger() {
+    let mut scenario = GameScenario::new_n_player(3, 20);
+    scenario.at_phase(Phase::PreCombatMain);
+    let doctor = scenario
+        .add_creature_from_oracle(P0, "The Ninth Doctor", 3, 3, NINTH_DOCTOR)
+        .id();
+    let untap = scenario
+        .add_spell_to_hand_from_oracle(P0, "Refresh", true, "Untap target creature.")
+        .id();
+    let mut runner = scenario.build();
+    runner.state_mut().objects.get_mut(&doctor).unwrap().tapped = true;
+    let outcome = runner.cast(untap).target_object(doctor).resolve();
+    assert_eq!(outcome.zone_of(untap), Zone::Graveyard);
+    assert!(
+        !runner.state().objects[&doctor].tapped,
+        "the spell untaps it"
+    );
+    assert!(
+        runner.state().stack.is_empty(),
+        "no Into the TARDIS trigger"
+    );
+    assert!(runner.state().extra_phases.is_empty());
+}
+
+#[test]
+fn ninth_doctor_parses_the_untap_step_window() {
+    let parsed = engine::parser::parse_oracle_text(
+        NINTH_DOCTOR,
+        "The Ninth Doctor",
+        &["Haste".to_string()],
+        &["Creature".to_string()],
+        &[],
+    );
+    let trigger = &parsed.triggers[0];
+    assert_eq!(trigger.mode, engine::types::triggers::TriggerMode::Untaps);
+    assert!(
+        trigger.condition.is_some(),
+        "the untap-step window is kept on the trigger"
+    );
+}
