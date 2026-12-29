@@ -4194,11 +4194,11 @@ pub(super) fn elect_searched_zones(ability: &mut AbilityDefinition, elective: &[
                 def
             };
             let branches = vec![branch(every), branch(without_library)];
-            node.effect = Box::new(Effect::ChooseOneOf {
+            *node.effect = Effect::ChooseOneOf {
                 chooser: PlayerFilter::Controller,
                 branches,
                 kind: ChooseOneOfKind::Ordinary,
-            });
+            };
         }
         if let Some(sub) = node.sub_ability.as_deref_mut() {
             visit(sub, elective);
