@@ -85,6 +85,12 @@ pub fn resolve(
         Vec::new(),
     );
     substitute.mirror_targets_from(ability);
+    // CR 107.3a: X was announced as this ability was activated; the substitute
+    // it creates reads that same value ("{X}, {T}: The next time you would draw
+    // a card this turn, instead look at the top X cards …" — Aladdin's Lamp).
+    if let Some(x) = ability.chosen_x {
+        substitute.set_chosen_x_recursive(x);
+    }
     // CR 608.2c + CR 121.1: a substitute for another player's draw acts for
     // that player ("instead they exile the top card of their library").
     if drawer != ability.controller {

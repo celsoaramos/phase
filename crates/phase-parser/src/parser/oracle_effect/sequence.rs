@@ -1740,6 +1740,30 @@ fn parse_rest_on_bottom_tail(input: &str) -> OracleResult<'_, DigRestOrder> {
     Ok((input, rest_order.unwrap_or(DigRestOrder::Preserve)))
 }
 
+/// CR 401.4 + CR 701.20e: "[you] put all but N of them on the bottom of
+/// <library> [in a random/any order]" — N of the looked-at cards stay on top.
+fn parse_put_all_but_n_on_bottom_line(input: &str) -> OracleResult<'_, (u32, DigRestOrder)> {
+    let (input, (_, _, kept, _)) = (
+        opt(tag("you ")),
+        tag("put all but "),
+        nom_primitives::parse_number,
+        tag(" of them on the bottom of "),
+    )
+        .parse(input)?;
+    let (input, _) = alt((
+        value((), tag("that library")),
+        value((), (parse_partition_owner_possessive, tag("library"))),
+    ))
+    .parse(input)?;
+    let (input, rest_order) = opt(alt((
+        value(DigRestOrder::Random, tag(" in a random order")),
+        value(DigRestOrder::PlayerChoice, tag(" in any order")),
+    )))
+    .parse(input)?;
+    let (input, _) = (opt(tag(".")), eof).parse(input)?;
+    Ok((input, (kept, rest_order.unwrap_or(DigRestOrder::Preserve))))
+}
+
 /// Whole-line dig continuation matcher — delegates to [`parse_put_rest_on_bottom_line`]
 /// so continuation detection cannot drift from the combinator grammar.
 fn matches_put_rest_on_bottom_line(lower: &str) -> bool {
@@ -9318,6 +9342,34 @@ pub(super) fn apply_clause_continuation(
                 previous.face_down_in_exile = ExileConcealment::FaceDown;
             }
         }
+        ContinuationAst::DigAllButOnBottom {
+            kept_on_top,
+            rest_order: order,
+        } => {
+            // CR 401.4 + CR 701.20e: the kept cards go back on top and the
+            // remainder on the bottom — the Dig library reorder form.
+            if let Some(previous) = defs.last_mut() {
+                if let Effect::Dig {
+                    destination,
+                    keep_count,
+                    keep_count_expr,
+                    up_to,
+                    rest_destination,
+                    rest_remainder,
+                    rest_order,
+                    ..
+                } = &mut *previous.effect
+                {
+                    *destination = Some(Zone::Library);
+                    *keep_count = Some(kept_on_top);
+                    *keep_count_expr = None;
+                    *up_to = false;
+                    *rest_destination = Some(Zone::Library);
+                    *rest_remainder = crate::types::ability::DigRestRemainder::Route;
+                    *rest_order = order;
+                }
+            }
+        }
         ContinuationAst::PutChoiceRemainderOnBottom { chosen_destination } => {
             let Some(previous) = defs.last_mut() else {
                 return;
@@ -10757,6 +10809,8 @@ pub(super) fn continuation_absorbs_current(
         ContinuationAst::TieBreakChoiceRestated => true,
         ContinuationAst::ExileSearchResultFaceDown => true,
         ContinuationAst::PutChoiceRemainderOnBottom { .. } => true,
+        // Recognition is gated on a preceding `Dig`, which lowering patches.
+        ContinuationAst::DigAllButOnBottom { .. } => true,
         ContinuationAst::PutChosenLibraryCardsIntoHand => true,
         ContinuationAst::ChoicePartitionDestinations { .. } => true,
         ContinuationAst::PutChosenCardsAtLibraryPosition { .. } => true,
@@ -14036,6 +14090,17 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         // reveal elides "of them" (Eye of Yawgmoth).
         Effect::Dig { .. } if elided_of_them_keep_head(lower.trim()).is_some() => {
             parse_dig_from_among(&lower, text, ctx)
+        }
+        // CR 401.4 + CR 701.20e: "put all but N of them on the bottom of your
+        // library [in a random order]" (Aladdin's Lamp).
+        Effect::Dig { .. }
+            if let Ok((_, (kept_on_top, rest_order))) =
+                parse_put_all_but_n_on_bottom_line(lower.trim()) =>
+        {
+            Some(ContinuationAst::DigAllButOnBottom {
+                kept_on_top,
+                rest_order,
+            })
         }
         // "Put/return up to N [filter] from among them/those cards onto the
         // battlefield/into your hand/to your hand"

@@ -12860,3 +12860,112 @@ fn pyramids_reads_without_gaps() {
         Vec::<String>::new()
     );
 }
+
+const ALADDINS_LAMP: &str = "{X}, {T}: The next time you would draw a card this turn, instead look at the top X cards of your library, put all but one of them on the bottom of your library in a random order, then draw a card. X can't be 0.";
+
+/// Aladdin's Lamp on P0's side with library (top first) A, B, C, D, E. P0
+/// activates it with X = 3 and the stack resolves.
+fn aladdins_lamp_board() -> (GameRunner, [ObjectId; 5]) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut scenario = GameScenario::new_n_player(3, 11);
+    scenario.at_phase(Phase::PreCombatMain);
+    let lamp = scenario
+        .add_artifact_from_oracle(P0, "Aladdin's Lamp", ALADDINS_LAMP)
+        .id();
+    let mut cards = [ObjectId(0); 5];
+    for (slot, name) in ["E", "D", "C", "B", "A"].into_iter().enumerate() {
+        cards[4 - slot] = scenario.add_card_to_library_top(P0, name);
+    }
+    scenario.with_mana_pool(
+        P0,
+        [ManaType::Colorless; 3]
+            .into_iter()
+            .map(|t| ManaUnit::new(t, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = scenario.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: lamp,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("P0 activates the Lamp");
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: 3 },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    (runner, cards)
+}
+
+fn draw_one(runner: &mut GameRunner) {
+    use engine::types::ability::{Effect, QuantityExpr, ResolvedAbility, TargetFilter, TargetRef};
+    let ability = ResolvedAbility::new(
+        Effect::Draw {
+            count: QuantityExpr::Fixed { value: 1 },
+            target: TargetFilter::Player,
+        },
+        vec![TargetRef::Player(P0)],
+        ObjectId(0),
+        P0,
+    );
+    let mut events = Vec::new();
+    engine::game::effects::draw::resolve(runner.state_mut(), &ability, &mut events)
+        .expect("the draw resolves");
+}
+
+/// Aladdin's Lamp: the next draw looks at the top X = 3 cards (CR 701.20e),
+/// keeps the chosen one on top, puts the other two on the bottom (CR 401.4),
+/// then draws it. The shield is spent (CR 614.5): the next draw is normal.
+#[test]
+fn aladdins_lamp_draws_the_chosen_card_of_the_top_x() {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let (mut runner, [a, b, c, d, e]) = aladdins_lamp_board();
+    draw_one(&mut runner);
+    let WaitingFor::DigChoice { cards, .. } = &runner.state().waiting_for else {
+        panic!("expected the look, got {:?}", runner.state().waiting_for);
+    };
+    let mut seen = cards.clone();
+    seen.sort();
+    let mut top_three = vec![a, b, c];
+    top_three.sort();
+    assert_eq!(seen, top_three, "X = 3 cards are looked at");
+    runner
+        .act(GameAction::SelectCards { cards: vec![c] })
+        .expect("P0 keeps C");
+    for _ in 0..10 {
+        match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } => break,
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    let state = runner.state();
+    assert_eq!(state.objects[&c].zone, Zone::Hand, "the kept card is drawn");
+    assert_eq!(state.objects[&a].zone, Zone::Library);
+    assert_eq!(state.objects[&b].zone, Zone::Library);
+    let library: Vec<ObjectId> = state.players[0].library.iter().copied().collect();
+    assert_eq!(&library[..2], &[d, e], "D is now on top");
+    let mut bottom = library[2..].to_vec();
+    bottom.sort();
+    let mut ab = vec![a, b];
+    ab.sort();
+    assert_eq!(bottom, ab, "A and B went to the bottom");
+    draw_one(&mut runner);
+    assert_eq!(runner.state().objects[&d].zone, Zone::Hand);
+}
+
+#[test]
+fn aladdins_lamp_reads_without_gaps() {
+    assert_eq!(
+        gaps_with_subtypes("Aladdin's Lamp", &[], &["Artifact"], &[], ALADDINS_LAMP),
+        Vec::<String>::new()
+    );
+}

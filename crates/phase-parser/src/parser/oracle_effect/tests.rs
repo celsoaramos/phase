@@ -129566,3 +129566,45 @@ fn remove_all_damage_reads_its_object() {
     );
     assert!(!matches!(&*def.effect, Effect::RemoveAllDamage { .. }));
 }
+
+/// CR 401.4 + CR 701.20e: "put all but N of them on the bottom of your library
+/// in a random order" after a look keeps N cards on top and routes the rest to
+/// the bottom in a random order; the plain "the rest on the bottom" form keeps
+/// its own reading.
+#[test]
+fn put_all_but_n_on_the_bottom_reorders_the_looked_at_cards() {
+    let def = parse_effect_chain(
+        "Look at the top X cards of your library, put all but one of them on the bottom of your library in a random order, then draw a card.",
+        AbilityKind::Spell,
+    );
+    let Effect::Dig {
+        destination,
+        keep_count,
+        rest_destination,
+        rest_order,
+        ..
+    } = &*def.effect
+    else {
+        panic!("expected a Dig, got {:?}", def.effect);
+    };
+    assert_eq!(*destination, Some(Zone::Library));
+    assert_eq!(*keep_count, Some(1));
+    assert_eq!(*rest_destination, Some(Zone::Library));
+    assert_eq!(*rest_order, crate::types::ability::DigRestOrder::Random);
+    assert!(matches!(
+        def.sub_ability.as_deref().map(|s| s.effect.as_ref()),
+        Some(Effect::Draw { .. })
+    ));
+    let def = parse_effect_chain(
+        "Look at the top three cards of your library, put all but two of them on the bottom of your library.",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(
+        &*def.effect,
+        Effect::Dig {
+            keep_count: Some(2),
+            rest_order: crate::types::ability::DigRestOrder::Preserve,
+            ..
+        }
+    ));
+}
