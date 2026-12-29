@@ -16734,8 +16734,12 @@ fn fold_cross_zone_target_leg<'a>(
             after_leg1 = after;
         }
     }
+    // CR 601.2c: "and/or" joins the legs of a multi-target phrase ("up to three
+    // other target creatures from the battlefield and/or creature cards from
+    // graveyards") — each declared target is drawn from either leg, exactly as
+    // with "or".
     let disjunction: OracleResult<'_, &str> =
-        preceded(multispace0, alt((tag("or "), tag(", or ")))).parse(after_leg1);
+        preceded(multispace0, alt((tag("or "), tag(", or "), tag("and/or ")))).parse(after_leg1);
     let Ok((after_or, _)) = disjunction else {
         return (head, rest);
     };
@@ -18185,6 +18189,18 @@ mod tests {
             ),
             (
                 "up to one other target creature from the battlefield or creature card from a graveyard",
+                vec![
+                    cross_zone_leg(
+                        TypeFilter::Creature,
+                        None,
+                        vec![FilterProp::Another, battlefield.clone()],
+                    ),
+                    cross_zone_leg(TypeFilter::Creature, None, vec![graveyard.clone()]),
+                ],
+            ),
+            // Angel of Serenity: an "and/or" multi-target phrase folds the same way.
+            (
+                "up to three other target creatures from the battlefield and/or creature cards from graveyards",
                 vec![
                     cross_zone_leg(
                         TypeFilter::Creature,
