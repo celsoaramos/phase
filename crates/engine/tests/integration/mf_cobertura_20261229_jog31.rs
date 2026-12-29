@@ -259,3 +259,112 @@ fn izzet_chemister_casts_the_cards_it_exiled_after_being_sacrificed() {
     assert_eq!(runner.state().players[0].hand.len(), hand_before + 2);
     assert_eq!(runner.state().objects[&other_exile].zone, Zone::Exile);
 }
+
+// ---------------------------------------------------------------------------
+// Rankle, Master of Pranks
+// ---------------------------------------------------------------------------
+
+const RANKLE: &str = "Flying, haste\n\
+Whenever Rankle deals combat damage to a player, choose any number —\n\
+• Each player discards a card.\n\
+• Each player loses 1 life and draws a card.\n\
+• Each player sacrifices a creature of their choice.";
+
+/// Three players; Rankle (3/3) hits P1 and P0 chooses `modes`. Returns each
+/// player's life, hand size and creature count, plus whether a mode prompt
+/// that allowed no mode was offered.
+fn rankle(modes: &[usize]) -> ([i32; 3], [usize; 3], [usize; 3], bool) {
+    let mut sc = GameScenario::new_n_player(3, 33);
+    sc.at_phase(Phase::PreCombatMain);
+    let rankle = sc
+        .add_creature_from_oracle(P0, "Rankle, Master of Pranks", 3, 3, RANKLE)
+        .as_legendary()
+        .id();
+    for player in [P0, P1, P2] {
+        sc.add_creature(player, "Urso", 2, 2);
+        sc.add_card_to_hand(player, "Carta A");
+        sc.add_card_to_hand(player, "Carta B");
+        sc.with_library_top(player, &["Topo 1", "Topo 2"]);
+    }
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&rankle)
+        .unwrap()
+        .summoning_sick = false;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(rankle, AttackTarget::Player(P1))])
+        .expect("Rankle attacks P1");
+    let mut zero_allowed = false;
+    for _ in 0..80 {
+        let state = runner.state();
+        if state.phase == Phase::PostCombatMain
+            && state.stack.is_empty()
+            && matches!(state.waiting_for, WaitingFor::Priority { .. })
+        {
+            break;
+        }
+        let action = match state.waiting_for.clone() {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("no blocks");
+                continue;
+            }
+            WaitingFor::ModeChoice { modal, .. } | WaitingFor::AbilityModeChoice { modal, .. } => {
+                zero_allowed = modal.min_choices == 0;
+                GameAction::SelectModes {
+                    indices: modes.to_vec(),
+                }
+            }
+            other => engine::ai_support::legal_actions(state)
+                .first()
+                .cloned()
+                .unwrap_or_else(|| panic!("rankle: {other:?}")),
+        };
+        act(&mut runner, action);
+    }
+    let state = runner.state();
+    let creatures = |player: PlayerId| {
+        state
+            .battlefield
+            .iter()
+            .filter(|id| {
+                let object = &state.objects[*id];
+                object.controller == player
+                    && object.card_types.core_types.contains(&CoreType::Creature)
+            })
+            .count()
+    };
+    (
+        [0, 1, 2].map(|i| state.players[i].life),
+        [0, 1, 2].map(|i| state.players[i].hand.len()),
+        [P0, P1, P2].map(creatures),
+        zero_allowed,
+    )
+}
+
+/// CR 700.2b: "choose any number" allows choosing no mode; the ability then
+/// does nothing (Rankle ruling 2019-10-04).
+#[test]
+fn rankle_may_choose_no_mode() {
+    let (life, hands, creatures, zero_allowed) = rankle(&[]);
+    assert!(zero_allowed, "the mode prompt allows choosing none");
+    assert_eq!(life, [20, 17, 20], "only Rankle's combat damage");
+    assert_eq!(hands, [2, 2, 2]);
+    assert_eq!(creatures, [2, 1, 1]);
+}
+
+/// CR 700.2d + CR 608.2c: each chosen mode applies to every player, in the
+/// printed order; an unchosen mode does nothing.
+#[test]
+fn rankle_applies_each_chosen_mode_to_every_player() {
+    let (life, hands, creatures, _) = rankle(&[0, 1]);
+    assert_eq!(life, [19, 16, 19], "each player loses 1 life");
+    assert_eq!(hands, [2, 2, 2], "each discards one, then draws one");
+    assert_eq!(creatures, [2, 1, 1], "the sacrifice mode was not chosen");
+
+    let (_, _, creatures, _) = rankle(&[2]);
+    assert_eq!(creatures, [1, 0, 0], "each player sacrifices a creature");
+}
