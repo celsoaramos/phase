@@ -66911,7 +66911,7 @@ fn strip_chain_leading_conditional(
         if let Some((condition, body)) = scoped_guard {
             return (
                 Some(LeadingCondition::Ordinary(
-                    condition,
+                    Box::new(condition),
                     LeadingConditionRoute::General,
                 )),
                 body,
@@ -66921,7 +66921,7 @@ fn strip_chain_leading_conditional(
     if let Some((condition, body)) = strip_scoped_discard_rider(text, clauses) {
         return (
             Some(LeadingCondition::Ordinary(
-                condition,
+                Box::new(condition),
                 LeadingConditionRoute::General,
             )),
             body,
@@ -69985,7 +69985,7 @@ fn parse_effect_chain_ir_body(
         };
         let (leading_condition, leading_route, token_result_guard) = match leading_cond {
             Some(LeadingCondition::Ordinary(condition, route)) => {
-                (Some(condition), Some(route), None)
+                (Some(*condition), Some(route), None)
             }
             Some(LeadingCondition::TokenCreationResult(guard)) => (None, None, Some(guard)),
             None => (None, None, None),

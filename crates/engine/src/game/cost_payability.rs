@@ -1903,7 +1903,7 @@ impl AbilityCostLegPayability for AbilityCost {
                 state,
                 &eligible_craft_materials(state, player, source, materials),
                 count.min_count(),
-                constraint.as_ref(),
+                constraint.as_deref(),
             ),
             // CR 701.59b: Can't collect evidence if the total mana value of the
             // graveyard cards that can be exiled as evidence is less than N.

@@ -33515,7 +33515,7 @@ pub(super) fn find_craft_materials_cost(
             materials,
             count,
             constraint,
-        } => Some((*count, materials, constraint.as_ref())),
+        } => Some((*count, materials, constraint.as_deref())),
         AbilityCost::Composite { costs } => costs.iter().find_map(find_craft_materials_cost),
         _ => None,
     }

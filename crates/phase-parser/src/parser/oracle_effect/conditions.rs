@@ -538,14 +538,15 @@ pub(crate) fn strip_routed_leading_general_conditional(
 }
 
 pub(super) enum LeadingCondition {
-    Ordinary(AbilityCondition, LeadingConditionRoute),
+    /// Boxed: the condition is far larger than the token-creation guard.
+    Ordinary(Box<AbilityCondition>, LeadingConditionRoute),
     TokenCreationResult(TokenCreationResultGuard),
 }
 
 impl LeadingCondition {
     fn ordinary(self) -> Option<(AbilityCondition, LeadingConditionRoute)> {
         match self {
-            Self::Ordinary(condition, route) => Some((condition, route)),
+            Self::Ordinary(condition, route) => Some((*condition, route)),
             Self::TokenCreationResult(_) => None,
         }
     }
@@ -571,7 +572,8 @@ fn strip_routed_leading_conditional(
     ctx: &mut ParseContext,
     scope: ConditionScope,
 ) -> (Option<LeadingCondition>, String) {
-    let general = |condition| LeadingCondition::Ordinary(condition, LeadingConditionRoute::General);
+    let general =
+        |condition| LeadingCondition::Ordinary(Box::new(condition), LeadingConditionRoute::General);
     // CR 508.4 + CR 608.2c + CR 701.42: this condition contains an internal
     // comma before its second conjunct ("are attacking, and you both own and
     // control them"). Peel it through the shared condition production before
@@ -636,7 +638,7 @@ fn strip_routed_leading_conditional(
             let body = hoist_condition_target_player(cond_text, &body).unwrap_or(body);
             return (
                 Some(LeadingCondition::Ordinary(
-                    condition,
+                    Box::new(condition),
                     LeadingConditionRoute::General,
                 )),
                 body,
@@ -653,7 +655,10 @@ fn strip_routed_leading_conditional(
             .or_else(|| parse_and_conjunction_condition(cond_text, ctx, scope))
         {
             let body = hoist_condition_target_player(cond_text, &body).unwrap_or(body);
-            return (Some(LeadingCondition::Ordinary(routed.0, routed.1)), body);
+            return (
+                Some(LeadingCondition::Ordinary(Box::new(routed.0), routed.1)),
+                body,
+            );
         }
     }
     (None, text.to_string())

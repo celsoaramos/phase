@@ -6773,13 +6773,12 @@ mod tests {
         // Fork: "craft with a dinosaur, a merfolk, a pirate, and a vampire {4}"
         // left this list — the one-of-each matching now models it (see
         // `parse_craft_material_list_needs_one_of_each`).
-        for text in ["craft with two that share a card type {6}"] {
-            let parsed = parse_granted_keyword_fragment(text);
-            assert!(
-                parsed.is_none(),
-                "{text} must not parse as an approximate Craft cost, got {parsed:?}"
-            );
-        }
+        let text = "craft with two that share a card type {6}";
+        let parsed = parse_granted_keyword_fragment(text);
+        assert!(
+            parsed.is_none(),
+            "{text} must not parse as an approximate Craft cost, got {parsed:?}"
+        );
     }
 
     #[test]

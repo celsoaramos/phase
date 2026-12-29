@@ -829,7 +829,7 @@ pub fn synthesize_craft(face: &mut CardFace) {
                     AbilityCost::ExileMaterials {
                         materials: materials.clone(),
                         count: *count,
-                        constraint: constraint.clone(),
+                        constraint: constraint.clone().map(Box::new),
                     },
                 ],
             })

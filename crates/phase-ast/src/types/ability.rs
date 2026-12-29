@@ -23734,8 +23734,10 @@ pub enum AbilityCost {
         /// CR 702.167b + CR 601.2h: a relation the exiled materials must have
         /// to one another (one for each listed material), checked against the
         /// whole chosen set. `None` when `materials` alone constrains each one.
+        /// Boxed: rarely present, and `AbilityCost` is held inline in every
+        /// cost and condition.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        constraint: Option<ChooseFromZoneConstraint>,
+        constraint: Option<Box<ChooseFromZoneConstraint>>,
     },
     /// CR 701.59a / CR 702.163a: Exile cards from your graveyard with total mana value
     /// at least N as a collect evidence cost.

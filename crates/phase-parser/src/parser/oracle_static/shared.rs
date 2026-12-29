@@ -7279,6 +7279,9 @@ fn parse_relative_clause_subject_filter(text: &str, lower: &str) -> Option<Targe
 /// Handles: "Wolf or a Werewolf", "Barbarian, a Warrior, or a Berserker",
 /// "Cleric, Rogue, Warrior, and/or Wizard", "Cat, Elemental, Nightmare, Dinosaur, or Beast".
 /// Returns `TargetFilter::Or` for multiple subtypes, single `TargetFilter::Typed` for one.
+/// The whole-input form of `parse_subtype_or_list_prefix_with_word_parser`; the
+/// parser itself reads the prefix form, so only the tests pin this one.
+#[cfg(test)]
 pub(crate) fn parse_subtype_or_list(input: &str) -> Option<TargetFilter> {
     parse_subtype_or_list_with_word_parser(input, parse_subtype_word_capitalized)
 }
@@ -7307,6 +7310,7 @@ fn parse_subtype_word_any_case(input: &str) -> nom::IResult<&str, &str, OracleEr
     take_while1(|c: char| c.is_alphabetic() || c == '-').parse(input)
 }
 
+#[cfg(test)]
 fn parse_subtype_or_list_with_word_parser(
     input: &str,
     parse_subtype_word: fn(&str) -> nom::IResult<&str, &str, OracleError<'_>>,
