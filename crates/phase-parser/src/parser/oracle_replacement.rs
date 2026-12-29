@@ -12396,7 +12396,7 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str, ctx: &ParseContext) 
             Some(filter)
         }
         Some(_) => return Some(Effect::unimplemented("damage replacement", norm_lower)),
-        None => None,
+        None => parse_damage_to_self_recipient(would_clause).then_some(TargetFilter::SelfRef),
     };
     let target_filter = if recipient_object_filter.is_some() {
         None
@@ -12425,10 +12425,14 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str, ctx: &ParseContext) 
 
     // CR 614.9: redirection one-shot.
     if let Some(redirect_to) = parse_redirect_recipient(result_clause) {
-        // "its controller" / "that source's controller" requires a source
-        // captured by the would-deal clause. Decline rather than inventing a
-        // recipient authority for a source-less redirection tail.
-        if redirect_to == DamageRedirectTarget::DamageSourceController && source_filter.is_none() {
+        // "its controller" / "that source's controller" / "itself" requires a
+        // source captured by the would-deal clause. Decline rather than
+        // inventing a recipient authority for a source-less redirection tail.
+        if matches!(
+            redirect_to,
+            DamageRedirectTarget::DamageSourceController | DamageRedirectTarget::DamageSource
+        ) && source_filter.is_none()
+        {
             return None;
         }
         let redirect_object_filter = match redirect_to {
@@ -12463,6 +12467,7 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str, ctx: &ParseContext) 
             // lives, and it likewise declares no slot.
             DamageRedirectTarget::Controller
             | DamageRedirectTarget::DamageSourceController
+            | DamageRedirectTarget::DamageSource
             | DamageRedirectTarget::SourceObject
             | DamageRedirectTarget::AttachedToSource => None,
         };
@@ -13932,7 +13937,40 @@ fn parse_oneshot_source_filter(body: &str) -> Option<TargetFilter> {
     if let Some(filter) = parse_chosen_damage_source_subject(subject) {
         return Some(filter);
     }
+    if let Some(filter) = parse_declared_target_damage_source_subject(subject) {
+        return Some(filter);
+    }
     parse_damage_source_filter(body)
+}
+
+/// CR 115.1 + CR 609.7a + CR 609.7b: a declared-target damage source — "the
+/// next time target attacking creature would deal combat damage to ~ this
+/// turn, …" (Shield Dancer). The chosen creature is captured as the source
+/// through the first target slot (`ParentTargetSlot`, concretized at
+/// resolution), and the typed leaf rechecks its qualities when the damage
+/// would be dealt. The whole subject must be the target phrase.
+fn parse_declared_target_damage_source_subject(subject: &str) -> Option<TargetFilter> {
+    let (after_prefix, ()) = crate::parser::oracle_nom::target::parse_declared_target_prefix
+        .parse(subject)
+        .ok()?;
+    let (filter, tail) = parse_target_with_ctx(after_prefix, &mut ParseContext::default());
+    if !tail.trim().is_empty() || !matches!(filter, TargetFilter::Typed(_)) {
+        return None;
+    }
+    Some(TargetFilter::And {
+        filters: vec![TargetFilter::ParentTargetSlot { index: 0 }, filter],
+    })
+}
+
+/// CR 614.9: the shield's own source as the original recipient — "…would deal
+/// combat damage to ~ this turn" (Shield Dancer). Encoded like the en-Kor
+/// cycle's `recipient_object_filter: SelfRef`: the shield is hosted on the
+/// source and fires only on damage to it; no target slot is declared.
+fn parse_damage_to_self_recipient(clause: &str) -> bool {
+    nom_primitives::scan_at_word_boundaries(clause, |input| {
+        value((), (tag::<_, _, OracleError<'_>>("to ~"), multispace0, eof)).parse(input)
+    })
+    .is_some()
 }
 
 /// CR 609.7a: the single authority for a chosen damage-source subject — "that
@@ -14020,6 +14058,9 @@ fn parse_redirect_recipient_phrase(
     alt((
         value(DamageRedirectTarget::Controller, tag("you")),
         parse_damage_source_controller_tail,
+        // CR 614.9: "that creature deals that damage to itself" — the damage
+        // source (Shield Dancer).
+        value(DamageRedirectTarget::DamageSource, tag("itself")),
         value(DamageRedirectTarget::SourceObject, tag("~")),
         value(
             DamageRedirectTarget::ChosenTarget,
@@ -44592,6 +44633,54 @@ mod snapshot_tests {
             )
             .is_none(),
             "a source-controller tail without a captured source must decline"
+        );
+    }
+
+    /// CR 614.9 + CR 115.1: a declared-target damage source whose damage to
+    /// the shield's own source is dealt back to that source — "that creature
+    /// deals that damage to itself instead" (Shield Dancer). The source is
+    /// captured through the first target slot with the typed recheck leaf, the
+    /// original recipient is the shield's host, and the destination is the
+    /// damage source itself.
+    #[test]
+    fn declared_target_source_redirects_damage_to_itself() {
+        let effect = parse_oneshot_damage_replacement(
+            "the next time target attacking creature would deal combat damage to ~ this turn, that creature deals that damage to itself instead.",
+            &ParseContext::default(),
+        )
+        .expect("the declared-target self-redirect must parse");
+        let Effect::CreateDamageReplacement {
+            source_filter: Some(TargetFilter::And { filters }),
+            combat_scope,
+            target_filter,
+            redirect_to,
+            redirect_object_filter,
+            recipient_object_filter,
+            redirect_lifetime,
+            ..
+        } = effect
+        else {
+            panic!("expected a source-scoped CreateDamageReplacement");
+        };
+        assert!(matches!(
+            filters.as_slice(),
+            [TargetFilter::ParentTargetSlot { index: 0 }, TargetFilter::Typed(tf)]
+                if tf.properties.iter().any(|p| matches!(p, FilterProp::Attacking { .. }))
+        ));
+        assert_eq!(combat_scope, Some(CombatDamageScope::CombatOnly));
+        assert_eq!(target_filter, None);
+        assert_eq!(recipient_object_filter, Some(TargetFilter::SelfRef));
+        assert_eq!(redirect_to, Some(DamageRedirectTarget::DamageSource));
+        assert_eq!(redirect_object_filter, None);
+        assert_eq!(redirect_lifetime, RedirectionLifetime::OneOpportunity);
+
+        assert!(
+            parse_oneshot_damage_replacement(
+                "the next time damage would be dealt to you this turn, that damage is dealt to itself instead.",
+                &ParseContext::default(),
+            )
+            .is_none(),
+            "an itself tail without a captured source must decline"
         );
     }
 

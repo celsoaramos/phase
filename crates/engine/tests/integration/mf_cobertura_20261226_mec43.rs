@@ -11796,3 +11796,126 @@ fn rampaging_soulrager_has_no_coverage_gaps() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+const SHIELD_DANCER: &str = "{2}{W}: The next time target attacking creature would deal combat damage to this creature this turn, that creature deals that damage to itself instead.";
+
+struct ShieldDancerRun {
+    runner: GameRunner,
+    dancer: ObjectId,
+    big: ObjectId,
+    small: ObjectId,
+    p0_life_before: i32,
+}
+
+/// Three players. P1 (active) attacks P0 with a 3/3 and a 2/2; P0's Shield
+/// Dancer (1/3) blocks the 3/3 and the 2/2 is unblocked. With `activate`, P0
+/// activates the Dancer in the declare blockers step targeting the 3/3; then
+/// combat damage is dealt.
+fn shield_dancer_run(activate: bool) -> ShieldDancerRun {
+    use engine::game::combat::AttackTarget;
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 71);
+    sc.at_phase(Phase::PreCombatMain);
+    let dancer = sc
+        .add_creature_from_oracle(P0, "Shield Dancer", 1, 3, SHIELD_DANCER)
+        .id();
+    let big = sc.add_creature(P1, "Big Raider", 3, 3).id();
+    let small = sc.add_creature(P1, "Small Raider", 2, 2).id();
+    let mut runner = sc.build();
+    {
+        let st = runner.state_mut();
+        st.active_player = P1;
+        st.priority_player = P1;
+        st.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (big, AttackTarget::Player(P0)),
+            (small, AttackTarget::Player(P0)),
+        ])
+        .expect("attackers declared");
+    for _ in 0..12 {
+        match &runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    runner
+        .declare_blockers(&[(dancer, big)])
+        .expect("the Dancer blocks the 3/3");
+    if activate {
+        let mut activated = false;
+        for _ in 0..30 {
+            let state = runner.state();
+            let action =
+                match &state.waiting_for {
+                    WaitingFor::Priority { player } if *player == P0 && !activated => {
+                        activated = true;
+                        for unit in colorless_pool(2).into_iter().chain([
+                            engine::types::mana::ManaUnit::new(
+                                engine::types::mana::ManaType::White,
+                                ObjectId(0),
+                                false,
+                                vec![],
+                            ),
+                        ]) {
+                            runner.state_mut().players[0].mana_pool.add(unit);
+                        }
+                        GameAction::ActivateAbility {
+                            source_id: dancer,
+                            ability_index: 0,
+                            payment_mode: Default::default(),
+                        }
+                    }
+                    WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(big)),
+                    },
+                    WaitingFor::Priority { .. } if activated && state.stack.is_empty() => break,
+                    WaitingFor::Priority { .. } => GameAction::PassPriority,
+                    other => panic!("unexpected prompt {other:?}"),
+                };
+            runner.act(action).expect("accepted");
+        }
+        assert!(activated, "P0 got priority in the declare blockers step");
+    }
+    let p0_life_before = runner.state().players[0].life;
+    runner.combat_damage();
+    ShieldDancerRun {
+        runner,
+        dancer,
+        big,
+        small,
+        p0_life_before,
+    }
+}
+
+/// CR 614.9 + CR 510.2: the targeted 3/3's combat damage to the Dancer is
+/// dealt to the 3/3 itself instead, so the 3/3 dies and the Dancer survives;
+/// the unblocked 2/2's damage to P0 is not affected.
+#[test]
+fn shield_dancer_turns_the_attackers_damage_back_on_itself() {
+    let run = shield_dancer_run(true);
+    let state = run.runner.state();
+    assert_eq!(state.objects[&run.big].zone, Zone::Graveyard, "3 to itself");
+    assert_eq!(state.objects[&run.dancer].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&run.dancer].damage_marked, 0);
+    assert_eq!(state.objects[&run.small].zone, Zone::Battlefield);
+    assert_eq!(state.players[0].life, run.p0_life_before - 2);
+}
+
+#[test]
+fn without_shield_dancer_activation_the_dancer_takes_the_damage() {
+    // Control: no activation — the 3/3 kills the 1/3 Dancer and survives.
+    let run = shield_dancer_run(false);
+    let state = run.runner.state();
+    assert_eq!(state.objects[&run.dancer].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&run.big].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&run.big].damage_marked, 1);
+    assert_eq!(state.players[0].life, run.p0_life_before - 2);
+}

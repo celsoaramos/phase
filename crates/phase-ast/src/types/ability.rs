@@ -3119,6 +3119,12 @@ pub enum DamageRedirectTarget {
     /// "...to ~ instead" / "...dealt to this creature instead" — the replacement
     /// source object itself (Beacon of Destiny).
     SourceObject,
+    /// CR 614.9: "...that creature deals that damage to itself instead" — the
+    /// prospective damage source object, read when the damage event is
+    /// replaced (Shield Dancer). The object counterpart of
+    /// `DamageSourceController`; meaningful only when the shield names a
+    /// source.
+    DamageSource,
     /// CR 614.9: "...to any target / to target creature instead" — a battle,
     /// creature, planeswalker or player chosen as a target of the creating spell
     /// or ability (spell: CR 115.1a + CR 601.2c; activated ability: CR 115.1c +
