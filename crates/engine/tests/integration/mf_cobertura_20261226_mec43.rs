@@ -11684,3 +11684,97 @@ fn nahiris_wrath_has_no_coverage_gaps() {
     let gaps = gaps_with_subtypes("Nahiri's Wrath", &[], &["Sorcery"], &[], NAHIRIS_WRATH);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---- Veiled Serpent ---------------------------------------------------------
+
+const VEILED_SERPENT: &str = "When an opponent casts a spell, if this permanent is an enchantment, it becomes a 4/4 Serpent creature with \"This creature can't attack unless defending player controls an Island.\"\nCycling {2} ({2}, Discard this card: Draw a card.)";
+
+/// Builds a three-player game with P0's Veiled Serpent and an instant in
+/// `caster`'s hand, casts that instant in P0's main phase (priority passed
+/// round to the caster), and resolves everything. P2 controls an Island; P1
+/// does not.
+fn veiled_serpent_after_cast_by(caster: engine::types::player::PlayerId) -> (GameRunner, ObjectId) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::mana::{ManaType, ManaUnit};
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 51);
+    sc.at_phase(Phase::PreCombatMain);
+    let serpent = sc
+        .add_enchantment_from_oracle(P0, "Veiled Serpent", VEILED_SERPENT)
+        .id();
+    sc.add_basic_land(PlayerId(2), ManaColor::Blue);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(caster, "Opening Gambit", true, "You gain 1 life.")
+        .with_mana_cost(ManaCost::generic(1))
+        .id();
+    sc.with_mana_pool(
+        caster,
+        vec![ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            false,
+            vec![],
+        )],
+    );
+    let mut runner = sc.build();
+    for _ in 0..6 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { player } if player == caster => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    runner.cast(spell).resolve();
+    runner.advance_until_stack_empty();
+    (runner, serpent)
+}
+
+/// CR 603.4 + CR 205.1b: an opponent's spell turns the enchantment into a 4/4
+/// Serpent creature that is still an enchantment; it can't attack the player
+/// without an Island (P1) but can attack the one who controls one (P2).
+#[test]
+fn veiled_serpent_becomes_a_serpent_when_an_opponent_casts_a_spell() {
+    use engine::game::combat::AttackTarget;
+    use engine::types::card_type::CoreType;
+    use engine::types::player::PlayerId;
+    let (mut runner, serpent) = veiled_serpent_after_cast_by(P1);
+    let obj = &runner.state().objects[&serpent];
+    assert!(obj.card_types.core_types.contains(&CoreType::Creature));
+    assert!(
+        obj.card_types.core_types.contains(&CoreType::Enchantment),
+        "it stays an enchantment"
+    );
+    assert!(obj.card_types.subtypes.iter().any(|s| s == "Serpent"));
+    assert_eq!((obj.power, obj.toughness), (Some(4), Some(4)));
+
+    runner.advance_to_phase(Phase::DeclareAttackers);
+    let mut no_island = GameRunner::from_state(runner.state().clone());
+    assert!(
+        no_island
+            .declare_attackers(&[(serpent, AttackTarget::Player(P1))])
+            .is_err(),
+        "P1 controls no Island"
+    );
+    runner
+        .declare_attackers(&[(serpent, AttackTarget::Player(PlayerId(2)))])
+        .expect("P2 controls an Island");
+    assert!(runner.state().objects[&serpent].tapped);
+}
+
+/// Control: its controller's own spell does not trigger it.
+#[test]
+fn veiled_serpent_ignores_its_controllers_spell() {
+    use engine::types::card_type::CoreType;
+    let (runner, serpent) = veiled_serpent_after_cast_by(P0);
+    let obj = &runner.state().objects[&serpent];
+    assert!(!obj.card_types.core_types.contains(&CoreType::Creature));
+}
+
+#[test]
+fn veiled_serpent_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Veiled Serpent", &[], &["Enchantment"], &[], VEILED_SERPENT);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
