@@ -43795,3 +43795,129 @@ fn espers_to_magicite_offers_only_cards_exiled_this_way() {
     let (offered, _) = espers_to_magicite(Some("Lobo"));
     assert_eq!(offered, vec!["Lobo".to_string(), "Urso".to_string()]);
 }
+
+const NINE_FINGERS_KEENE: &str = "Menace\nWard—Pay 9 life.\nWhenever Nine-Fingers Keene deals combat damage to a player, look at the top nine cards of your library. You may put a Gate card from among them onto the battlefield. Then if you control nine or more Gates, put the rest into your hand. Otherwise, put the rest on the bottom of your library in a random order.";
+
+/// Onde os cards olhados pela Nine-Fingers Keene terminaram.
+struct KeeneOutcome {
+    hand: Vec<String>,
+    library: Vec<String>,
+    gate_on_battlefield: bool,
+}
+
+/// P0 controla `gates` Portões e ataca P1 com Nine-Fingers Keene. Os nove cards
+/// do topo são oito genéricos e o card de terreno "Portão Novo" (um Gate);
+/// abaixo deles há "Fundo 1" e "Fundo 2". Com `take_gate`, o Portão Novo entra.
+fn nine_fingers_keene(gates: usize, take_gate: bool) -> KeeneOutcome {
+    use engine::game::combat::{build_declare_attackers_waiting_for, AttackTarget};
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::DeclareAttackers);
+    s.with_library_top(P0, &["Fundo 1", "Fundo 2"]);
+    let gate_card = s
+        .add_land_to_library_top(P0, "Portão Novo")
+        .with_subtypes(vec!["Gate"])
+        .id();
+    s.with_library_top(
+        P0,
+        &[
+            "Olhado 1", "Olhado 2", "Olhado 3", "Olhado 4", "Olhado 5", "Olhado 6",
+        ],
+    );
+    s.with_library_top(P0, &["Olhado 7", "Olhado 8"]);
+    for i in 0..gates {
+        s.add_land(P0, &format!("Portão {i}"))
+            .with_subtypes(vec!["Gate"]);
+    }
+    let keene = s
+        .add_creature(P0, "Nine-Fingers Keene", 4, 4)
+        .from_oracle_text_with_keywords(&["Menace", "Ward"], NINE_FINGERS_KEENE)
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().waiting_for = build_declare_attackers_waiting_for(runner.state());
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![(keene, AttackTarget::Player(P1))],
+            bands: vec![],
+        })
+        .expect("ataque aceito");
+    let mut offered = false;
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain && st.stack.is_empty() {
+            break;
+        }
+        let action = match st.waiting_for.clone() {
+            WaitingFor::DigChoice {
+                selectable_cards, ..
+            } => {
+                offered = true;
+                assert_eq!(selectable_cards, vec![gate_card], "só o Gate pode entrar");
+                GameAction::SelectCards {
+                    cards: if take_gate { vec![gate_card] } else { vec![] },
+                }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("pedido inesperado: {}", other.variant_name()),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    assert!(offered, "a habilidade olhou os nove cards");
+    assert_eq!(life(&runner, P1), 16, "Keene causou 4");
+    let st = runner.state();
+    let names = |ids: &mut dyn Iterator<Item = &ObjectId>| -> Vec<String> {
+        ids.map(|id| st.objects[id].name.clone()).collect()
+    };
+    KeeneOutcome {
+        hand: names(&mut st.players[0].hand.iter()),
+        library: names(&mut st.players[0].library.iter()),
+        gate_on_battlefield: st.battlefield.contains(&gate_card),
+    }
+}
+
+fn sorted(mut names: Vec<String>) -> Vec<String> {
+    names.sort();
+    names
+}
+
+fn looked_at_rest() -> Vec<String> {
+    (1..=8).map(|i| format!("Olhado {i}")).collect()
+}
+
+/// CR 608.2c + CR 701.20e: com oito Portões e o Portão Novo posto no campo, P0
+/// controla nove Gates: o resto dos cards olhados vai para a mão.
+#[test]
+fn nine_fingers_keene_with_nine_gates_puts_the_rest_into_hand() {
+    let out = nine_fingers_keene(8, true);
+    assert!(out.gate_on_battlefield);
+    assert_eq!(sorted(out.hand), looked_at_rest());
+    assert_eq!(
+        out.library,
+        vec!["Fundo 1".to_string(), "Fundo 2".to_string()]
+    );
+}
+
+/// CR 401.4 + CR 608.2c: com sete Portões e o Portão Novo, P0 controla oito: o
+/// resto vai para o fundo do grimório, abaixo dos cards que não foram olhados.
+#[test]
+fn nine_fingers_keene_short_of_nine_gates_puts_the_rest_on_the_bottom() {
+    let out = nine_fingers_keene(7, true);
+    assert!(out.gate_on_battlefield);
+    assert!(out.hand.is_empty(), "nada vai para a mão: {:?}", out.hand);
+    assert_eq!(out.library.len(), 10);
+    assert_eq!(
+        &out.library[..2],
+        &["Fundo 1".to_string(), "Fundo 2".to_string()]
+    );
+    assert_eq!(sorted(out.library[2..].to_vec()), looked_at_rest());
+}
+
+/// Controle: sem pôr o Portão Novo, nove Portões já em jogo bastam, e o resto
+/// inclui o Portão Novo, que vai para a mão com os outros oito.
+#[test]
+fn nine_fingers_keene_declining_the_gate_moves_it_with_the_rest() {
+    let out = nine_fingers_keene(9, false);
+    assert!(!out.gate_on_battlefield);
+    let mut expected = looked_at_rest();
+    expected.push("Portão Novo".to_string());
+    assert_eq!(sorted(out.hand), sorted(expected));
+}

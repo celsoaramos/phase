@@ -7477,3 +7477,75 @@ fn reflection_net_copy_source_stays_a_resolution_choice() {
     assert!(text.contains("ExiledBySource"), "{text}");
     assert!(!text.contains("ExiledWithSource"), "{text}");
 }
+
+const NINE_FINGERS_KEENE: &str = "Menace\nWard—Pay 9 life.\nWhenever Nine-Fingers Keene deals combat damage to a player, look at the top nine cards of your library. You may put a Gate card from among them onto the battlefield. Then if you control nine or more Gates, put the rest into your hand. Otherwise, put the rest on the bottom of your library in a random order.";
+
+/// CR 608.2c + CR 701.20e: a gated "put the rest" leaves the unkept pile in the
+/// library and moves it as its own conditional instruction, and the
+/// "Otherwise" alternative moves the same pile to the library's bottom in a
+/// random order.
+#[test]
+fn gated_put_the_rest_moves_the_unkept_pile_on_either_branch() {
+    use crate::types::ability::{DigRestRemainder, LibraryPosition};
+    use crate::types::zones::Zone;
+    let parsed = parse(
+        NINE_FINGERS_KEENE,
+        "Nine-Fingers Keene",
+        &[],
+        &["Legendary", "Creature"],
+        &["Human", "Rogue"],
+    );
+    let dig = parsed.triggers[0].execute.as_deref().expect("execute");
+    let Effect::Dig {
+        destination,
+        rest_destination,
+        rest_remainder,
+        ..
+    } = &*dig.effect
+    else {
+        panic!("expected Dig, got {:?}", dig.effect);
+    };
+    assert_eq!(*destination, Some(Zone::Battlefield));
+    assert_eq!(*rest_destination, None);
+    assert_eq!(*rest_remainder, DigRestRemainder::StayInLibrary);
+    let gated = dig.sub_ability.as_deref().expect("the gated rest move");
+    assert!(gated.condition.is_some(), "{gated:?}");
+    let pile_move = |effect: &Effect| match effect {
+        Effect::ChangeZoneAll {
+            origin: Some(Zone::Library),
+            destination,
+            target: TargetFilter::TrackedSet { .. },
+            library_position,
+            random_order,
+            ..
+        } => Some((*destination, library_position.clone(), *random_order)),
+        _ => None,
+    };
+    assert_eq!(pile_move(&gated.effect), Some((Zone::Hand, None, false)));
+    let otherwise = gated.else_ability.as_deref().expect("the Otherwise branch");
+    assert_eq!(
+        pile_move(&otherwise.effect),
+        Some((Zone::Library, Some(LibraryPosition::Bottom), true))
+    );
+}
+
+/// Control: an ungated "put the rest" still patches the look itself.
+#[test]
+fn ungated_put_the_rest_still_patches_the_look() {
+    use crate::types::zones::Zone;
+    let parsed = parse(
+        "Look at the top four cards of your library. You may put a land card from among them onto the battlefield. Put the rest into your hand.",
+        "Zzz",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let Effect::Dig {
+        rest_destination, ..
+    } = &*parsed.abilities[0].effect
+    else {
+        panic!("expected Dig, got {:?}", parsed.abilities[0].effect);
+    };
+    assert_eq!(*rest_destination, Some(Zone::Hand));
+    assert!(parsed.abilities[0].sub_ability.is_none());
+}

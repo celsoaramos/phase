@@ -66345,6 +66345,53 @@ fn attach_outcome_repeat_directive(
     true
 }
 
+/// CR 608.2c + CR 701.20e: "Otherwise, put the rest <zone>" after a gated "put
+/// the rest" ("Then if you control nine or more Gates, put the rest into your
+/// hand. Otherwise, put the rest on the bottom of your library in a random
+/// order.") names the same unkept pile, so the alternative is the same pile move
+/// to its own zone. Read through the look's own rest grammar; a standalone parse
+/// would lose the pile and its order.
+#[inline(never)]
+fn gated_rest_otherwise_def(
+    clauses: &[ClauseIr],
+    else_text: &str,
+    kind: AbilityKind,
+    ctx: &mut ParseContext,
+) -> Option<AbilityDefinition> {
+    let gated = clauses
+        .iter()
+        .rev()
+        .find(|clause| clause.condition.is_some())?;
+    if !matches!(
+        gated.disposition.followup(),
+        Some(ContinuationAst::PutRest { .. })
+    ) {
+        return None;
+    }
+    let dig = clauses
+        .iter()
+        .rev()
+        .find(|clause| matches!(clause.parsed.effect, Effect::Dig { .. }))?;
+    // The same rule as the gate itself: a condition the look carries too is the
+    // sentence's, not a gate of the rest.
+    if dig.condition == gated.condition {
+        return None;
+    }
+    let Some(ContinuationAst::PutRest {
+        destination,
+        reorder_all: false,
+        rest_order,
+        complement_of_put: None,
+        rest_library_position,
+    }) = sequence::parse_followup_continuation_ast(else_text, &dig.parsed.effect, ctx)
+    else {
+        return None;
+    };
+    let effect =
+        sequence::dig_rest_pile_move(destination, rest_order, rest_library_position.as_deref())?;
+    Some(AbilityDefinition::new(kind, effect))
+}
+
 /// CR 608.2c: the chain-root loop of a process whose "repeat this process"
 /// directive was reached during the pass.
 fn repeat_directive_reached_loop() -> crate::types::ability::RepeatContinuation {
@@ -68458,16 +68505,17 @@ fn parse_effect_chain_ir_body(
             if else_inherits_parent && ctx.object_pronoun_ref.is_none() {
                 ctx.object_pronoun_ref = Some(TargetFilter::ParentTarget);
             }
-            let mut else_def = {
-                let ir = parse_effect_chain_ir_with_damage_context(
-                    else_text,
-                    kind,
-                    ctx,
-                    0,
-                    Some(damage_context),
-                );
-                lower_effect_chain_ir(&ir)
-            };
+            let mut else_def = gated_rest_otherwise_def(builder.clauses(), else_text, kind, ctx)
+                .unwrap_or_else(|| {
+                    let ir = parse_effect_chain_ir_with_damage_context(
+                        else_text,
+                        kind,
+                        ctx,
+                        0,
+                        Some(damage_context),
+                    );
+                    lower_effect_chain_ir(&ir)
+                });
             ctx.object_pronoun_ref = saved_object_pronoun_ref;
             ctx.parent_target_available = saved_parent_target_available;
             // CR 611.2a + CR 400.7: an else that returns an object then animates it

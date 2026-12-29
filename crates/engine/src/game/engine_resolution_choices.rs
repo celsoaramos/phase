@@ -2584,6 +2584,31 @@ fn dig_continuation_needs_full_looked_at_tracked_set(ability: &ResolvedAbility) 
     false
 }
 
+/// CR 608.2c + CR 701.20e: after a keep whose kept cards left the library, a
+/// continuation that moves the tracked set OUT of the library can only name the
+/// unkept pile, the one part of the looked-at cards still there. The move may
+/// sit on either branch of a gate ("Then if you control nine or more Gates, put
+/// the rest into your hand. Otherwise, put the rest on the bottom of your
+/// library in a random order.", Nine-Fingers Keene), so both are walked.
+fn dig_continuation_moves_unkept_pile(ability: &ResolvedAbility) -> bool {
+    let mut pending = vec![ability];
+    while let Some(node) = pending.pop() {
+        if matches!(
+            &node.effect,
+            Effect::ChangeZoneAll {
+                origin: Some(Zone::Library),
+                target: crate::types::ability::TargetFilter::TrackedSet { .. },
+                ..
+            }
+        ) {
+            return true;
+        }
+        pending.extend(node.sub_ability.as_deref());
+        pending.extend(node.else_ability.as_deref());
+    }
+    false
+}
+
 /// CR 608.2c + CR 400.7: Dihada, Binder of Wills-style dig tails COUNT (rather
 /// than target) the non-selected "rest" partition via a downstream
 /// `QuantityRef::FilteredTrackedSetSize { caused_by: Some(PutIntoGraveyard), .. }`
@@ -7042,6 +7067,8 @@ pub(super) fn handle_resolution_choice(
                 let (publish_set, publish_cause) =
                     if state.active_ability_continuation().is_some_and(|cont| {
                         dig_continuation_needs_full_looked_at_tracked_set(&cont.chain)
+                            || (kept_zone != Zone::Library
+                                && dig_continuation_moves_unkept_pile(&cont.chain))
                     }) {
                         (unkept.clone(), None)
                     } else if state
