@@ -45669,6 +45669,42 @@ fn lower_subject_predicate_ast_body(
                 && scan_contains_phrase(&pred_lower, "library")
                 && !scan_contains_phrase(&pred_lower, "until")
             {
+                // CR 701.20a + CR 107.3a: "the top X cards" reveals X cards. A
+                // variable count is the reveal-Dig the imperative form builds
+                // (Lonis, Cryptozoologist: "Target opponent reveals the top X
+                // cards of their library"); `RevealTop` carries only a fixed
+                // count, so the variable form must not collapse to one card.
+                if let Some(after_top) = strip_after(&pred_lower, "top ") {
+                    if let Ok((_, count @ QuantityExpr::Ref { .. })) = terminated(
+                        nom_quantity::parse_quantity_expr_number,
+                        tag::<_, _, OracleError<'_>>(" cards of "),
+                    )
+                    .parse(after_top)
+                    {
+                        return parsed_clause(Effect::Dig {
+                            player: affected,
+                            count,
+                            destination: None,
+                            keep_count: None,
+                            keep_count_expr: None,
+                            up_to: false,
+                            filter: TargetFilter::Any,
+                            rest_destination: None,
+                            rest_remainder: crate::types::ability::DigRestRemainder::Route,
+                            rest_split_top_count: None,
+                            rest_order: DigRestOrder::Preserve,
+                            reveal: true,
+                            enter_tapped: false,
+                            enters_attacking: false,
+                            source: crate::types::ability::DigSource::Library,
+                            enter_with_counters: vec![],
+                            second_keep: None,
+                            constraint: None,
+                            selection: Default::default(),
+                            conditional_enter_with_counters: Vec::new(),
+                        });
+                    }
+                }
                 // Delegate to nom combinator (input already lowercase from pred_lower).
                 let count = if let Some(after_top) = strip_after(&pred_lower, "top ") {
                     nom_primitives::parse_number

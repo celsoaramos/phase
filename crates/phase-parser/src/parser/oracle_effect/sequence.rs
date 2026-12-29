@@ -1806,7 +1806,16 @@ fn parse_revealed_not_put_remainder(input: &str) -> OracleResult<'_, RevealedNot
 /// the order instruction is read (Black Cat / Gonti: "... of their library in a
 /// random order" / "... of that library in a random order").
 fn parse_put_rest_on_bottom_line(input: &str) -> OracleResult<'_, DigRestOrder> {
-    preceded(tag("put "), parse_rest_on_bottom_tail).parse(input)
+    // CR 401.4: "that player puts the rest …" (Lonis, Cryptozoologist) names the
+    // library's owner as the one who places the pile — the same placement.
+    preceded(
+        alt((
+            tag("put "),
+            preceded(opt(tag("then ")), tag("that player puts ")),
+        )),
+        parse_rest_on_bottom_tail,
+    )
+    .parse(input)
 }
 
 /// CR 608.2c + CR 401.4: "Put the chosen cards into your hand and the rest on
@@ -9006,6 +9015,7 @@ pub(super) fn apply_clause_continuation(
             let mut unsupported_split = false;
             let mut unsupported_double_keep = false;
             let mut unsupported_budget = false;
+            let mut unsupported_entry = false;
             if let Effect::Dig {
                 player: dig_player,
                 count: dig_count,
@@ -9041,11 +9051,13 @@ pub(super) fn apply_clause_continuation(
                 // cards into the chain tracked set and PUSH a
                 // `ChangeZoneAll`/`ChangeZone { face_down_profile, enters_under }`
                 // reading `TrackedSetFiltered`, rather than patching the `Dig`.
-                debug_assert!(
-                    dig_patch_represents_from_among(&enters_under, &face_down_profile),
-                    "Dig-source face-down/under-control from-among form is not yet \
-                     supported; route via the tracked-set push (see Mill branch)"
-                );
+                // CR 110.2a + CR 608.2c: "onto the battlefield under your control"
+                // (Lonis, Cryptozoologist) names who controls the entering card;
+                // the `Dig` cannot carry it, so the clause stays an honest gap
+                // instead of entering under its owner's control.
+                if !dig_patch_represents_from_among(&enters_under, &face_down_profile) {
+                    unsupported_entry = true;
+                }
                 // CR 701.20e: Map the typed `PutCount` onto the `Dig`'s
                 // `keep_count`/`up_to`. `u32::MAX` is an unbounded parser
                 // sentinel here: the Dig resolver clamps it to the number of
@@ -9368,6 +9380,16 @@ pub(super) fn apply_clause_continuation(
             if unsupported_split {
                 let previous = &mut defs[dig_pos];
                 *previous.effect = unsupported_rest_split_effect();
+                previous.sub_ability = None;
+                previous.else_ability = None;
+                previous.forward_result = false;
+            }
+            if unsupported_entry {
+                let previous = &mut defs[dig_pos];
+                *previous.effect = Effect::unimplemented(
+                    "dig_from_among_entry_control",
+                    "a from-among keep entering under another controller or face down",
+                );
                 previous.sub_ability = None;
                 previous.else_ability = None;
                 previous.forward_result = false;
@@ -24111,6 +24133,8 @@ mod tests {
             "put the rest on the bottom of that player's library in a random order",
             // CR 401.4: the bare placement (Loot, Exuberant Explorer).
             "put the rest on the bottom in a random order.",
+            // CR 401.4: the library's owner places it (Lonis, Cryptozoologist).
+            "that player puts the rest on the bottom of their library in a random order.",
         ] {
             assert_eq!(
                 parse_put_rest_on_bottom_line(text)
