@@ -696,7 +696,7 @@ fn split_choice_partition_chain(
     let (zone, zone_owner) = match choice {
         Effect::ChooseFromZone {
             zone, zone_owner, ..
-        } => (*zone, zone_owner.clone()),
+        } => (*zone, *zone_owner),
         _ => (Zone::Library, crate::types::ability::ZoneOwner::Controller),
     };
     let mut pick = AbilityDefinition::new(

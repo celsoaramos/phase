@@ -2217,7 +2217,6 @@ pub(super) fn handle_exile_permanent_for_cost(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn handle_exile_materials_for_cost(
     state: &mut GameState,
     player: PlayerId,

@@ -10217,7 +10217,7 @@ fn strip_coin_flip_result_clause(
     base: &PlayerFilter,
     rest: &str,
 ) -> Option<(PlayerFilter, String)> {
-    use crate::types::ability::{CoinFlipResult, PlayerRelation};
+    use crate::types::ability::PlayerRelation;
     use crate::types::event_kinds::PlayerActionKind;
     let relation = match base {
         PlayerFilter::Opponent => PlayerRelation::Opponent,

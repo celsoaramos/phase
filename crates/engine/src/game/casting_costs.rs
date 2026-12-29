@@ -10369,7 +10369,6 @@ pub(crate) fn handle_exile_aggregate_for_cost(
 /// resume the pending activation (whose remaining Mana + self-exile sub-costs
 /// are paid by `push_activated_ability_to_stack`).
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_exile_materials_for_cost(
     state: &mut GameState,
     player: PlayerId,
