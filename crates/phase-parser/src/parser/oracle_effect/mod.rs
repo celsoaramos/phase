@@ -21,6 +21,7 @@ pub mod token;
 mod top_card_contest;
 mod zone_change_reflexive;
 
+pub(crate) use search::parse_distinct_qualities_budget;
 pub(crate) use search::parse_search_name_reference_suffix;
 
 pub(crate) use lower::{

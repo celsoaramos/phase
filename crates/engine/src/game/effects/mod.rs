@@ -41919,6 +41919,7 @@ pub(crate) fn expand_per_counter(base: &AbilityCost, n: u32) -> AbilityCost {
             AbilityCost::Sacrifice(SacrificeCost {
                 target: cost.target.clone(),
                 requirement,
+                constraint: cost.constraint.clone(),
             })
         }
         AbilityCost::OneOf { costs } => AbilityCost::Composite {

@@ -32796,7 +32796,7 @@ pub(super) fn find_waterbend_cost(cost: &AbilityCost) -> Option<&ManaCost> {
 
 /// Walk a cost tree and return the first non-SelfRef, non-aggregate sacrifice
 /// leg found, if any.
-pub(super) fn find_non_self_sacrifice_cost(cost: &AbilityCost) -> Option<&SacrificeCost> {
+pub(crate) fn find_non_self_sacrifice_cost(cost: &AbilityCost) -> Option<&SacrificeCost> {
     match cost {
         AbilityCost::Sacrifice(cost)
             if !matches!(cost.target, TargetFilter::SelfRef)

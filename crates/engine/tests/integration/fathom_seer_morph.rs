@@ -2301,6 +2301,7 @@ fn turn_face_up_rejects_unsupported_aggregate_and_random_discard_costs() {
             comparator: Comparator::GE,
             value: 4,
         },
+        constraint: None,
     });
     assert!(
         !is_ability_cost_supported_for_morph(&aggregate_sac_cost),

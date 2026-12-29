@@ -23406,6 +23406,12 @@ impl TapCreaturesRequirement {
 pub struct SacrificeCost {
     pub target: TargetFilter,
     pub requirement: SacrificeRequirement,
+    /// CR 601.2h + CR 602.2b: a relation the sacrificed permanents must have
+    /// to one another ("three artifact tokens with different names"),
+    /// checked against the whole chosen set. `None` when only `target`
+    /// constrains each permanent. Boxed: rarely present, and `SacrificeCost`
+    /// is held inline in every cost.
+    pub constraint: Option<Box<ChooseFromZoneConstraint>>,
 }
 
 impl SacrificeCost {
@@ -23413,7 +23419,14 @@ impl SacrificeCost {
         Self {
             target,
             requirement,
+            constraint: None,
         }
+    }
+
+    /// The same cost with a whole-set constraint on the sacrificed permanents.
+    pub fn with_constraint(mut self, constraint: ChooseFromZoneConstraint) -> Self {
+        self.constraint = Some(Box::new(constraint));
+        self
     }
 
     pub fn count(target: TargetFilter, count: u32) -> Self {
@@ -23427,8 +23440,11 @@ impl serde::Serialize for SacrificeCost {
         S: serde::Serializer,
     {
         use serde::ser::SerializeStruct;
-        let mut st = serializer.serialize_struct("SacrificeCost", 2)?;
+        let mut st = serializer.serialize_struct("SacrificeCost", 3)?;
         st.serialize_field("target", &self.target)?;
+        if let Some(constraint) = &self.constraint {
+            st.serialize_field("constraint", constraint)?;
+        }
         match &self.requirement {
             SacrificeRequirement::Variable => st.serialize_field("count", &u32::MAX)?,
             SacrificeRequirement::ObjectCount {
@@ -23466,9 +23482,11 @@ impl<'de> serde::Deserialize<'de> for SacrificeCost {
                 let mut target: Option<TargetFilter> = None;
                 let mut count: Option<u32> = None;
                 let mut requirement: Option<SacrificeRequirement> = None;
+                let mut constraint: Option<Box<ChooseFromZoneConstraint>> = None;
                 while let Some(key) = map.next_key::<String>()? {
                     match key.as_str() {
                         "target" => target = Some(map.next_value()?),
+                        "constraint" => constraint = Some(map.next_value()?),
                         "count" => count = Some(map.next_value()?),
                         "requirement" => requirement = Some(map.next_value()?),
                         "printed_additional_cost_ordinal" => {
@@ -23483,6 +23501,7 @@ impl<'de> serde::Deserialize<'de> for SacrificeCost {
                                     "target",
                                     "count",
                                     "requirement",
+                                    "constraint",
                                     "printed_additional_cost_ordinal",
                                 ],
                             ))
@@ -23495,6 +23514,7 @@ impl<'de> serde::Deserialize<'de> for SacrificeCost {
                     requirement: requirement.unwrap_or_else(|| {
                         SacrificeRequirement::from_legacy_count(count.unwrap_or(1))
                     }),
+                    constraint,
                 })
             }
         }

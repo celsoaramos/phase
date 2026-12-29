@@ -2567,9 +2567,26 @@ pub fn candidate_actions_broad_with_probe(
             resume: CostResume::ManaAbility { .. },
             ..
         } => bounded_select_card_candidates(*player, choices, [*count]),
+        // CR 601.2h + CR 602.2b: a sacrifice cost with a whole-set constraint
+        // ("three artifact tokens with different names") offers only the
+        // selections that satisfy it, through the handler's own check.
         WaitingFor::PayCost {
             player,
-            kind: PayCostKind::Sacrifice | PayCostKind::ExileFromZone { .. },
+            kind: PayCostKind::Sacrifice,
+            choices,
+            count,
+            min_count,
+            resume,
+        } => constrained_select_card_candidates(
+            state,
+            *player,
+            choices,
+            *min_count..=*count,
+            sacrifice_payment_constraint(resume),
+        ),
+        WaitingFor::PayCost {
+            player,
+            kind: PayCostKind::ExileFromZone { .. },
             choices,
             count,
             min_count,
@@ -6111,6 +6128,20 @@ pub(super) fn suspend_payment_candidates_are_exhaustive(
         } => true,
         _ => false,
     }
+}
+
+/// CR 601.2h + CR 602.2b: the whole-set constraint of the sacrifice cost a
+/// `PayCost` prompt is paying, read from the same cost the payment handler
+/// validates against (the selected cost, else the activation's cost).
+fn sacrifice_payment_constraint(resume: &CostResume) -> Option<&ChooseFromZoneConstraint> {
+    let cost = match resume {
+        CostResume::SpellCost { cost, .. } => Some(cost.as_ref()),
+        CostResume::Spell { spell } => spell.activation_cost.as_ref(),
+        _ => None,
+    }?;
+    casting::find_non_self_sacrifice_cost(cost)?
+        .constraint
+        .as_deref()
 }
 
 fn bounded_select_card_candidates(

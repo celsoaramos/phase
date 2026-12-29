@@ -1722,7 +1722,15 @@ impl AbilityCostLegPayability for AbilityCost {
                         None,
                     )
                     .expect("exact and variable sacrifices have selection bounds");
-                    eligible.len() >= min_count
+                    // CR 601.2h + CR 118.3: with a whole-set constraint ("with
+                    // different names"), enough eligible permanents is not
+                    // enough — some `min_count` of them must satisfy it together.
+                    super::effects::choose_from_zone::constraint_admits_selection_of(
+                        state,
+                        &eligible,
+                        min_count,
+                        cost.constraint.as_deref(),
+                    )
                 }
                 SacrificeRequirement::ObjectCount {
                     bounds: bounds @ CostObjectCount::AtLeast { .. },

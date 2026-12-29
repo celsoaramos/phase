@@ -8,10 +8,10 @@ use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::game::players;
 use crate::game::topology;
 use crate::types::ability::{
-    CardSelectionMode, ChoiceRepetition, ChooseFromZoneConstraint, Effect, EffectError, EffectKind,
-    ForEachCategoryAction, InstructionResultDeclaration, ParentTargetMissingReason, PerPlayerScope,
-    QuantityExpr, ReciprocalZoneChoiceRole, ResolvedAbility, TargetFilter, TargetRef,
-    TurnOrderAnchor, TypedFilter, ZoneChoiceCandidateSource, ZoneChoiceChooser,
+    CardSelectionMode, ChoiceRepetition, ChooseFromZoneConstraint, Comparator, Effect, EffectError,
+    EffectKind, ForEachCategoryAction, InstructionResultDeclaration, ParentTargetMissingReason,
+    PerPlayerScope, QuantityExpr, ReciprocalZoneChoiceRole, ResolvedAbility, TargetFilter,
+    TargetRef, TurnOrderAnchor, TypedFilter, ZoneChoiceCandidateSource, ZoneChoiceChooser,
     ZoneChoiceGatherRole, ZoneOwner,
 };
 use crate::types::card_type::CoreType;
@@ -3146,6 +3146,71 @@ pub fn selection_satisfies_constraint(
             total.is_some_and(|total| comparator.evaluate(total, *value))
         }
     }
+}
+
+/// CR 601.2h + CR 118.3: whether `pool` holds `count` objects whose set
+/// satisfies `constraint`. A cost with a whole-set constraint ("three
+/// artifact tokens with different names") can be paid only then; unpayable
+/// costs can't be paid.
+///
+/// Depth-first over combinations. A set is grown only while it still satisfies
+/// a constraint that every subset of a satisfying set also satisfies (shared or
+/// distinct qualities, distinct card types, one filter each, a total at most a
+/// bound), so a dead branch is cut at once; a lower bound on a total is checked
+/// on complete sets only.
+pub(crate) fn constraint_admits_selection_of(
+    state: &GameState,
+    pool: &[ObjectId],
+    count: usize,
+    constraint: Option<&ChooseFromZoneConstraint>,
+) -> bool {
+    if pool.len() < count {
+        return false;
+    }
+    let Some(constraint) = constraint else {
+        return true;
+    };
+    let prunes = !matches!(
+        constraint,
+        ChooseFromZoneConstraint::TotalManaValue {
+            comparator: Comparator::GE | Comparator::GT | Comparator::EQ | Comparator::NE,
+            ..
+        }
+    );
+    fn grow(
+        state: &GameState,
+        pool: &[ObjectId],
+        start: usize,
+        count: usize,
+        chosen: &mut Vec<ObjectId>,
+        constraint: &ChooseFromZoneConstraint,
+        prunes: bool,
+    ) -> bool {
+        if chosen.len() == count {
+            return selection_satisfies_constraint(state, chosen, Some(constraint));
+        }
+        for index in start..pool.len() {
+            if pool.len() - index < count - chosen.len() {
+                break;
+            }
+            chosen.push(pool[index]);
+            let viable = !prunes || selection_satisfies_constraint(state, chosen, Some(constraint));
+            if viable && grow(state, pool, index + 1, count, chosen, constraint, prunes) {
+                return true;
+            }
+            chosen.pop();
+        }
+        false
+    }
+    grow(
+        state,
+        pool,
+        0,
+        count,
+        &mut Vec::with_capacity(count),
+        constraint,
+        prunes,
+    )
 }
 
 fn selected_cards_cover_distinct_card_types(

@@ -8368,6 +8368,18 @@ pub(crate) fn handle_sacrifice_for_cost(
         .ok_or_else(|| {
             EngineError::InvalidAction("sacrifice payment has no selected non-self cost".into())
         })?;
+    // CR 601.2h + CR 602.2b: a whole-set constraint ("with different names")
+    // is checked against the chosen permanents together, before any is
+    // sacrificed; a set that breaks it doesn't pay the cost.
+    if !super::effects::choose_from_zone::selection_satisfies_constraint(
+        state,
+        chosen,
+        sacrifice.constraint.as_deref(),
+    ) {
+        return Err(EngineError::InvalidAction(
+            "Selected permanents do not satisfy the sacrifice cost's constraint".into(),
+        ));
+    }
     let requirement = sacrifice.requirement.clone();
     let determined_set = matches!(requirement, SacrificeRequirement::All);
     let arranged_set;

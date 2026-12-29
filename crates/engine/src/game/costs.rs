@@ -4235,6 +4235,7 @@ pub(crate) fn single_choice_payment(cost: &AbilityCost) -> Option<SingleChoicePa
         AbilityCost::Sacrifice(SacrificeCost {
             target,
             requirement,
+            constraint: _,
         }) if requirement.fixed_count() == Some(1) => {
             Some(SingleChoicePayment::SacrificeOne { target })
         }
