@@ -12969,3 +12969,76 @@ fn aladdins_lamp_reads_without_gaps() {
         Vec::<String>::new()
     );
 }
+
+// ---------------------------------------------------------------------------
+// Bewitching Leechcraft — "Enchanted creature has 'If this creature would
+// untap during your untap step, remove a +1/+1 counter from it instead. If you
+// do, untap it.' (Otherwise, it doesn't untap.)"
+// ---------------------------------------------------------------------------
+
+const BEWITCHING_LEECHCRAFT: &str = "Enchant creature\nWhen this Aura enters, tap enchanted creature.\nEnchanted creature has \"If this creature would untap during your untap step, remove a +1/+1 counter from it instead. If you do, untap it.\" (Otherwise, it doesn't untap.)";
+
+/// Three players; P0 controls a tapped enchanted creature with `counters`
+/// +1/+1 counters and a tapped bystander, then runs P0's untap step.
+/// Returns (enchanted creature, bystander) after the untap step.
+fn leechcraft_untap(counters: u32) -> (GameRunner, ObjectId, ObjectId) {
+    let mut sc = GameScenario::new_n_player(3, 20);
+    let host = sc.add_creature(P0, "Leeched Bear", 2, 2).id();
+    let bystander = sc.add_creature(P0, "Free Bear", 2, 2).id();
+    let aura = sc
+        .add_enchantment_from_oracle(P1, "Bewitching Leechcraft", BEWITCHING_LEECHCRAFT)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    if counters > 0 {
+        sc.with_counter(host, CounterType::Plus1Plus1, counters);
+    }
+    let mut runner = sc.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), aura, host);
+    {
+        let st = runner.state_mut();
+        st.objects.get_mut(&host).unwrap().tapped = true;
+        st.objects.get_mut(&bystander).unwrap().tapped = true;
+        st.active_player = P0;
+        st.phase = Phase::Untap;
+    }
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let mut events = Vec::new();
+    engine::game::turns::execute_untap(runner.state_mut(), &mut events);
+    (runner, host, bystander)
+}
+
+/// CR 614.6 + CR 614.5: one counter comes off and the creature untaps; the
+/// untap the replacement performs is not replaced again, so only one counter
+/// is removed.
+#[test]
+fn bewitching_leechcraft_trades_one_counter_for_the_untap() {
+    let (runner, host, bystander) = leechcraft_untap(2);
+    assert!(!runner.state().objects[&host].tapped);
+    assert_eq!(plus_counters(&runner, host), 1);
+    assert!(!runner.state().objects[&bystander].tapped);
+}
+
+/// CR 608.2c: with no +1/+1 counter to remove, it doesn't untap.
+#[test]
+fn bewitching_leechcraft_without_a_counter_keeps_it_tapped() {
+    let (runner, host, bystander) = leechcraft_untap(0);
+    assert!(runner.state().objects[&host].tapped);
+    assert!(
+        !runner.state().objects[&bystander].tapped,
+        "a creature without the granted ability untaps normally"
+    );
+}
+
+#[test]
+fn bewitching_leechcraft_reads_without_gaps() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Bewitching Leechcraft",
+            &[],
+            &["Enchantment"],
+            &["Aura"],
+            BEWITCHING_LEECHCRAFT
+        ),
+        Vec::<String>::new()
+    );
+}

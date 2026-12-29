@@ -2701,6 +2701,24 @@ pub fn classify_quoted_inner(ability_text: &str) -> Vec<ContinuousModification> 
         }
     }
 
+    // CR 614.1a + CR 502.3: "If ~ would untap during your untap step, [effect]
+    // instead." granted to another object (Bewitching Leechcraft). The untap-step
+    // replacement grammar reads the line; only a self-replacement is granted, so
+    // the `~` binds to the object that gains it.
+    if tag::<_, _, OracleError<'_>>("if ~ would untap during ")
+        .parse(lower.trim())
+        .is_ok()
+    {
+        if let Some(replacement) =
+            crate::parser::oracle_replacement::parse_replacement_line(&ability_text, "~")
+                .filter(|def| def.valid_card == Some(TargetFilter::SelfRef))
+        {
+            return vec![ContinuousModification::GrantReplacement {
+                replacement: Box::new(replacement),
+            }];
+        }
+    }
+
     // CR 615.1a + CR 615.5: a self-scoped damage prevention shield granted to
     // another object (Sokrates, Athenian Teacher: target creature gains "If
     // this creature would deal combat damage to a player, prevent that damage.

@@ -8101,16 +8101,82 @@ fn untap_applier(
         // have untapped — NOT the replacement source. Resolve the chain with the
         // would-be-untapped object as the source so its `it`/SelfRef anaphor
         // binds to that permanent, and seed `targets` for the `None`-anaphor form.
-        let mut current = Some(execute.as_ref());
-        while let Some(def) = current {
-            let mut ability = build_resolved_from_def(def, object_id, controller);
-            ability.set_unpinned_targets(vec![TargetRef::Object(object_id)]);
-            let _ = crate::game::effects::resolve_ability_chain(state, &ability, events, 1);
-            current = def.sub_ability.as_deref();
+        //
+        // `resolve_ability_chain` resolves the whole chain, sub-abilities
+        // included, so the chain is resolved once from its head.
+        let (alternative, untap_tail) = split_self_untap_tail(&execute);
+        let mut ability = build_resolved_from_def(&alternative, object_id, controller);
+        ability.set_unpinned_targets(vec![TargetRef::Object(object_id)]);
+        let start = events.len();
+        let _ = crate::game::effects::resolve_ability_chain(state, &ability, events, 1);
+        // CR 614.5 + CR 614.6: when the replacement's own last instruction is
+        // "untap it", that untap is the modified event, not a new one. The
+        // event proceeds carrying this replacement in its `applied` set, so the
+        // replacement never applies to it again ("remove a +1/+1 counter from
+        // it instead. If you do, untap it." — Bewitching Leechcraft). Gated on
+        // "if you do", it proceeds only when the instruction before it was
+        // actually performed (CR 608.2c).
+        let untaps = match untap_tail {
+            None => false,
+            Some(SelfUntapTail::Unconditional) => true,
+            Some(SelfUntapTail::IfYouDo) => {
+                crate::game::effects::mandatory_parent_effect_performed(
+                    &alternative.effect,
+                    &events[start..],
+                )
+            }
+        };
+        if untaps {
+            return ApplyResult::Modified(ProposedEvent::Untap { object_id, applied });
         }
     }
 
     ApplyResult::Prevented
+}
+
+/// How an untap replacement's trailing "untap it" instruction is gated.
+enum SelfUntapTail {
+    /// "… instead, then untap it."
+    Unconditional,
+    /// "… instead. If you do, untap it." (CR 608.2c)
+    IfYouDo,
+}
+
+/// CR 614.5 + CR 614.6: Split an untap replacement's alternative effect into
+/// the instructions it performs and a trailing "untap it" that re-performs the
+/// replaced untap. Only a final single-link untap of the would-be-untapped
+/// permanent itself (its `SelfRef`/`ParentTarget` anaphor) is split off; any
+/// other chain is returned whole with no tail.
+fn split_self_untap_tail(
+    execute: &crate::types::ability::AbilityDefinition,
+) -> (
+    crate::types::ability::AbilityDefinition,
+    Option<SelfUntapTail>,
+) {
+    use crate::types::ability::{Effect, EffectScope, TapStateChange};
+    let Some(sub) = execute.sub_ability.as_deref() else {
+        return (execute.clone(), None);
+    };
+    let untaps_itself = matches!(
+        &*sub.effect,
+        Effect::SetTapState {
+            target: TargetFilter::SelfRef | TargetFilter::ParentTarget,
+            scope: EffectScope::Single,
+            state: TapStateChange::Untap,
+        }
+    ) && sub.sub_ability.is_none()
+        && sub.else_ability.is_none();
+    if !untaps_itself {
+        return (execute.clone(), None);
+    }
+    let tail = match &sub.condition {
+        None => SelfUntapTail::Unconditional,
+        Some(condition) if condition.is_optional_effect_performed() => SelfUntapTail::IfYouDo,
+        Some(_) => return (execute.clone(), None),
+    };
+    let mut alternative = execute.clone();
+    alternative.sub_ability = None;
+    (alternative, Some(tail))
 }
 
 // --- 13. TurnFaceUp ---

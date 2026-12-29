@@ -16522,20 +16522,30 @@ fn parse_untap_step_replacement_with_provenance(
 
     // Subject filter: between "if " and " would untap during".
     let (head, after_would) = split_once_on_lower(original_text, lower, " would untap during ")?;
-    // Self-reference untap clauses ("~ would untap") are handled elsewhere.
-    if head.contains('~') {
-        return None;
-    }
     // CR 614.1a: consume the leading "if " with a `tag` combinator, then parse
     // the subject as a typed filter (lowercase, as `parse_type_phrase_folding` expects).
     let head_lc = head.trim().to_ascii_lowercase();
     let (subject_lc, _) = tag::<_, _, OracleError<'_>>("if ")
         .parse(head_lc.as_str())
         .ok()?;
-    let (filter, subject_rest) = parse_type_phrase_folding(subject_lc.trim());
-    if matches!(&filter, TargetFilter::Any) || !subject_rest.trim().is_empty() {
-        return None;
-    }
+    // CR 614.1a + CR 109.5: "If ~ would untap" — the permanent's own untap
+    // (Bewitching Leechcraft's granted "If this creature would untap during
+    // your untap step, …").
+    let filter = if all_consuming(tag::<_, _, OracleError<'_>>("~"))
+        .parse(subject_lc.trim())
+        .is_ok()
+    {
+        TargetFilter::SelfRef
+    } else {
+        let (filter, subject_rest) = parse_type_phrase_folding(subject_lc.trim());
+        if matches!(&filter, TargetFilter::Any)
+            || !subject_rest.trim().is_empty()
+            || subject_lc.contains('~')
+        {
+            return None;
+        }
+        filter
+    };
 
     // Preserve the printed step-owner restriction before "untap step".
     let after_would_trimmed = after_would.trim_start();
@@ -16546,14 +16556,23 @@ fn parse_untap_step_replacement_with_provenance(
 
     // Effect is the text before " instead".
     let after_step_lc = after_step.to_ascii_lowercase();
-    let (effect_text, _) = split_once_on_lower(after_step, &after_step_lc, "instead")?;
+    let (effect_text, after_instead) = split_once_on_lower(after_step, &after_step_lc, "instead")?;
     let effect_text = effect_text.trim().trim_end_matches([',', ' ']);
     if effect_text.is_empty() {
         return None;
     }
+    // CR 614.6: sentences after "instead" continue the replacement's own
+    // instructions ("remove a +1/+1 counter from it instead. If you do, untap
+    // it."), so they join the alternative effect rather than being dropped.
+    let tail = after_instead.trim().trim_start_matches('.').trim();
+    let effect_text = if tail.is_empty() {
+        effect_text.to_string()
+    } else {
+        format!("{effect_text}. {tail}")
+    };
 
     let lowered =
-        super::oracle_effect::parse_effect_chain_with_provenance(effect_text, AbilityKind::Spell);
+        super::oracle_effect::parse_effect_chain_with_provenance(&effect_text, AbilityKind::Spell);
     Some(Lowered {
         value: ReplacementDefinition::new(ReplacementEvent::Untap)
             .valid_card(filter)
@@ -35499,6 +35518,41 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             "the next time damage would be dealt to ~ and/or you this turn, that damage is dealt to any target instead."
         )
         .is_none());
+    }
+
+    /// CR 614.1a + CR 614.6: "If ~ would untap during your untap step, …
+    /// instead. If you do, untap it." scopes the replacement to the permanent
+    /// itself and keeps the sentence after "instead" as part of its effect; a
+    /// typed subject keeps its own filter.
+    #[test]
+    fn self_untap_step_replacement_keeps_the_sentence_after_instead() {
+        let def = parse_replacement_line(
+            "If ~ would untap during your untap step, remove a +1/+1 counter from it instead. If you do, untap it.",
+            "~",
+        )
+        .expect("self untap-step replacement parses");
+        assert_eq!(def.event, ReplacementEvent::Untap);
+        assert_eq!(def.valid_card, Some(TargetFilter::SelfRef));
+        let execute = def.execute.expect("alternative effect");
+        assert!(matches!(*execute.effect, Effect::RemoveCounter { .. }));
+        let tail = execute.sub_ability.expect("if-you-do tail");
+        assert!(matches!(*tail.effect, Effect::SetTapState { .. }));
+        assert!(tail
+            .condition
+            .as_ref()
+            .is_some_and(|c| c.is_optional_effect_performed()));
+
+        let def = parse_replacement_line(
+            "If a creature you control would untap during your untap step, put two +1/+1 counters on it instead.",
+            "Edge of Malacol",
+        )
+        .expect("typed untap-step replacement parses");
+        assert!(matches!(def.valid_card, Some(TargetFilter::Typed(_))));
+        assert!(def
+            .execute
+            .expect("alternative effect")
+            .sub_ability
+            .is_none());
     }
 
     /// CR 614.1a + CR 614.5: "the next time damage would be dealt to target
