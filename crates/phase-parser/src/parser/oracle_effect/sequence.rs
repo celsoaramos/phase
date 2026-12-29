@@ -10429,6 +10429,13 @@ pub(super) fn unsupported_budgeted_keep(
             comparator: Comparator::LE,
             ..
         } => !(up_to && keep_count.is_some_and(|keep| keep > 0)),
+        // CR 608.2d: "with different powers" — any part of a set with no
+        // shared quality has none either, so on an up-to keep the empty set,
+        // and every single card, is always a legal choice.
+        ChooseFromZoneConstraint::SharesQualities {
+            relation: crate::types::ability::SharedQualityRelation::DoesNotShare,
+            ..
+        } => !(up_to && keep_count.is_some_and(|keep| keep > 0)),
         ChooseFromZoneConstraint::TotalManaValue { .. }
         | ChooseFromZoneConstraint::DistinctCardTypes { .. }
         | ChooseFromZoneConstraint::MatchEachFilter { .. }
@@ -11229,7 +11236,10 @@ pub(super) fn parse_dig_from_among(
         // (`unsupported_budgeted_keep`).
         let (rest, constraint) = opt(preceded(
             multispace0,
-            super::search::parse_total_mana_value_budget,
+            alt((
+                super::search::parse_total_mana_value_budget,
+                super::search::parse_distinct_qualities_budget,
+            )),
         ))
         .parse(rest)
         .unwrap_or((rest, None));
@@ -18274,15 +18284,19 @@ mod tests {
         }
     }
 
-    /// CR 608.2d + CR 107.1c: only an "or less" budget on an up-to keep of a
-    /// literal count above zero is enforceable (the empty set is always legal);
-    /// every other budgeted keep shape is refused, and a keep without a budget
-    /// is never refused.
+    /// CR 608.2d + CR 107.1c: only an "or less" budget, or a "with different
+    /// <qualities>" set, on an up-to keep of a literal count above zero is
+    /// enforceable (the empty set is always legal); every other budgeted keep
+    /// shape is refused, and a keep without a budget is never refused.
     #[test]
     fn budgeted_keep_shape_predicate_covers_its_input_range() {
         let total = |comparator: Comparator| ChooseFromZoneConstraint::TotalManaValue {
             comparator,
             value: Box::new(QuantityExpr::Fixed { value: 4 }),
+        };
+        let different_powers = || ChooseFromZoneConstraint::SharesQualities {
+            qualities: vec![crate::types::ability::SharedQuality::Power],
+            relation: crate::types::ability::SharedQualityRelation::DoesNotShare,
         };
 
         for (label, constraint, up_to, keep) in [
@@ -18291,6 +18305,12 @@ mod tests {
             (
                 "LE any number",
                 Some(total(Comparator::LE)),
+                true,
+                Some(u32::MAX),
+            ),
+            (
+                "different powers any number",
+                Some(different_powers()),
                 true,
                 Some(u32::MAX),
             ),
@@ -18306,6 +18326,27 @@ mod tests {
             ("GE up to two", total(Comparator::GE), true, Some(2)),
             ("LE exactly two", total(Comparator::LE), false, Some(2)),
             ("LE dynamic count", total(Comparator::LE), true, None),
+            (
+                "different powers exactly two",
+                different_powers(),
+                false,
+                Some(2),
+            ),
+            (
+                "different powers up to zero",
+                different_powers(),
+                true,
+                Some(0),
+            ),
+            (
+                "shared powers up to two",
+                ChooseFromZoneConstraint::SharesQualities {
+                    qualities: vec![crate::types::ability::SharedQuality::Power],
+                    relation: crate::types::ability::SharedQualityRelation::Shares,
+                },
+                true,
+                Some(2),
+            ),
             (
                 "distinct card types",
                 ChooseFromZoneConstraint::DistinctCardTypes {

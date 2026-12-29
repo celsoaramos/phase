@@ -358,6 +358,30 @@ pub(crate) fn parse_total_mana_value_budget(
     .parse(input)
 }
 
+/// CR 608.2c + CR 608.2d: "with different powers" (Rip, Spawn Hunter) after a
+/// keep's per-card filter restricts the kept set as a whole: no two kept
+/// cards share any named quality. The quality list is the one library
+/// searches read ([`parse_search_selection_quality_list`]).
+pub(crate) fn parse_distinct_qualities_budget(
+    input: &str,
+) -> OracleResult<'_, ChooseFromZoneConstraint> {
+    map(
+        preceded(
+            alt((
+                tag("with different "),
+                tag("that have different "),
+                tag("that each have different "),
+            )),
+            parse_search_selection_quality_list,
+        ),
+        |qualities| ChooseFromZoneConstraint::SharesQualities {
+            qualities,
+            relation: SharedQualityRelation::DoesNotShare,
+        },
+    )
+    .parse(input)
+}
+
 fn parse_total_mana_value_constraint(
     input: &str,
 ) -> Result<(&str, SearchSelectionConstraint), nom::Err<OracleError<'_>>> {

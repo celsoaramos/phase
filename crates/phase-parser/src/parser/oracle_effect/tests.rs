@@ -321,6 +321,40 @@ fn fixed_total_mana_value_budget_reads_a_literal_bound() {
     );
 }
 
+/// CR 608.2c + CR 608.2d: "with different <qualities>" after a keep's filter
+/// restricts the kept set (no two kept cards share a named quality), and the
+/// dig keeps it as its constraint on an up-to keep.
+#[test]
+fn distinct_qualities_budget_restricts_the_dig_keep() {
+    let different = |qualities| ChooseFromZoneConstraint::SharesQualities {
+        qualities,
+        relation: crate::types::ability::SharedQualityRelation::DoesNotShare,
+    };
+    use crate::types::ability::SharedQuality;
+    assert_eq!(
+        super::search::parse_distinct_qualities_budget("with different powers from among them"),
+        Ok((" from among them", different(vec![SharedQuality::Power])))
+    );
+    assert_eq!(
+        super::search::parse_distinct_qualities_budget("with different names"),
+        Ok(("", different(vec![SharedQuality::Name])))
+    );
+    assert!(super::search::parse_distinct_qualities_budget("with total power 4").is_err());
+
+    let def = parse_effect_chain(
+        "Reveal the top X cards of your library, where X is its power. Put any number of creature and/or Vehicle cards with different powers from among them into your hand. Put the rest on the bottom of your library in a random order.",
+        AbilityKind::Spell,
+    );
+    let Effect::Dig {
+        up_to, constraint, ..
+    } = &*def.effect
+    else {
+        panic!("expected a dig, got {:?}", def.effect);
+    };
+    assert!(*up_to);
+    assert_eq!(constraint, &Some(different(vec![SharedQuality::Power])));
+}
+
 /// CR 202.3 + CR 608.2h: the dig budget may name a game-state quantity —
 /// Smelting Vat's "less than or equal to the sacrificed artifact's mana value"
 /// is an LE bound on the cost-paid object's mana value, fixed at resolution.

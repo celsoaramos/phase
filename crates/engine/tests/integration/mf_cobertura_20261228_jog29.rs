@@ -1127,3 +1127,127 @@ fn olorins_searing_light_without_spell_mastery_only_exiles() {
     assert_eq!(run.exiled, vec!["Golem B de P2", "Lança de P1"]);
     assert_eq!(run.life, [20, 20, 20]);
 }
+
+const RIP_SPAWN_HUNTER: &str = "Survival \u{2014} At the beginning of your second main phase, if \
+Rip is tapped, reveal the top X cards of your library, where X is its power. Put any number of \
+creature and/or Vehicle cards with different powers from among them into your hand. Put the rest \
+on the bottom of your library in a random order.";
+
+/// P0 controls Rip (4/4), tapped when `tapped`. The top four cards of P0's
+/// library are, top first, a 2/2 creature, a 2/3 creature, a Vehicle with
+/// power 3 and a land; a fifth card sits under them. The game advances to
+/// P0's second main phase and stops at the first prompt, which is returned
+/// with the runner and the five library cards.
+fn rip_second_main(tapped: bool) -> (GameRunner, [ObjectId; 5]) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let rip = sc
+        .add_creature_from_oracle(P0, "Rip, Spawn Hunter", 4, 4, RIP_SPAWN_HUNTER)
+        .as_legendary()
+        // It can't attack, so the turn reaches the second main phase with
+        // Rip as tapped or untapped as the test set it.
+        .with_summoning_sickness()
+        .id();
+    // Added bottom first: the last one added is the top card.
+    let under = sc.add_creature_to_library_top(P0, "Quinta", 1, 1).id();
+    let land = sc.add_land_to_library_top(P0, "Plains").id();
+    let vehicle = sc
+        .add_creature_to_library_top(P0, "Carroça", 3, 3)
+        .as_artifact()
+        .with_subtypes(vec!["Vehicle"])
+        .id();
+    let bear = sc.add_creature_to_library_top(P0, "Urso Alto", 2, 3).id();
+    let cub = sc.add_creature_to_library_top(P0, "Filhote", 2, 2).id();
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&rip)
+        .expect("Rip is on the battlefield")
+        .tapped = tapped;
+    runner.advance_to_phase(Phase::PostCombatMain);
+    for _ in 0..10 {
+        let st = runner.state();
+        match st.waiting_for {
+            WaitingFor::Priority { .. } if !st.stack.is_empty() => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            _ => break,
+        }
+    }
+    (runner, [cub, bear, vehicle, land, under])
+}
+
+/// CR 608.2c + CR 208.1: the creature and Vehicle cards Rip puts into hand
+/// must have different powers. The 2/2 and the power-3 Vehicle go together;
+/// the 2/3 and the land go to the bottom.
+#[test]
+fn rip_keeps_cards_with_different_powers() {
+    let (mut runner, [cub, bear, vehicle, land, under]) = rip_second_main(true);
+    let WaitingFor::DigChoice {
+        selectable_cards, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected Rip's choice, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let mut offered = selectable_cards.clone();
+    offered.sort();
+    let mut expected = vec![cub, bear, vehicle];
+    expected.sort();
+    assert_eq!(
+        offered, expected,
+        "the land is not a creature or Vehicle card"
+    );
+    // Control: two cards with power 2 are refused.
+    assert!(
+        runner
+            .act(GameAction::SelectCards {
+                cards: vec![cub, bear],
+            })
+            .is_err(),
+        "two cards with the same power cannot both be put into hand"
+    );
+    act(
+        &mut runner,
+        GameAction::SelectCards {
+            cards: vec![cub, vehicle],
+        },
+    );
+    for _ in 0..10 {
+        let st = runner.state();
+        match st.waiting_for {
+            WaitingFor::Priority { .. } if !st.stack.is_empty() => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            _ => break,
+        }
+    }
+    let state = runner.state();
+    let hand = &state.players[0].hand;
+    assert!(
+        hand.contains(&cub) && hand.contains(&vehicle),
+        "hand: {hand:?}"
+    );
+    assert!(!hand.contains(&bear));
+    let library = &state.players[0].library;
+    assert_eq!(library.len(), 3);
+    assert_eq!(library[0], under, "the rest go under the fifth card");
+    assert!(library.contains(&bear) && library.contains(&land));
+}
+
+/// Control: an untapped Rip does nothing at the second main phase.
+#[test]
+fn rip_untapped_does_nothing() {
+    let (runner, cards) = rip_second_main(false);
+    let state = runner.state();
+    assert!(
+        matches!(state.waiting_for, WaitingFor::Priority { .. }) && state.stack.is_empty(),
+        "no trigger: {:?}",
+        state.waiting_for
+    );
+    assert_eq!(state.players[0].library.len(), 5);
+    assert!(state.players[0].hand.iter().all(|id| !cards.contains(id)));
+}
