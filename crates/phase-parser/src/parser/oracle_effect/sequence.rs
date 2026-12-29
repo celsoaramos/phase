@@ -638,6 +638,83 @@ pub(super) fn choice_partition_chain(
     chosen_def
 }
 
+/// CR 608.2c + CR 608.2d: the three-way partition "put one of the chosen
+/// cards onto the battlefield, the other chosen cards into your hand, and the
+/// rest into your graveyard" (Selective Adaptation), continuing `choice`. A
+/// second choice among the chosen cards (`ParentTargets`: the first choice hands
+/// its pick on as targets) makes the pick; the chosen/rest partition beneath it
+/// sends the pick and the other chosen cards on. The unchosen cards are the
+/// choice's revealed set still in the zone, swept in written order last.
+fn split_choice_partition_chain(
+    kind: AbilityKind,
+    choice: &Effect,
+    primary: ChosenPrimary,
+    chosen_destination: Zone,
+    rest_destination: Zone,
+    rest_enter_tapped: bool,
+) -> AbilityDefinition {
+    let (zone, zone_owner) = match choice {
+        Effect::ChooseFromZone {
+            zone, zone_owner, ..
+        } => (*zone, zone_owner.clone()),
+        _ => (Zone::Library, crate::types::ability::ZoneOwner::Controller),
+    };
+    let mut pick = AbilityDefinition::new(
+        kind,
+        Effect::ChooseFromZone {
+            count: primary.count,
+            zone,
+            additional_zones: Vec::new(),
+            zone_owner,
+            filter: None,
+            chooser: crate::types::ability::ZoneChoiceChooser::Controller,
+            candidate_source: crate::types::ability::ZoneChoiceCandidateSource::ParentTargets,
+            reciprocal_role: None,
+            gather_role: None,
+            up_to: false,
+            selection: crate::types::ability::CardSelectionMode::Chosen,
+            constraint: None,
+        },
+    );
+    let mut moves = choice_partition_chain(
+        kind,
+        Some(primary.destination),
+        crate::types::zones::EtbTapState::Unspecified,
+        chosen_destination,
+        crate::types::zones::EtbTapState::Unspecified,
+    );
+    // CR 608.2c: the pick travels by target, so the revealed set stays the
+    // chain's set for the sweep (the Dance, Pathetic Marionette shape).
+    if let Effect::ChangeZone { target, .. } = &mut *moves.effect {
+        *target = TargetFilter::ParentTarget;
+    }
+    let mut sweep = AbilityDefinition::new(
+        kind,
+        Effect::ChangeZoneAll {
+            actor: crate::types::ability::LibraryInstructionActor::Controller,
+            origin: Some(zone),
+            destination: rest_destination,
+            target: TargetFilter::TrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0),
+            },
+            enters_under: None,
+            enter_tapped: crate::types::zones::EtbTapState::from_legacy_bool(rest_enter_tapped),
+            enters_attacking: false,
+            enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
+            face_down_profile: None,
+            library_position: None,
+            library_shuffle: Default::default(),
+            random_order: false,
+            host_restriction: None,
+        },
+    );
+    sweep.sub_link = crate::types::ability::SubAbilityLink::SequentialSibling;
+    append_definition_to_sub_chain(&mut moves, sweep);
+    pick.sub_ability = Some(Box::new(moves));
+    pick
+}
+
 /// CR 608.2c: the choice a chosen/rest partition continues — the previous
 /// instruction itself, or, when that instruction is conditional, the choice
 /// that ends its "Otherwise" branch (the gated branch made no choice).
@@ -749,6 +826,58 @@ fn parse_put_chosen_cards_at_library_position(lower: &str) -> Option<LibraryPosi
     .parse(lower.trim())
     .map(|(_, position)| position)
     .ok()
+}
+
+/// CR 608.2c + CR 608.2d: "put one of the chosen cards onto the battlefield,
+/// the other chosen cards into your hand, and the rest into your graveyard"
+/// (Selective Adaptation) — a pick among the chosen cards for one destination,
+/// the other chosen cards to a second, and the unchosen cards to a third.
+/// Returns `(pick, other chosen destination, rest destination, rest tapped)`.
+fn parse_split_choice_partition_destinations(
+    lower: &str,
+) -> Option<(ChosenPrimary, Zone, Zone, bool)> {
+    let (rest, (_, count, _, _)) = (
+        tag::<_, _, OracleError<'_>>("put "),
+        nom_primitives::parse_number,
+        tag(" of "),
+        parse_chosen_cards_reference,
+    )
+        .parse(lower.trim())
+        .ok()?;
+    let (rest, destination) = alt((
+        value(
+            Zone::Battlefield,
+            tag::<_, _, OracleError<'_>>(" onto the battlefield"),
+        ),
+        parse_choice_partition_destination,
+    ))
+    .parse(rest)
+    .ok()?;
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>(", "),
+        alt((tag("the other chosen cards"), tag("the other chosen card"))),
+    )
+        .parse(rest)
+        .ok()?;
+    let (rest, chosen_destination) = parse_choice_partition_destination(rest).ok()?;
+    let (rest, _) = (
+        alt((tag::<_, _, OracleError<'_>>(", and "), tag(" and "))),
+        opt(tag("put ")),
+        parse_rest_cards_reference,
+    )
+        .parse(rest)
+        .ok()?;
+    let (rest, (rest_destination, rest_enter_tapped)) =
+        parse_rest_partition_destination(rest).ok()?;
+    terminated(opt(tag::<_, _, OracleError<'_>>(".")), eof)
+        .parse(rest)
+        .ok()?;
+    Some((
+        ChosenPrimary { count, destination },
+        chosen_destination,
+        rest_destination,
+        rest_enter_tapped,
+    ))
 }
 
 fn parse_put_choice_partition_destinations(lower: &str) -> Option<(Zone, Zone, bool)> {
@@ -883,6 +1012,32 @@ fn parse_choose_each_description_list(
             return None;
         }
         filters.push(filter);
+        // CR 608.2d: ", and so on for <keyword>, …, and <keyword>" repeats the
+        // last description once per named keyword (Selective Adaptation: "a card
+        // with flying, a card with first strike, and so on for double strike,
+        // …, and vigilance").
+        if let Ok((after, names)) = preceded(
+            tag::<_, _, OracleError<'_>>(", and so on for "),
+            separated_list1(
+                alt((
+                    tag::<_, _, OracleError<'_>>(", and "),
+                    tag(" and "),
+                    tag(", "),
+                )),
+                parse_keyword_name,
+            ),
+        )
+        .parse(rest)
+        {
+            terminated(opt(tag::<_, _, OracleError<'_>>(".")), eof)
+                .parse(after)
+                .ok()?;
+            let template = filters.last()?.clone();
+            for name in names {
+                filters.push(description_with_keyword(&template, name)?);
+            }
+            break;
+        }
         match alt((
             tag::<_, _, OracleError<'_>>(", and "),
             tag(" and "),
@@ -900,6 +1055,36 @@ fn parse_choose_each_description_list(
         }
     }
     (filters.len() >= 2).then_some((filters, chooser))
+}
+
+/// CR 608.2d: the description an ", and so on for <keyword>" list repeats —
+/// `template` with its one keyword quality swapped for the keyword `name`
+/// names. A template without exactly one keyword quality has nothing to repeat.
+fn description_with_keyword(template: &TargetFilter, name: &str) -> Option<TargetFilter> {
+    use crate::types::ability::FilterProp;
+    let keyword = match name.parse::<Keyword>() {
+        Ok(Keyword::Unknown(_)) | Err(_) => return None,
+        Ok(keyword) => keyword,
+    };
+    let TargetFilter::Typed(typed) = template else {
+        return None;
+    };
+    let mut typed = typed.clone();
+    let mut swapped = 0;
+    for prop in typed.properties.iter_mut() {
+        match prop {
+            FilterProp::WithKeyword { value } => {
+                *value = keyword.clone();
+                swapped += 1;
+            }
+            FilterProp::HasKeywordKind { value } => {
+                *value = keyword.kind();
+                swapped += 1;
+            }
+            _ => {}
+        }
+    }
+    (swapped == 1).then_some(TargetFilter::Typed(typed))
 }
 
 /// CR 701.20a + CR 608.2d: the controller chooses one card among `owner`'s hand
@@ -990,6 +1175,9 @@ fn description_boundary(input: &str) -> OracleResult<'_, ()> {
                 nom_primitives::parse_article,
             ))
             .map(|_| ()),
+            // CR 608.2d: the ", and so on for <keyword>" tail ends the
+            // description it repeats.
+            peek(tag(", and so on for ")).map(|_| ()),
             terminated(opt(tag(".")), eof).map(|_| ()),
         )),
     )
@@ -9423,13 +9611,29 @@ pub(super) fn apply_clause_continuation(
         }
         ContinuationAst::ChoicePartitionDestinations {
             chosen_destination,
+            chosen_primary,
             rest_destination,
             rest_enter_tapped,
         } => {
             let Some(previous) = defs.last_mut().and_then(choice_partition_owner) else {
                 return;
             };
-            if matches!(&*previous.effect, Effect::ChooseFromZone { .. }) {
+            if let (Some(primary), Some(chosen_destination)) = (chosen_primary, chosen_destination)
+            {
+                let existing_tail = previous.sub_ability.take();
+                let mut pick = split_choice_partition_chain(
+                    kind,
+                    &previous.effect,
+                    primary,
+                    chosen_destination,
+                    rest_destination,
+                    rest_enter_tapped,
+                );
+                if let Some(tail) = existing_tail {
+                    append_definition_to_sub_chain(&mut pick, *tail);
+                }
+                previous.sub_ability = Some(Box::new(pick));
+            } else if matches!(&*previous.effect, Effect::ChooseFromZone { .. }) {
                 let existing_tail = previous.sub_ability.take();
                 let mut chosen_def = choice_partition_chain(
                     kind,
@@ -13904,13 +14108,28 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         } if parse_put_chosen_cards_into_hand_line(lower.trim()).is_ok() => {
             Some(ContinuationAst::PutChosenLibraryCardsIntoHand)
         }
-        Effect::ChooseFromZone { .. } => parse_choice_partition_destinations(&lower)
-            .map(|(chosen_destination, rest_destination, rest_enter_tapped)| {
-                ContinuationAst::ChoicePartitionDestinations {
-                    chosen_destination,
-                    rest_destination,
-                    rest_enter_tapped,
-                }
+        Effect::ChooseFromZone { .. } => parse_split_choice_partition_destinations(&lower)
+            .map(
+                |(chosen_primary, chosen_destination, rest_destination, rest_enter_tapped)| {
+                    ContinuationAst::ChoicePartitionDestinations {
+                        chosen_destination: Some(chosen_destination),
+                        chosen_primary: Some(chosen_primary),
+                        rest_destination,
+                        rest_enter_tapped,
+                    }
+                },
+            )
+            .or_else(|| {
+                parse_choice_partition_destinations(&lower).map(
+                    |(chosen_destination, rest_destination, rest_enter_tapped)| {
+                        ContinuationAst::ChoicePartitionDestinations {
+                            chosen_destination,
+                            chosen_primary: None,
+                            rest_destination,
+                            rest_enter_tapped,
+                        }
+                    },
+                )
             })
             .or_else(|| {
                 parse_put_chosen_cards_at_library_position(&lower)
@@ -13949,11 +14168,18 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
             })
         }
         // CR 701.20a + CR 608.2d: the same descriptions after a whole-library
-        // reveal (Guided Passage).
-        Effect::RevealTop { count, .. }
-            if *count == Effect::REVEAL_TOP_WHOLE_LIBRARY
-                && parse_choose_each_description_from_it(&lower).is_some() =>
-        {
+        // reveal (Guided Passage) or a reveal of the top N cards (Selective
+        // Adaptation); the choice reads the revealed cards. While the chain is
+        // built, "reveal the top N cards" is still the reveal-only `Dig` that
+        // assembly lowers to `RevealTop`.
+        Effect::RevealTop { .. }
+        | Effect::Dig {
+            count: QuantityExpr::Fixed { .. },
+            keep_count: None,
+            filter: TargetFilter::Any,
+            reveal: true,
+            ..
+        } if parse_choose_each_description_from_it(&lower).is_some() => {
             // CR 701.20a: revealed library cards stay in the library, so the
             // choice reads the library, as Niv-Mizzet Reborn's does.
             parse_choose_each_description_from_it(&lower).map(|(filters, chooser)| {
@@ -21871,6 +22097,7 @@ mod tests {
             result,
             Some(ContinuationAst::ChoicePartitionDestinations {
                 chosen_destination: Some(Zone::Graveyard),
+                chosen_primary: None,
                 rest_destination: Zone::Hand,
                 rest_enter_tapped: false,
             })
@@ -21925,6 +22152,7 @@ mod tests {
             result,
             Some(ContinuationAst::ChoicePartitionDestinations {
                 chosen_destination: Some(Zone::Library),
+                chosen_primary: None,
                 rest_destination: Zone::Hand,
                 rest_enter_tapped: false,
             })

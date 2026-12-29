@@ -75,8 +75,14 @@ pub(super) fn advance_after_cleanup_settlement(
 /// the chosen card and leaves it where it is, so the next instruction ("If you
 /// reveal a creature card this way, put it onto the battlefield" — Eladamri,
 /// Korvecdal) still acts on the chosen card, never on the cards left unpicked.
+/// Nor for a continuation that is itself a choice among the pick (CR 608.2d:
+/// "put one of the chosen cards onto the battlefield, the other chosen cards
+/// into your hand" — Selective Adaptation): the instructions after it act on
+/// that second pick and its own complement, never on the first choice's.
 fn continuation_forwards_unchosen_complement(chain: &ResolvedAbility) -> bool {
-    use crate::types::ability::{Effect, TargetChoiceTiming, TargetFilter};
+    use crate::types::ability::{
+        Effect, TargetChoiceTiming, TargetFilter, ZoneChoiceCandidateSource,
+    };
     !matches!(
         chain.effect,
         Effect::PutCounter { .. }
@@ -84,6 +90,10 @@ fn continuation_forwards_unchosen_complement(chain: &ResolvedAbility) -> bool {
             | Effect::Bolster { .. }
             | Effect::Reveal {
                 target: TargetFilter::ParentTarget,
+                ..
+            }
+            | Effect::ChooseFromZone {
+                candidate_source: ZoneChoiceCandidateSource::ParentTargets,
                 ..
             }
     ) && !(matches!(

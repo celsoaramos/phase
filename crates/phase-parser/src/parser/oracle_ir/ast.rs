@@ -478,6 +478,14 @@ pub(crate) enum RevealChoiceBinding {
     RevealedThisWay,
 }
 
+/// CR 608.2d: the pick a three-way choice partition makes among the chosen
+/// cards — `count` of them, chosen by the controller, go to `destination`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct ChosenPrimary {
+    pub(crate) count: u32,
+    pub(crate) destination: Zone,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) enum ContinuationAst {
     SearchDestination {
@@ -669,6 +677,11 @@ pub(crate) enum ContinuationAst {
     /// hand").
     ChoicePartitionDestinations {
         chosen_destination: Option<Zone>,
+        /// CR 608.2d: "put one of the chosen cards onto the battlefield, the
+        /// other chosen cards into your hand, …" (Selective Adaptation) — a
+        /// pick among the chosen cards sends that many to their own
+        /// destination; the other chosen cards take `chosen_destination`.
+        chosen_primary: Option<ChosenPrimary>,
         rest_destination: Zone,
         /// "the rest onto the battlefield tapped" (Elemental Teachings).
         rest_enter_tapped: bool,

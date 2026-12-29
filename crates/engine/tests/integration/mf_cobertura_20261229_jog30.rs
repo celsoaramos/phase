@@ -1210,3 +1210,204 @@ fn retraced_image_puts_a_card_named_like_a_permanent() {
     // Control: no permanent is named like the revealed card.
     assert!(!retraced_image("Lobo"), "no permanent named Lobo");
 }
+
+// ---------------------------------------------------------------------------
+// Selective Adaptation
+// ---------------------------------------------------------------------------
+
+const SELECTIVE_ADAPTATION: &str = "Reveal the top seven cards of your library. Choose from \
+among them a card with flying, a card with first strike, and so on for double strike, \
+deathtouch, haste, hexproof, indestructible, lifelink, menace, reach, trample, and vigilance. \
+Put one of the chosen cards onto the battlefield, the other chosen cards into your hand, and the \
+rest into your graveyard.";
+
+/// The revealed cards, top first, and the card under them.
+struct Adaptation {
+    runner: GameRunner,
+    flier: ObjectId,
+    flier2: ObjectId,
+    striker: ObjectId,
+    reacher: ObjectId,
+    plain: ObjectId,
+    plain2: ObjectId,
+    land: ObjectId,
+    below: ObjectId,
+}
+
+/// Three players. P0's library holds, top first: two fliers, a first striker,
+/// a creature with reach, two creatures without keywords and a land; an
+/// eighth card lies under them. Without `keywords`, only the creature with
+/// reach has a keyword. P0 casts Selective Adaptation.
+fn selective_adaptation(keywords: bool) -> Adaptation {
+    let mut sc = GameScenario::new_n_player(3, 71);
+    sc.at_phase(Phase::PreCombatMain);
+    let below = sc.add_card_to_library_top(P0, "Fundo");
+    let land = sc.add_land_to_library_top(P0, "Terra").id();
+    let plain2 = sc.add_creature_to_library_top(P0, "Mago", 1, 1).id();
+    let plain = sc.add_creature_to_library_top(P0, "Urso", 2, 2).id();
+    let reacher = sc
+        .add_creature_to_library_top(P0, "Aranha", 1, 3)
+        .with_keyword(Keyword::Reach)
+        .id();
+    let keyworded = |sc: &mut GameScenario, name: &str, keyword: Keyword| {
+        let mut card = sc.add_creature_to_library_top(P0, name, 1, 1);
+        if keywords {
+            card.with_keyword(keyword);
+        }
+        card.id()
+    };
+    let striker = keyworded(&mut sc, "Cavaleiro", Keyword::FirstStrike);
+    let flier2 = keyworded(&mut sc, "Ave 2", Keyword::Flying);
+    let flier = keyworded(&mut sc, "Ave", Keyword::Flying);
+    sc.add_card_to_hand(P1, "Mão de P1");
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Selective Adaptation", false, SELECTIVE_ADAPTATION)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    Adaptation {
+        runner,
+        flier,
+        flier2,
+        striker,
+        reacher,
+        plain,
+        plain2,
+        land,
+        below,
+    }
+}
+
+/// Resolves the spell, answering the first choice with `chosen` and the
+/// choice among them with `onto_battlefield`. Returns how many cards the
+/// second choice offered (0 when it was not asked).
+fn resolve_adaptation(
+    runner: &mut GameRunner,
+    chosen: &[ObjectId],
+    onto_battlefield: ObjectId,
+) -> usize {
+    let mut choices = 0;
+    let mut offered = 0;
+    for _ in 0..30 {
+        let state = runner.state();
+        if state.stack.is_empty() && matches!(state.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match state.waiting_for.clone() {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::ChooseFromZoneChoice { cards, .. } => {
+                choices += 1;
+                if choices == 1 {
+                    GameAction::SelectCards {
+                        cards: chosen.to_vec(),
+                    }
+                } else {
+                    offered = cards.len();
+                    GameAction::SelectCards {
+                        cards: vec![onto_battlefield],
+                    }
+                }
+            }
+            other => panic!("selective adaptation: {other:?}"),
+        };
+        act(runner, action);
+    }
+    offered
+}
+
+fn zone(runner: &GameRunner, id: ObjectId) -> Zone {
+    runner.state().objects[&id].zone
+}
+
+/// CR 608.2c + CR 608.2d: one chosen card enters the battlefield, the other
+/// chosen cards go to the hand, and the unchosen revealed cards go to the
+/// graveyard; the card under the seven stays in the library.
+#[test]
+fn selective_adaptation_splits_the_chosen_cards_three_ways() {
+    let mut a = selective_adaptation(true);
+    let offered = resolve_adaptation(&mut a.runner, &[a.flier, a.striker, a.reacher], a.striker);
+    assert_eq!(
+        offered, 3,
+        "the second choice is among the three chosen cards"
+    );
+    let r = &a.runner;
+    assert_eq!(zone(r, a.striker), Zone::Battlefield);
+    assert_eq!(r.state().objects[&a.striker].controller, P0);
+    assert_eq!(zone(r, a.flier), Zone::Hand);
+    assert_eq!(zone(r, a.reacher), Zone::Hand);
+    for id in [a.flier2, a.plain, a.plain2, a.land] {
+        assert_eq!(zone(r, id), Zone::Graveyard, "{id:?} was not chosen");
+    }
+    assert_eq!(
+        zone(r, a.below),
+        Zone::Library,
+        "only seven cards are revealed"
+    );
+    assert_eq!(r.state().players[1].hand.len(), 1);
+    assert!(r.state().players[2].graveyard.is_empty());
+}
+
+/// Control: each chosen card stands for a different keyword, so two fliers or
+/// a card without a listed keyword cannot be chosen.
+#[test]
+fn selective_adaptation_refuses_a_second_card_for_one_keyword() {
+    let mut a = selective_adaptation(true);
+    for _ in 0..10 {
+        if matches!(
+            a.runner.state().waiting_for,
+            WaitingFor::ChooseFromZoneChoice { .. }
+        ) {
+            break;
+        }
+        act(&mut a.runner, GameAction::PassPriority);
+    }
+    assert!(
+        a.runner
+            .act(GameAction::SelectCards {
+                cards: vec![a.flier, a.flier2],
+            })
+            .is_err(),
+        "two cards for flying"
+    );
+    assert!(
+        a.runner
+            .act(GameAction::SelectCards {
+                cards: vec![a.flier, a.plain],
+            })
+            .is_err(),
+        "a card with no listed keyword"
+    );
+    assert!(
+        a.runner
+            .act(GameAction::SelectCards {
+                cards: vec![a.flier, a.striker],
+            })
+            .is_err(),
+        "the reach card is left out though it can be chosen"
+    );
+}
+
+/// Control: when only one revealed card has a listed keyword, that card is
+/// the only one chosen; it enters the battlefield and every other revealed
+/// card goes to the graveyard.
+#[test]
+fn selective_adaptation_with_one_chosen_card_puts_it_onto_the_battlefield() {
+    let mut a = selective_adaptation(false);
+    resolve_adaptation(&mut a.runner, &[a.reacher], a.reacher);
+    let r = &a.runner;
+    assert_eq!(zone(r, a.reacher), Zone::Battlefield);
+    for id in [a.flier, a.flier2, a.striker, a.plain, a.plain2, a.land] {
+        assert_eq!(zone(r, id), Zone::Graveyard, "{id:?}");
+    }
+    assert_eq!(zone(r, a.below), Zone::Library);
+}
