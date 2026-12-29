@@ -20009,6 +20009,71 @@ fn choice_partition_after_search_routes_chosen_and_rest() {
     ));
 }
 
+/// CR 608.2c + CR 608.2d: Intuition — "chooses one" names the found cards
+/// without "of those cards", and "that card" is the card the opponent chose.
+#[test]
+fn bare_opponent_choice_after_search_routes_chosen_and_rest() {
+    use crate::parser::oracle_effect::parse_effect_chain;
+    use crate::types::ability::{AbilityKind, ZoneChoiceChooser};
+
+    let chain = parse_effect_chain(
+        "Search your library for three cards and reveal them. Target opponent chooses one. Put that card into your hand and the rest into your graveyard. Then shuffle.",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(&*chain.effect, Effect::SearchLibrary { .. }));
+    let mut tail = Vec::new();
+    let mut node = chain.sub_ability.as_deref();
+    while let Some(def) = node {
+        tail.push(&*def.effect);
+        node = def.sub_ability.as_deref();
+    }
+    assert!(
+        matches!(
+            tail.as_slice(),
+            [
+                Effect::ChooseFromZone {
+                    count: 1,
+                    chooser: ZoneChoiceChooser::Opponent,
+                    ..
+                },
+                Effect::ChangeZone {
+                    origin: None,
+                    destination: Zone::Hand,
+                    ..
+                },
+                Effect::ChangeZone {
+                    origin: None,
+                    destination: Zone::Graveyard,
+                    ..
+                },
+                Effect::Shuffle { .. },
+            ]
+        ),
+        "{tail:#?}"
+    );
+}
+
+/// CR 608.2c: with no opponent choice before it, "that card" is the found
+/// card, so the search keeps its own put step.
+#[test]
+fn put_that_card_and_the_rest_without_a_choice_is_not_a_partition() {
+    use crate::parser::oracle_effect::parse_effect_chain;
+    use crate::types::ability::AbilityKind;
+
+    let chain = parse_effect_chain(
+        "Search your library for three cards and reveal them. Put that card into your hand and the rest into your graveyard. Then shuffle.",
+        AbilityKind::Spell,
+    );
+    let mut node = Some(&chain);
+    while let Some(def) = node {
+        assert!(
+            !matches!(&*def.effect, Effect::ChooseFromZone { .. }),
+            "{def:#?}"
+        );
+        node = def.sub_ability.as_deref();
+    }
+}
+
 #[test]
 fn shuffle_choice_partition_after_search_leaves_found_cards_in_library() {
     use crate::parser::oracle_effect::parse_effect_chain;
