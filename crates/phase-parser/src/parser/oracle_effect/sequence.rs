@@ -1543,22 +1543,44 @@ fn parse_reveal_until_all_to_zone_standard(input: &str) -> OracleResult<'_, Cont
 /// the pile and, under CR 404.3, may arrange cards put into their graveyard at
 /// the same time, so the pile carries `DigRestOrder::PlayerChoice`.
 ///
-/// Scoped to the graveyard destination and the whole-pile subject: Trepanation
-/// Blade ("that player puts the revealed cards ...") and Nascent Metamorph
-/// ("... on the bottom of their library ...") stay outside this arm.
+/// CR 401.4: the same named player may instead put the pile "on the bottom of
+/// their library in a random order" (Nascent Metamorph); a library pile with
+/// no stated order is the owner's to arrange.
+///
+/// Scoped to the whole-pile subject: Trepanation Blade ("that player puts the
+/// revealed cards ...") stays outside this arm.
 fn parse_reveal_until_all_to_zone_that_player(input: &str) -> OracleResult<'_, ContinuationAst> {
     type E<'a> = OracleError<'a>;
+    let (input, _) = opt(tag::<_, _, E>("then ")).parse(input)?;
     let (input, _) = tag::<_, _, E>("that player ").parse(input)?;
     let (input, _) = parse_reveal_until_put_verb(input)?;
     let (input, _) = parse_reveal_until_whole_pile_ref(input)?;
-    let (input, destination) = parse_reveal_until_graveyard_destination(input)?;
+    let (input, (destination, rest_order)) = alt((
+        map(parse_reveal_until_graveyard_destination, |zone| {
+            (zone, DigRestOrder::PlayerChoice)
+        }),
+        (
+            value(
+                Zone::Library,
+                tag::<_, _, E>(" on the bottom of their library"),
+            ),
+            map(
+                opt(alt((
+                    value(DigRestOrder::PlayerChoice, tag::<_, _, E>(" in any order")),
+                    value(DigRestOrder::Random, tag(" in a random order")),
+                ))),
+                |order| order.unwrap_or(DigRestOrder::PlayerChoice),
+            ),
+        ),
+    ))
+    .parse(input)?;
     let (input, _) = opt(tag(".")).parse(input)?;
     let (input, _) = eof(input)?;
     Ok((
         input,
         ContinuationAst::RevealUntilAllToZone {
             destination,
-            rest_order: DigRestOrder::PlayerChoice,
+            rest_order,
         },
     ))
 }
@@ -1733,6 +1755,7 @@ pub(super) fn clause_preserves_reveal_population(effect: &Effect) -> bool {
             | Effect::Pump { .. }
             | Effect::DealDamage { .. }
             | Effect::GenericEffect { .. }
+            | Effect::BecomeCopy { .. }
     )
 }
 

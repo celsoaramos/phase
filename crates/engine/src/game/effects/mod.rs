@@ -26442,6 +26442,66 @@ fn hydrate_event_context_targets<'a>(
     Cow::Owned(resolved)
 }
 
+/// CR 701.20b + CR 608.2c: a reveal-only `RevealUntil` leaves every card in
+/// the library, so the card it stopped on has no zone change to name it. When
+/// the next instruction reads `ParentTarget` ("You may cast that card without
+/// paying its mana cost" — Plargg, Dean of Chaos; "This creature becomes a copy
+/// of that card" — Nascent Metamorph), hand it that card
+/// ([`reveal_only_hit`]; a library that ran out without a hit names nothing). The revealed cards the chain carries as objects give way
+/// to it; a parent that names any other object (Erratic Mutation's chosen
+/// creature) keeps its targets.
+fn bind_reveal_until_hit_anaphor<'a>(
+    state: &GameState,
+    ability: &'a ResolvedAbility,
+    sub: &ResolvedAbility,
+) -> Cow<'a, ResolvedAbility> {
+    let revealed = &state.last_revealed_ids;
+    if !effect_refs_parent_target(&sub.effect)
+        || ability.targets.iter().any(
+            |target| matches!(target, TargetRef::Object(id) if !revealed.contains(id)),
+        )
+    {
+        return Cow::Borrowed(ability);
+    }
+    let Some(hit) = reveal_only_hit(state, ability) else {
+        return Cow::Borrowed(ability);
+    };
+    let mut bound = ability.clone();
+    let mut targets: Vec<TargetRef> = bound
+        .targets
+        .iter()
+        .filter(|target| matches!(target, TargetRef::Player(_)))
+        .cloned()
+        .collect();
+    targets.push(TargetRef::Object(hit));
+    bound.set_unpinned_targets(targets);
+    Cow::Owned(bound)
+}
+
+/// CR 701.20a + CR 701.20b: the card a reveal-only `RevealUntil` stopped on —
+/// the one revealed card that meets its until condition (the reveal stops at
+/// the first, so at most one does). `None` when the library ran out first.
+fn reveal_only_hit(state: &GameState, ability: &ResolvedAbility) -> Option<ObjectId> {
+    let Effect::RevealUntil {
+        filter,
+        matched_disposition: crate::types::ability::RevealUntilDisposition::RevealOnly,
+        ..
+    } = &ability.effect
+    else {
+        return None;
+    };
+    let ctx = crate::game::filter::FilterContext::from_ability(ability);
+    let mut hits = state
+        .last_revealed_ids
+        .iter()
+        .copied()
+        .filter(|id| crate::game::filter::matches_target_filter(state, *id, filter, &ctx));
+    match (hits.next(), hits.next()) {
+        (Some(hit), None) => Some(hit),
+        _ => None,
+    }
+}
+
 /// CR 608.2c: a `TargetOnly { LastCreated }` head hands its continuation the
 /// tokens the same effect just created. Any head that already names an object, or
 /// an effect that created none, is returned unchanged.
@@ -36570,6 +36630,11 @@ fn resolve_chain_body(
         // the ability source.
         let created_parent = bind_created_token_anaphor(state, ability);
         let ability: &ResolvedAbility = created_parent.as_ref();
+        // CR 701.20b + CR 608.2c: "… until they reveal a creature card. This
+        // creature becomes a copy of that card" — the card the reveal stopped on
+        // stays in the library and is the next instruction's "that card".
+        let revealed_parent = bind_reveal_until_hit_anaphor(state, ability, sub);
+        let ability: &ResolvedAbility = revealed_parent.as_ref();
         // CR 608.2c: a cast parent's typed metadata riders (enters-with-counter,
         // gains-modifications) are consumed, not resolved. Splice the metadata
         // run out of the walk so the generic tail below resolves the next

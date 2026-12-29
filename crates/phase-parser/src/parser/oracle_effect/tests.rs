@@ -55884,7 +55884,9 @@ fn reveal_until_trepanation_blade_does_not_fold_across_intervening_instruction()
 ///
 /// Because an intervening instruction ("This creature becomes a copy...") sits between
 /// the reveal and the pile placement, "Then that player puts..." must NOT fold into
-/// RevealUntil's destination (CR 608.2c).
+/// RevealUntil's destination (CR 608.2c): the reveal leaves every card in the
+/// library for the copy, and the whole pile then goes to the bottom at random
+/// (CR 401.4).
 #[test]
 fn reveal_until_nascent_metamorph_does_not_fold_across_intervening_instruction() {
     let parsed = crate::parser::oracle::parse_oracle_text(
@@ -55898,12 +55900,35 @@ fn reveal_until_nascent_metamorph_does_not_fold_across_intervening_instruction()
     let trigger = &parsed.triggers[0];
     let exec = trigger.execute.as_ref().expect("trigger execute");
     let Effect::RevealUntil {
-        kept_destination, ..
+        kept_destination,
+        matched_disposition,
+        ..
     } = &*exec.effect
     else {
         panic!("expected RevealUntil, got {:?}", exec.effect);
     };
-    assert_eq!(*kept_destination, Zone::Hand);
+    assert_eq!(*kept_destination, Zone::Library);
+    assert_eq!(*matched_disposition, RevealUntilDisposition::RevealOnly);
+    let copy = exec.sub_ability.as_deref().expect("copy instruction");
+    assert!(matches!(&*copy.effect, Effect::BecomeCopy { .. }));
+    let pile = copy.sub_ability.as_deref().expect("pile placement");
+    let Effect::ChangeZoneAll {
+        destination,
+        target,
+        library_position,
+        random_order,
+        ..
+    } = &*pile.effect
+    else {
+        panic!("expected ChangeZoneAll, got {:?}", pile.effect);
+    };
+    assert_eq!(*destination, Zone::Library);
+    assert_eq!(*target, TargetFilter::LastRevealed);
+    assert_eq!(
+        *library_position,
+        Some(crate::types::ability::LibraryPosition::Bottom)
+    );
+    assert!(*random_order);
 }
 
 /// CR 608.2c / CR 701.20a: Thought Dissector — "{X}, {T}: Target opponent reveals

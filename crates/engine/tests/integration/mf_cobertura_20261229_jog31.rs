@@ -2194,3 +2194,76 @@ fn sproutback_trudge_casts_itself_from_the_graveyard_after_life_gain() {
 fn sproutback_trudge_stays_in_the_graveyard_without_life_gain() {
     assert_eq!(sproutback(0).0, Zone::Graveyard);
 }
+
+// ---------------------------------------------------------------------------
+// Nascent Metamorph
+// ---------------------------------------------------------------------------
+
+const NASCENT_METAMORPH: &str =
+    "Whenever this creature attacks or blocks, target opponent reveals \
+cards from the top of their library until they reveal a creature card. This creature becomes a \
+copy of that card until end of turn. Then that player puts all cards revealed this way on the \
+bottom of their library in a random order.";
+
+/// CR 701.20a + CR 707.2 + CR 401.4: P0's Nascent Metamorph attacks P2 and
+/// targets P1, whose library is (top first) a sorcery, a 5/5 creature and two
+/// more cards. The Metamorph becomes a copy of the creature, and the sorcery
+/// and the creature go to the bottom of P1's library; the untouched cards are
+/// now on top. P2's library is unchanged.
+#[test]
+fn nascent_metamorph_copies_the_revealed_creature_and_bottoms_the_pile() {
+    let mut sc = GameScenario::new_n_player(3, 60);
+    sc.at_phase(Phase::PreCombatMain);
+    let metamorph = sc
+        .add_creature_from_oracle(P0, "Nascent Metamorph", 1, 1, NASCENT_METAMORPH)
+        .id();
+    let below: Vec<ObjectId> = (0..2)
+        .map(|i| sc.add_card_to_library_top(P1, &format!("Fundo {i}")))
+        .collect();
+    let giant = sc.add_creature_to_library_top(P1, "Gigante", 5, 5).id();
+    let sorcery = sc.add_spell_to_library_top(P1, "Feitiço", false).id();
+    let p2_top = sc.add_card_to_library_top(P2, "Topo de P2");
+    let mut runner = sc.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(metamorph, AttackTarget::Player(P2))])
+        .expect("P0 attacks");
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => act(
+                &mut runner,
+                GameAction::SelectTargets {
+                    targets: vec![TargetRef::Player(P1)],
+                },
+            ),
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(&mut runner, action);
+            }
+        }
+    }
+    let state = runner.state();
+    let copy = &state.objects[&metamorph];
+    assert_eq!(copy.name, "Gigante");
+    assert_eq!((copy.power, copy.toughness), (Some(5), Some(5)));
+    let library: Vec<ObjectId> = state.players[1].library.iter().copied().collect();
+    assert_eq!(library.len(), 4);
+    let untouched: Vec<ObjectId> = below.iter().rev().copied().collect();
+    assert_eq!(
+        &library[..2],
+        &untouched[..],
+        "untouched cards are now on top"
+    );
+    let mut bottom = library[2..].to_vec();
+    bottom.sort();
+    let mut pile = vec![giant, sorcery];
+    pile.sort();
+    assert_eq!(bottom, pile, "the revealed pile is on the bottom");
+    assert_eq!(state.players[2].library.front(), Some(&p2_top));
+    assert!(state.players[1].hand.iter().all(|id| *id != giant));
+}
