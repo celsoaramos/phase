@@ -30,8 +30,8 @@
    "trechos": [
     "When this creature enters, you may exile up to three other target creatures from the battlefield and/or creature cards from graveyards."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "\"and/or creature cards from graveyards\" volta a valer: até três alvos entre criaturas no campo e cartas de criatura nos cemitérios; teste com 3 jogadores"
   },
   {
    "carta": "Citadel Siege",
@@ -68,8 +68,8 @@
    "trechos": [
     "{1}{R}, {T}, Sacrifice this creature: Cast any number of cards exiled with this creature without paying their mana costs."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "conjura qualquer número de cartas exiladas com ela, mesmo depois de sacrificada; teste com 3 jogadores, carta exilada por outra fonte fica"
   },
   {
    "carta": "Murkfiend Liege",
@@ -187,8 +187,8 @@
    "trechos": [
     "Whenever Rankle deals combat damage to a player, choose any number —"
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "\"choose any number\" aceita escolher nenhum modo (CR 700.2); teste com 3 jogadores"
   },
   {
    "carta": "Sunforger",
@@ -223,8 +223,8 @@
    "trechos": [
     "Return each creature with power of the chosen quality to its owner's hand."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "\"with power of the chosen quality\" some: falta um predicado de paridade de poder no filtro"
   },
   {
    "carta": "Ghastly Conscription",
@@ -260,8 +260,8 @@
    "trechos": [
     "{1}, {T}: Copy target activated or triggered ability you control from a colorless source."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "copia só habilidade sua de fonte incolor; teste com 3 jogadores, habilidade de fonte colorida não é alvo"
   },
   {
    "carta": "Armored Skyhunter",
@@ -269,8 +269,8 @@
    "trechos": [
     "Put the rest of those cards on the bottom of your library in a random order."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "anexa o Equipamento e o resto vai ao fundo em ordem aleatória; teste com 3 jogadores"
   },
   {
    "carta": "Azure Fleet Admiral",
@@ -278,8 +278,8 @@
    "trechos": [
     "This creature can't be blocked by creatures the monarch controls."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "\"can't be blocked by creatures the monarch controls\" lê o monarca; teste com 3 jogadores, criatura de quem não é monarca bloqueia"
   },
   {
    "carta": "Bag of Devouring",
@@ -287,8 +287,8 @@
    "trechos": [
     "Return up to X cards from among cards exiled with this artifact to their owners' hands, where X is the result."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "\"from among cards exiled with this artifact\" vira qualquer carta no exílio"
   },
   {
    "carta": "Bane of Bala Ged",
@@ -372,8 +372,8 @@
     "Put the rest on the bottom of your library in a random order.",
     "[−3]: Exile target creature or enchantment you don't control until target enchantment you control leaves the battlefield."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "o −3 perde o segundo alvo e a duração \"until target enchantment you control leaves the battlefield\" (exílio preso a outra permanente)"
   },
   {
    "carta": "Captain Kirk, Boldly Going",
@@ -392,8 +392,8 @@
     "return any number of Aura cards that were attached to it from your graveyard to the battlefield attached to target creature",
     "then attach any number of Equipment that were attached to it to that creature."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "as Auras voltam de qualquer origem (sem \"that were attached to it\") e os Equipamentos são lidos como presos à Cass, não à criatura que morreu"
   },
   {
    "carta": "Cavalier of Thorns",
@@ -401,8 +401,8 @@
    "trechos": [
     "Put a land card from among them onto the battlefield and the rest into your graveyard."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "o terreno revelado é posto no campo (sem opção de recusar); teste com 3 jogadores"
   },
   {
    "carta": "Chaos Mutation",
@@ -419,8 +419,8 @@
    "trechos": [
     "Blade Beam — {1} — Destroy any number of target tapped creatures with different controllers."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "Blade Beam exige alvos de controladores diferentes; teste com 3 jogadores, dois alvos do mesmo controlador recusados"
   },
   {
    "carta": "Desert Warfare",
@@ -437,8 +437,8 @@
    "trechos": [
     "Whenever you cast a noncreature spell you don't own, create two tapped Treasure tokens."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "o gatilho lê \"noncreature\" e \"you don't own\" juntos; teste com 3 jogadores, mágica de criatura alheia não dispara"
   },
   {
    "carta": "Dragonhawk, Fate's Tempest",
@@ -446,8 +446,8 @@
    "trechos": [
     "At the beginning of your next end step, Dragonhawk deals 2 damage to each opponent for each of those cards that are still exiled."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "dano igual às cartas ainda exiladas; teste com 3 jogadores"
   },
   {
    "carta": "Empty the Laboratory",
@@ -456,8 +456,8 @@
     "then reveal cards from the top of your library until you reveal a number of Zombie creature cards equal to the number of Zombies sacrificed this way.",
     "Put those cards onto the battlefield and the rest on the bottom of your library in a random order."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "revela até achar tantos Zumbis quanto os sacrificados; teste com 3 jogadores"
   },
   {
    "carta": "Ethereal Forager",
@@ -465,8 +465,8 @@
    "trechos": [
     "Whenever this creature attacks, you may return an instant or sorcery card exiled with this creature to its owner's hand."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "\"exiled with this creature\" vale para mágica instantânea e feitiço; teste com 3 jogadores, carta exilada por outra fonte fica"
   },
   {
    "carta": "Experimental Augury",
@@ -483,8 +483,8 @@
    "trechos": [
     "Then exile all other tokens created with this creature."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "\"tokens created with this creature\": o objeto não registra a fonte que o criou; precisa de campo novo e filtro"
   },
   {
    "carta": "Felix Five-Boots",
@@ -501,8 +501,8 @@
    "trechos": [
     "Whenever this creature deals combat damage to a player, you may return to your hand all creature cards that were put into your graveyard from the battlefield this turn."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "devolve cartas de criatura postas no cemitério vindas do campo neste turno; teste com 3 jogadores, carta descartada fica"
   },
   {
    "carta": "Foreboding Steamboat",
@@ -528,8 +528,8 @@
    "trechos": [
     "Put an artifact card revealed this way into your hand and the rest into your graveyard."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "fica com um artefato revelado e o resto vai ao cemitério; teste com 3 jogadores"
   },
   {
    "carta": "Gollum, Obsessed Stalker",
@@ -537,8 +537,8 @@
    "trechos": [
     "At the beginning of your end step, each opponent dealt combat damage this game by a creature named Gollum, Obsessed Stalker loses life equal to the amount of life you gained this turn."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "\"dealt combat damage this game by a creature named Gollum\" some: falta histórico de dano de combate por nome no jogo"
   },
   {
    "carta": "Gonti, Canny Acquisitor",
@@ -547,8 +547,8 @@
     "Spells you cast but don't own cost {1} less to cast.",
     "Whenever one or more creatures you control deal combat damage to a player, look at the top card of that player's library, then exile it face down."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "reduz só mágicas que você conjura e não possui; teste com 3 jogadores"
   },
   {
    "carta": "Green Slime",
@@ -565,8 +565,8 @@
    "trechos": [
     "Whenever this creature attacks, exile up to one card of each card type from defending player's graveyard."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "exila até uma carta de cada tipo do cemitério do jogador defensor; teste com 3 jogadores, cemitério de outro jogador fica"
   },
   {
    "carta": "Gyrus, Waker of Corpses",
@@ -585,8 +585,8 @@
     "You may play lands from among cards exiled with this enchantment.",
     "You can't cast more than one spell this way each turn."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "pode jogar terrenos e conjurar mágicas dentre as exiladas; teste com 3 jogadores"
   },
   {
    "carta": "Herald of Amity",
@@ -603,8 +603,8 @@
    "trechos": [
     "and it has \"When this token leaves the battlefield, return the exiled card to its owner's graveyard.\""
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "o gatilho concedido à ficha precisa ligar a carta exilada pelo gatilho pai (CR 607); o conjunto rastreado não persiste até lá"
   },
   {
    "carta": "Hunting Wilds",
@@ -613,8 +613,8 @@
     "If this spell was kicked, untap all Forests put onto the battlefield this way.",
     "They become 3/3 green creatures with haste that are still lands."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "só com o kicker as Florestas achadas viram criaturas e desviram; teste com 3 jogadores, sem kicker como controle"
   },
   {
    "carta": "Indulge // Excess",
@@ -631,8 +631,8 @@
    "trechos": [
     "Destroy each creature that isn't all colors."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "destrói cada criatura que não é de todas as cores; teste com 3 jogadores, criatura pentacolor fica"
   },
   {
    "carta": "Jolene, the Plunder Queen",
@@ -640,8 +640,8 @@
    "trechos": [
     "Whenever a player attacks one or more of your opponents, that attacking player creates a Treasure token."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "o gatilho só vale quando um jogador ataca um ou mais dos seus oponentes; teste com 3 jogadores"
   },
   {
    "carta": "Krang, the All-Powerful",
@@ -667,8 +667,8 @@
    "trechos": [
     "Put the rest on the bottom in a random order."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "o resto vai para o fundo em ordem aleatória; teste com 3 jogadores, criatura de valor de mana alto não é oferecida"
   },
   {
    "carta": "Midnight Arsonist",
@@ -676,8 +676,8 @@
    "trechos": [
     "When this creature enters, destroy up to X target artifacts without mana abilities, where X is the number of Vampires you control."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "destrói só artefatos sem habilidades de mana; teste com 3 jogadores, artefato de mana fica"
   },
   {
    "carta": "Mirko, Obsessive Theorist",
@@ -685,8 +685,8 @@
    "trechos": [
     "At the beginning of your end step, you may return target creature card with power less than Mirko's from your graveyard to the battlefield with a finality counter on it."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "o alvo do cemitério exige poder menor que o do Mirko; teste com 3 jogadores"
   },
   {
    "carta": "Monastery Siege",
@@ -694,8 +694,8 @@
    "trechos": [
     "Dragons — Spells your opponents cast that target you or a permanent you control cost {2} more to cast."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "Dragons encarece só mágica de oponente que mira você ou permanente sua; teste com 3 jogadores"
   },
   {
    "carta": "Nascent Metamorph",
@@ -704,8 +704,8 @@
     "Whenever this creature attacks or blocks, target opponent reveals cards from the top of their library until they reveal a creature card.",
     "Then that player puts all cards revealed this way on the bottom of their library in a random order."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "vira cópia da criatura onde a revelação parou e as reveladas vão ao fundo; teste com 3 jogadores"
   },
   {
    "carta": "Neriv, Crackling Vanguard",
@@ -731,8 +731,8 @@
    "trechos": [
     "{1}, Exile two creature cards from a single graveyard:"
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "o custo exila duas criaturas de qualquer cemitério; o custo de exílio não tem restrição de grupo (\"from a single graveyard\")"
   },
   {
    "carta": "On Wings of Gold",
@@ -740,8 +740,8 @@
    "trechos": [
     "Creatures you control that are Zombies and/or tokens get +1/+1 and have flying."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "\"that are Zombies and/or tokens\" mantém as duas pernas; teste com 3 jogadores, criatura sem nenhuma das duas não ganha"
   },
   {
    "carta": "One with the Multiverse",
@@ -749,8 +749,8 @@
    "trechos": [
     "Once during each of your turns, you may cast a spell from your hand or the top of your library without paying its mana cost."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "a conjuração grátis só percorre a mão; \"or the top of your library\" precisa de origem mão-ou-topo no fluxo inteiro"
   },
   {
    "carta": "Panoptic Projektor",
@@ -768,8 +768,8 @@
    "trechos": [
     "Whenever a player casts a spell of the chosen color, you may gain 1 life."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "o gatilho só conta mágica da cor escolhida; teste com 3 jogadores, outra cor não dá vida"
   },
   {
    "carta": "Phyrexian Revoker",
@@ -777,8 +777,8 @@
    "trechos": [
     "As this creature enters, choose a nonland card name."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "a escolha de nome não carrega \"nonland\" (CR 201.4a)"
   },
   {
    "carta": "Plargg, Dean of Chaos // Augusta, Dean of Order",
@@ -787,8 +787,8 @@
     "{4}{R}, {T}: Reveal cards from the top of your library until you reveal a nonlegendary, nonland card with mana value 3 or less.",
     "Put all revealed cards not cast this way on the bottom of your library in a random order."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "pode conjurar a carta onde a revelação parou e as não conjuradas vão ao fundo em ordem aleatória; teste com 3 jogadores"
   },
   {
    "carta": "Port Razer",
@@ -814,8 +814,8 @@
    "trechos": [
     "When this creature enters, you may search your library for a basic Forest or Island card, put it onto the battlefield, then shuffle."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "\"basic Forest and/or Island\" exige básica nas duas pernas; teste com 3 jogadores"
   },
   {
    "carta": "Raffine's Guidance",
@@ -895,8 +895,8 @@
    "trechos": [
     "Then Snort deals 5 damage to each opponent who discarded their hand this way."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "dano só em cada oponente que descartou a mão; teste com 3 jogadores, quem recusou não leva"
   },
   {
    "carta": "Spellbinding Soprano",
@@ -913,8 +913,8 @@
    "trechos": [
     "At the beginning of your end step, if you gained life this turn, you may cast this creature from your graveyard."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "o gatilho funciona do cemitério e conjura a própria carta; teste com 3 jogadores"
   },
   {
    "carta": "Sudden Demise",
@@ -922,8 +922,8 @@
    "trechos": [
     "Sudden Demise deals X damage to each creature of the chosen color."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "dano só nas criaturas da cor escolhida; teste com 3 jogadores, outra cor não leva"
   },
   {
    "carta": "Summon: Good King Mog XII",
@@ -1013,8 +1013,8 @@
     "III — Reveal up to five nonland cards from your hand.",
     "For each of those cards that has the same mana value as another card revealed this way, create a Treasure token."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "\"up to five nonland cards\" e \"same mana value as another card revealed this way\" somem"
   },
   {
    "carta": "Velomachus Lorehold",
@@ -1023,8 +1023,8 @@
     "You may cast an instant or sorcery spell with mana value less than or equal to Velomachus Lorehold's power from among them without paying its mana cost.",
     "Put the rest on the bottom of your library in a random order."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "conjura dentre as sete e o resto vai ao fundo; teste com 3 jogadores"
   },
   {
    "carta": "Vivien, Champion of the Wilds",
@@ -1090,8 +1090,8 @@
    "trechos": [
     "Choose X. You may choose the same mode more than once."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "\"Choose X\" exige anunciar X antes dos modos (CR 601.2b); o fluxo de conjuração escolhe os modos antes do X, então a contagem de modos sairia 0"
   },
   {
    "carta": "Lonis, Cryptozoologist",
@@ -1101,8 +1101,8 @@
     "You may put a nonland permanent card with mana value X or less from among them onto the battlefield under your control.",
     "That player puts the rest on the bottom of their library in a random order."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "defeito",
+   "nota": "a escavação não guarda quem controla a carta que entra (\"onto the battlefield under your control\" com a revelação de outro jogador); o parser agora deixa a lacuna honesta (dig_from_among_entry_control). Precisa de campo de controle de entrada no Dig, com mudança de protocolo"
   },
   {
    "carta": "Showdown of the Skalds",
@@ -1147,8 +1147,8 @@
     "Your opponents can't cast spells with even mana values.",
     "Your opponents can't block with creatures with even mana values."
    ],
-   "resultado": "pendente",
-   "nota": ""
+   "resultado": "corrigida",
+   "nota": "os oponentes não bloqueiam com criaturas de valor de mana par; teste com 3 jogadores, ímpar bloqueia"
   }
  ]
 }
