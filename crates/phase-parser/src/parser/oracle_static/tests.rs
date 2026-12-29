@@ -35904,21 +35904,19 @@ fn top_of_library_cast_permission_once_per_turn_disjunctive() {
     assert_historic_land_or_card_disjunction(&affected);
 }
 
-/// CR 207.2c + CR 601.1a + CR 603.12: The Fourth Doctor — the full card must
-/// parse with no Unimplemented ability, the look-at-top static, the
-/// once-per-turn disjunctive top-of-library permission, and exactly one
-/// `TriggerMode::Unknown` gap marker for the reflexive "When you do" rider.
+/// CR 207.2c + CR 601.1a + CR 607.2h: The Fourth Doctor — the full card must
+/// parse with no Unimplemented ability, the look-at-top static, and the
+/// once-per-turn disjunctive top-of-library permission carrying its linked
+/// "When you do" trigger.
 ///
-/// The rider is deferred (honest unsupported gap) rather than emitted as a
-/// rules-incorrect `PlayCard` trigger: a global PlayCard trigger cannot
-/// distinguish which permission authorized each play (CR 603.12 provenance
-/// limitation), so it would fire even when a different top-of-library
-/// permission authorized the play. The Unknown trigger keeps the gap visible
-/// in coverage until the casting/land-play pipeline gains provenance tracking.
+/// The trigger rides on the permission rather than standing as a global
+/// `PlayCard` trigger: a global trigger cannot tell which permission
+/// authorized a play, so it would fire even when a different top-of-library
+/// permission did. The engine queues the rider where a play spends this
+/// permission.
 #[test]
 fn the_fourth_doctor_full_card_parse() {
     use crate::parser::oracle::parse_oracle_text;
-    use crate::types::triggers::TriggerMode;
 
     let text = "You may look at the top card of your library any time.\n\
                 Would You Like A...? — Once each turn, you may play a historic land or cast a \
@@ -35963,11 +35961,17 @@ fn the_fourth_doctor_full_card_parse() {
             play_mode,
             frequency,
             alt_cost,
+            when_used,
             ..
         } => {
             assert_eq!(*play_mode, CardPlayMode::Play);
             assert_eq!(*frequency, CastFrequency::OncePerTurn);
             assert!(alt_cost.is_none());
+            let rider = when_used.as_deref().expect("linked When you do trigger");
+            assert!(
+                matches!(&*rider.effect, Effect::Token { name, .. } if name == "Food"),
+                "expected a Food token rider, got {rider:?}"
+            );
         }
         other => panic!("expected TopOfLibraryCastPermission, got {other:?}"),
     }
@@ -35977,21 +35981,11 @@ fn the_fourth_doctor_full_card_parse() {
         .expect("permission affected set");
     assert_historic_land_or_card_disjunction(&affected);
 
-    // The reflexive "When you do" rider is an honest TriggerMode::Unknown gap —
-    // the rider cannot be correctly scoped until the engine records permission
-    // provenance (CR 603.12). Coverage will show this gap; a follow-up can
-    // promote it to a real trigger once the provenance seam exists.
-    assert_eq!(
-        parsed.triggers.len(),
-        1,
-        "expected exactly one trigger (Unknown gap marker for rider), got {:?}",
-        parsed.triggers
-    );
-    let trigger = &parsed.triggers[0];
+    // The rider rides on the permission, so no separate trigger remains.
     assert!(
-        matches!(trigger.mode, TriggerMode::Unknown(_)),
-        "expected TriggerMode::Unknown (deferred rider gap), got {:?}",
-        trigger.mode
+        parsed.triggers.is_empty(),
+        "expected no separate trigger, got {:?}",
+        parsed.triggers
     );
 }
 
@@ -39267,6 +39261,7 @@ fn top_of_library_frequency_display_roundtrip() {
         alt_cost: None,
         enters_modifications: Default::default(),
         enters_with_counter: None,
+        when_used: None,
     };
     let once = StaticMode::TopOfLibraryCastPermission {
         library: crate::types::ability::ControllerRef::You,
@@ -39276,6 +39271,7 @@ fn top_of_library_frequency_display_roundtrip() {
         alt_cost: None,
         enters_modifications: Default::default(),
         enters_with_counter: None,
+        when_used: None,
     };
     // Unlimited keeps the historical compact form (no freq= segment).
     assert_eq!(unlimited.to_string(), "TopOfLibraryCastPermission(Cast)");
@@ -39504,6 +39500,7 @@ fn top_of_library_gains_rider_serde_round_trip() {
             duration: Some(Box::new(Duration::UntilEndOfTurn)),
         },
         enters_with_counter: None,
+        when_used: None,
     };
     let encoded = serde_json::to_value(&with_rider).unwrap();
     assert_eq!(
@@ -39519,6 +39516,7 @@ fn top_of_library_gains_rider_serde_round_trip() {
         alt_cost: None,
         enters_modifications: Default::default(),
         enters_with_counter: None,
+        when_used: None,
     };
     let encoded = serde_json::to_value(&without_rider).unwrap();
     // Reach guard: the variant payload object is where the key would live.

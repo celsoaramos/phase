@@ -1383,6 +1383,7 @@ fn self_departure(id: u64, co: &[u64]) -> Option<GameEvent> {
         record: Box::new(ZoneChangeRecord {
             co_departed: co.iter().map(|&x| ObjectId(x)).collect(),
             instruction_lead: None,
+            cause: None,
             ..ZoneChangeRecord::test_minimal(ObjectId(id), Some(Zone::Battlefield), Zone::Graveyard)
         }),
     })

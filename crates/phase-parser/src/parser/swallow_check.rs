@@ -1409,7 +1409,7 @@ fn def_tree_has_optional(def: &AbilityDefinition) -> bool {
     // action, so the "you may" in the text is accounted for.
     if matches!(
         def.repeat_until,
-        Some(crate::types::ability::RepeatContinuation::ControllerChoice)
+        Some(crate::types::ability::RepeatContinuation::PlayerChoice { .. })
     ) {
         return true;
     }
@@ -11979,7 +11979,7 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
     #[test]
     fn optional_you_may_accepts_repeat_this_process() {
         // CR 107.1c: "You may repeat this process any number of times" is
-        // captured as `repeat_until: ControllerChoice` on the root ability —
+        // captured as `repeat_until: PlayerChoice` on the root ability —
         // a controller decision, not a swallowed optional effect.
         let parsed = parse(
             "Reveal the top card of your library and put that card into your \

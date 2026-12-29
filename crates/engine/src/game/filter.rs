@@ -3984,6 +3984,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
@@ -4008,6 +4009,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -8550,6 +8552,7 @@ fn matches_target_filter_on_lki_snapshot_with_incarnation(
         co_departed: Vec::new(),
         co_entered: Vec::new(),
         instruction_lead: None,
+        cause: None,
         attached_to: None,
         entered_incarnation,
         turn_zone_change_index: 0,
@@ -31243,6 +31246,7 @@ mod tests {
             co_departed: Vec::new(),
             co_entered: Vec::new(),
             instruction_lead: None,
+            cause: None,
             attached_to: None,
             entered_incarnation: None,
             turn_zone_change_index: 0,

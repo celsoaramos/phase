@@ -2254,6 +2254,11 @@ fn parse_target_with_referent<'a>(
         "those tokens",
         "those auras",
         "the revealed cards",
+        // CR 701.20e + CR 608.2c: the cards an earlier look in this resolution
+        // showed the player (Lim-Dûl's Vault: "put the last cards you looked at
+        // this way on top in any order").
+        "the last cards you looked at this way",
+        "the cards you looked at this way",
         // CR 603.7 + CR 707.12: "those exiled cards" / "the copies" — the cards a
         // prior clause (or, for Baron Helmut Zemo's Boast, the activation COST)
         // exiled and published into the tracked set. Ordered before "those cards"
@@ -5391,6 +5396,12 @@ fn parse_type_phrase_folding_unbound<'a>(
         parse_mana_value_suffix_with_referent(&lower[pos..], ctx, referent, &mut properties)
     {
         let prop = rebind_that_player_population(prop, &controller, &lower[pos..pos + consumed]);
+        // CR 109.5: "a creature with the greatest power among creatures that
+        // player controls" ranks that player's creatures, so the creature it
+        // names is one of them.
+        if controller.is_none() {
+            controller = superlative_member_controller(&prop);
+        }
         properties.push(prop);
         pos += consumed;
     }
@@ -5413,6 +5424,12 @@ fn parse_type_phrase_folding_unbound<'a>(
     // Check "with power N or less/greater" suffix
     if let Some((prop, consumed)) = parse_power_suffix(&lower[pos..], ctx, &mut properties) {
         let prop = rebind_that_player_population(prop, &controller, &lower[pos..pos + consumed]);
+        // CR 109.5: "a creature with the greatest power among creatures that
+        // player controls" ranks that player's creatures, so the creature it
+        // names is one of them.
+        if controller.is_none() {
+            controller = superlative_member_controller(&prop);
+        }
         properties.push(prop);
         pos += consumed;
     }
@@ -6111,6 +6128,12 @@ fn parse_type_phrase_folding_unbound<'a>(
         parse_mana_value_suffix_with_referent(&lower[pos..], ctx, referent, &mut properties)
     {
         let prop = rebind_that_player_population(prop, &controller, &lower[pos..pos + consumed]);
+        // CR 109.5: "a creature with the greatest power among creatures that
+        // player controls" ranks that player's creatures, so the creature it
+        // names is one of them.
+        if controller.is_none() {
+            controller = superlative_member_controller(&prop);
+        }
         properties.push(prop);
         pos += consumed;
     }
@@ -6124,6 +6147,12 @@ fn parse_type_phrase_folding_unbound<'a>(
     // qualifier reaches the target filter instead of being left behind.
     if let Some((prop, consumed)) = parse_power_suffix(&lower[pos..], ctx, &mut properties) {
         let prop = rebind_that_player_population(prop, &controller, &lower[pos..pos + consumed]);
+        // CR 109.5: "a creature with the greatest power among creatures that
+        // player controls" ranks that player's creatures, so the creature it
+        // names is one of them.
+        if controller.is_none() {
+            controller = superlative_member_controller(&prop);
+        }
         properties.push(prop);
         pos += consumed;
     }
@@ -10179,6 +10208,43 @@ fn prior_declared_target_relative_pt(
         comparator,
         value: QuantityExpr::Ref { qty },
     })
+}
+
+/// CR 109.5: the controller of the population a superlative qualifier ranks
+/// ("with the greatest power among creatures that player controls"), when the
+/// qualified object must be a member of it: an equality against the greatest
+/// or least value of a population of objects with a named controller.
+fn superlative_member_controller(prop: &FilterProp) -> Option<ControllerRef> {
+    let value = match prop {
+        FilterProp::PtComparison {
+            comparator: Comparator::EQ,
+            value,
+            ..
+        }
+        | FilterProp::Cmc {
+            comparator: Comparator::EQ,
+            value,
+        } => value,
+        _ => return None,
+    };
+    let QuantityExpr::Ref {
+        qty: QuantityRef::PropertyAggregate(aggregate),
+    } = value
+    else {
+        return None;
+    };
+    if !matches!(
+        aggregate.function(),
+        AggregateFunction::Max | AggregateFunction::Min
+    ) {
+        return None;
+    }
+    match aggregate.source() {
+        CardTypeSetSource::Objects {
+            filter: TargetFilter::Typed(typed),
+        } => typed.controller.clone(),
+        _ => None,
+    }
 }
 
 /// CR 608.2c: "a creature an opponent controls with the greatest power among
@@ -16887,6 +16953,38 @@ mod tests {
     use crate::types::ability::{PtStat, PtValueScope};
     use crate::types::counter::CounterType;
     use crate::types::keywords::Keyword;
+
+    /// CR 109.5: "a creature with the greatest power among creatures that
+    /// player controls" names one of that player's creatures, so the head
+    /// takes the ranked population's controller; a strict comparison does not.
+    #[test]
+    fn superlative_member_inherits_the_ranked_population_controller() {
+        for text in [
+            "Each opponent exiles a creature with the greatest power among creatures they control.",
+            "Each opponent exiles a creature with the greatest power among creatures that player controls.",
+        ] {
+            let def =
+                crate::parser::oracle_effect::parse_effect_chain(
+                    text,
+                    crate::types::ability::AbilityKind::Spell,
+                );
+            let crate::types::ability::Effect::ChangeZone {
+                target: TargetFilter::Typed(typed),
+                ..
+            } = &*def.effect
+            else {
+                panic!("expected a typed exile, got {:?}", def.effect);
+            };
+            assert_eq!(typed.controller, Some(ControllerRef::ScopedPlayer), "{text}");
+        }
+        let (filter, _) = parse_target(
+            "a creature with power greater than the greatest power among creatures you control",
+        );
+        let TargetFilter::Typed(typed) = filter else {
+            panic!("expected a typed filter, got {filter:?}");
+        };
+        assert_eq!(typed.controller, None);
+    }
 
     /// CR 400.1: "cards" directly qualified by a zone phrase names that zone's
     /// population. The zone phrase grammar is `parse_zone_phrase_entry`'s, so

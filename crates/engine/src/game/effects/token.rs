@@ -2062,6 +2062,7 @@ fn apply_create_token_batch(
                 entry_choices: Vec::new(),
                 resulting_next_object_id: state.next_object_id,
                 entry_zone: redirected_to,
+                zone_change_cause: crate::game::zones::current_zone_change_cause(state),
                 cause,
             };
             state
@@ -2461,6 +2462,8 @@ pub fn apply_resolved_token_creation(
     // incarnation from the birth occurrence — replay's reconstructed record
     // must equal the live one field for field.
     entry_record.entered_incarnation = state.objects.get(&object_id).map(|obj| obj.incarnation);
+    // CR 609.1: the live birth recorded the creating instruction's cause.
+    entry_record.cause = command.zone_change_cause;
     crate::game::restrictions::record_zone_change(state, &mut entry_record);
     // CR 111.1: replay must not hand the same id out again to a later allocation.
     state.next_object_id = state.next_object_id.max(command.resulting_next_object_id);
@@ -3329,6 +3332,7 @@ pub(crate) fn commit_liminal_token_entry_with_replacement_state(
             // one past this id when it drew it, however many were drawn since.
             resulting_next_object_id: entry_ref.0 + 1,
             entry_zone: redirected_to,
+            zone_change_cause: crate::game::zones::current_zone_change_cause(state),
             cause: state.current_or_begin_rules_execution_node(),
         }
     });

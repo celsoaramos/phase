@@ -265,13 +265,17 @@ fn blocked_cards_keep_their_gaps() {
         ),
         Vec::<String>::new()
     );
-    assert!(!gaps(
-        "Aminatou, the Fateshifter",
-        &[],
-        &["Planeswalker", "Aminatou"],
-        AMINATOU
-    )
-    .is_empty());
+    // Fork 29/12/2026: Aminatou's −6 reads "the next player in the chosen
+    // direction" as each permanent's recipient, so it reports no gap.
+    assert_eq!(
+        gaps(
+            "Aminatou, the Fateshifter",
+            &[],
+            &["Planeswalker", "Aminatou"],
+            AMINATOU
+        ),
+        Vec::<String>::new()
+    );
     // Fork: v0.145 reads Auntie Ool (ward—blight and the -1/-1 counter
     // trigger), so it left this list.
 }

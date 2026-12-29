@@ -1340,6 +1340,31 @@ fn parse_noted_number_ref(input: &str) -> OracleResult<'_, QuantityRef> {
     value(QuantityRef::NotedNumber, tag("the noted number")).parse(input)
 }
 
+/// CR 607.2e: "the greatest number noted for it this turn" (Bell Borca,
+/// Spectral Sergeant) — the numbers the source's linked noting ability noted
+/// for it this turn, reduced by the superlative.
+fn parse_noted_for_source_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = tag("the ").parse(input)?;
+    let (rest, function) = alt((
+        value(
+            AggregateFunction::Max,
+            alt((tag("greatest"), tag("highest"), tag("largest"))),
+        ),
+        value(
+            AggregateFunction::Min,
+            alt((tag("least"), tag("lowest"), tag("smallest"))),
+        ),
+    ))
+    .parse(rest)?;
+    let (rest, _) = (
+        tag(" number noted for "),
+        alt((tag("it"), tag("~"))),
+        tag(" this turn"),
+    )
+        .parse(rest)?;
+    Ok((rest, QuantityRef::NotedForSourceThisTurn { function }))
+}
+
 /// CR 608.2c: The amount of energy paid in the immediately preceding
 /// resolution-time payment, because resolving instructions follow their written
 /// order.
@@ -1591,6 +1616,7 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             parse_chosen_number_ref,
             parse_life_paid_as_entered_ref,
             parse_noted_number_ref,
+            parse_noted_for_source_ref,
             parse_paid_energy_this_way_ref,
             parse_energy_you_have_ref,
             parse_intensity_ref,
@@ -2641,18 +2667,28 @@ fn parse_this_way_anaphor(input: &str) -> OracleResult<'_, Option<TargetFilter>>
     // clause (Flesh: "where X is the power of the card you exiled") names the
     // same chain set as "the card exiled this way". The ability's controller is
     // the only exiler, so no member restriction applies (the exiled card may
-    // be an opponent's). Anything after it ("… exiled with ~") is another
-    // referent, so the clause must end here.
-    if let Ok((rest, _)) = (
+    // be an opponent's). CR 109.5: "the creature they exiled" under a
+    // per-player instruction (Olórin's Searing Light: "deals damage to each
+    // opponent equal to the power of the creature they exiled") names the
+    // iterated player's own member of that set. Anything after it ("… exiled
+    // with ~") is another referent, so the clause must end here.
+    if let Ok((rest, (_, _, _, agent, _, _))) = (
         opt(tag::<_, _, OracleError<'_>>("the ")),
         parse_tracked_set_noun,
-        tag(" you "),
+        tag(" "),
+        parse_this_way_agent,
         parse_this_way_participle,
         peek(alt((eof, tag("."), tag(",")))),
     )
         .parse(input)
     {
-        return Ok((rest, None));
+        let filter = match agent {
+            ControllerRef::ScopedPlayer => Some(TargetFilter::Typed(
+                TypedFilter::card().controller(ControllerRef::ScopedPlayer),
+            )),
+            _ => None,
+        };
+        return Ok((rest, filter));
     }
     let (rest, (_, _, _, agent, _, _)) = (
         opt(tag("the ")),
@@ -5263,14 +5299,7 @@ fn parse_exile_link_self_ref(input: &str) -> OracleResult<'_, &str> {
 /// CR 608.2c + CR 205.2a: "\<verb\> this way" → the cause-filtered chain tracked
 /// set. Called with the shared `cards ` prefix already consumed.
 fn parse_tracked_set_this_way_source(input: &str) -> OracleResult<'_, CardTypeSetSource> {
-    let (rest, cause) = alt((
-        value(ThisWayCause::Discarded, tag("discarded")),
-        value(ThisWayCause::Exiled, tag("exiled")),
-        value(ThisWayCause::Milled, tag("milled")),
-        value(ThisWayCause::Destroyed, tag("destroyed")),
-        value(ThisWayCause::Sacrificed, tag("sacrificed")),
-    ))
-    .parse(input)?;
+    let (rest, cause) = parse_this_way_cause_participle(input)?;
     let (rest, _) = tag(" this way").parse(rest)?;
     Ok((
         rest,
@@ -5280,6 +5309,19 @@ fn parse_tracked_set_this_way_source(input: &str) -> OracleResult<'_, CardTypeSe
             filter: None,
         },
     ))
+}
+
+/// CR 608.2c: the participle naming how the members of a chain set got there
+/// ("discarded", "exiled", ...) — the cause a "this way" reference reads.
+pub(crate) fn parse_this_way_cause_participle(input: &str) -> OracleResult<'_, ThisWayCause> {
+    alt((
+        value(ThisWayCause::Discarded, tag("discarded")),
+        value(ThisWayCause::Exiled, tag("exiled")),
+        value(ThisWayCause::Milled, tag("milled")),
+        value(ThisWayCause::Destroyed, tag("destroyed")),
+        value(ThisWayCause::Sacrificed, tag("sacrificed")),
+    ))
+    .parse(input)
 }
 
 /// CR 608.2c: "of the <participle> cards" — a definite reference to the cards
@@ -20306,6 +20348,34 @@ mod tests {
             !matches!(continued, Ok((rest, None)) if rest.starts_with(" with")),
             "a continued referent must not be read as the bare chain set: {continued:?}"
         );
+    }
+
+    /// CR 608.2c + CR 109.5: "they" in the bare relative clause names the
+    /// iterated player's own member of the chain set ("the power of the
+    /// creature they exiled"); "you" keeps the unrestricted set.
+    #[test]
+    fn tracked_set_anaphor_bare_they_relative_clause_names_the_scoped_member() {
+        let (rest, q) = parse_quantity_ref("the power of the creature they exiled")
+            .expect("the bare relative clause must bind");
+        assert_eq!(rest, "");
+        let QuantityRef::PropertyAggregate(aggregate) = q else {
+            panic!("expected a ChainSet aggregate, got {q:?}");
+        };
+        assert_eq!(aggregate.property(), ObjectProperty::Power);
+        assert_eq!(
+            aggregate.source(),
+            &CardTypeSetSource::TrackedSet {
+                set: crate::types::ability::TrackedAnaphorSource::ChainSet,
+                caused_by: None,
+                filter: Some(TargetFilter::Typed(
+                    TypedFilter::card().controller(ControllerRef::ScopedPlayer)
+                )),
+            }
+        );
+        assert!(matches!(
+            parse_this_way_anaphor("the creature you exiled"),
+            Ok(("", None))
+        ));
     }
 
     /// CR 202.3 + CR 608.2c (issue #1718 — Ovika, Enigma Goliath): the

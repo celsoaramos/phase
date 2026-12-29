@@ -405,6 +405,7 @@ pub(crate) fn effect_offers_choice(e: &Effect) -> bool {
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -863,7 +864,7 @@ pub(crate) fn node_modifiers_offer_choice(a: &ResolvedAbility) -> bool {
     // player choice; while / until-stop predicates are pure re-evaluation.
     if matches!(
         repeat_until,
-        Some(RepeatContinuation::ControllerChoice | RepeatContinuation::AsManyTimesAsChosen)
+        Some(RepeatContinuation::PlayerChoice { .. } | RepeatContinuation::AsManyTimesAsChosen)
     ) {
         return true;
     }
@@ -1972,7 +1973,7 @@ mod tests {
             a.mode_abilities = vec![AbilityDefinition::new(AbilityKind::Spell, Effect::NoOp)]
         });
         push("repeat_until", &|a| {
-            a.repeat_until = Some(RepeatContinuation::ControllerChoice)
+            a.repeat_until = Some(RepeatContinuation::PlayerChoice { decider: None })
         });
         push("modal", &|a| a.modal = Some(ModalChoice::default()));
         // The gate at the top of the classifier is

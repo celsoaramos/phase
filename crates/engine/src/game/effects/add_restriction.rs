@@ -1,6 +1,6 @@
 use crate::types::ability::{
     Effect, EffectError, EffectKind, FilterProp, GameRestriction, PossessionAxis,
-    ProhibitedActivity, ResolvedAbility, RestrictionExpiry, RestrictionPlayerScope,
+    ProhibitedActivity, QuantityExpr, ResolvedAbility, RestrictionExpiry, RestrictionPlayerScope,
     RestrictionScope, TargetFilter, TypedFilter,
 };
 use crate::types::events::GameEvent;
@@ -284,6 +284,21 @@ fn fill_runtime_fields(
         }
     }
 
+    // CR 608.2h + CR 611.2a: "can't cast spells with the same mana value as
+    // that spell until your next turn" (Living Breakthrough) reads the game
+    // once, as the restriction is created; a mana-value comparand that names
+    // an object or a count is fixed to its number now, so the ban neither
+    // follows that object afterwards nor needs its source to stay.
+    if let GameRestriction::ProhibitActivity {
+        activity: ProhibitedActivity::CastSpells {
+            spell_filter: Some(filter),
+        },
+        ..
+    } = restriction
+    {
+        snapshot_mana_value_comparands(filter, state, ability);
+    }
+
     if let GameRestriction::ProhibitActivity {
         activity:
             ProhibitedActivity::Attack {
@@ -460,6 +475,37 @@ fn snapshot_parent_target_name(filter: &mut TargetFilter, name: &str) {
         TargetFilter::Or { filters } | TargetFilter::And { filters } => {
             for filter in filters {
                 snapshot_parent_target_name(filter, name);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// CR 608.2h: Replace every `Cmc` comparand of a stored filter that reads the
+/// game with the number it reads now.
+fn snapshot_mana_value_comparands(
+    filter: &mut TargetFilter,
+    state: &GameState,
+    ability: &ResolvedAbility,
+) {
+    match filter {
+        TargetFilter::Typed(typed) => {
+            for prop in &mut typed.properties {
+                if let FilterProp::Cmc { value, .. } = prop {
+                    if !matches!(value, QuantityExpr::Fixed { .. }) {
+                        *value = QuantityExpr::Fixed {
+                            value: crate::game::quantity::resolve_quantity_with_targets(
+                                state, value, ability,
+                            ),
+                        };
+                    }
+                }
+            }
+        }
+        TargetFilter::Not { filter } => snapshot_mana_value_comparands(filter, state, ability),
+        TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+            for filter in filters {
+                snapshot_mana_value_comparands(filter, state, ability);
             }
         }
         _ => {}

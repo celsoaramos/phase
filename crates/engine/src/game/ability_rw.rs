@@ -2020,7 +2020,7 @@ fn legacy_target_constraint(c: &TargetSelectionConstraint) -> bool {
 fn legacy_repeat_continuation(r: &RepeatContinuation) -> bool {
     match r {
         RepeatContinuation::WhileCondition { condition, .. } => legacy_ability_condition(condition),
-        RepeatContinuation::ControllerChoice
+        RepeatContinuation::PlayerChoice { .. }
         | RepeatContinuation::AsManyTimesAsChosen
         | RepeatContinuation::UntilStopConditions { .. } => false,
     }
@@ -2112,8 +2112,7 @@ fn legacy_trigger_condition(x: &TriggerCondition) -> bool {
         | TriggerCondition::CastVariantPaid { .. }
         | TriggerCondition::CastVariantPaidPersistent { .. }
         | TriggerCondition::ActivatedAbilityIsNonMana
-        | TriggerCondition::LoyaltyCountersRemovedAtLeast { .. }
-        | TriggerCondition::PermanentsSacrificedToActivateAtLeast { .. }
+        | TriggerCondition::PaidToActivateAtLeast { .. }
         | TriggerCondition::FirstTimeObjectTappedThisTurn
         | TriggerCondition::ObjectTappedByAttackDeclaration
         // Both first-time siblings are terminal here: neither carries a legacy
@@ -2418,6 +2417,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. }
@@ -2500,6 +2500,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         // above → true); classified with the newer event-live
         // TimesCostPaidThisResolution twin → false.
         | QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. }
         | QuantityRef::TimesCostPaidThisResolution
         // CR 120.10: newer than the frozen 12 — classified with the event-live
         // twins above → false.
@@ -3449,7 +3450,6 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::DoublePT { target, .. }
         | Effect::DoublePTAll { target, .. }
         | Effect::GainControl { target }
-        | Effect::GainControlAll { target }
         | Effect::MutualGainControlAll { target, .. }
         | Effect::ControlNextTurn { target, .. }
         | Effect::Bounce { target, .. }
@@ -3467,6 +3467,7 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::TargetOnly { target }
         | Effect::Suspect { target, .. }
         | Effect::Unsuspect { target, .. }
+        | Effect::Ungoad { target, .. }
         | Effect::PhaseOut { target }
         | Effect::PhaseIn { target }
         // Both scopes' `target` (announced or population filter) can carry a tag;
@@ -3766,6 +3767,7 @@ fn legacy_effect(x: &Effect) -> bool {
             player_b: target_b,
         } => legacy_target_filter(target_a) || legacy_target_filter(target_b),
         Effect::GiveControl { target, recipient }
+        | Effect::GainControlAll { target, recipient }
         | Effect::CopyTokenBlockingAttacker {
             source_filter: target,
             owner: recipient,
@@ -5341,7 +5343,7 @@ fn rw_modal_choice(m: &ModalChoice) -> RwProfile {
 
 fn rw_repeat_continuation(r: &RepeatContinuation) -> RwProfile {
     match r {
-        RepeatContinuation::ControllerChoice | RepeatContinuation::AsManyTimesAsChosen => {
+        RepeatContinuation::PlayerChoice { .. } | RepeatContinuation::AsManyTimesAsChosen => {
             RwProfile::empty()
         }
         RepeatContinuation::UntilStopConditions {
@@ -6803,7 +6805,10 @@ fn rw_effect(
 
         // ---- Control (SetMembership external) ----
         Effect::GainControl { target: _ }
-        | Effect::GainControlAll { target: _ }
+        | Effect::GainControlAll {
+            target: _,
+            recipient: TargetFilter::Controller,
+        }
         | Effect::MutualGainControlAll { .. }
         | Effect::ExchangeControl {
             target_a: _,
@@ -6820,7 +6825,10 @@ fn rw_effect(
         // ability keyed to its own population members. Both are profiled through
         // the one filter profiler (which also records the member-bound bit), so a
         // same-event group of distinct sources cannot take the auto-order path.
-        Effect::GiveControl { target, recipient } => {
+        // CR 110.2 + CR 613.1b: a mass change whose recipient is read per
+        // object (Aminatou) profiles its recipient like a handoff.
+        Effect::GiveControl { target, recipient }
+        | Effect::GainControlAll { target, recipient } => {
             let mut p = ext_write(StateKind::SetMembership);
             p.writes_membership_external_census.merge(Census::Any);
             p.writes_membership_external_zones.merge(ZoneSpan::Any);
@@ -7097,6 +7105,9 @@ fn rw_effect(
         // event-context ref there retains the batch prompt (CR 603.10a).
         Effect::Goad { target }
         | Effect::GoadAll { target }
+        // CR 701.15a/b: ending a goad changes the same combat requirements a goad
+        // creates, so it is profiled like `Goad` (both scopes alike).
+        | Effect::Ungoad { target, scope: _ }
         // Scope-invariant by design (CR 722.3a): the mass form is a write to each
         // population member, and the `Other` kind conflicts with every read, so
         // both scopes are fail-closed alike.
@@ -7715,6 +7726,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         QuantityRef::TargetControllerCounter { kind: _ } => reads_player_of(StateKind::PlayerLife),
         QuantityRef::Variable { name: _ }
         | QuantityRef::SelfManaValue
+        | QuantityRef::NotedForSourceThisTurn { .. }
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::Devoured { .. } => RwProfile::empty(),
@@ -7912,6 +7924,8 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         // TimesCostPaidThisResolution twin — event-live, NOT a frozen D5 carrier,
         // so no `legacy_batch_prompt` (that would be `legacy_ref()`).
         QuantityRef::EventContextSourceModesChosen => reads_event_live(),
+        // CR 602.2b + CR 603.4: reads the live triggering activation event.
+        QuantityRef::EventContextActivationPayment { .. } => reads_event_live(),
         // CR 120.10: reads the live triggering damage event, like the amount.
         QuantityRef::AntecedentExcessDamage => reads_event_live(),
         // D5 carriers.
@@ -8328,8 +8342,7 @@ fn rw_trigger_condition(x: &TriggerCondition) -> RwProfile {
         | TriggerCondition::CastVariantPaid { .. }
         | TriggerCondition::CastVariantPaidPersistent { .. }
         | TriggerCondition::ActivatedAbilityIsNonMana
-        | TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum: _ }
-        | TriggerCondition::PermanentsSacrificedToActivateAtLeast { minimum: _ }
+        | TriggerCondition::PaidToActivateAtLeast { .. }
         | TriggerCondition::FirstTimeObjectTappedThisTurn
         | TriggerCondition::WasType { .. }
         | TriggerCondition::AttackedThisTurn

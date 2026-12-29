@@ -579,7 +579,7 @@ fn resolved_ability_axes(a: &ResolvedAbility, mode: ScanMode) -> Axes<'_> {
 /// boolean-stop variants read no dynamic resource.
 fn scan_repeat_continuation(r: &RepeatContinuation, mode: ScanMode) -> Axes<'_> {
     match r {
-        RepeatContinuation::ControllerChoice | RepeatContinuation::AsManyTimesAsChosen => {
+        RepeatContinuation::PlayerChoice { .. } | RepeatContinuation::AsManyTimesAsChosen => {
             Axes::NONE
         }
         RepeatContinuation::UntilStopConditions {
@@ -1393,7 +1393,13 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
         }
-        Effect::GainControlAll { target } | Effect::MutualGainControlAll { target, .. } => {
+        Effect::GainControlAll { target, recipient } => {
+            let mut acc = Axes::NONE;
+            acc = acc.or(scan_target_filter(target, target_ctx, mode));
+            acc = acc.or(scan_target_filter(recipient, target_ctx, mode));
+            acc
+        }
+        Effect::MutualGainControlAll { target, .. } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
@@ -2819,6 +2825,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
         }
+        Effect::Ungoad { target, scope: _ } => {
+            let mut acc = Axes::NONE;
+            acc = acc.or(scan_target_filter(target, target_ctx, mode));
+            acc
+        }
         Effect::Detain { target, .. } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
@@ -3835,7 +3846,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_object_scope(scope));
             acc
         }
-        QuantityRef::SelfManaValue => Axes::NONE,
+        QuantityRef::SelfManaValue | QuantityRef::NotedForSourceThisTurn { .. } => Axes::NONE,
         QuantityRef::TimesMutated => Axes::NONE,
         QuantityRef::CrewHistoryCount { .. } | QuantityRef::Devoured { .. } => Axes::NONE,
         QuantityRef::PropertyAggregate(aggregate) => {
@@ -4033,7 +4044,8 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
         },
         // CR 700.2: reads the triggering-spell object (same event axis as
         // EventContextSourceCostX and TimesCostPaidThisResolution).
-        QuantityRef::EventContextSourceModesChosen => Axes {
+        QuantityRef::EventContextSourceModesChosen
+        | QuantityRef::EventContextActivationPayment { .. } => Axes {
             event: true,
             sibling: SiblingReads::None,
             projected: false,
@@ -5803,6 +5815,7 @@ fn scan_trigger_definition(
         origin: _,                 // CR 603.6c source-zone constraint, no filter payload
         destination: _,            // Zone tag
         destination_constraint: _, // CR 700.4 "dies" predicate for LTB forms, no filter
+        caused_by: _,              // CR 609.1 cause controller, no filter payload
     } in zone_change_clauses
     {
         if let Some(f) = clause_card {
@@ -6031,8 +6044,7 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
         }
         TriggerCondition::CastVariantPaidPersistent { variant: _ } => Axes::NONE,
         TriggerCondition::ActivatedAbilityIsNonMana => Axes::NONE,
-        TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum: _ }
-        | TriggerCondition::PermanentsSacrificedToActivateAtLeast { minimum: _ } => Axes {
+        TriggerCondition::PaidToActivateAtLeast { .. } => Axes {
             event: true,
             sibling: SiblingReads::None,
             projected: false,
@@ -7946,6 +7958,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::ChooseDamageSource { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -9695,6 +9708,8 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
             .or(cost_opt(alt_cost.as_ref(), mode))
             .or(scan_pending_enters(enters_modifications, mode)),
         StaticMode::MayLookAtTopOfLibrary { library } => scan_controller_ref(library),
+        // CR 607.2e: the mode itself names only a zone and a property.
+        StaticMode::NoteAsPutInto { .. } => Axes::NONE,
         StaticMode::ExileCastPermission { extra_cost, .. } => {
             cost_opt(extra_cost.as_ref().map(|extra| &extra.cost), mode)
         }
@@ -10255,6 +10270,8 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::Detain { scope: EffectScope::All, .. }
         | Effect::Suspect { scope: EffectScope::All, .. }
         | Effect::Unsuspect { scope: EffectScope::All, .. }
+        // CR 701.15b: "each creature you control is no longer goaded" (Serene Sleuth).
+        | Effect::Ungoad { scope: EffectScope::All, .. }
         // CR 722.3a/b + CR 115.10a: BecomePrepared/BecomeUnprepared scope:All ("each
         // creature you control becomes prepared", Codie) is a mass-population battlefield
         // read (`target_filter()`==None; `prepare.rs` enumerates the phased-in battlefield
@@ -10467,6 +10484,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         // announced target (a2). scope:All is a mass battlefield read, census-tagged above.
         | Effect::Suspect { scope: EffectScope::Single, .. }
         | Effect::Unsuspect { scope: EffectScope::Single, .. }
+        | Effect::Ungoad { scope: EffectScope::Single, .. }
         | Effect::Connive { .. }
         | Effect::ForceBlock { .. }
         | Effect::ForceAttack { .. }
@@ -10684,6 +10702,10 @@ fn effect_census_role(e: &Effect) -> CensusRole {
             scope: EffectScope::All,
             ..
         }
+        | Effect::Ungoad {
+            scope: EffectScope::All,
+            ..
+        }
         // CR 722.3a/b + CR 115.10a: mass prepare/unprepare (scope:All) enumerates the
         // battlefield population and creates linked exile copies (CR 722.3c) — a true
         // census, parity with the effect_target_ctx LiveBoardCensus member.
@@ -10766,6 +10788,10 @@ fn effect_census_role(e: &Effect) -> CensusRole {
             ..
         }
         | Effect::Unsuspect {
+            scope: EffectScope::Single,
+            ..
+        }
+        | Effect::Ungoad {
             scope: EffectScope::Single,
             ..
         } => CensusRole::Relax(RelaxReason::BoundedOrNoPopulation),
@@ -11084,7 +11110,10 @@ mod tests {
 
     #[test]
     fn loyalty_event_count_is_event_read_not_projected_live_resource() {
-        let event_count = TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum: 2 };
+        let event_count = TriggerCondition::PaidToActivateAtLeast {
+            payment: crate::types::ability::ActivationPayment::LoyaltyCountersRemoved,
+            minimum: 2,
+        };
         let event_axes = scan_trigger_condition(&event_count, ScanMode::LoopFirewall);
         assert!(event_axes.event);
         assert!(!event_axes.projected);
@@ -13658,6 +13687,10 @@ mod tests {
             // the census terminator in the relax group and is NOT scanned here.
             "Transform",
             "UnattachAll",
+            // CR 701.15c: Ungoad scope:All ("each creature you control is no longer
+            // goaded", Serene Sleuth) enumerates the battlefield population like
+            // Unsuspect; the scope:Single arm sits in the relax group.
+            "Ungoad",
             "Unsuspect",
             // Dual-mode mass-battlefield resolvers (a resolver
             // mode enumerates the battlefield and applies to EVERY matching object when
@@ -13678,7 +13711,7 @@ mod tests {
             got, want,
             "census tag set drifted from the enumeration-derived mass-population set"
         );
-        assert_eq!(got.len(), 37, "exactly 37 mass-population census tags");
+        assert_eq!(got.len(), 38, "exactly 38 mass-population census tags");
     }
 
     /// With `SnapshotOrEvent` the DEFAULT, the obligation-(ii)-PROVEN census-role
@@ -13763,6 +13796,17 @@ mod tests {
                     scope: EffectScope::All,
                 },
                 Effect::Unsuspect {
+                    target: f(),
+                    scope: EffectScope::Single,
+                },
+            ),
+            // CR 701.15c: Ungoad mirrors Unsuspect's scope split.
+            (
+                Effect::Ungoad {
+                    target: f(),
+                    scope: EffectScope::All,
+                },
+                Effect::Ungoad {
                     target: f(),
                     scope: EffectScope::Single,
                 },
@@ -13874,7 +13918,7 @@ mod tests {
             etc_census, ecr_census,
             "effect_census_role Census set diverged from effect_target_ctx"
         );
-        assert_eq!(ecr_census.len(), 37, "exactly 37 census members");
+        assert_eq!(ecr_census.len(), 38, "exactly 38 census members");
 
         // -- Behavioral: the two oracles agree on the Census/Relax boundary for every
         // discriminator. `census(e, true)` requires BOTH `effect_census_role == Census`
@@ -15272,6 +15316,7 @@ mod tests {
             destination: Some(Zone::Battlefield),
             destination_constraint: DestinationConstraint::Any,
             valid_card: Some(f),
+            caused_by: None,
         };
         let def = TriggerDefinition {
             zone_change_clauses: vec![clause],
@@ -15446,6 +15491,7 @@ mod tests {
                         destination: Some(Zone::Battlefield),
                         destination_constraint: DestinationConstraint::Any,
                         valid_card: Some(bare()),
+                        caused_by: None,
                     }],
                     ..bello_granted_trigger()
                 },

@@ -705,6 +705,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::UnattachAll { .. }
         | Effect::Unimplemented { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::VentureInto { .. }
         | Effect::VentureIntoDungeon
         | Effect::Vote { .. }
@@ -780,6 +781,11 @@ pub(crate) fn extract_target_filter(effect: &Effect) -> Option<&TargetFilter> {
             ..
         }
         | Effect::Unsuspect {
+            scope: EffectScope::Single,
+            target,
+            ..
+        }
+        | Effect::Ungoad {
             scope: EffectScope::Single,
             target,
             ..
@@ -2817,6 +2823,7 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::CantPhaseOut
         | StaticMode::CrewContribution { .. }
         | StaticMode::MayLookAtTopOfLibrary { .. }
+        | StaticMode::NoteAsPutInto { .. }
         | StaticMode::MayLookAtFaceDown
         | StaticMode::CantBeTurnedFaceUp
         | StaticMode::MayChooseNotToUntap
@@ -5766,7 +5773,7 @@ mod live_quantity_targeting_tests {
             }
         );
         assert_ineligible_on_root_and_fixed_child!("repeat_until", |node: &mut ResolvedAbility| {
-            node.repeat_until = Some(RepeatContinuation::ControllerChoice);
+            node.repeat_until = Some(RepeatContinuation::PlayerChoice { decider: None });
         });
         assert_ineligible_on_root_and_fixed_child!(
             "replacement_applied",

@@ -253,6 +253,7 @@ mod tests {
             destination: None,
             destination_constraint: OriginConstraint::Any,
             valid_card: Some(you_creature()),
+            caused_by: None,
         }];
 
         reanchor_holder_refs(&mut inner, holder);

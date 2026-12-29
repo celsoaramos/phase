@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Activation-payment trigger condition parameterized over the payment kind (loyalty counters removed, permanents sacrificed, life paid), the activation's life payment on AbilityActivated, and the event-context activation-payment quantity"
+}

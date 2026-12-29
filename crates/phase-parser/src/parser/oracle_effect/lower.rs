@@ -405,7 +405,7 @@ pub(super) fn patch_population_head_tap_anaphor(def: &mut AbilityDefinition) {
             // creatures … Untap them" (Hot Pursuit) — the runtime publishes the
             // whole controlled population, members already controlled included
             // (`GainControlAll` arm of `affected_objects_from_events`).
-            Effect::GainControlAll { target } => is_broadcast_population_filter(target),
+            Effect::GainControlAll { target, .. } => is_broadcast_population_filter(target),
             // Same authority the runtime publish arm selects with, so a head can
             // never be routed here and then declined there (or vice versa).
             Effect::GenericEffect {
@@ -4490,6 +4490,7 @@ impl ReflexiveGateParent {
             | Effect::ChooseDamageSource { .. }
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
+            | Effect::Ungoad { .. }
             | Effect::Connive { .. }
             | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
@@ -7852,14 +7853,14 @@ pub(super) fn parse_for_each_multiplier_prefix(text: &str) -> Option<QuantityExp
 }
 
 pub(super) struct EachPlayerTargetFanoutAdmission {
-    body_offset: usize,
+    body: String,
     population: PlayerFilter,
     spec: MultiTargetSpec,
 }
 
 impl EachPlayerTargetFanoutAdmission {
-    pub(super) fn body<'a>(&self, text: &'a str) -> &'a str {
-        &text[self.body_offset..]
+    pub(super) fn body(&self) -> &str {
+        &self.body
     }
 
     pub(super) fn lower(
@@ -7884,9 +7885,28 @@ pub(super) fn probe_each_player_target_fanout(
     text: &str,
     ctx: &ParseContext,
 ) -> Option<EachPlayerTargetFanoutAdmission> {
-    let ((), body) = nom_on_lower(text, &text.to_lowercase(), |input| {
-        value((), tag("for each player, ")).parse(input)
+    // CR 404.1 + CR 102.1: "for each graveyard with <cards> in it" seats the
+    // players whose graveyard qualifies — each player has one graveyard.
+    let (population, body) = nom_on_lower(text, &text.to_lowercase(), |input| {
+        alt((
+            value(PlayerFilter::All, tag("for each player, ")),
+            delimited(
+                tag("for each "),
+                super::super::oracle_quantity::parse_graveyard_with_cards_population,
+                tag(", "),
+            ),
+        ))
+        .parse(input)
     })?;
+    let qualified = is_qualified_all_population(&population);
+    // CR 404.1: over graveyards, "that graveyard" is the seat's own graveyard;
+    // spelled the way the paired-player zone grammar binds it.
+    let body = if qualified {
+        rebind_that_graveyard_to_paired_player(body)
+    } else {
+        body.to_string()
+    };
+    let body = body.as_str();
     // The verb-level strip also accepts counts on untargeted objects.
     // Require the target article in the original body before peeling it.
     let (spec, target_phrase, stripped) =
@@ -7899,11 +7919,12 @@ pub(super) fn probe_each_player_target_fanout(
                 }
                 (spec, target_phrase, stripped)
             }
-            // CR 115.1 + CR 603.3d: an unquantified "target" in a bare
-            // declaration ("choose target permanent that player controls" —
-            // Vaevictis Asmadi, the Dire) names one required target for every
-            // seat; a seat with no legal target leaves the ability without one.
-            // An action verb keeps its own route (Turf War's counter).
+            // CR 115.1 + CR 603.3d: an unquantified "target" names one required
+            // target for every seat, in a bare declaration ("choose target
+            // permanent that player controls" — Vaevictis Asmadi, the Dire) or
+            // an action ("put a contested counter on target land that player
+            // controls" — Turf War); a seat with no legal target leaves the
+            // ability without one.
             None => (
                 MultiTargetSpec::fixed(1, 1),
                 scan_required_fanout_target(body)?,
@@ -7915,22 +7936,50 @@ pub(super) fn probe_each_player_target_fanout(
     scratch.head_window = HeadWindowProbe::Armed;
     let (_, target_remainder) =
         parse_target_with_ctx(target_phrase, &mut scratch.clone_throwaway());
-    let population = PlayerFilter::All;
     let clause = parse_per_player_target_fanout_body(
         &stripped,
         &population,
         &mut scratch,
         super::DamageTargetContext::InheritedTargets,
     );
-    let declaration_only = matches!(clause.effect, Effect::TargetOnly { .. });
     (is_per_player_target_fanout_clause(&clause, &population)
-        && fully_parsed_fanout_target(target_remainder, &clause)
-        && (declaration_only || is_optional_single_target(&spec)))
+        && fully_parsed_fanout_target(target_remainder, &clause))
     .then_some(EachPlayerTargetFanoutAdmission {
-        body_offset: text.len() - body.len(),
+        body: body.to_string(),
         population,
         spec,
     })
+}
+
+/// CR 404.1: whether a fanout population is every player narrowed by an
+/// attribute of their own ("each graveyard with an instant or sorcery card in
+/// it"). Such a population names only the seats that have a candidate, so its
+/// target is required per seat, as printed.
+fn is_qualified_all_population(population: &PlayerFilter) -> bool {
+    matches!(
+        population,
+        PlayerFilter::PlayerAttribute {
+            relation: PlayerRelation::All,
+            ..
+        }
+    )
+}
+
+/// CR 404.1 + CR 608.2c: "from that graveyard" in a per-graveyard fanout names
+/// the graveyard of the seat being filled. Respell it "that player's
+/// graveyard", which the zone grammar binds to the fanout's target player.
+fn rebind_that_graveyard_to_paired_player(body: &str) -> String {
+    let lower = body.to_ascii_lowercase();
+    match nom_primitives::scan_at_word_boundaries_with_offset(&lower, |input| {
+        value((), tag::<_, _, OracleError<'_>>("that graveyard")).parse(input)
+    }) {
+        Some((offset, (), _)) => format!(
+            "{}that player's graveyard{}",
+            &body[..offset],
+            &body[offset + "that graveyard".len()..]
+        ),
+        None => body.to_string(),
+    }
 }
 
 /// CR 115.1: A stack choice must carry every restriction in its target phrase.
@@ -8102,10 +8151,12 @@ fn is_per_player_target_fanout_clause(
         _ => false,
     };
     clause.effect.target_filter().is_some_and(|filter| {
-        target_filter_controller_ref(filter) == Some(ControllerRef::TargetPlayer)
+        (target_filter_controller_ref(filter) == Some(ControllerRef::TargetPlayer)
             && (target_filter_is_single_object_target(filter)
                 || ((*population == PlayerFilter::Opponent || declaration_only)
-                    && target_filter_is_explicit_target_player_graveyard_card(filter)))
+                    && target_filter_is_explicit_target_player_graveyard_card(filter))))
+            || (is_qualified_all_population(population)
+                && target_filter_is_target_player_owned_graveyard_card(filter))
     })
 }
 
@@ -8134,6 +8185,32 @@ pub(super) fn target_filter_is_explicit_target_player_graveyard_card(
                 && filters
                     .iter()
                     .all(target_filter_is_explicit_target_player_graveyard_card)
+        }
+        _ => false,
+    }
+}
+
+/// CR 108.4 + CR 108.4a + CR 404.1: a card in a graveyard has no controller,
+/// so a per-graveyard fanout ("from that graveyard", Mysterious Stranger)
+/// binds the seat's graveyard by its owner alone. An `Or` qualifies only when
+/// every branch carries the whole binding.
+fn target_filter_is_target_player_owned_graveyard_card(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::Typed(tf) => {
+            matches!(tf.controller, None | Some(ControllerRef::TargetPlayer))
+                && !tf.type_filters.is_empty()
+                && tf.properties.contains(&FilterProp::Owned {
+                    controller: ControllerRef::TargetPlayer,
+                })
+                && tf.properties.contains(&FilterProp::InZone {
+                    zone: Zone::Graveyard,
+                })
+        }
+        TargetFilter::Or { filters } => {
+            !filters.is_empty()
+                && filters
+                    .iter()
+                    .all(target_filter_is_target_player_owned_graveyard_card)
         }
         _ => false,
     }
@@ -8757,6 +8834,16 @@ fn strip_each_player_subject_with_discard_antecedent(
     if strip_each_scope_who_didnt_verb_filter_this_way_subject(text).is_some()
         || strip_each_scope_who_didnt_subject(text).is_some()
     {
+        return (None, text.to_string());
+    }
+
+    // CR 110.2 + CR 613.1b: "each player gains control of all <permanents>
+    // controlled by the next player in the chosen direction" (Aminatou) is
+    // one control change over every matching permanent, with each recipient
+    // read from the permanent's controller before any change. Stripping the
+    // subject would fan the change out seat by seat, so a permanent handed on
+    // early would move again. Decline so the whole clause reaches its reader.
+    if super::try_parse_each_player_gains_all_from_chosen_neighbor(text).is_some() {
         return (None, text.to_string());
     }
 

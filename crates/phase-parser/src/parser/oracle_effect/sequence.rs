@@ -3794,6 +3794,15 @@ fn split_comma_clause_boundary(current: &str, remainder: &str) -> Option<(Clause
         return Some((ClauseBoundary::Comma, whitespace_len));
     }
 
+    // CR 107.1c + CR 608.2c: once the loop prefix's own comma is behind, the
+    // repeated sentence is an ordinary list of instructions ("As many times as
+    // you choose, you may pay 1 life, put those cards on the bottom of your
+    // library in any order, then look at the top five cards of your library" —
+    // Lim-Dûl's Vault), split like any other sentence. Only the prefix's own
+    // comma stays latched.
+    if let Some(body_start) = as_many_times_loop_body_start(&current_lower) {
+        return split_comma_clause_boundary(&current.trim()[body_start..], remainder);
+    }
     if starts_prefix_clause(&current_lower) {
         return None;
     }
@@ -4086,6 +4095,12 @@ fn split_comma_clause_boundary(current: &str, remainder: &str) -> Option<(Clause
         if starts_clause_text_or_conjugated(after_and) || starts_with_damage_clause(after_and) {
             return Some((ClauseBoundary::Comma, whitespace_len));
         }
+        // CR 500.8 + CR 608.2c: ", and after this phase, there is an additional
+        // combat phase" (Lightning Runner) is its own instruction, exactly as the
+        // bare " and after this phase …" form already splits (Breath of Fury).
+        if super::imperative::parse_additional_phase_grant(after_and).is_ok() {
+            return Some((ClauseBoundary::Comma, whitespace_len));
+        }
         // CR 608.2c: ", and <permanents> you control gain …" after a complete clause is a new
         // instruction; a comma inside the head means a serial subject list ("Auras, Equipment,
         // and … you control"). A mana-spent-gated head is owned by `starts_mana_spent_conjunct`.
@@ -4345,6 +4360,18 @@ fn continues_inline_delayed_body(body_lower: &str, remainder_lower: &str) -> boo
     (opens_with_subject_anaphor || reads_body_option)
         && !nom_primitives::scan_contains(next_sentence, "at the beginning of ")
         && !nom_primitives::scan_contains(next_sentence, "at end of combat")
+}
+
+/// CR 107.1c + CR 608.2c: the byte offset of the repeated sentence's body when
+/// `current_lower` runs past the "As many times as you choose, " prefix.
+fn as_many_times_loop_body_start(current_lower: &str) -> Option<usize> {
+    let (body, _) = pair(
+        tag::<_, _, OracleError<'_>>("as many times as you choose"),
+        tag(", "),
+    )
+    .parse(current_lower)
+    .ok()?;
+    (!body.trim().is_empty()).then(|| current_lower.len() - body.len())
 }
 
 fn starts_prefix_clause(current_lower: &str) -> bool {
@@ -5404,9 +5431,11 @@ fn starts_up_to_target_combat_clause_lower(s: &str) -> OracleResult<'_, ()> {
 /// "This process" is a back-reference to the whole ability (Crooked Scales), so
 /// the directive always stays a chain-level chunk: the bare-and splitter splits
 /// it off, and the coin-outcome guard in `split_clause_sequence` never keeps it
-/// inside an outcome body. The counted, "for <kind>" and "any number of times"
-/// shapes do not match.
-fn parse_terminal_repeat_process_directive(input: &str) -> OracleResult<'_, ()> {
+/// inside an outcome body. The chunk loop's coin fold then makes it the tail of
+/// the outcome it closes and loops the chain root
+/// (`attach_outcome_repeat_directive`). The counted, "for <kind>" and "any
+/// number of times" shapes do not match.
+pub(super) fn parse_terminal_repeat_process_directive(input: &str) -> OracleResult<'_, ()> {
     value(
         (),
         terminated(tag("repeat this process"), (opt(tag(".")), eof)),
@@ -10555,6 +10584,13 @@ pub(super) fn unsupported_budgeted_keep(
             comparator: Comparator::LE,
             ..
         } => !(up_to && keep_count.is_some_and(|keep| keep > 0)),
+        // CR 608.2d: "with different powers" — any part of a set with no
+        // shared quality has none either, so on an up-to keep the empty set,
+        // and every single card, is always a legal choice.
+        ChooseFromZoneConstraint::SharesQualities {
+            relation: crate::types::ability::SharedQualityRelation::DoesNotShare,
+            ..
+        } => !(up_to && keep_count.is_some_and(|keep| keep > 0)),
         ChooseFromZoneConstraint::TotalManaValue { .. }
         | ChooseFromZoneConstraint::DistinctCardTypes { .. }
         | ChooseFromZoneConstraint::MatchEachFilter { .. }
@@ -11357,7 +11393,10 @@ pub(super) fn parse_dig_from_among(
         // (`unsupported_budgeted_keep`).
         let (rest, constraint) = opt(preceded(
             multispace0,
-            super::search::parse_total_mana_value_budget,
+            alt((
+                super::search::parse_total_mana_value_budget,
+                super::search::parse_distinct_qualities_budget,
+            )),
         ))
         .parse(rest)
         .unwrap_or((rest, None));
@@ -12339,6 +12378,7 @@ pub(super) fn clause_is_dig_lookback_transparent(effect: &Effect) -> bool {
         | Effect::ChooseDamageSource { .. }
         | Effect::Suspect { .. }
         | Effect::Unsuspect { .. }
+        | Effect::Ungoad { .. }
         | Effect::Connive { .. }
         | Effect::PhaseOut { .. }
         | Effect::PhaseIn { .. }
@@ -18426,15 +18466,19 @@ mod tests {
         }
     }
 
-    /// CR 608.2d + CR 107.1c: only an "or less" budget on an up-to keep of a
-    /// literal count above zero is enforceable (the empty set is always legal);
-    /// every other budgeted keep shape is refused, and a keep without a budget
-    /// is never refused.
+    /// CR 608.2d + CR 107.1c: only an "or less" budget, or a "with different
+    /// <qualities>" set, on an up-to keep of a literal count above zero is
+    /// enforceable (the empty set is always legal); every other budgeted keep
+    /// shape is refused, and a keep without a budget is never refused.
     #[test]
     fn budgeted_keep_shape_predicate_covers_its_input_range() {
         let total = |comparator: Comparator| ChooseFromZoneConstraint::TotalManaValue {
             comparator,
             value: Box::new(QuantityExpr::Fixed { value: 4 }),
+        };
+        let different_powers = || ChooseFromZoneConstraint::SharesQualities {
+            qualities: vec![crate::types::ability::SharedQuality::Power],
+            relation: crate::types::ability::SharedQualityRelation::DoesNotShare,
         };
 
         for (label, constraint, up_to, keep) in [
@@ -18443,6 +18487,12 @@ mod tests {
             (
                 "LE any number",
                 Some(total(Comparator::LE)),
+                true,
+                Some(u32::MAX),
+            ),
+            (
+                "different powers any number",
+                Some(different_powers()),
                 true,
                 Some(u32::MAX),
             ),
@@ -18458,6 +18508,27 @@ mod tests {
             ("GE up to two", total(Comparator::GE), true, Some(2)),
             ("LE exactly two", total(Comparator::LE), false, Some(2)),
             ("LE dynamic count", total(Comparator::LE), true, None),
+            (
+                "different powers exactly two",
+                different_powers(),
+                false,
+                Some(2),
+            ),
+            (
+                "different powers up to zero",
+                different_powers(),
+                true,
+                Some(0),
+            ),
+            (
+                "shared powers up to two",
+                ChooseFromZoneConstraint::SharesQualities {
+                    qualities: vec![crate::types::ability::SharedQuality::Power],
+                    relation: crate::types::ability::SharedQualityRelation::Shares,
+                },
+                true,
+                Some(2),
+            ),
             (
                 "distinct card types",
                 ChooseFromZoneConstraint::DistinctCardTypes {

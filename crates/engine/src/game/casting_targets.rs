@@ -848,6 +848,10 @@ pub(crate) fn emit_ability_activated(
     // mana ability uses no stack (CR 605.3b), so it carries no tally.
     let permanents_sacrificed =
         placed_context.and_then(|context| context.permanents_sacrificed_for_cost);
+    // CR 602.2b + CR 119.4: the life the completed payment paid, for the
+    // activation this placement put on the stack. A mana ability uses no stack
+    // (CR 605.3b) and reads no tally.
+    let life_paid = stack_entry.and(state.activation_life_paid);
     let departed = announced_zone == Zone::Battlefield
         && state
             .objects
@@ -866,6 +870,7 @@ pub(crate) fn emit_ability_activated(
         activation_cost,
         loyalty_counters_removed,
         permanents_sacrificed,
+        life_paid,
     });
     events.len() - 1
 }

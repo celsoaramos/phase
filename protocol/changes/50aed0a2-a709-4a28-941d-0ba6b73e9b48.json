@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Bell Borca: StaticMode::NoteAsPutInto, QuantityRef::NotedForSourceThisTurn and the per-object noted_values record"
+}

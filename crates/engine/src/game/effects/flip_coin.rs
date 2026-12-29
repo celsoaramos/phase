@@ -3244,7 +3244,7 @@ mod branch_context_tests {
             },
         );
         repeatable.sub_link = SubAbilityLink::SequentialSibling;
-        repeatable.repeat_until = Some(RepeatContinuation::ControllerChoice);
+        repeatable.repeat_until = Some(RepeatContinuation::PlayerChoice { decider: None });
         handoff.sub_ability = Some(Box::new(repeatable));
         let mut ability = flip_ability(handoff, Vec::new(), source);
         ability.context.forwarded_result_context = Some(Box::new(

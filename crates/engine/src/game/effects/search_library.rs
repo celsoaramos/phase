@@ -6,8 +6,8 @@ use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::game::quantity::resolve_quantity_with_targets;
 use crate::game::static_abilities::prohibition_scope_matches_player;
 use crate::types::ability::{
-    Effect, EffectError, EffectKind, LibraryPosition, ParentTargetMissingReason, QuantityExpr,
-    ResolvedAbility, SearchOrderingHint, SearchSelectionConstraint, SharedQuality,
+    ControllerRef, Effect, EffectError, EffectKind, LibraryPosition, ParentTargetMissingReason,
+    QuantityExpr, ResolvedAbility, SearchOrderingHint, SearchSelectionConstraint, SharedQuality,
     SharedQualityRelation, SubAbilityLink, TargetFilter, TargetRef,
 };
 use crate::types::card_type::is_land_subtype;
@@ -44,6 +44,13 @@ pub(super) fn resolve_library_owner(
         if let Some(player) = super::resolve_player_for_context_ref(state, ability, target_player) {
             return player;
         }
+    }
+    // CR 101.4 + CR 701.23a: "For each player, search that player's library"
+    // names the iterated player's library. A player an earlier step of the
+    // chain left among the targets (the searcher of the previous player's
+    // library) is not that player.
+    if let Some(player) = scoped_library_owner(ability, target_player) {
+        return player;
     }
     // Pre-resolved: a TargetRef::Player was picked at cast time.
     if let Some(pid) = ability.targets.iter().find_map(|t| match t {
@@ -82,6 +89,20 @@ pub(super) fn resolve_library_owner(
         }
     }
     ability.controller
+}
+
+/// CR 101.4 + CR 701.23a: the iterated player whose library a per-player
+/// "search that player's library" names (`Typed` controlled by `ScopedPlayer`).
+fn scoped_library_owner(
+    ability: &ResolvedAbility,
+    target_player: &TargetFilter,
+) -> Option<PlayerId> {
+    match target_player {
+        TargetFilter::Typed(tf) if tf.controller == Some(ControllerRef::ScopedPlayer) => {
+            ability.scoped_player
+        }
+        _ => None,
+    }
 }
 
 /// CR 701.23a + CR 117.3a: The "searcher" is the player following the "search"
@@ -525,6 +546,15 @@ struct SearchDisposition {
 }
 
 fn known_search_library_owner(ability: &ResolvedAbility) -> Option<PlayerId> {
+    if let Effect::SearchLibrary {
+        target_player: Some(filter),
+        ..
+    } = &ability.effect
+    {
+        if let Some(player) = scoped_library_owner(ability, filter) {
+            return Some(player);
+        }
+    }
     // The first announced player need not be the declared one, and naming it needs state.
     if matches!(
         &ability.effect,
@@ -741,14 +771,20 @@ fn search_participants(
         Some(filter) => resolve_library_owner(state, ability, filter),
         None => ability.controller,
     };
-    let searcher = match target_player {
-        Some(filter) if searcher_is_library_owner(filter) => searched_zone_owner,
-        _ => ability.controller,
-    };
     let cause_controller = ability
         .context
         .resolving_controller
         .unwrap_or(ability.controller);
+    let searcher = match target_player {
+        Some(filter) if searcher_is_library_owner(filter) => searched_zone_owner,
+        // CR 701.23a + CR 109.5: "search <another player's> library" is an
+        // instruction to you, the controller of the resolving spell or ability,
+        // even where a per-player instruction made the iterated player the
+        // acting controller ("For each player, search that player's library" —
+        // Jace, Architect of Thought).
+        Some(filter) if !matches!(filter, TargetFilter::Controller) => cause_controller,
+        _ => ability.controller,
+    };
     let library_prohibited = source_zones.contains(&Zone::Library)
         && is_library_search_prohibited(state, searcher, searched_zone_owner, cause_controller);
     Some((searcher, searched_zone_owner, library_prohibited))
