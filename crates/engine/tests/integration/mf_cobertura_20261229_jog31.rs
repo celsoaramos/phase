@@ -1455,3 +1455,70 @@ fn hunting_wilds_unkicked_leaves_the_forests_tapped() {
         assert!(!obj.card_types.core_types.contains(&CoreType::Creature));
     }
 }
+
+// ---------------------------------------------------------------------------
+// Ethereal Forager
+// ---------------------------------------------------------------------------
+
+const ETHEREAL_FORAGER: &str = "Delve (Each card you exile from your graveyard while casting \
+this spell pays for {1}.)\n\
+Flying\n\
+Whenever this creature attacks, you may return an instant or sorcery card exiled with this \
+creature to its owner's hand.";
+
+/// CR 702.66a + CR 607.2a + CR 406.6: Ethereal Forager returns an instant or
+/// sorcery card it exiled with delve — never an instant exiled by anything
+/// else.
+#[test]
+fn ethereal_forager_returns_only_cards_it_exiled() {
+    use engine::types::mana::ManaCostShard;
+    let mut sc = GameScenario::new_n_player(3, 50);
+    sc.at_phase(Phase::PreCombatMain);
+    let sorcery = sc.add_spell_to_graveyard(P0, "Feitiço Delvido", false).id();
+    let land_a = sc.add_land_to_graveyard(P0, "Terra A").id();
+    let land_b = sc.add_land_to_graveyard(P0, "Terra B").id();
+    let creature = sc
+        .add_creature_to_graveyard(P0, "Criatura Delvida", 1, 1)
+        .id();
+    let decoy = sc.add_spell_to_exile(P0, "Instantânea Alheia", true).id();
+    let forager = sc
+        .add_creature_to_hand_from_oracle(P0, "Ethereal Forager", 3, 3, ETHEREAL_FORAGER)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue, ManaCostShard::Blue],
+            generic: 4,
+        })
+        .id();
+    sc.with_mana_pool(P0, mana(ManaType::Blue, 2));
+    let mut runner = sc.build();
+    runner
+        .cast(forager)
+        .delve_with(&[sorcery, land_a, land_b, creature])
+        .commit();
+    resolve_all(&mut runner);
+    assert_eq!(runner.state().objects[&forager].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&sorcery].zone, Zone::Exile);
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&forager)
+        .unwrap()
+        .summoning_sick = false;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(forager, AttackTarget::Player(P1))])
+        .expect("Forager attacks");
+    let mut seen = Vec::new();
+    drive_naming(&mut runner, "", &mut seen);
+    let state = runner.state();
+    assert_eq!(state.objects[&sorcery].zone, Zone::Hand, "{seen:?}");
+    assert_eq!(
+        state.objects[&decoy].zone,
+        Zone::Exile,
+        "a card it didn't exile stays"
+    );
+    let decoy_ref = format!("{decoy:?})");
+    assert!(
+        seen.iter().all(|prompt| !prompt.contains(&decoy_ref)),
+        "the decoy is never offered: {seen:?}"
+    );
+}

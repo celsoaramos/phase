@@ -7388,26 +7388,36 @@ fn finalize_or_disjunction(combined: TargetFilter, shared_props: &[FilterProp]) 
 /// `FilterProp`, so the property distribution never sees it: the last leg
 /// alone carries `And[<typed>, HasChosenName]`. Every earlier leg that is a
 /// bare typed leg gains the same conjunct.
+///
+/// CR 406.6 + CR 607.2a: the "exiled with ~" link is the same kind of conjunct
+/// on the shared noun — "an instant or sorcery card exiled with ~" (Ethereal
+/// Forager) names cards of either type that this object exiled, so the
+/// `ExiledBySource` conjunct holds for every leg too.
 fn distribute_trailing_chosen_name(filter: TargetFilter) -> TargetFilter {
     let TargetFilter::Or { mut filters } = filter else {
         return filter;
     };
-    let named_last = matches!(
-        filters.last(),
-        Some(TargetFilter::And { filters: last })
-            if matches!(last.as_slice(), [TargetFilter::Typed(_), TargetFilter::HasChosenName])
-    );
+    let trailing = match filters.last() {
+        Some(TargetFilter::And { filters: last }) => match last.as_slice() {
+            [TargetFilter::Typed(_), conjunct @ (TargetFilter::HasChosenName | TargetFilter::ExiledBySource)] => {
+                Some(conjunct.clone())
+            }
+            _ => None,
+        },
+        _ => None,
+    };
     let (_, earlier) = filters.split_last_mut().expect("an Or has legs");
-    if named_last
-        && earlier
+    if let Some(conjunct) = trailing {
+        if earlier
             .iter()
             .all(|leg| matches!(leg, TargetFilter::Typed(_)))
-    {
-        for leg in earlier {
-            let typed = std::mem::replace(leg, TargetFilter::Any);
-            *leg = TargetFilter::And {
-                filters: vec![typed, TargetFilter::HasChosenName],
-            };
+        {
+            for leg in earlier {
+                let typed = std::mem::replace(leg, TargetFilter::Any);
+                *leg = TargetFilter::And {
+                    filters: vec![typed, conjunct.clone()],
+                };
+            }
         }
     }
     TargetFilter::Or { filters }
@@ -21379,6 +21389,25 @@ mod tests {
             "plural head must attach HasManaAbility, got {:?} (rest: '{rest}')",
             tf.properties
         );
+    }
+
+    /// CR 406.6 + CR 607.2a: "an instant or sorcery card exiled with ~" (Ethereal
+    /// Forager) restricts both legs to cards this object exiled.
+    #[test]
+    fn type_phrase_distributes_exiled_with_source_to_every_leg() {
+        let (f, rest) = parse_type_phrase_folding("instant or sorcery card exiled with ~");
+        assert!(rest.trim().is_empty(), "remainder '{rest}'");
+        let TargetFilter::Or { filters } = f else {
+            panic!("expected Or, got {f:?}");
+        };
+        assert_eq!(filters.len(), 2);
+        for leg in &filters {
+            assert!(
+                matches!(leg, TargetFilter::And { filters }
+                    if filters.contains(&TargetFilter::ExiledBySource)),
+                "every leg must carry ExiledBySource, got {leg:?}"
+            );
+        }
     }
 
     /// CR 608.2c + CR 400.7: "Forests put onto the battlefield this way" (Hunting
