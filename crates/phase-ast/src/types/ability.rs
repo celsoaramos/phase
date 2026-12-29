@@ -35521,6 +35521,25 @@ pub enum CopyRetargetPermission {
     /// target for each of its instances of the word "target"; every target of
     /// that copy is that player or object.
     EachOtherTargetItCouldTarget { among: TargetFilter },
+    /// CR 115.7 + CR 707.10c: "reselect the targets at random for the spell
+    /// and the copy" (Chef's Kiss) — every target of each stack object
+    /// `scope` names is reselected uniformly at random among its legal targets
+    /// that `new_target` admits ("The new targets can't be you or a permanent
+    /// you control", read for the copy effect's controller). An instance with
+    /// no such target keeps its target. No player choice.
+    ReselectAtRandom {
+        scope: RandomReselectScope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        new_target: Option<TargetFilter>,
+    },
+}
+
+/// CR 115.7 + CR 707.10c: which stack objects a random target reselection
+/// covers — the copy alone, or the copied spell and the copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RandomReselectScope {
+    Copy,
+    SpellAndCopy,
 }
 
 /// CR 611.2c: Which of a donor object's abilities a resolution-time

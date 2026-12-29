@@ -281,3 +281,116 @@ fn transmutation_font_cannot_activate_without_three_different_names() {
     assert!(!state.objects[&font].tapped);
     assert_eq!(state.objects[&relic].zone, Zone::Library);
 }
+
+// ---------------------------------------------------------------------------
+// Chef's Kiss
+// ---------------------------------------------------------------------------
+
+const CHEFS_KISS: &str = "Gain control of target spell that targets only a single permanent or \
+player. Copy it, then reselect the targets at random for the spell and the copy. The new targets \
+can't be you or a permanent you control.";
+
+/// Three players, P0's main phase. P0 casts `spell_text` (free) at its own
+/// 5/5, then Chef's Kiss (free) at that spell; P1 controls a 5/5 when
+/// `opponent_creature`. Stops once Chef's Kiss has resolved. Returns the
+/// runner, the spell, P0's creature and P1's creature.
+fn chefs_kiss(
+    spell_text: &str,
+    opponent_creature: bool,
+) -> (GameRunner, ObjectId, ObjectId, Option<ObjectId>) {
+    use engine::types::mana::ManaCost;
+    let mut sc = GameScenario::new_n_player(3, 31);
+    sc.at_phase(Phase::PreCombatMain);
+    let mine = sc.add_creature(P0, "Fera de P0", 5, 5).id();
+    let theirs = opponent_creature.then(|| sc.add_creature(P1, "Fera de P1", 5, 5).id());
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Feitiço", true, spell_text)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let kiss = sc
+        .add_spell_to_hand_from_oracle(P0, "Chef's Kiss", true, CHEFS_KISS)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    runner.cast(spell).target_objects(&[mine]).commit();
+    runner.cast(kiss).target_objects(&[spell]).commit();
+    for _ in 0..6 {
+        let kiss_on_stack = runner.state().stack.iter().any(|entry| entry.id == kiss);
+        if !kiss_on_stack {
+            break;
+        }
+        act(&mut runner, GameAction::PassPriority);
+    }
+    (runner, spell, mine, theirs)
+}
+
+/// The single target of the stack entry `id`.
+fn stack_target(runner: &GameRunner, id: ObjectId) -> TargetRef {
+    let entry = runner
+        .state()
+        .stack
+        .iter()
+        .find(|entry| entry.id == id)
+        .expect("the entry is on the stack");
+    let targets = &entry.ability().expect("a spell ability").targets;
+    assert_eq!(targets.len(), 1, "one target: {targets:?}");
+    targets[0].clone()
+}
+
+fn resolve_stack(runner: &mut GameRunner) {
+    for _ in 0..12 {
+        if runner.state().stack.is_empty() {
+            return;
+        }
+        act(runner, GameAction::PassPriority);
+    }
+}
+
+/// CR 115.7 + CR 707.10c: P0 takes the spell, copies it, and both the spell
+/// and the copy get a random new target that is neither P0 nor P0's creature.
+#[test]
+fn chefs_kiss_reselects_both_targets_away_from_you() {
+    let (mut runner, spell, mine, theirs) =
+        chefs_kiss("Feitiço deals 2 damage to any target.", true);
+    let theirs = theirs.unwrap();
+    let state = runner.state();
+    assert_eq!(state.stack.len(), 2, "the spell and its copy");
+    let copy = state
+        .stack
+        .iter()
+        .map(|entry| entry.id)
+        .find(|id| *id != spell)
+        .unwrap();
+    assert!(state.stack.iter().all(|entry| entry.controller == P0));
+    let allowed = [
+        TargetRef::Player(P1),
+        TargetRef::Player(P2),
+        TargetRef::Object(theirs),
+    ];
+    for id in [spell, copy] {
+        let target = stack_target(&runner, id);
+        assert!(allowed.contains(&target), "{target:?} is not you or yours");
+    }
+    resolve_stack(&mut runner);
+    let state = runner.state();
+    assert_eq!(state.objects[&mine].damage_marked, 0);
+    assert_eq!(state.players[0].life, 20);
+    let dealt = (20 - state.players[1].life)
+        + (20 - state.players[2].life)
+        + state.objects[&theirs].damage_marked as i32;
+    assert_eq!(dealt, 4, "two damage from the spell and two from the copy");
+}
+
+/// Control case: with no legal target other than P0's own creature, the
+/// targets stay unchanged, so the spell and the copy both destroy it.
+#[test]
+fn chefs_kiss_keeps_the_target_when_nothing_else_is_legal() {
+    let (mut runner, spell, mine, _) = chefs_kiss("Destroy target creature.", false);
+    assert_eq!(runner.state().stack.len(), 2);
+    for entry in runner.state().stack.clone() {
+        assert_eq!(stack_target(&runner, entry.id), TargetRef::Object(mine));
+    }
+    let _ = spell;
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&mine].zone, Zone::Graveyard);
+}

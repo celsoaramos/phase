@@ -129647,3 +129647,62 @@ fn whenever_drawn_this_way_is_a_reflexive_watcher_installed_first() {
     };
     assert_eq!(*expiry, WheneverEventExpiry::EndOfTurn);
 }
+
+/// CR 115.7 + CR 707.10c: Chef's Kiss — "Copy it, then reselect the targets at
+/// random for the spell and the copy" reselects both at random, and "The new
+/// targets can't be you or a permanent you control" excludes the copy effect's
+/// controller and their permanents from every reselected target.
+#[test]
+fn chefs_kiss_reselects_the_spell_and_copy_targets_at_random() {
+    use crate::types::ability::{CopyRetargetPermission, RandomReselectScope};
+    let def = parse_effect_chain(
+        "Gain control of target spell that targets only a single permanent or player. Copy it, \
+         then reselect the targets at random for the spell and the copy. The new targets can't \
+         be you or a permanent you control.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*def.effect, Effect::GainControl { .. }),
+        "{def:#?}"
+    );
+    let copy = def.sub_ability.as_deref().expect("the copy");
+    let Effect::CopySpell {
+        target, retarget, ..
+    } = &*copy.effect
+    else {
+        panic!("expected CopySpell, got {:?}", copy.effect);
+    };
+    assert_eq!(*target, TargetFilter::ParentTarget);
+    let CopyRetargetPermission::ReselectAtRandom {
+        scope: RandomReselectScope::SpellAndCopy,
+        new_target: Some(TargetFilter::Not { filter }),
+    } = retarget
+    else {
+        panic!("expected a random reselection of both, got {retarget:?}");
+    };
+    let TargetFilter::Or { filters } = filter.as_ref() else {
+        panic!("expected you or your permanents, got {filter:?}");
+    };
+    assert_eq!(filters[0], TargetFilter::Controller);
+    assert!(
+        matches!(&filters[1], TargetFilter::Typed(tf)
+            if tf.type_filters == vec![TypeFilter::Permanent]
+                && tf.controller == Some(ControllerRef::You)),
+        "{:?}",
+        filters[1]
+    );
+    assert!(
+        copy.sub_ability.is_none(),
+        "nothing is left unparsed: {copy:#?}"
+    );
+
+    // Reach-guard: a copy with no reselection keeps its original targets.
+    let plain = parse_effect_chain("Copy target spell.", AbilityKind::Spell);
+    assert!(matches!(
+        &*plain.effect,
+        Effect::CopySpell {
+            retarget: CopyRetargetPermission::KeepOriginalTargets,
+            ..
+        }
+    ));
+}

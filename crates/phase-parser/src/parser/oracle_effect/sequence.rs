@@ -7491,6 +7491,32 @@ pub(super) fn parse_copy_retarget_clause(input: &str) -> OracleResult<'_, bool> 
 ///   - singular/plural target ("a new target" / "new targets").
 ///   - determiner ("the copy/copies" — Fork/Twincast; "that copy" — the Chain
 ///     cycle's "a new target for that copy").
+/// CR 115.7 + CR 707.10c: "[, then] reselect the targets at random for the
+/// spell and the copy" (Chef's Kiss) — every target of the copy, and of the
+/// copied spell when it is named too, is reselected at random.
+pub(super) fn parse_random_reselect_clause(input: &str) -> OracleResult<'_, RandomReselectScope> {
+    let (input, _) = (
+        opt(alt((
+            tag(", then "),
+            tag(" then "),
+            tag(", and then "),
+            tag(" and then "),
+        ))),
+        tag("reselect the targets at random for "),
+    )
+        .parse(input)?;
+    let (input, scope) = alt((
+        value(
+            RandomReselectScope::SpellAndCopy,
+            alt((tag("the spell and the copy"), tag("it and the copy"))),
+        ),
+        value(RandomReselectScope::Copy, tag("the copy")),
+    ))
+    .parse(input)?;
+    let (input, _) = opt(tag(".")).parse(input)?;
+    Ok((input, scope))
+}
+
 pub(super) fn recognize_copy_retarget_clause(lower: &str) -> bool {
     all_consuming(parse_copy_retarget_clause)
         .parse(lower.trim())
@@ -9254,6 +9280,10 @@ pub(super) fn apply_clause_continuation(
                 Some(Effect::ChangeTargets {
                     forced_to: None,
                     new_target,
+                    ..
+                })
+                | Some(Effect::CopySpell {
+                    retarget: CopyRetargetPermission::ReselectAtRandom { new_target, .. },
                     ..
                 }) => *new_target = Some(filter),
                 _ => defs.push(AbilityDefinition::new(
@@ -14082,6 +14112,17 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         } if let Some(filter) = parse_new_target_restriction(&lower) => {
             Some(ContinuationAst::RetargetNewTargetRestriction { filter })
         }
+        // CR 115.7 + CR 707.10c: "The new targets can't be you or a permanent you
+        // control." after a random reselection (Chef's Kiss) excludes those
+        // players and objects from every reselected target.
+        Effect::CopySpell {
+            retarget: CopyRetargetPermission::ReselectAtRandom {
+                new_target: None, ..
+            },
+            ..
+        } if let Ok((_, filter)) = all_consuming(parse_new_targets_exclusion).parse(lower.as_str()) => {
+            Some(ContinuationAst::RetargetNewTargetRestriction { filter })
+        }
         // CR 303.4f + CR 109.2: "Only <permanents> can be enchanted this way." after a
         // put-onto-the-battlefield mass move (Retether) restricts the hosts of the Auras
         // it moves. A miss falls through to the later arms.
@@ -14340,6 +14381,41 @@ fn parse_new_target_restriction(lower: &str) -> Option<TargetFilter> {
         }
         _ => None,
     }
+}
+
+/// CR 115.7 + CR 707.10c: "the new targets can't be <player or object>[, or
+/// <player or object>]" — the players and objects a random reselection may not
+/// pick. "You" is the copy effect's controller; a type phrase ("a permanent you
+/// control") reads its controller against that player too.
+fn parse_new_targets_exclusion(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (input, _) = (
+        tag("the new target"),
+        opt(tag("s")),
+        alt((tag(" can't be "), tag(" can\u{2019}t be "))),
+    )
+        .parse(input)?;
+    let (input, excluded) = separated_list1(
+        alt((tag(", or "), tag(" or "), tag(", "))),
+        alt((
+            value(TargetFilter::Controller, tag("you")),
+            preceded(
+                alt((tag("a "), tag("an "))),
+                super::super::oracle_nom::target::parse_type_phrase,
+            ),
+        )),
+    )
+    .parse(input)?;
+    let (input, _) = opt(tag(".")).parse(input)?;
+    let filter = match <[TargetFilter; 1]>::try_from(excluded) {
+        Ok([only]) => only,
+        Err(filters) => TargetFilter::Or { filters },
+    };
+    Ok((
+        input,
+        TargetFilter::Not {
+            filter: Box::new(filter),
+        },
+    ))
 }
 
 fn parse_enchanted_this_way_host_restriction(lower: &str) -> Option<TargetFilter> {

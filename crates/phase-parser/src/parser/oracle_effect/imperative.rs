@@ -11222,10 +11222,20 @@ pub(super) fn parse_utility_imperative_ast(
                 // would copy instead. Trigger bodies keep the event-source reading.
                 let target =
                     crate::parser::oracle_target::bind_spell_anaphor_to_context(ctx, target);
+                let rem_lower = &rest_lower[rest_lower.len() - _rem.len()..];
                 let retarget = if super::sequence::recognize_copy_retarget_clause(_rem.trim()) {
                     // CR 707.10c: "copy that spell and may choose new targets for the
                     // copy" — same-chunk compound when bare-`and` splitting did not run.
                     CopyRetargetPermission::MayChooseNewTargets
+                } else if let Ok((_, scope)) =
+                    all_consuming(super::sequence::parse_random_reselect_clause).parse(rem_lower)
+                {
+                    // CR 115.7 + CR 707.10c: "copy it, then reselect the targets at
+                    // random for the spell and the copy" (Chef's Kiss).
+                    CopyRetargetPermission::ReselectAtRandom {
+                        scope,
+                        new_target: None,
+                    }
                 } else {
                     #[cfg(debug_assertions)]
                     assert_no_compound_remainder(_rem, text);

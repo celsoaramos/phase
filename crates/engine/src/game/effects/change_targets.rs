@@ -250,6 +250,82 @@ pub fn resolve(
     Ok(())
 }
 
+/// CR 115.7 + CR 707.10c: reselect every target of the stack entry at
+/// `stack_entry_index` at random ("reselect the targets at random for the spell
+/// and the copy" — Chef's Kiss). Each instance of the word "target" takes a
+/// target chosen uniformly at random among its legal targets that `new_target`
+/// admits, read for `chooser`; an instance with no such target keeps its
+/// target, even if that target is illegal. The new set is checked by the same
+/// retarget authority a chosen reselection uses (CR 115.7d: new targets must
+/// be legal), so a candidate the whole set can't accept is passed over.
+pub(crate) fn reselect_targets_at_random(
+    state: &mut GameState,
+    stack_entry_index: usize,
+    chooser: PlayerId,
+    new_target: Option<&TargetFilter>,
+) {
+    use rand::seq::SliceRandom;
+
+    let Some(entry) = state.stack.get(stack_entry_index) else {
+        return;
+    };
+    let Some(stack_ability) = entry.ability() else {
+        return;
+    };
+    let bindings = ability_utils::chain_retarget_slots(stack_ability);
+    if bindings.is_empty() {
+        return;
+    }
+    let trigger_context = Some(crate::game::targeting::StackTriggerContext::for_entry(
+        state, entry,
+    ));
+    let mut slot_pools = derive_slot_pools(state, entry, stack_ability, &bindings, trigger_context);
+    if let Some(filter) = new_target {
+        let source_id = entry.source_id;
+        for pool in &mut slot_pools {
+            pool.retain(|target| {
+                targeting::target_ref_matches_restriction(state, filter, target, source_id, chooser)
+            });
+        }
+    }
+    for pool in &mut slot_pools {
+        pool.shuffle(
+            state
+                .rng
+                .draw(crate::types::game_state::RandomDraw::Outcome),
+        );
+    }
+    let Some(search) =
+        crate::game::retarget_completion::RetargetSearch::for_stack_entry(state, stack_entry_index)
+    else {
+        return;
+    };
+    let mut picks = vec![None; search.len()];
+    for (binding, pool) in bindings.iter().zip(&slot_pools) {
+        let Some(position) = search
+            .slots()
+            .iter()
+            .position(|slot| *slot == binding.address)
+        else {
+            continue;
+        };
+        // The pool is in random order, so its first candidate the whole set
+        // accepts is a uniformly random legal one.
+        for candidate in pool {
+            picks[position] = Some(candidate.clone());
+            if search.validate(&picks).is_ok() {
+                break;
+            }
+            picks[position] = None;
+        }
+    }
+    let accepted = search.validate(&picks).ok();
+    if let Some(post) = accepted {
+        post.write_to(&mut state.stack[stack_entry_index])
+            .expect("retarget completion belongs to the same stack entry");
+    }
+}
+
 /// CR 115.7a + CR 115.7d: construct an answerable prompt from the live
 /// entry. Both resolution and restore use this authority; no target is elected.
 pub(crate) fn retarget_prompt(
