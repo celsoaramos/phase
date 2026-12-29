@@ -202,9 +202,10 @@ fn angel_of_destiny_controller_and_damaged_player_each_gain_that_much_life() {
     }
 }
 
-/// Row 2 (Mana Clash, first sentence). CR 705.1: the caster and the targeted
-/// opponent each flip once; in a 3-player game the other opponent does not flip
-/// (`TargetPlayer`, not `Opponent`). The rest of the card stays unsupported.
+/// Row 2 (Mana Clash). CR 705.1: each round the caster and the targeted
+/// opponent each flip once; in a 3-player game the other opponent never flips
+/// (`TargetPlayer`, not `Opponent`). The whole card is read — the damage and
+/// the repeat are played in `mf_cobertura_20261229_jog30`.
 #[test]
 fn mana_clash_caster_and_target_opponent_each_flip_a_coin() {
     let mut scenario = game(3);
@@ -222,10 +223,8 @@ fn mana_clash_caster_and_target_opponent_each_flip_a_coin() {
         })
         .collect();
     assert!(
-        gap_names
-            .iter()
-            .any(|name| name == "per_object_coin_flip_outcome"),
-        "reach: the coin-outcome sentence stays an honest gap, got {gap_names:?}"
+        gap_names.is_empty(),
+        "the coin-outcome sentence is read, got {gap_names:?}"
     );
     let outcome = runner.cast(spell).target_player(P1).resolve();
     let flips: Vec<PlayerId> = outcome
@@ -236,11 +235,11 @@ fn mana_clash_caster_and_target_opponent_each_flip_a_coin() {
             _ => None,
         })
         .collect();
-    assert_eq!(
-        flips,
-        vec![P0, P1],
-        "exactly the caster and the target flip"
-    );
+    assert!(!flips.is_empty(), "the caster and the target flip");
+    assert_eq!(flips.len() % 2, 0, "both flip each round: {flips:?}");
+    for round in flips.chunks(2) {
+        assert_eq!(round, [P0, P1], "exactly the caster and the target flip");
+    }
 }
 
 /// Row 3 (building block: the seat leaf). CR 119.3: "You and target opponent each
