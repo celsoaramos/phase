@@ -208,3 +208,105 @@ fn ninth_doctor_parses_the_untap_step_window() {
         "the untap-step window is kept on the trigger"
     );
 }
+
+// ------------------------------------------------------------ The Eleventh Hour
+
+const ELEVENTH_HOUR: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI \u{2014} Search your library for a Doctor card, reveal it, put it into your hand, then shuffle.\nII \u{2014} Create a Food token and a 1/1 white Human creature token with \"Doctor spells you cast cost {1} less to cast.\"\nIII \u{2014} Create a token that's a copy of target creature, except it's a legendary Alien named Prisoner Zero.";
+
+/// P0's Eleventh Hour on chapter II, from P0's upkeep to its precombat main:
+/// chapter III copies `target` (answering its target prompt). Returns the token.
+fn eleventh_hour_copies(
+    build: impl FnOnce(&mut GameScenario) -> ObjectId,
+) -> (GameRunner, ObjectId) {
+    let mut scenario = GameScenario::new_n_player(3, 20);
+    scenario.at_phase(Phase::Upkeep);
+    let saga = scenario
+        .add_creature(P0, "The Eleventh Hour", 0, 0)
+        .as_enchantment()
+        .with_subtypes(vec!["Saga"])
+        .from_oracle_text(ELEVENTH_HOUR)
+        .id();
+    scenario.with_counter(saga, CounterType::Lore, 2);
+    let target = build(&mut scenario);
+    for player in [P0, P1, P2] {
+        scenario.with_library_top(player, &["Card A", "Card B"]);
+    }
+    let mut runner = scenario.build();
+    // The creature-type list is loaded from the card database in a real game;
+    // the scenario starts with none, so name the ones this board uses (CR 205.3m).
+    runner.state_mut().all_creature_types = vec!["Human".into(), "Soldier".into(), "Alien".into()];
+    for _ in 0..200 {
+        let state = runner.state();
+        if state.phase == Phase::PreCombatMain
+            && state.stack.is_empty()
+            && matches!(state.waiting_for, WaitingFor::Priority { .. })
+        {
+            break;
+        }
+        let action = match &state.waiting_for {
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(target)),
+                }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("legal action");
+    }
+    let token = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .find(|id| runner.state().objects[id].name == "Prisoner Zero")
+        .expect("chapter III creates Prisoner Zero");
+    (runner, token)
+}
+
+/// CR 707.9b + CR 205.1a + CR 714.2b: the copy keeps the copied card types and
+/// power, becomes legendary, and Alien replaces its creature types.
+#[test]
+fn eleventh_hour_copy_is_a_legendary_alien_named_prisoner_zero() {
+    let (runner, token) = eleventh_hour_copies(|scenario| {
+        scenario
+            .add_creature(P1, "Veteran Soldier", 3, 2)
+            .with_subtypes(vec!["Human", "Soldier"])
+            .id()
+    });
+    let token = &runner.state().objects[&token];
+    assert!(token.card_types.supertypes.contains(&Supertype::Legendary));
+    assert_eq!(token.card_types.core_types, vec![CoreType::Creature]);
+    assert_eq!(token.card_types.subtypes, vec!["Alien".to_string()]);
+    assert_eq!((token.power, token.toughness), (Some(3), Some(2)));
+    assert_eq!(token.controller, P0);
+}
+
+/// The card's ruling: the token keeps card types such as artifact but loses
+/// any non-Alien subtype, Vehicle included. The original is untouched.
+#[test]
+fn eleventh_hour_copy_loses_non_alien_subtypes_but_keeps_card_types() {
+    let mut original = ObjectId(0);
+    let (runner, token) = eleventh_hour_copies(|scenario| {
+        original = scenario
+            .add_creature(P2, "Pilot Mech", 4, 4)
+            .as_artifact_creature()
+            .with_subtypes(vec!["Human", "Vehicle"])
+            .id();
+        original
+    });
+    let copy = &runner.state().objects[&token];
+    assert!(copy.card_types.core_types.contains(&CoreType::Artifact));
+    assert!(copy.card_types.core_types.contains(&CoreType::Creature));
+    assert_eq!(copy.card_types.subtypes, vec!["Alien".to_string()]);
+    let original = &runner.state().objects[&original];
+    assert_eq!(original.name, "Pilot Mech");
+    assert!(!original
+        .card_types
+        .supertypes
+        .contains(&Supertype::Legendary));
+    assert!(original
+        .card_types
+        .subtypes
+        .contains(&"Vehicle".to_string()));
+}
