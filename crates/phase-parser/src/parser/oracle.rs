@@ -3357,6 +3357,7 @@ fn player_filter_uses_filter_prop(
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }

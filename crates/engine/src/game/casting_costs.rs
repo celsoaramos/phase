@@ -8368,6 +8368,18 @@ pub(crate) fn handle_sacrifice_for_cost(
         .ok_or_else(|| {
             EngineError::InvalidAction("sacrifice payment has no selected non-self cost".into())
         })?;
+    // CR 601.2h + CR 602.2b: a whole-set constraint ("with different names")
+    // is checked against the chosen permanents together, before any is
+    // sacrificed; a set that breaks it doesn't pay the cost.
+    if !super::effects::choose_from_zone::selection_satisfies_constraint(
+        state,
+        chosen,
+        sacrifice.constraint.as_deref(),
+    ) {
+        return Err(EngineError::InvalidAction(
+            "Selected permanents do not satisfy the sacrifice cost's constraint".into(),
+        ));
+    }
     let requirement = sacrifice.requirement.clone();
     let determined_set = matches!(requirement, SacrificeRequirement::All);
     let arranged_set;
@@ -10361,12 +10373,22 @@ pub(crate) fn handle_exile_materials_for_cost(
     state: &mut GameState,
     player: PlayerId,
     materials: TargetFilter,
+    constraint: Option<&crate::types::ability::ChooseFromZoneConstraint>,
     pending: PendingCast,
     bounds: (usize, usize),
     legal_cards: &[ObjectId],
     chosen: &[ObjectId],
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
+    // CR 702.167b + CR 601.2h: a whole-set constraint ("a Dinosaur, a Merfolk,
+    // a Pirate, and a Vampire" — one for each) is checked against the chosen
+    // materials together; a set that breaks it doesn't pay the cost.
+    if !super::effects::choose_from_zone::selection_satisfies_constraint(state, chosen, constraint)
+    {
+        return Err(EngineError::InvalidAction(
+            "Selected materials do not satisfy the craft constraint".into(),
+        ));
+    }
     let still_eligible = super::cost_payability::eligible_craft_materials(
         state,
         player,
@@ -11104,7 +11126,7 @@ fn surface_next_interactive_activation_cost_leg(
         }));
     }
 
-    if let Some((count, materials)) = super::casting::find_craft_materials_cost(cost) {
+    if let Some((count, materials, constraint)) = super::casting::find_craft_materials_cost(cost) {
         let eligible =
             super::cost_payability::eligible_craft_materials(state, player, source_id, materials);
         let min_count = count.min_count();
@@ -11126,6 +11148,7 @@ fn surface_next_interactive_activation_cost_leg(
             player,
             kind: PayCostKind::ExileMaterials {
                 materials: materials.clone(),
+                constraint: constraint.cloned().map(Box::new),
             },
             choices: eligible,
             count: max_count,
@@ -40125,6 +40148,7 @@ its replicate cost was paid.)\nDraw a card.";
                 AbilityCost::ExileMaterials {
                     materials: creature.clone(),
                     count: CostObjectCount::exactly(1),
+                    constraint: None,
                 },
             ),
             (

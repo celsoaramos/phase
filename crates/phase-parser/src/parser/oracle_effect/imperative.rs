@@ -4724,13 +4724,37 @@ pub(super) fn try_parse_multi_zone_same_name_exile(
             ),
         ))
         .parse(input)?;
-        // R1 (CR 108.3 / CR 109.4): the interactive arms only claim
-        // object-relative possessives. A typed `match` on the already-parsed
-        // `owner` — nom-compliant (no string dispatch). Player-possessive "any
-        // number"/"up to N" decline here → general HasChosenName search path.
+        // Match the trailing same-name suffix; all forms lower to the same
+        // `SameNameAsParentTarget` effect.
+        let (input, (_, object_reference)) = (
+            tag::<_, _, OracleError<'_>>(" "),
+            alt((
+                value(false, tag("with that name")),
+                // Only "the exiled card" names one object an earlier instruction
+                // of this resolution moved; "that card" after a per-card loop
+                // (Reap Intellect) or a card target (Kotose) is not admitted.
+                value(
+                    true,
+                    preceded(
+                        peek(tag("with the same name as the exiled ")),
+                        parse_same_name_reference,
+                    ),
+                ),
+                value(false, parse_same_name_reference),
+            )),
+        )
+            .parse(input)?;
+        // R1 (CR 108.3 / CR 109.4): the interactive arms only claim an
+        // object-relative name. Either the possessive is object-relative, or
+        // the name is an explicit object back-reference ("the exiled card" —
+        // Pick the Brain: "search that player's graveyard, hand, and library
+        // for any number of cards with the same name as the exiled card").
+        // Player-possessive "any number"/"up to N" "with that name" declines
+        // here → general HasChosenName search path.
         match (quantifier, &owner) {
             (MultiZoneExileQuantifier::All, _) => {}
             (_, ControllerRef::ParentTargetOwner | ControllerRef::ParentTargetController) => {}
+            (_, ControllerRef::TargetPlayer) if object_reference => {}
             _ => {
                 return Err(nom::Err::Error(OracleError::from_error_kind(
                     input,
@@ -4738,14 +4762,15 @@ pub(super) fn try_parse_multi_zone_same_name_exile(
                 )))
             }
         }
-        // Match the trailing same-name suffix; all forms lower to the same
-        // `SameNameAsParentTarget` effect.
-        let (input, _) = (
-            tag::<_, _, OracleError<'_>>(" "),
-            parse_same_name_reference,
-            tag(" and exile them"),
-        )
-            .parse(input)?;
+        // CR 701.23a: the exile is either fused ("… and exile them") or the
+        // next instruction of the sentence ("…, exile those cards, then that
+        // player shuffles"), which the search's stated destination delivers.
+        let (input, _) = alt((
+            tag::<_, _, OracleError<'_>>(" and exile them"),
+            peek(tag(", exile those cards")),
+            peek(eof),
+        ))
+        .parse(input)?;
         Ok((input, (owner, quantifier)))
     }
     run(lower).ok().map(|(_, result)| result)
@@ -4770,7 +4795,7 @@ pub(super) fn parse_same_name_reference(input: &str) -> OracleResult<'_, ()> {
                 // … from it. Search … for all cards with the same name as the
                 // chosen card").
                 tag::<_, _, OracleError<'_>>("with the same name as "),
-                alt((tag("that "), tag("the chosen "))),
+                alt((tag("that "), tag("the chosen "), tag("the exiled "))),
                 alt((
                     tag("creature"),
                     tag("permanent"),
@@ -6111,6 +6136,7 @@ pub(super) fn lower_search_and_creation_ast(ast: SearchCreationImperativeAst) ->
             enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
+            selection: Default::default(),
             conditional_enter_with_counters: Vec::new(),
         },
         SearchCreationImperativeAst::ExileTopLookedAt {
@@ -6675,6 +6701,7 @@ fn parse_hand_reveal_target_and_card_filter(
     }
 
     // CR 701.20a: "reveal a card from your hand" / "reveal an [type] card from ..."
+    // — "in your hand" is the same hand phrase (Retraced Image).
     let Ok((after_article, _)) =
         alt((tag::<_, _, OracleError<'_>>("a "), tag("an "))).parse(after_reveal_lower)
     else {
@@ -6684,7 +6711,12 @@ fn parse_hand_reveal_target_and_card_filter(
             ObjectSelectionCardinality::SINGLE,
         );
     };
-    if let Ok((hand_phrase, _)) = tag::<_, _, OracleError<'_>>("card from ").parse(after_article) {
+    if let Ok((hand_phrase, _)) = preceded(
+        tag::<_, _, OracleError<'_>>("card "),
+        alt((tag("from "), tag("in "))),
+    )
+    .parse(after_article)
+    {
         let target = parse_hand_possessive_target(hand_phrase)
             .map(|(_, target)| resolve_scoped_hand_owner(target, ctx))
             .unwrap_or(TargetFilter::Any);
@@ -11221,10 +11253,20 @@ pub(super) fn parse_utility_imperative_ast(
                 // would copy instead. Trigger bodies keep the event-source reading.
                 let target =
                     crate::parser::oracle_target::bind_spell_anaphor_to_context(ctx, target);
+                let rem_lower = &rest_lower[rest_lower.len() - _rem.len()..];
                 let retarget = if super::sequence::recognize_copy_retarget_clause(_rem.trim()) {
                     // CR 707.10c: "copy that spell and may choose new targets for the
                     // copy" — same-chunk compound when bare-`and` splitting did not run.
                     CopyRetargetPermission::MayChooseNewTargets
+                } else if let Ok((_, scope)) =
+                    all_consuming(super::sequence::parse_random_reselect_clause).parse(rem_lower)
+                {
+                    // CR 115.7 + CR 707.10c: "copy it, then reselect the targets at
+                    // random for the spell and the copy" (Chef's Kiss).
+                    CopyRetargetPermission::ReselectAtRandom {
+                        scope,
+                        new_target: None,
+                    }
                 } else {
                     #[cfg(debug_assertions)]
                     assert_no_compound_remainder(_rem, text);
@@ -11754,6 +11796,16 @@ fn parse_copy_stack_ability_target(input: &str) -> Option<(TargetFilter, &str)> 
     let (input, kind) = nom_target::parse_ability_kind(input).ok()?;
     let (input, _) = nom::character::complete::multispace0::<_, OracleError<'_>>(input).ok()?;
     if let Ok((rem, _)) = tag::<_, _, OracleError<'_>>("you control").parse(input) {
+        // CR 113.7 + CR 115.1: a source qualifier after the controller ("… you
+        // control from a colorless source", Abstruse Archaic) narrows the legal
+        // set; `parse_stack_object_target` owns that axis, so decline here
+        // rather than drop it.
+        if peek(tag::<_, _, OracleError<'_>>(" from "))
+            .parse(rem)
+            .is_ok()
+        {
+            return None;
+        }
         return Some((
             TargetFilter::StackAbility {
                 controller: Some(ControllerRef::You),
@@ -36345,24 +36397,15 @@ mod tests {
         }
     }
 
-    /// The source restriction stays in the remainder, byte-identical to
-    /// pre-delegation behavior — delegating the kind axis must not change which
-    /// bytes the combinator consumes.
+    /// CR 113.7 + CR 115.1: a source restriction after "you control" is not
+    /// this combinator's to model; it declines so `parse_stack_object_target`
+    /// keeps the qualifier (Abstruse Archaic: "from a colorless source").
     #[test]
-    fn copy_stack_ability_target_remainder_survives_source_restriction() {
-        let (filter, rem) = parse_copy_stack_ability_target(
+    fn copy_stack_ability_target_defers_source_restriction() {
+        assert!(parse_copy_stack_ability_target(
             "target activated or triggered ability you control from an artifact source",
         )
-        .expect("source-restricted phrase should still parse its prefix");
-        assert_eq!(rem, " from an artifact source");
-        assert_eq!(
-            filter,
-            TargetFilter::StackAbility {
-                controller: Some(ControllerRef::You),
-                tag: None,
-                kind: None,
-            }
-        );
+        .is_none());
     }
 
     /// Return the Favor must NOT be hijacked by the widened copy combinator —

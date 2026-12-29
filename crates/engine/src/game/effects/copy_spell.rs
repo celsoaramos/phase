@@ -5,7 +5,7 @@ use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::game::targeting::{TriggeringActivation, TriggeringObservedAbility, TriggeringSpell};
 use crate::types::ability::{
     AbilityDefinition, AbilityKind, ContinuousModification, ControllerRef, CopyRetargetPermission,
-    Effect, EffectError, EffectKind, ResolvedAbility, TargetFilter, TargetRef,
+    Effect, EffectError, EffectKind, RandomReselectScope, ResolvedAbility, TargetFilter, TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
@@ -37,6 +37,7 @@ pub fn resolve(
         return Ok(());
     };
     let copy_id = copy.entry.id;
+    let original_id = copy.original_id;
     let controller = copy.entry.controller;
     let copied_spell = spell_copied_event(&copy);
     publish(state, copy, events);
@@ -49,6 +50,30 @@ pub fn resolve(
     // the original spell's declared targets and resolution proceeds without a
     // player choice. The walk discovers the declared positions in the copied
     // ability chain or keyword payload.
+    // CR 115.7 + CR 707.10c: "reselect the targets at random for the spell
+    // and the copy" — no player choice; the copy effect's controller is the
+    // "you" of the new-target restriction.
+    if let Effect::CopySpell {
+        retarget: CopyRetargetPermission::ReselectAtRandom { scope, new_target },
+        ..
+    } = &ability.effect
+    {
+        let chooser = ability.controller;
+        let mut reselected = vec![copy_id];
+        if *scope == RandomReselectScope::SpellAndCopy {
+            reselected.push(original_id);
+        }
+        for id in reselected {
+            if let Some(index) = state.stack.iter().position(|entry| entry.id == id) {
+                super::change_targets::reselect_targets_at_random(
+                    state,
+                    index,
+                    chooser,
+                    new_target.as_ref(),
+                );
+            }
+        }
+    }
     if may_retarget(ability)
         && super::copy_choice::open_copy_retarget_walk(
             state,

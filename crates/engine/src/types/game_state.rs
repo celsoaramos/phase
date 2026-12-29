@@ -18880,6 +18880,12 @@ pub enum PayCostKind {
     /// re-validates eligibility against it before exiling.
     ExileMaterials {
         materials: TargetFilter,
+        /// CR 702.167b + CR 601.2h: the whole-set relation of the materials
+        /// (`AbilityCost::ExileMaterials::constraint`).
+        /// Boxed: rarely populated, and `WaitingFor` is held inline in
+        /// `GameState` (see `game_state_size`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        constraint: Option<Box<crate::types::ability::ChooseFromZoneConstraint>>,
     },
     /// CR 601.2h + CR 701.13: Exile a permanent the player controls from the
     /// battlefield as an additional/alternative cost (Food Chain class; Lunar

@@ -9982,12 +9982,13 @@ fn parse_card_put_into_your_graveyard_from_anywhere_this_turn(
 ///   representable in `ZoneChangeCountThisTurn.from`), plus I Know All's
 ///   post-"this turn" "from anywhere" word order.
 ///
-/// Origin NEGATIONS ("from anywhere other than the battlefield", Dimir
-/// Strandcatcher) and origin UNIONS ("from your hand or library") are not
-/// representable in the single-`Option<Zone>` `from` field: the exact-token
-/// origin arms decline them — the "from anywhere" arm commits, then the
-/// mandatory " this turn" tag fails on " other than …", failing the whole
-/// parser (honest gap, never a widened misread).
+/// The origin NEGATION "from anywhere other than the battlefield" (Dimir
+/// Strandcatcher) is the count from anywhere less the count from the
+/// battlefield: every such zone change has exactly one origin zone, so
+/// the difference is the cards whose origin was any other zone. Origin UNIONS
+/// ("from your hand or library") are not representable in the
+/// single-`Option<Zone>` `from` field and decline (honest gap, never a
+/// widened misread).
 fn parse_n_or_more_cards_were_put_into_graveyard_this_turn(
     input: &str,
 ) -> OracleResult<'_, StaticCondition> {
@@ -10005,11 +10006,19 @@ fn parse_n_or_more_cards_were_put_into_graveyard_this_turn(
         value(None, tag("graveyards")),
     ))
     .parse(rest)?;
-    // Origin axis: exact tokens only, so negations and unions decline.
-    let (rest, from) = alt((
-        value(Some(Zone::Battlefield), tag(" from the battlefield")),
-        value(None, tag(" from anywhere")),
-        value(None, tag("")),
+    // Origin axis: exact tokens only, so unions decline. `excluded` is the
+    // zone a "from anywhere other than <zone>" negation subtracts.
+    let (rest, (from, excluded)) = alt((
+        value(
+            (None, Some(Zone::Battlefield)),
+            tag(" from anywhere other than the battlefield"),
+        ),
+        value(
+            (Some(Zone::Battlefield), None),
+            tag(" from the battlefield"),
+        ),
+        value((None, None), tag(" from anywhere")),
+        value((None, None), tag("")),
     ))
     .parse(rest)?;
     let (rest, _) = tag(" this turn").parse(rest)?;
@@ -10053,16 +10062,31 @@ fn parse_n_or_more_cards_were_put_into_graveyard_this_turn(
         },
     };
 
+    let count_from = |from: Option<Zone>| QuantityExpr::Ref {
+        qty: QuantityRef::ZoneChangeCountThisTurn {
+            from,
+            to: Some(Zone::Graveyard),
+            filter: filter.clone(),
+        },
+    };
+    let lhs = match excluded {
+        // One origin zone per zone change, so "anywhere other than Z" is
+        // the from-anywhere count less the from-Z count.
+        Some(zone) => QuantityExpr::Difference {
+            left: Box::new(count_from(None)),
+            right: Box::new(count_from(Some(zone))),
+        },
+        None => count_from(from),
+    };
     Ok((
         rest,
-        make_quantity_ge(
-            QuantityRef::ZoneChangeCountThisTurn {
-                from,
-                to: Some(Zone::Graveyard),
-                filter,
+        StaticCondition::QuantityComparison {
+            lhs,
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed {
+                value: count as i32,
             },
-            count,
-        ),
+        },
     ))
 }
 
@@ -27428,20 +27452,44 @@ mod tests {
         }
     }
 
-    /// Dimir Strandcatcher — "from anywhere other than the battlefield" is an
-    /// origin NEGATION `ZoneChangeCountThisTurn` cannot represent, so the
-    /// plural-passive parser must decline it (honest gap, never a widened
-    /// "from anywhere" misread). Reach-guard: the two tests above prove the
-    /// same parser accepts the representable siblings.
+    /// Dimir Strandcatcher — "from anywhere other than the battlefield" is the
+    /// from-anywhere count less the from-the-battlefield count, never a widened
+    /// "from anywhere" read.
     #[test]
-    fn test_origin_negation_graveyard_put_declines() {
-        assert!(
-            parse_n_or_more_cards_were_put_into_graveyard_this_turn(
-                "three or more cards were put into your graveyard from anywhere other than the battlefield this turn"
-            )
-            .is_err(),
-            "origin negation must decline the plural-passive graveyard parser"
-        );
+    fn test_origin_negation_graveyard_put_subtracts_the_battlefield() {
+        let (rest, condition) = parse_n_or_more_cards_were_put_into_graveyard_this_turn(
+            "three or more cards were put into your graveyard from anywhere other than the battlefield this turn",
+        )
+        .unwrap();
+        assert_eq!(rest, "");
+        let StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Difference { left, right },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 3 },
+        } = condition
+        else {
+            panic!("expected a difference of zone-change counts, got {condition:?}");
+        };
+        assert!(matches!(
+            *left,
+            QuantityExpr::Ref {
+                qty: QuantityRef::ZoneChangeCountThisTurn {
+                    from: None,
+                    to: Some(Zone::Graveyard),
+                    ..
+                }
+            }
+        ));
+        assert!(matches!(
+            *right,
+            QuantityExpr::Ref {
+                qty: QuantityRef::ZoneChangeCountThisTurn {
+                    from: Some(Zone::Battlefield),
+                    to: Some(Zone::Graveyard),
+                    ..
+                }
+            }
+        ));
     }
 
     #[test]

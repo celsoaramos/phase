@@ -4313,20 +4313,34 @@ pub(crate) fn parse_direct_attacker_target(input: &str) -> OracleResult<'_, Targ
 // Keep the combinator's filter temporaries off the recursive type-phrase frame.
 #[inline(never)]
 fn parse_ability_or_cost_suffix(input: &str) -> OracleResult<'_, FilterProp> {
-    preceded(
-        terminated(tag("with"), space1),
-        alt((
-            nom_filter::parse_mana_ability,
-            value(
-                FilterProp::HasXInManaCost,
-                verify(nom_filter::parse_x_in_cost_predicate, |slot| {
-                    *slot == nom_filter::CostSlot::Mana
-                }),
+    alt((
+        preceded(
+            terminated(tag("with"), space1),
+            alt((
+                nom_filter::parse_mana_ability,
+                value(
+                    FilterProp::HasXInManaCost,
+                    verify(nom_filter::parse_x_in_cost_predicate, |slot| {
+                        *slot == nom_filter::CostSlot::Mana
+                    }),
+                ),
+                nom_filter::parse_no_abilities,
+                nom_filter::parse_has_abilities,
+            )),
+        ),
+        // CR 605.1a: "without mana abilities" / "without a mana ability"
+        // (Midnight Arsonist: "target artifacts without mana abilities") is the
+        // negation of the same object predicate.
+        map(
+            preceded(
+                terminated(tag("without"), space1),
+                nom_filter::parse_mana_ability,
             ),
-            nom_filter::parse_no_abilities,
-            nom_filter::parse_has_abilities,
-        )),
-    )
+            |prop| FilterProp::Not {
+                prop: Box::new(prop),
+            },
+        ),
+    ))
     .parse(input)
 }
 
@@ -6070,6 +6084,27 @@ fn parse_type_phrase_folding_unbound<'a>(
         }
     }
 
+    // CR 105.4 + CR 608.2c: the anaphor "of the chosen color" (Sudden Demise:
+    // "each creature of the chosen color"; Paradise Plume: "a spell of the
+    // chosen color") reads the color its source chose — an earlier "choose a
+    // color" instruction or an as-enters choice names it, so no choice is
+    // injected here. "of that color" stays out: it may name an object's color.
+    if let Ok((rest, prop)) = preceded(
+        multispace0::<_, OracleError<'_>>,
+        value(
+            FilterProp::IsChosenColor,
+            terminated(
+                tag("of the chosen color"),
+                not(satisfy(|c: char| c.is_alphanumeric())),
+            ),
+        ),
+    )
+    .parse(&lower[pos..])
+    {
+        properties.push(prop);
+        pos = lower.len() - rest.len();
+    }
+
     // CR 115.2: A spell or ability may target an object in a zone other than
     // the battlefield only when it specifies that zone, so the trailing zone
     // phrase must be parsed onto the target filter. Zone phrases may trail "of
@@ -6302,6 +6337,26 @@ fn parse_type_phrase_folding_unbound<'a>(
     {
         counters_put_this_way = true;
         pos += counters_offset + (remaining_counters.len() - rest.len());
+    }
+
+    // CR 608.2c + CR 400.7: "<type> put onto the battlefield this way" (Hunting
+    // Wilds: "untap all Forests put onto the battlefield this way") names the
+    // members the preceding instruction put onto the battlefield, not every
+    // object of the type. The producer stamps them `ThisWayCause::Returned`.
+    let mut put_onto_battlefield_this_way = false;
+    let remaining_put = lower[pos..].trim_start();
+    let put_offset = lower[pos..].len() - remaining_put.len();
+    if let Ok((rest, _)) = (
+        opt(alt((
+            tag::<_, _, OracleError<'_>>("that were "),
+            tag("that was "),
+        ))),
+        tag("put onto the battlefield this way"),
+    )
+        .parse(remaining_put)
+    {
+        put_onto_battlefield_this_way = true;
+        pos += put_offset + (remaining_put.len() - rest.len());
     }
 
     // CR 201.2a + CR 201.4: "<type-phrase> with the chosen name" / "<type-phrase>
@@ -6747,6 +6802,16 @@ fn parse_type_phrase_folding_unbound<'a>(
             // "counters put this way" names objects that received counters but
             // did not change zones — a selection set with no zone binding.
             caused_by: None,
+        }
+    } else {
+        filter
+    };
+
+    let filter = if put_onto_battlefield_this_way {
+        TargetFilter::TrackedSetFiltered {
+            id: TrackedSetId(0),
+            filter: Box::new(filter),
+            caused_by: Some(ThisWayCause::Returned),
         }
     } else {
         filter
@@ -7323,26 +7388,36 @@ fn finalize_or_disjunction(combined: TargetFilter, shared_props: &[FilterProp]) 
 /// `FilterProp`, so the property distribution never sees it: the last leg
 /// alone carries `And[<typed>, HasChosenName]`. Every earlier leg that is a
 /// bare typed leg gains the same conjunct.
+///
+/// CR 406.6 + CR 607.2a: the "exiled with ~" link is the same kind of conjunct
+/// on the shared noun — "an instant or sorcery card exiled with ~" (Ethereal
+/// Forager) names cards of either type that this object exiled, so the
+/// `ExiledBySource` conjunct holds for every leg too.
 fn distribute_trailing_chosen_name(filter: TargetFilter) -> TargetFilter {
     let TargetFilter::Or { mut filters } = filter else {
         return filter;
     };
-    let named_last = matches!(
-        filters.last(),
-        Some(TargetFilter::And { filters: last })
-            if matches!(last.as_slice(), [TargetFilter::Typed(_), TargetFilter::HasChosenName])
-    );
+    let trailing = match filters.last() {
+        Some(TargetFilter::And { filters: last }) => match last.as_slice() {
+            [TargetFilter::Typed(_), conjunct @ (TargetFilter::HasChosenName | TargetFilter::ExiledBySource)] => {
+                Some(conjunct.clone())
+            }
+            _ => None,
+        },
+        _ => None,
+    };
     let (_, earlier) = filters.split_last_mut().expect("an Or has legs");
-    if named_last
-        && earlier
+    if let Some(conjunct) = trailing {
+        if earlier
             .iter()
             .all(|leg| matches!(leg, TargetFilter::Typed(_)))
-    {
-        for leg in earlier {
-            let typed = std::mem::replace(leg, TargetFilter::Any);
-            *leg = TargetFilter::And {
-                filters: vec![typed, TargetFilter::HasChosenName],
-            };
+        {
+            for leg in earlier {
+                let typed = std::mem::replace(leg, TargetFilter::Any);
+                *leg = TargetFilter::And {
+                    filters: vec![typed, conjunct.clone()],
+                };
+            }
         }
     }
     TargetFilter::Or { filters }
@@ -12356,6 +12431,28 @@ fn parse_ownership_or_controller_suffix(
         return own_ctrl_offset + (own_ctrl.len() - rest.len());
     }
 
+    // CR 725.1 + CR 726.1: "the monarch controls" / "controlled by the
+    // monarch" (Azure Fleet Admiral: "can't be blocked by creatures the monarch
+    // controls") — a controller predicate read against whoever holds the
+    // designation now; while it is vacant no object matches (CR 725.5).
+    if let Ok((rest, designation)) = alt((
+        terminated(
+            nom_target::parse_designation_holder,
+            tag::<_, _, OracleError<'_>>(" controls"),
+        ),
+        preceded(
+            tag::<_, _, OracleError<'_>>("controlled by "),
+            nom_target::parse_designation_holder,
+        ),
+    ))
+    .parse(own_ctrl)
+    {
+        properties.push(FilterProp::ControllerMatches {
+            player: Box::new(PlayerFilter::DesignationHolder { designation }),
+        });
+        return own_ctrl_offset + (own_ctrl.len() - rest.len());
+    }
+
     // CR 109.4 + CR 608.2i: "controlled by a player who <look-back> this turn" —
     // a CONTROLLER PREDICATE on the target (not a single-player controller scope),
     // so it pushes FilterProp::ControllerMatches wrapping the recognized
@@ -12871,6 +12968,10 @@ enum ProvenanceTime {
 /// `fold_type_phrase_zone` applies, so the duration stripper leaves it there.
 pub(crate) fn zone_provenance_suffix_at_end(lower: &str) -> bool {
     nom_primitives::scan_at_word_boundaries(lower, |suffix| {
+        if let Some((_, _, consumed)) = parse_put_into_zone_this_turn_suffix(suffix) {
+            return all_consuming((multispace0, opt(alt((tag("."), tag(",")))), multispace0))
+                .parse(&suffix[consumed..]);
+        }
         let (history, (props, _, _)) =
             parse_zone_suffix_nom(suffix, NounPhraseOwnership::Unestablished)?;
         let zone = zone_for_scope(&props).ok_or_else(|| oracle_err(suffix))?;
@@ -12904,6 +13005,17 @@ fn fold_type_phrase_zone(
         if controller.is_none() {
             *controller = zone_ctrl;
         }
+    } else if let Some((zone_props, zone_ctrl, consumed)) =
+        parse_put_into_zone_this_turn_suffix(&input[pos..])
+    {
+        // CR 400.7: "cards that were put into your graveyard from the
+        // battlefield this turn" names the zone inside the history clause.
+        extend_zone_properties(properties, zone_props);
+        pos += consumed;
+        if controller.is_none() {
+            *controller = zone_ctrl;
+        }
+        return pos;
     }
 
     let zone = zone_for_scope(properties);
@@ -13071,6 +13183,50 @@ pub(crate) fn parse_graveyard_pool_provenance_suffix(
     // to a this-turn pool by a `ZoneChangedThisTurn` result, so the pool path
     // refuses instead and the shape stays an honest gap.
     parse_zone_change_provenance(input, to, true).map(|(prop, consumed)| (vec![prop], consumed))
+}
+
+/// CR 400.7 + CR 404.2: "that (were|was) put into <zone> from <origin> this
+/// turn" (Fell Shepherd) — the history clause names the zone the population is
+/// in. A card that left that zone since is a new object (CR 400.7), so the
+/// population is the cards still there whose latest move was from `origin`.
+/// The time is required: the zone-change history only covers this turn.
+fn parse_put_into_zone_this_turn_suffix(
+    input: &str,
+) -> Option<(Vec<FilterProp>, Option<ControllerRef>, usize)> {
+    let trimmed = input.trim_start();
+    let offset = input.len() - trimmed.len();
+    let (rest, (qual, zone, from)) = (
+        tag::<_, _, OracleError<'_>>("that "),
+        alt((tag("were "), tag("was "))),
+        alt((tag("put "), tag("placed "))),
+        tag("into "),
+        parse_zone_qual,
+        parse_zone_word,
+        tag(" from "),
+        // CR 400.3: a possessive origin ("from your library") names whose zone
+        // the card left, which must agree with the destination's owner; only
+        // the ownerless origins are read here, the owned ones stay with the
+        // productions that check that agreement.
+        alt((
+            value(Zone::Battlefield, tag("the battlefield")),
+            value(Zone::Exile, tag("exile")),
+            value(Zone::Library, tag("a library")),
+            value(Zone::Hand, tag("a hand")),
+        )),
+        tag(" this turn"),
+    )
+        .map(|(_, _, _, _, qual, zone, _, from, _)| (qual, zone, from))
+        .parse(trimmed)
+        .ok()?;
+    if from == zone {
+        return None;
+    }
+    let (mut props, controller) = lower_zone_qual(FilterProp::InZone { zone }, &qual);
+    props.push(FilterProp::ZoneChangedThisTurn {
+        from: Some(from),
+        to: Some(zone),
+    });
+    Some((props, controller, offset + trimmed.len() - rest.len()))
 }
 
 /// CR 701.17a + CR 701.9a + CR 400.7: two or more graveyard histories joined
@@ -13993,6 +14149,10 @@ pub(crate) fn parse_that_clause_suffix<'a>(
         return Some(parsed);
     }
 
+    if let Some(parsed) = parse_all_colors_relative_clause_suffix(trimmed, leading_ws) {
+        return Some(parsed);
+    }
+
     if let Some(parsed) = parse_historic_relative_clause_suffix(trimmed, leading_ws) {
         return Some(parsed);
     }
@@ -14660,6 +14820,36 @@ fn parse_supertype_relative_clause_suffix(
     } else {
         FilterProp::HasSupertype { value: supertype }
     };
+    Some((vec![prop], consumed))
+}
+
+/// CR 105.1 + CR 105.2: "that's all colors" / "that isn't all colors"
+/// (Iridian Maelstrom: "Destroy each creature that isn't all colors") — an
+/// object is all colors when it is each of the five, so the predicate is a
+/// five-color count, negated by the negative intros.
+fn parse_all_colors_relative_clause_suffix(
+    trimmed: &str,
+    leading_ws: usize,
+) -> Option<(Vec<FilterProp>, usize)> {
+    let (after_intro, intro_len, negated) = parse_relative_clause_intro(trimmed)?;
+    let (rest, _) = terminated(
+        tag::<_, _, OracleError<'_>>("all colors"),
+        not(satisfy(|c: char| c.is_alphanumeric())),
+    )
+    .parse(after_intro)
+    .ok()?;
+    let prop = FilterProp::ColorCount {
+        comparator: Comparator::EQ,
+        count: 5,
+    };
+    let prop = if negated {
+        FilterProp::Not {
+            prop: Box::new(prop),
+        }
+    } else {
+        prop
+    };
+    let consumed = leading_ws + intro_len + after_intro.len() - rest.len();
     Some((vec![prop], consumed))
 }
 
@@ -16734,8 +16924,12 @@ fn fold_cross_zone_target_leg<'a>(
             after_leg1 = after;
         }
     }
+    // CR 601.2c: "and/or" joins the legs of a multi-target phrase ("up to three
+    // other target creatures from the battlefield and/or creature cards from
+    // graveyards") — each declared target is drawn from either leg, exactly as
+    // with "or".
     let disjunction: OracleResult<'_, &str> =
-        preceded(multispace0, alt((tag("or "), tag(", or ")))).parse(after_leg1);
+        preceded(multispace0, alt((tag("or "), tag(", or "), tag("and/or ")))).parse(after_leg1);
     let Ok((after_or, _)) = disjunction else {
         return (head, rest);
     };
@@ -18194,10 +18388,52 @@ mod tests {
                     cross_zone_leg(TypeFilter::Creature, None, vec![graveyard.clone()]),
                 ],
             ),
+            // Angel of Serenity: an "and/or" multi-target phrase folds the same way.
+            (
+                "up to three other target creatures from the battlefield and/or creature cards from graveyards",
+                vec![
+                    cross_zone_leg(
+                        TypeFilter::Creature,
+                        None,
+                        vec![FilterProp::Another, battlefield.clone()],
+                    ),
+                    cross_zone_leg(TypeFilter::Creature, None, vec![graveyard.clone()]),
+                ],
+            ),
         ] {
             let (filter, rest) = parse_target(text);
             assert_eq!(rest, "", "{text:?}");
             assert_eq!(filter, TargetFilter::Or { filters: expected }, "{text:?}");
+        }
+    }
+
+    /// CR 725.1 + CR 726.1: "the monarch controls" / "controlled by the player
+    /// who has the initiative" narrow the objects to the designation holder's.
+    #[test]
+    fn type_phrase_reads_designation_holder_controller() {
+        for (text, designation) in [
+            (
+                "creatures the monarch controls",
+                crate::types::ability::Designation::Monarch,
+            ),
+            (
+                "creatures controlled by the player who has the initiative",
+                crate::types::ability::Designation::Initiative,
+            ),
+        ] {
+            let (filter, rest) = parse_type_phrase_folding(text);
+            assert_eq!(rest, "", "{text:?}");
+            let TargetFilter::Typed(typed) = filter else {
+                panic!("{text:?}: {filter:?}");
+            };
+            assert_eq!(typed.type_filters, vec![TypeFilter::Creature], "{text:?}");
+            assert_eq!(
+                typed.properties,
+                vec![FilterProp::ControllerMatches {
+                    player: Box::new(PlayerFilter::DesignationHolder { designation }),
+                }],
+                "{text:?}"
+            );
         }
     }
 
@@ -21212,6 +21448,115 @@ mod tests {
             "plural head must attach HasManaAbility, got {:?} (rest: '{rest}')",
             tf.properties
         );
+    }
+
+    /// CR 406.6 + CR 607.2a: "an instant or sorcery card exiled with ~" (Ethereal
+    /// Forager) restricts both legs to cards this object exiled.
+    #[test]
+    fn type_phrase_distributes_exiled_with_source_to_every_leg() {
+        let (f, rest) = parse_type_phrase_folding("instant or sorcery card exiled with ~");
+        assert!(rest.trim().is_empty(), "remainder '{rest}'");
+        let TargetFilter::Or { filters } = f else {
+            panic!("expected Or, got {f:?}");
+        };
+        assert_eq!(filters.len(), 2);
+        for leg in &filters {
+            assert!(
+                matches!(leg, TargetFilter::And { filters }
+                    if filters.contains(&TargetFilter::ExiledBySource)),
+                "every leg must carry ExiledBySource, got {leg:?}"
+            );
+        }
+    }
+
+    /// CR 608.2c + CR 400.7: "Forests put onto the battlefield this way" (Hunting
+    /// Wilds) is the tracked set the earlier put produced, not every Forest.
+    #[test]
+    fn type_phrase_reads_put_onto_battlefield_this_way() {
+        for text in [
+            "forests put onto the battlefield this way",
+            "forests that were put onto the battlefield this way",
+        ] {
+            let (f, rest) = parse_type_phrase_folding(text);
+            assert!(rest.trim().is_empty(), "{text}: remainder '{rest}'");
+            let TargetFilter::TrackedSetFiltered {
+                filter, caused_by, ..
+            } = f
+            else {
+                panic!("{text}: expected TrackedSetFiltered, got {f:?}");
+            };
+            assert_eq!(caused_by, Some(ThisWayCause::Returned), "{text}");
+            assert!(
+                matches!(*filter, TargetFilter::Typed(ref t)
+                    if t.type_filters.contains(&TypeFilter::Subtype("Forest".to_string()))),
+                "{text}: {filter:?}"
+            );
+        }
+    }
+
+    /// CR 105.4: "of the chosen color" (Sudden Demise, Paradise Plume) reads the
+    /// source's chosen color; "of that color" is not claimed by this arm.
+    #[test]
+    fn type_phrase_reads_of_the_chosen_color() {
+        for text in ["creature of the chosen color", "spell of the chosen color"] {
+            let (f, rest) = parse_type_phrase_folding(text);
+            assert!(rest.trim().is_empty(), "{text}: remainder '{rest}'");
+            let TargetFilter::Typed(tf) = f else {
+                panic!("expected Typed filter, got {f:?}");
+            };
+            assert!(tf.properties.contains(&FilterProp::IsChosenColor), "{text}");
+        }
+    }
+
+    /// CR 105.2: Iridian Maelstrom — "creature that isn't all colors" keeps
+    /// the five-color predicate, negated; "that's all colors" is the positive.
+    #[test]
+    fn type_phrase_reads_all_colors_relative_clause() {
+        let five = FilterProp::ColorCount {
+            comparator: Comparator::EQ,
+            count: 5,
+        };
+        for (text, prop) in [
+            (
+                "creature that isn't all colors",
+                FilterProp::Not {
+                    prop: Box::new(five.clone()),
+                },
+            ),
+            ("creature that's all colors", five.clone()),
+        ] {
+            let (f, rest) = parse_type_phrase_folding(text);
+            assert!(rest.trim().is_empty(), "{text}: remainder '{rest}'");
+            let TargetFilter::Typed(tf) = f else {
+                panic!("expected Typed filter, got {f:?}");
+            };
+            assert_eq!(tf.type_filters, vec![TypeFilter::Creature], "{text}");
+            assert_eq!(tf.properties, vec![prop], "{text}");
+        }
+    }
+
+    /// CR 605.1a: "without mana abilities" (Midnight Arsonist) negates the
+    /// mana-ability predicate rather than dropping it.
+    #[test]
+    fn type_phrase_without_mana_abilities_negates_the_predicate() {
+        for text in [
+            "artifacts without mana abilities",
+            "artifact without a mana ability",
+        ] {
+            let (f, rest) = parse_type_phrase_folding(text);
+            assert!(rest.trim().is_empty(), "{text}: remainder '{rest}'");
+            let TargetFilter::Typed(tf) = f else {
+                panic!("expected Typed filter, got {f:?}");
+            };
+            assert_eq!(tf.type_filters, vec![TypeFilter::Artifact], "{text}");
+            assert_eq!(
+                tf.properties,
+                vec![FilterProp::Not {
+                    prop: Box::new(FilterProp::HasManaAbility)
+                }],
+                "{text}"
+            );
+        }
     }
 
     #[test]
@@ -28960,6 +29305,36 @@ mod tests {
         );
     }
 
+    /// CR 400.7: Fell Shepherd — "creature cards that were put into your
+    /// graveyard from the battlefield this turn" names the graveyard inside
+    /// the history clause.
+    #[test]
+    fn type_phrase_cards_put_into_zone_from_battlefield_this_turn() {
+        let (filter, rest) = parse_type_phrase_folding(
+            "creature cards that were put into your graveyard from the battlefield this turn",
+        );
+        assert!(rest.trim().is_empty(), "remainder {rest:?}");
+        let TargetFilter::Typed(tf) = filter else {
+            panic!("expected typed filter, got {filter:?}");
+        };
+        assert_eq!(tf.controller, Some(ControllerRef::You));
+        assert!(tf.properties.contains(&FilterProp::InZone {
+            zone: Zone::Graveyard
+        }));
+        assert!(tf.properties.contains(&FilterProp::ZoneChangedThisTurn {
+            from: Some(Zone::Battlefield),
+            to: Some(Zone::Graveyard),
+        }));
+        assert!(zone_provenance_suffix_at_end(
+            "all creature cards that were put into your graveyard from the battlefield this turn."
+        ));
+        // Without the time limiter the clause is not a this-turn pool.
+        let (filter, _) = parse_type_phrase_folding(
+            "creature cards that were put into your graveyard from the battlefield",
+        );
+        assert!(!format!("{filter:?}").contains("ZoneChangedThisTurn"));
+    }
+
     #[test]
     fn type_phrase_cards_put_there_from_battlefield_this_turn() {
         let (filter, rest) = parse_type_phrase_folding(
@@ -33412,8 +33787,10 @@ mod tests {
             ws.properties
         );
 
-        // ANAPHOR NEGATIVE — `ChainBound` must not widen the arm to the anaphor
-        // forms; those stay with `parse_pre_controller_chosen_filter_suffix`.
+        // ANAPHOR — `ChainBound` must not widen the printed-choice arm to the
+        // anaphor form: "of the chosen color" reads a choice made elsewhere, so
+        // it is read (Fork: by the anaphor arm, CR 105.4) but declares no
+        // printed choice for the injector.
         let mut anaphor_ctx = ParseContext {
             chosen_color_qualifier: ChosenColorQualifierScope::ChainBound,
             ..Default::default()
@@ -33422,14 +33799,14 @@ mod tests {
             parse_type_phrase_folding_with_ctx("permanents of the chosen color", &mut anaphor_ctx);
         let anaphor = typed_leg(&anaphor_filter).expect("typed");
         assert!(
-            !anaphor
+            anaphor
                 .properties
                 .iter()
                 .any(|p| matches!(p, FilterProp::IsChosenColor)),
-            "the anaphor form must NOT be consumed by this arm, got {:?}",
+            "the anaphor arm reads the chosen color, got {:?}",
             anaphor.properties
         );
-        assert_eq!(anaphor_rest.trim_start(), "of the chosen color");
+        assert_eq!(anaphor_rest.trim_start(), "");
         assert!(anaphor_ctx.pending_printed_color_choice.is_none());
 
         // CLONE CASE — `ParseContext` derives `Clone`, so `ChainBound` is

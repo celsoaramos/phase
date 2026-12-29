@@ -28331,7 +28331,6 @@ fn target_pricing_chains(
         modal,
         &crate::types::ability::SpellContext::default(),
     );
-    let constraints = target_constraints_from_modal(&modal);
     super::ability_utils::generate_modal_index_sequences(&modal)
         .into_iter()
         .filter(|indices| indices.iter().all(|idx| !unavailable_modes.contains(idx)))
@@ -28343,7 +28342,13 @@ fn target_pricing_chains(
                 player,
             )
             .ok()?;
-            with_slots(chain, constraints.clone())
+            // CR 601.2c: the chosen mode's own group restriction on its targets.
+            let constraints = super::ability_utils::target_constraints_for_chosen_modes(
+                &modal,
+                &mode_abilities,
+                &indices,
+            );
+            with_slots(chain, constraints)
         })
         .collect()
 }
@@ -32903,7 +32908,7 @@ pub(super) fn find_waterbend_cost(cost: &AbilityCost) -> Option<&ManaCost> {
 
 /// Walk a cost tree and return the first non-SelfRef, non-aggregate sacrifice
 /// leg found, if any.
-pub(super) fn find_non_self_sacrifice_cost(cost: &AbilityCost) -> Option<&SacrificeCost> {
+pub(crate) fn find_non_self_sacrifice_cost(cost: &AbilityCost) -> Option<&SacrificeCost> {
     match cost {
         AbilityCost::Sacrifice(cost)
             if !matches!(cost.target, TargetFilter::SelfRef)
@@ -33599,9 +33604,17 @@ pub(super) fn find_collect_evidence_activation_cost(cost: &AbilityCost) -> Optio
 /// `Composite[Mana, Exile{SelfRef}, ExileMaterials]`).
 pub(super) fn find_craft_materials_cost(
     cost: &AbilityCost,
-) -> Option<(CostObjectCount, &TargetFilter)> {
+) -> Option<(
+    CostObjectCount,
+    &TargetFilter,
+    Option<&crate::types::ability::ChooseFromZoneConstraint>,
+)> {
     match cost {
-        AbilityCost::ExileMaterials { materials, count } => Some((*count, materials)),
+        AbilityCost::ExileMaterials {
+            materials,
+            count,
+            constraint,
+        } => Some((*count, materials, constraint.as_deref())),
         AbilityCost::Composite { costs } => costs.iter().find_map(find_craft_materials_cost),
         _ => None,
     }
@@ -39007,7 +39020,7 @@ fn activate_with_cost_carrier(
             // `push_activated_ability_to_stack` after the selection completes
             // (CR 601.2h: remaining costs paid in any order). Mirrors the non-self
             // exile detour above.
-            if let Some((count, materials)) = find_craft_materials_cost(cost) {
+            if let Some((count, materials, constraint)) = find_craft_materials_cost(cost) {
                 let eligible = super::cost_payability::eligible_craft_materials(
                     state, player, source_id, materials,
                 );
@@ -39032,6 +39045,7 @@ fn activate_with_cost_carrier(
                     player,
                     kind: PayCostKind::ExileMaterials {
                         materials: materials.clone(),
+                        constraint: constraint.cloned().map(Box::new),
                     },
                     choices: eligible,
                     count: max_count,
@@ -41067,6 +41081,7 @@ fn player_filter_reads_chosen_target(filter: &PlayerFilter, read: TargetRead) ->
         | PlayerFilter::OpponentAttackingEnchantedPlayer
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
+        | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
