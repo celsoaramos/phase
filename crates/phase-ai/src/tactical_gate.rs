@@ -122,6 +122,7 @@ mod mf_flags_1227c;
 mod mf_flags_1227d;
 mod mf_flags_1228c;
 mod mf_flags_1229;
+mod mf_flags_1229b;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -663,6 +664,10 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
         // own turn. Flag 3d154ab2: Blessed Respite (a Fog) with no attacker declared.
         .or_else(|| mf_flags_1229::assess_block_requirement_on_the_attacker(ctx))
         .or_else(|| mf_flags_1229::assess_fog_without_attackers(ctx))
+        // 29/12/2026 (flag a6503fed): Dispatch without metalcraft on a creature that had
+        // just come in. Flag e7c81014: Drown in the Loch on a tapped token in its own turn.
+        .or_else(|| mf_flags_1229b::assess_tap_on_an_idle_creature(ctx))
+        .or_else(|| mf_flags_1229b::assess_flexible_answer_in_own_turn(ctx))
     {
         return decision;
     }
