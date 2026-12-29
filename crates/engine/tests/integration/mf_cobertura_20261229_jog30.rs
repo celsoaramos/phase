@@ -658,3 +658,94 @@ fn mana_clash_only_involves_you_and_the_target_opponent() {
         .all(|(player, _)| *player == P0 || *player == P2));
     assert_eq!(life[1], 20);
 }
+
+// ---------------------------------------------------------------------------
+// Pick the Brain
+// ---------------------------------------------------------------------------
+
+const PICK_THE_BRAIN: &str = "Target opponent reveals their hand. You choose a nonland card from \
+it and exile that card.\nDelirium — If there are four or more card types among cards in your \
+graveyard, search that player's graveyard, hand, and library for any number of cards with the \
+same name as the exiled card, exile those cards, then that player shuffles.";
+
+/// Three players. P1 holds two "Choque" and an "Outra", with more Choques in
+/// P1's library and graveyard and one in P2's hand. P0 casts Pick the Brain
+/// at P1, choosing a Choque, and finds every card the search offers. With
+/// `delirium` P0's graveyard holds a creature, a land, an artifact and an
+/// instant. Returns the runner and `[hand, hand2, library, graveyard, other,
+/// p2_hand]`.
+fn pick_the_brain(delirium: bool) -> (GameRunner, [ObjectId; 6]) {
+    use engine::types::mana::ManaCost;
+    let mut sc = GameScenario::new_n_player(3, 23);
+    sc.at_phase(Phase::PreCombatMain);
+    let hand = sc.add_card_to_hand(P1, "Choque");
+    let hand2 = sc.add_card_to_hand(P1, "Choque");
+    let other = sc.add_card_to_hand(P1, "Outra");
+    sc.with_library_top(P1, &["B1", "B2"]);
+    let library = sc.add_card_to_library_top(P1, "Choque");
+    let graveyard = sc.add_creature_to_graveyard(P1, "Choque", 1, 1).id();
+    let p2_hand = sc.add_card_to_hand(P2, "Choque");
+    if delirium {
+        sc.add_creature_to_graveyard(P0, "Morto", 1, 1);
+        sc.add_land_to_graveyard(P0, "Terra");
+        sc.add_artifact_to_graveyard(P0, "Sucata");
+        sc.add_spell_to_graveyard(P0, "Raio", true);
+    }
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Pick the Brain", false, PICK_THE_BRAIN)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    runner.cast(spell).target_player(P1).commit();
+    let wanted = format!("{hand:?}");
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::SearchChoice { cards, .. } => {
+                act(&mut runner, GameAction::SelectCards { cards })
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let action = actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&wanted))
+                    .or(actions.first())
+                    .cloned()
+                    .expect("a legal action");
+                act(&mut runner, action);
+            }
+        }
+    }
+    (runner, [hand, hand2, library, graveyard, other, p2_hand])
+}
+
+/// CR 207.2c + CR 701.23a + CR 201.2a: with delirium, every card named like
+/// the exiled one in P1's graveyard, hand and library is exiled too; P1's
+/// other card and P2's Choque stay.
+#[test]
+fn pick_the_brain_with_delirium_exiles_every_copy() {
+    let (runner, [hand, hand2, library, graveyard, other, p2_hand]) = pick_the_brain(true);
+    let state = runner.state();
+    for id in [hand, hand2, library, graveyard] {
+        assert_eq!(state.objects[&id].zone, Zone::Exile, "{id:?}");
+    }
+    assert_eq!(state.objects[&other].zone, Zone::Hand);
+    assert_eq!(
+        state.objects[&p2_hand].zone,
+        Zone::Hand,
+        "only that player's cards"
+    );
+}
+
+/// Control case: without delirium only the chosen card is exiled.
+#[test]
+fn pick_the_brain_without_delirium_exiles_only_the_chosen_card() {
+    let (runner, [hand, hand2, library, graveyard, other, _]) = pick_the_brain(false);
+    let state = runner.state();
+    assert_eq!(state.objects[&hand].zone, Zone::Exile);
+    assert_eq!(state.objects[&hand2].zone, Zone::Hand);
+    assert_eq!(state.objects[&library].zone, Zone::Library);
+    assert_eq!(state.objects[&graveyard].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&other].zone, Zone::Hand);
+}

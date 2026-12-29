@@ -3095,6 +3095,7 @@ pub(super) fn parse_stated_search_destination(lower: &str) -> Option<Zone> {
         || scan_contains_phrase(lower, "exile them")
         || scan_contains_phrase(lower, "exile that card")
         || scan_contains_phrase(lower, "exile the card")
+        || scan_contains_phrase(lower, "exile those cards")
     {
         Some(Zone::Exile)
     } else if contains_possessive(lower, "into", "hand") {

@@ -4724,13 +4724,37 @@ pub(super) fn try_parse_multi_zone_same_name_exile(
             ),
         ))
         .parse(input)?;
-        // R1 (CR 108.3 / CR 109.4): the interactive arms only claim
-        // object-relative possessives. A typed `match` on the already-parsed
-        // `owner` — nom-compliant (no string dispatch). Player-possessive "any
-        // number"/"up to N" decline here → general HasChosenName search path.
+        // Match the trailing same-name suffix; all forms lower to the same
+        // `SameNameAsParentTarget` effect.
+        let (input, (_, object_reference)) = (
+            tag::<_, _, OracleError<'_>>(" "),
+            alt((
+                value(false, tag("with that name")),
+                // Only "the exiled card" names one object an earlier instruction
+                // of this resolution moved; "that card" after a per-card loop
+                // (Reap Intellect) or a card target (Kotose) is not admitted.
+                value(
+                    true,
+                    preceded(
+                        peek(tag("with the same name as the exiled ")),
+                        parse_same_name_reference,
+                    ),
+                ),
+                value(false, parse_same_name_reference),
+            )),
+        )
+            .parse(input)?;
+        // R1 (CR 108.3 / CR 109.4): the interactive arms only claim an
+        // object-relative name. Either the possessive is object-relative, or
+        // the name is an explicit object back-reference ("the exiled card" —
+        // Pick the Brain: "search that player's graveyard, hand, and library
+        // for any number of cards with the same name as the exiled card").
+        // Player-possessive "any number"/"up to N" "with that name" declines
+        // here → general HasChosenName search path.
         match (quantifier, &owner) {
             (MultiZoneExileQuantifier::All, _) => {}
             (_, ControllerRef::ParentTargetOwner | ControllerRef::ParentTargetController) => {}
+            (_, ControllerRef::TargetPlayer) if object_reference => {}
             _ => {
                 return Err(nom::Err::Error(OracleError::from_error_kind(
                     input,
@@ -4738,14 +4762,15 @@ pub(super) fn try_parse_multi_zone_same_name_exile(
                 )))
             }
         }
-        // Match the trailing same-name suffix; all forms lower to the same
-        // `SameNameAsParentTarget` effect.
-        let (input, _) = (
-            tag::<_, _, OracleError<'_>>(" "),
-            parse_same_name_reference,
-            tag(" and exile them"),
-        )
-            .parse(input)?;
+        // CR 701.23a: the exile is either fused ("… and exile them") or the
+        // next instruction of the sentence ("…, exile those cards, then that
+        // player shuffles"), which the search's stated destination delivers.
+        let (input, _) = alt((
+            tag::<_, _, OracleError<'_>>(" and exile them"),
+            peek(tag(", exile those cards")),
+            peek(eof),
+        ))
+        .parse(input)?;
         Ok((input, (owner, quantifier)))
     }
     run(lower).ok().map(|(_, result)| result)
@@ -4770,7 +4795,7 @@ pub(super) fn parse_same_name_reference(input: &str) -> OracleResult<'_, ()> {
                 // … from it. Search … for all cards with the same name as the
                 // chosen card").
                 tag::<_, _, OracleError<'_>>("with the same name as "),
-                alt((tag("that "), tag("the chosen "))),
+                alt((tag("that "), tag("the chosen "), tag("the exiled "))),
                 alt((
                     tag("creature"),
                     tag("permanent"),

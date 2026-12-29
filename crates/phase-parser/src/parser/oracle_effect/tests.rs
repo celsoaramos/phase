@@ -83244,10 +83244,9 @@ fn possessive_search_zone_lists_remain_unimplemented() {
             "Reap Intellect",
             "Target opponent reveals their hand. You choose up to X nonland cards from it and exile them. For each card exiled this way, search that player's graveyard, hand, and library for any number of cards with the same name as that card and exile them. Then that player shuffles.",
         ),
-        (
-            "Pick the Brain",
-            "Target opponent reveals their hand. You choose a nonland card from it and exile that card.\nDelirium — If there are four or more card types among cards in your graveyard, search that player's graveyard, hand, and library for any number of cards with the same name as the exiled card, exile those cards, then that player shuffles.",
-        ),
+        // Fork: Pick the Brain left this list — "the same name as the exiled
+        // card" names the card its first sentence exiled, so the interactive
+        // multi-zone search reads it (`pick_the_brain_search_reads_the_exiled_cards_name`).
         (
             "Kotose, the Silent Spider",
             "When Kotose enters, exile target card other than a basic land card from an opponent's graveyard. Search that player's graveyard, hand, and library for any number of cards with the same name as that card and exile them. Then that player shuffles. For as long as you control Kotose, you may play one of the exiled cards, and you may spend mana as though it were mana of any color to cast it.",
@@ -129758,4 +129757,39 @@ fn mana_clash_damages_tails_players_and_repeats_until_both_heads() {
         } if *filter == tails),
         "{condition:?}"
     );
+}
+
+/// CR 701.23a + CR 201.2a: Pick the Brain — "search that player's graveyard,
+/// hand, and library for any number of cards with the same name as the exiled
+/// card, exile those cards" names the exiled card's name, so the interactive
+/// multi-zone search reads it even through a player possessive.
+#[test]
+fn pick_the_brain_search_reads_the_exiled_cards_name() {
+    let def = parse_effect_chain(
+        "Search that player's graveyard, hand, and library for any number of cards with the \
+         same name as the exiled card, exile those cards, then that player shuffles.",
+        AbilityKind::Spell,
+    );
+    let Effect::SearchLibrary {
+        source_zones,
+        filter: TargetFilter::Typed(filter),
+        ..
+    } = &*def.effect
+    else {
+        panic!("expected the multi-zone search: {def:#?}");
+    };
+    assert_eq!(
+        source_zones,
+        &vec![Zone::Graveyard, Zone::Hand, Zone::Library]
+    );
+    assert!(filter
+        .properties
+        .contains(&crate::types::ability::FilterProp::SameNameAsParentTarget));
+    // Reach-guard: a player possessive "with that name" (a chosen card name,
+    // Lost Legacy) still declines the object-relative recognizer.
+    assert!(super::imperative::try_parse_multi_zone_same_name_exile(
+        "search target player's graveyard, hand, and library for any number of cards with that \
+         name and exile them"
+    )
+    .is_none());
 }
