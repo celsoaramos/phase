@@ -11778,3 +11778,19 @@ fn veiled_serpent_has_no_coverage_gaps() {
     let gaps = gaps_with_subtypes("Veiled Serpent", &[], &["Enchantment"], &[], VEILED_SERPENT);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---- Rampaging Soulrager: coverage -----------------------------------------
+// Its behaviour is played by the engine tests in mf_cobertura_20261226_jog23
+// (unlocked doors among Rooms); this pins that the reading has no gap left.
+
+#[test]
+fn rampaging_soulrager_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Rampaging Soulrager",
+        &[],
+        &["Creature"],
+        &["Spirit"],
+        "This creature gets +3/+0 as long as there are two or more unlocked doors among Rooms you control.",
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
