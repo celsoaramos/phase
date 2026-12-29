@@ -11919,3 +11919,99 @@ fn without_shield_dancer_activation_the_dancer_takes_the_damage() {
     assert_eq!(state.objects[&run.big].damage_marked, 1);
     assert_eq!(state.players[0].life, run.p0_life_before - 2);
 }
+
+const ATALYA: &str = "{X}, {T}: Choose one —\n• Prevent the next X damage that would be dealt to target creature this turn. Spend only white mana on X.\n• You gain X life. Spend only white mana on X.";
+
+/// Activates Atalya for X = 2 in `mode` with two units of `mana` in the pool;
+/// the mode-0 target is a 2/2 of P0. Returns (put on the stack and resolved,
+/// P0 life).
+fn atalya_for_two(mana: engine::types::mana::ManaType, mode: usize) -> (bool, i32) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::mana::ManaUnit;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let atalya = sc
+        .add_creature_from_oracle(P0, "Atalya, Samite Master", 2, 3, ATALYA)
+        .id();
+    let bear = sc.add_creature(P0, "Bear", 2, 2).id();
+    let mut runner = sc.build();
+    for index in 0..2u64 {
+        runner.state_mut().players[0].mana_pool.add(ManaUnit::new(
+            mana,
+            ObjectId(20_000 + index),
+            false,
+            vec![],
+        ));
+    }
+    let mut accepted = runner
+        .act(GameAction::ActivateAbility {
+            source_id: atalya,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .is_ok();
+    let mut put_on_stack = false;
+    for _ in 0..20 {
+        if !accepted {
+            break;
+        }
+        let state = runner.state();
+        let action = match &state.waiting_for {
+            WaitingFor::AbilityModeChoice { .. } => GameAction::SelectModes {
+                indices: vec![mode],
+            },
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: 2 },
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(bear)),
+            },
+            WaitingFor::Priority { .. } if state.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                put_on_stack = true;
+                GameAction::PassPriority
+            }
+            _ => break,
+        };
+        accepted = runner.act(action).is_ok();
+    }
+    (accepted && put_on_stack, runner.state().players[0].life)
+}
+
+/// CR 107.3 + CR 601.2h: both modes say "Spend only white mana on X", so X is
+/// paid only with white mana whichever mode is chosen.
+#[test]
+fn atalya_gains_x_life_paid_with_white_mana() {
+    use engine::types::mana::ManaType;
+    let (accepted, life) = atalya_for_two(ManaType::White, 1);
+    assert!(accepted, "two white mana pay X = 2");
+    assert_eq!(life, 22);
+    let (accepted, life) = atalya_for_two(ManaType::White, 0);
+    assert!(accepted, "white mana also pays X in the prevention mode");
+    assert_eq!(life, 20);
+}
+
+#[test]
+fn atalya_x_cannot_be_paid_with_red_mana() {
+    // Control: red mana cannot pay X in either mode.
+    use engine::types::mana::ManaType;
+    for mode in [0, 1] {
+        let (accepted, life) = atalya_for_two(ManaType::Red, mode);
+        assert!(!accepted, "red mana must not pay Atalya's X (mode {mode})");
+        assert_eq!(life, 20);
+    }
+}
+
+#[test]
+fn atalya_reads_without_gaps() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Atalya, Samite Master",
+            &[],
+            &["Legendary", "Creature"],
+            &["Human", "Cleric"],
+            ATALYA
+        ),
+        Vec::<String>::new()
+    );
+}

@@ -12396,7 +12396,7 @@ fn strip_activated_mana_payment_restriction(
 /// activation-wide color gate. Any other cost shape (`{X}{B}`, `{2}{X}`) keeps
 /// the rider in the effect text as an explicit parse gap: there only the X
 /// part is restricted, which this gate cannot express.
-fn strip_activated_x_color_restriction<'a>(
+pub(crate) fn strip_activated_x_color_restriction<'a>(
     text: &'a str,
     cost_text: &str,
 ) -> (&'a str, Option<ActivationManaPaymentRestriction>) {
