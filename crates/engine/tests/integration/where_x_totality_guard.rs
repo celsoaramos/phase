@@ -172,8 +172,11 @@ fn constraint_tail_placeholder_bind_survives_the_totality_guard() {
 /// HISTORY, so this pin is not misread: it originally asserted that `Effect::Surveil` was
 /// one of the unenumerated `QuantityExpr` carriers, and that the red came from the
 /// `_ => {}` wildcard. Task #95 enumerated Surveil, so that premise is now false — yet the
-/// face still reds, for a DIFFERENT reason: "the number of opponents being attacked" has no
-/// `QuantityRef`, so `parse_where_x_quantity_expression` returns `None` and the bind fails.
+/// face still red, for a DIFFERENT reason: "the number of opponents being attacked" had no
+/// `QuantityRef`, so `parse_where_x_quantity_expression` returned `None` and the bind failed.
+/// That count is now representable (CR 508.1b: the opponents chosen as defending players
+/// this combat), so Dimir Strandcatcher binds green and serves as the positive case below;
+/// the red witness is a count no `QuantityRef` names, the letters in a creature's name.
 ///
 /// The invariant being pinned is therefore "an unrepresentable where-X reds", NOT "an
 /// unenumerated variant reds" — enumeration is necessary but not sufficient for green, and
@@ -184,15 +187,15 @@ fn constraint_tail_placeholder_bind_survives_the_totality_guard() {
 #[test]
 fn unrepresentable_where_x_expression_reds_instead_of_fabricating() {
     let parsed = parse(
-        "Flying\nWhenever you attack, surveil X, where X is the number of opponents being \
-         attacked.",
-        "Dimir Strandcatcher",
+        "Flying\nWhenever you attack, surveil X, where X is the number of letters in this \
+         creature's name.",
+        "Probe",
         &["Creature"],
     );
 
     assert!(
         parsed.trigger_effect_is_gap,
-        "CR 107.3c: 'the number of opponents being attacked' is not a representable quantity, \
+        "CR 107.3c: 'the number of letters in this creature's name' is not a representable quantity, \
          so the where-X slot cannot be bound and the attack trigger's effect must be a gap. \
          Leaving Variable(\"X\") here surveils 0 at runtime while rendering as fully supported \
          — a fabrication invisible to both the red-count ledger and the zero-raw-text \
@@ -228,6 +231,23 @@ fn unrepresentable_where_x_expression_reds_instead_of_fabricating() {
          here means the guard is redding every where-X face wholesale, so the red above proves \
          nothing about expression coverage. Tree: {:?}",
         representable.tree
+    );
+
+    // Dimir Strandcatcher (verbatim): the count of opponents being attacked is representable
+    // now, so the face that used to be the red witness binds green.
+    let strandcatcher = parse(
+        "Flying\nWhenever you attack, surveil X, where X is the number of opponents being \
+         attacked.",
+        "Dimir Strandcatcher",
+        &["Creature"],
+    );
+    assert!(
+        !strandcatcher.has_where_x_gap
+            && !strandcatcher.trigger_effect_is_gap
+            && !retains_variable_x(&strandcatcher.tree),
+        "CR 508.1b: the opponents being attacked are a representable count, so Dimir \
+         Strandcatcher's surveil must bind. Tree: {:?}",
+        strandcatcher.tree
     );
 }
 
