@@ -783,3 +783,64 @@ fn haldir_with_no_counters_grants_only_vigilance() {
     assert_eq!((elf_obj.power, elf_obj.toughness), (Some(2), Some(2)));
     assert!(elf_obj.has_keyword(&Keyword::Vigilance));
 }
+
+// ---------------------------------------------------------------------------
+// Brotherhood Scribe — "Whenever you get one or more {E} during your turn,
+// creatures you control get +1/+1 until end of turn."
+// ---------------------------------------------------------------------------
+
+const BROTHERHOOD_SCRIBE: &str = "Metalcraft — {T}: You get {E} (an energy counter). Activate only if you control three or more artifacts.\nWhenever you get one or more {E} during your turn, creatures you control get +1/+1 until end of turn.";
+
+/// Taps the Scribe for energy on P0's turn or on P1's turn; returns the
+/// Scribe's and a second creature's power afterwards.
+fn scribe_energy(on_own_turn: bool) -> (Option<i32>, Option<i32>) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let scribe = scenario
+        .add_creature_from_oracle(P0, "Brotherhood Scribe", 1, 3, BROTHERHOOD_SCRIBE)
+        .with_subtypes(vec!["Human", "Artificer"])
+        .id();
+    let bear = scenario.add_creature(P0, "Bear", 2, 2).id();
+    for name in ["Rock A", "Rock B", "Rock C"] {
+        scenario.add_artifact_from_oracle(P0, name, "");
+    }
+    let mut runner = scenario.build();
+    if !on_own_turn {
+        let state = runner.state_mut();
+        state.active_player = P1;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+    }
+    let index = runner.state().objects[&scribe]
+        .abilities
+        .iter()
+        .position(|a| a.cost.is_some())
+        .expect("the energy ability");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: scribe,
+            ability_index: index,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("metalcraft is met");
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.state().players[0].energy,
+        1,
+        "reach: the energy arrived"
+    );
+    let power = |id: ObjectId| runner.state().objects[&id].power;
+    (power(scribe), power(bear))
+}
+
+/// CR 603.2: energy gained on your own turn triggers the pump.
+#[test]
+fn brotherhood_scribe_pumps_on_own_turn() {
+    assert_eq!(scribe_energy(true), (Some(2), Some(3)));
+}
+
+/// Control: energy gained on an opponent's turn does not trigger.
+#[test]
+fn brotherhood_scribe_ignores_energy_on_opponents_turn() {
+    assert_eq!(scribe_energy(false), (Some(1), Some(2)));
+}

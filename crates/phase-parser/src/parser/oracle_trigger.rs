@@ -28074,6 +28074,9 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         def.mode = TriggerMode::CounterPlayerAddedAll;
         def.valid_target = Some(TargetFilter::Controller);
         def.batched = true;
+        // CR 603.2: "… during your turn" (Brotherhood Scribe) limits
+        // the trigger to energy gained in that window.
+        attach_event_window(&mut def, peel_trailing_event_window(lower).1);
         return Some((TriggerMode::CounterPlayerAddedAll, def));
     }
 
