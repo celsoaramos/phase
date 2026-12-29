@@ -2465,7 +2465,6 @@ face = [
   { key = "yamabushi's flame", class = "dropped_qualifier", clauses = ["If a creature dealt damage this way would die this turn, exile it instead."] },
   { key = "yanling's harbinger", class = "extra_effect", clauses = ["When this creature enters, you may search your library and/or graveyard for a card named Mu Yanling, Celestial Wind, reveal it, and put it into your hand.", "If you search your library this way, shuffle."] },
   { key = "yannik, scavenging sentinel", class = "wrong_object", clauses = ["When you do, distribute X +1/+1 counters among any number of target creatures, where X is the exiled creature's power."] },
-  { key = "yennett, cryptic sovereign", class = "condition_wrong", clauses = ["You may cast it without paying its mana cost if its mana value is odd."] },
   { key = "yorion, sky nomad", class = "condition_wrong", clauses = ["Companion — Your starting deck contains at least twenty cards more than the minimum deck size."] },
   { key = "yotian courier", class = "dropped_qualifier", clauses = ["Whenever Yotian Courier attacks, choose one that wasn't chosen during your last combat —"] },
   { key = "you are unworthy of mercy", class = "wrong_player", clauses = ["If you control six or more lands, each opponent sacrifices three nonland permanents of their choice instead."] },

@@ -949,3 +949,111 @@ fn dimir_keyrune_animates_unblockable() {
         "only the Keyrune"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Yennett, Cryptic Sovereign — "Whenever Yennett attacks, reveal the top card
+// of your library. You may cast it without paying its mana cost if its mana
+// value is odd. If you don't cast it, draw a card."
+// ---------------------------------------------------------------------------
+
+const YENNETT: &str = "Flying, vigilance, menace\nWhenever Yennett attacks, reveal the top card of your library. You may cast it without paying its mana cost if its mana value is odd. If you don't cast it, draw a card.";
+
+/// Yennett attacks P1 (three players) with a creature card of mana value
+/// `mana_value` on top of P0's library over two filler cards. Returns whether
+/// the free cast was offered, where the top card ended up, and how many cards
+/// P0's hand gained.
+fn yennett_attacks_over(mana_value: u32) -> (bool, Zone, usize) {
+    use engine::game::combat::AttackTarget;
+    use engine::game::zones::create_object;
+    use engine::types::identifiers::CardId;
+    use engine::types::mana::ManaCost;
+
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let yennett = scenario
+        .add_creature_from_oracle(P0, "Yennett, Cryptic Sovereign", 3, 5, YENNETT)
+        .id();
+    let mut runner = scenario.build();
+    let state = runner.state_mut();
+    let mut seed = |name: &str, generic: u32| {
+        let id = create_object(
+            state,
+            CardId(state.next_object_id),
+            P0,
+            name.to_string(),
+            Zone::Library,
+        );
+        let obj = state.objects.get_mut(&id).unwrap();
+        obj.card_types.core_types = vec![CoreType::Creature];
+        obj.base_card_types.core_types = vec![CoreType::Creature];
+        obj.mana_cost = ManaCost::generic(generic);
+        obj.power = Some(1);
+        obj.toughness = Some(1);
+        obj.base_power = Some(1);
+        obj.base_toughness = Some(1);
+        let player = state.players.iter_mut().find(|p| p.id == P0).unwrap();
+        player.library.retain(|&o| o != id);
+        player.library.insert(0, id);
+        id
+    };
+    seed("Filler A", 1);
+    seed("Filler B", 1);
+    let top = seed("Revealed", mana_value);
+    let hand_before = runner.state().players[0].hand.len();
+
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(yennett, AttackTarget::Player(P1))])
+        .expect("Yennett attacks");
+    let mut offered = false;
+    for _ in 0..40 {
+        if runner.state().stack.is_empty()
+            && !matches!(
+                runner.state().waiting_for,
+                WaitingFor::OptionalEffectChoice { .. }
+            )
+            && runner.state().objects[&top].zone != Zone::Stack
+        {
+            break;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                offered = true;
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("accept the free cast");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    let state = runner.state();
+    (
+        offered,
+        state.objects[&top].zone,
+        state.players[0].hand.len() - hand_before,
+    )
+}
+
+/// CR 107.1 + CR 202.3 + CR 608.2c: an odd mana value lets Yennett's
+/// controller cast the revealed card for free; having cast it, they draw
+/// nothing.
+#[test]
+fn yennett_casts_an_odd_mana_value_card_for_free() {
+    let (offered, zone, drawn) = yennett_attacks_over(3);
+    assert!(offered, "an odd mana value offers the free cast");
+    assert_eq!(zone, Zone::Battlefield, "the revealed creature was cast");
+    assert_eq!(drawn, 0, "a cast card draws nothing");
+}
+
+/// Control: an even mana value offers no cast, so the "if you don't cast it"
+/// draw puts the revealed card into the hand.
+#[test]
+fn yennett_draws_an_even_mana_value_card() {
+    let (offered, zone, drawn) = yennett_attacks_over(2);
+    assert!(!offered, "an even mana value offers no free cast");
+    assert_eq!(zone, Zone::Hand, "the uncast card is drawn");
+    assert_eq!(drawn, 1);
+}

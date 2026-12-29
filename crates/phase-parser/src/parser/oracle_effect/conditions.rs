@@ -9062,6 +9062,17 @@ pub(super) fn parse_condition_text(text: &str) -> Option<AbilityCondition> {
 
     let (lhs_text, comparator_rhs) = text.split_once(" is ")?;
     let lhs = parse_cda_quantity(lhs_text)?;
+    // CR 107.1 + CR 202.3: "<quantity> is odd / even" ("if its mana value is
+    // odd" — Yennett, Cryptic Sovereign) is the number's arithmetic quality,
+    // the same `QuantityQuality` the static "power is even" grammar builds.
+    if let Some(quality) = nom_parse_lower(&comparator_rhs.to_lowercase(), |input| {
+        all_consuming(nom_condition::parse_number_quality).parse(input)
+    }) {
+        return Some(AbilityCondition::QuantityQuality {
+            quantity: lhs,
+            quality,
+        });
+    }
     let (comparator, rhs) = parse_quantity_comparison(comparator_rhs)?;
     Some(AbilityCondition::QuantityCheck {
         lhs,
@@ -17078,6 +17089,32 @@ mod tests {
             parse_condition_text("its controller has five or more cards in hand"),
             Some(hand(Comparator::GE, 5))
         );
+    }
+
+    /// CR 107.1 + CR 202.3: "its mana value is odd / even" (Yennett, Cryptic
+    /// Sovereign) is the quantity's parity, over the same quantity the
+    /// numeric "its mana value is 3 or less" comparison reads.
+    #[test]
+    fn quantity_is_odd_or_even_reads_its_parity() {
+        use crate::types::ability::{NumberQuality, Parity};
+        let Some(AbilityCondition::QuantityCheck { lhs, .. }) =
+            parse_condition_text("its mana value is 3 or less")
+        else {
+            panic!("control: the numeric comparison still parses");
+        };
+        for (text, parity) in [
+            ("its mana value is odd", Parity::Odd),
+            ("its mana value is even", Parity::Even),
+        ] {
+            assert_eq!(
+                parse_condition_text(text),
+                Some(AbilityCondition::QuantityQuality {
+                    quantity: lhs.clone(),
+                    quality: NumberQuality::Parity(parity),
+                }),
+                "{text}"
+            );
+        }
     }
 
     /// CR 122.1f + CR 109.4 + CR 608.2c: Corrupted Resolve — "counter target
