@@ -1201,3 +1201,85 @@ fn on_wings_of_gold_pumps_only_your_zombies_and_tokens() {
         "an opponent's Zombie is not pumped"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Mirko, Obsessive Theorist
+// ---------------------------------------------------------------------------
+
+const MIRKO: &str = "Flying, vigilance\n\
+Whenever you surveil, put a +1/+1 counter on Mirko.\n\
+At the beginning of your end step, you may return target creature card with power less than \
+Mirko's from your graveyard to the battlefield with a finality counter on it. (If it would die, \
+exile it instead.)";
+
+/// CR 208.1 + CR 115.1: at Mirko's end step trigger only a creature card in
+/// your graveyard with power less than Mirko's is a legal target.
+#[test]
+fn mirko_returns_only_a_creature_card_with_less_power() {
+    use engine::types::CounterType;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    let mirko = sc
+        .add_creature_from_oracle(P0, "Mirko, Obsessive Theorist", 1, 3, MIRKO)
+        .with_plus_counters(2)
+        .id();
+    let small = sc.add_creature_to_graveyard(P0, "Pequena", 2, 2).id();
+    let tiny = sc.add_creature_to_graveyard(P0, "Mínima", 0, 1).id();
+    let equal = sc.add_creature_to_graveyard(P0, "Igual", 3, 3).id();
+    let foreign = sc.add_creature_to_graveyard(P1, "Alheia", 1, 1).id();
+    let mut runner = sc.build();
+    // CR 613.4c: the two +1/+1 counters make Mirko 3/3 once layer 7c applies.
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    assert_eq!(runner.state().objects[&mirko].power, Some(3));
+    runner.advance_to_end_step();
+    let mut legal = None;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() && legal.is_some() => {
+                break
+            }
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::TriggerTargetSelection { target_slots, .. }
+            | WaitingFor::TargetSelection { target_slots, .. } => {
+                legal = Some(target_slots[0].legal_targets.clone());
+                act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(small)],
+                    },
+                );
+            }
+            WaitingFor::OptionalEffectChoice { .. } => act(
+                &mut runner,
+                GameAction::DecideOptionalEffect { accept: true },
+            ),
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(&mut runner, action);
+            }
+        }
+    }
+    let legal = legal.expect("the end step trigger asks for a target");
+    assert!(legal.contains(&TargetRef::Object(small)));
+    assert!(legal.contains(&TargetRef::Object(tiny)));
+    assert!(
+        !legal.contains(&TargetRef::Object(equal)),
+        "power 3 is not less than 3"
+    );
+    assert!(
+        !legal.contains(&TargetRef::Object(foreign)),
+        "only your graveyard"
+    );
+    let state = runner.state();
+    assert_eq!(state.objects[&small].zone, Zone::Battlefield);
+    assert_eq!(
+        state.objects[&small]
+            .counters
+            .get(&CounterType::Finality)
+            .copied(),
+        Some(1)
+    );
+}
