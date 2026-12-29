@@ -2079,6 +2079,18 @@ impl ManaCost {
         }
     }
 
+    /// Whether this is a pre-resolution placeholder read off the card it is
+    /// attached to (`SelfManaCost`, `SelfManaValue`, `SelfManaCostReduced`),
+    /// which `resolve_keyword_mana_cost` concretizes into a `Cost`.
+    pub fn is_self_referential(&self) -> bool {
+        match self {
+            ManaCost::SelfManaCost
+            | ManaCost::SelfManaValue
+            | ManaCost::SelfManaCostReduced { .. } => true,
+            ManaCost::NoCost | ManaCost::Cost { .. } => false,
+        }
+    }
+
     /// CR 118.9a: Whether this mana cost represents casting without paying mana
     /// (`NoCost`, or a zero `{0}` cost from `ExileWithAltCost` grants).
     pub fn is_without_paying_mana(&self) -> bool {

@@ -1404,6 +1404,21 @@ pub fn enter_attacking_at_destination(
                 enter_attacking_at_target(state, object_id, defending_player, target);
             }
         }
+        EntryAttackDestination::Player { player } => {
+            // CR 508.4 + CR 506.3: the named player, when it is a legal defender.
+            let named = state.players.iter().map(|p| p.id).find(|&candidate| {
+                crate::game::effects::matches_player_scope(
+                    state, candidate, player, controller, source_id,
+                )
+            });
+            if let Some(target) = named.map(AttackTarget::Player) {
+                if let Some(defending_player) =
+                    entry_attack_target_defender(state, entrant.controller, target)
+                {
+                    enter_attacking_at_target(state, object_id, defending_player, target);
+                }
+            }
+        }
         EntryAttackDestination::Exact { target } => {
             // CR 508.4a + CR 506.3b + CR 506.3c: a named destination that is not a
             // legal one for the token's controller leaves the token on the
@@ -11279,7 +11294,10 @@ pub fn valid_entry_attack_targets(
             .filter(|candidate| !matches!(candidate, AttackTarget::Battle(_)))
             .collect(),
         // CR 506.3: a player, never a permanent.
-        crate::types::ability::EntryAttackDestination::PlayerOnly => targets
+        // CR 506.3: a player, never a permanent. A named player is narrowed by the
+        // resolving instruction, which knows whom "that player" names.
+        crate::types::ability::EntryAttackDestination::PlayerOnly
+        | crate::types::ability::EntryAttackDestination::Player { .. } => targets
             .into_iter()
             .filter(|candidate| matches!(candidate, AttackTarget::Player(_)))
             .collect(),

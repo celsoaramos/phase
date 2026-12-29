@@ -3657,6 +3657,7 @@ pub(crate) fn payment_outcome_condition(condition: &AbilityCondition) -> bool {
         | AbilityCondition::RevealedHasCardType { .. }
         | AbilityCondition::ObjectsShareQuality { .. }
         | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+        | AbilityCondition::SharesColorWithTriggeringMana { .. }
         | AbilityCondition::SourceEnteredThisTurn
         | AbilityCondition::CastVariantPaid { .. }
         | AbilityCondition::CastVariantPaidInstead { .. }

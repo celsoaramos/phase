@@ -18957,6 +18957,37 @@ fn trigger_nth_draw_second() {
     );
 }
 
+/// CR 504.1 + CR 121.1: "your first card during each of your draw steps"
+/// (Wiretapping) counts the draw step's draws, not the turn's: no
+/// `NthDrawThisTurn` constraint, but the negated draw-step exemption. A later
+/// ordinal in that window is not a shape this grammar models.
+#[test]
+fn trigger_first_draw_during_each_draw_step() {
+    let def = parse_trigger_line(
+        "Whenever you draw your first card during each of your draw steps, draw a card.",
+        "Some Card",
+    );
+    assert_eq!(def.mode, TriggerMode::Drawn);
+    assert_eq!(
+        def.valid_target,
+        Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::You),
+        ))
+    );
+    assert_eq!(def.constraint, None);
+    assert_eq!(
+        def.condition,
+        Some(TriggerCondition::Not {
+            condition: Box::new(TriggerCondition::ExceptFirstDrawInDrawStep),
+        })
+    );
+    let second = parse_trigger_line(
+        "Whenever you draw your second card during each of your draw steps, draw a card.",
+        "Some Card",
+    );
+    assert_ne!(second.mode, TriggerMode::Drawn);
+}
+
 #[test]
 fn trigger_nth_draw_first_or_second() {
     // CR 121.2: "your first or second card each turn" (Lady Octopus, Inspired

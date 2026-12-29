@@ -306,6 +306,12 @@ pub enum CastFrequency {
     /// planeswalkers, and battles each have an independent per-turn slot tracked
     /// by `(source_id, CoreType)` in `graveyard_cast_permissions_used_per_type`.
     OncePerTurnPerPermanentType,
+    /// CR 305.1 + CR 601.2a: One land play AND one spell cast per turn from
+    /// this source — Coram, the Undertaker ("you may play a land and cast a
+    /// spell from among …"). Two independent slots: a land play spends the
+    /// source's `CoreType::Land` slot (the per-permanent-type ledger), a spell
+    /// cast spends its once-per-turn slot, so neither use blocks the other.
+    OncePerTurnLandAndSpell,
 }
 
 impl CastFrequency {
@@ -377,6 +383,7 @@ impl fmt::Display for CastFrequency {
             CastFrequency::OncePerTurnPerPermanentType => {
                 write!(f, "once_per_turn_per_permanent_type")
             }
+            CastFrequency::OncePerTurnLandAndSpell => write!(f, "once_per_turn_land_and_spell"),
         }
     }
 }
@@ -389,6 +396,7 @@ impl FromStr for CastFrequency {
             "unlimited" => Ok(CastFrequency::Unlimited),
             "once_per_turn" => Ok(CastFrequency::OncePerTurn),
             "once_per_turn_per_permanent_type" => Ok(CastFrequency::OncePerTurnPerPermanentType),
+            "once_per_turn_land_and_spell" => Ok(CastFrequency::OncePerTurnLandAndSpell),
             // CR 601.2a: Legacy bool-encoded wire format from pre-CastFrequency
             // migration — "true" meant once_per_turn, "false" meant unlimited.
             "true" => Ok(CastFrequency::OncePerTurn),
@@ -2619,6 +2627,13 @@ pub enum StaticMode {
     /// duration, so it self-expires (CR 611.2b) exactly when the source untaps or
     /// leaves the battlefield (CR 110.5d).
     CantPhaseIn,
+    /// CR 702.26a + CR 101.2: A continuous restriction that prevents the named
+    /// permanent from phasing out — the mirror of [`StaticMode::CantPhaseIn`]
+    /// (Spatial Binding: "Until your next upkeep, target permanent can't phase
+    /// out"; Ertai's Familiar). Consulted by `phase_out_object`, the single
+    /// phase-out authority, so it overrides both the untap-step phasing
+    /// turn-based action (CR 702.26a) and an explicit "phase out" effect.
+    CantPhaseOut,
     /// CR 702.122a / CR 702.171a / CR 702.184c: This creature contributes to a
     /// crew/saddle/station cost as though its power were modified (Reckoner
     /// Bankbuster: "as though its power were 2 greater") or using its toughness
@@ -3171,6 +3186,7 @@ pub enum StaticModeKind {
     CombatAlone,
     CantCrew,
     CantPhaseIn,
+    CantPhaseOut,
     CrewContribution,
     MayLookAtTopOfLibrary,
     NoteAsPutInto,
@@ -3389,6 +3405,7 @@ impl StaticMode {
             StaticMode::CombatAlone { .. } => StaticModeKind::CombatAlone,
             StaticMode::CantCrew => StaticModeKind::CantCrew,
             StaticMode::CantPhaseIn => StaticModeKind::CantPhaseIn,
+            StaticMode::CantPhaseOut => StaticModeKind::CantPhaseOut,
             StaticMode::CrewContribution { .. } => StaticModeKind::CrewContribution,
             StaticMode::MayLookAtTopOfLibrary { .. } => StaticModeKind::MayLookAtTopOfLibrary,
             StaticMode::NoteAsPutInto { .. } => StaticModeKind::NoteAsPutInto,
@@ -3565,6 +3582,7 @@ impl StaticMode {
             | StaticMode::CombatAlone { .. }
             | StaticMode::CantCrew
             | StaticMode::CantPhaseIn
+            | StaticMode::CantPhaseOut
             | StaticMode::CrewContribution { .. }
             | StaticMode::MayLookAtTopOfLibrary { .. }
             | StaticMode::NoteAsPutInto { .. }
@@ -4002,6 +4020,7 @@ impl StaticMode {
             | StaticMode::CombatAlone { .. }
             | StaticMode::CantCrew
             | StaticMode::CantPhaseIn
+            | StaticMode::CantPhaseOut
             | StaticMode::CrewContribution { .. }
             | StaticMode::MayLookAtTopOfLibrary { .. }
             | StaticMode::NoteAsPutInto { .. }
@@ -4492,6 +4511,7 @@ impl fmt::Display for StaticMode {
                 write!(f, "MustBeBlocked:By({by:?}):Min({min_blockers})")
             }
             StaticMode::CantPhaseIn => write!(f, "CantPhaseIn"),
+            StaticMode::CantPhaseOut => write!(f, "CantPhaseOut"),
             StaticMode::MustBeBlockedByAll { blockers: None } => write!(f, "MustBeBlockedByAll"),
             // CR 509.1c: TargetFilter has no parseable string form — Debug
             // format, one-way (mirrors MustBeBlocked). No from_str
@@ -5157,6 +5177,7 @@ impl FromStr for StaticMode {
                 min_blockers: 1,
             },
             "CantPhaseIn" => StaticMode::CantPhaseIn,
+            "CantPhaseOut" => StaticMode::CantPhaseOut,
             "MustBeBlockedByAll" => StaticMode::MustBeBlockedByAll { blockers: None },
             "Goaded" => StaticMode::Goaded,
             "MustAttackAwayFromSource" => StaticMode::MustAttackAwayFromSource,
@@ -6129,6 +6150,7 @@ mod tests {
                 min_blockers: 1,
             },
             StaticMode::CantPhaseIn,
+            StaticMode::CantPhaseOut,
             StaticMode::CombatAlone {
                 action: CombatAloneAction::Attack,
                 requirement: CombatAloneRequirement::NeedsCompanion,

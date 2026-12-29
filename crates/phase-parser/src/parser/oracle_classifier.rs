@@ -732,6 +732,12 @@ pub(crate) fn is_static_pattern(lower: &str) -> bool {
         return true;
     }
 
+    // CR 302.6 + CR 702.10b: "<subject> can attack as though it had haste
+    // [unless <condition>]" (Chaos Lord) is a static grant.
+    if super::oracle_static::is_haste_attack_static_candidate(lower) {
+        return true;
+    }
+
     // CR 205.4b + CR 613.1d: a source's own supertype loss ("~ isn't legendary
     // if it's a token") is a Layer-4 static.
     if super::oracle_static::is_self_supertype_loss_static(lower) {

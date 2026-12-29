@@ -1827,6 +1827,17 @@ pub struct GameObject {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chosen_attributes: Vec<ChosenAttribute>,
 
+    /// CR 903.4b + CR 607.2p: the colors this commander's player chose for it before the game
+    /// began (Clara Oswald, The Prismatic Piper, Faceless One: "If ~ is your commander, choose a
+    /// color before the game begins. ~ is the chosen color."). Set once, when the deck load
+    /// places the commander in the command zone, and never cleared: the linked
+    /// characteristic-defining ability "continues to refer to that choice as the object changes
+    /// zones during the game" (CR 607.2p), so each zone-change reset seeds it back into
+    /// `chosen_attributes`, where `ContinuousModification::AddChosenColor` reads it. Not a
+    /// copiable value (CR 707.2), so a copy of the commander carries no choice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pregame_chosen_colors: Vec<ManaColor>,
+
     /// CR 702.106a / CR 702.106f: Secretly chosen card names for face-down
     /// hidden-agenda / double-agenda conspiracies in the command zone.
     /// Kept secret from observers until the conspiracy is turned face up,
@@ -2367,6 +2378,10 @@ fn _gameobject_partition_is_total(o: &GameObject) {
         foretold: _,
         exiled_by: _,
         chosen_attributes: _,
+        // OMITTED, SAFE BY WRITE SITE: written once, when the deck load places a commander in
+        // the command zone (CR 903.4b), and never mutated after; the choice it seeds into
+        // `chosen_attributes` is compared there.
+        pregame_chosen_colors: _,
         secret_chosen_names: _,
         goaded_by: _,
         noted_values: _,
@@ -3807,6 +3822,7 @@ impl GameObject {
             foretold: false,
             exiled_by: None,
             chosen_attributes: Vec::new(),
+            pregame_chosen_colors: Vec::new(),
             secret_chosen_names: Vec::new(),
             goaded_by: std::collections::HashSet::new(),
             noted_values: Vec::new(),
@@ -4109,6 +4125,10 @@ impl GameObject {
         self.paired_with = None;
         self.pair_controller = None;
         self.chosen_attributes.clear();
+        // CR 903.4b + CR 607.2p: a commander's pre-game color choice survives the zone change
+        // that clears every other choice; it is seeded back first, so it stays the oldest
+        // choice that `chosen_color` reads.
+        self.seed_pregame_chosen_colors();
         self.cast_variant_paid = None;
         // CR 400.7d: the cast-cost-paid object (e.g. the emerge-sacrificed
         // creature) is bound to the casting event that produced this object. A
@@ -4894,6 +4914,22 @@ impl GameObject {
     /// on leave-battlefield, so this is the object's FIRST recorded colour.
     /// Sibling of `current_chosen_color` (newest) — see that doc for why the
     /// two accessors read different ends of the same list.
+    /// CR 903.4b + CR 607.2p: record this commander's pre-game color choice and seed it into
+    /// `chosen_attributes`, where the linked "~ is the chosen color" ability reads it.
+    pub fn set_pregame_chosen_colors(&mut self, colors: Vec<ManaColor>) {
+        self.pregame_chosen_colors = colors;
+        self.seed_pregame_chosen_colors();
+    }
+
+    /// CR 607.2p: put the pre-game color choice back at the front of `chosen_attributes`.
+    fn seed_pregame_chosen_colors(&mut self) {
+        let seeded = self
+            .pregame_chosen_colors
+            .iter()
+            .map(|&color| ChosenAttribute::Color(color));
+        self.chosen_attributes.splice(0..0, seeded);
+    }
+
     pub fn chosen_color(&self) -> Option<ManaColor> {
         self.chosen_attributes.iter().find_map(|a| match a {
             ChosenAttribute::Color(c) => Some(*c),

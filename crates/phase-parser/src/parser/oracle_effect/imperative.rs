@@ -17136,6 +17136,43 @@ pub(super) fn parse_exile_ast(
         });
     }
 
+    // CR 400.1: "exile <filter> from your hand or graveyard" (Mairsil, the
+    // Pretender) — one card chosen from either zone. The union rides on the
+    // filter via `InAnyZone`; `origin: None` defers the scan to `extract_zones()`.
+    if let Ok((_, (_, filter_text, _, zones, _, _))) = (
+        opt(nom_primitives::parse_article),
+        take_until(" from your "),
+        tag(" from your "),
+        alt((
+            value(
+                [Zone::Hand, Zone::Graveyard],
+                alt((tag("hand or graveyard"), tag("hand and/or graveyard"))),
+            ),
+            value(
+                [Zone::Graveyard, Zone::Hand],
+                alt((tag("graveyard or hand"), tag("graveyard and/or hand"))),
+            ),
+        )),
+        opt(tag(".")),
+        eof::<_, OracleError<'_>>,
+    )
+        .parse(rest_lower)
+    {
+        let (target, rem) = parse_type_phrase_folding_with_ctx(
+            filter_text.trim(),
+            &mut ctx.clone_player_antecedents(),
+        );
+        if rem.trim().is_empty() && !matches!(target, TargetFilter::Any) {
+            return Some(ZoneCounterImperativeAst::Exile {
+                origin: None,
+                target: super::add_put_multi_origin_constraint(target, &zones),
+                all: false,
+                enter_with_counters: vec![],
+                multi_target: None,
+            });
+        }
+    }
+
     // "exile <filter> from your hand [with <counter suffix>]"
     // Mirror the original arm's `terminated(take_until, tag)`; the ONLY change
     // vs. the original is dropping the trailing `eof` from the terminator so a
@@ -19127,6 +19164,28 @@ fn parse_attack_destination_kind(input: &str) -> OracleResult<'_, EntryAttackDes
 pub(super) fn parse_become_attacking(
     lower: &str,
 ) -> Option<(TargetFilter, EntryAttackDestination, Option<PlayerFilter>)> {
+    // CR 508.4 + CR 506.2: "it's attacking that player" — the object the preceding
+    // instruction acted on attacks the player an attack trigger's body names, the
+    // defending player (Midnight Crusader Shuttle).
+    if let Ok((_, (target, destination))) = (
+        value(
+            TargetFilter::ParentTarget,
+            alt((tag::<_, _, OracleError<'_>>("it's"), tag("it is"))),
+        ),
+        value(
+            EntryAttackDestination::Player {
+                player: PlayerFilter::DefendingPlayer,
+            },
+            tag(" attacking that player"),
+        ),
+        opt(tag(".")),
+        eof,
+    )
+        .map(|(target, destination, _, _)| (target, destination))
+        .parse(lower.trim())
+    {
+        return Some((target, destination, None));
+    }
     let (_, (target, _, destination, attacked_by, _, _)) = (
         value(TargetFilter::SelfRef, tag::<_, _, OracleError<'_>>("~")),
         tag(" is attacking a "),
@@ -25520,6 +25579,18 @@ fn parse_attack_if_able_window(input: &str) -> OracleResult<'_, Option<Duration>
         // behaviorally unchanged — pinned by
         // `silver_surfer_effective_duration_uses_enclosing_span`.
         value(Some(Duration::Permanent), tag("each combat if able")),
+        // CR 508.1d + CR 611.2a + CR 109.4: "during its controller's next turn
+        // if able" — the requirement holds through the end of the next turn of
+        // the affected creature's controller (Gideon, Battle-Forged); the
+        // resolver snapshots that player from the object target.
+        value(
+            Some(Duration::UntilEndOfNextTurnOf {
+                player: PlayerScope::ParentObjectTarget {
+                    possession: crate::types::ability::PossessionAxis::Controller,
+                },
+            }),
+            tag("during its controller's next turn if able"),
+        ),
         value(None, tag("if able")),
     ))
     .parse(input)

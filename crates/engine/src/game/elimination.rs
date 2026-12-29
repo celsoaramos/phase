@@ -2057,6 +2057,15 @@ fn prune_mulligan_pending(state: &mut GameState, events: &mut Vec<GameEvent>) {
         WaitingFor::CompanionReveal { player, .. } if !players::is_alive(state, player) => {
             state.waiting_for = super::companion::advance_companion_reveal(state, player, events);
         }
+        // CR 800.4a + CR 903.4b: a player who leaves makes no pre-game color choice;
+        // the remaining choices, then the rest of the pre-game procedure, carry on.
+        WaitingFor::NamedChoice { player, .. }
+            if !players::is_alive(state, player)
+                && !state.pending_pregame_color_choices.is_empty() =>
+        {
+            state.waiting_for = super::commander::next_pregame_color_choice(state)
+                .unwrap_or_else(|| super::companion::after_pregame_color_choices(state, events));
+        }
         // CR 800.4a: a player who leaves answers no agenda prompt; the pregame
         // procedure carries on for the players who remain.
         WaitingFor::SecretAgendaChoice { player, .. } if !players::is_alive(state, player) => {
@@ -4291,6 +4300,12 @@ fn abandon_source_bound_resolution_prompt(
             } if source.binding
                 == crate::types::game_state::NamedChoiceSourceBinding::PendingEntry =>
             {
+                false
+            }
+            // CR 903.4b + CR 103.2c: a pre-game color prompt answers no ability;
+            // the pregame reconciliation (`prune_mulligan_pending`) carries the
+            // pre-game procedure on for the players who remain.
+            WaitingFor::NamedChoice { .. } if !state.pending_pregame_color_choices.is_empty() => {
                 false
             }
             // CR 800.4f: keep the recipient prompt so the post-sweep payment

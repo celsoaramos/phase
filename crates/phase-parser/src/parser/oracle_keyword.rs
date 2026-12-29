@@ -25,8 +25,8 @@ use crate::types::ability::{
 };
 use crate::types::keywords::{
     normalize_bands_with_other_quality, BloodthirstValue, BuybackCost, CyclingCost, DisguiseCost,
-    EchoCost, EmbalmCost, EmergeCost, EntwineCost, EscapeCost, EternalizeCost, FlashbackCost, Keyword,
-    ProtectionTarget, ReplicateCost, ReplicateEnergy, WardCost,
+    EchoCost, EmbalmCost, EmergeCost, EntwineCost, EscapeCost, EternalizeCost, FlashbackCost,
+    Keyword, ProtectionTarget, ReplicateCost, ReplicateEnergy, WardCost,
 };
 use crate::types::mana::{ManaCost, ManaCostShard};
 use crate::types::text_grammar::craft_materials_from_typed_filter;
@@ -623,9 +623,21 @@ fn parse_mtgjson_missing_standalone_keyword_line(
     line: &str,
     policy: KeywordRemainderPolicy,
 ) -> Option<Vec<Keyword>> {
+    // CR 702.5a + CR 303.4a: an "Enchant [object or player]" line is the
+    // Aura's enchant ability even when MTGJSON leaves "Enchant" out of the
+    // face's `keywords` (the Aura back face of a transforming card, Strangling
+    // Grasp). Only a line the enchant grammar consumes whole is recovered, and
+    // only on the strict router path, so no remainder is swallowed.
+    let strict = matches!(policy, KeywordRemainderPolicy::RequireAllConsuming);
+    if strict {
+        if let Some(kw) = try_parse_multi_type_enchant(line) {
+            return Some(vec![kw]);
+        }
+    }
     let lower = line.to_lowercase();
     let keyword = policy.parse_part(&lower)?;
     match keyword {
+        Keyword::Enchant(_) if strict => Some(vec![keyword]),
         Keyword::ForMirrodin => Some(vec![keyword]),
         // CR 702.89a: Umbra armor (printed as "umbra armor"/"totem armor") is a
         // standalone keyword line MTGJSON does not surface in its `keywords` array,
@@ -7548,6 +7560,34 @@ mod tests {
         // Single-type enchant with no commas — helper must bail.
         assert!(super::try_parse_multi_type_enchant("Enchant creature").is_none());
         assert!(super::try_parse_multi_type_enchant("Enchant creature you control").is_none());
+    }
+
+    /// CR 702.5a + CR 303.4a: with no MTGJSON keyword names (the Aura back
+    /// face of a transforming card), a whole "Enchant …" line is still the
+    /// enchant ability — single-type and multi-type alike — while a line the
+    /// enchant grammar does not consume whole is not claimed.
+    #[test]
+    fn enchant_line_recovered_without_mtgjson_keyword() {
+        let none: Vec<String> = Vec::new();
+        let multi = super::parse_router_keyword_list(
+            "Enchant creature or planeswalker an opponent controls",
+            &none,
+        )
+        .expect("multi-type enchant line");
+        let [Keyword::Enchant(TargetFilter::Or { filters })] = multi.as_slice() else {
+            panic!("expected one two-leg Enchant: {multi:?}");
+        };
+        assert!(filters.iter().all(|leg| matches!(
+            leg,
+            TargetFilter::Typed(tf) if tf.controller == Some(ControllerRef::Opponent)
+        )));
+        let single = super::parse_router_keyword_list("Enchant nonland permanent", &none)
+            .expect("single-type enchant line");
+        assert!(matches!(
+            single.as_slice(),
+            [Keyword::Enchant(TargetFilter::Typed(_))]
+        ));
+        assert!(super::parse_router_keyword_list("Enchant creature. Draw a card", &none).is_none());
     }
 
     /// Controller suffix ("you control") must apply uniformly to every leg of

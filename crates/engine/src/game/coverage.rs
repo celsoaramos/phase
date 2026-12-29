@@ -1169,6 +1169,9 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             },
             FilterProp::InZone { zone } => parts.push(format!("in {}", fmt_zone(zone))),
             FilterProp::Owned { controller } => parts.push(fmt_controller(controller)),
+            FilterProp::ExiledBy { controller } => {
+                parts.push(format!("exiled by ({})", fmt_controller(controller)))
+            }
             FilterProp::Foretold => parts.push("foretold".into()),
             FilterProp::EnchantedBy => parts.push("enchanted by self".into()),
             FilterProp::EquippedBy => parts.push("equipped by self".into()),
@@ -2665,6 +2668,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             ),
             crate::types::ability::CastManaSpentMetric::Colorless => {
                 format!("mana spent to cast ({scope:?}, colorless mana)")
+            }
+            crate::types::ability::CastManaSpentMetric::MostOfOneColor => {
+                format!("mana spent to cast ({scope:?}, mana of the same color)")
             }
             crate::types::ability::CastManaSpentMetric::Total
             | crate::types::ability::CastManaSpentMetric::DistinctColors
@@ -5791,6 +5797,9 @@ fn fmt_ability_condition(cond: &AbilityCondition) -> String {
         AbilityCondition::ObjectsShareQuality { .. } => "objects share a quality".into(),
         AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. } => {
             "target shares a name with another exiled this way".into()
+        }
+        AbilityCondition::SharesColorWithTriggeringMana { .. } => {
+            "it shares a color with the mana that land produced".into()
         }
         AbilityCondition::SourceEnteredThisTurn => "source entered this turn".into(),
         AbilityCondition::CastVariantPaid { .. } => "cast variant was paid".into(),
@@ -13114,6 +13123,7 @@ fn extract_ability_condition_features(
         | AbilityCondition::RevealedHasCardType { .. }
         | AbilityCondition::ObjectsShareQuality { .. }
         | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+        | AbilityCondition::SharesColorWithTriggeringMana { .. }
         | AbilityCondition::SourceEnteredThisTurn
         | AbilityCondition::CastVariantPaid { .. }
         | AbilityCondition::CastVariantPaidInstead { .. }
@@ -13570,6 +13580,9 @@ fn condition_feature(cond: &AbilityCondition) -> (&'static str, FeatureSupport) 
         AbilityCondition::ObjectsShareQuality { .. } => ("ObjectsShareQuality", Handled),
         AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. } => {
             ("TargetSharesNameWithOtherExiledThisWay", Handled)
+        }
+        AbilityCondition::SharesColorWithTriggeringMana { .. } => {
+            ("SharesColorWithTriggeringMana", Handled)
         }
         AbilityCondition::SourceEnteredThisTurn => ("SourceEnteredThisTurn", Handled),
         AbilityCondition::CastVariantPaid { .. } => ("CastVariantPaid", Handled),
@@ -15932,6 +15945,7 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             // CR 702.26a + CR 101.2: The Pandorica's "It can't phase in for as
             // long as ~ remains tapped".
             StaticMode::CantPhaseIn => effective_lower.contains("can't phase in"),
+            StaticMode::CantPhaseOut => effective_lower.contains("can't phase out"),
             StaticMode::CantAttack => effective_lower.contains("can't attack"),
             StaticMode::CantBlock => effective_lower.contains("can't block"),
             StaticMode::CantAttackOrBlock => effective_lower.contains("can't attack or block"),

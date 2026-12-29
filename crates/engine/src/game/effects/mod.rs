@@ -12241,6 +12241,7 @@ fn instruction_outlives_declined_gate(
 /// target cannot be resolved is left untouched rather than guessed at — an
 /// unarmable expiry is a visible bug, a silently wrong player is not.
 pub(crate) fn lower_target_scoped_duration(
+    state: &GameState,
     ability: &ResolvedAbility,
     duration: Duration,
 ) -> Duration {
@@ -12250,7 +12251,27 @@ pub(crate) fn lower_target_scoped_duration(
             TargetRef::Object(_) => None,
         })
     };
+    // CR 109.4 + CR 108.3 + CR 608.2c: "during its controller's next turn" —
+    // the controller (or owner) of the ability's object target, snapshotted
+    // now because the target is gone once the effect outlives the ability
+    // (Gideon, Battle-Forged).
+    let parent_object_player = |possession: &crate::types::ability::PossessionAxis| match possession
+    {
+        crate::types::ability::PossessionAxis::Controller => {
+            crate::game::ability_utils::parent_target_controller(ability, state)
+        }
+        crate::types::ability::PossessionAxis::Owner => {
+            crate::game::ability_utils::parent_target_owner(ability, state)
+        }
+    };
     match duration {
+        Duration::UntilEndOfNextTurnOf {
+            player: PlayerScope::ParentObjectTarget { ref possession },
+        } => parent_object_player(possession).map_or(duration.clone(), |id| {
+            Duration::UntilEndOfNextTurnOf {
+                player: PlayerScope::SpecificPlayer { id },
+            }
+        }),
         Duration::UntilEndOfNextTurnOf {
             player: PlayerScope::Target,
         } => target_player().map_or(duration, |id| Duration::UntilEndOfNextTurnOf {
@@ -13111,6 +13132,7 @@ fn condition_reads_filter_population(
             subject, reference, ..
         } => has_filter(subject) || has_filter(reference),
         AbilityCondition::TargetSharesNameWithOtherExiledThisWay { target } => has_filter(target),
+        AbilityCondition::SharesColorWithTriggeringMana { subject } => has_filter(subject),
         AbilityCondition::DiscardedCardMatchesFilter { filter }
         | AbilityCondition::TargetMatchesFilter { filter, .. }
         | AbilityCondition::TriggeringSpellTargetsFilter { filter }
@@ -15117,6 +15139,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
+        | StaticMode::CantPhaseOut
         | StaticMode::CrewContribution { .. }
         | StaticMode::MayLookAtTopOfLibrary { .. }
         | StaticMode::NoteAsPutInto { .. }
@@ -16297,6 +16320,7 @@ fn should_resolve_subability_on_optional_decline(ability: &ResolvedAbility) -> b
             | AbilityCondition::RevealedHasCardType { .. }
             | AbilityCondition::ObjectsShareQuality { .. }
             | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+            | AbilityCondition::SharesColorWithTriggeringMana { .. }
             | AbilityCondition::SourceEnteredThisTurn
             | AbilityCondition::CastVariantPaid { .. }
             | AbilityCondition::CastVariantPaidInstead { .. }
@@ -40583,6 +40607,45 @@ pub fn evaluate_condition(
             (Some(left), Some(right)) => crate::game::filter::quality_sets_overlap(&left, &right),
             _ => false,
         },
+        // CR 106.1a + CR 106.12a + CR 608.2c: "if that creature shares a color with the mana
+        // that land produced" — the triggering tapped-for-mana event names the mana; colorless
+        // mana (CR 106.1b) has no color to share.
+        AbilityCondition::SharesColorWithTriggeringMana { subject } => {
+            let produced: Vec<crate::types::mana::ManaColor> =
+                match state.current_trigger_event.as_ref() {
+                    Some(GameEvent::TappedForMana { produced, .. }) => produced
+                        .iter()
+                        .filter_map(|mana| crate::game::mana_sources::mana_type_to_color(*mana))
+                        .collect(),
+                    Some(GameEvent::ManaAdded { mana_type, .. }) => {
+                        crate::game::mana_sources::mana_type_to_color(*mana_type)
+                            .into_iter()
+                            .collect()
+                    }
+                    _ => Vec::new(),
+                };
+            // CR 608.2c: "that creature" is the object the preceding instruction acted on.
+            let object_id = match subject {
+                TargetFilter::ParentTarget => {
+                    resolve_condition_referent(state, ability, None, &ObjectScope::Target)
+                        .map(|referent| referent.id)
+                }
+                _ => crate::game::targeting::resolved_targets_with(
+                    ability,
+                    subject,
+                    state,
+                    crate::game::targeting::ReferentRead::Inform,
+                )
+                .into_iter()
+                .find_map(|target| match target {
+                    TargetRef::Object(id) => Some(id),
+                    TargetRef::Player(_) => None,
+                }),
+            };
+            object_id
+                .and_then(|id| state.objects.get(&id))
+                .is_some_and(|object| produced.iter().any(|color| object.color.contains(color)))
+        }
         AbilityCondition::TargetSharesNameWithOtherExiledThisWay { target } => {
             crate::game::targeting::resolved_targets_with(
                 ability,

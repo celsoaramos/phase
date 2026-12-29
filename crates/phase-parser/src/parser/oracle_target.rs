@@ -6292,6 +6292,27 @@ fn parse_type_phrase_folding_unbound<'a>(
             break;
         }
     }
+    // CR 608.2d: "of your choice" before a controller suffix on an untargeted object
+    // choice ("gain control of a creature of your choice that player controls",
+    // Midnight Crusader Shuttle) names the controller as the chooser, which is already
+    // the default chooser. Elsewhere ("an unblocked creature of your choice would deal
+    // combat damage") the phrase stays for the caller that reads it.
+    if let Ok((rest, _)) = terminated(
+        tag::<_, _, OracleError<'_>>("of your choice"),
+        peek(alt((
+            tag(" that player controls"),
+            tag(" that opponent controls"),
+            tag(" defending player controls"),
+            tag(" target player controls"),
+            tag(" target opponent controls"),
+            tag(" an opponent controls"),
+            tag(" you control"),
+        ))),
+    )
+    .parse(lower[pos..].trim_start())
+    {
+        pos = lower.len() - rest.len();
+    }
 
     // CR 601.2c: the controller normally announces every target; this card text
     // overrides the announcer for THIS slot — "of an opponent's choice" (Volcanic
@@ -7812,6 +7833,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -12090,6 +12112,20 @@ fn parse_ownership_or_controller_suffix(
         });
         return own_ctrl_offset + "you own".len();
     }
+    // CR 406.2 + CR 109.5: "you exiled" (Haldan, Avid Arcanist: "cards you exiled that
+    // have fetch counters on them") — the player who performed the exile.
+    // "you exiled with ~" names a linked set (CR 607.2b), read elsewhere.
+    if let Ok((rest, _)) = terminated(
+        tag::<_, _, OracleError<'_>>("you exiled"),
+        not(tag(" with")),
+    )
+    .parse(own_ctrl)
+    {
+        properties.push(FilterProp::ExiledBy {
+            controller: ControllerRef::You,
+        });
+        return own_ctrl_offset + (own_ctrl.len() - rest.len());
+    }
     // Fork (MagicFinder) — CR 108.3 + CR 110.2: "you neither own nor control"
     // (Conjured Currency): not owned by you AND controlled by someone else.
     if let Ok((rest, _)) = alt((
@@ -12839,6 +12875,10 @@ fn parse_zone_change_origin_zone(input: &str) -> nom::IResult<&str, Zone, Oracle
         // CR 400.3 + CR 400.7: The owner's library is the only library the
         // card can have come from before entering that owner's graveyard.
         value(Zone::Library, tag("their library")),
+        // CR 400.7: the plural pool form "cards in graveyards that were put
+        // there from libraries this turn" (Coram, the Undertaker) names each
+        // card's own library.
+        value(Zone::Library, tag("libraries")),
         value(Zone::Library, tag("library")),
     ))
     .parse(input)

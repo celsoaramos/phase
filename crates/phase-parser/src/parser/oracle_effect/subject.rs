@@ -2954,7 +2954,7 @@ fn try_parse_subject_restriction_clause(
                 entry_onset: ContinuousEffectOnset::WhenFollowed,
             });
         }
-        // CR 508.1d + CR 611.2c: "[subject] attack each combat if able" with no
+        // CR 508.1d + CR 611.2c: "[subject] attack [each combat] if able" with no
         // window of its own (The Akroan War chapter II: "Until your next turn,
         // creatures your opponents control attack each combat if able"). Like the
         // goad requirement pair above, the stated duration arrives on
@@ -2966,10 +2966,22 @@ fn try_parse_subject_restriction_clause(
         // combat resolver keeps only the currently attackable ones, so the
         // creature's own controller drops out and no attackable player means no
         // requirement.
+        // CR 508.1d: a bare "attacks if able" inside a duration the clause
+        // states ("During target player's next turn, each creature that player
+        // controls attacks if able" — Rowan Kenrith) is the same requirement,
+        // applying in each declare attackers step of that window. Without a
+        // stated duration the bare form has no window to live in ("If a creature
+        // an opponent controls attacks, all creatures that opponent controls
+        // attack if able" — War's Toll binds it to that combat), so it is not
+        // read here.
+        let has_stated_window = ctx.stated_clause_duration.is_some();
         if let Ok((_, player_only)) = (
             alt((tag::<_, _, OracleError<'_>>("attacks "), tag("attack "))),
             map(opt(tag("a player ")), |o| o.is_some()),
-            tag("each combat if able"),
+            alt((
+                tag("each combat if able"),
+                verify(tag("if able"), |_: &str| has_stated_window),
+            )),
             opt(tag(".")),
             nom::combinator::eof,
         )
@@ -10011,12 +10023,14 @@ pub(crate) fn static_mode_needs_grant_propagation(mode: &StaticMode) -> bool {
             | StaticMode::CantBeBlockedBy { .. }
             | StaticMode::CantBeBlockedExceptBy { .. }
             | StaticMode::CantUntap
-            // CR 702.26a + CR 101.2: the phase-in lock is granted to the parent
-            // ability's chosen target ("It can't phase in …"), so it must
+            // CR 702.26a + CR 101.2: the phase-in / phase-out lock is granted to
+            // the parent ability's chosen target ("It can't phase in …", Spatial
+            // Binding's "target permanent can't phase out"), so it must
             // propagate onto that permanent's `static_definitions` as a
             // `SpecificObject` transient grant — without `AddStaticMode` the TCE
             // carries empty modifications and the phase-in gate never sees it.
             | StaticMode::CantPhaseIn
+            | StaticMode::CantPhaseOut
             | StaticMode::CantGainLife
             | StaticMode::CantLoseLife
             | StaticMode::CantLoseTheGame
@@ -10137,8 +10151,11 @@ fn parse_restriction_list_atom(input: &str) -> OracleResult<'_, Vec<StaticMode>>
         // can't phase in for as long as ~ remains tapped"). The negation prefix
         // and any trailing "for as long as …" duration are owned by the caller
         // (`parse_restriction_modes` / `strip_trailing_duration`); this atom
-        // matches only the bare verb phrase.
+        // matches only the bare verb phrase. "phase out" is the mirror lock
+        // (Spatial Binding, Ertai's Familiar: "Until your next upkeep, … can't
+        // phase out").
         value(vec![StaticMode::CantPhaseIn], tag("phase in")),
+        value(vec![StaticMode::CantPhaseOut], tag("phase out")),
     ))
     .parse(input)
 }
@@ -14657,6 +14674,17 @@ mod tests {
         assert_eq!(
             parse_restriction_modes("can't phase in"),
             Some(vec![StaticMode::CantPhaseIn])
+        );
+    }
+
+    /// CR 702.26a + CR 101.2: the mirror atom "can't phase out" (Spatial
+    /// Binding, Ertai's Familiar) lowers to `CantPhaseOut`, never to the
+    /// phase-in lock.
+    #[test]
+    fn parse_restriction_modes_phase_out_atom() {
+        assert_eq!(
+            parse_restriction_modes("can't phase out"),
+            Some(vec![StaticMode::CantPhaseOut])
         );
     }
 

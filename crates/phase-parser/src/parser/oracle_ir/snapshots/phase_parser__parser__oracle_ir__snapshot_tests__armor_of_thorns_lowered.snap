@@ -104,7 +104,23 @@ expression: "&lowered"
     }
   ],
   "replacements": [],
-  "extractedKeywords": [],
+  "extractedKeywords": [
+    {
+      "Enchant": {
+        "type": "Typed",
+        "type_filters": [
+          "Creature"
+        ],
+        "controller": null,
+        "properties": [
+          {
+            "type": "NotColor",
+            "color": "Black"
+          }
+        ]
+      }
+    }
+  ],
   "castingOptions": [
     {
       "kind": "AsThoughHadFlash"

@@ -5562,6 +5562,11 @@ pub enum ProhibitedActivity {
         exemption: ActivationExemption,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         only_tag: Option<AbilityTag>,
+        /// CR 606.1 + CR 605.1a: scope the prohibition to one kind of activated
+        /// ability ("can't activate planeswalkers' loyalty abilities this turn"
+        /// — Revel in Silence). `None` leaves every kind in scope.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<ActivatedAbilityKind>,
     },
     /// CR 508.1c: A temporary effect prohibits an affected player from declaring
     /// attacks against the defended scope ("that player can't attack you [or your
@@ -8960,6 +8965,13 @@ pub enum FilterProp {
     Owned {
         controller: ControllerRef,
     },
+    /// CR 406.2 + CR 109.5: Matches a card in exile that the referenced player exiled —
+    /// the player who performed the exile, not necessarily its owner ("cards
+    /// you exiled", Haldan, Avid Arcanist). Read from the object's recorded
+    /// exiling player, relative to the source's controller as `Owned` is.
+    ExiledBy {
+        controller: ControllerRef,
+    },
     /// CR 702.143c-d: Matches cards in exile that have the foretold designation.
     /// This is a status of the exiled card, not equivalent to having the
     /// Foretell keyword or a generic exile casting permission.
@@ -9794,6 +9806,7 @@ impl FilterProp {
             | FilterProp::ManaCostIn { .. }
             | FilterProp::InZone { .. }
             | FilterProp::Owned { .. }
+            | FilterProp::ExiledBy { .. }
             | FilterProp::Foretold
             | FilterProp::HasAdventure
             | FilterProp::DoubleFaced
@@ -11124,6 +11137,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -11413,6 +11427,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -11752,6 +11767,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::ManaCostIn { .. }
             | FilterProp::InZone { .. }
             | FilterProp::Owned { .. }
+            | FilterProp::ExiledBy { .. }
             | FilterProp::Foretold
             | FilterProp::HasAdventure
             | FilterProp::DoubleFaced
@@ -11997,7 +12013,8 @@ pub fn quantity_ref_grammar_any(
             CastManaSpentMetric::Total
             | CastManaSpentMetric::DistinctColors
             | CastManaSpentMetric::OfColor { .. }
-            | CastManaSpentMetric::Colorless => false,
+            | CastManaSpentMetric::Colorless
+            | CastManaSpentMetric::MostOfOneColor => false,
         },
         QuantityRef::HandSize { .. }
         | QuantityRef::LifeTotal { .. }
@@ -12498,6 +12515,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -12952,7 +12970,8 @@ fn rewrite_quantity_ref_filter_props<C>(
             CastManaSpentMetric::Total
             | CastManaSpentMetric::DistinctColors
             | CastManaSpentMetric::OfColor { .. }
-            | CastManaSpentMetric::Colorless => {}
+            | CastManaSpentMetric::Colorless
+            | CastManaSpentMetric::MostOfOneColor => {}
         },
         QuantityRef::HandSize { .. }
         | QuantityRef::LifeTotal { .. }
@@ -15319,6 +15338,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         FilterProp::CastThisTurn { caster: controller }
         | FilterProp::ProtectorMatches { controller }
         | FilterProp::Owned { controller }
+        | FilterProp::ExiledBy { controller }
         | FilterProp::EnteredUnderControlOf { controller }
         | FilterProp::MostPrevalentCreatureTypeIn {
             scope: controller, ..
@@ -15620,7 +15640,8 @@ fn cast_mana_spent_metric_has_unsupported_selected_ref(metric: &CastManaSpentMet
         CastManaSpentMetric::Total
         | CastManaSpentMetric::DistinctColors
         | CastManaSpentMetric::OfColor { .. }
-        | CastManaSpentMetric::Colorless => false,
+        | CastManaSpentMetric::Colorless
+        | CastManaSpentMetric::MostOfOneColor => false,
     }
 }
 
@@ -16292,6 +16313,11 @@ pub enum CastManaSpentMetric {
     /// "if at least three colorless mana was spent to cast this spell"
     /// (Desecrate Reality). The total spent minus the per-color tally.
     Colorless,
+    /// CR 105.1 + CR 601.2h: The largest amount of mana of any one color spent
+    /// to pay the cost — "if at least three mana of the same color was spent to
+    /// cast this spell" (Henge Walker). The max over the five per-color tallies
+    /// `OfColor` reads one at a time; colorless mana belongs to no color.
+    MostOfOneColor,
     /// Amount of mana whose source matched the filter at payment time.
     FromSource { source_filter: TargetFilter },
 }
@@ -18190,7 +18216,8 @@ impl QuantityRef {
                 CastManaSpentMetric::Total
                 | CastManaSpentMetric::DistinctColors
                 | CastManaSpentMetric::OfColor { .. }
-                | CastManaSpentMetric::Colorless => false,
+                | CastManaSpentMetric::Colorless
+                | CastManaSpentMetric::MostOfOneColor => false,
             },
 
             // Non-object, non-filter refs never read the cost-paid object. Listed
@@ -27178,6 +27205,10 @@ pub enum EntryAttackDestination {
     Exact {
         target: crate::types::attack_target::AttackTarget,
     },
+    /// CR 508.4 + CR 506.3: the player the instruction names, never their
+    /// planeswalker or battle — "it's attacking that player" (Midnight Crusader
+    /// Shuttle), read relative to the ability as it resolves.
+    Player { player: PlayerFilter },
 }
 
 impl PermanentEntryMode {
@@ -33878,7 +33909,8 @@ pub fn quantity_ref_target_slot_spec(qty: &QuantityRef) -> Option<QuantitySlotDe
             CastManaSpentMetric::Total
             | CastManaSpentMetric::DistinctColors
             | CastManaSpentMetric::OfColor { .. }
-            | CastManaSpentMetric::Colorless => None,
+            | CastManaSpentMetric::Colorless
+            | CastManaSpentMetric::MostOfOneColor => None,
         },
         QuantityRef::PlayerCount {
             filter: crate::types::ability::PlayerFilter::ControlsCount { filter, .. },
@@ -34551,6 +34583,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -34863,6 +34896,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
                 | Zone::Command,
         }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -46167,6 +46201,12 @@ pub enum AbilityCondition {
         )]
         subject: ObjectScope,
     },
+    /// CR 106.1a + CR 106.12a + CR 608.2c: "If that creature shares a color with the mana
+    /// that land produced" — true when the object `subject` names has at least one color of
+    /// the mana that the triggering "is tapped for mana" event produced (C.A.M.P.). Colorless
+    /// mana has no color (CR 106.1b), so it shares a color with nothing. Reads the resolving
+    /// trigger's tapped-for-mana event, and is false outside one.
+    SharesColorWithTriggeringMana { subject: TargetFilter },
     /// CR 608.2c + CR 601.2c + CR 115.6: Guard reflexive object riders
     /// against an absent antecedent, including a declined optional target.
     /// Referent selection follows the resolver's chain and event-context rules.
@@ -46470,6 +46510,7 @@ impl AbilityCondition {
             | AbilityCondition::RevealedHasCardType { .. }
             | AbilityCondition::ObjectsShareQuality { .. }
             | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+            | AbilityCondition::SharesColorWithTriggeringMana { .. }
             | AbilityCondition::CastVariantPaid { .. }
             | AbilityCondition::CastVariantPaidInstead { .. }
             | AbilityCondition::ControlsCommander { .. }
@@ -46521,6 +46562,7 @@ impl AbilityCondition {
                 subject, reference, ..
             } => filter_grammar_any(subject, visit) || filter_grammar_any(reference, visit),
             AbilityCondition::TargetSharesNameWithOtherExiledThisWay { target: filter }
+            | AbilityCondition::SharesColorWithTriggeringMana { subject: filter }
             | AbilityCondition::DiscardedCardMatchesFilter { filter }
             | AbilityCondition::TargetMatchesFilter { filter, .. }
             | AbilityCondition::TriggeringSpellTargetsFilter { filter }
@@ -46721,6 +46763,7 @@ impl AbilityCondition {
             | AbilityCondition::RevealedHasCardType { .. }
             | AbilityCondition::ObjectsShareQuality { .. }
             | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+            | AbilityCondition::SharesColorWithTriggeringMana { .. }
             | AbilityCondition::CastVariantPaid { .. }
             | AbilityCondition::CastVariantPaidInstead { .. }
             | AbilityCondition::QuantityCheck { .. }
@@ -46807,6 +46850,7 @@ impl AbilityCondition {
             | AbilityCondition::RevealedHasCardType { .. }
             | AbilityCondition::ObjectsShareQuality { .. }
             | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+            | AbilityCondition::SharesColorWithTriggeringMana { .. }
             | AbilityCondition::CastVariantPaid { .. }
             | AbilityCondition::CastVariantPaidInstead { .. }
             | AbilityCondition::QuantityCheck { .. }
@@ -46969,6 +47013,7 @@ impl AbilityCondition {
             | AbilityCondition::RevealedHasCardType { .. }
             | AbilityCondition::ObjectsShareQuality { .. }
             | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+            | AbilityCondition::SharesColorWithTriggeringMana { .. }
             | AbilityCondition::CastVariantPaid { .. }
             | AbilityCondition::CastVariantPaidInstead { .. }
             | AbilityCondition::QuantityCheck { .. }
@@ -47048,6 +47093,7 @@ impl AbilityCondition {
             | AbilityCondition::RevealedHasCardType { .. }
             | AbilityCondition::ObjectsShareQuality { .. }
             | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+            | AbilityCondition::SharesColorWithTriggeringMana { .. }
             | AbilityCondition::QuantityCheck { .. }
             | AbilityCondition::QuantityQuality { .. }
             | AbilityCondition::PreviousEffectAmount { .. }
@@ -59681,6 +59727,7 @@ mod tests {
         let activity = ProhibitedActivity::ActivateAbilities {
             exemption: ActivationExemption::None,
             only_tag: Some(AbilityTag::PowerUp),
+            kind: None,
         };
         let json = serde_json::to_string(&activity).unwrap();
         assert_eq!(
@@ -59694,6 +59741,7 @@ mod tests {
             ProhibitedActivity::ActivateAbilities {
                 exemption: ActivationExemption::None,
                 only_tag: None,
+                kind: None,
             }
         );
 

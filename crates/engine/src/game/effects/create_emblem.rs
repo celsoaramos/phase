@@ -1,8 +1,8 @@
 use crate::game::game_object::{EmblemSource, LinkedAbilitySource};
 use crate::game::zones::create_object;
 use crate::types::ability::{
-    AbilityDefinition, AbilityProvenance, Effect, EffectError, EffectKind, ReplacementDefinition,
-    ResolvedAbility, StaticDefinition, TriggerDefinition,
+    AbilityDefinition, AbilityProvenance, ChoiceValue, ChosenAttribute, Effect, EffectError,
+    EffectKind, ReplacementDefinition, ResolvedAbility, StaticDefinition, TriggerDefinition,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;
@@ -135,6 +135,18 @@ pub fn resolve(
             printing: src.printing.clone(),
         });
 
+    // CR 608.2c + CR 607.2d: "Choose a creature type. You get an emblem with
+    // "Creatures you control of the chosen type …"" (Oko, Shadowmoor Scion) — the
+    // emblem names the type chosen in this resolution, and keeps naming it after the
+    // creator leaves. This resolution's answer first: the creator may already be gone.
+    let chosen_creature_type = match &state.last_named_choice {
+        Some(ChoiceValue::CreatureType(chosen)) => Some(chosen.clone()),
+        _ => state
+            .objects
+            .get(&ability.source_id)
+            .and_then(|src| src.chosen_creature_type().map(str::to_string)),
+    };
+
     // CR 607.1d + CR 607.5 + CR 400.7: latch the creating object's exact
     // incarnation and the copiable set of the ability creating the emblem.
     let linked_ability_source = emblem_link_binding(state, ability);
@@ -155,6 +167,9 @@ pub fn resolve(
     let emblem = state.objects.get_mut(&emblem_id).unwrap();
     emblem.emblem_source = emblem_source;
     emblem.linked_ability_source = linked_ability_source;
+    emblem
+        .chosen_attributes
+        .extend(chosen_creature_type.map(ChosenAttribute::CreatureType));
 
     events.push(GameEvent::EffectResolved {
         kind: EffectKind::from(&ability.effect),

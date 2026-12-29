@@ -1501,6 +1501,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::ManaValueParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -7021,15 +7022,24 @@ pub(crate) fn parse_continuous_subject_filter(subject: &str) -> Option<TargetFil
 pub(crate) fn parse_owned_off_battlefield_subject_filter(subject: &str) -> Option<TargetFilter> {
     let trimmed = subject.trim().trim_end_matches('.');
     let lower = trimmed.to_lowercase();
-    let (prefix, remainder) = nom_primitives::scan_split_at_phrase(&lower, |i| {
-        tag::<_, _, OracleError<'_>>("cards you own that aren't on the battlefield").parse(i)
-    })?;
-    all_consuming(tag::<_, _, OracleError<'_>>(
-        "cards you own that aren't on the battlefield",
-    ))
-    .parse(remainder)
-    .ok()?;
-    let type_part = &trimmed[..prefix.len()];
+    // The plural ("... cards you own that aren't on the battlefield")
+    // and the distributive singular ("each ... card you own that isn't on the
+    // battlefield" — Falkenrath Gorger) name the same set of cards.
+    fn off_battlefield_suffix(i: &str) -> OracleResult<'_, &str> {
+        alt((
+            tag("cards you own that aren't on the battlefield"),
+            tag("card you own that isn't on the battlefield"),
+        ))
+        .parse(i)
+    }
+    let (prefix, remainder) = nom_primitives::scan_split_at_phrase(&lower, off_battlefield_suffix)?;
+    all_consuming(off_battlefield_suffix)
+        .parse(remainder)
+        .ok()?;
+    let type_start = tag::<_, _, OracleError<'_>>("each ")
+        .parse(prefix)
+        .map_or(0, |(rest, _)| prefix.len() - rest.len());
+    let type_part = &trimmed[type_start..prefix.len()];
     let (base_filter, rest) = parse_type_phrase_folding(type_part);
     if !rest.trim().is_empty() {
         return None;

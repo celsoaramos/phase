@@ -49260,3 +49260,120 @@ fn static_any_player_may_pay_to_ignore_this_effect_carries_the_permission() {
     let bare = parse_static_line_multi("Players can't search libraries.");
     assert!(bare.iter().all(|def| def.ignore_permission.is_none()));
 }
+
+/// CR 406.2 + CR 305.1 + CR 609.4b: Haldan, Avid Arcanist — "cards you exiled
+/// that have fetch counters on them" carries no zone anchor; the exiling-player
+/// prop implies exile. "play lands and cast noncreature spells" narrows the pool
+/// to land-or-noncreature cards, and the any-color spend rider is kept.
+#[test]
+fn counter_linked_permission_reads_cards_you_exiled() {
+    let text = "You may play lands and cast noncreature spells from among cards you exiled that have fetch counters on them, and you may spend mana as though it were mana of any color to cast those spells.";
+    let def = try_parse_counter_linked_exile_play_permission(text, &text.to_lowercase())
+        .expect("Haldan's permission parses");
+    let StaticMode::ExileCastPermission {
+        play_mode,
+        pool,
+        mana_spend_permission,
+        ..
+    } = &def.mode
+    else {
+        panic!("expected an exile-cast permission, got {:?}", def.mode);
+    };
+    assert_eq!(*play_mode, CardPlayMode::Play);
+    assert_eq!(
+        *pool,
+        ExileCardPool::CounterLinked {
+            matcher: CounterMatch::OfType(CounterType::Generic("fetch".to_string())),
+        }
+    );
+    assert_eq!(
+        *mana_spend_permission,
+        Some(crate::types::ability::ManaSpendPermission::AnyColor)
+    );
+    let Some(TargetFilter::Typed(typed)) = &def.affected else {
+        panic!("typed affected filter, got {:?}", def.affected);
+    };
+    assert!(typed.type_filters.contains(&TypeFilter::AnyOf(vec![
+        TypeFilter::Land,
+        TypeFilter::Non(Box::new(TypeFilter::Creature)),
+    ])));
+    assert!(typed.properties.contains(&FilterProp::ExiledBy {
+        controller: ControllerRef::You,
+    }));
+}
+
+/// Control: without a zone anchor and without "you exiled", nothing says the
+/// cards are in exile — the permission declines instead of widening.
+#[test]
+fn counter_linked_permission_without_exile_evidence_declines() {
+    let text = "You may play lands and cast noncreature spells from among cards you own that have fetch counters on them.";
+    assert!(try_parse_counter_linked_exile_play_permission(text, &text.to_lowercase()).is_none());
+}
+
+/// CR 302.6 + CR 702.10b: Chaos Lord's "can attack as though it had haste
+/// unless it entered this turn" grants haste gated on NOT having entered this
+/// turn; the bare form (Instill Energy's enchanted-creature line) is ungated.
+#[test]
+fn haste_attack_static_carries_its_unless_gate() {
+    let def = super::evasion::parse_haste_attack_static(
+        "~ can attack as though it had haste unless it entered this turn.",
+    )
+    .expect("the gated haste line must parse");
+    assert_eq!(def.affected, Some(TargetFilter::SelfRef));
+    assert_eq!(
+        def.modifications,
+        vec![ContinuousModification::AddKeyword {
+            keyword: Keyword::Haste,
+        }]
+    );
+    assert_eq!(
+        def.condition,
+        Some(StaticCondition::Not {
+            condition: Box::new(StaticCondition::SourceEnteredThisTurn),
+        })
+    );
+    let bare = super::evasion::parse_haste_attack_static("~ can attack as though it had haste.")
+        .expect("the bare haste line must parse");
+    assert_eq!(bare.condition, None);
+    // An untyped gate fails closed rather than granting haste unconditionally.
+    assert!(super::evasion::parse_haste_attack_static(
+        "~ can attack as though it had haste unless a random unrecognized condition."
+    )
+    .is_none());
+}
+
+/// CR 508.1d + CR 303.4: "All creatures attack enchanted creature's controller
+/// each combat if able" (Public Enemy) grants each creature a required-defender
+/// mode whose class is the controller of the Aura's host; a self subject keeps
+/// the static's own mode.
+#[test]
+fn forced_attack_on_the_attached_hosts_controller_is_granted_to_the_class() {
+    let def = super::evasion::parse_forced_attack_defender_static(
+        "All creatures attack enchanted creature's controller each combat if able.",
+    )
+    .expect("the attached-host defender must parse");
+    let host_controller = PlayerFilter::ControlsCount {
+        relation: PlayerRelation::All,
+        filter: TargetFilter::Typed(
+            TypedFilter::creature().properties(vec![FilterProp::EnchantedBy]),
+        ),
+        comparator: Comparator::GE,
+        count: Box::new(QuantityExpr::Fixed { value: 1 }),
+    };
+    assert_eq!(
+        def.modifications,
+        vec![ContinuousModification::AddStaticMode {
+            mode: StaticMode::MustAttackDefender {
+                defender: RequiredDefender::Matching {
+                    filter: host_controller,
+                },
+            },
+        }]
+    );
+    let own = super::evasion::parse_forced_attack_defender_static(
+        "~ attacks equipped creature's controller each combat if able.",
+    )
+    .expect("the self form must parse");
+    assert_eq!(own.affected, Some(TargetFilter::SelfRef));
+    assert!(matches!(own.mode, StaticMode::MustAttackDefender { .. }));
+}

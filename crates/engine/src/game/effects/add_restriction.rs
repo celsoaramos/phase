@@ -592,6 +592,7 @@ mod tests {
                     activity: ProhibitedActivity::ActivateAbilities {
                         exemption: crate::types::statics::ActivationExemption::ManaAbilities,
                         only_tag: None,
+                        kind: None,
                     },
                 },
             },
@@ -627,6 +628,7 @@ mod tests {
                     activity: ProhibitedActivity::ActivateAbilities {
                         exemption: crate::types::statics::ActivationExemption::ManaAbilities,
                         only_tag: None,
+                        kind: None,
                     },
                 },
             },
@@ -914,6 +916,7 @@ mod tests {
                         activity: ProhibitedActivity::ActivateAbilities {
                             exemption: crate::types::statics::ActivationExemption::None,
                             only_tag: Some(crate::types::ability::AbilityTag::PowerUp),
+                            kind: None,
                         },
                     },
                 },

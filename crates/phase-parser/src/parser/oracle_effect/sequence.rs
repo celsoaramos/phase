@@ -2267,6 +2267,27 @@ pub(super) fn deepest_effect(ability: &AbilityDefinition) -> &Effect {
 /// to the parent target (which falls back to the ability source for anaphoric
 /// "it" with no explicit target slot).
 fn exile_designation_grant_target(previous: &AbilityDefinition) -> TargetFilter {
+    let mut deepest = previous;
+    while let Some(sub) = deepest.sub_ability.as_deref() {
+        deepest = sub;
+    }
+    // CR 608.2c: a card chosen while the exile is applied ("exile a card from
+    // your hand face down. It becomes foretold." — Ethereal Valkyrie) has no
+    // announced target for "it" to name; it is the object that move published.
+    if let Effect::ChangeZone {
+        destination: Zone::Exile,
+        target,
+        ..
+    } = &*deepest.effect
+    {
+        if deepest.target_choice_timing == TargetChoiceTiming::Resolution
+            && !target.is_context_ref()
+        {
+            return TargetFilter::TrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0),
+            };
+        }
+    }
     match deepest_effect(previous) {
         Effect::ChangeZone {
             destination: Zone::Exile,
@@ -2343,18 +2364,44 @@ fn parse_becomes_foretold_continuation(lower: &str) -> bool {
 
 /// Detects "its foretell cost is <cost specification>" — an effect-defined
 /// foretell cost sentence (e.g. Ethereal Valkyrie: "Its foretell cost is its
-/// mana cost reduced by {2}."). When this sentence follows a
-/// `BecomesForetold` continuation, the cost-bearing form is not yet
-/// representable in `CastingPermission::Foretold`; the grant must be
-/// suppressed to avoid emitting a wrong zero-cost permission
-/// (CR 702.143d: effect-defined foretell costs are a separate class from
-/// printed `Keyword::Foretell` costs).
+/// mana cost reduced by {2}."). CR 702.143d: an effect that makes a card
+/// foretold "may give the card a foretell cost".
 pub(super) fn is_foretell_cost_override_sentence(lower: &str) -> bool {
     // allow-noncombinator: punctuation cleanup before prefix check
     let text = lower.trim().trim_end_matches('.').trim();
     tag::<_, _, OracleError<'_>>("its foretell cost is ")
         .parse(text)
         .is_ok()
+}
+
+/// CR 702.143d + CR 601.2f: the cost an "its foretell cost is …" sentence
+/// gives the card, as a self-referential placeholder read off the foretold
+/// card itself: "its mana cost" (`SelfManaCost`) or "its mana cost reduced by
+/// {N}" (`SelfManaCostReduced`, generic only). `None` for any other cost
+/// specification, which stays unsupported.
+pub(super) fn parse_foretell_cost_override(lower: &str) -> Option<ManaCost> {
+    // allow-noncombinator: punctuation cleanup before all_consuming
+    let text = lower.trim().trim_end_matches('.').trim();
+    let (_, (_, _, reduction)) = all_consuming((
+        tag::<_, _, OracleError<'_>>("its foretell cost is "),
+        opt(tag("equal to ")),
+        preceded(
+            tag("its mana cost"),
+            opt(preceded(
+                tag(" reduced by "),
+                nom_primitives::parse_mana_cost,
+            )),
+        ),
+    ))
+    .parse(text)
+    .ok()?;
+    match reduction {
+        None => Some(ManaCost::SelfManaCost),
+        Some(ManaCost::Cost { shards, generic }) if shards.is_empty() => {
+            Some(ManaCost::SelfManaCostReduced { reduction: generic })
+        }
+        Some(_) => None,
+    }
 }
 
 fn parse_put_all_back_in_any_order(lower: &str) -> bool {
@@ -7137,20 +7184,37 @@ pub(super) fn effect_wraps_destroy_like(effect: &Effect) -> bool {
         Effect::CreateDelayedTrigger { effect: inner, .. } => {
             effect_wraps_destroy_like(&inner.effect)
         }
+        // "Destroy all green creatures or all white creatures. They can't be
+        // regenerated." (Reign of Terror): the rider reads whichever is chosen.
+        Effect::ChooseOneOf { branches, .. } => {
+            !branches.is_empty()
+                && branches
+                    .iter()
+                    .all(|branch| effect_wraps_destroy_like(&branch.effect))
+        }
         _ => false,
     }
 }
 
-/// Mutable counterpart to `effect_wraps_destroy_like` — the effect to patch
-/// when a "can't be regenerated" rider binds to the `DestroyLike` role,
-/// unwrapping the same `CreateDelayedTrigger` wrapper.
-pub(super) fn destroy_like_effect_mut(effect: &mut Effect) -> Option<&mut Effect> {
+/// CR 701.19c: applies a "can't be regenerated" rider to every destroy
+/// instruction `effect_wraps_destroy_like` finds, through the same wrappers.
+pub(super) fn mark_destroy_like_cant_regenerate(effect: &mut Effect) {
     match effect {
-        Effect::Destroy { .. } | Effect::DestroyAll { .. } => Some(effect),
-        Effect::CreateDelayedTrigger { effect: inner, .. } => {
-            destroy_like_effect_mut(&mut inner.effect)
+        Effect::Destroy {
+            cant_regenerate, ..
         }
-        _ => None,
+        | Effect::DestroyAll {
+            cant_regenerate, ..
+        } => *cant_regenerate = true,
+        Effect::CreateDelayedTrigger { effect: inner, .. } => {
+            mark_destroy_like_cant_regenerate(&mut inner.effect)
+        }
+        Effect::ChooseOneOf { branches, .. } => {
+            for branch in branches {
+                mark_destroy_like_cant_regenerate(&mut branch.effect);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -8058,22 +8122,10 @@ pub(super) fn apply_clause_continuation(
                 }
             };
             for bound_index in bound {
-                let def = &mut defs[bound_index];
                 // CR 608.2c: the DestroyLike antecedent may be nested inside a
-                // CreateDelayedTrigger wrapper (Merieke Ri Berit), so descend
-                // through it via destroy_like_effect_mut rather than matching
-                // def.effect directly — the registry now includes wrapped nodes.
-                match destroy_like_effect_mut(&mut def.effect) {
-                    Some(Effect::Destroy {
-                        cant_regenerate, ..
-                    })
-                    | Some(Effect::DestroyAll {
-                        cant_regenerate, ..
-                    }) => {
-                        *cant_regenerate = true;
-                    }
-                    _ => unreachable!(),
-                }
+                // CreateDelayedTrigger wrapper (Merieke Ri Berit) or an "A or B"
+                // choice (Reign of Terror), so descend through it.
+                mark_destroy_like_cant_regenerate(&mut defs[bound_index].effect);
             }
         }
         ContinuationAst::EndEffectCost { cost } => {
@@ -9462,20 +9514,22 @@ pub(super) fn apply_clause_continuation(
             );
             append_definition_to_sub_chain(previous, grant_def);
         }
-        ContinuationAst::BecomesForetold => {
+        ContinuationAst::BecomesForetold { cost } => {
             let Some(previous) = defs.last_mut() else {
                 return;
             };
-            // CR 702.143d: The card becomes foretold. `cost` is a placeholder
-            // filled at resolution from the card's own Foretell keyword
-            // (`casting::foretell_cost`, the single authority for "any foretell
-            // cost it has"); `turn_foretold` is stamped at resolution, mirroring
-            // Plotted's `turn_plotted: 0` placeholder.
+            // CR 702.143d: The card becomes foretold. Without an effect-given
+            // cost, `cost` is a placeholder filled at resolution from the card's
+            // own Foretell keyword (`casting::foretell_cost`, the single
+            // authority for "any foretell cost it has"); an effect-given cost
+            // ("its mana cost reduced by {2}") is a self-referential placeholder
+            // concretized against the exiled card at resolution. `turn_foretold`
+            // is stamped at resolution, mirroring Plotted's `turn_plotted: 0`.
             let grant_def = AbilityDefinition::new(
                 kind,
                 Effect::GrantCastingPermission {
                     permission: CastingPermission::Foretold {
-                        cost: ManaCost::zero(),
+                        cost: cost.unwrap_or_else(ManaCost::zero),
                         turn_foretold: 0,
                     },
                     target: exile_designation_grant_target(previous),
@@ -10691,7 +10745,7 @@ pub(super) fn continuation_absorbs_current(
         // clause rather than emit an `Unimplemented` sibling.
         ContinuationAst::ExileSearchRemainder => true,
         ContinuationAst::BecomesPlotted => true,
-        ContinuationAst::BecomesForetold => true,
+        ContinuationAst::BecomesForetold { .. } => true,
         ContinuationAst::EntersTappedAttacking { .. } => true,
         ContinuationAst::TokenEntersWithCounters { .. } => true,
         ContinuationAst::TypedEntryCounterRiders { .. } => true,
@@ -13303,7 +13357,7 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         Effect::ChangeZone { .. } | Effect::ChooseFromZone { .. }
             if parse_becomes_foretold_continuation(&lower) =>
         {
-            Some(ContinuationAst::BecomesForetold)
+            Some(ContinuationAst::BecomesForetold { cost: None })
         }
         Effect::ChangeZone { .. } | Effect::ChooseFromZone { .. }
             if parse_becomes_plotted_continuation(&lower) =>
@@ -13677,7 +13731,10 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         // Ordered after the CopySpell arm (whose guard fails for a destroy-wrapping
         // trigger), so a CreateDelayedTrigger that wraps a Destroy falls through to
         // here rather than being intercepted.
-        Effect::Destroy { .. } | Effect::DestroyAll { .. } | Effect::CreateDelayedTrigger { .. }
+        Effect::Destroy { .. }
+        | Effect::DestroyAll { .. }
+        | Effect::CreateDelayedTrigger { .. }
+        | Effect::ChooseOneOf { .. }
             if effect_wraps_destroy_like(previous_effect)
                 && (nom_primitives::scan_contains(&lower, "can't be regenerated")
                     || nom_primitives::scan_contains(&lower, "can\u{2019}t be regenerated")

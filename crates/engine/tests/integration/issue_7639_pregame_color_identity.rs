@@ -48,6 +48,7 @@ use engine::game::deck_validation::{
     companion_candidates, evaluate_deck_compatibility, evaluate_deck_format_gate,
     DeckCompatibilityRequest, DeckCompatibilityResult, DeckFormatGateResult,
 };
+use engine::game::layers::evaluate_layers;
 use engine::game::match_flow::{handle_choose_play_draw, handle_submit_sideboard};
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
@@ -1559,4 +1560,192 @@ fn arcane_signet_adds_the_fixed_color() {
     // color, so the Signet would add mana of an undefined type, which is no mana.
     let (runner, _, elves) = signet_board(&Deck::new(&[PIPER], &[], 99));
     assert!(!cast_offered(&runner, elves), "the Signet adds no mana");
+}
+
+/// The chooser named `name` that `owner` owns in `zone`.
+fn chooser_in(state: &GameState, owner: PlayerId, name: &str, zone: Zone) -> ObjectId {
+    state
+        .objects
+        .values()
+        .find(|obj| obj.owner == owner && obj.name == name && obj.zone == zone)
+        .unwrap_or_else(|| panic!("{name} is in {zone:?}"))
+        .id
+}
+
+/// CR 903.4b + CR 607.2p + CR 604.3: "~ is the chosen color" is the characteristic-defining
+/// ability linked to the pre-game choice. It defines the commander's color in every zone, and
+/// it keeps referring to the choice as the commander changes zones. A choice never made (the
+/// deck leaves it open, or the card is not a commander) defines no color, so the card keeps its
+/// printed colorless.
+#[test]
+fn a_chooser_commander_is_its_chosen_color_in_every_zone() {
+    let sarah_jane = Deck::new(&DOCTOR_AND_SARAH_JANE, &GREEN_CARDS, 98);
+    let mut state = loaded(
+        FormatConfig::commander(),
+        &Deck::new(&DOCTOR_AND_CLARA, &GREEN_CARDS, 98),
+        &sarah_jane,
+        &[],
+    );
+    evaluate_layers(&mut state);
+    let clara = chooser_in(&state, P0, CLARA, Zone::Command);
+    assert_eq!(state.objects[&clara].color, [Green], "in the command zone");
+    // The Doctor prints its own colors and chooses nothing.
+    let doctor = chooser_in(&state, P0, SECOND_DOCTOR, Zone::Command);
+    assert_eq!(
+        state.objects[&doctor]
+            .color
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([White, Blue])
+    );
+
+    // CR 607.2p: the choice follows the commander through every zone change.
+    for zone in [
+        Zone::Battlefield,
+        Zone::Graveyard,
+        Zone::Exile,
+        Zone::Hand,
+        Zone::Library,
+        Zone::Command,
+    ] {
+        let from = state.objects[&clara].zone;
+        let current = chooser_in(&state, P0, CLARA, from);
+        move_to_zone(&mut state, current, zone, &mut Vec::new());
+        evaluate_layers(&mut state);
+        let moved = chooser_in(&state, P0, CLARA, zone);
+        assert_eq!(state.objects[&moved].color, [Green], "in {zone:?}");
+    }
+
+    // The other two members of the class read the same ability.
+    for (deck, name, expected) in [
+        (
+            Deck::new(&[PIPER], &[WALL_OF_BLOSSOMS, GRIZZLY_BEARS], 99),
+            PIPER,
+            Green,
+        ),
+        (
+            Deck::new(
+                &FACELESS_ONE_AND_GUILD_ARTISAN,
+                &[LIGHTNING_HELIX, LIGHTNING_BOLT],
+                98,
+            ),
+            FACELESS_ONE,
+            White,
+        ),
+    ] {
+        let mut state = loaded(FormatConfig::commander(), &deck, &sarah_jane, &[]);
+        evaluate_layers(&mut state);
+        let chooser = chooser_in(&state, P0, name, Zone::Command);
+        assert_eq!(state.objects[&chooser].color, [expected], "{name}");
+    }
+
+    // Control: a choice the deck leaves open defines no color until its owner answers the
+    // pre-game prompt (`an_open_choice_is_asked_before_the_game_begins`).
+    let empty_seat = Deck::new(&[], &[], 0);
+    let mut open = loaded(
+        FormatConfig::commander(),
+        &Deck::new(&DOCTOR_AND_CLARA, &[], 98),
+        &empty_seat,
+        &[],
+    );
+    evaluate_layers(&mut open);
+    let open_clara = chooser_in(&open, P0, CLARA, Zone::Command);
+    assert!(open.objects[&open_clara].color.is_empty());
+
+    // Control: Clara Oswald outside the command zone of a commander game is not a commander,
+    // makes no choice and stays colorless.
+    let mut runner = {
+        let mut scenario = GameScenario::new_with_format(FormatConfig::standard(), 2, 42);
+        scenario.at_phase(Phase::PreCombatMain);
+        scenario.add_real_card(P0, CLARA, Zone::Battlefield, card_db());
+        scenario.build()
+    };
+    evaluate_layers(runner.state_mut());
+    let plain = chooser_in(runner.state(), P0, CLARA, Zone::Battlefield);
+    assert!(runner.state().objects[&plain].color.is_empty());
+}
+
+/// CR 903.4b + CR 103.2c: a choice the deck leaves open is the owner's to make before the game
+/// begins. After the companion step, the owner is asked for one of the five colors; the answer
+/// is the commander's chosen color in every zone and joins the commander's color identity. Only
+/// an offered color is accepted.
+#[test]
+fn an_open_choice_is_asked_before_the_game_begins() {
+    let sarah_jane = Deck::new(&DOCTOR_AND_SARAH_JANE, &GREEN_CARDS, 98);
+    let empty_seat = Deck::new(&[], &[], 0);
+    let mut state = loaded(
+        FormatConfig::commander(),
+        &Deck::new(&DOCTOR_AND_CLARA, &[], 98),
+        &empty_seat,
+        &[&sarah_jane],
+    );
+    let clara = chooser_in(&state, P0, CLARA, Zone::Command);
+    start_game_with_starting_player(&mut state, P0);
+    let WaitingFor::NamedChoice {
+        player,
+        options,
+        decision_subject_id,
+        ..
+    } = &state.waiting_for
+    else {
+        panic!("the open choice is asked: {:?}", state.waiting_for);
+    };
+    assert_eq!(*player, P0);
+    assert_eq!(*decision_subject_id, Some(clara));
+    assert_eq!(options.len(), 5, "every color is offered: {options:?}");
+
+    let mut runner = GameRunner::from_state(state);
+    assert!(
+        runner
+            .act(GameAction::ChooseOption {
+                choice: "Purple".to_string(),
+            })
+            .is_err(),
+        "only an offered color is accepted"
+    );
+    let answered = runner
+        .act(GameAction::ChooseOption {
+            choice: "Red".to_string(),
+        })
+        .expect("an offered color is accepted");
+    assert!(
+        matches!(answered.waiting_for, WaitingFor::MulliganDecision { .. }),
+        "the pre-game procedure goes on: {:?}",
+        answered.waiting_for
+    );
+    evaluate_layers(runner.state_mut());
+    let state = runner.state();
+    assert_eq!(state.objects[&clara].color, [Red]);
+    assert_eq!(pool_of(state, P0).commander_chosen_colors, [Red]);
+    assert_eq!(identity(state, P0), BTreeSet::from([White, Blue, Red]));
+    assert!(state.pending_pregame_color_choices.is_empty());
+}
+
+/// CR 800.4a: a player who leaves during the pre-game color prompt makes no choice, and the
+/// pre-game procedure carries on for the players who remain.
+#[test]
+fn a_departed_chooser_makes_no_pregame_color_choice() {
+    let sarah_jane = Deck::new(&DOCTOR_AND_SARAH_JANE, &GREEN_CARDS, 98);
+    let mut state = loaded(
+        FormatConfig::commander(),
+        &Deck::new(&DOCTOR_AND_CLARA, &[], 98),
+        &sarah_jane,
+        &[&sarah_jane],
+    );
+    start_game_with_starting_player(&mut state, P0);
+    assert!(matches!(
+        state.waiting_for,
+        WaitingFor::NamedChoice { player: P0, .. }
+    ));
+    let mut runner = GameRunner::from_state(state);
+    let after = runner
+        .act(GameAction::Concede { player_id: P0 })
+        .expect("a player may concede during the prompt");
+    assert!(
+        matches!(after.waiting_for, WaitingFor::MulliganDecision { .. }),
+        "{:?}",
+        after.waiting_for
+    );
+    assert!(runner.state().pending_pregame_color_choices.is_empty());
 }

@@ -39518,44 +39518,30 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         );
     }
 
-    /// U9 — honest failure, both polarities. Henge Walker's max-over-colors
-    /// ("mana of the same color") has no grammar and Red and Black Legac chains
-    /// three sentence-initial "if"s into one condition slot; both are explicitly
-    /// out of scope and MUST fail closed rather than parse to an unconditional
-    /// replacement. Reach-guard: the parseable sibling
-    /// `adamant_leading_if_gate_attaches_only_if_quantity` proves the peel is
-    /// live, so `None` here is not a dead-code pass.
+    /// U9 — CR 105.1 + CR 601.2h: Henge Walker's max-over-colors gate ("mana
+    /// of the same color") attaches as `MostOfOneColor`, never as a fixed
+    /// color and never as an unconditional counter.
     #[test]
-    fn unparseable_leading_if_gate_fails_closed() {
-        assert!(
-            parse_replacement_line(
-                "Adamant — If at least three mana of the same color was spent to cast this spell, \
-                 this creature enters with a +1/+1 counter on it.",
-                "Henge Walker",
-            )
-            .is_none(),
-            "an unrecognized leading gate must fail closed, not become unconditional"
-        );
-        // Card level: the line falls through to `Effect::unimplemented` — the
-        // engine reports the gap instead of silently mis-resolving.
-        let card = parse_oracle_text(
+    fn same_color_adamant_gate_attaches_most_of_one_color() {
+        let def = parse_replacement_line(
             "Adamant — If at least three mana of the same color was spent to cast this spell, \
              this creature enters with a +1/+1 counter on it.",
             "Henge Walker",
-            &[],
-            &["Artifact".to_string(), "Creature".to_string()],
-            &["Golem".to_string()],
-        );
-        assert!(
-            card.replacements.is_empty(),
-            "no replacement may be published for the fail-closed line"
-        );
-        assert!(
-            card.abilities
-                .iter()
-                .any(|a| matches!(&*a.effect, Effect::Unimplemented { .. })),
-            "the fail-closed line must surface as Effect::Unimplemented, got {:?}",
-            card.abilities
+        )
+        .expect("the same-color Adamant line must parse to a replacement");
+        assert_eq!(
+            def.condition,
+            Some(ReplacementCondition::OnlyIfQuantity {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::ManaSpentToCast {
+                        scope: crate::types::ability::CastManaObjectScope::SelfObject,
+                        metric: crate::types::ability::CastManaSpentMetric::MostOfOneColor,
+                    },
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 3 },
+                active_player_req: None,
+            }),
         );
     }
 

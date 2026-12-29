@@ -177,7 +177,7 @@ pub(crate) use dispatch::is_note_as_put_into_static;
 pub(crate) use evasion::{
     classify_block_exception, is_conditional_attack_requirement_static_candidate,
     is_extra_blockers_static_candidate, is_forced_block_static_candidate,
-    is_player_attack_requirement_static_candidate,
+    is_haste_attack_static_candidate, is_player_attack_requirement_static_candidate,
     parse_assign_damage_unblocked_duration_predicate, parse_forced_block_blocker_slot,
 };
 pub(crate) use grammar::cant_block_object_mode;

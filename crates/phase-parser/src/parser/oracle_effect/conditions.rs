@@ -8835,6 +8835,7 @@ pub(super) fn reads_cast_time_snapshot(condition: &AbilityCondition) -> bool {
         | AbilityCondition::RevealedHasCardType { .. }
         | AbilityCondition::ObjectsShareQuality { .. }
         | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+        | AbilityCondition::SharesColorWithTriggeringMana { .. }
         | AbilityCondition::CastVariantPaid { .. }
         | AbilityCondition::CastVariantPaidInstead { .. }
         | AbilityCondition::QuantityCheck { .. }
@@ -11524,6 +11525,7 @@ pub fn ability_condition_to_static_condition(ac: &AbilityCondition) -> Option<St
         | AbilityCondition::RevealedHasCardType { .. }
         | AbilityCondition::ObjectsShareQuality { .. }
         | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+        | AbilityCondition::SharesColorWithTriggeringMana { .. }
         | AbilityCondition::PreviousEffectAmount { .. }
         | AbilityCondition::TargetHasKeywordInstead { .. }
         | AbilityCondition::TargetMatchesFilter { .. }
@@ -12347,6 +12349,14 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
     }
 
     if let Some(condition) = parse_coin_flip_tally_condition(lower.as_str()) {
+        return Some(condition);
+    }
+
+    if let Some(condition) = parse_shares_color_with_triggering_mana_condition(lower.as_str()) {
+        return Some(condition);
+    }
+
+    if let Some(condition) = parse_gained_control_this_way_condition(lower.as_str()) {
         return Some(condition);
     }
 
@@ -14100,6 +14110,69 @@ fn parse_effect_discard_instant_or_sorcery_condition(lower: &str) -> Option<Abil
         ]))),
         destination: None,
         arrival_controller: None,
+    })
+}
+
+/// CR 608.2c + CR 613.1b: whether `condition` is the "you gain control of <object
+/// phrase> this way" gate [`parse_gained_control_this_way_condition`] produces.
+pub(super) fn is_gained_control_this_way_condition(condition: &AbilityCondition) -> bool {
+    matches!(
+        condition,
+        AbilityCondition::TargetMatchesFilter {
+            filter: TargetFilter::Typed(typed),
+            use_lki: false,
+            subject_slot: None,
+            subject: ObjectScope::Target,
+        } if typed.controller == Some(ControllerRef::You)
+    )
+}
+
+/// CR 608.2c + CR 613.1b: "you gain control of <object phrase> this way" — the object
+/// the preceding control-changing instruction acted on is now a matching object you control
+/// (Midnight Crusader Shuttle: "If you gain control of a creature this way, tap it").
+fn parse_gained_control_this_way_condition(lower: &str) -> Option<AbilityCondition> {
+    let (_, phrase) = all_consuming(delimited(
+        tag::<_, _, OracleError<'_>>("you gain control of "),
+        take_until(" this way"),
+        (tag(" this way"), opt(tag("."))),
+    ))
+    .parse(lower)
+    .ok()?;
+    let (filter, rest) = crate::parser::oracle_target::parse_target(phrase);
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let TargetFilter::Typed(mut typed) = filter else {
+        return None;
+    };
+    typed.controller = Some(ControllerRef::You);
+    Some(referent_condition(
+        TargetFilter::Typed(typed),
+        ReferentTense::Present,
+        ObjectScope::Target,
+        None,
+    ))
+}
+
+/// CR 106.1a + CR 106.12a + CR 608.2c: "that creature shares a color with the mana that land
+/// produced" (C.A.M.P.) — the object the preceding instruction acted on is compared with the
+/// mana the triggering "is tapped for mana" event produced.
+fn parse_shares_color_with_triggering_mana_condition(lower: &str) -> Option<AbilityCondition> {
+    all_consuming((
+        alt((
+            tag::<_, _, OracleError<'_>>("that creature"),
+            tag("that permanent"),
+            tag("it"),
+        )),
+        tag(" shares a color with the mana "),
+        alt((tag("that land"), tag("that permanent"), tag("it"))),
+        tag(" produced"),
+        opt(tag(".")),
+    ))
+    .parse(lower)
+    .ok()?;
+    Some(AbilityCondition::SharesColorWithTriggeringMana {
+        subject: TargetFilter::ParentTarget,
     })
 }
 

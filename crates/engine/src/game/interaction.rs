@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::ai_support::{
-    validated_candidate_actions_for_semantic_owner, ActionMetadata, CandidateAction,
+    validated_candidate_actions_for_semantic_owner_with_probe, ActionMetadata, CandidateAction,
     FilterPipeline, TacticalClass,
 };
 use crate::analysis::decision_template::{
@@ -7747,7 +7747,23 @@ fn actor_candidates(
     state: &GameState,
     semantic_owner: PlayerId,
 ) -> Result<Vec<CandidateAction>, InteractionReasonCode> {
-    let mut candidates = validated_candidate_actions_for_semantic_owner(state, semantic_owner);
+    // Every castable card asks which mana sources are there. One probe answers
+    // it once for the whole projection, as it does for the flat legal-action
+    // list; without it a board of costed mana lands (Nykthos, Shrine to Nyx)
+    // walked its sources again for every card and every payment mode. Dirty
+    // layers and a staged payment keep the probe-less walk.
+    let storage = match &state.waiting_for {
+        WaitingFor::Priority { player }
+            if !state.layers_dirty.is_dirty() && state.payment_transaction.is_none() =>
+        {
+            Some(super::casting::PriorityCastProbe::new(state, *player))
+        }
+        _ => None,
+    };
+    let probe = storage.as_ref();
+    let state = probe.map_or(state, |probe| probe.state());
+    let mut candidates =
+        validated_candidate_actions_for_semantic_owner_with_probe(state, semantic_owner, probe);
     if candidates.len() > MAX_INTERACTION_LIST_LEN {
         return Err(InteractionReasonCode::PayloadTooLarge);
     }
@@ -7808,7 +7824,7 @@ fn actor_candidates(
         // CR 601.2g: manual payment is a distinct human declaration path. Validate each
         // sibling independently through the canonical reducer-backed legality pipeline;
         // never infer its legality merely from the corresponding Auto candidate.
-        if !pipeline.accepts(state, &candidate) {
+        if !pipeline.accepts_with_probe(state, &candidate, probe) {
             continue;
         }
         if candidates.len() == MAX_INTERACTION_LIST_LEN {
@@ -9926,6 +9942,18 @@ pub fn derive_viewer_interaction(
     filtered_state: &GameState,
     viewer: PlayerId,
 ) -> ViewerInteraction {
+    derive_viewer_interaction_with_actions(authoritative_state, filtered_state, viewer, None)
+}
+
+/// [`derive_viewer_interaction`] for a caller that already holds the priority
+/// holder's flat action list (`legal_actions_for_viewer`): the pass
+/// recommendation reads it instead of enumerating every legal action again.
+pub fn derive_viewer_interaction_with_actions(
+    authoritative_state: &GameState,
+    filtered_state: &GameState,
+    viewer: PlayerId,
+    holder_actions: Option<&[GameAction]>,
+) -> ViewerInteraction {
     debug_assert_interaction_consistency(authoritative_state);
     // Membership follows visibility, so it is built before any authorization,
     // session or bounding gate and carried by every projection below. Overflow
@@ -10111,7 +10139,7 @@ pub fn derive_viewer_interaction(
         crate::ai_support::viewer_pass_recommendation_with_reason(
             authoritative_state,
             viewer,
-            None,
+            holder_actions,
         );
     finalize_viewer_interaction(
         ViewerInteraction {
@@ -14188,6 +14216,101 @@ mod continuity_tests {
         assert_eq!(
             action_interaction_continuity(&priority, &GameAction::ReorderHand { order: vec![] }),
             InteractionContinuity::SameWindow
+        );
+    }
+
+    /// Report of 27/12/2026: one snapshot took minutes on a board of costed
+    /// mana lands. The projection walked the mana sources again for every card
+    /// in hand and for every payment mode; one probe answers them all, and the
+    /// offered list does not change.
+    #[test]
+    fn priority_projection_shares_one_mana_probe() {
+        use crate::game::perf_counters;
+        use crate::game::scenario::{GameScenario, P0};
+        use crate::types::mana::{ManaColor, ManaCost, ManaCostShard};
+        use crate::types::phase::Phase;
+
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        for _ in 0..4 {
+            scenario.add_basic_land(P0, ManaColor::Green);
+        }
+        for _ in 0..2 {
+            scenario.add_land_from_oracle(
+                P0,
+                "Nykthos, Shrine to Nyx",
+                "{T}: Add {C}.\n{2}, {T}: Choose a color. Add an amount of mana of that color equal to your devotion to that color.",
+            );
+        }
+        // Four castable cards and four out of reach.
+        for generic in [1, 1, 2, 2, 9, 9, 10, 10] {
+            scenario
+                .add_creature_to_hand(P0, "Bear", 2, 2)
+                .with_mana_cost(ManaCost::Cost {
+                    shards: vec![ManaCostShard::Green],
+                    generic,
+                });
+        }
+        let mut state = scenario.build().state().clone();
+        state.active_player = P0;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+        crate::game::layers::flush_layers(&mut state);
+
+        perf_counters::reset();
+        let shared = actor_candidates(&state, P0).expect("bounded projection");
+        let builds = perf_counters::snapshot().priority_cast_probe_builds;
+
+        let casts = |mode: CastPaymentMode| {
+            shared
+                .iter()
+                .filter(|candidate| {
+                    matches!(
+                        &candidate.action,
+                        GameAction::CastSpell { payment_mode, .. } if *payment_mode == mode
+                    )
+                })
+                .count()
+        };
+        assert_eq!(
+            casts(CastPaymentMode::Auto),
+            4,
+            "reach: four castable Bears"
+        );
+        assert_eq!(casts(CastPaymentMode::Manual), 4, "one manual sibling each");
+        assert_eq!(builds, 1, "one probe for the whole projection");
+
+        // The caller's action list changes the work, never the recommendation.
+        bind_interaction_authority(&mut state, InteractionSessionId("probe-session".into()))
+            .expect("the session binds");
+        let actions = crate::ai_support::legal_actions(&state);
+        perf_counters::reset();
+        let walked = derive_viewer_interaction(&state, &state, P0);
+        let walked_builds = perf_counters::snapshot().priority_cast_probe_builds;
+        perf_counters::reset();
+        let reused = derive_viewer_interaction_with_actions(&state, &state, P0, Some(&actions));
+        let reused_builds = perf_counters::snapshot().priority_cast_probe_builds;
+        assert_eq!(
+            reused_builds + 1,
+            walked_builds,
+            "the action list is enumerated once less"
+        );
+        assert!(
+            matches!(
+                reused.availability,
+                InteractionAvailability::ProgressAvailable { .. }
+            ),
+            "reach: the projection offers a response"
+        );
+        assert_eq!(reused, walked);
+
+        // Dirty layers take the walk without a shared probe: same list, same order.
+        let mut dirty = state.clone();
+        crate::game::layers::mark_layers_full(&mut dirty);
+        let walked = actor_candidates(&dirty, P0).expect("bounded projection");
+        assert_eq!(
+            shared.iter().map(|c| &c.action).collect::<Vec<_>>(),
+            walked.iter().map(|c| &c.action).collect::<Vec<_>>()
         );
     }
 }

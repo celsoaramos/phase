@@ -171,13 +171,14 @@ fn filter_names_single_object(filter: &TargetFilter, source_id: ObjectId) -> Opt
 ///    transient: CR 400.7 makes a source that changed zones a new object, so a
 ///    resolved effect must not write into it (CR 611.2c);
 /// 3. a characteristic-defining ability sets P/T in layer 7a (CR 208.2a +
-///    CR 604.3 + CR 613.4a);
+///    CR 604.3 + CR 613.4a), or sets a chosen color in layer 5 (CR 607.2p);
 /// 4. its layer is one the remote-recipient bookkeeping restores
 ///    (`layer_restored_on_remote_objects`), so what is written can be undone;
 ///    Layer 6 stays on demand (`off_zone_characteristics`);
 /// 5. the source is off the battlefield and is a member of the zone it claims
 ///    (a `Zone::Stack` object needs a real spell entry);
-/// 6. for a CDA, the source is a face-up card in the graveyard or a face-up spell on the stack.
+/// 6. for a CDA, the source is a face-up card in the graveyard or a face-up spell on the stack;
+///    a color CDA that reads a chosen color reaches a face-up source in any declared zone.
 ///
 /// Admission (`static_functions_in_zone`) already happened when the effect was
 /// gathered, and the effect's condition is evaluated by the ordinary apply path.
@@ -186,10 +187,20 @@ fn declared_zone_self_static_candidate(
     effect: &ActiveContinuousEffect,
     zone_cache: &mut LayerZoneObjectCache,
 ) -> Option<ObjectId> {
+    // CR 604.3 + CR 607.2p + CR 903.4b: a color CDA that reads a chosen color ("~ is the chosen
+    // color", linked to a commander's pre-game choice) defines a color the printed card does not
+    // carry, so it must reach its source in every zone it declares. Every other color CDA
+    // (Devoid, "~ is all colors") is already the printed color off the battlefield.
+    let chosen_color_cda = effect.characteristic_defining
+        && effect.layer == Layer::Color
+        && matches!(
+            effect.modification,
+            ContinuousModification::AddChosenColor { .. }
+        );
     if effect.def_index.is_none()
         || !matches!(effect.affected_filter, TargetFilter::SelfRef)
         || !layer_restored_on_remote_objects(effect.layer)
-        || (effect.characteristic_defining && effect.layer != Layer::CharDef)
+        || (effect.characteristic_defining && effect.layer != Layer::CharDef && !chosen_color_cda)
     {
         return None;
     }
@@ -198,7 +209,14 @@ fn declared_zone_self_static_candidate(
     if zone == Zone::Battlefield {
         return None;
     }
-    if effect.characteristic_defining {
+    if chosen_color_cda {
+        // CR 406.3a: a face-down exiled card has no characteristics. The choice was revealed
+        // as the commander entered the command zone (CR 903.4b), so the color is public in
+        // every zone, hidden ones included.
+        if source.face_down {
+            return None;
+        }
+    } else if effect.characteristic_defining {
         // CR 208.2a + CR 604.3 + CR 613.4a: P/T CDAs function in all zones.
         // This eager projection is limited to face-up cards in the graveyard
         // and face-up spells on the stack, both public zones (CR 400.2).
@@ -5751,7 +5769,8 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
             CastManaSpentMetric::Total
             | CastManaSpentMetric::DistinctColors
             | CastManaSpentMetric::OfColor { .. }
-            | CastManaSpentMetric::Colorless => false,
+            | CastManaSpentMetric::Colorless
+            | CastManaSpentMetric::MostOfOneColor => false,
         },
 
         // CR 603.2c: the trigger-event player set filters candidates through a
@@ -5995,6 +6014,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -13179,6 +13199,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
+        | StaticMode::CantPhaseOut
         | StaticMode::CrewContribution { .. }
         | StaticMode::MayLookAtTopOfLibrary { .. }
         | StaticMode::NoteAsPutInto { .. }

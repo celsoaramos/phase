@@ -3268,6 +3268,18 @@ fn off_zone_keyword_trigger_candidates(
                 contribution.keyword,
             ))
         })
+        // CR 702.35a: madness's trigger ("exiled this way") follows its own
+        // discard redirect. A card that prints madness exiles itself through
+        // its printed redirect, whose printed trigger is the linked one; the
+        // granted redirect is not offered (`replacement::object_has_granted_madness`),
+        // so neither is the granted trigger.
+        .filter(|(_, _, keyword)| {
+            keyword.kind() != crate::types::keywords::KeywordKind::Madness
+                || !obj
+                    .base_keywords
+                    .iter()
+                    .any(|base| base.kind() == keyword.kind())
+        })
         .flat_map(|(origin, keyword_output_index, keyword)| {
             KeywordTriggerInstaller::triggers_for(&keyword)
                 .into_iter()
@@ -19057,6 +19069,8 @@ fn latched_property_kind(
         // CR 608.2c: the whole set of answers recorded on a resolving spell —
         // no latched capture carries it, so a trigger cannot judge it.
         | FilterProp::IsAnyChosenCreatureType
+        // CR 406.2: the exiling player is not part of any latched capture.
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Other { .. } => return None,
     })
 }
@@ -20563,6 +20577,7 @@ pub(crate) fn gate_binding_diverges(condition: &AbilityCondition, reader: Bindin
         | AbilityCondition::TargetPlayerIsController
         | AbilityCondition::ObjectsShareQuality { .. }
         | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
+        | AbilityCondition::SharesColorWithTriggeringMana { .. }
         | AbilityCondition::CostPaidObjectMatchesFilter { .. }
         // CR 115.10: the per-iteration player of the RESOLVING ability, which the
         // fire-time context derives from the matched event instead.
@@ -20943,7 +20958,8 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
                     CastManaSpentMetric::Total
                     | CastManaSpentMetric::DistinctColors
                     | CastManaSpentMetric::OfColor { .. }
-                    | CastManaSpentMetric::Colorless => false,
+                    | CastManaSpentMetric::Colorless
+                    | CastManaSpentMetric::MostOfOneColor => false,
                 }
         }
         // CR 607.2a + CR 406.6: the source's linked-exile set.
@@ -21562,7 +21578,9 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         // ---- Nested player predicates and controller scopes: recurse. ----
         FilterProp::ControllerMatches { player } => player_filter_binding_diverges(player, reader),
         FilterProp::CastThisTurn { caster: controller }
-        | FilterProp::Owned { controller } | FilterProp::ProtectorMatches { controller } => {
+        | FilterProp::Owned { controller }
+        | FilterProp::ExiledBy { controller }
+        | FilterProp::ProtectorMatches { controller } => {
             controller_ref_binding_diverges(controller, reader)
         }
         // CR 303.4 + CR 301.5: the player referent is a `ControllerRef` like

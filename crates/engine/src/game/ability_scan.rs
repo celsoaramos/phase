@@ -3240,7 +3240,9 @@ fn casting_permission_axes(permission: &CastingPermission, mode: ScanMode) -> Ax
             let mut acc = scan_duration(duration, mode).or(Axes {
                 history: match frequency {
                     CastFrequency::Unlimited => HistoryReads::NONE,
-                    CastFrequency::OncePerTurn | CastFrequency::OncePerTurnPerPermanentType => {
+                    CastFrequency::OncePerTurn
+                    | CastFrequency::OncePerTurnPerPermanentType
+                    | CastFrequency::OncePerTurnLandAndSpell => {
                         HistoryReads::of(HistoryMember::ExilePlayPermissionsUsed)
                             .or(HistoryReads::of(HistoryMember::ExileCastPermissionsUsed))
                     }
@@ -4453,6 +4455,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
                 scan_target_filter(source_filter, FilterReadContext::SnapshotOrEvent, mode),
             ),
             CastManaSpentMetric::Colorless
+            | CastManaSpentMetric::MostOfOneColor
             | CastManaSpentMetric::Total
             | CastManaSpentMetric::DistinctColors
             | CastManaSpentMetric::OfColor { color: _ } => Axes::CONSERVATIVE,
@@ -4683,6 +4686,23 @@ fn scan_ability_condition(x: &AbilityCondition, mode: ScanMode) -> Axes<'_> {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(
                 target,
+                FilterReadContext::SnapshotOrEvent,
+                mode,
+            ));
+            acc
+        }
+        // CR 106.12a: reads the triggering "tapped for mana" event's mana.
+        AbilityCondition::SharesColorWithTriggeringMana { subject } => {
+            let mut acc = Axes {
+                event: true,
+                sibling: SiblingReads::None,
+                projected: false,
+                source_counters: false,
+                history: HistoryReads::NONE,
+                that_player: false,
+            };
+            acc = acc.or(scan_target_filter(
+                subject,
                 FilterReadContext::SnapshotOrEvent,
                 mode,
             ));
@@ -7080,7 +7100,9 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         }
         FilterProp::ProtectorMatches { controller } => scan_controller_ref(controller),
         FilterProp::CastThisTurn { caster } => scan_controller_ref(caster),
-        FilterProp::Owned { controller } => scan_controller_ref(controller),
+        FilterProp::Owned { controller } | FilterProp::ExiledBy { controller } => {
+            scan_controller_ref(controller)
+        }
         FilterProp::AttachedTo { to: AttachmentReferent::Player { player } } => scan_controller_ref(player),
         FilterProp::HasAttachment { controller, .. } => {
             controller.as_ref().map_or(Axes::NONE, scan_controller_ref)
@@ -9786,6 +9808,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
+        | StaticMode::CantPhaseOut
         | StaticMode::CrewContribution { .. }
         | StaticMode::MayLookAtFaceDown
         | StaticMode::CantBeTurnedFaceUp

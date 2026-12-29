@@ -1394,6 +1394,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
+        | FilterProp::ExiledBy { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::DoubleFaced
@@ -1705,6 +1706,7 @@ fn cant_activate_abilities_restriction_hits(
             ProhibitedActivity::ActivateAbilities {
                 exemption,
                 only_tag,
+                kind,
             },
     } = restriction
     else {
@@ -1735,6 +1737,15 @@ fn cant_activate_abilities_restriction_hits(
         if activating_ability.ability_tag != Some(*required_tag) {
             return false;
         }
+    }
+    // CR 606.1 + CR 605.1a: a kind-scoped prohibition ("can't activate
+    // planeswalkers' loyalty abilities this turn" — Revel in Silence) applies
+    // only to abilities of that kind, read by the single kind classifier.
+    if kind.is_some_and(|required| {
+        crate::types::event_kinds::ActivatedAbilityKind::of_definition(activating_ability)
+            != required
+    }) {
+        return false;
     }
     match exemption {
         ActivationExemption::None => true,
@@ -2304,6 +2315,26 @@ fn prowl_damage_ledger_satisfied(state: &GameState, player: PlayerId, object_id:
                     .iter()
                     .any(|spell_type| spell_type == creature_type)
         })
+}
+
+/// CR 702.35a + CR 613.1f: the madness a card has outside the battlefield —
+/// printed, or granted by a continuous effect (Falkenrath Gorger) — with a
+/// cost "equal to its mana cost" resolved against the card (CR 601.2f).
+fn effective_madness(state: &GameState, object_id: ObjectId) -> Option<Keyword> {
+    let own = state.objects.get(&object_id).and_then(|obj| {
+        obj.keywords
+            .iter()
+            .find(|keyword| keyword.kind() == KeywordKind::Madness)
+            .cloned()
+    });
+    own.or_else(|| {
+        crate::game::off_zone_characteristics::effective_off_zone_keyword(
+            state,
+            object_id,
+            KeywordKind::Madness,
+        )
+    })
+    .map(|keyword| super::keywords::resolve_self_cost_spell_keyword(state, object_id, &keyword))
 }
 
 /// CR 702.143a + CR 702.143d: the single authority for "any foretell cost it
@@ -4843,10 +4874,7 @@ pub(crate) fn castable_from_current_zone(
                     && oathbreaker_on_battlefield(state, player))
                 || (obj.zone == Zone::Exile
                     && matches!(variant_override, Some(CastingVariant::Madness))
-                    && obj
-                        .keywords
-                        .iter()
-                        .any(|k| matches!(k, crate::types::keywords::Keyword::Madness(_))))))
+                    && effective_madness(state, obj.id).is_some())))
         // CR 109.5 + CR 702.34 / CR 702.81 / CR 702.138 / CR 702.180: graveyard-cast
         // keywords and timed graveyard grants read "your graveyard" as the
         // container the caster reads, so this sits outside the owner block above.
@@ -7252,7 +7280,7 @@ fn exile_cast_frequency_available(
         // CR 110.4 is graveyard-permission-only — Maralen-style exile-cast
         // permissions have no per-permanent-type axis. Treat as a single
         // OncePerTurn slot if the variant ever appears.
-        CastFrequency::OncePerTurnPerPermanentType => {
+        CastFrequency::OncePerTurnPerPermanentType | CastFrequency::OncePerTurnLandAndSpell => {
             !state.exile_cast_permissions_used.contains(&source_id)
         }
     }
@@ -7996,6 +8024,35 @@ fn frequency_slot_available(
         CastFrequency::OncePerTurnPerPermanentType => {
             pick_per_permanent_type_slot(state, source_id, object_id).is_some()
         }
+        // CR 305.1 + CR 601.2a: a land is played through the source's land slot,
+        // any other card is cast through its spell slot; the two are independent.
+        CastFrequency::OncePerTurnLandAndSpell => {
+            land_and_spell_slot_available(state, source_id, object_id)
+        }
+    }
+}
+
+/// CR 305.1 + CR 601.2a: whether the `OncePerTurnLandAndSpell` slot that
+/// `object_id` would spend is still open for `source_id` this turn ("you may
+/// play a land and cast a spell from among …", Coram, the Undertaker). A land
+/// card can only be played (CR 305.9), so it reads the source's land slot; any
+/// other card reads its once-per-turn spell slot.
+fn land_and_spell_slot_available(
+    state: &GameState,
+    source_id: ObjectId,
+    object_id: ObjectId,
+) -> bool {
+    let is_land = state.objects.get(&object_id).is_some_and(|obj| {
+        obj.card_types
+            .core_types
+            .contains(&crate::types::card_type::CoreType::Land)
+    });
+    if is_land {
+        !state
+            .graveyard_cast_permissions_used_per_type
+            .contains(&(source_id, crate::types::card_type::CoreType::Land))
+    } else {
+        !state.graveyard_cast_permissions_used.contains(&source_id)
     }
 }
 
@@ -11595,12 +11652,23 @@ fn casting_candidates(
         {
             candidates.push(CastingVariant::Plot);
         }
-        if obj
+        // CR 702.143d: a card "may be cast for any foretell cost it has". With
+        // two foretell costs (its own Foretell beside one an effect gave it —
+        // Ethereal Valkyrie), each cost is its own option, announced by the
+        // permission that carries it.
+        let foretold: Vec<_> = obj
             .casting_permissions
             .iter()
-            .any(|p| matches!(p, CastingPermission::Foretold { .. }))
-        {
-            candidates.push(CastingVariant::Foretell);
+            .enumerate()
+            .filter(|(_, p)| matches!(p, CastingPermission::Foretold { .. }))
+            .map(|(index, _)| CastingPermissionIndex(index))
+            .collect();
+        match foretold.as_slice() {
+            [] => {}
+            [_] => candidates.push(CastingVariant::Foretell),
+            several => announced_permission_options.extend(several.iter().map(|&index| {
+                CastingCandidate::object_permission(CastingVariant::Foretell, index)
+            })),
         }
         // CR 601.2a: The card's own permission offers a normal cast even
         // when a battlefield permission also offers the card.
@@ -12093,8 +12161,20 @@ fn prepare_spell_cast_announced_inner(
         let standing_face_down_offer = variant_override == Some(CastingVariant::FaceDown)
             && standing_offer
             && permission.is_normal_cost_authority_for_rider();
+        // CR 702.143d: a foretold card cast for one of its foretell costs
+        // names the permission carrying that cost; it is usable on a later
+        // turn than the one it became foretold, by its owner.
+        let foretold_offer = variant_override == Some(CastingVariant::Foretell)
+            && obj.zone == Zone::Exile
+            && obj.owner == player
+            && matches!(
+                permission,
+                CastingPermission::Foretold { turn_foretold, .. }
+                    if state.turn_number > *turn_foretold
+            );
         if !(resolution_offer
             || standing_face_down_offer
+            || foretold_offer
             || (variant_override == Some(CastingVariant::Normal) && standing_offer))
         {
             return Err(EngineError::ActionNotAllowed(
@@ -12105,7 +12185,7 @@ fn prepare_spell_cast_announced_inner(
         // CR 118.9a + CR 601.2b: An indexed resolution offer binds the
         // cast to that permission's cost. A face-down method can use an
         // indexed standing normal-cost grant as zone authority and pay {3}.
-        if alt_rider_variant && !standing_face_down_offer {
+        if alt_rider_variant && !standing_face_down_offer && !foretold_offer {
             return Err(EngineError::ActionNotAllowed(
                 "This spell was offered without paying its mana cost, so it can't also be cast \
                  for an alternative cost of its own"
@@ -13011,12 +13091,12 @@ fn prepare_spell_cast_announced_inner(
         None
     };
     let madness_cost = if casting_variant == CastingVariant::Madness {
-        obj.keywords.iter().find_map(|k| match k {
+        effective_madness(state, object_id).and_then(|k| match k {
             // CR 601.2g: the mana part replaces the mana cost (none at all is
             // {0}); a non-mana part is the residual `alternative_cost_residual`
             // charges (CR 601.2h).
             crate::types::keywords::Keyword::Madness(cost) => Some(
-                split_alt_cost_components(cost)
+                split_alt_cost_components(&cost)
                     .0
                     .unwrap_or_else(crate::types::mana::ManaCost::zero),
             ),
@@ -17614,6 +17694,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::ManaCostIn { .. }
                 | FilterProp::InZone { .. }
                 | FilterProp::Owned { .. }
+                | FilterProp::ExiledBy { .. }
                 | FilterProp::Foretold
                 | FilterProp::HasAdventure
                 | FilterProp::DoubleFaced
@@ -22588,11 +22669,7 @@ pub fn handle_cast_spell_as_madness_with_payment_mode(
             "CastSpellAsMadness requires an exiled card owned by the caster".to_string(),
         ));
     }
-    let has_madness = obj
-        .keywords
-        .iter()
-        .any(|k| matches!(k, crate::types::keywords::Keyword::Madness(_)));
-    if !has_madness {
+    if effective_madness(state, object_id).is_none() {
         return Err(EngineError::ActionNotAllowed(
             "Card no longer has madness".to_string(),
         ));
@@ -33944,7 +34021,9 @@ fn activation_cost_with_alternative_keyword_costs(
                 player,
                 &context,
             ),
-            CastFrequency::OncePerTurnPerPermanentType => false,
+            CastFrequency::OncePerTurnPerPermanentType | CastFrequency::OncePerTurnLandAndSpell => {
+                false
+            }
         };
         if frequency_available && !alternatives.contains(cost) {
             alternatives.push(cost.clone());
@@ -41040,6 +41119,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
             .is_some_and(|x| player_filter_reads_chosen_target(x, read)),
         FilterProp::CastThisTurn { caster: controller }
         | FilterProp::Owned { controller }
+        | FilterProp::ExiledBy { controller }
         | FilterProp::ProtectorMatches { controller }
         | FilterProp::AttachedTo {
             to: AttachmentReferent::Player { player: controller },
