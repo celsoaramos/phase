@@ -302,10 +302,12 @@ fn becomes_target_source_filter(controller: ControllerRef) -> TargetFilter {
 fn parse_self_return_origin_zone(lower: &str) -> Option<Zone> {
     nom_primitives::scan_preceded(lower, |input| {
         let (rest, _) = (
+            alt((tag::<_, _, OracleError<'_>>("return "), tag("cast "))),
             alt((
-                tag::<_, _, OracleError<'_>>("return this card "),
-                tag("return ~ "),
-                tag("return it "),
+                tag::<_, _, OracleError<'_>>("this card "),
+                tag("this creature "),
+                tag("~ "),
+                tag("it "),
             )),
             tag("from "),
         )
@@ -336,6 +338,13 @@ pub(super) fn self_recursion_trigger_zone(
         } if destination.is_none_or(|zone| zone == Zone::Hand) => {
             parse_self_return_origin_zone(source_lower)
         }
+        // CR 113.6m + CR 601.2a: casting the source moves it from the zone the
+        // text names to the stack ("you may cast this creature from your
+        // graveyard" — Sproutback Trudge), so the ability functions there.
+        crate::types::ability::Effect::CastFromZone {
+            target: TargetFilter::SelfRef,
+            ..
+        } => parse_self_return_origin_zone(source_lower),
         // CR 603.10a + CR 603.7a: A trigger whose effect schedules a delayed
         // self-return ("return this card from your graveyard ... at the
         // beginning of the next end step", Prized Amalgam) fires while the

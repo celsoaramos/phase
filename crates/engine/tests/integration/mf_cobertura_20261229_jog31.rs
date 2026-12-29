@@ -2114,3 +2114,83 @@ fn grime_gorger_exiles_one_card_of_each_type_from_the_defenders_graveyard() {
         Some(3)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Sproutback Trudge
+// ---------------------------------------------------------------------------
+
+const SPROUTBACK_TRUDGE: &str = "This spell costs {X} less to cast, where X is the amount of life \
+you gained this turn.\n\
+Trample\n\
+At the beginning of your end step, if you gained life this turn, you may cast this creature from \
+your graveyard.";
+
+/// Sproutback Trudge sits in P0's graveyard; P0 gains `life` this turn, then
+/// the turn reaches P0's end step with six green mana floating. Returns the
+/// Trudge's zone and the mana left.
+fn sproutback(life: i32) -> (Zone, usize) {
+    use engine::types::mana::ManaCostShard;
+    let mut sc = GameScenario::new_n_player(3, 59);
+    sc.at_phase(Phase::PreCombatMain);
+    let trudge = sc
+        .add_creature_to_graveyard(P0, "Sproutback Trudge", 9, 9)
+        .from_oracle_text(SPROUTBACK_TRUDGE)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green, ManaCostShard::Green],
+            generic: 7,
+        })
+        .id();
+    let gain = sc
+        .add_spell_to_hand_from_oracle(P0, "Bênção", true, "You gain 3 life.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    if life > 0 {
+        runner.cast(gain).resolve();
+    }
+    runner.advance_to_end_step();
+    for unit in mana(ManaType::Green, 6) {
+        runner.state_mut().players[0].mana_pool.add(unit);
+    }
+    let mut seen = Vec::new();
+    for _ in 0..60 {
+        let waiting = runner.state().waiting_for.clone();
+        match waiting {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::OptionalEffectChoice { .. } => {
+                seen.push(format!("{waiting:?}"));
+                act(
+                    &mut runner,
+                    GameAction::DecideOptionalEffect { accept: true },
+                )
+            }
+            _ => {
+                seen.push(format!("{waiting:?}"));
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(&mut runner, action);
+            }
+        }
+    }
+    let state = runner.state();
+    (
+        state.objects[&trudge].zone,
+        state.players[0].mana_pool.units().count(),
+    )
+}
+
+/// CR 113.6m + CR 601.2f: having gained 3 life this turn, at P0's end step
+/// Sproutback Trudge is cast from the graveyard for {4}{G}{G}.
+#[test]
+fn sproutback_trudge_casts_itself_from_the_graveyard_after_life_gain() {
+    assert_eq!(sproutback(3), (Zone::Battlefield, 0));
+}
+
+/// CR 603.4: without life gained this turn the trigger does nothing.
+#[test]
+fn sproutback_trudge_stays_in_the_graveyard_without_life_gain() {
+    assert_eq!(sproutback(0).0, Zone::Graveyard);
+}

@@ -52149,6 +52149,11 @@ enum CastAnaphor {
     /// with no earlier object referent it names the trigger's source (see
     /// `cast_pronoun_names_trigger_source`).
     It,
+    /// CR 201.5 + CR 113.6m: the deictic self-name ("~", "this card", "this
+    /// creature") followed by the zone it is cast from — "you may cast this
+    /// creature from your graveyard" (Sproutback Trudge). It always names the
+    /// ability's source, whatever the chain published before it.
+    SelfName,
     /// "the revealed card" — CR 701.20a + CR 608.2c: names the card the
     /// chain's reveal published (Swindler's Scheme), not the parent clause's
     /// object, so it binds to `TargetFilter::LastRevealed` even when another
@@ -52561,6 +52566,13 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
                 value(CastAnaphor::Other, tag("the copy")),
                 value(CastAnaphor::Other, tag("them")),
                 value(CastAnaphor::It, tag("it")),
+                value(
+                    CastAnaphor::SelfName,
+                    terminated(
+                        alt((tag("~"), tag("this card"), tag("this creature"))),
+                        peek(alt((tag(" from your graveyard"), tag(" from exile")))),
+                    ),
+                ),
             ))
             .parse(rest)
             .ok()
@@ -52657,6 +52669,7 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
                 CastAnaphor::SingularExiledCard
                 | CastAnaphor::Other
                 | CastAnaphor::It
+                | CastAnaphor::SelfName
                 | CastAnaphor::RevealedCard
                 | CastAnaphor::OneOfLinked => without_paying,
                 // CR 608.2g + CR 305.2a: "you may play one of those cards
@@ -52675,8 +52688,9 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
         // than paying its mana cost" with no duration (Amped Raptor, The Infamous
         // Cruelclaw, Bismuth Mindrender) is cast as the ability resolves too:
         // "You can't wait to cast it later in the turn."
-        let names_trigger_source =
-            matches!(matched_anaphor, CastAnaphor::It) && cast_pronoun_names_trigger_source(ctx);
+        let names_trigger_source = matches!(matched_anaphor, CastAnaphor::SelfName)
+            || (matches!(matched_anaphor, CastAnaphor::It)
+                && cast_pronoun_names_trigger_source(ctx));
         let resolves_now = mode_resolves_now
             && duration.is_none()
             && match &alt_ability_cost {
@@ -52690,7 +52704,10 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
                         && mode == CardPlayMode::Cast
                         && matches!(
                             matched_anaphor,
-                            CastAnaphor::Other | CastAnaphor::It | CastAnaphor::RevealedCard
+                            CastAnaphor::Other
+                                | CastAnaphor::It
+                                | CastAnaphor::SelfName
+                                | CastAnaphor::RevealedCard
                         )
                 }
             };
@@ -52795,6 +52812,7 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
             CastAnaphor::OneOfBatch
             | CastAnaphor::Other
             | CastAnaphor::It
+            | CastAnaphor::SelfName
             | CastAnaphor::RevealedCard => false,
             CastAnaphor::OneOfLinked => true,
         };

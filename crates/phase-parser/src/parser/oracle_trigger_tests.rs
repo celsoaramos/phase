@@ -34202,6 +34202,27 @@ fn breena_attaches_defending_life_intervening_if() {
     );
 }
 
+/// CR 113.6m + CR 608.2g: "you may cast this creature from your graveyard"
+/// (Sproutback Trudge) casts the source itself as the trigger resolves, and
+/// the trigger functions from the graveyard.
+#[test]
+fn trigger_cast_this_creature_from_your_graveyard() {
+    let def = parse_trigger_line(
+        "At the beginning of your end step, if you gained life this turn, you may cast this creature from your graveyard.",
+        "Sproutback Trudge",
+    );
+    assert_eq!(def.trigger_zones, vec![Zone::Graveyard]);
+    let execute = def.execute.as_deref().expect("an effect");
+    let Effect::CastFromZone { target, driver, .. } = &*execute.effect else {
+        panic!("expected CastFromZone, got {:?}", execute.effect);
+    };
+    assert_eq!(*target, TargetFilter::SelfRef);
+    assert_eq!(
+        *driver,
+        crate::types::ability::CastFromZoneDriver::DuringResolution
+    );
+}
+
 /// CR 508.3a + CR 102.3: "attacks one or more of your opponents" (Jolene, the
 /// Plunder Queen) scopes the attack to opponents, like "one of your opponents".
 #[test]
