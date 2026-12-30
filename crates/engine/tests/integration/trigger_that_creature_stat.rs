@@ -926,12 +926,22 @@ fn cream_of_the_crop_looks_at_cards_equal_to_the_entering_creatures_power() {
         .collect();
     runner.cast(entrant).commit().stop_at_optional().resolve();
     choose_optional(&mut runner, true);
-    // Only the look count is under test. The bottom-of-library continuation is a known gap.
-    let WaitingFor::EffectZoneChoice { player, cards, .. } = &runner.state().waiting_for else {
+    // CR 401.4: the look keeps one of those cards on top and sends the rest to
+    // the bottom in the order the player chooses.
+    let WaitingFor::DigChoice {
+        player,
+        cards,
+        keep_count,
+        rest_destination,
+        ..
+    } = &runner.state().waiting_for
+    else {
         panic!("{:?}", runner.state().waiting_for);
     };
     assert_eq!(*player, P0);
     assert_eq!(*cards, top);
+    assert_eq!(*keep_count, 1);
+    assert_eq!(*rest_destination, Some(Zone::Library));
 }
 
 #[test]

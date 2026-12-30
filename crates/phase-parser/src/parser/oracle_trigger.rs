@@ -6600,6 +6600,19 @@ fn introduces_chosen_object_target(effect: &Effect) -> bool {
     if matches!(effect, Effect::ExileFromTopUntil { .. }) {
         return true;
     }
+    // CR 115.4 + CR 608.2c: "it deals 1 damage to any target. If a Dragon is
+    // dealt damage this way, destroy it." (The Black Arrow) — "any target" is
+    // a chosen creature, player, planeswalker or battle, so a later "it"
+    // names that choice, never the trigger event.
+    if matches!(
+        effect,
+        Effect::DealDamage {
+            target: TargetFilter::Any,
+            ..
+        }
+    ) {
+        return true;
+    }
     fn is_chosen(filter: &TargetFilter) -> bool {
         match filter {
             // CR 115.1a + CR 115.1d: "target spell" / "target activated
