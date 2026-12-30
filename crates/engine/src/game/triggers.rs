@@ -15182,6 +15182,22 @@ pub(crate) fn seed_event_context_parent_targets(
             };
             (Some(*object_id), Some(pin))
         }
+        // CR 106.12a + CR 608.2k: "that land" / "that artifact" on a "taps ... for
+        // mana" trigger is the permanent that was tapped (Price of Glory,
+        // Treasure Nabber). CR 400.7: pin the object as it is when the trigger goes
+        // on the stack; by resolution the same storage id may be a new object.
+        GameEvent::TappedForMana { source_id, .. } => {
+            if timing == EventContextSeedTiming::ResolutionFallback {
+                return;
+            }
+            (
+                Some(*source_id),
+                state
+                    .objects
+                    .get(source_id)
+                    .map(ObjectIncarnationRef::from_object),
+            )
+        }
         GameEvent::Stationed { creature_id, .. } => (Some(*creature_id), None),
         GameEvent::VehicleCrewed { vehicle_id, .. } => (Some(*vehicle_id), None),
         GameEvent::Saddled { mount_id, .. } => (Some(*mount_id), None),
