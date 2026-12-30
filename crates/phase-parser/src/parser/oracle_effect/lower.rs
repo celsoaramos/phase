@@ -8683,6 +8683,9 @@ pub(super) fn strip_player_scope_subject_with_discard_antecedent(
     target_anchor_in_scope: bool,
     discard_antecedent_in_scope: bool,
 ) -> (Option<PlayerFilter>, String) {
+    if let Some((scope, body)) = strip_dealt_damage_this_way_subject(text) {
+        return (Some(scope), body);
+    }
     let (scope, stripped) = strip_linked_exile_owner_subject(text);
     if scope.is_some() {
         return (scope, stripped);
@@ -8703,6 +8706,62 @@ pub(super) fn strip_player_scope_subject_with_discard_antecedent(
         target_anchor_in_scope,
         discard_antecedent_in_scope,
     )
+}
+
+/// CR 120.1 + CR 608.2c: the players a preceding damage instruction of this
+/// resolution dealt damage to — "players dealt damage this way" (Aurelia's
+/// Fury), "each player dealt damage this way" (Chandra, Roaring Flame), with
+/// "opponents" narrowing the set to the controller's opponents.
+pub(super) fn parse_dealt_damage_this_way_players(i: &str) -> OracleResult<'_, PlayerFilter> {
+    terminated(
+        alt((
+            value(
+                PlayerFilter::DealtDamageThisWay {
+                    relation: PlayerRelation::All,
+                },
+                alt((tag("each player"), tag("players"))),
+            ),
+            value(
+                PlayerFilter::DealtDamageThisWay {
+                    relation: PlayerRelation::Opponent,
+                },
+                alt((tag("each opponent"), tag("opponents"))),
+            ),
+        )),
+        tag(" dealt damage this way "),
+    )
+    .parse(i)
+}
+
+/// CR 120.1 + CR 608.2c + CR 109.5: "<players dealt damage this way> <verb>" —
+/// every player the preceding damage reached performs the instruction for
+/// themself. A "can't" predicate is left whole for the prohibition reader (see
+/// [`dealt_damage_this_way_prohibition_scope`]).
+#[inline(never)]
+fn strip_dealt_damage_this_way_subject(text: &str) -> Option<(PlayerFilter, String)> {
+    let (scope, rest, prohibition) = split_dealt_damage_this_way_subject(text)?;
+    (!prohibition).then(|| (scope, subject::deconjugate_verb(rest)))
+}
+
+/// CR 101.2 + CR 120.1 + CR 109.5: the player scope of "players dealt damage
+/// this way can't …" (Aurelia's Fury). The chunk loop iterates the scope; the
+/// clause keeps its subject, which the prohibition reader binds to the scoped
+/// player, so the clause shell must not peel it.
+#[inline(never)]
+pub(super) fn dealt_damage_this_way_prohibition_scope(text: &str) -> Option<PlayerFilter> {
+    let (scope, _, prohibition) = split_dealt_damage_this_way_subject(text)?;
+    prohibition.then_some(scope)
+}
+
+#[inline(never)]
+fn split_dealt_damage_this_way_subject(text: &str) -> Option<(PlayerFilter, &str, bool)> {
+    let lower = text.to_lowercase();
+    let (scope, rest) = nom_on_lower(text, &lower, parse_dealt_damage_this_way_players)?;
+    let rest_lower = rest.to_lowercase();
+    let prohibition = alt((tag::<_, _, OracleError<'_>>("can't "), tag("cannot ")))
+        .parse(rest_lower.as_str())
+        .is_ok();
+    Some((scope, rest, prohibition))
 }
 
 /// CR 109.5 + CR 608.2c: "you and each <population> <verb>" — the controller
@@ -10309,6 +10368,7 @@ fn strip_performed_action_this_way_clause(
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
@@ -10328,6 +10388,7 @@ fn strip_performed_action_this_way_clause(
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::GrantingObjectCaster
+        | PlayerFilter::GrantingEffectController { .. }
         | PlayerFilter::TargetPlayer
         | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
@@ -10402,10 +10463,29 @@ fn strip_who_sacrificed_this_way(
     relation: crate::types::ability::PlayerRelation,
     rest: &str,
 ) -> Option<(PlayerFilter, String)> {
-    use crate::types::ability::{PossessionAxis, ThisWayCause};
     let lower = rest.to_lowercase();
-    // CR 701.21a: a sacrificed permanent was its controller's. CR 400.3: a
-    // card shuffled into a library goes to its owner's.
+    let (filter, after) = parse_who_moved_this_way_population(relation, &lower)?;
+    let (verb, _) = tag::<_, _, OracleError<'_>>(" ").parse(after).ok()?;
+    if verb.trim().is_empty() {
+        return None;
+    }
+    let consumed = lower.len() - verb.len();
+    Some((filter, subject::deconjugate_verb(&rest[consumed..])))
+}
+
+/// CR 608.2c + CR 701.21a + CR 400.3: "who sacrificed a/an <type phrase> this
+/// way" / "who shuffled a/an <type phrase> into their library this way" → the
+/// players who possess a member of the producing instruction's tracked set
+/// (a sacrificed permanent was its controller's, a card shuffled into a
+/// library goes to its owner's). Returns the remainder after "this way", so
+/// the subject form (a verb follows) and the damage-recipient form ("deals 2
+/// damage to each player who sacrificed a Plains this way", Desolation) share
+/// one grammar. `lower` is lowercase text.
+fn parse_who_moved_this_way_population(
+    relation: crate::types::ability::PlayerRelation,
+    lower: &str,
+) -> Option<(PlayerFilter, &str)> {
+    use crate::types::ability::{PossessionAxis, ThisWayCause};
     let (after_article, (possession, cause, tail)) = terminated(
         alt((
             value(
@@ -10423,7 +10503,7 @@ fn strip_who_sacrificed_this_way(
         )),
         alt((tag("a "), tag("an "))),
     )
-    .parse(lower.as_str())
+    .parse(lower)
     .ok()?;
     let (filter, remainder) =
         crate::parser::oracle_target::parse_type_phrase_folding(after_article);
@@ -10431,17 +10511,13 @@ fn strip_who_sacrificed_this_way(
         TargetFilter::Typed(typed) if typed.controller.is_none() => {}
         _ => return None,
     }
-    let (verb, _) = (
+    let (after, _) = (
         tag::<_, _, OracleError<'_>>(tail),
         multispace0,
-        tag("this way "),
+        tag("this way"),
     )
         .parse(remainder)
         .ok()?;
-    if verb.trim().is_empty() {
-        return None;
-    }
-    let consumed = lower.len() - verb.len();
     Some((
         PlayerFilter::TrackedSetPossessor {
             relation,
@@ -10449,7 +10525,7 @@ fn strip_who_sacrificed_this_way(
             filter,
             caused_by: Some(cause),
         },
-        subject::deconjugate_verb(&rest[consumed..]),
+        after,
     ))
 }
 
@@ -10788,6 +10864,23 @@ pub(crate) fn parse_damage_each_player_scope(
 ) -> Option<PlayerFilter> {
     let (filter, rest) =
         parse_damage_each_player_scope_with_remainder(text, target_anchor_in_scope)?;
+    // CR 608.2c: "each player who sacrificed a Plains this way" (Desolation)
+    // narrows the recipients to the players who sacrificed one to the
+    // preceding instruction.
+    let (filter, rest) = match &filter {
+        PlayerFilter::All | PlayerFilter::Opponent => {
+            let relation = if filter == PlayerFilter::All {
+                PlayerRelation::All
+            } else {
+                PlayerRelation::Opponent
+            };
+            multispace1::<_, OracleError<'_>>(rest)
+                .ok()
+                .and_then(|(clause, _)| parse_who_moved_this_way_population(relation, clause))
+                .unwrap_or((filter, rest))
+        }
+        _ => (filter, rest),
+    };
     rest.chars()
         .all(|c| c.is_ascii_whitespace() || c.is_ascii_punctuation())
         .then_some(filter)

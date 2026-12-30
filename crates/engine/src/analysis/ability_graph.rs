@@ -396,6 +396,7 @@ fn scoped_players(scope: &PlayerFilter) -> Option<&'static [PlayerId]> {
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
@@ -415,6 +416,7 @@ fn scoped_players(scope: &PlayerFilter) -> Option<&'static [PlayerId]> {
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::ParentObjectTargetOwner
         | PlayerFilter::GrantingObjectCaster
+        | PlayerFilter::GrantingEffectController { .. }
         | PlayerFilter::AnyOf { .. }
         | PlayerFilter::TargetPlayer
         | PlayerFilter::ScopedPlayer

@@ -7431,3 +7431,474 @@ fn living_breakthrough_bans_the_mana_value_of_the_cast_spell() {
     );
     assert!(execute.sub_ability.is_none(), "{execute:#?}");
 }
+
+/// CR 115.1 + CR 607.2a: Dino DNA — "target creature card exiled with this
+/// artifact" is chosen as the ability is put on the stack: a typed target in
+/// exile restricted to the source's linked pile, not the pile reference read at
+/// resolution.
+#[test]
+fn dino_dna_targets_a_creature_card_exiled_with_it() {
+    use crate::types::ability::FilterProp;
+    use crate::types::zones::Zone;
+    let parsed = parse(
+        "Imprint — {1}, {T}: Exile target creature card from a graveyard. Activate only as a sorcery.\n{6}: Create a token that's a copy of target creature card exiled with this artifact, except it's a 6/6 green Dinosaur creature with trample. Activate only as a sorcery.",
+        "Dino DNA",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    assert_eq!(parsed.abilities.len(), 2, "{parsed:#?}");
+    let Effect::CopyTokenOf { target, .. } = &*parsed.abilities[1].effect else {
+        panic!("expected CopyTokenOf, got {:?}", parsed.abilities[1].effect);
+    };
+    assert!(!target.is_context_ref(), "{target:?}");
+    let TargetFilter::Typed(typed) = target else {
+        panic!("expected a typed target, got {target:?}");
+    };
+    assert!(typed.properties.contains(&FilterProp::ExiledWithSource));
+    assert!(typed
+        .properties
+        .contains(&FilterProp::InZone { zone: Zone::Exile }));
+}
+
+/// Control (Reflection Net): "a creature card exiled with this artifact" names
+/// no target, so it stays the pile reference chosen at resolution.
+#[test]
+fn reflection_net_copy_source_stays_a_resolution_choice() {
+    let parsed = parse(
+        "Flash\nWhen this artifact enters, exile target creature until this artifact leaves the battlefield.\n{2}: Target creature you control becomes a copy of a creature card exiled with this artifact. Activate only as a sorcery and only once.",
+        "Reflection Net",
+        &[crate::types::keywords::Keyword::Flash],
+        &["Artifact"],
+        &[],
+    );
+    let ability = parsed.abilities.last().expect("the copy ability");
+    let text = format!("{:?}", ability.effect);
+    assert!(text.contains("ExiledBySource"), "{text}");
+    assert!(!text.contains("ExiledWithSource"), "{text}");
+}
+
+const NINE_FINGERS_KEENE: &str = "Menace\nWard—Pay 9 life.\nWhenever Nine-Fingers Keene deals combat damage to a player, look at the top nine cards of your library. You may put a Gate card from among them onto the battlefield. Then if you control nine or more Gates, put the rest into your hand. Otherwise, put the rest on the bottom of your library in a random order.";
+
+/// CR 608.2c + CR 701.20e: a gated "put the rest" leaves the unkept pile in the
+/// library and moves it as its own conditional instruction, and the
+/// "Otherwise" alternative moves the same pile to the library's bottom in a
+/// random order.
+#[test]
+fn gated_put_the_rest_moves_the_unkept_pile_on_either_branch() {
+    use crate::types::ability::{DigRestRemainder, LibraryPosition};
+    use crate::types::zones::Zone;
+    let parsed = parse(
+        NINE_FINGERS_KEENE,
+        "Nine-Fingers Keene",
+        &[],
+        &["Legendary", "Creature"],
+        &["Human", "Rogue"],
+    );
+    let dig = parsed.triggers[0].execute.as_deref().expect("execute");
+    let Effect::Dig {
+        destination,
+        rest_destination,
+        rest_remainder,
+        ..
+    } = &*dig.effect
+    else {
+        panic!("expected Dig, got {:?}", dig.effect);
+    };
+    assert_eq!(*destination, Some(Zone::Battlefield));
+    assert_eq!(*rest_destination, None);
+    assert_eq!(*rest_remainder, DigRestRemainder::StayInLibrary);
+    let gated = dig.sub_ability.as_deref().expect("the gated rest move");
+    assert!(gated.condition.is_some(), "{gated:?}");
+    let pile_move = |effect: &Effect| match effect {
+        Effect::ChangeZoneAll {
+            origin: Some(Zone::Library),
+            destination,
+            target: TargetFilter::TrackedSet { .. },
+            library_position,
+            random_order,
+            ..
+        } => Some((*destination, library_position.clone(), *random_order)),
+        _ => None,
+    };
+    assert_eq!(pile_move(&gated.effect), Some((Zone::Hand, None, false)));
+    let otherwise = gated.else_ability.as_deref().expect("the Otherwise branch");
+    assert_eq!(
+        pile_move(&otherwise.effect),
+        Some((Zone::Library, Some(LibraryPosition::Bottom), true))
+    );
+}
+
+/// Control: an ungated "put the rest" still patches the look itself.
+#[test]
+fn ungated_put_the_rest_still_patches_the_look() {
+    use crate::types::zones::Zone;
+    let parsed = parse(
+        "Look at the top four cards of your library. You may put a land card from among them onto the battlefield. Put the rest into your hand.",
+        "Zzz",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let Effect::Dig {
+        rest_destination, ..
+    } = &*parsed.abilities[0].effect
+    else {
+        panic!("expected Dig, got {:?}", parsed.abilities[0].effect);
+    };
+    assert_eq!(*rest_destination, Some(Zone::Hand));
+    assert!(parsed.abilities[0].sub_ability.is_none());
+}
+
+/// CR 120.1 + CR 608.2c: "players dealt damage this way" / "each <player |
+/// opponent> dealt damage this way" scope the instruction to the players the
+/// preceding damage reached; a prohibition keeps its subject and binds it to
+/// the scoped player.
+#[test]
+fn dealt_damage_this_way_players_scope_the_following_instruction() {
+    use crate::parser::oracle_effect::parse_effect_chain;
+    use crate::types::ability::{
+        AbilityKind, GameRestriction, PlayerFilter, PlayerRelation, RestrictionPlayerScope,
+    };
+    let scoped = |relation| Some(PlayerFilter::DealtDamageThisWay { relation });
+    let fury = parse_effect_chain(
+        "~ deals X damage divided as you choose among any number of targets. Tap each creature dealt damage this way. Players dealt damage this way can't cast noncreature spells this turn.",
+        AbilityKind::Spell,
+    );
+    let tap = fury.sub_ability.as_deref().expect("the tap");
+    let Effect::SetTapState { target, .. } = &*tap.effect else {
+        panic!("expected SetTapState, got {:?}", tap.effect);
+    };
+    assert!(
+        matches!(
+            target,
+            TargetFilter::TrackedSetFiltered {
+                caused_by: None,
+                ..
+            }
+        ),
+        "{target:?}"
+    );
+    let silence = tap.sub_ability.as_deref().expect("the prohibition");
+    assert_eq!(silence.player_scope, scoped(PlayerRelation::All));
+    let Effect::AddRestriction {
+        restriction: GameRestriction::ProhibitActivity {
+            affected_players, ..
+        },
+    } = &*silence.effect
+    else {
+        panic!("expected AddRestriction, got {:?}", silence.effect);
+    };
+    assert_eq!(*affected_players, RestrictionPlayerScope::ScopedPlayer);
+
+    let emblem = parse_effect_chain(
+        "~ deals 6 damage to each opponent. Each player dealt damage this way gets an emblem with \"At the beginning of your upkeep, this emblem deals 3 damage to you.\"",
+        AbilityKind::Activated,
+    );
+    let gets = emblem.sub_ability.as_deref().expect("the emblem");
+    assert_eq!(gets.player_scope, scoped(PlayerRelation::All));
+    assert!(
+        matches!(&*gets.effect, Effect::CreateEmblem { .. }),
+        "{:?}",
+        gets.effect
+    );
+
+    let discard = parse_effect_chain(
+        "~ deals 2 damage to each player. Each opponent dealt damage this way discards a card.",
+        AbilityKind::Spell,
+    );
+    let discards = discard.sub_ability.as_deref().expect("the discard");
+    assert_eq!(discards.player_scope, scoped(PlayerRelation::Opponent));
+    assert!(
+        matches!(&*discards.effect, Effect::Discard { .. }),
+        "{:?}",
+        discards.effect
+    );
+}
+
+/// CR 608.2c: the instructions printed after a predicate-looped process's
+/// directive run once, after its last pass. The root keeps the process's own
+/// predicate and the structural directive node marks where the process ends
+/// (Demonlord Belzenlok, Rally the Horde, Claim Jumper).
+#[test]
+fn instructions_after_a_repeated_process_follow_its_end_marker() {
+    use crate::parser::oracle_effect::parse_effect_chain;
+    use crate::types::ability::{
+        AbilityCondition, AbilityDefinition, AbilityKind, Comparator, FilterProp, QuantityExpr,
+        QuantityRef, RepeatContinuation,
+    };
+    use crate::types::card_type::CoreType;
+    use crate::types::zones::Zone;
+    fn chain(root: &AbilityDefinition) -> Vec<&AbilityDefinition> {
+        std::iter::successors(Some(root), |def| def.sub_ability.as_deref()).collect()
+    }
+    fn predicate(root: &AbilityDefinition) -> (&AbilityCondition, Option<u32>) {
+        match &root.repeat_until {
+            Some(RepeatContinuation::WhileCondition {
+                condition,
+                max_iterations,
+            }) => (condition, *max_iterations),
+            other => panic!("expected a WhileCondition loop, got {other:?}"),
+        }
+    }
+
+    let belzenlok = parse_effect_chain(
+        "exile cards from the top of your library until you exile a nonland card, then put that card into your hand. If the card's mana value is 4 or greater, repeat this process. ~ deals 1 damage to you for each card put into your hand this way.",
+        AbilityKind::Spell,
+    );
+    let (condition, cap) = predicate(&belzenlok);
+    assert_eq!(cap, None);
+    assert_eq!(
+        *condition,
+        AbilityCondition::RevealedHasCardType {
+            card_types: vec![],
+            additional_filter: Some(FilterProp::Cmc {
+                comparator: Comparator::GE,
+                value: QuantityExpr::Fixed { value: 4 },
+            }),
+            subtype_filter: None,
+        }
+    );
+    let nodes = chain(&belzenlok);
+    assert_eq!(nodes.len(), 4, "{nodes:#?}");
+    assert!(
+        nodes[2].effect.is_repeat_directive(),
+        "{:?}",
+        nodes[2].effect
+    );
+    let Effect::DealDamage { amount, .. } = &*nodes[3].effect else {
+        panic!("expected DealDamage, got {:?}", nodes[3].effect);
+    };
+    assert!(
+        matches!(
+            amount,
+            QuantityExpr::Ref {
+                qty: QuantityRef::FilteredTrackedSetSize {
+                    destination: Some(Zone::Hand),
+                    ..
+                }
+            }
+        ),
+        "{amount:?}"
+    );
+
+    let rally = parse_effect_chain(
+        "Exile the top card of your library. Exile the top card of your library. Exile the top card of your library. If the last card exiled isn't a land card, repeat this process. Create a 1/1 red Warrior creature token for each nonland card exiled this way.",
+        AbilityKind::Spell,
+    );
+    let (condition, _) = predicate(&rally);
+    assert_eq!(
+        *condition,
+        AbilityCondition::Not {
+            condition: Box::new(AbilityCondition::RevealedHasCardType {
+                card_types: vec![CoreType::Land],
+                additional_filter: None,
+                subtype_filter: None,
+            }),
+        }
+    );
+    let nodes = chain(&rally);
+    assert_eq!(nodes.len(), 5, "{nodes:#?}");
+    assert!(
+        nodes[3].effect.is_repeat_directive(),
+        "{:?}",
+        nodes[3].effect
+    );
+    assert!(
+        matches!(&*nodes[4].effect, Effect::Token { .. }),
+        "{:?}",
+        nodes[4].effect
+    );
+
+    // A process with nothing after its directive gets no end marker.
+    let bare = parse_effect_chain(
+        "Exile the top card of your library. If the exiled card is a land card, repeat this process.",
+        AbilityKind::Spell,
+    );
+    assert!(bare.repeat_until.is_some());
+    assert!(chain(&bare)
+        .iter()
+        .all(|def| !def.effect.is_repeat_directive()));
+
+    let jumper = parse_effect_chain(
+        "you may search your library for a Plains card and put it onto the battlefield tapped. Then if an opponent controls more lands than you, repeat this process once. If you search your library this way, shuffle.",
+        AbilityKind::Spell,
+    );
+    let (_, cap) = predicate(&jumper);
+    assert_eq!(cap, Some(1));
+    let nodes = chain(&jumper);
+    let marker = nodes
+        .iter()
+        .position(|def| def.effect.is_repeat_directive())
+        .expect("the end marker");
+    assert!(
+        matches!(&*nodes[marker + 1].effect, Effect::Shuffle { .. }),
+        "{nodes:#?}"
+    );
+}
+
+/// CR 603.4 + CR 120.2a: "if equipped creature didn't deal combat damage to a
+/// creature this turn, sacrifice it" (Thirsting Axe) reads the attached
+/// creature's combat damage to creatures, with the negated polarity, and its
+/// "it" is that creature, not the Equipment. Wolverine's affirmative self form
+/// keeps its at-least-one reading.
+#[test]
+fn attached_subject_damage_history_gate_binds_the_body_anaphor() {
+    use crate::types::ability::{
+        Comparator, DamageKindFilter, FilterProp, QuantityExpr, QuantityRef, TriggerCondition,
+        TypedFilter,
+    };
+    let axe = parse(
+        "Equipped creature gets +4/+0.\nAt the beginning of your end step, if equipped creature didn't deal combat damage to a creature this turn, sacrifice it.\nEquip {2}",
+        "Thirsting Axe",
+        &[],
+        &["Artifact"],
+        &["Equipment"],
+    );
+    let trigger = &axe.triggers[0];
+    let equipped =
+        TargetFilter::Typed(TypedFilter::creature().properties(vec![FilterProp::EquippedBy]));
+    match &trigger.condition {
+        Some(TriggerCondition::QuantityComparison {
+            lhs:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::DamageDealtThisTurn {
+                            source,
+                            target,
+                            damage_kind,
+                            ..
+                        },
+                },
+            comparator,
+            rhs,
+        }) => {
+            assert_eq!(**source, equipped);
+            assert_eq!(**target, TargetFilter::Typed(TypedFilter::creature()));
+            assert_eq!(*damage_kind, DamageKindFilter::CombatOnly);
+            assert_eq!(*comparator, Comparator::LT);
+            assert_eq!(*rhs, QuantityExpr::Fixed { value: 1 });
+        }
+        other => panic!("expected a damage-history gate, got {other:#?}"),
+    }
+    match &*trigger.execute.as_ref().unwrap().effect {
+        Effect::Sacrifice { target, .. } => assert_eq!(*target, equipped),
+        other => panic!("expected the equipped creature sacrificed, got {other:?}"),
+    }
+
+    let wolverine = parse(
+        "At the beginning of each end step, if Wolverine dealt damage to another creature this turn, put a +1/+1 counter on him.",
+        "Wolverine, Best There Is",
+        &[],
+        &["Creature"],
+        &["Human", "Mutant", "Hero"],
+    );
+    assert!(
+        matches!(
+            &wolverine.triggers[0].condition,
+            Some(TriggerCondition::QuantityComparison {
+                comparator: Comparator::GE,
+                ..
+            })
+        ),
+        "{:#?}",
+        wolverine.triggers[0].condition
+    );
+}
+
+/// CR 106.12 + CR 608.2c: Desolation — "each player who tapped a
+/// land for mana this turn" is the players whose turn history holds that
+/// action, and "each player who sacrificed a Plains this way" the players who
+/// sacrificed a Plains to that instruction.
+#[test]
+fn desolation_scopes_its_players_by_turn_and_resolution_history() {
+    use crate::types::ability::{
+        Comparator, PlayerFilter, PlayerRelation, PlayerScope, QuantityExpr, QuantityRef,
+    };
+    use crate::types::event_kinds::PlayerActionKind;
+    let parsed = parse(
+        "At the beginning of each end step, each player who tapped a land for mana this turn sacrifices a land of their choice. This enchantment deals 2 damage to each player who sacrificed a Plains this way.",
+        "Desolation",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    assert!(
+        matches!(&*execute.effect, Effect::Sacrifice { .. }),
+        "{execute:#?}"
+    );
+    assert_eq!(
+        execute.player_scope,
+        Some(PlayerFilter::PlayerAttribute {
+            relation: PlayerRelation::All,
+            attr: Box::new(QuantityRef::PlayerActionsThisTurn {
+                player: PlayerScope::ScopedPlayer,
+                action: PlayerActionKind::TappedLandForMana,
+            }),
+            comparator: Comparator::GE,
+            value: Box::new(QuantityExpr::Fixed { value: 1 }),
+        })
+    );
+    let damage = execute.sub_ability.as_deref().expect("damage");
+    match &*damage.effect {
+        Effect::DamageEachPlayer { player_filter, .. } => {
+            let json = serde_json::to_string(player_filter).unwrap();
+            assert!(json.contains("TrackedSetPossessor"), "{json}");
+            assert!(json.contains("Plains"), "{json}");
+            assert!(json.contains("Sacrificed"), "{json}");
+        }
+        other => panic!("expected damage to each player, got {other:?}"),
+    }
+}
+
+/// CR 101.1 + CR 704.5i: Sanctum Lurker — "Planeswalkers you control aren't put
+/// into their owners' graveyards for having 0 loyalty" exempts the controller's
+/// planeswalkers from the zero-loyalty state-based action; the singular form
+/// reads the same way.
+#[test]
+fn zero_loyalty_exemption_names_its_affected_permanents() {
+    use crate::types::ability::{ControllerRef, TargetFilter, TypedFilter};
+    use crate::types::statics::{StateBasedAction, StaticMode};
+    let parsed = parse(
+        "When this creature enters, empower Jace 1.\nPlaneswalkers you control aren't put into their owners' graveyards for having 0 loyalty.\nPlaneswalkers you control have \"[+2]: This planeswalker deals 1 damage to each opponent and you gain 1 life.\"",
+        "Sanctum Lurker",
+        &[],
+        &["Creature"],
+        &["Horror"],
+    );
+    let exemption = parsed
+        .statics
+        .iter()
+        .find(|def| {
+            def.mode
+                == StaticMode::StateBasedActionDoesntApply {
+                    action: StateBasedAction::ZeroLoyalty,
+                }
+        })
+        .expect("the zero-loyalty exemption");
+    assert_eq!(
+        exemption.affected,
+        Some(TargetFilter::Typed(
+            TypedFilter::new(crate::types::ability::TypeFilter::Planeswalker)
+                .controller(ControllerRef::You)
+        ))
+    );
+    assert_eq!(parsed.statics.len(), 2, "{:#?}", parsed.statics);
+
+    let single = crate::parser::oracle_static::parse_static_line(
+        "Each planeswalker you control isn't put into its owner's graveyard for having 0 loyalty.",
+    )
+    .expect("singular form");
+    assert_eq!(
+        single.mode,
+        StaticMode::StateBasedActionDoesntApply {
+            action: StateBasedAction::ZeroLoyalty,
+        }
+    );
+    // A different reason clause is not this exemption.
+    assert!(crate::parser::oracle_static::parse_static_line(
+        "Planeswalkers you control aren't put into their owners' graveyards for having 0 toughness.",
+    )
+    .is_none_or(|def| !matches!(def.mode, StaticMode::StateBasedActionDoesntApply { .. })));
+}

@@ -3179,6 +3179,11 @@ pub enum DamageRedirectTarget {
     /// captured at resolution. Outside that normalization, the live recipient
     /// resolver reads the replacement host's current controller.
     Controller,
+    /// CR 108.3 + CR 614.9: "...to its owner instead" — the owner of the
+    /// creating ability's source (Personal Incarnation). Ownership never
+    /// changes, so a resolving instruction captures it like `Controller`; the
+    /// live recipient resolver reads the replacement host's owner.
+    SourceOwner,
     /// "...to its/that source's/that spell's controller instead" — the
     /// prospective damage source's controller, read when the damage event is
     /// replaced (Mirror Strike, Reverberation, Reflect Damage). This is distinct
@@ -3189,6 +3194,13 @@ pub enum DamageRedirectTarget {
     /// "...to ~ instead" / "...dealt to this creature instead" — the replacement
     /// source object itself (Beacon of Destiny).
     SourceObject,
+    /// CR 614.9 + CR 109.4: "All damage that would be dealt to enchanted
+    /// creature is dealt to its controller instead" — the controller of the
+    /// permanent the replaced damage would have been dealt to, read when the
+    /// damage event is replaced (Treacherous Link). The recipient-side
+    /// counterpart of `DamageSourceController`; meaningful only when the
+    /// replaced damage is dealt to a permanent.
+    DamageRecipientController,
     /// CR 614.9: "...that creature deals that damage to itself instead" — the
     /// prospective damage source object, read when the damage event is
     /// replaced (Shield Dancer). The object counterpart of
@@ -9774,6 +9786,13 @@ pub enum FilterProp {
     /// not with another nameless object and not with itself (CR 201.2a); the
     /// evaluator compares through the shared `names_shared` rule.
     SameNameAsExiledBySource,
+    /// CR 115.1 + CR 607.2a + CR 406.6: Matches a card in exile that this
+    /// ability's source exiled (its linked exile pile). The predicate form of
+    /// `TargetFilter::ExiledBySource`: a filter carrying it is a declared target
+    /// ("target creature card exiled with this artifact" — Dino DNA), chosen
+    /// when the ability is put on the stack, while `TargetFilter::ExiledBySource`
+    /// names the pile itself and is read at resolution.
+    ExiledWithSource,
     /// CR 201.2 + CR 201.2a: Matches objects whose name equals the name of any
     /// permanent currently on the battlefield. `controller` optionally narrows
     /// the pool of permanents whose names are considered (None = any controller,
@@ -9990,6 +10009,7 @@ impl FilterProp {
             | FilterProp::SameName
             | FilterProp::SameNameAsParentTarget
             | FilterProp::SameNameAsExiledBySource
+            | FilterProp::ExiledWithSource
             | FilterProp::NameMatchesAnyPermanent { .. }
             | FilterProp::IsCommander
             | FilterProp::SharesCreatureTypeWithCommander
@@ -11337,6 +11357,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -11628,6 +11649,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -11667,10 +11689,12 @@ pub fn player_filter_contains(filter: &PlayerFilter, leaf: &dyn Fn(&TargetFilter
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner
+        | PlayerFilter::GrantingEffectController { .. }
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::TriggeringSpellTargetController
@@ -11970,6 +11994,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::SameName
             | FilterProp::SameNameAsParentTarget
             | FilterProp::SameNameAsExiledBySource
+            | FilterProp::ExiledWithSource
             | FilterProp::NameMatchesAnyPermanent { .. }
             | FilterProp::IsCommander
             | FilterProp::SharesCreatureTypeWithCommander
@@ -12015,10 +12040,12 @@ pub fn player_filter_grammar_any(
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner
+        | PlayerFilter::GrantingEffectController { .. }
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::TriggeringSpellTargetController
@@ -12725,6 +12752,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -12852,10 +12880,12 @@ pub fn rewrite_player_filter_props<C>(
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner
+        | PlayerFilter::GrantingEffectController { .. }
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::TriggeringSpellTargetController
@@ -15597,6 +15627,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
         | FilterProp::Other { .. } => false,
@@ -15653,10 +15684,12 @@ fn player_filter_has_unsupported_selected_ref(player: &PlayerFilter) -> bool {
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::SourceOwner
+        | PlayerFilter::GrantingEffectController { .. }
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::TriggeringSpellTargetController
@@ -19260,6 +19293,13 @@ pub enum PlayerFilter {
         relation: PlayerRelation,
         function: AggregateFunction,
     },
+    /// CR 120.1 + CR 608.2c: the players matching `relation` who were dealt
+    /// damage during the current top-level resolution — "players dealt damage
+    /// this way can't cast noncreature spells this turn" (Aurelia's Fury),
+    /// "each player dealt damage this way gets an emblem" (Chandra, Roaring
+    /// Flame). Read from the damage history recorded since the resolution
+    /// began, so a fully prevented hit (no damage dealt) matches no one.
+    DealtDamageThisWay { relation: PlayerRelation },
     /// "each player who [verb]ed a card this way" — scoped to players who owned objects
     /// that changed zones in the preceding effect (tracked via `last_zone_changed_ids`).
     ZoneChangedThisWay,
@@ -19447,6 +19487,17 @@ pub enum PlayerFilter {
     /// other than this artifact's owner" (Crown of Doom). Read from the source
     /// live, else from its last known information (CR 608.2h).
     SourceOwner,
+    /// CR 109.5 + CR 602.2: "you" written OUTSIDE the quotes of a granted
+    /// ability — the controller of the effect that grants it, not of the
+    /// object that has it ("… gains "{0}: …" Only you may activate this
+    /// ability." — Martyrdom). The parser leaves `player` unset; the layer pass
+    /// that installs the grant binds it to the granting effect's controller,
+    /// so the permission stays with that player when the creature changes
+    /// control. Unbound, it names nobody.
+    GrantingEffectController {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        player: Option<PlayerId>,
+    },
     /// CR 607.2d: the players chosen for the source by its linked "choose two
     /// players" ability, read from the source live, else from its last known
     /// information (CR 608.2h). `except` drops the players it names: "the
@@ -30710,6 +30761,14 @@ pub enum Effect {
         /// matching event, leaving the remainder on the original recipient.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         redirect_amount: Option<PreventionAmount>,
+        /// CR 614.9 + CR 107.3a: a variable redirect cap ("the next X damage
+        /// that would be dealt … is dealt to … instead" — Hazduhr the Abbot).
+        /// When set, it is resolved as the effect is created and overrides the
+        /// placeholder in `redirect_amount` with a static `Next(n)` cap,
+        /// mirroring `PreventDamage::amount_dynamic`. `None` for fixed and
+        /// whole-event redirections.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        redirect_amount_dynamic: Option<QuantityExpr>,
         /// CR 115.1: The redirect recipient's target filter for the
         /// `ChosenTarget` form ("...deals that damage to target creature
         /// instead" — Soltari Guerrillas; "...is dealt to any target instead" —
@@ -34541,10 +34600,12 @@ fn quantity_ref_recipient_read_with(
             | PlayerFilter::HighestSpeed
             | PlayerFilter::DesignationHolder { .. }
             | PlayerFilter::DieRollRankThisWay { .. }
+            | PlayerFilter::DealtDamageThisWay { .. }
             | PlayerFilter::ZoneChangedThisWay
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::OwnersOfCardsExiledBySource
             | PlayerFilter::SourceOwner
+            | PlayerFilter::GrantingEffectController { .. }
             | PlayerFilter::SourceChosenPlayers { .. }
             | PlayerFilter::TriggeringPlayer
             | PlayerFilter::TriggeringSourceController
@@ -34949,6 +35010,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -35263,6 +35325,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander

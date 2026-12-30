@@ -1201,6 +1201,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::SameName => parts.push("same name".into()),
             FilterProp::SameNameAsParentTarget => parts.push("same name as parent target".into()),
             FilterProp::SameNameAsExiledBySource => parts.push("same name as exiled card".into()),
+            FilterProp::ExiledWithSource => parts.push("exiled with this source".into()),
             FilterProp::NameMatchesAnyPermanent { controller } => match controller {
                 Some(c) => parts.push(format!("name matches {} permanent", fmt_controller(c))),
                 None => parts.push("name matches any permanent".into()),
@@ -2925,6 +2926,18 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
                 .join(" and ");
         }
         PlayerFilter::HighestSpeed => "each player with the highest speed",
+        PlayerFilter::DealtDamageThisWay { relation } => {
+            return match relation {
+                PlayerRelation::Controller => "you, if you were dealt damage this way",
+                PlayerRelation::Opponent => "each opponent dealt damage this way",
+                PlayerRelation::All => "each player dealt damage this way",
+                PlayerRelation::AttackedByTriggeringPlayer => {
+                    "each player being attacked who was dealt damage this way"
+                }
+                PlayerRelation::Defending => "each defending player dealt damage this way",
+            }
+            .to_string();
+        }
         PlayerFilter::DesignationHolder { designation } => match designation {
             Designation::Monarch => "the monarch",
             Designation::Initiative => "the player who has the initiative",
@@ -2998,6 +3011,7 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
         }
         PlayerFilter::ParentObjectTargetOwner => "the parent target's owner",
         PlayerFilter::GrantingObjectCaster => "the player who cast the granting object",
+        PlayerFilter::GrantingEffectController { .. } => "the controller of the granting effect",
         PlayerFilter::TargetPlayer => "the target player",
         PlayerFilter::ScopedPlayer => "that player",
         PlayerFilter::DeclaredPlayers { .. } => "each of the target players",
@@ -14338,6 +14352,7 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
         PlayerFilter::DesignationHolder { .. } => ("DesignationHolder", Handled),
         // CR 706.2: resolved by `players::has_die_roll_rank_this_way`.
         PlayerFilter::DieRollRankThisWay { .. } => ("DieRollRankThisWay", Handled),
+        PlayerFilter::DealtDamageThisWay { .. } => ("DealtDamageThisWay", Handled),
         // CR 109.4: the ability's controller alone. Resolved by
         // `speed_effects::players_for_filter` and `matches_player_scope`.
         PlayerFilter::Controller => ("Controller", Handled),
@@ -14370,6 +14385,10 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
         PlayerFilter::ParentObjectTargetOwner => ("ParentObjectTargetOwner", Handled),
         // CR 201.5a: installing the grant replaces it with the caster's `SpecificPlayer`.
         PlayerFilter::GrantingObjectCaster => ("GrantingObjectCaster", Handled),
+        // CR 109.5 + CR 602.2: produced only as a granted ability's activator
+        // permission, bound to the granting effect's controller as the grant is
+        // installed (`layers`), and read by `casting::player_may_begin_activating`.
+        PlayerFilter::GrantingEffectController { .. } => ("GrantingEffectController", Handled),
         // CR 115.1: resolved from the declared player target by
         // `speed_effects::players_for_filter`.
         PlayerFilter::TargetPlayer => ("TargetPlayer", Handled),
@@ -16005,6 +16024,10 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             StaticMode::LegendRuleDoesntApply => {
                 effective_lower.contains("legend rule") && effective_lower.contains("doesn't apply")
             }
+            // CR 704.5i: Sanctum Lurker — zero-loyalty state-based action exemption.
+            StaticMode::StateBasedActionDoesntApply {
+                action: crate::types::statics::StateBasedAction::ZeroLoyalty,
+            } => effective_lower.contains("for having 0 loyalty"),
             StaticMode::CantCauseSacrificeOrExile { .. } => {
                 effective_lower.contains("triggered abilities")
                     && effective_lower.contains("can't cause you to")

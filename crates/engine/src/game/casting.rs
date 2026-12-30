@@ -1491,6 +1491,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -17811,6 +17812,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::SameName
                 | FilterProp::SameNameAsParentTarget
                 | FilterProp::SameNameAsExiledBySource
+                | FilterProp::ExiledWithSource
                 | FilterProp::NameMatchesAnyPermanent { .. }
                 | FilterProp::IsCommander
                 | FilterProp::SharesCreatureTypeWithCommander
@@ -36002,7 +36004,17 @@ pub(crate) fn player_may_begin_activating(
                     })
                 })
         }),
-        // Activator permission is only modeled for controller / all / opponent today.
+        // CR 602.2 + CR 108.3: "Only ~'s owner may activate this ability"
+        // (Personal Incarnation) admits the source's owner, whoever controls it.
+        Some(PlayerFilter::SourceOwner) => source
+            .and_then(|source| state.objects.get(&source))
+            .is_some_and(|obj| obj.owner == player),
+        // CR 109.5 + CR 602.2: "Only you may activate this ability" written by
+        // the effect that granted it (Martyrdom) admits that effect's controller,
+        // bound as the grant was installed, whoever controls the object now.
+        Some(PlayerFilter::GrantingEffectController { player: bound }) => *bound == Some(player),
+        // Activator permission is only modeled for controller / all / opponent /
+        // defending player / source owner / granting-effect controller today.
         Some(_) => player == source_controller,
     }
 }
@@ -41001,6 +41013,7 @@ fn player_filter_reads_chosen_target(filter: &PlayerFilter, read: TargetRead) ->
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
@@ -41014,6 +41027,7 @@ fn player_filter_reads_chosen_target(filter: &PlayerFilter, read: TargetRead) ->
         | PlayerFilter::VotedFor { .. }
         | PlayerFilter::VotedRelativeToController { .. }
         | PlayerFilter::GrantingObjectCaster
+        | PlayerFilter::GrantingEffectController { .. }
         | PlayerFilter::ChosenPlayer { .. } => false,
     }
 }
@@ -41323,6 +41337,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
         | FilterProp::Other { .. } => false,

@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "DamageRedirectTarget gains SourceOwner (damage redirected to the source's owner)"
+}

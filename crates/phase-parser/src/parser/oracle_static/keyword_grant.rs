@@ -2471,19 +2471,59 @@ fn unquote_keyword_family_names(text: &str) -> std::borrow::Cow<'_, str> {
 pub fn parse_quoted_ability_modifications(text: &str) -> Vec<ContinuousModification> {
     let mut modifications = Vec::new();
     let mut start = None;
+    let mut tail = None;
 
     for (idx, ch) in text.char_indices() {
         if ch == '"' {
             if let Some(open) = start.take() {
                 let ability_text = text[open + 1..idx].trim();
                 modifications.extend(classify_quoted_inner(ability_text));
+                tail = Some(&text[idx + 1..]);
             } else {
                 start = Some(idx);
             }
         }
     }
 
+    if tail.is_some_and(names_granting_effect_controller_as_sole_activator) {
+        bind_granted_activations_to_granting_effect_controller(&mut modifications);
+    }
     modifications
+}
+
+/// CR 109.5 + CR 602.2: "Only you may activate this ability." written after the
+/// closing quote of a granted ability (Martyrdom). The sentence is the granting
+/// effect's text, so its "you" is that effect's controller — not the controller
+/// of the object that comes to have the ability, which is who CR 602.2 lets
+/// activate it by default.
+fn names_granting_effect_controller_as_sole_activator(tail: &str) -> bool {
+    let lower = tail.to_lowercase();
+    let parsed: OracleResult<'_, ()> = (
+        opt(tag(".")),
+        nom::character::complete::multispace0,
+        tag("only you may activate this ability"),
+        opt(tag(".")),
+        nom::character::complete::multispace0,
+        eof,
+    )
+        .map(|_| ())
+        .parse(lower.as_str());
+    parsed.is_ok()
+}
+
+/// CR 602.2: restrict every granted activated ability in `modifications` to the
+/// granting effect's controller, bound when the grant is installed.
+fn bind_granted_activations_to_granting_effect_controller(
+    modifications: &mut [ContinuousModification],
+) {
+    for modification in modifications {
+        if let ContinuousModification::GrantAbility { definition } = modification {
+            if definition.kind == AbilityKind::Activated {
+                definition.activator_filter =
+                    Some(PlayerFilter::GrantingEffectController { player: None });
+            }
+        }
+    }
 }
 
 /// Strip the *enclosing* sentence's comma that Oracle's punctuation convention
@@ -2648,6 +2688,24 @@ pub fn classify_quoted_inner(ability_text: &str) -> Vec<ContinuousModification> 
     // (Pulmonic Sliver). The graveyard-redirect grammar reads the line; only a
     // self-replacement is granted, so the `~` binds to the gaining object.
     if tag::<_, _, OracleError<'_>>("if ~ would be put into a graveyard")
+        .parse(lower.trim())
+        .is_ok()
+    {
+        if let Some(replacement) =
+            crate::parser::oracle_replacement::parse_replacement_line(&ability_text, "~")
+                .filter(|def| def.valid_card == Some(TargetFilter::SelfRef))
+        {
+            return vec![ContinuousModification::GrantReplacement {
+                replacement: Box::new(replacement),
+            }];
+        }
+    }
+
+    // CR 614.1a + CR 502.3: "If ~ would untap during your untap step, [effect]
+    // instead." granted to another object (Bewitching Leechcraft). The untap-step
+    // replacement grammar reads the line; only a self-replacement is granted, so
+    // the `~` binds to the object that gains it.
+    if tag::<_, _, OracleError<'_>>("if ~ would untap during ")
         .parse(lower.trim())
         .is_ok()
     {

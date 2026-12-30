@@ -3359,6 +3359,7 @@ fn player_filter_uses_filter_prop(
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
@@ -3374,6 +3375,7 @@ fn player_filter_uses_filter_prop(
         | PlayerFilter::ParentObjectTargetController
         | PlayerFilter::ChosenPlayer { .. }
         | PlayerFilter::GrantingObjectCaster
+        | PlayerFilter::GrantingEffectController { .. }
         | PlayerFilter::TargetPlayer
         | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
@@ -12416,7 +12418,7 @@ fn strip_activated_mana_payment_restriction(
 /// activation-wide color gate. Any other cost shape (`{X}{B}`, `{2}{X}`) keeps
 /// the rider in the effect text as an explicit parse gap: there only the X
 /// part is restricted, which this gate cannot express.
-fn strip_activated_x_color_restriction<'a>(
+pub(crate) fn strip_activated_x_color_restriction<'a>(
     text: &'a str,
     cost_text: &str,
 ) -> (&'a str, Option<ActivationManaPaymentRestriction>) {
@@ -17004,6 +17006,9 @@ fn parse_restricted_activator(input: &str) -> OracleResult<'_, PlayerFilter> {
                 PlayerFilter::DefendingPlayer,
                 tag("the player ~ is attacking"),
             ),
+            // CR 108.3 + CR 602.2: the source's owner, who may activate it
+            // even while another player controls it (Personal Incarnation).
+            value(PlayerFilter::SourceOwner, tag("~'s owner")),
         )),
     )
     .parse(input)
@@ -17158,13 +17163,23 @@ pub(super) fn strip_activated_constraints(text: &str) -> (String, ActivatedConst
             continue;
         }
 
-        const OPPONENTS_ACTIVATE_SUFFIX: &str = "only your opponents may activate this ability";
-        if lower.ends_with(OPPONENTS_ACTIVATE_SUFFIX) {
-            let end = remaining.len() - OPPONENTS_ACTIVATE_SUFFIX.len();
-            remaining = remaining[..end]
+        // CR 602.2: "Only <activator> may activate this ability." as the closing
+        // sentence — "your opponents" (Wishmonger-style grants), "~'s owner"
+        // (Personal Incarnation). The activator grammar is the one the
+        // "… and only <timing>" composition above shares.
+        if let Some((offset, activator, _)) =
+            scan_last_at_word_boundaries_with_offset(lower.as_str(), |i| {
+                terminated(
+                    parse_restricted_activator,
+                    all_consuming(tag(" may activate this ability")),
+                )
+                .parse(i)
+            })
+        {
+            remaining = remaining[..offset]
                 .trim_end_matches(|c: char| c == '.' || c == ',' || c.is_whitespace())
                 .to_string();
-            constraints.activator_filter = Some(PlayerFilter::Opponent);
+            constraints.activator_filter = Some(activator);
             if remaining.is_empty() {
                 break 'parse_constraints;
             }

@@ -2385,23 +2385,30 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             modification,
             redirect_to: _,
             redirect_amount: _,
+            redirect_amount_dynamic,
             redirect_object_filter,
             recipient_object_filter,
             redirect_lifetime: _,
             mode: _,
-        } => [
-            source_filter,
-            redirect_object_filter,
-            recipient_object_filter,
-        ]
-        .into_iter()
-        .flatten()
-        .fold(
-            modification.as_ref().map_or(Axes::CONSERVATIVE, |m| {
-                Axes::CONSERVATIVE.or(scan_damage_modification(m, mode))
-            }),
-            |acc, f| acc.or(scan_target_filter(f, target_ctx, mode)),
-        ),
+        } => {
+            let acc = [
+                source_filter,
+                redirect_object_filter,
+                recipient_object_filter,
+            ]
+            .into_iter()
+            .flatten()
+            .fold(
+                modification.as_ref().map_or(Axes::CONSERVATIVE, |m| {
+                    Axes::CONSERVATIVE.or(scan_damage_modification(m, mode))
+                }),
+                |acc, f| acc.or(scan_target_filter(f, target_ctx, mode)),
+            );
+            match redirect_amount_dynamic {
+                Some(x) => acc.or(scan_quantity_expr(x, mode)),
+                None => acc,
+            }
+        }
         Effect::CreateDrawReplacement {
             replacement_effect, ..
         } => ability_definition_axes(replacement_effect, mode),
@@ -7039,6 +7046,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::IsCommander
         // CR 205.3m + CR 903.3: reads commander designation + the candidate's own
         // creature types — a board/object read, no player resource.
@@ -7278,6 +7286,7 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
         PlayerFilter::HighestSpeed => Axes::NONE,
         PlayerFilter::DesignationHolder { .. } => Axes::NONE,
         PlayerFilter::DieRollRankThisWay { .. } => Axes::NONE,
+        PlayerFilter::DealtDamageThisWay { .. } => Axes::NONE,
         PlayerFilter::ZoneChangedThisWay => Axes::NONE,
         PlayerFilter::PerformedActionThisWay {
             relation: _,
@@ -7391,7 +7400,9 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
             acc
         }
         PlayerFilter::ChosenPlayer { index: _ } => Axes::NONE,
-        PlayerFilter::ParentObjectTargetOwner | PlayerFilter::GrantingObjectCaster => Axes {
+        PlayerFilter::ParentObjectTargetOwner
+        | PlayerFilter::GrantingObjectCaster
+        | PlayerFilter::GrantingEffectController { .. } => Axes {
             event: true,
             sibling: SiblingReads::None,
             projected: false,
@@ -9839,6 +9850,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::CantLoseTheGame
         | StaticMode::ChoosesCombatDeclaration { .. }
         | StaticMode::LegendRuleDoesntApply
+        | StaticMode::StateBasedActionDoesntApply { .. }
         | StaticMode::SpeedCanIncreaseBeyondFour
         | StaticMode::DefilerCostReduction { .. }
         | StaticMode::SkipStep { .. }

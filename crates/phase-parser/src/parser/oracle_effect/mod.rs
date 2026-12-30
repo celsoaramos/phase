@@ -4135,6 +4135,210 @@ pub(super) fn propagate_guess_branch_condition_to_continuations(ability: &mut Ab
     }
 }
 
+/// CR 701.23a + CR 608.2d: "search your library and/or graveyard" (and the
+/// "graveyard, hand, and/or library" lists) leaves the searcher to announce, as
+/// the effect applies, which of the named zones they search. Searching the
+/// library is the election that changes the game (it is a library search, it
+/// makes "if you search your library this way, shuffle" true, and a library
+/// search can be prohibited), so the search becomes a choice between searching
+/// every named zone and searching them without the library. The searched zone
+/// sets come from the chain's own "and/or" search clauses (`elective`), in
+/// source order; a search whose zones are all searched ("your library and
+/// graveyard") is never in that list and stays as it is.
+#[inline(never)]
+pub(super) fn elect_searched_zones(ability: &mut AbilityDefinition, elective: &[Vec<Zone>]) {
+    fn zone_word(zone: Zone) -> &'static str {
+        match zone {
+            Zone::Library => "library",
+            Zone::Graveyard => "graveyard",
+            Zone::Hand => "hand",
+            _ => "zone",
+        }
+    }
+    fn describe(zones: &[Zone]) -> String {
+        let words: Vec<&str> = zones.iter().map(|zone| zone_word(*zone)).collect();
+        let list = match words.as_slice() {
+            [] => String::new(),
+            [only] => (*only).to_string(),
+            [first, second] => format!("{first} and {second}"),
+            [init @ .., last] => format!("{}, and {last}", init.join(", ")),
+        };
+        format!("Search your {list}")
+    }
+    fn visit(node: &mut AbilityDefinition, elective: &mut std::slice::Iter<'_, Vec<Zone>>) {
+        let elected = match node.effect.as_ref() {
+            Effect::SearchLibrary {
+                source_zones,
+                target_player: None,
+                ..
+            } if source_zones.len() >= 2 && source_zones.contains(&Zone::Library) => elective
+                .as_slice()
+                .first()
+                .is_some_and(|zones| zones == source_zones),
+            _ => false,
+        };
+        if elected {
+            elective.next();
+            let every = node.effect.as_ref().clone();
+            let mut without_library = every.clone();
+            if let Effect::SearchLibrary { source_zones, .. } = &mut without_library {
+                source_zones.retain(|zone| *zone != Zone::Library);
+            }
+            let branch = |effect: Effect| {
+                let description = match &effect {
+                    Effect::SearchLibrary { source_zones, .. } => describe(source_zones),
+                    _ => String::new(),
+                };
+                let mut def = AbilityDefinition::new(node.kind, effect);
+                def.description = Some(description);
+                def
+            };
+            let branches = vec![branch(every), branch(without_library)];
+            *node.effect = Effect::ChooseOneOf {
+                chooser: PlayerFilter::Controller,
+                branches,
+                kind: ChooseOneOfKind::Ordinary,
+            };
+        }
+        if let Some(sub) = node.sub_ability.as_deref_mut() {
+            visit(sub, elective);
+        }
+        if let Some(other) = node.else_ability.as_deref_mut() {
+            visit(other, elective);
+        }
+    }
+    if elective.is_empty() {
+        return;
+    }
+    visit(ability, &mut elective.iter());
+}
+
+/// CR 608.2c + CR 614.1a: "put those cards onto the battlefield instead of putting them
+/// into your hand" (The Five Doctors) replaces the earlier hand delivery it names, not
+/// the instruction printed just before it ("If you search your library this way,
+/// shuffle"). An override swaps with its parent node, so seat it directly under that
+/// delivery; the instructions in between keep their place after it and run either way.
+/// A plural "those cards" body restates the delivery's own objects, so it becomes the
+/// delivery's move of those found cards (CR 608.2c) with the override's destination.
+#[inline(never)]
+pub(super) fn seat_override_under_restated_hand_delivery(ability: &mut AbilityDefinition) {
+    fn is_zone_move(effect: &Effect) -> bool {
+        matches!(
+            effect,
+            Effect::ChangeZone { .. } | Effect::ChangeZoneAll { .. }
+        )
+    }
+    fn override_destination(node: &AbilityDefinition) -> Option<Zone> {
+        if !node
+            .condition
+            .as_ref()
+            .is_some_and(AbilityCondition::is_instead_override)
+        {
+            return None;
+        }
+        match node.effect.as_ref() {
+            Effect::ChangeZone { destination, .. } | Effect::ChangeZoneAll { destination, .. }
+                if *destination != Zone::Hand =>
+            {
+                Some(*destination)
+            }
+            _ => None,
+        }
+    }
+    let placeholder = AbilityDefinition::new(ability.kind, Effect::NoOp);
+    let mut spine = Vec::new();
+    let mut cursor = Some(Box::new(std::mem::replace(ability, placeholder)));
+    while let Some(mut node) = cursor {
+        cursor = node.sub_ability.take();
+        spine.push(*node);
+    }
+    // CR 608.2c: "reveal them, and put them into your hand" restates the search's
+    // own hand delivery as a second move of the same found cards. An override that
+    // replaces the hand delivery replaces the move that actually carries them, so
+    // the restatement folds into the delivery it repeats; left in place it would
+    // put the cards into the hand before the override moved them on.
+    if let Some(restated) = spine.windows(2).position(|pair| {
+        matches!(
+            pair[0].effect.as_ref(),
+            Effect::ChangeZone {
+                destination: Zone::Hand,
+                ..
+            }
+        ) && matches!(
+            pair[1].effect.as_ref(),
+            Effect::ChangeZone {
+                destination: Zone::Hand,
+                target: TargetFilter::TrackedSet { .. } | TargetFilter::ParentTarget,
+                ..
+            }
+        ) && pair[1].condition.is_none()
+    }) {
+        let restatement = restated + 1;
+        let names_override = spine.get(restatement + 1..).is_some_and(|later| {
+            later
+                .iter()
+                .find(|node| is_zone_move(&node.effect) || override_destination(node).is_some())
+                .is_some_and(|node| override_destination(node).is_some())
+        });
+        if names_override {
+            spine.remove(restatement);
+        }
+    }
+    let seat = spine.iter().enumerate().find_map(|(delivery, node)| {
+        if !matches!(
+            node.effect.as_ref(),
+            Effect::ChangeZone {
+                destination: Zone::Hand,
+                ..
+            }
+        ) {
+            return None;
+        }
+        let between = spine.get(delivery + 1..)?;
+        let offset = between.iter().position(|later| {
+            is_zone_move(&later.effect) || override_destination(later).is_some()
+        })?;
+        // Another move intervening ends the search; at offset 0 the override is
+        // already the delivery's child and only its body is restated.
+        override_destination(&between[offset])
+            .is_some()
+            .then_some((delivery, delivery + 1 + offset))
+    });
+    if let Some((delivery, found)) = seat {
+        let mut node = spine.remove(found);
+        if let (
+            Effect::ChangeZoneAll {
+                destination,
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            },
+            Effect::ChangeZone { .. },
+        ) = (node.effect.as_ref(), spine[delivery].effect.as_ref())
+        {
+            let destination = *destination;
+            let mut restated = spine[delivery].effect.as_ref().clone();
+            if let Effect::ChangeZone {
+                destination: moved_to,
+                target,
+                ..
+            } = &mut restated
+            {
+                *moved_to = destination;
+                // The found cards the delivery was about to move.
+                *target = TargetFilter::ParentTarget;
+            }
+            node.effect = Box::new(restated);
+        }
+        spine.insert(delivery + 1, node);
+    }
+    let mut rebuilt: Option<Box<AbilityDefinition>> = None;
+    while let Some(mut node) = spine.pop() {
+        node.sub_ability = rebuilt;
+        rebuilt = Some(Box::new(node));
+    }
+    *ability = *rebuilt.expect("the spine holds at least the root");
+}
+
 /// CR 701.23a + CR 608.2c: a gated search skips its continuation steps when its
 /// condition is false, and the delivery and "then shuffle" that follow a search
 /// complete that one search instruction. Gating them on the SAME condition again
@@ -8066,6 +8270,27 @@ fn try_parse_token_controller_redirect(lower: &str) -> Option<Effect> {
     })
 }
 
+/// CR 614.1a + CR 115.1 + CR 608.2b: "the next time damage would be dealt to
+/// target creature this turn, `<effect>` instead" (Kill-Suit Cultist) and
+/// "the next time target land would be destroyed this turn, …" (Pyramids). The
+/// target is declared by a `TargetOnly` head and the one-shot shield is
+/// installed on it by a `ParentTarget` rider, so an illegal target at
+/// resolution installs nothing.
+#[inline(never)]
+fn try_parse_next_time_target_event_substitute(lower: &str) -> Option<ParsedEffectClause> {
+    let (target, replacement) =
+        crate::parser::oracle_replacement::parse_oneshot_next_time_target_event_substitute(lower)?;
+    let mut clause = parsed_clause(Effect::TargetOnly { target });
+    clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::AddTargetReplacement {
+            replacement: Box::new(replacement),
+            target: TargetFilter::ParentTarget,
+        },
+    )));
+    Some(clause)
+}
+
 fn try_parse_next_time_source_damage_replacement(lower: &str) -> Option<Effect> {
     let (rest, _) = tag::<_, _, OracleError<'_>>("the next time ")
         .parse(lower)
@@ -10804,6 +11029,12 @@ fn try_parse_cant_cast_spells_effect(
     let (scope_tp, expiry, duration) = strip_temporary_restriction_duration_prefix(tp);
 
     let (affected_players, predicate) = nom_on_lower(scope_tp.original, scope_tp.lower, |input| {
+        // CR 120.1 + CR 608.2c + CR 109.5: "players dealt damage this way" —
+        // the chunk's player scope iterates those players, so the prohibition
+        // binds each one in turn.
+        if let Ok((rest, _)) = lower::parse_dealt_damage_this_way_players(input) {
+            return Ok((rest, RestrictionPlayerScope::ScopedPlayer));
+        }
         let scope = alt((
             value(
                 RestrictionPlayerScope::OpponentsOfSourceController,
@@ -18884,6 +19115,9 @@ fn parse_effect_clause_inner_with_damage_context(
     if let Some(effect) = try_parse_next_time_source_damage_replacement(&lower) {
         return parsed_clause(effect);
     }
+    if let Some(clause) = try_parse_next_time_target_event_substitute(&lower) {
+        return clause;
+    }
     if let Some(effect) = try_parse_leave_battlefield_exile_replacement(&lower) {
         return parsed_clause(effect);
     }
@@ -23685,14 +23919,16 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
 /// "this way" player filters read transient ledgers that a shared-tail
 /// conjunct itself appends to (a Draw conjunct adds its player to
 /// `PerformedActionThisWay(Draw)`; a Mill's zone changes feed
-/// `ZoneChangedThisWay` / `TrackedSetPossessor`; the vote ledger is chain-local
-/// too), so the count would grow between conjuncts (CR 608.2c + CR 608.2h).
+/// `ZoneChangedThisWay` / `TrackedSetPossessor`; a damage conjunct feeds
+/// `DealtDamageThisWay`; the vote ledger is chain-local too), so the count
+/// would grow between conjuncts (CR 608.2c + CR 608.2h).
 /// Exhaustive on purpose, like the quantity classifier.
 fn player_filter_reads_chain_local_result(filter: &PlayerFilter) -> bool {
     match filter {
         PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::TrackedSetPossessor { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::VotedFor { .. } => true,
         PlayerFilter::AllExcept { exclude, .. } => player_filter_reads_chain_local_result(exclude),
         PlayerFilter::SourceChosenPlayers { except } => except
@@ -23734,7 +23970,8 @@ fn player_filter_reads_chain_local_result(filter: &PlayerFilter) -> bool {
         | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::VotedRelativeToController { .. }
-        | PlayerFilter::GrantingObjectCaster => false,
+        | PlayerFilter::GrantingObjectCaster
+        | PlayerFilter::GrantingEffectController { .. } => false,
     }
 }
 
@@ -59883,50 +60120,90 @@ pub(crate) fn rewrite_player_quantity_refs_to_source_chosen(def: &mut AbilityDef
     }
 }
 
-pub(crate) fn rewrite_event_player_quantity_refs_to_scoped(def: &mut AbilityDefinition) {
-    use crate::types::ability::{CountBinding, CountScope, PlayerScope, QuantityRef, ZoneRef};
-
-    fn rewrite_ref(qty: &mut QuantityRef) {
-        match qty {
-            QuantityRef::LifeTotal { player }
-            | QuantityRef::HandSize { player }
-            | QuantityRef::LifeLost { player, .. }
-            | QuantityRef::LifeGainedThisTurn { player }
-            | QuantityRef::PartySize { player }
-                if *player == PlayerScope::Target =>
-            {
-                *player = PlayerScope::ScopedPlayer;
-            }
-            // CR 115.1 + CR 601.2c: rebind only anaphoric counts ("their …").
-            // An explicit "target player's/opponent's …" count declares its
-            // own announcement and must survive for the slot machinery.
-            QuantityRef::TargetZoneCardCount { zone, binding, .. }
-                if *binding == CountBinding::Anaphoric =>
-            {
-                match zone {
-                    ZoneRef::Hand => {
-                        *qty = QuantityRef::HandSize {
-                            player: PlayerScope::ScopedPlayer,
-                        }
-                    }
-                    ZoneRef::Library | ZoneRef::Graveyard => {
-                        *qty = QuantityRef::ZoneCardCount {
-                            zone: zone.clone(),
-                            card_types: Vec::new(),
-                            scope: CountScope::ScopedPlayer,
-                            filter: None,
-                        };
-                    }
-                    // No scoped-player equivalent for exile counts; leave as-is.
-                    ZoneRef::Exile => {}
-                }
-            }
-            _ => {}
-        }
+/// CR 119.3 + CR 608.2c: a life loss whose recipient is a player named by
+/// context rather than by a target — "its owner loses half their life"
+/// (Personal Incarnation), "its controller …", "that player …", "defending
+/// player …" — reads its "their" possessive as that same recipient. The generic
+/// possessive parser emits the targeting reading (`PlayerScope::Target`), which
+/// finds no player target here and resolves to 0; rebind it to
+/// `PlayerScope::ScopedPlayer`, which the life-loss resolver binds to the
+/// recipient (`effects::life::loss_amount`).
+pub(crate) fn bind_life_loss_possessive_to_recipient(def: &mut AbilityDefinition) {
+    if let Effect::LoseLife {
+        amount,
+        target:
+            Some(
+                TargetFilter::ParentTargetOwner
+                | TargetFilter::ParentTargetController
+                | TargetFilter::TriggeringPlayer
+                | TargetFilter::DefendingPlayer { .. },
+            ),
+    } = &mut *def.effect
+    {
+        each_quantity_ref_mut(amount, &mut rebind_anaphoric_player_ref_to_scoped);
     }
+    if let Effect::CreateDelayedTrigger {
+        effect: delayed, ..
+    } = &mut *def.effect
+    {
+        bind_life_loss_possessive_to_recipient(delayed);
+    }
+    if let Some(sub) = def.sub_ability.as_mut() {
+        bind_life_loss_possessive_to_recipient(sub);
+    }
+    if let Some(else_branch) = def.else_ability.as_mut() {
+        bind_life_loss_possessive_to_recipient(else_branch);
+    }
+    for mode_ability in &mut def.mode_abilities {
+        bind_life_loss_possessive_to_recipient(mode_ability);
+    }
+}
 
+/// CR 608.2c: rebind an anaphoric player quantity ("their life", "their
+/// hand") from the targeting reading to the scoped player.
+fn rebind_anaphoric_player_ref_to_scoped(qty: &mut QuantityRef) {
+    use crate::types::ability::{CountBinding, CountScope, PlayerScope, ZoneRef};
+    match qty {
+        QuantityRef::LifeTotal { player }
+        | QuantityRef::HandSize { player }
+        | QuantityRef::LifeLost { player, .. }
+        | QuantityRef::LifeGainedThisTurn { player }
+        | QuantityRef::PartySize { player }
+            if *player == PlayerScope::Target =>
+        {
+            *player = PlayerScope::ScopedPlayer;
+        }
+        // CR 115.1 + CR 601.2c: rebind only anaphoric counts ("their …").
+        // An explicit "target player's/opponent's …" count declares its
+        // own announcement and must survive for the slot machinery.
+        QuantityRef::TargetZoneCardCount { zone, binding, .. }
+            if *binding == CountBinding::Anaphoric =>
+        {
+            match zone {
+                ZoneRef::Hand => {
+                    *qty = QuantityRef::HandSize {
+                        player: PlayerScope::ScopedPlayer,
+                    }
+                }
+                ZoneRef::Library | ZoneRef::Graveyard => {
+                    *qty = QuantityRef::ZoneCardCount {
+                        zone: zone.clone(),
+                        card_types: Vec::new(),
+                        scope: CountScope::ScopedPlayer,
+                        filter: None,
+                    };
+                }
+                // No scoped-player equivalent for exile counts; leave as-is.
+                ZoneRef::Exile => {}
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn rewrite_event_player_quantity_refs_to_scoped(def: &mut AbilityDefinition) {
     each_quantity_expr_mut(&mut def.effect, &mut |expr| {
-        each_quantity_ref_mut(expr, &mut rewrite_ref)
+        each_quantity_ref_mut(expr, &mut rebind_anaphoric_player_ref_to_scoped)
     });
     if let Some(sub) = def.sub_ability.as_mut() {
         rewrite_event_player_quantity_refs_to_scoped(sub);
@@ -62657,6 +62934,10 @@ fn try_parse_repeat_process_directive(
             let (card_type, rest) = strip_card_type_conditional(text);
             if card_type.is_some() {
                 (card_type, rest)
+            } else if let Some((moved, rest)) =
+                conditions::parse_if_moved_card_mana_value_conditional(text)
+            {
+                (Some(moved), rest)
             } else {
                 let (milled, rest) = strip_milled_shared_quality_conditional(text);
                 if milled.is_some() {
@@ -66103,8 +66384,15 @@ fn adjacent_search_result_owners(
             return None;
         }
         prefix
-    } else if required_reveal.is_some() {
-        return None;
+    } else if let Some(number) = required_reveal {
+        // CR 701.20a + CR 608.2c: the reveal may be the last item of the search's
+        // own sentence ("Search … for up to five Doctor cards, reveal them, and put
+        // them into your hand" — The Five Doctors), folded into the search clause.
+        let fragment = last.source.fragment()?;
+        if sequence::trailing_search_reveal_number(&fragment.to_ascii_lowercase()) != Some(number) {
+            return None;
+        }
+        clauses
     } else {
         clauses
     };
@@ -66829,6 +67117,53 @@ fn attach_outcome_repeat_directive(
     }
     tail.sub_ability = Some(Box::new(directive));
     true
+}
+
+/// CR 608.2c + CR 701.20e: "Otherwise, put the rest <zone>" after a gated "put
+/// the rest" ("Then if you control nine or more Gates, put the rest into your
+/// hand. Otherwise, put the rest on the bottom of your library in a random
+/// order.") names the same unkept pile, so the alternative is the same pile move
+/// to its own zone. Read through the look's own rest grammar; a standalone parse
+/// would lose the pile and its order.
+#[inline(never)]
+fn gated_rest_otherwise_def(
+    clauses: &[ClauseIr],
+    else_text: &str,
+    kind: AbilityKind,
+    ctx: &mut ParseContext,
+) -> Option<AbilityDefinition> {
+    let gated = clauses
+        .iter()
+        .rev()
+        .find(|clause| clause.condition.is_some())?;
+    if !matches!(
+        gated.disposition.followup(),
+        Some(ContinuationAst::PutRest { .. })
+    ) {
+        return None;
+    }
+    let dig = clauses
+        .iter()
+        .rev()
+        .find(|clause| matches!(clause.parsed.effect, Effect::Dig { .. }))?;
+    // The same rule as the gate itself: a condition the look carries too is the
+    // sentence's, not a gate of the rest.
+    if dig.condition == gated.condition {
+        return None;
+    }
+    let Some(ContinuationAst::PutRest {
+        destination,
+        reorder_all: false,
+        rest_order,
+        complement_of_put: None,
+        rest_library_position,
+    }) = sequence::parse_followup_continuation_ast(else_text, &dig.parsed.effect, ctx)
+    else {
+        return None;
+    };
+    let effect =
+        sequence::dig_rest_pile_move(destination, rest_order, rest_library_position.as_deref())?;
+    Some(AbilityDefinition::new(kind, effect))
 }
 
 /// CR 608.2c: the chain-root loop of a process whose "repeat this process"
@@ -68944,16 +69279,17 @@ fn parse_effect_chain_ir_body(
             if else_inherits_parent && ctx.object_pronoun_ref.is_none() {
                 ctx.object_pronoun_ref = Some(TargetFilter::ParentTarget);
             }
-            let mut else_def = {
-                let ir = parse_effect_chain_ir_with_damage_context(
-                    else_text,
-                    kind,
-                    ctx,
-                    0,
-                    Some(damage_context),
-                );
-                lower_effect_chain_ir(&ir)
-            };
+            let mut else_def = gated_rest_otherwise_def(builder.clauses(), else_text, kind, ctx)
+                .unwrap_or_else(|| {
+                    let ir = parse_effect_chain_ir_with_damage_context(
+                        else_text,
+                        kind,
+                        ctx,
+                        0,
+                        Some(damage_context),
+                    );
+                    lower_effect_chain_ir(&ir)
+                });
             ctx.object_pronoun_ref = saved_object_pronoun_ref;
             ctx.parent_target_available = saved_parent_target_available;
             // CR 611.2a + CR 400.7: an else that returns an object then animates it
@@ -69327,6 +69663,29 @@ fn parse_effect_chain_ir_body(
         {
             match outcome {
                 RepeatProcessOutcome::Continuation(continuation) => {
+                    // CR 608.2c: instructions printed after the directive are
+                    // not part of the process: they run once, after its last
+                    // pass. The structural directive node marks where the
+                    // process ends; the root keeps the process's own predicate.
+                    if matches!(
+                        continuation,
+                        crate::types::ability::RepeatContinuation::WhileCondition { .. }
+                    ) && chunk_idx + 1 < chunks.len()
+                    {
+                        builder
+                            .clause(
+                                normalized_text,
+                                parsed_clause(Effect::RuntimeHandled {
+                                    handler: crate::types::ability::RuntimeHandler::RepeatProcess,
+                                }),
+                                chunk.boundary_after,
+                                ClauseDisposition::Emit {
+                                    followup: None,
+                                    intrinsic: None,
+                                },
+                            )
+                            .push();
+                    }
                     pending_repeat_until = Some(continuation);
                 }
                 // CR 608.2c: "repeat this process <q> more times" is a
@@ -71296,6 +71655,8 @@ fn parse_effect_chain_ir_body(
                         .zip(strip_those_players_subject(&text))
                 {
                     (Some(population), stripped, true)
+                } else if let Some(scope) = lower::dealt_damage_this_way_prohibition_scope(&text) {
+                    (Some(scope), text, false)
                 } else {
                     let subject_worded = nom_on_lower(&text, &text.to_lowercase(), |i| {
                         value((), tag("each ")).parse(i)

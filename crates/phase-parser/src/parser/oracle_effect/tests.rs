@@ -21170,8 +21170,17 @@ fn hunger_tide_rises_chapter_iv_sacrifice_search_put_chain() {
     let search = def
         .sub_ability
         .as_deref()
-        .expect("Sacrifice should chain SearchLibrary");
-    match &*search.effect {
+        .expect("Sacrifice should chain the search");
+    // CR 608.2d: "library and/or graveyard" is the searcher's zone election —
+    // every named zone, or the graveyard alone.
+    let Effect::ChooseOneOf { branches, .. } = &*search.effect else {
+        panic!("expected the zone election, got {:?}", search.effect);
+    };
+    assert!(matches!(
+        &*branches[1].effect,
+        Effect::SearchLibrary { source_zones, .. } if *source_zones == vec![Zone::Graveyard]
+    ));
+    match &*branches[0].effect {
         Effect::SearchLibrary {
             source_zones,
             filter,
@@ -84950,6 +84959,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -84997,6 +85007,7 @@ fn player_filter_has_chosen_color(pf: &PlayerFilter) -> bool {
         | PlayerFilter::HighestSpeed
         | PlayerFilter::DesignationHolder { .. }
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
@@ -85016,7 +85027,8 @@ fn player_filter_has_chosen_color(pf: &PlayerFilter) -> bool {
         | PlayerFilter::TargetPlayer
         | PlayerFilter::ScopedPlayer
         | PlayerFilter::DeclaredPlayers { .. }
-        | PlayerFilter::GrantingObjectCaster => false,
+        | PlayerFilter::GrantingObjectCaster
+        | PlayerFilter::GrantingEffectController { .. } => false,
     }
 }
 
@@ -96758,6 +96770,7 @@ fn chain_reader_walk_finds_population_family_readers() {
             modification: None,
             redirect_to: Some(crate::types::ability::DamageRedirectTarget::ChosenTarget),
             redirect_amount: None,
+            redirect_amount_dynamic: None,
             redirect_object_filter: None,
             recipient_object_filter: None,
             redirect_lifetime: Default::default(),
@@ -119952,6 +119965,63 @@ fn if_you_search_your_library_this_way_shuffle_is_gated() {
     );
 }
 
+/// CR 701.23a + CR 608.2d: an "and/or" zone list is the searcher's election, announced as the effect
+/// applies: the search becomes a choice between every named zone and the same zones without the library,
+/// and the delivery and the gated shuffle stay after it. A list joined by "and" names zones that are all
+/// searched (control), and so does a single zone.
+#[test]
+fn and_or_zone_list_is_a_zone_election() {
+    let elected = [
+        (
+            "Search your library and/or graveyard for a card named Mu Yanling, reveal it, and put it into your hand. If you search your library this way, shuffle.",
+            vec![Zone::Graveyard, Zone::Library],
+            vec![Zone::Graveyard],
+        ),
+        (
+            "You may search your graveyard, hand, and/or library for an Aura card and put it onto the battlefield attached to ~. If you search your library this way, shuffle.",
+            vec![Zone::Graveyard, Zone::Hand, Zone::Library],
+            vec![Zone::Graveyard, Zone::Hand],
+        ),
+    ];
+    for (text, every, without_library) in elected {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::ChooseOneOf {
+            branches, chooser, ..
+        } = &*def.effect
+        else {
+            panic!("{text}: expected the zone election, got {:?}", def.effect);
+        };
+        assert_eq!(*chooser, crate::types::ability::PlayerFilter::Controller);
+        let zones: Vec<_> = branches
+            .iter()
+            .map(|branch| match &*branch.effect {
+                Effect::SearchLibrary { source_zones, .. } => source_zones.clone(),
+                other => panic!("{text}: branch is not a search: {other:?}"),
+            })
+            .collect();
+        assert_eq!(zones, vec![every, without_library], "{text}");
+        assert!(branches.iter().all(|branch| branch.sub_ability.is_none()));
+        let delivery = def.sub_ability.as_deref().expect("the delivery follows");
+        assert!(
+            matches!(&*delivery.effect, Effect::ChangeZone { .. }),
+            "{text}: {:?}",
+            delivery.effect
+        );
+    }
+    for text in [
+        // A printed "and" list: both zones are searched.
+        "Search your library and graveyard for a card named Nissa, Nature's Artisan, reveal it, put it into your hand, then shuffle.",
+        "Search your library for a card, put it into your hand, then shuffle.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        assert!(
+            matches!(&*def.effect, Effect::SearchLibrary { .. }),
+            "{text}: every named zone is searched: {:?}",
+            def.effect
+        );
+    }
+}
+
 /// The guard is the controller's own library search only: another reading keeps its prior parse (no gate on
 /// the shuffle), so the rung does not widen to any "... this way" text.
 #[test]
@@ -130148,4 +130218,75 @@ fn reveal_a_card_in_your_hand_then_put_it_if_same_name_as_a_permanent() {
         "{:?}",
         sub.condition
     );
+}
+
+/// CR 120.6: "remove all damage [marked] on/from <object>" is the one-shot
+/// removal of marked damage, read for a declared target and an anaphor; an
+/// unrecognized object declines to the generic gap.
+#[test]
+fn remove_all_damage_reads_its_object() {
+    let def = parse_effect_chain(
+        "Remove all damage marked on target creature.",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(
+        &*def.effect,
+        Effect::RemoveAllDamage {
+            target: TargetFilter::Typed(_)
+        }
+    ));
+    let def = parse_effect_chain("remove all damage from it", AbilityKind::Spell);
+    assert_eq!(
+        *def.effect,
+        Effect::RemoveAllDamage {
+            target: TargetFilter::ParentTarget
+        }
+    );
+    let def = parse_effect_chain(
+        "remove all damage marked on the frobnicated thing",
+        AbilityKind::Spell,
+    );
+    assert!(!matches!(&*def.effect, Effect::RemoveAllDamage { .. }));
+}
+
+/// CR 401.4 + CR 701.20e: "put all but N of them on the bottom of your library
+/// in a random order" after a look keeps N cards on top and routes the rest to
+/// the bottom in a random order; the plain "the rest on the bottom" form keeps
+/// its own reading.
+#[test]
+fn put_all_but_n_on_the_bottom_reorders_the_looked_at_cards() {
+    let def = parse_effect_chain(
+        "Look at the top X cards of your library, put all but one of them on the bottom of your library in a random order, then draw a card.",
+        AbilityKind::Spell,
+    );
+    let Effect::Dig {
+        destination,
+        keep_count,
+        rest_destination,
+        rest_order,
+        ..
+    } = &*def.effect
+    else {
+        panic!("expected a Dig, got {:?}", def.effect);
+    };
+    assert_eq!(*destination, Some(Zone::Library));
+    assert_eq!(*keep_count, Some(1));
+    assert_eq!(*rest_destination, Some(Zone::Library));
+    assert_eq!(*rest_order, crate::types::ability::DigRestOrder::Random);
+    assert!(matches!(
+        def.sub_ability.as_deref().map(|s| s.effect.as_ref()),
+        Some(Effect::Draw { .. })
+    ));
+    let def = parse_effect_chain(
+        "Look at the top three cards of your library, put all but two of them on the bottom of your library.",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(
+        &*def.effect,
+        Effect::Dig {
+            keep_count: Some(2),
+            rest_order: crate::types::ability::DigRestOrder::Preserve,
+            ..
+        }
+    ));
 }

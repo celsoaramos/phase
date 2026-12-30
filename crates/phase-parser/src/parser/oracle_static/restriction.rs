@@ -68,6 +68,42 @@ pub(crate) fn parse_cast_and_activate_only_during(
     ])
 }
 
+/// CR 101.1 + CR 704.5: "<permanents> aren't put into their owners' graveyards
+/// for having 0 loyalty" (Sanctum Lurker) / "<permanent> isn't put into its
+/// owner's graveyard for having 0 loyalty" — the affected permanents are exempt
+/// from that state-based action (CR 704.5i). The subject is any continuous
+/// static subject ("Planeswalkers you control"); the reason clause names the
+/// action, one arm per exemptible action.
+pub(crate) fn parse_state_based_action_exemption(
+    tp: &TextPair<'_>,
+    text: &str,
+) -> Option<StaticDefinition> {
+    use crate::types::statics::StateBasedAction;
+    let lower = tp.lower.trim_end().trim_end_matches('.');
+    let (offset, action, rest) = nom_primitives::scan_at_word_boundaries_with_offset(lower, |i| {
+        preceded(
+            alt((
+                tag("aren't put into their owners' graveyards"),
+                tag("isn't put into its owner's graveyard"),
+            )),
+            preceded(
+                tag(" for having "),
+                value(StateBasedAction::ZeroLoyalty, tag("0 loyalty")),
+            ),
+        )
+        .parse(i)
+    })?;
+    if !rest.trim().is_empty() || offset == 0 {
+        return None;
+    }
+    let affected = parse_continuous_subject_filter(&tp.original[..offset])?;
+    Some(
+        StaticDefinition::new(StaticMode::StateBasedActionDoesntApply { action })
+            .affected(affected)
+            .description(text.to_string()),
+    )
+}
+
 /// CR 704.5j: Parse a "the \"legend rule\" doesn't apply [to <scope> you control]"
 /// static-ability line into a `LegendRuleDoesntApply` definition.
 ///
@@ -4983,6 +5019,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander

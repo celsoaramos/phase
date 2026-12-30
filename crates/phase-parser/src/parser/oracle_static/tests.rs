@@ -49469,3 +49469,34 @@ fn forced_attack_on_the_attached_hosts_controller_is_granted_to_the_class() {
     assert_eq!(own.affected, Some(TargetFilter::SelfRef));
     assert!(matches!(own.mode, StaticMode::MustAttackDefender { .. }));
 }
+
+/// CR 109.5 + CR 602.2: "Only you may activate this ability." after the closing
+/// quote names the granting effect's controller as the granted ability's sole
+/// activator (Martyrdom). Without the sentence the default CR 602.2 permission
+/// stands, and a sentence naming something else after it is not read as one.
+#[test]
+fn quoted_grant_reads_only_you_may_activate_as_the_granting_effect_controller() {
+    fn activator(text: &str) -> Option<PlayerFilter> {
+        let modifications = parse_quoted_ability_modifications(text);
+        let [ContinuousModification::GrantAbility { definition }] = modifications.as_slice() else {
+            panic!("expected one granted ability, got {modifications:?}");
+        };
+        definition.activator_filter.clone()
+    }
+    let grant = "gain \"{T}: You gain 1 life.\"";
+    assert_eq!(
+        activator(&format!("{grant} Only you may activate this ability.")),
+        Some(PlayerFilter::GrantingEffectController { player: None })
+    );
+    assert_eq!(
+        activator(&format!("{grant} only you may activate this ability")),
+        Some(PlayerFilter::GrantingEffectController { player: None })
+    );
+    assert_eq!(activator(grant), None);
+    assert_eq!(
+        activator(&format!(
+            "{grant} Only you may activate this ability and draw a card."
+        )),
+        None
+    );
+}

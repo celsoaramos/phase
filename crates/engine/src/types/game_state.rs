@@ -5035,6 +5035,28 @@ pub struct RepeatProcessRequest {
     pub source_id: ObjectId,
 }
 
+/// CR 608.2c: the populations a repeated process published, pass by pass,
+/// while the instructions printed after its "repeat this process" directive
+/// wait for the process to end ("…, repeat this process. ~ deals 1 damage to
+/// you for each card put into your hand this way", Demonlord Belzenlok). Those
+/// instructions run once, after the last pass, and their "this way" names
+/// everything the whole process did, so the passes' populations are united
+/// when it ends. `source_id` is the process's own source, as in
+/// [`RepeatProcessRequest`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RepeatedProcessPasses {
+    pub source_id: ObjectId,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passes: Vec<TrackedSetId>,
+    /// The player actions the passes performed, for the waiting instructions'
+    /// "if you search your library this way" (Claim Jumper).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<(PlayerId, PlayerActionKind)>,
+    /// The instructions printed after the directive, kept aside until the
+    /// process ends.
+    pub tail: Box<ResolvedAbility>,
+}
+
 /// One battlefield member announced by a logical zone-change action.
 ///
 /// Membership is captured before the first delivery and is never inferred from
@@ -36536,6 +36558,14 @@ declare_game_state! {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repeat_process_requested: Option<RepeatProcessRequest>,
 
+    /// CR 608.2c: the passes of a repeated process whose directive is followed
+    /// by instructions that run once it ends (see [`RepeatedProcessPasses`]).
+    /// Set when such a process starts and taken when it ends. Resolution-scoped
+    /// control flow like `repeat_process_requested`: not part of `PartialEq`,
+    /// and serialized only while set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeated_process: Option<Box<RepeatedProcessPasses>>,
+
     /// CR 101.4 + CR 608.2c: Per-player `ChooseFromZone { EachPlayer }`
     /// iteration paused by the current player's interactive choice. Drained
     /// alongside the vote-ballot frame, before the ability-continuation frame
@@ -36999,6 +37029,18 @@ declare_game_state! {
     /// its resolution.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub die_rolls_this_way: Option<Box<Vec<PlayerDieResult>>>,
+
+    /// CR 120.1 + CR 608.2c: where the current top-level resolution's damage
+    /// begins in `damage_dealt_this_turn` — the records from this index on were
+    /// dealt "this way" ("players dealt damage this way", Aurelia's Fury). Set
+    /// where the top-level chain starts, like `player_actions_this_way`; the
+    /// turn's damage history only grows until the turn ends, so the index stays
+    /// valid for the whole resolution. Read only while a resolution runs, so it
+    /// is not part of the game position: INTENTIONALLY omitted from
+    /// `impl PartialEq for GameState` (CR 104.4b — it follows the length of the
+    /// damage history, an accumulator the loop projection strips).
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub damage_this_way_from: usize,
 
     /// CR 608.2c: Numeric result from the preceding effect in a sub_ability chain.
     /// Set after resolve_effect for effects producing a numeric result (life loss,
@@ -47076,6 +47118,14 @@ impl GameState {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// CR 120.1 + CR 608.2c: the damage dealt during the current top-level
+    /// resolution, oldest first.
+    pub fn damage_records_this_way(&self) -> impl Iterator<Item = &DamageRecord> {
+        self.damage_dealt_this_turn
+            .iter()
+            .skip(self.damage_this_way_from)
+    }
+
     /// CR 706.4: record one surviving die result and its roller.
     pub(crate) fn record_die_roll_this_way(&mut self, player: PlayerId, result: i32) {
         self.die_rolls_this_way
@@ -47742,6 +47792,7 @@ impl GameState {
             leaving_game_departure: None,
             resolution_coin_flip: None,
             repeat_process_requested: None,
+            repeated_process: None,
             pending_player_scope_sacrifice_choice: None,
             pending_player_scope_choice: None,
             pending_cleanup_discards: None,
@@ -47801,6 +47852,7 @@ impl GameState {
             player_actions_this_way: HashSet::new(),
             settled_discards_this_way: None,
             die_rolls_this_way: None,
+            damage_this_way_from: 0,
             last_effect_amount: None,
             last_effect_excess_amount: None,
             die_result_this_resolution: None,
@@ -52133,6 +52185,7 @@ impl GameState {
             leaving_game_departure: _,
             resolution_coin_flip: _,
             repeat_process_requested: _,
+            repeated_process: _,
             un_actions: _,
             replacement_auto_choices: _,
             replacement_auto_choice_tail: _,
@@ -52169,6 +52222,7 @@ impl GameState {
             player_actions_this_way: _,
             settled_discards_this_way: _,
             die_rolls_this_way: _,
+            damage_this_way_from: _,
             last_effect_amount: _,
             last_effect_excess_amount: _,
             die_result_this_resolution: _,
@@ -53839,6 +53893,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         leaving_game_departure: _,
         resolution_coin_flip: _,
         repeat_process_requested: _,
+        repeated_process: _,
         may_trigger_auto_choices: _,
         un_actions: _,
         replacement_auto_choices: _,
@@ -53876,6 +53931,9 @@ fn _gamestate_partition_is_total(s: &GameState) {
         player_actions_this_way: _,
         settled_discards_this_way: _,
         die_rolls_this_way: _,
+        // EXCLUDED from `impl PartialEq for GameState`: a resolution-scoped index into
+        // the damage history, read only while a resolution runs.
+        damage_this_way_from: _,
         last_effect_amount: _,
         last_effect_excess_amount: _,
         die_result_this_resolution: _,
