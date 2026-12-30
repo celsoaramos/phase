@@ -34884,7 +34884,10 @@ fn try_split_targeted_compound(text: &str, ctx: &mut ParseContext) -> Option<Par
     // trigger subject, so no CR 608.2k `TriggeringSource` binding reaches this
     // point; a typed primary referent is pinned to `ParentTarget` above instead,
     // unless the continuation holds a block-history clause (see the pin's guard).
-    if uses_parent_target_reference && !ctx_has_typed_trigger_subject(ctx) {
+    if uses_parent_target_reference
+        && !ctx_has_typed_trigger_subject(ctx)
+        && !this_way_relative_owns_the_anaphor(&sub_lower, &sub_clause.effect)
+    {
         // CR 608.2c: same fail-closed refusal as the chunk-loop arms —
         // see `anaphor_rewrite_would_drop_this_way_binding`.
         if anaphor_rewrite_would_drop_this_way_binding(&sub_lower, &sub_clause.effect) {
@@ -37513,7 +37516,10 @@ fn try_split_damage_compound_with_damage_context(
     // CR 608.2k carve-out (issue #319): preserve TriggeringSource bindings
     // produced by `resolve_pronoun_target` in typed-trigger-subject context.
     let sub_lower = sub_text.to_lowercase();
-    if has_anaphoric_reference(&sub_lower) && !ctx_has_typed_trigger_subject(ctx) {
+    if has_anaphoric_reference(&sub_lower)
+        && !ctx_has_typed_trigger_subject(ctx)
+        && !this_way_relative_owns_the_anaphor(&sub_lower, &sub_clause.effect)
+    {
         // CR 608.2c: same fail-closed refusal as the chunk-loop arms —
         // see `anaphor_rewrite_would_drop_this_way_binding`.
         if anaphor_rewrite_would_drop_this_way_binding(&sub_lower, &sub_clause.effect) {
@@ -40196,6 +40202,37 @@ fn anaphor_is_the_entry_attach_host(clause: &ParsedEffectClause) -> bool {
 /// targets instead of the produced objects, so callers refuse the clause
 /// instead of rewriting. An anaphor that only names the entry host of the
 /// clause's own Attach (`anaphor_is_the_entry_attach_host`) is never rewritten.
+/// CR 608.2c: True when the clause's only object anaphor is the one inside its
+/// own "that had … put on it this way" relative clause ("double the number of
+/// +1/+1 counters on each creature that had a +1/+1 counter put on it this way"
+/// — Fangs of Kalonia), and its target is the tracked set that relative clause
+/// names. That "it" is the relative clause's own subject, already bound by the
+/// set, so there is nothing for the parent-target rewriter to bind.
+fn this_way_relative_owns_the_anaphor(text_lower: &str, effect: &Effect) -> bool {
+    if !effect
+        .target_filter()
+        .is_some_and(TargetFilter::references_tracked_set)
+    {
+        return false;
+    }
+    let Some((offset, (), rest)) =
+        nom_primitives::scan_at_word_boundaries_with_offset(text_lower, |i| {
+            value(
+                (),
+                (
+                    tag("put on "),
+                    alt((tag("it"), tag("them"))),
+                    tag(" this way"),
+                ),
+            )
+            .parse(i)
+        })
+    else {
+        return false;
+    };
+    !has_anaphoric_reference(&text_lower[..offset]) && !has_anaphoric_reference(rest)
+}
+
 fn anaphor_rewrite_would_drop_this_way_binding(text_lower: &str, effect: &Effect) -> bool {
     scan_contains_phrase(text_lower, "this way")
         && effect
@@ -41626,6 +41663,61 @@ fn this_way_demonstrative_amount_keeps_declared_recipient(
         return false;
     }
     let Some(Some(recipient)) = self_named_damage_recipient_segment(lower) else {
+        return false;
+    };
+    !has_anaphoric_reference(recipient)
+        && nom_target::parse_declared_target_prefix(recipient).is_ok()
+}
+
+/// CR 601.2c + CR 702.33d: a paid-cost gate ("If this spell was kicked, it
+/// deals 5 damage to target player or planeswalker" — Unstable Footing; "…, it
+/// deals damage equal to that permanent's mana value to target creature" —
+/// Orim's Thunder) names the source itself, so the gated clause's "it" is the
+/// source that deals the damage, and the target the clause declares is one the
+/// spell requires only when that cost was paid, never the earlier instruction's
+/// target. An anaphor in the amount reads the earlier object and does not name
+/// the recipient. Returns whether the clause keeps its declared recipient, so
+/// the caller skips the parent-target rewrite.
+fn paid_cost_gate_subject_keeps_declared_recipient(
+    condition: Option<&AbilityCondition>,
+    effect: &Effect,
+    lower: &str,
+) -> bool {
+    if !matches!(
+        condition,
+        Some(
+            AbilityCondition::AdditionalCostPaid { .. }
+                | AbilityCondition::AdditionalCostPaidInstead
+        )
+    ) {
+        return false;
+    }
+    let Effect::DealDamage {
+        target,
+        damage_source: None,
+        ..
+    } = effect
+    else {
+        return false;
+    };
+    if matches!(
+        target,
+        TargetFilter::ParentTarget
+            | TargetFilter::ParentTargetController
+            | TargetFilter::ParentTargetOwner
+            | TargetFilter::SelfRef
+    ) {
+        return false;
+    }
+    let Ok((after_subject, _)) = (
+        tag::<_, _, OracleError<'_>>("it deals"),
+        opt(tag(" damage")),
+    )
+        .parse(lower)
+    else {
+        return false;
+    };
+    let Some(recipient) = explicit_self_damage_recipient(after_subject) else {
         return false;
     };
     !has_anaphoric_reference(recipient)
@@ -74658,6 +74750,11 @@ fn parse_effect_chain_ir_body(
                 &clause.effect,
                 &text_lower,
             )
+            && !paid_cost_gate_subject_keeps_declared_recipient(
+                condition.as_ref(),
+                &clause.effect,
+                &text_lower,
+            )
             && !bind_demonstrative_subject_damage_to_fresh_target(
                 &mut clause.effect,
                 &recipient_anaphor_lower,
@@ -74669,7 +74766,9 @@ fn parse_effect_chain_ir_body(
             // (see `anaphor_rewrite_would_drop_this_way_binding`).
             // CR 303.4f + CR 701.3a: an anaphor that names the entry host of
             // the clause's own Attach is already bound there.
-            if !anaphor_is_the_entry_attach_host(&clause) {
+            if !anaphor_is_the_entry_attach_host(&clause)
+                && !this_way_relative_owns_the_anaphor(&text_lower, &clause.effect)
+            {
                 if anaphor_rewrite_would_drop_this_way_binding(&text_lower, &clause.effect) {
                     let verb = text_lower.split_whitespace().next().unwrap_or("unknown");
                     clause.effect = Effect::unimplemented(verb, text.as_str());
@@ -74763,7 +74862,9 @@ fn parse_effect_chain_ir_body(
             // above — see `anaphor_rewrite_would_drop_this_way_binding`.
             // CR 303.4f + CR 701.3a: an anaphor that names the entry host of
             // the clause's own Attach is already bound there.
-            if !anaphor_is_the_entry_attach_host(&clause) {
+            if !anaphor_is_the_entry_attach_host(&clause)
+                && !this_way_relative_owns_the_anaphor(&text_lower, &clause.effect)
+            {
                 if anaphor_rewrite_would_drop_this_way_binding(&text_lower, &clause.effect) {
                     let verb = text_lower.split_whitespace().next().unwrap_or("unknown");
                     clause.effect = Effect::unimplemented(verb, text.as_str());
@@ -74812,7 +74913,9 @@ fn parse_effect_chain_ir_body(
             // above — see `anaphor_rewrite_would_drop_this_way_binding`.
             // CR 303.4f + CR 701.3a: an anaphor that names the entry host of
             // the clause's own Attach is already bound there.
-            if !anaphor_is_the_entry_attach_host(&clause) {
+            if !anaphor_is_the_entry_attach_host(&clause)
+                && !this_way_relative_owns_the_anaphor(&text_lower, &clause.effect)
+            {
                 if anaphor_rewrite_would_drop_this_way_binding(&text_lower, &clause.effect) {
                     let verb = text_lower.split_whitespace().next().unwrap_or("unknown");
                     clause.effect = Effect::unimplemented(verb, text.as_str());

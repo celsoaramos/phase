@@ -2112,6 +2112,13 @@ fn contains_target_word(input: &str) -> bool {
 /// both players control, so it stays an honest `Effect::unimplemented` instead.
 fn counter_recipient_is_resolvable(target: &TargetFilter) -> bool {
     target.is_context_ref()
+        // CR 608.2c: "each creature that had a +1/+1 counter put on it this way"
+        // (Fangs of Kalonia) names the objects the earlier counter placement
+        // recorded, which the resolver reads from that tracked set.
+        || matches!(
+            target,
+            TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. }
+        )
         || (target.names_enumerable_population() && recipient_zone_is_battlefield(target))
 }
 

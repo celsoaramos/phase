@@ -8683,3 +8683,60 @@ fn untap_n_tapped_creatures_cost_is_one_untap_leg_per_creature() {
     };
     assert_eq!([untap_legs(0), untap_legs(1), untap_legs(2)], [1, 2, 15]);
 }
+
+/// CR 601.2c + CR 702.33d: in "If this spell was kicked, it deals … to target
+/// …", "it" is the spell and the clause declares its own target — even when
+/// the amount reads the earlier target (Orim's Thunder) and when no earlier
+/// instruction targets at all (Unstable Footing).
+#[test]
+fn kicked_damage_clause_keeps_the_target_it_declares() {
+    use crate::types::ability::TypeFilter;
+    let kicked_damage_target = |oracle: &str, name: &str| {
+        let parsed = parse(oracle, name, &[], &["Instant"], &[]);
+        let sub = parsed.abilities[0]
+            .sub_ability
+            .as_ref()
+            .unwrap_or_else(|| panic!("{parsed:#?}"));
+        let Effect::DealDamage { target, .. } = &*sub.effect else {
+            panic!("{:?}", sub.effect);
+        };
+        target.clone()
+    };
+    let orim = kicked_damage_target(
+        "Kicker {R} (You may pay an additional {R} as you cast this spell.)\nDestroy target artifact or enchantment. If this spell was kicked, it deals damage equal to that permanent's mana value to target creature.",
+        "Orim's Thunder",
+    );
+    let TargetFilter::Typed(creature) = &orim else {
+        panic!("{orim:?}");
+    };
+    assert_eq!(creature.type_filters, vec![TypeFilter::Creature]);
+    let footing = kicked_damage_target(
+        "Kicker {R} (You may pay an additional {R} as you cast this spell.)\nDamage can't be prevented this turn. If this spell was kicked, it deals 5 damage to target player or planeswalker.",
+        "Unstable Footing",
+    );
+    assert!(
+        !matches!(footing, TargetFilter::ParentTarget),
+        "{footing:?}"
+    );
+}
+
+#[test]
+fn doubling_counters_on_the_creatures_that_got_one_this_way_reads_the_tracked_set() {
+    let parsed = parse(
+        "Put a +1/+1 counter on target creature you control, then double the number of +1/+1 counters on each creature that had a +1/+1 counter put on it this way.",
+        "Fangs of Kalonia",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let def = &parsed.abilities[0];
+    let sub = def.sub_ability.as_ref().expect("doubling sub");
+    let Effect::MultiplyCounter { target, .. } = &*sub.effect else {
+        panic!("{:?}", sub.effect);
+    };
+    assert!(
+        matches!(target, TargetFilter::TrackedSetFiltered { .. }),
+        "{target:?} / parent {:?}",
+        def
+    );
+}

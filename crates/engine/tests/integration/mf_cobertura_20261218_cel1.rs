@@ -47026,3 +47026,396 @@ fn crackleburr_untaps_two_blue_creatures_to_bounce_a_creature() {
     assert!(state.objects[&green].tapped);
     assert_eq!(state.objects[&foe].zone, Zone::Hand);
 }
+
+const ORIMS_THUNDER: &str = "Kicker {R} (You may pay an additional {R} as you cast this spell.)\nDestroy target artifact or enchantment. If this spell was kicked, it deals damage equal to that permanent's mana value to target creature.";
+
+/// Mesa de 2: P0 conjura Orim's Thunder (chutada ou não) contra um artefato de
+/// valor de mana 3 de P1 e, se o motor pedir, uma criatura 2/5 de P1 (P1 tem
+/// outro artefato e outra criatura, para que cada alvo seja uma escolha).
+/// Devolve (alvos pedidos, artefato no cemitério, dano na criatura).
+fn orims_thunder(kicks: u32) -> (usize, bool, u32) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let thunder = s
+        .add_spell_to_hand_from_oracle(P0, "Orim's Thunder", true, "")
+        .from_oracle_text_with_keywords(&["Kicker"], ORIMS_THUNDER)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White],
+            generic: 2,
+        })
+        .id();
+    let relic = s
+        .add_artifact_from_oracle(P1, "Relíquia", "")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 3,
+        })
+        .id();
+    s.add_artifact_from_oracle(P1, "Outra relíquia", "");
+    let wall = s.add_creature(P1, "Muralha", 2, 5).id();
+    s.add_vanilla(P1, 2, 2);
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::White,
+            ManaType::Red,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    let targets = [TargetRef::Object(relic), TargetRef::Object(wall)];
+    let asked = cast_multikicked(&mut runner, thunder, kicks, &targets);
+    (
+        asked,
+        runner.state().objects[&relic].zone == Zone::Graveyard,
+        runner.state().objects[&wall].damage_marked,
+    )
+}
+
+/// CR 601.2c + CR 702.33d + CR 608.2h: chutada, Orim's Thunder pede também a
+/// criatura-alvo e causa nela dano igual ao valor de mana do artefato destruído.
+#[test]
+fn orims_thunder_kicked_deals_the_destroyed_permanents_mana_value() {
+    assert_eq!(orims_thunder(1), (2, true, 3));
+}
+
+/// Controle: sem chute, só o artefato é alvo e nenhuma criatura sofre dano.
+#[test]
+fn orims_thunder_unkicked_only_destroys() {
+    assert_eq!(orims_thunder(0), (1, true, 0));
+}
+
+const UNSTABLE_FOOTING: &str = "Kicker {3}{R} (You may pay an additional {3}{R} as you cast this spell.)\nDamage can't be prevented this turn. If this spell was kicked, it deals 5 damage to target player or planeswalker.";
+
+/// Mesa de 3: P0 conjura Unstable Footing (chutada ou não) mirando P2. Devolve
+/// (alvos pedidos, vida de P1, vida de P2).
+fn unstable_footing(kicks: u32) -> (usize, i32, i32) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new_n_player(3, 29);
+    s.at_phase(Phase::PreCombatMain);
+    let footing = s
+        .add_spell_to_hand_from_oracle(P0, "Unstable Footing", true, "")
+        .from_oracle_text_with_keywords(&["Kicker"], UNSTABLE_FOOTING)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 0,
+        })
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &vec![ManaType::Red; 5]);
+    let asked = cast_multikicked(
+        &mut runner,
+        footing,
+        kicks,
+        &[TargetRef::Player(PlayerId(2))],
+    );
+    (asked, life(&runner, P1), life(&runner, PlayerId(2)))
+}
+
+/// CR 601.2c + CR 702.33d: chutada, Unstable Footing pede o jogador-alvo e
+/// causa 5 de dano só nele.
+#[test]
+fn unstable_footing_kicked_deals_five_to_the_target_player() {
+    assert_eq!(unstable_footing(1), (1, 20, 15));
+}
+
+/// Controle: sem chute, nenhum alvo é pedido e ninguém perde vida.
+#[test]
+fn unstable_footing_unkicked_asks_no_target() {
+    assert_eq!(unstable_footing(0), (0, 20, 20));
+}
+
+const RAVENOUS_SLIME: &str = "This creature can't be blocked by creatures with power 2 or less.\nIf a creature an opponent controls would die, instead exile it and put a number of +1/+1 counters equal to that creature's power on this creature.";
+
+/// Mesa de 3: P0 controla Ravenous Slime e destrói uma criatura 3/3 de
+/// `victim_owner`. Devolve (zona da vítima, marcadores +1/+1 no Slime).
+fn ravenous_slime_eats(victim_owner: PlayerId) -> (Zone, u32) {
+    let mut s = GameScenario::new_n_player(3, 41);
+    s.at_phase(Phase::PreCombatMain);
+    let slime = s
+        .add_creature(P0, "Ravenous Slime", 1, 1)
+        .with_subtypes(vec!["Ooze"])
+        .from_oracle_text(RAVENOUS_SLIME)
+        .id();
+    let prey = s.add_vanilla(victim_owner, 3, 3);
+    let murder = s
+        .add_spell_to_hand(P0, "Murder", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Destroy target creature.")
+        .id();
+    let mut runner = s.build();
+    {
+        let _ = runner.cast(murder).target_object(prey).commit();
+    }
+    resolve_stack(&mut runner);
+    (runner.state().objects[&prey].zone, p1p1(&runner, slime))
+}
+
+/// CR 614.1a + CR 608.2h: a criatura de um oponente que morreria é exilada, e o
+/// Slime recebe marcadores iguais ao poder dela.
+#[test]
+fn ravenous_slime_exiles_an_opponents_dying_creature_and_grows() {
+    assert_eq!(ravenous_slime_eats(P1), (Zone::Exile, 3));
+}
+
+/// Controle: a criatura do próprio controlador morre normalmente.
+#[test]
+fn ravenous_slime_leaves_its_controllers_creatures_alone() {
+    assert_eq!(ravenous_slime_eats(P0), (Zone::Graveyard, 0));
+}
+
+const STEAM_AUGURY: &str = "Reveal the top five cards of your library and separate them into two piles. An opponent chooses one of those piles. Put that pile into your hand and the other into your graveyard.";
+
+/// Mesa de 3: P0 conjura Steam Augury com seis cards no grimório, separa os dois
+/// do topo na pilha A e escolhe P2 para decidir; P2 escolhe `pick`. Devolve
+/// (quem separou, quem escolheu o oponente, quem escolheu a pilha, nomes na
+/// mão de P0, nomes no cemitério de P0, cards no grimório de P0).
+type AuguryOutcome = (
+    Vec<PlayerId>,
+    Vec<PlayerId>,
+    Vec<PlayerId>,
+    Vec<String>,
+    Vec<String>,
+    usize,
+);
+
+fn steam_augury(pick: engine::types::game_state::PileSide) -> AuguryOutcome {
+    let mut s = GameScenario::new_n_player(3, 43);
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3", "A4", "A5", "A6"]);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Steam Augury", false, STEAM_AUGURY)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura");
+    let (mut separated, mut named, mut chose) = (Vec::new(), Vec::new(), Vec::new());
+    for _ in 0..30 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => runner.act(GameAction::PassPriority).expect("passa"),
+            WaitingFor::SeparatePilesPartition {
+                player, eligible, ..
+            } => {
+                assert_eq!(eligible.len(), 5, "os cinco revelados são separados");
+                separated.push(player);
+                let top: Vec<ObjectId> = runner.state().players[0]
+                    .library
+                    .iter()
+                    .take(2)
+                    .copied()
+                    .collect();
+                runner
+                    .act(GameAction::SubmitPilePartition { pile_a: top })
+                    .expect("pilhas aceitas")
+            }
+            WaitingFor::SeparatePilesChooseOpponent {
+                player, candidates, ..
+            } => {
+                named.push(player);
+                assert_eq!(candidates, vec![P1, PlayerId(2)]);
+                runner
+                    .act(GameAction::ChoosePileOpponent {
+                        opponent: PlayerId(2),
+                    })
+                    .expect("escolhe P2")
+            }
+            WaitingFor::SeparatePilesChoice { player, .. } => {
+                chose.push(player);
+                runner
+                    .act(GameAction::ChoosePile { pile: pick })
+                    .expect("pilha aceita")
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+    }
+    let state = runner.state();
+    let names = |zone: &engine::im::Vector<ObjectId>| -> Vec<String> {
+        let mut names: Vec<String> = zone
+            .iter()
+            .map(|id| state.objects[id].name.clone())
+            .filter(|name| name.starts_with('A'))
+            .collect();
+        names.sort();
+        names
+    };
+    (
+        separated,
+        named,
+        chose,
+        names(&state.players[0].hand),
+        names(&state.players[0].graveyard),
+        state.players[0].library.len(),
+    )
+}
+
+/// CR 700.3 + CR 608.2d: quem conjura separa os cinco revelados, escolhe qual
+/// oponente decide, e a pilha escolhida vai para a mão e a outra para o
+/// cemitério.
+#[test]
+fn steam_augury_you_separate_and_the_opponent_you_name_chooses() {
+    use engine::types::game_state::PileSide;
+    let (separated, named, chose, hand, graveyard, library) = steam_augury(PileSide::A);
+    assert_eq!(
+        (separated, named, chose),
+        (vec![P0], vec![P0], vec![PlayerId(2)])
+    );
+    assert_eq!(hand, vec!["A1", "A2"]);
+    assert_eq!(graveyard, vec!["A3", "A4", "A5"]);
+    assert_eq!(library, 1);
+}
+
+/// Controle: escolhendo a outra pilha, os três vão para a mão.
+#[test]
+fn steam_augury_the_other_pile_goes_to_the_graveyard() {
+    use engine::types::game_state::PileSide;
+    let (_, _, _, hand, graveyard, _) = steam_augury(PileSide::B);
+    assert_eq!(hand, vec!["A3", "A4", "A5"]);
+    assert_eq!(graveyard, vec!["A1", "A2"]);
+}
+
+const STRANGLEHOLD: &str = "Your opponents can't search libraries.\nIf an opponent would begin an extra turn, that player skips that turn instead.";
+
+const TROUBLE_IN_PAIRS: &str = "If an opponent would begin an extra turn, that player skips that turn instead.\nWhenever an opponent attacks you with two or more creatures, draws their second card each turn, or casts their second spell each turn, you draw a card.";
+
+const UGINS_NEXUS: &str = "If a player would begin an extra turn, that player skips that turn instead.\nIf Ugin's Nexus would be put into a graveyard from the battlefield, instead exile it and take an extra turn after this one.";
+
+/// Mesa de 3: P0 controla Stranglehold e conjura "Target player takes an extra
+/// turn after this one." mirando `granted`. Devolve quem joga o turno seguinte.
+fn stranglehold_next_player(granted: PlayerId) -> PlayerId {
+    extra_turn_next_player(granted, |s| {
+        s.add_enchantment_from_oracle(P0, "Stranglehold", STRANGLEHOLD);
+    })
+}
+
+/// Mesa de 3: P0 controla a permanente que `install` cria e conjura "Target
+/// player takes an extra turn after this one." mirando `granted`. Devolve quem
+/// joga o turno seguinte.
+fn extra_turn_next_player(granted: PlayerId, install: impl FnOnce(&mut GameScenario)) -> PlayerId {
+    let mut s = GameScenario::new_n_player(3, 47);
+    s.at_phase(Phase::PreCombatMain);
+    for player in [P0, P1, PlayerId(2)] {
+        s.with_library_top(player, &["L1", "L2", "L3", "L4"]);
+    }
+    install(&mut s);
+    let warp = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Time Warp",
+            false,
+            "Target player takes an extra turn after this one.",
+        )
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let cast_turn = runner.state().turn_number;
+    runner.cast(warp).target_player(granted).resolve();
+    for _ in 0..200 {
+        if runner.state().turn_number > cast_turn {
+            break;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => runner.act(GameAction::PassPriority).expect("passa"),
+            WaitingFor::DeclareAttackers { .. } => {
+                runner.declare_attackers(&[]).expect("não ataca")
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+    }
+    runner.state().active_player
+}
+
+/// CR 500.7 + CR 614.10: o turno extra de um oponente é pulado; a vez segue a
+/// ordem normal (P1, não P2).
+#[test]
+fn stranglehold_skips_an_opponents_extra_turn() {
+    assert_eq!(stranglehold_next_player(PlayerId(2)), P1);
+}
+
+/// Controle: o turno extra do próprio controlador acontece.
+#[test]
+fn stranglehold_lets_its_controller_take_an_extra_turn() {
+    assert_eq!(stranglehold_next_player(P0), P0);
+}
+
+/// CR 500.7 + CR 614.10: Trouble in Pairs pula o turno extra de um oponente e
+/// deixa o do controlador.
+#[test]
+fn trouble_in_pairs_skips_only_an_opponents_extra_turn() {
+    let install = |s: &mut GameScenario| {
+        s.add_enchantment_from_oracle(P0, "Trouble in Pairs", TROUBLE_IN_PAIRS);
+    };
+    assert_eq!(
+        [
+            extra_turn_next_player(PlayerId(2), install),
+            extra_turn_next_player(P0, install)
+        ],
+        [P1, P0]
+    );
+}
+
+/// CR 500.7 + CR 614.10: o Ugin's Nexus pula o turno extra de qualquer
+/// jogador, o do controlador incluído.
+#[test]
+fn ugins_nexus_skips_every_players_extra_turn() {
+    let install = |s: &mut GameScenario| {
+        s.add_artifact_from_oracle(P0, "Ugin's Nexus", UGINS_NEXUS);
+    };
+    assert_eq!(
+        [
+            extra_turn_next_player(PlayerId(2), install),
+            extra_turn_next_player(P0, install)
+        ],
+        [P1, P1]
+    );
+}
+
+const FANGS_OF_KALONIA: &str = "Put a +1/+1 counter on target creature you control, then double the number of +1/+1 counters on each creature that had a +1/+1 counter put on it this way.\nOverload {4}{G}{G} (You may cast this spell for its overload cost. If you do, change \"target\" in its text to \"each.\")";
+
+/// Mesa de 2: P0 tem uma criatura com um marcador +1/+1 e outra sem; P1 tem
+/// uma. Conjura Fangs of Kalonia (com sobrecarga ou mirando a primeira) e
+/// devolve os marcadores +1/+1 das três.
+fn fangs_of_kalonia(overload: bool) -> [u32; 3] {
+    let mut s = GameScenario::new_n_player(2, 48);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Fangs of Kalonia", false)
+        .with_mana_cost(free())
+        .from_oracle_text_with_keywords(&["Overload"], FANGS_OF_KALONIA)
+        .id();
+    let grown = s.add_vanilla(P0, 2, 2);
+    s.with_counter(grown, engine::types::counter::CounterType::Plus1Plus1, 1);
+    let fresh = s.add_vanilla(P0, 1, 1);
+    let foe = s.add_vanilla(P1, 3, 3);
+    let mut runner = s.build();
+    if overload {
+        give_mana(&mut runner, 0, &[ManaType::Green; 6]);
+        assert!(try_cast(&mut runner, spell), "cast");
+        runner
+            .act(GameAction::ChooseAlternativeCast {
+                choice: engine::types::actions::AlternativeCastDecision::Alternative,
+            })
+            .expect("sobrecarga");
+    } else {
+        cast_with_target(&mut runner, spell, TargetRef::Object(grown)).expect("cast");
+    }
+    resolve_stack(&mut runner);
+    [grown, fresh, foe].map(|id| p1p1(&runner, id))
+}
+
+/// CR 701.10e + CR 608.2c: a criatura alvo recebe um marcador e depois dobra os
+/// seus (1 + 1 = 2, dobrado = 4); as outras ficam como estavam.
+#[test]
+fn fangs_of_kalonia_doubles_the_counters_of_its_target() {
+    assert_eq!(fangs_of_kalonia(false), [4, 0, 0]);
+}
+
+/// CR 702.96a: com sobrecarga, cada criatura sua recebe o marcador e dobra; a
+/// do oponente não muda.
+#[test]
+fn fangs_of_kalonia_overloaded_doubles_each_creature_you_control() {
+    assert_eq!(fangs_of_kalonia(true), [4, 2, 0]);
+}

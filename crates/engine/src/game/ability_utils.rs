@@ -11242,12 +11242,28 @@ fn defers_conditional_target_selection(sub: &ResolvedAbility) -> bool {
             ))
 }
 
-/// CR 601.2b + CR 601.2c: whether `sub` is gated on a specific additional-cost
-/// origin (Gift, Teamwork) that the cast declared unpaid. Only origin-keyed
-/// gates are read: their payment is recorded per instance at declaration, so an
-/// unrelated paid cost (a mandatory discard) cannot satisfy them.
+/// CR 601.2b + CR 601.2c: whether `sub` is gated on an additional cost that the
+/// cast declared unpaid. An origin-keyed gate (Gift, Teamwork) reads its
+/// per-instance record, so an unrelated paid cost (a mandatory discard) cannot
+/// satisfy it; a kicker gate ("If this spell was kicked, it deals 5 damage to
+/// target player or planeswalker" — Unstable Footing) reads the spell's
+/// payments the way its resolution does (CR 702.33g).
 fn unpaid_origin_cost_gate(sub: &ResolvedAbility) -> bool {
     match &sub.condition {
+        Some(AbilityCondition::AdditionalCostPaid {
+            subject: crate::types::ability::ObjectScope::Source,
+            source,
+            origin: None,
+            variant,
+            kicker_cost,
+            min_count,
+            ..
+        }) => !sub.context.additional_cost_paid_matches(
+            *source,
+            *variant,
+            kicker_cost.as_ref(),
+            *min_count,
+        ),
         Some(AbilityCondition::AdditionalCostPaid {
             subject: crate::types::ability::ObjectScope::Source,
             origin: Some(origin),
