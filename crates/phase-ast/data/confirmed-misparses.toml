@@ -1330,7 +1330,6 @@ face = [
   { key = "mount keralia", class = "dropped_qualifier", clauses = ["Whenever chaos ensues, prevent all damage that planes named Mount Keralia would deal this game to permanents you control."] },
   { key = "mourner's shield", class = "dropped_qualifier", clauses = ["{2}, {T}: Prevent all damage that would be dealt this turn by a source of your choice that shares a color with the exiled card."] },
   { key = "mowu, loyal companion", class = "dropped_qualifier", clauses = ["If one or more +1/+1 counters would be put on Mowu, that many plus one +1/+1 counters are put on it instead."] },
-  { key = "mr. foxglove", class = "condition_wrong", clauses = ["If you didn't draw cards this way, you may put a creature card from your hand onto the battlefield."] },
   { key = "munda, ambush leader", class = "missing_effect", clauses = ["If you do, reveal any number of Ally cards from among them", "then put those cards on top of your library in any order and the rest on the bottom in any order."] },
   { key = "mundungu", class = "cost_wrong", clauses = ["{T}: Counter target spell unless its controller pays {1} and 1 life."] },
   { key = "murasa sproutling", class = "dropped_qualifier", clauses = ["When this creature enters, if it was kicked, return target card with a kicker ability from your graveyard to your hand."] },

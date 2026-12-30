@@ -15,6 +15,7 @@ use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::statics::StaticMode;
+use engine::types::zones::Zone;
 
 const P2: PlayerId = PlayerId(2);
 
@@ -648,4 +649,87 @@ fn incite_hysteria_stops_the_target_and_its_color_sharers_from_blocking() {
     assert!(cant_block(board.red_blue_rival));
     assert!(!cant_block(board.green_mine));
     assert!(!cant_block(board.green_far));
+}
+
+// ---------------------------------------------------------------------------
+// Mr. Foxglove
+// ---------------------------------------------------------------------------
+
+const MR_FOXGLOVE: &str = "Lifelink\nWhenever Mr. Foxglove attacks, draw cards equal to the number of cards in defending player's hand minus the number of cards in your hand. If you didn't draw cards this way, you may put a creature card from your hand onto the battlefield.";
+
+/// Three players. P0 holds one creature card (Hand Beast) and attacks P1
+/// with Mr. Foxglove while P1 holds `defender_hand` cards; the attack trigger
+/// resolves, accepting every optional prompt and picking Hand Beast. Returns
+/// the runner and Hand Beast.
+fn foxglove_attack(defender_hand: usize) -> (GameRunner, ObjectId) {
+    let mut scenario = GameScenario::new_n_player(3, 54);
+    scenario.at_phase(Phase::PreCombatMain);
+    let foxglove = scenario
+        .add_creature_from_oracle(P0, "Mr. Foxglove", 3, 5, MR_FOXGLOVE)
+        .id();
+    let beast = scenario.add_creature_to_hand(P0, "Hand Beast", 4, 4).id();
+    for i in 0..defender_hand {
+        scenario.add_card_to_hand(P1, &format!("Defender Card {i}"));
+    }
+    for i in 0..5 {
+        scenario.add_card_to_library_top(P0, &format!("Library Card {i}"));
+    }
+    let mut runner = scenario.build();
+    runner.advance_to_phase(Phase::DeclareAttackers);
+    runner
+        .declare_attackers(&[(foxglove, AttackTarget::Player(P1))])
+        .expect("Foxglove attacks P1");
+    for _ in 0..64 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("accept");
+            }
+            WaitingFor::TriggerTargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(beast)),
+                    })
+                    .expect("pick Hand Beast");
+            }
+            WaitingFor::EffectZoneChoice { cards, .. } => {
+                let chosen = if cards.contains(&beast) {
+                    vec![beast]
+                } else {
+                    Vec::new()
+                };
+                runner
+                    .act(GameAction::SelectCards { cards: chosen })
+                    .expect("pick Hand Beast");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => break,
+        }
+    }
+    assert!(
+        runner.state().stack.is_empty(),
+        "{:?}",
+        runner.state().waiting_for
+    );
+    (runner, beast)
+}
+
+/// CR 608.2c: P1's hand (1 card) minus P0's (1 card) is 0, so nothing is drawn
+/// and P0 may put the creature card onto the battlefield.
+#[test]
+fn mr_foxglove_puts_a_creature_onto_the_battlefield_when_it_drew_nothing() {
+    let (runner, beast) = foxglove_attack(1);
+    assert_eq!(runner.state().objects[&beast].zone, Zone::Battlefield);
+    assert_eq!(runner.state().players[0].hand.len(), 0);
+}
+
+/// Control: P1 holds 4 cards, so P0 draws 3 and the creature card stays in hand.
+#[test]
+fn mr_foxglove_keeps_the_creature_in_hand_after_drawing() {
+    let (runner, beast) = foxglove_attack(4);
+    assert_eq!(runner.state().objects[&beast].zone, Zone::Hand);
+    assert_eq!(runner.state().players[0].hand.len(), 4);
 }

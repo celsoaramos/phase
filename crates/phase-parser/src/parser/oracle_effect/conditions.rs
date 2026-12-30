@@ -12740,6 +12740,16 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
         return Some(AbilityCondition::EventOutcomeWon);
     }
 
+    // CR 121.1 + CR 608.2c: "you didn't draw cards this way" (Mr. Foxglove)
+    // reads how many cards the preceding mandatory draw drew — a count, not the
+    // reflexive optional-effect signal below.
+    if let Ok((rest, condition)) = nom_condition::parse_you_draw_this_way_condition(lower.as_str())
+    {
+        if rest.trim().is_empty() {
+            return Some(condition);
+        }
+    }
+
     // CR 603.12 + CR 608.2c: reflexive "you don't" / "you do not" / "you didn't"
     // / "you did not" — the verb anaphors back to the immediately preceding
     // optional action ("you didn't put a card into your hand this way"), so the
