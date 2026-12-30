@@ -3542,6 +3542,83 @@ fn saheeli_ultimate_copies_each_artifact_and_exiles_the_copies_at_end_step() {
 }
 
 // ---------------------------------------------------------------------------
+// Nethroi, Apex of Death
+// ---------------------------------------------------------------------------
+
+const NETHROI: &str = "Mutate {4}{G/W}{B}{B} (If you cast this spell for its mutate cost, put it over or under target non-Human creature you own. They mutate into the creature on top plus all abilities from under it.)\n\
+Deathtouch, lifelink\n\
+Whenever this creature mutates, return any number of target creature cards with total power 10 or less from your graveyard to the battlefield.";
+
+/// CR 702.140a + CR 601.2c: cast for its mutate cost onto a non-Human, Nethroi
+/// mutates and returns creature cards from P0's graveyard with total power 10
+/// or less; a set over 10 is refused.
+#[test]
+fn nethroi_mutates_and_returns_creatures_with_total_power_ten_or_less() {
+    use engine::types::actions::AlternativeCastDecision;
+    let mut sc = GameScenario::new_n_player(3, 831);
+    sc.at_phase(Phase::PreCombatMain);
+    let nethroi = sc
+        .add_creature_to_hand_from_oracle(P0, "Nethroi, Apex of Death", 5, 5, NETHROI)
+        .with_mana_cost(ManaCost::generic(5))
+        .as_legendary()
+        .id();
+    let host = sc
+        .add_creature(P0, "Hospedeiro", 2, 2)
+        .with_subtypes(vec!["Beast"])
+        .id();
+    let six = sc.add_creature_to_graveyard(P0, "Seis", 6, 6).id();
+    let four = sc.add_creature_to_graveyard(P0, "Quatro", 4, 4).id();
+    let five = sc.add_creature_to_graveyard(P0, "Cinco", 5, 5).id();
+    let mut runner = sc.build();
+    add_mana(
+        &mut runner,
+        P0,
+        &[
+            (ManaType::Colorless, 4),
+            (ManaType::Green, 1),
+            (ManaType::Black, 2),
+        ],
+    );
+    cast(&mut runner, nethroi, Vec::new());
+    let mut refused_over_ten = false;
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::AlternativeCastChoice { .. } => Some(GameAction::ChooseAlternativeCast {
+                choice: AlternativeCastDecision::Alternative,
+            }),
+            WaitingFor::TargetSelection { .. } => Some(GameAction::SelectTargets {
+                targets: vec![TargetRef::Object(host)],
+            }),
+            WaitingFor::MutateMergeChoice { .. } => Some(GameAction::ChooseMutateMergeSide {
+                side: engine::game::merge::MergeSide::Top,
+            }),
+            _ => None,
+        },
+        |state| matches!(state.waiting_for, WaitingFor::TriggerTargetSelection { .. }),
+    );
+    refused_over_ten |= runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(six), TargetRef::Object(five)],
+        })
+        .is_err();
+    assert!(refused_over_ten, "6 + 5 is more than 10");
+    act(
+        &mut runner,
+        GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(six), TargetRef::Object(four)],
+        },
+    );
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    let state = runner.state();
+    assert_eq!(state.objects[&host].merged_components.len(), 2, "mutated");
+    assert_eq!(state.objects[&six].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&four].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&five].zone, Zone::Graveyard);
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
