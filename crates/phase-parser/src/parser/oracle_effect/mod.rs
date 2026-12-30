@@ -31244,6 +31244,41 @@ fn kinds_census_controller_effect(
 }
 
 /// CR 608.2c: a chunk whose subject is the bare player anaphor "that player".
+/// CR 608.2c + CR 108.3: an elided subject after ", then" ("Its owner shuffles
+/// it into their library, then investigates." — Blink) is the player who
+/// performed the preceding zone move. When the move already publishes its
+/// performers (the owner-library shuffle's `player_scope`, CR 400.3), the
+/// continuation runs for that same population; otherwise the move's `actor`
+/// names the owner or controller of the parent object target, the
+/// object-relative scope "Its controller investigates." reads as (Fateful
+/// Absence).
+fn parent_object_actor_scope(parsed: &ParsedEffectClause) -> Option<PlayerFilter> {
+    use crate::types::ability::LibraryInstructionActor;
+    let (Effect::ChangeZone { actor, .. } | Effect::ChangeZoneAll { actor, .. }) = &parsed.effect
+    else {
+        return None;
+    };
+    if !matches!(actor, LibraryInstructionActor::Player { .. }) {
+        return None;
+    }
+    if let Some(published) = parsed.sub_ability.as_deref().and_then(|sub| {
+        matches!(sub.effect.as_ref(), Effect::Shuffle { .. })
+            .then(|| sub.player_scope.clone())
+            .flatten()
+    }) {
+        return Some(published);
+    }
+    match actor {
+        LibraryInstructionActor::Player {
+            player: TargetFilter::ParentTargetOwner,
+        } => Some(PlayerFilter::ParentObjectTargetOwner),
+        LibraryInstructionActor::Player {
+            player: TargetFilter::ParentTargetController,
+        } => Some(PlayerFilter::ParentObjectTargetController),
+        _ => None,
+    }
+}
+
 fn starts_that_player_subject(text: &str) -> bool {
     nom_on_lower(text, &text.to_lowercase(), |i| {
         value((), tag::<_, _, OracleError<'_>>("that player ")).parse(i)
@@ -53956,8 +53991,12 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
     // with the revealed player's `ControllerRef` swapped in for `You`.
     // "...exiled cards" phrasings are unambiguous (the antecedent noun is
     // explicitly "exiled") and always keep the `ExiledBySource` binding.
+    // CR 608.2c + CR 701.20a: "from among cards revealed this way" (Sunbird's
+    // Invocation) names the same set as "them" after the reveal that showed
+    // those cards.
     if scan_contains_phrase(rest, "from among them")
         || scan_contains_phrase(rest, "from among those cards")
+        || scan_contains_phrase(rest, "from among cards revealed this way")
     {
         if !ctx.chain_prior_publishers.includes_exile() {
             if let Some(controller) = ctx
@@ -54732,13 +54771,16 @@ fn parse_cast_permission_constraint(lower: &str) -> Option<CastPermissionConstra
         .or_else(|| parse_dig_peek_suffix_mv_constraint(lower))
 }
 
-/// Dig-peek-family constraint: `... from among them ... with mana value N or less`.
+/// Dig-peek-family constraint: `... from among them ... with mana value N or less`
+/// (also `from among cards revealed this way` — Sunbird's Invocation).
 /// CR 202.3: mana value is the comparison subject. CR 601.2e: the suffix gates
-/// cast legality. The `from among them` guard excludes unrelated mana-value
+/// cast legality. The `from among` guard excludes unrelated mana-value
 /// suffixes, including total-mana-value caps.
 fn parse_dig_peek_suffix_mv_constraint(lower: &str) -> Option<CastPermissionConstraint> {
     type E<'a> = OracleError<'a>;
-    if !nom_primitives::scan_contains(lower, "from among them") {
+    if !nom_primitives::scan_contains(lower, "from among them")
+        && !nom_primitives::scan_contains(lower, "from among cards revealed this way")
+    {
         return None;
     }
     let (after_anchor, _) = many_till(anychar, tag::<_, _, E>("with mana value "))
@@ -58186,10 +58228,15 @@ fn classify_prior_clause(clause: &ClauseIr) -> ChainPriorPublishers {
 /// predicate, and the `DigBarePrivatePeek` antecedent role so the three sites
 /// cannot drift on which `Dig` shape counts as a bare peek.
 pub(super) fn effect_is_bare_private_peek(effect: &Effect) -> bool {
+    matches!(effect, Effect::Dig { reveal: false, .. }) && effect_is_bare_library_peek(effect)
+}
+
+/// A RAW `Dig` that keeps nothing and moves nothing, whether it reveals the
+/// cards or only looks at them (CR 701.20b + CR 701.20e: neither moves them).
+fn effect_is_bare_library_peek(effect: &Effect) -> bool {
     matches!(
         effect,
         Effect::Dig {
-            reveal: false,
             keep_count: None | Some(0),
             keep_count_expr: None,
             filter: TargetFilter::Any,
@@ -58200,11 +58247,12 @@ pub(super) fn effect_is_bare_private_peek(effect: &Effect) -> bool {
     )
 }
 
-/// A "look at the top N cards of your library" peek: a RAW `Dig` that reveals
-/// nothing, keeps nothing, moves nothing, and reads the controller's own
-/// library. CR 701.20e — looking leaves the cards in the library.
+/// A "look at" or "reveal the top N cards of your library" peek: a RAW `Dig`
+/// that keeps nothing, moves nothing, and reads the controller's own library.
+/// CR 701.20e — looking leaves the cards in the library; CR 701.20b — so does
+/// revealing them (Sunbird's Invocation reveals, then casts one of them).
 fn clause_ir_is_self_library_peek(clause: &ClauseIr) -> bool {
-    effect_is_bare_private_peek(&clause.parsed.effect)
+    effect_is_bare_library_peek(&clause.parsed.effect)
         && matches!(
             &clause.parsed.effect,
             Effect::Dig {
@@ -72309,6 +72357,21 @@ fn parse_effect_chain_ir_body(
         } else {
             None
         };
+        // CR 608.2c: a conjugated ", then <verb>" after a zone move its own
+        // subject performed ("Its owner shuffles it …, then investigates.")
+        // continues that subject (`parent_object_actor_scope`).
+        let carried_player_scope = carried_player_scope.or_else(|| {
+            let after_then = chunk_idx
+                .checked_sub(1)
+                .and_then(|prev| chunks.get(prev))
+                .is_some_and(|prev| prev.boundary_after == Some(ClauseBoundary::Then));
+            (player_scope.is_none()
+                && after_then
+                && sequence::starts_with_conjugated_clause_verb(&text))
+            .then(|| builder.clauses().last())
+            .flatten()
+            .and_then(|clause| parent_object_actor_scope(&clause.parsed))
+        });
         // CR 608.2d: When the optional prefix ("each opponent may") carries an
         // implicit per-player iteration, propagate it to the ability so the
         // OptionalEffectChoice is emitted once per matching player.

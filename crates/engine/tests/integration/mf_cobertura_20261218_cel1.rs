@@ -47419,3 +47419,214 @@ fn fangs_of_kalonia_doubles_the_counters_of_its_target() {
 fn fangs_of_kalonia_overloaded_doubles_each_creature_you_control() {
     assert_eq!(fangs_of_kalonia(true), [4, 2, 0]);
 }
+
+const SUNBIRDS_INVOCATION: &str = "Whenever you cast a spell from your hand, reveal the top X cards of your library, where X is that spell's mana value. You may cast a spell with mana value X or less from among cards revealed this way without paying its mana cost. Put the rest on the bottom of your library in a random order.";
+
+/// Mesa de 2: P0 tem Sunbird's Invocation e conjura da mão uma criatura de
+/// valor de mana 3. O grimório tem, do topo: um filhote de valor 2, uma mágica
+/// de valor 4, um terreno e um card fundo. `take` diz se P0 conjura o filhote.
+/// Devolve (cards oferecidos, zona do filhote, ids do grimório do topo ao fundo,
+/// ids do filhote, da mágica 4, do terreno e do fundo).
+fn sunbirds_invocation(take: bool) -> (Vec<ObjectId>, Zone, Vec<ObjectId>, [ObjectId; 4]) {
+    let mut s = GameScenario::new_n_player(2, 49);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Sunbird's Invocation", SUNBIRDS_INVOCATION);
+    let giant = s
+        .add_creature_to_hand(P0, "Hill Giant", 3, 3)
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    let deep = s.add_card_to_library_top(P0, "Deep");
+    let land = s.add_land_to_library_top(P0, "Revealed Land").id();
+    let big = s
+        .add_spell_to_library_top(P0, "Big Spell", false)
+        .with_mana_cost(ManaCost::generic(4))
+        .from_oracle_text("You gain 4 life.")
+        .id();
+    let cub = s
+        .add_creature_to_library_top(P0, "Revealed Cub", 2, 2)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 3]);
+    {
+        let _ = runner.cast(giant).commit();
+    }
+    let mut offered = Vec::new();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: take })
+                    .expect("decide");
+            }
+            WaitingFor::EffectZoneChoice { cards, .. } => {
+                offered = cards.clone();
+                let pick = if take { vec![cub] } else { Vec::new() };
+                runner
+                    .act(GameAction::SelectCards { cards: pick })
+                    .expect("escolhe");
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        }
+    }
+    let library = runner.state().players[0].library.iter().copied().collect();
+    (
+        offered,
+        runner.state().objects[&cub].zone,
+        library,
+        [cub, big, land, deep],
+    )
+}
+
+/// CR 608.2g + CR 601.2: o filhote revelado (valor 2 ≤ 3) pode ser conjurado de
+/// graça; a mágica de valor 4 e o terreno não são oferecidos e vão para o fundo,
+/// e o card que estava abaixo dos revelados vira o topo.
+#[test]
+fn sunbirds_invocation_casts_a_revealed_spell_of_lesser_mana_value() {
+    let (offered, cub_zone, library, [cub, big, land, deep]) = sunbirds_invocation(true);
+    assert_eq!(offered, vec![cub]);
+    assert_eq!(cub_zone, Zone::Battlefield);
+    assert_eq!(library.len(), 3);
+    assert_eq!(library[0], deep, "o card de baixo vira o topo");
+    assert!(library[1..].contains(&big) && library[1..].contains(&land));
+}
+
+/// Recusando, os três revelados vão para o fundo.
+#[test]
+fn sunbirds_invocation_declined_bottoms_every_revealed_card() {
+    let (_, cub_zone, library, [cub, big, land, deep]) = sunbirds_invocation(false);
+    assert_eq!(cub_zone, Zone::Library);
+    assert_eq!(library.len(), 4);
+    assert_eq!(library[0], deep);
+    assert!([cub, big, land].iter().all(|id| library[1..].contains(id)));
+}
+
+const WILDFIRE_DEVILS: &str = "When this creature enters and at the beginning of your upkeep, choose a player at random. That player exiles an instant or sorcery card from their graveyard. Copy that card. You may cast the copy without paying its mana cost.";
+
+/// Mesa de 3: cada jogador tem duas feitiçarias "Draw two cards." no cemitério.
+/// P0 conjura Wildfire Devils. Devolve (quem escolheu o card exilado, dono dele,
+/// cards exilados, mãos de P0, P1 e P2).
+fn wildfire_devils(seed: u64) -> (PlayerId, PlayerId, usize, [usize; 3]) {
+    let mut s = GameScenario::new_n_player(3, seed);
+    s.at_phase(Phase::PreCombatMain);
+    let devils = s
+        .add_creature_to_hand(P0, "Wildfire Devils", 4, 2)
+        .with_mana_cost(free())
+        .with_subtypes(vec!["Devil"])
+        .from_oracle_text(WILDFIRE_DEVILS)
+        .id();
+    let mut sorceries = Vec::new();
+    for player in [P0, P1, PlayerId(2)] {
+        for name in ["Divination", "Inspiration"] {
+            let id = s
+                .add_spell_to_graveyard(player, name, false)
+                .from_oracle_text("Draw two cards.")
+                .id();
+            sorceries.push(id);
+        }
+        for name in ["L1", "L2", "L3"] {
+            s.add_card_to_library_top(player, name);
+        }
+    }
+    let mut runner = s.build();
+    runner.cast(devils).resolve();
+    let mut chooser = None;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            // O card a exilar: escolhido por quem o exila.
+            WaitingFor::EffectZoneChoice { player, cards, .. } => {
+                let owner = runner.state().objects[&cards[0]].owner;
+                chooser = Some((player, owner));
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![cards[0]],
+                    })
+                    .expect("escolhe");
+            }
+            // CR 707.12a: a cópia a conjurar, escolhida pelo controlador.
+            WaitingFor::ChooseFromZoneChoice { player, cards, .. } => {
+                assert_eq!(player, P0, "quem conjura a cópia é o controlador");
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![cards[0]],
+                    })
+                    .expect("conjura a cópia");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("aceita");
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        }
+    }
+    let (player, owner) = chooser.expect("um card foi escolhido");
+    let exiled = sorceries
+        .iter()
+        .filter(|id| runner.state().objects[*id].zone == Zone::Exile)
+        .count();
+    let hands = [P0, P1, PlayerId(2)].map(|p| runner.state().players[p.0 as usize].hand.len());
+    (player, owner, exiled, hands)
+}
+
+/// CR 608.2d + CR 707.12: o jogador sorteado escolhe e exila uma feitiçaria do
+/// próprio cemitério; o controlador do Wildfire Devils conjura a cópia e compra
+/// dois cards. (A triagem tinha lido o segundo prompt, o da cópia, como o do
+/// exílio: o motor já fazia isto.)
+#[test]
+fn wildfire_devils_random_player_exiles_and_controller_casts_the_copy() {
+    for seed in [34, 35, 36, 37] {
+        let (chooser, owner, exiled, hands) = wildfire_devils(seed);
+        assert_eq!(
+            chooser, owner,
+            "semente {seed}: quem escolhe é o jogador sorteado"
+        );
+        assert_eq!((exiled, hands), (1, [2, 0, 0]), "semente {seed}");
+    }
+}
+
+const BLINK: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after IV.)\nI, III — Choose target creature. Its owner shuffles it into their library, then investigates. (They create a Clue token.)\nII, IV — Create a 2/2 black Alien Angel artifact creature token with first strike, vigilance, and \"Whenever an opponent casts a creature spell, this token isn't a creature until end of turn.\"";
+
+/// CR 714.2b + CR 701.16a: o capítulo I de Blink embaralha a criatura do
+/// oponente no grimório do dono, e quem investiga é o dono, não o controlador
+/// da saga.
+#[test]
+fn blink_chapter_one_shuffles_the_creature_away_and_its_owner_investigates() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let saga = s
+        .add_spell_to_hand(P0, "Blink", false)
+        .as_enchantment()
+        .with_subtypes(vec!["Saga"])
+        .with_mana_cost(free())
+        .from_oracle_text(BLINK)
+        .id();
+    let theirs = s.add_vanilla(P1, 3, 3);
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, saga));
+    drive_preferring(&mut runner, theirs);
+    let clues = |player: PlayerId| {
+        runner
+            .state()
+            .battlefield
+            .iter()
+            .filter(|id| {
+                let object = &runner.state().objects[*id];
+                object.controller == player && object.name == "Clue"
+            })
+            .count()
+    };
+    assert_eq!(
+        (runner.state().objects[&theirs].zone, clues(P1), clues(P0)),
+        (Zone::Library, 1, 0)
+    );
+    assert!(runner.state().players[1].library.contains(&theirs));
+}

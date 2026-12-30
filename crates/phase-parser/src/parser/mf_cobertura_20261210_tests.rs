@@ -8740,3 +8740,65 @@ fn doubling_counters_on_the_creatures_that_got_one_this_way_reads_the_tracked_se
         def
     );
 }
+
+#[test]
+fn cast_from_among_cards_revealed_this_way_is_the_peeked_set() {
+    let parsed = parse(
+        "Whenever you cast a spell from your hand, reveal the top X cards of your library, where X is that spell's mana value. You may cast a spell with mana value X or less from among cards revealed this way without paying its mana cost. Put the rest on the bottom of your library in a random order.",
+        "Sunbird's Invocation",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_ref().expect("execute");
+    let cast = execute.sub_ability.as_ref().expect("cast sub");
+    let Effect::CastFromZone {
+        target,
+        driver,
+        constraint,
+        ..
+    } = &*cast.effect
+    else {
+        panic!("{:?}", cast.effect);
+    };
+    assert!(
+        matches!(target, TargetFilter::ExiledBySource)
+            && matches!(
+                driver,
+                crate::types::ability::CastFromZoneDriver::DuringResolution
+            ),
+        "{:?}",
+        cast
+    );
+    let bound = format!("{constraint:?}");
+    assert!(
+        bound.contains("ManaValue") && bound.contains("EventSource"),
+        "X is the cast spell's mana value: {bound}"
+    );
+}
+
+/// CR 608.2c: "Its owner shuffles it into their library, then investigates."
+/// (Blink) — the elided subject of "investigates" is the owner who moved the
+/// card, not the ability's controller.
+#[test]
+fn then_continuation_after_an_owner_move_runs_for_that_owner() {
+    let def = crate::parser::oracle_effect::parse_effect_chain(
+        "Choose target creature. Its owner shuffles it into their library, then investigates.",
+        crate::types::ability::AbilityKind::Spell,
+    );
+    let mut node = Some(&def);
+    let mut scope = None;
+    while let Some(current) = node {
+        if matches!(current.effect.as_ref(), Effect::Investigate) {
+            scope = Some(current.player_scope.clone());
+        }
+        node = current.sub_ability.as_deref();
+    }
+    let published = format!("{scope:?}");
+    assert!(
+        published.contains("TrackedSetPossessor")
+            && published.contains("Owner")
+            && published.contains("OwnerLibraryShuffleSubject"),
+        "the shuffle's owners investigate: {def:#?}"
+    );
+}
