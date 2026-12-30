@@ -880,6 +880,7 @@ impl EventObjectSnapshot {
 
             // ---- embedded P/T (current + layer-7b base) ----
             FilterProp::PtComparison { .. }
+            | FilterProp::PtParity { .. }
             | FilterProp::PowerGTSource
             | FilterProp::ToughnessGTPower
             | FilterProp::PowerEqualsToughness

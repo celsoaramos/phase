@@ -4604,6 +4604,9 @@ fn detect_linked_choice_persisted_parity(
                 prop,
                 FilterProp::ManaValueParity {
                     parity: ParitySource::LastNamedChoice
+                } | FilterProp::PtParity {
+                    parity: ParitySource::LastNamedChoice,
+                    ..
                 }
             )
         })

@@ -7903,6 +7903,9 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         // `superlative_property_filter_prop` and the "base power"/"base
         // toughness" scope of CR 208.4.
         FilterProp::PtComparison { .. }
+        // CR 208.1: odd/even power or toughness ("with power of the chosen
+        // quality").
+        | FilterProp::PtParity { .. }
         // CR 208.1: source-relative power comparison ("with greater power").
         | FilterProp::PowerGTSource
         // CR 208.1: same-object toughness-vs-power comparison.
@@ -10207,6 +10210,12 @@ fn parse_power_suffix(
     // handled here.
     if let Ok((after, _)) = tag::<_, _, OracleError<'_>>("with greater power").parse(trimmed) {
         return Some((FilterProp::PowerGTSource, text.len() - after.len()));
+    }
+
+    // CR 208.1 + CR 608.2c: odd/even power or toughness ("with power of the
+    // chosen quality", "with odd power") — `nom_filter::parse_pt_parity`.
+    if let Ok((after, prop)) = nom_filter::parse_pt_parity(trimmed) {
+        return Some((prop, text.len() - after.len()));
     }
 
     if let Some((prop @ FilterProp::PtComparison { .. }, consumed)) =
@@ -21260,6 +21269,66 @@ mod tests {
         assert!(typed.properties.contains(&FilterProp::ManaValueParity {
             parity: ParitySource::LastNamedChoice,
         }));
+    }
+
+    /// CR 208.1 + CR 608.2c: the odd/even P/T suffix reads the named choice or
+    /// the printed quality, for power and toughness alike.
+    #[test]
+    fn pt_parity_suffix_reads_chosen_or_printed_quality() {
+        for (text, stat, parity) in [
+            (
+                "each creature with power of the chosen quality",
+                PtStat::Power,
+                ParitySource::LastNamedChoice,
+            ),
+            (
+                "creatures with toughness of that quality",
+                PtStat::Toughness,
+                ParitySource::LastNamedChoice,
+            ),
+            (
+                "creatures with odd power",
+                PtStat::Power,
+                ParitySource::Fixed(Parity::Odd),
+            ),
+            (
+                "a creature with an even toughness",
+                PtStat::Toughness,
+                ParitySource::Fixed(Parity::Even),
+            ),
+        ] {
+            let (filter, rest) = parse_target(text);
+            assert!(rest.trim().is_empty(), "{text}: remainder '{rest}'");
+            let typed = typed_leg(&filter).expect("expected typed creature filter");
+            assert!(typed.type_filters.contains(&TypeFilter::Creature), "{text}");
+            assert!(
+                typed.properties.contains(&FilterProp::PtParity {
+                    stat,
+                    scope: PtValueScope::Current,
+                    parity,
+                }),
+                "{text}: {:?}",
+                typed.properties
+            );
+        }
+    }
+
+    /// CR 607.2a: "cards from among cards exiled with this artifact" names the
+    /// source's linked exile pile, not every exiled card.
+    #[test]
+    fn from_among_cards_exiled_with_source_binds_the_linked_pile() {
+        for text in [
+            "cards from among cards exiled with this artifact",
+            "cards from among the cards exiled with ~",
+        ] {
+            let (filter, rest) = parse_target(text);
+            assert!(rest.trim().is_empty(), "{text}: remainder '{rest}'");
+            assert!(
+                matches!(&filter, TargetFilter::And { filters }
+                    if filters.contains(&TargetFilter::ExiledBySource)),
+                "{text}: {filter:?}"
+            );
+        }
     }
 
     #[test]

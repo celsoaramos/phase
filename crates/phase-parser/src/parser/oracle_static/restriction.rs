@@ -4928,6 +4928,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::ManaValueParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::PtComparison { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }

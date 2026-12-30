@@ -6013,6 +6013,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
@@ -13009,6 +13010,7 @@ fn filter_references_pt_stat(filter: &TargetFilter) -> bool {
 fn filter_prop_references_pt_stat(prop: &FilterProp) -> bool {
     match prop {
         FilterProp::PtComparison { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerEqualsToughness

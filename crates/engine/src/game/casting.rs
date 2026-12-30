@@ -1416,6 +1416,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PtComparison { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }
@@ -17659,6 +17660,10 @@ impl<'a> SpellCostView<'a> {
                     value: QuantityExpr::Fixed { .. },
                     ..
                 }
+                | FilterProp::PtParity {
+                    parity: crate::types::ability::ParitySource::Fixed(_),
+                    ..
+                }
                 | FilterProp::ToughnessGTPower
                 | FilterProp::PowerEqualsToughness
                 | FilterProp::PowerExceedsBase => true,
@@ -17668,6 +17673,7 @@ impl<'a> SpellCostView<'a> {
                 | // A dynamic threshold can change when the spell leaves its
                 // origin, and every other property keeps the projection.
                 FilterProp::PtComparison { .. }
+                | FilterProp::PtParity { .. }
                 | FilterProp::Token
                 | FilterProp::NonToken
                 | FilterProp::RepresentedByCard
@@ -41211,6 +41217,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Foretold

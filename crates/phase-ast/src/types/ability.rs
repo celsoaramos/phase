@@ -9163,6 +9163,20 @@ pub enum FilterProp {
         comparator: Comparator,
         value: QuantityExpr,
     },
+    /// CR 208.1 + CR 608.2c: Matches objects whose power (or toughness) has
+    /// the selected odd/even quality — fixed ("with odd power"), or the
+    /// odd/even choice made earlier in the same resolving instruction sequence
+    /// ("Then choose odd or even. Return each creature with power of the chosen
+    /// quality", Zimone's Hypothesis). Zero is even. It reads the same P/T
+    /// value as [`Self::PtComparison`] (`stat` and `scope` alike); only the
+    /// predicate is a parity instead of a comparison. Mana-value parity is the
+    /// separate CR 202.3 reading [`Self::ManaValueParity`].
+    PtParity {
+        stat: PtStat,
+        #[serde(default)]
+        scope: PtValueScope,
+        parity: ParitySource,
+    },
     /// CR 509.1b: Matches objects whose power is strictly greater than the source object's power.
     /// Used for "creatures with greater power" blocking restrictions (relative comparison).
     PowerGTSource,
@@ -9844,6 +9858,7 @@ impl FilterProp {
             | FilterProp::WithoutKeyword { .. }
             | FilterProp::WithoutKeywordKind { .. }
             | FilterProp::ManaValueParity { .. }
+            | FilterProp::PtParity { .. }
             | FilterProp::ManaCostIn { .. }
             | FilterProp::InZone { .. }
             | FilterProp::Owned { .. }
@@ -11175,6 +11190,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::CanEnchant { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
@@ -11465,6 +11481,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::Counters { .. }
         | FilterProp::Cmc { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
@@ -11806,6 +11823,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::WithoutKeyword { .. }
             | FilterProp::WithoutKeywordKind { .. }
             | FilterProp::ManaValueParity { .. }
+            | FilterProp::PtParity { .. }
             | FilterProp::ManaCostIn { .. }
             | FilterProp::InZone { .. }
             | FilterProp::Owned { .. }
@@ -12226,7 +12244,7 @@ pub fn retarget_chosen_card_type_to_creature_type(filter: &mut TargetFilter) -> 
     complete
 }
 
-/// CR 607.2d: Rebinds every `ManaValueParity { LastNamedChoice }` leaf beneath
+/// CR 607.2d: Rebinds every `ManaValueParity` / `PtParity { LastNamedChoice }` leaf beneath
 /// `filter` to the source's persisted choice. Returns whether any leaf was
 /// rebound; an incomplete bounded walk leaves `filter` untouched and reports
 /// `false`, as [`retarget_chosen_card_type_to_creature_type`] does.
@@ -12240,6 +12258,10 @@ pub fn rebind_chosen_parity_to_source(filter: &mut TargetFilter) -> bool {
         &mut |prop| {
             if let FilterProp::ManaValueParity {
                 parity: parity @ ParitySource::LastNamedChoice,
+            }
+            | FilterProp::PtParity {
+                parity: parity @ ParitySource::LastNamedChoice,
+                ..
             } = prop
             {
                 *parity = ParitySource::SourceChosen;
@@ -12555,6 +12577,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
@@ -15432,6 +15455,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Foretold
@@ -34761,6 +34785,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
@@ -35093,6 +35118,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::OtherThanTriggerObject
         | FilterProp::TriggerBatchMember
         | FilterProp::PtComparison { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::IsChosenCreatureType

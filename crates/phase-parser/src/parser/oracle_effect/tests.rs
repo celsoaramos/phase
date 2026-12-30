@@ -84825,6 +84825,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         FilterProp::ControllerMatches { player } => player_filter_has_chosen_color(player),
         FilterProp::Token
         | FilterProp::NonToken
+        | FilterProp::PtParity { .. }
         | FilterProp::RepresentedByCard
         | FilterProp::ControllerChoseLabel { .. }
         | FilterProp::WasPlayed

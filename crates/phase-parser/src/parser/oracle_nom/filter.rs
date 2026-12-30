@@ -17,8 +17,9 @@ use super::primitives::{
 };
 use super::quantity::{parse_number_disjunction, parse_quantity_expr_number, parse_quantity_ref};
 use crate::types::ability::{
-    AggregateFunction, Comparator, ControllerRef, FilterProp, ObjectProperty, ObjectScope,
-    PowerTargetSlot, PtStat, PtValueScope, QuantityExpr, QuantityRef, SourceExclusion,
+    AggregateFunction, Comparator, ControllerRef, FilterProp, ObjectProperty, ObjectScope, Parity,
+    ParitySource, PowerTargetSlot, PtStat, PtValueScope, QuantityExpr, QuantityRef,
+    SourceExclusion,
 };
 use crate::types::card_type::CoreType;
 #[cfg(test)]
@@ -438,6 +439,57 @@ pub fn parse_pt_comparison(input: &str) -> OracleResult<'_, FilterProp> {
         FilterProp::AnyOf { props }
     };
     Ok((rest, prop))
+}
+
+/// CR 208.1 + CR 608.2c: Parse an odd/even power or toughness suffix.
+///
+/// - `with power of the chosen quality` / `with toughness of that quality` —
+///   the odd/even choice made earlier in the same instruction sequence
+///   (Zimone's Hypothesis: "Then choose odd or even. Return each creature with
+///   power of the chosen quality to its owner's hand.").
+/// - `with [an] odd power` / `with [an] even toughness` — a printed quality.
+///
+/// Both read the current power/toughness (CR 208.1); the noncreature case
+/// (CR 208.3) is the runtime's.
+pub fn parse_pt_parity(input: &str) -> OracleResult<'_, FilterProp> {
+    fn stat(input: &str) -> OracleResult<'_, PtStat> {
+        alt((
+            value(PtStat::Power, tag("power")),
+            value(PtStat::Toughness, tag("toughness")),
+        ))
+        .parse(input)
+    }
+    let (input, _) = tag("with ").parse(input)?;
+    let (input, (stat, parity)) = alt((
+        map(
+            (
+                stat,
+                tag(" of "),
+                alt((tag("the chosen quality"), tag("that quality"))),
+            ),
+            |(stat, _, _)| (stat, ParitySource::LastNamedChoice),
+        ),
+        map(
+            (
+                opt(alt((tag("an "), tag("a ")))),
+                alt((
+                    value(Parity::Even, tag("even ")),
+                    value(Parity::Odd, tag("odd ")),
+                )),
+                stat,
+            ),
+            |(_, parity, stat)| (stat, ParitySource::Fixed(parity)),
+        ),
+    ))
+    .parse(input)?;
+    Ok((
+        input,
+        FilterProp::PtParity {
+            stat,
+            scope: PtValueScope::Current,
+            parity,
+        },
+    ))
 }
 
 /// CR 208.1: Parse the source-relative lesser-power/toughness suffix shape

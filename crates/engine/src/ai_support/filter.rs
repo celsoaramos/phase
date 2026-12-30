@@ -1131,7 +1131,9 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         FilterProp::PtComparison { value, .. } => quantity_reads_only_memo_safe_state(value),
 
         // SAFE only for a fixed parity; `LastNamedChoice` reads a resolution choice.
-        FilterProp::ManaValueParity { parity } => matches!(parity, ParitySource::Fixed(_)),
+        FilterProp::ManaValueParity { parity } | FilterProp::PtParity { parity, .. } => {
+            matches!(parity, ParitySource::Fixed(_))
+        }
 
         // Combinators: SAFE iff ALL children SAFE.
         FilterProp::AnyOf { props } => props.iter().all(filterprop_reads_only_candidate_fp),

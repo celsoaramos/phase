@@ -386,3 +386,141 @@ fn act_events(runner: &mut GameRunner, action: GameAction) -> Vec<GameEvent> {
         .unwrap_or_else(|err| panic!("{action:?} at {waiting:?} failed: {err:?}"))
         .events
 }
+
+// ---------------------------------------------------------------------------
+// Zimone's Hypothesis
+// ---------------------------------------------------------------------------
+
+const ZIMONES_HYPOTHESIS: &str = "You may put a +1/+1 counter on a creature. Then choose odd or even. Return each creature with power of the chosen quality to its owner's hand. (Zero is even.)";
+
+struct Hypothesis {
+    runner: GameRunner,
+    /// P0's 2/2 (even).
+    bear: ObjectId,
+    /// P1's 3/3 (odd).
+    wolf: ObjectId,
+    /// P2's 0/1 (zero is even).
+    cat: ObjectId,
+    /// P2's 1/1, the creature the counter can go on.
+    crow: ObjectId,
+}
+
+fn hypothesis_board() -> Hypothesis {
+    let mut sc = GameScenario::new_n_player(3, 41);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Zimone's Hypothesis", true, ZIMONES_HYPOTHESIS)
+        .with_mana_cost(ManaCost::generic(4))
+        .id();
+    let bear = sc.add_creature(P0, "Urso", 2, 2).id();
+    let wolf = sc.add_creature(P1, "Lobo", 3, 3).id();
+    let cat = sc.add_creature(P2, "Gato", 0, 1).id();
+    let crow = sc.add_creature(P2, "Corvo", 1, 1).id();
+    sc.with_mana_pool(P0, colorless(4));
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    Hypothesis {
+        runner,
+        bear,
+        wolf,
+        cat,
+        crow,
+    }
+}
+
+/// Resolves the spell: `counter_on` answers "you may put a +1/+1 counter on a
+/// creature" (None declines), `quality` answers "choose odd or even".
+fn resolve_hypothesis(runner: &mut GameRunner, counter_on: Option<ObjectId>, quality: &str) {
+    let mut named = false;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => {
+                assert!(named, "the odd/even choice was offered");
+                return;
+            }
+            WaitingFor::Priority { .. } => act(runner, GameAction::PassPriority),
+            WaitingFor::OptionalEffectChoice { .. } => act(
+                runner,
+                GameAction::DecideOptionalEffect {
+                    accept: counter_on.is_some(),
+                },
+            ),
+            WaitingFor::EffectZoneChoice { cards, .. }
+            | WaitingFor::ChooseFromZoneChoice { cards, .. } => {
+                let pick = counter_on.expect("the counter was accepted");
+                assert!(cards.contains(&pick), "any creature can get the counter");
+                act(runner, GameAction::SelectCards { cards: vec![pick] });
+            }
+            WaitingFor::TargetSelection { .. } => {
+                let pick = counter_on.expect("the counter was accepted");
+                act(
+                    runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(pick)],
+                    },
+                );
+            }
+            WaitingFor::NamedChoice { options, .. } => {
+                assert_eq!(options, vec!["Odd".to_string(), "Even".to_string()]);
+                named = true;
+                act(
+                    runner,
+                    GameAction::ChooseOption {
+                        choice: quality.to_string(),
+                    },
+                );
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    panic!("the spell never resolved");
+}
+
+fn in_owner_hand(runner: &GameRunner, id: ObjectId) -> bool {
+    let object = &runner.state().objects[&id];
+    object.zone == Zone::Hand
+        && runner.state().players[object.owner.0 as usize]
+            .hand
+            .contains(&id)
+}
+
+/// CR 208.1 + CR 608.2c: the counter lands first, then "even" returns every
+/// creature whose power is even — the countered 1/1 (now 2) and the 0-power cat
+/// included, across all three players — and leaves the odd one.
+#[test]
+fn zimones_hypothesis_returns_each_creature_with_power_of_the_chosen_quality() {
+    let mut h = hypothesis_board();
+    resolve_hypothesis(&mut h.runner, Some(h.crow), "Even");
+    assert!(in_owner_hand(&h.runner, h.bear), "2 is even");
+    assert!(in_owner_hand(&h.runner, h.cat), "zero is even");
+    assert!(
+        in_owner_hand(&h.runner, h.crow),
+        "the +1/+1 counter made its power 2 before the return"
+    );
+    assert_eq!(
+        h.runner.state().objects[&h.wolf].zone,
+        Zone::Battlefield,
+        "3 is odd"
+    );
+}
+
+/// Control: no counter and "odd" — only the creatures with odd power leave.
+#[test]
+fn zimones_hypothesis_odd_without_a_counter_keeps_the_even_creatures() {
+    let mut h = hypothesis_board();
+    resolve_hypothesis(&mut h.runner, None, "Odd");
+    assert!(in_owner_hand(&h.runner, h.wolf));
+    assert!(in_owner_hand(&h.runner, h.crow));
+    for id in [h.bear, h.cat] {
+        assert_eq!(h.runner.state().objects[&id].zone, Zone::Battlefield);
+    }
+}

@@ -339,6 +339,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::CardTypeCount { .. }
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::Token
         | FilterProp::NonToken
         | FilterProp::RepresentedByCard
@@ -984,7 +985,8 @@ fn filter_prop_characteristic_reads_at(
         // still write, so both scopes read this kind.
         FilterProp::PtComparison { value, .. } => CharacteristicKinds::POWER_TOUGHNESS
             .union(quantity_expr_characteristic_reads_at(value, depth)),
-        FilterProp::PowerGTSource
+        FilterProp::PtParity { .. }
+        | FilterProp::PowerGTSource
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase => CharacteristicKinds::POWER_TOUGHNESS,
@@ -1350,6 +1352,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::CardTypeCount { .. }
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::Token
         | FilterProp::NonToken
         | FilterProp::RepresentedByCard
@@ -3526,6 +3529,7 @@ fn filter_prop_contains_input(
             | FilterProp::WithoutKeyword { .. }
             | FilterProp::WithoutKeywordKind { .. }
             | FilterProp::ManaValueParity { .. }
+            | FilterProp::PtParity { .. }
             | FilterProp::ManaCostIn { .. }
             | FilterProp::InZone { .. }
             | FilterProp::Owned { .. }
@@ -4432,6 +4436,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PtComparison { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }
@@ -5058,6 +5063,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PtComparison { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }
@@ -7905,6 +7911,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::CanEnchant { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
@@ -11297,6 +11304,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
     fn reads_pt(prop: &FilterProp) -> bool {
         match prop {
             FilterProp::PtComparison { .. }
+            | FilterProp::PtParity { .. }
             | FilterProp::ToughnessGTPower
             | FilterProp::PowerEqualsToughness
             | FilterProp::PowerExceedsBase => true,
@@ -11588,6 +11596,27 @@ fn spell_object_matches_property(
                 .and_then(|source| chosen_parity(&source.chosen_attributes));
             mana_value_matches_parity_source(record.mana_value, parity, choice, source_choice)
         }
+        // CR 208.1 + CR 601.2f: the proposed spell's projected power or
+        // toughness, as `PtComparison` reads it above.
+        FilterProp::PtParity {
+            stat,
+            scope,
+            parity,
+        } => context.is_some_and(|context| {
+            context.projected_spell.is_some_and(|object| {
+                pt_pair_matches_parity_source(
+                    *stat,
+                    object_pt_pair(object, *scope),
+                    parity,
+                    context.state.last_named_choice.as_ref(),
+                    context
+                        .state
+                        .objects
+                        .get(&context.source_id)
+                        .and_then(|source| chosen_parity(&source.chosen_attributes)),
+                )
+            })
+        }),
         FilterProp::IsChosenPlaneswalkerType => context.is_some_and(|context| {
             is_last_chosen_planeswalker_type(&context.state.last_named_choice, &record.subtypes)
         }),
@@ -12030,6 +12059,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::OtherThanTriggerObject
         | FilterProp::TriggerBatchMember
         | FilterProp::PtComparison { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::PowerGTSource
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
@@ -13613,6 +13643,27 @@ fn mana_value_matches_parity_source(
         .is_some_and(|parity| parity.matches(i64::from(mana_value)))
 }
 
+/// CR 208.1 + CR 208.3: whether the `stat` read off a power/toughness pair has
+/// the quality `source` names. An object with no such value (CR 208.3: a
+/// noncreature permanent, or a card without printed P/T) has neither quality.
+fn pt_pair_matches_parity_source(
+    stat: PtStat,
+    (power, toughness): (Option<i32>, Option<i32>),
+    source: &ParitySource,
+    choice: Option<&ChoiceValue>,
+    source_choice: Option<Parity>,
+) -> bool {
+    let present = match stat {
+        PtStat::Power => power.is_some(),
+        PtStat::Toughness => toughness.is_some(),
+        PtStat::TotalPowerToughness => power.is_some() && toughness.is_some(),
+    };
+    present
+        && parity_from_source(source, choice, source_choice).is_some_and(|parity| {
+            parity.matches(i64::from(pt_value_from_pair(stat, power, toughness)))
+        })
+}
+
 fn attacking_defender_matches(
     state: &GameState,
     source: &SourceContext<'_>,
@@ -14110,6 +14161,19 @@ fn matches_filter_prop(
                 chosen_parity(&source.chosen_attributes),
             )
         }
+        // CR 208.1 + CR 608.2c: "with power of the chosen quality" (Zimone's
+        // Hypothesis) reads the candidate's power as `PtComparison` does.
+        FilterProp::PtParity {
+            stat,
+            scope,
+            parity,
+        } => pt_pair_matches_parity_source(
+            *stat,
+            object_pt_pair(obj, *scope),
+            parity,
+            state.last_named_choice.as_ref(),
+            chosen_parity(&source.chosen_attributes),
+        ),
         // CR 107.4 + CR 202.1: count colored mana symbols in the object's printed
         // mana cost via the single counting authority, then compare with the
         // parameterized comparator (Namor's "with one or more blue mana symbols").
@@ -15358,6 +15422,21 @@ fn zone_change_record_matches_property(
                 chosen_parity(&source.chosen_attributes),
             )
         }
+        // CR 208.1 + CR 603.10a: the event-time power/toughness snapshot.
+        FilterProp::PtParity {
+            stat,
+            scope,
+            parity,
+        } => pt_pair_matches_parity_source(
+            *stat,
+            match scope {
+                PtValueScope::Current => (record.power, record.toughness),
+                PtValueScope::Base => (record.base_power, record.base_toughness),
+            },
+            parity,
+            state.last_named_choice.as_ref(),
+            chosen_parity(&source.chosen_attributes),
+        ),
         // CR 202.1: Zone-change records currently snapshot mana value, not the
         // full printed mana cost. Exact-cost predicates fail closed here.
         FilterProp::ManaCostIn { .. } => false,
@@ -32845,6 +32924,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::TriggerBatchMember
             | FilterProp::HasColor { .. }
             | FilterProp::PtComparison { .. }
+            | FilterProp::PtParity { .. }
             | FilterProp::PowerGTSource
             | FilterProp::ColorCount { .. }
             | FilterProp::CardTypeCount { .. }

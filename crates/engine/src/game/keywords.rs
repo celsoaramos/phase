@@ -2159,6 +2159,7 @@ fn protection_prop_matches(
         | FilterProp::OtherThanTriggerObject
         | FilterProp::TriggerBatchMember
         | FilterProp::PtComparison { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::IsChosenCreatureType
