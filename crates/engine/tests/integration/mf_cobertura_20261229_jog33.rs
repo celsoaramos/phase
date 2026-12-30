@@ -1101,6 +1101,73 @@ fn rain_of_riches_gives_cascade_only_to_the_first_treasure_spell() {
 }
 
 // ---------------------------------------------------------------------------
+// Belisarius Cawl
+// ---------------------------------------------------------------------------
+
+const BELISARIUS_CAWL: &str = "Ultima Founding — {T}, Tap two untapped artifacts you control: Create a 2/2 white Astartes Warrior creature token with vigilance.\n\
+Master of Machines — {T}, Tap X untapped creatures you control: Look at the top X cards of your library. You may reveal an artifact card from among them and put it into your hand. Put the rest on the bottom of your library in a random order.";
+
+/// CR 107.3a + CR 701.20a: tapping two other creatures looks at exactly the
+/// top two cards; the artifact goes to the hand, the other to the bottom, and
+/// the third card stays on top.
+#[test]
+fn belisarius_cawl_looks_at_as_many_cards_as_creatures_tapped() {
+    let mut sc = GameScenario::new_n_player(3, 451);
+    sc.at_phase(Phase::PreCombatMain);
+    let cawl = sc
+        .add_creature_from_oracle(P0, "Belisarius Cawl", 2, 4, BELISARIUS_CAWL)
+        .id();
+    let crew: Vec<ObjectId> = ["Servo A", "Servo B"]
+        .iter()
+        .map(|name| sc.add_creature(P0, name, 1, 1).id())
+        .collect();
+    let third = sc.add_land_to_library_top(P0, "Island").id();
+    let miss = sc.add_land_to_library_top(P0, "Forest").id();
+    let relic = sc
+        .add_creature_to_library_top(P0, "Reliquia", 1, 1)
+        .as_artifact()
+        .id();
+    let mut runner = sc.build();
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: cawl,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let mut looked = Vec::new();
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::ChooseXValue { .. } => Some(GameAction::ChooseX { value: 2 }),
+            WaitingFor::PayCost { .. } => Some(GameAction::SelectCards {
+                cards: crew.clone(),
+            }),
+            WaitingFor::DigChoice { cards, .. } => {
+                looked = cards.clone();
+                Some(GameAction::SelectCards { cards: vec![relic] })
+            }
+            _ => None,
+        },
+        stack_empty,
+    );
+    let mut looked_sorted = looked.clone();
+    looked_sorted.sort();
+    let mut expected = vec![relic, miss];
+    expected.sort();
+    assert_eq!(looked_sorted, expected, "exactly the top two");
+    let state = runner.state();
+    assert_eq!(state.objects[&relic].zone, Zone::Hand);
+    assert_eq!(state.players[0].library.front(), Some(&third));
+    assert_eq!(state.players[0].library.back(), Some(&miss));
+    for id in &crew {
+        assert!(state.objects[id].tapped);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Blue Mage's Cane
 // ---------------------------------------------------------------------------
 
