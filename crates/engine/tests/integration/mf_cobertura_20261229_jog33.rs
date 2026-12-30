@@ -1306,7 +1306,7 @@ fn indulge_makes_attacking_citizens_and_excess_counts_the_damage_dealers() {
         |_, waiting| match waiting {
             WaitingFor::EntryAttackTargetChoice { valid_targets, .. } => {
                 Some(GameAction::ChooseEntryAttackTarget {
-                    target: valid_targets[0].clone(),
+                    target: valid_targets[0],
                 })
             }
             _ => None,

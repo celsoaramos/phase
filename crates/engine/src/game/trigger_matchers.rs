@@ -3944,7 +3944,7 @@ pub(super) fn match_sacrificed(
     // battlefield record alone, so "another" never matches the source itself
     // (Bag of Devouring sacrificed to pay for its own ability).
     if source_event_subject_id(source_context) == *object_id {
-        return trigger.valid_card.as_ref().map_or(true, |filter| {
+        return trigger.valid_card.as_ref().is_none_or(|filter| {
             own_departed_subject_matches(state, *object_id, filter, source_context)
         });
     }

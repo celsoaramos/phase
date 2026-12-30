@@ -1759,7 +1759,6 @@ When this creature deals combat damage to a player, exile it and the top card of
 /// 2/2s, one of them the Infiltrator's own card.
 #[test]
 fn jeskai_infiltrator_manifests_itself_and_the_top_card() {
-    use engine::game::combat::AttackTarget;
     let mut sc = GameScenario::new_n_player(3, 221);
     sc.at_phase(Phase::PreCombatMain);
     let infiltrator = sc

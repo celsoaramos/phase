@@ -7521,7 +7521,7 @@ fn narrow_card_copy_to_prior_exile(defs: &mut [AbilityDefinition]) {
         for def in before.iter() {
             chain_effects(def, &mut earlier);
         }
-        let follows_exile = earlier.pop().is_some_and(|effect| is_exile(effect));
+        let follows_exile = earlier.pop().is_some_and(is_exile);
         let earlier_other_producer = earlier.iter().any(|effect| !is_exile(effect));
         if !(follows_exile && earlier_other_producer) {
             continue;
