@@ -8146,3 +8146,33 @@ fn sacrifice_conjunct_is_a_further_sacrifice_by_the_same_player() {
     let rendered = format!("{:?}", slaughter.abilities);
     assert!(!rendered.contains("Unimplemented"), "{rendered}");
 }
+
+/// CR 122.1 + CR 608.2c: "and each other creature you control that shares a
+/// creature type with it" is a mass recipient of the same counter, "other"
+/// meaning other than the attacker.
+#[test]
+fn counter_mass_recipient_after_a_single_counter_placement() {
+    let parsed = parse(
+        "Whenever equipped creature attacks, put a +1/+1 counter on that creature and each other creature you control that shares a creature type with it.\nEquip {1}",
+        "Holy Frazzle-Cannon",
+        &[crate::types::keywords::Keyword::Equip(
+            crate::types::mana::ManaCost::generic(1),
+        )],
+        &["Artifact"],
+        &["Equipment"],
+    );
+    let execute = parsed.triggers[0].execute.as_ref().expect("execute");
+    let sub = execute.sub_ability.as_ref().expect("the kin");
+    let Effect::PutCounterAll {
+        target: TargetFilter::Typed(kin),
+        ..
+    } = &*sub.effect
+    else {
+        panic!("kin: {:?}", sub.effect);
+    };
+    let rendered = format!("{kin:?}");
+    assert!(rendered.contains("SharesQuality"), "{rendered}");
+    assert!(rendered.contains("DistinctFrom"), "{rendered}");
+    assert!(!rendered.contains("Another"), "{rendered}");
+    assert!(!rendered.contains("ParentTarget"), "{rendered}");
+}

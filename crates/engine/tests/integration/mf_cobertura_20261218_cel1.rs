@@ -45075,3 +45075,136 @@ fn to_the_slaughter_takes_one_without_delirium() {
 fn to_the_slaughter_takes_both_with_delirium() {
     assert_eq!(to_the_slaughter_survivors(true), 0);
 }
+
+const HOLY_FRAZZLE_CANNON: &str = "Whenever equipped creature attacks, put a +1/+1 counter on that creature and each other creature you control that shares a creature type with it.\nEquip {1}";
+
+/// CR 122.1 + CR 608.2c: the attacker and each other creature its controller
+/// controls sharing a creature type with it get one counter each; the attacker
+/// gets exactly one, and an opponent's creature of the same type gets none.
+#[test]
+fn holy_frazzle_cannon_counters_the_attacker_and_its_kin() {
+    use engine::game::combat::AttackTarget;
+    use engine::game::game_object::AttachTarget;
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new_n_player(2, 5);
+    s.at_phase(Phase::PreCombatMain);
+    let cannon = s
+        .add_artifact_from_oracle(P0, "Holy Frazzle-Cannon", "")
+        .with_subtypes(vec!["Equipment"])
+        .from_oracle_text_with_keywords(&["Equip"], HOLY_FRAZZLE_CANNON)
+        .id();
+    let bearer = s
+        .add_creature(P0, "Bearer", 2, 2)
+        .with_subtypes(vec!["Human", "Soldier"])
+        .id();
+    let kin = s
+        .add_creature(P0, "Kin", 1, 1)
+        .with_subtypes(vec!["Human", "Wizard"])
+        .id();
+    let stranger = s
+        .add_creature(P0, "Stranger", 1, 1)
+        .with_subtypes(vec!["Elf"])
+        .id();
+    let rival = s
+        .add_creature(P1, "Rival", 1, 1)
+        .with_subtypes(vec!["Human"])
+        .id();
+    let mut runner = s.build();
+    {
+        let state = runner.state_mut();
+        state.objects.get_mut(&cannon).unwrap().attached_to = Some(AttachTarget::Object(bearer));
+        state
+            .objects
+            .get_mut(&bearer)
+            .unwrap()
+            .attachments
+            .push(cannon);
+        state.layers_dirty.mark_full();
+        state.objects.get_mut(&bearer).unwrap().summoning_sick = false;
+    }
+    runner.state_mut().active_player = P0;
+    // CR 205.3m: the shared-type test reads the game's creature-type list.
+    runner.state_mut().all_creature_types = ["Human", "Soldier", "Wizard", "Elf"]
+        .map(String::from)
+        .to_vec();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bearer, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..12 {
+        if runner.state().stack.is_empty() && runner.waiting_for_kind() == "DeclareBlockers" {
+            break;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => break,
+        }
+    }
+    let counters = |id: ObjectId| {
+        runner.state().objects[&id]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0)
+    };
+    assert_eq!(counters(bearer), 1);
+    assert_eq!(counters(kin), 1);
+    assert_eq!(counters(stranger), 0);
+    assert_eq!(counters(rival), 0);
+}
+
+const O_KAGACHI_MADE_MANIFEST: &str = "O-Kagachi Made Manifest is all colors.\nFlying, trample\nWhenever this creature attacks, defending player chooses a nonland card in your graveyard. Return that card to your hand. This creature gets +X/+0 until end of turn, where X is the mana value of that card.";
+
+/// CR 608.2c + CR 202.3: the defending player picks the only nonland card in
+/// the attacker's graveyard; it returns to hand and X is its mana value.
+#[test]
+fn o_kagachi_gets_the_mana_value_of_the_returned_card() {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new_n_player(3, 9);
+    s.at_phase(Phase::PreCombatMain);
+    let dragon = s
+        .add_creature(P0, "O-Kagachi Made Manifest", 6, 6)
+        .with_subtypes(vec!["Dragon", "Spirit"])
+        .from_oracle_text_with_keywords(&["Flying", "Trample"], O_KAGACHI_MADE_MANIFEST)
+        .id();
+    let sorcery = s
+        .add_spell_to_graveyard(P0, "Heavy Sorcery", false)
+        .with_mana_cost(ManaCost::generic(5))
+        .id();
+    let land = s.add_land_to_graveyard(P0, "Dead Land").id();
+    let mut runner = s.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&dragon)
+        .unwrap()
+        .summoning_sick = false;
+    runner.state_mut().active_player = P0;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(dragon, AttackTarget::Player(P2))])
+        .expect("ataca");
+    for _ in 0..12 {
+        if runner.state().stack.is_empty() && runner.waiting_for_kind() == "DeclareBlockers" {
+            break;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    assert_eq!(runner.state().objects[&sorcery].zone, Zone::Hand);
+    assert_eq!(runner.state().objects[&land].zone, Zone::Graveyard);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    assert_eq!(runner.state().objects[&dragon].power, Some(11));
+}

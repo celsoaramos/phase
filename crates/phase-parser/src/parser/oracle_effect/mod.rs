@@ -1764,6 +1764,9 @@ fn nearest_referent_producer_is_single_hit_reveal_until(clauses: &[ClauseIr]) ->
                 Some(TargetFilter::ParentTarget)
             )
         });
+    // CR 608.2c: a mandatory single-card zone choice ("defending player chooses
+    // a nonland card in your graveyard. Return that card to your hand." —
+    // O-Kagachi Made Manifest) likewise names exactly one card.
     originator.is_some_and(|clause| {
         matches!(
             clause.parsed.effect,
@@ -1771,6 +1774,10 @@ fn nearest_referent_producer_is_single_hit_reveal_until(clauses: &[ClauseIr]) ->
                 count: QuantityExpr::Fixed { value: 1 },
                 matched_disposition: RevealUntilDisposition::KeepEach
                     | RevealUntilDisposition::RevealOnly,
+                ..
+            } | Effect::ChooseFromZone {
+                count: 1,
+                up_to: false,
                 ..
             }
         )
@@ -3571,6 +3578,67 @@ fn same_name_other_excludes_parent_target(effect: &mut Effect) {
             }
         }
     });
+}
+
+/// CR 122.1 + CR 608.2c: an "each/all <population>" conjunct after a single
+/// counter placement is a further recipient of the same counters, placed on
+/// every member of the population. "Other" in it is other than the primary
+/// recipient the population is compared with, not the ability's source.
+fn counter_mass_recipient_continuation(
+    text: &str,
+    primary: &Effect,
+    ctx: &mut ParseContext,
+) -> Option<Effect> {
+    let Effect::PutCounter {
+        counter_type,
+        count,
+        target: recipient,
+    } = primary
+    else {
+        return None;
+    };
+    let lower = text.to_lowercase();
+    alt((tag::<_, _, OracleError<'_>>("each "), tag("all ")))
+        .parse(lower.as_str())
+        .ok()?;
+    let (population, rest) = parse_target_with_ctx(text, ctx);
+    if !rest.trim().trim_end_matches('.').is_empty() {
+        return None;
+    }
+    let TargetFilter::Typed(mut filter) = population else {
+        return None;
+    };
+    if filter.type_filters.is_empty() {
+        return None;
+    }
+    // CR 608.2c: "it" in the population ("shares a creature type with it") is
+    // the primary recipient. The pronoun parses as the parent's target, which
+    // only names that recipient when it was a declared target; a context
+    // referent ("that creature" — the attacker) is bound directly.
+    let recipient_is_declared_target = matches!(recipient, TargetFilter::Typed(_));
+    for prop in &mut filter.properties {
+        match prop {
+            FilterProp::Another => {
+                *prop = FilterProp::DistinctFrom {
+                    reference: Box::new(recipient.clone()),
+                };
+            }
+            FilterProp::SharesQuality {
+                reference: Some(reference),
+                ..
+            } if !recipient_is_declared_target
+                && matches!(**reference, TargetFilter::ParentTarget) =>
+            {
+                *reference = Box::new(recipient.clone());
+            }
+            _ => {}
+        }
+    }
+    Some(Effect::PutCounterAll {
+        counter_type: counter_type.clone(),
+        count: count.clone(),
+        target: TargetFilter::Typed(filter),
+    })
 }
 
 /// CR 701.21a + CR 608.2c: a verbless "a/an <permanent> [of their choice]"
@@ -34345,6 +34413,19 @@ fn try_split_targeted_compound(text: &str, ctx: &mut ParseContext) -> Option<Par
                     sub_clause.multi_target = up_to_spec;
                 }
             }
+        }
+    }
+
+    // CR 122.1 + CR 608.2c: a mass recipient after a counter placement ("put a
+    // +1/+1 counter on that creature and each other creature you control that
+    // shares a creature type with it" — Holy Frazzle-Cannon) gets the same
+    // counters; see `counter_mass_recipient_continuation`.
+    if matches!(sub_clause.effect, Effect::Unimplemented { .. }) {
+        if let Some(effect) =
+            counter_mass_recipient_continuation(sub_text, &primary_effect, &mut continuation_ctx)
+        {
+            sub_clause = parsed_clause(effect);
+            shares_primary_verb = true;
         }
     }
 
