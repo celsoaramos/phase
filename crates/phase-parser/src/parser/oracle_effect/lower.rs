@@ -16373,6 +16373,19 @@ fn strip_trailing_for_each_clause_expr<'a>(
     let lower = text.to_lowercase();
     if let Some(pos) = lower.rfind(" for each ") {
         let clause_text = lower[pos + " for each ".len()..].trim_end_matches('.');
+        // CR 601.2b + CR 107.3i: an announce-locked population ("for each
+        // modified creature you controlled as you cast this spell") is counted
+        // once, as the spell is cast, into the ability's X channel
+        // (`AbilityDefinition::announced_x`, set from
+        // [`announce_locked_for_each_count`]); the amount reads that X.
+        if announce_locked_for_each_population(clause_text, ctx).is_some() {
+            let x = QuantityExpr::Ref {
+                qty: QuantityRef::Variable {
+                    name: "X".to_string(),
+                },
+            };
+            return (text[..pos].trim(), Some(x));
+        }
         if let Some(quantity) = parse_for_each_clause_expr_with_context(clause_text, ctx) {
             return (text[..pos].trim(), Some(quantity));
         }
@@ -19343,6 +19356,45 @@ fn announce_locked_count(input: &str) -> OracleResult<'_, &str> {
         ),
     )
     .parse(input)
+}
+
+/// CR 601.2b + CR 602.2b: the population of a "for each <population> as you
+/// cast this spell" tail, counted at announcement. `clause` is the lowercase text
+/// after "for each ". A past-tense "<type> you controlled" reads the objects you
+/// controlled at that moment (CR 608.2i); any other population goes through the
+/// shared for-each grammar.
+fn announce_locked_for_each_population(clause: &str, ctx: &ParseContext) -> Option<QuantityExpr> {
+    let (_, bare) = announce_locked_count(clause.trim()).ok()?;
+    if let Ok((_, head)) = all_consuming(terminated(
+        take_until::<_, _, OracleError<'_>>(" you controlled"),
+        tag(" you controlled"),
+    ))
+    .parse(bare)
+    {
+        let (filter, rest) = super::super::oracle_target::parse_type_phrase_folding(head);
+        if !rest.trim().is_empty() || matches!(filter, TargetFilter::Any) {
+            return None;
+        }
+        return Some(QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: super::super::oracle_nom::condition::inject_controller_you(filter),
+            },
+        });
+    }
+    parse_for_each_clause_expr_with_context(bare, ctx)
+}
+
+/// CR 601.2b + CR 107.3i: the count a clause's announce-locked "for each …"
+/// tail measures as the spell is cast (Lethal Exploit: "for each modified
+/// creature you controlled as you cast this spell"). The clause's amount reads
+/// X (see `strip_trailing_for_each_clause_expr`); this is the value the
+/// announcement step stores there.
+pub(crate) fn announce_locked_for_each_count(
+    text: &str,
+    ctx: &ParseContext,
+) -> Option<QuantityExpr> {
+    let (_, tail) = split_for_each_suffix(text)?;
+    announce_locked_for_each_population(tail.trim_end_matches('.'), ctx)
 }
 
 fn strip_announce_lock(expression: &str) -> Option<&str> {

@@ -4241,6 +4241,11 @@ pub(crate) fn extract_source_from_event(
         GameEvent::DamageDealt { source_id, .. } => Some(*source_id),
         GameEvent::AbilityActivated { source_id, .. } => Some(*source_id),
         GameEvent::ZoneChanged { object_id, .. } => Some(*object_id),
+        // CR 702.110b + CR 603.2: an exploit trigger's event object is the
+        // sacrificed creature (the trigger's `valid_card` subject), so "the
+        // exploited creature" names it the way a dies trigger names the dying
+        // creature. Its departure record carries its last known information.
+        GameEvent::CreatureExploited { sacrificed, .. } => Some(*sacrificed),
         GameEvent::PermanentTapped { object_id, .. } => Some(*object_id),
         GameEvent::PermanentUntapped { object_id } => Some(*object_id),
         // CR 701.20a + CR 603.2: "that card" in a "Whenever you reveal … this

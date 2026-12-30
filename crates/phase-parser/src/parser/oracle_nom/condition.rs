@@ -3126,7 +3126,7 @@ fn parse_controls_attached_object_condition(input: &str) -> OracleResult<'_, Sta
 /// `parse_target_attacked_this_turn_condition`) and recipient-bound in
 /// attached-subject statics; the SelfRef static path binds it via
 /// `rewrite_self_pronoun_subject`.
-fn parse_explicit_self_source_subject(input: &str) -> OracleResult<'_, &str> {
+pub(crate) fn parse_explicit_self_source_subject(input: &str) -> OracleResult<'_, &str> {
     alt((
         tag("~ "),
         tag("this creature "),

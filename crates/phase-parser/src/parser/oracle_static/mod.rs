@@ -117,7 +117,6 @@ pub(crate) use restriction::is_activation_spend_static;
 pub(crate) use restriction::is_control_players_during_own_library_search;
 pub(crate) use restriction::is_graveyard_cast_permission_lead;
 pub(crate) use restriction::parse_legend_rule_exemption;
-pub(crate) use restriction::parse_state_based_action_exemption;
 pub(crate) use restriction::try_parse_exclusive_own_cast_permission;
 pub(crate) use restriction::try_parse_exile_play_permission_with_play_trigger;
 pub(crate) use restriction::try_parse_max_hand_size;

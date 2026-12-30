@@ -377,18 +377,21 @@ fn where_x_gap_present(json: &serde_json::Value) -> bool {
 }
 
 #[test]
-fn kami_war_o_kagachi_where_x_has_no_proven_producer() {
+fn kami_war_o_kagachi_where_x_reads_the_chosen_card() {
     // The Kami War // O-Kagachi Made Manifest (back face, verbatim): "that card"
-    // is the defending player's graveyard choice, which is still unimplemented,
-    // so its where-X must stay an honest gap rather than a self-referential pump.
+    // is the defending player's single graveyard choice, so its where-X reads
+    // that card's mana value — never the pumped creature's own.
     let json = trigger_json(
         "O-Kagachi Made Manifest is all colors.\nFlying, trample\nWhenever this creature attacks, defending player chooses a nonland card in your graveyard. Return that card to your hand. This creature gets +X/+0 until end of turn, where X is the mana value of that card.",
         "O-Kagachi Made Manifest",
     );
-    assert!(where_x_gap_present(&json), "{json}");
+    assert!(!where_x_gap_present(&json), "{json}");
     let mut pumps = Vec::new();
     collect_effects(&json, "Pump", &mut pumps);
-    assert!(pumps.is_empty(), "no unfounded pump: {json}");
+    assert_eq!(pumps.len(), 1, "{json}");
+    let pump = pumps[0].to_string();
+    assert!(pump.contains("ObjectManaValue"), "{pump}");
+    assert!(!pump.contains(r#""scope":{"type":"Source"}"#), "{pump}");
 }
 
 #[test]

@@ -1024,6 +1024,12 @@ pub(crate) struct ClauseIr {
     /// binding, and keeping it out leaves the existing trace schema untouched.
     #[serde(skip)]
     pub(crate) where_x_player_antecedents: PlayerAntecedents,
+    /// CR 601.2b + CR 107.3i: the count an announce-locked "for each … as you
+    /// cast this spell" tail measures as the spell is cast; lowered into the
+    /// clause's `AbilityDefinition::announced_x`. A lowering-time binding, so it
+    /// stays out of the trace schema like the antecedents above.
+    #[serde(skip)]
+    pub(crate) announce_locked_count: Option<QuantityExpr>,
     /// CR 118.12: Resolution-time "unless [player] pays" modifier carried by
     /// this clause.
     pub(crate) unless_pay: Option<UnlessPayModifier>,
@@ -1218,6 +1224,7 @@ impl ClauseIr {
             multi_target,
             where_x_expression,
             where_x_player_antecedents,
+            announce_locked_count,
             unless_pay,
             target_selection_mode,
             target_chooser,
@@ -1261,6 +1268,7 @@ impl ClauseIr {
         // The antecedents only ever qualify `where_x_expression`; with the
         // expression cleared they have nothing to bind and are reset with it.
         *where_x_player_antecedents = PlayerAntecedents::default();
+        *announce_locked_count = None;
         *unless_pay = None;
         *target_selection_mode = TargetSelectionMode::Chosen;
         *target_chooser = None;
@@ -1453,6 +1461,7 @@ impl ClauseIrBuilder {
             multi_target: None,
             where_x_expression: None,
             where_x_player_antecedents: PlayerAntecedents::default(),
+            announce_locked_count: None,
             unless_pay: None,
             target_selection_mode: TargetSelectionMode::Chosen,
             target_chooser: None,
@@ -1650,6 +1659,7 @@ pub(crate) struct ClauseDraft<'a> {
     multi_target: Option<MultiTargetSpec>,
     where_x_expression: Option<String>,
     where_x_player_antecedents: PlayerAntecedents,
+    announce_locked_count: Option<QuantityExpr>,
     unless_pay: Option<UnlessPayModifier>,
     target_selection_mode: TargetSelectionMode,
     target_chooser: Option<TargetFilter>,
@@ -1813,6 +1823,11 @@ impl ClauseDraft<'_> {
     }
     pub(crate) fn where_x_expression(mut self, v: Option<String>) -> Self {
         self.where_x_expression = v;
+        self
+    }
+    /// See [`ClauseIr::announce_locked_count`].
+    pub(crate) fn announce_locked_count(mut self, v: Option<QuantityExpr>) -> Self {
+        self.announce_locked_count = v;
         self
     }
     /// The antecedents a controller anaphor in the where-X count binds to. Set
@@ -2212,6 +2227,7 @@ impl ClauseDraft<'_> {
             multi_target: self.multi_target,
             where_x_expression: self.where_x_expression,
             where_x_player_antecedents: self.where_x_player_antecedents,
+            announce_locked_count: self.announce_locked_count,
             unless_pay: self.unless_pay,
             target_selection_mode: self.target_selection_mode,
             target_chooser: self.target_chooser,

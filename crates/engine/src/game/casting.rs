@@ -19486,10 +19486,13 @@ fn needs_capped_resolution_cast_trial(state: &GameState, prepared: &PreparedSpel
             None | Some(CastTimingRoute::Permission)
         )
         || prepared.modal.is_some()
-        || prepared
-            .ability_def
-            .as_ref()
-            .is_some_and(|ability| ability.announced_x.is_some() || ability.distribute.is_some())
+        || prepared.ability_def.as_ref().is_some_and(|ability| {
+            // CR 601.2b: X may be defined by a later instruction (see
+            // `ability_utils::publish_announced_x`).
+            ability.distribute.is_some()
+                || std::iter::successors(Some(ability), |node| node.sub_ability.as_deref())
+                    .any(|node| node.announced_x.is_some())
+        })
         || !prepared.base_mana_cost.is_without_paying_mana()
         || !prepared.mana_cost.is_without_paying_mana()
         || object.additional_cost.is_some()
