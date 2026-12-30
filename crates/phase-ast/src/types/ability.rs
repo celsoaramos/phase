@@ -25036,7 +25036,8 @@ impl AbilityCost {
     /// CR 118.3 + CR 115.10a: the object filter of an effect-as-cost whose
     /// instruction acts on one object the payer chooses while paying — "put a
     /// +1/+1 counter on a creature an opponent controls" (Sheltering Ancient),
-    /// "gain control of a land you don't control" (Herald of Leshrac). The
+    /// "gain control of a land you don't control" (Herald of Leshrac), "untap a
+    /// tapped creature you control" (Halo Fountain). The
     /// object is described, never targeted: a cost names no "target", so
     /// hexproof and protection don't stop the choice (CR 115.10a). The object
     /// may sit outside the battlefield ("a card from your graveyard").
@@ -25056,6 +25057,13 @@ impl AbilityCost {
             }
             | Effect::GainControl {
                 target: filter @ TargetFilter::Typed(_),
+            } => Some(filter),
+            // CR 118.3 + CR 701.26b: "untap a tapped creature you control" (Halo
+            // Fountain, Crackleburr) — the payer untaps one permanent it chooses.
+            Effect::SetTapState {
+                target: filter @ TargetFilter::Typed(_),
+                scope: EffectScope::Single,
+                state: TapStateChange::Untap,
             } => Some(filter),
             // CR 118.3 + CR 400.3: "put a card from your graveyard on the bottom of your
             // library" (Anurid Scavenger) — one chosen card per leg, to its owner's

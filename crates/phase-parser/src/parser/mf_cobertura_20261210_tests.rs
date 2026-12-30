@@ -8646,3 +8646,40 @@ fn return_target_exiled_card_moves_from_exile() {
     );
     assert_eq!(card.properties.len(), 3, "{card:?}");
 }
+
+/// CR 118.3 + CR 701.26b: "Untap <count> tapped creatures you control" is one
+/// chosen-object untap leg per creature named, beside the other costs of the
+/// line — one for "a", two for "two", fifteen for "fifteen" (Halo Fountain).
+#[test]
+fn untap_n_tapped_creatures_cost_is_one_untap_leg_per_creature() {
+    use crate::types::ability::{AbilityCost, FilterProp, TapStateChange};
+    let parsed = parse(
+        "{W}, {T}, Untap a tapped creature you control: Create a 1/1 green and white Citizen creature token.\n{W}{W}, {T}, Untap two tapped creatures you control: Draw a card.\n{W}{W}{W}{W}{W}, {T}, Untap fifteen tapped creatures you control: You win the game.",
+        "Halo Fountain",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    let untap_legs = |index: usize| {
+        let Some(AbilityCost::Composite { costs }) = &parsed.abilities[index].cost else {
+            panic!("{:?}", parsed.abilities[index].cost);
+        };
+        costs
+            .iter()
+            .filter(|cost| {
+                let AbilityCost::EffectCost { effect } = cost else {
+                    return false;
+                };
+                matches!(
+                    effect.as_ref(),
+                    Effect::SetTapState {
+                        state: TapStateChange::Untap,
+                        target: TargetFilter::Typed(creature),
+                        ..
+                    } if creature.properties.contains(&FilterProp::Tapped)
+                ) && cost.chosen_object_effect_filter().is_some()
+            })
+            .count()
+    };
+    assert_eq!([untap_legs(0), untap_legs(1), untap_legs(2)], [1, 2, 15]);
+}

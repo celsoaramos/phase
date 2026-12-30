@@ -46822,3 +46822,207 @@ fn runic_repetition_returns_the_exiled_flashback_card() {
         [Zone::Hand, Zone::Exile, Zone::Exile]
     );
 }
+
+const HALO_FOUNTAIN: &str = "{W}, {T}, Untap a tapped creature you control: Create a 1/1 green and white Citizen creature token.\n{W}{W}, {T}, Untap two tapped creatures you control: Draw a card.\n{W}{W}{W}{W}{W}, {T}, Untap fifteen tapped creatures you control: You win the game.";
+
+/// Activates `ability_index` of `source`, answering each chosen-object cost
+/// prompt with its first option. Returns the options each such prompt offered,
+/// or the engine's refusal of the activation.
+fn activate_paying_chosen_objects(
+    runner: &mut GameRunner,
+    source: ObjectId,
+    ability_index: usize,
+) -> Result<Vec<Vec<ObjectId>>, engine::game::engine::EngineError> {
+    use engine::types::game_state::{CastPaymentMode, PayCostKind};
+    runner.act(GameAction::ActivateAbility {
+        source_id: source,
+        ability_index,
+        payment_mode: CastPaymentMode::Auto,
+    })?;
+    let mut prompts = Vec::new();
+    loop {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::PayCost {
+                kind: PayCostKind::EffectOnChosen { .. },
+                choices,
+                ..
+            } => {
+                runner.act(GameAction::SelectCards {
+                    cards: vec![choices[0]],
+                })?;
+                prompts.push(choices);
+            }
+            WaitingFor::TargetSelection { .. } => {
+                let target = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .find_map(|action| match action {
+                        GameAction::ChooseTarget {
+                            target: Some(TargetRef::Object(id)),
+                        } if runner.state().objects[&id].controller != P0 => {
+                            Some(TargetRef::Object(id))
+                        }
+                        _ => None,
+                    });
+                runner.act(GameAction::ChooseTarget { target })?;
+            }
+            // CR 601.2g-h: the mana window pays from the pool.
+            WaitingFor::ManaPayment { .. } => {
+                runner.act(GameAction::PassPriority)?;
+            }
+            _ => return Ok(prompts),
+        }
+    }
+}
+
+/// Halo Fountain with `tapped` tapped and `untapped` untapped 1/1 creatures, and
+/// `white` white mana in its controller's pool.
+fn halo_fountain_runner(
+    tapped: usize,
+    untapped: usize,
+    white: usize,
+) -> (GameRunner, ObjectId, Vec<ObjectId>) {
+    let mut s = GameScenario::new_n_player(2, 31);
+    s.at_phase(Phase::PreCombatMain);
+    let fountain = s
+        .add_artifact_from_oracle(P0, "Halo Fountain", HALO_FOUNTAIN)
+        .id();
+    let creatures: Vec<ObjectId> = (0..tapped + untapped)
+        .map(|_| s.add_vanilla(P0, 1, 1))
+        .collect();
+    s.add_card_to_library_top(P0, "Card A");
+    let mut runner = s.build();
+    for id in &creatures[..tapped] {
+        runner.state_mut().objects.get_mut(id).unwrap().tapped = true;
+    }
+    give_mana(&mut runner, 0, &vec![ManaType::White; white]);
+    (runner, fountain, creatures)
+}
+
+/// CR 118.3 + CR 701.26b + CR 601.2h: "Untap two tapped creatures you control"
+/// untaps two different creatures the player chooses, one prompt each, and then
+/// the ability resolves.
+#[test]
+fn halo_fountain_untaps_two_chosen_creatures_to_draw() {
+    let (mut runner, fountain, creatures) = halo_fountain_runner(2, 1, 2);
+    let hand = runner.state().players[0].hand.len();
+    let prompts = activate_paying_chosen_objects(&mut runner, fountain, 1).expect("activates");
+    resolve_stack(&mut runner);
+    let state = runner.state();
+    assert_eq!(prompts, [creatures[..2].to_vec(), creatures[1..2].to_vec()]);
+    assert_eq!(
+        creatures
+            .iter()
+            .map(|id| state.objects[id].tapped)
+            .collect::<Vec<_>>(),
+        [false, false, false]
+    );
+    assert!(state.objects[&fountain].tapped);
+    assert_eq!(state.players[0].hand.len() - hand, 1);
+}
+
+/// CR 601.2h + CR 602.2b: with fewer tapped creatures than the cost untaps, the
+/// ability can't be activated, while the one-creature ability still can.
+#[test]
+fn halo_fountain_needs_as_many_tapped_creatures_as_it_untaps() {
+    let (mut runner, fountain, _) = halo_fountain_runner(1, 2, 2);
+    assert!(activate_paying_chosen_objects(&mut runner, fountain, 1).is_err());
+    assert!(!runner.state().objects[&fountain].tapped);
+
+    let (mut runner, fountain, creatures) = halo_fountain_runner(1, 2, 1);
+    assert_eq!(
+        activate_paying_chosen_objects(&mut runner, fountain, 0)
+            .expect("activates")
+            .len(),
+        1
+    );
+    resolve_stack(&mut runner);
+    assert!(!runner.state().objects[&creatures[0]].tapped);
+    assert_eq!(
+        runner
+            .state()
+            .battlefield
+            .iter()
+            .filter(|id| runner.state().objects[*id].name == "Citizen")
+            .count(),
+        1
+    );
+}
+
+/// CR 104.2b + CR 601.2h: fifteen tapped creatures pay the last ability and its
+/// controller wins; fourteen can't pay it.
+#[test]
+fn halo_fountain_wins_by_untapping_fifteen_creatures() {
+    let (mut runner, fountain, _) = halo_fountain_runner(14, 1, 5);
+    assert!(activate_paying_chosen_objects(&mut runner, fountain, 2).is_err());
+
+    let (mut runner, fountain, creatures) = halo_fountain_runner(15, 0, 5);
+    assert_eq!(
+        activate_paying_chosen_objects(&mut runner, fountain, 2)
+            .expect("activates")
+            .len(),
+        15
+    );
+    while matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) {
+        runner.act(GameAction::PassPriority).expect("passes");
+    }
+    assert!(creatures
+        .iter()
+        .all(|id| !runner.state().objects[id].tapped));
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::GameOver {
+                winner: Some(P0),
+                ..
+            }
+        ),
+        "{:?}",
+        runner.state().waiting_for
+    );
+}
+
+const CRACKLEBURR: &str = "{U/R}{U/R}, {T}, Tap two untapped red creatures you control: This creature deals 3 damage to any target.\n{U/R}{U/R}, {Q}, Untap two tapped blue creatures you control: Return target creature to its owner's hand. ({Q} is the untap symbol.)";
+
+/// CR 118.3 + CR 701.26b + CR 601.2h: Crackleburr's "{Q}, Untap two tapped blue
+/// creatures you control" untaps itself and two other chosen blue creatures —
+/// neither a tapped non-blue creature nor Crackleburr itself, whose untap pays
+/// {Q}, is offered — and bounces the targeted creature.
+#[test]
+fn crackleburr_untaps_two_blue_creatures_to_bounce_a_creature() {
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new_n_player(2, 32);
+    s.at_phase(Phase::PreCombatMain);
+    let burr = s
+        .add_creature(P0, "Crackleburr", 2, 2)
+        .with_subtypes(vec!["Elemental"])
+        .with_color(vec![ManaColor::Blue, ManaColor::Red])
+        .from_oracle_text(CRACKLEBURR)
+        .id();
+    let blue: Vec<ObjectId> = (0..2)
+        .map(|_| {
+            s.add_creature(P0, "Blue Elemental", 1, 1)
+                .with_color(vec![ManaColor::Blue])
+                .id()
+        })
+        .collect();
+    let green = s
+        .add_creature(P0, "Green Elemental", 1, 1)
+        .with_color(vec![ManaColor::Green])
+        .id();
+    let foe = s.add_vanilla(P1, 3, 3);
+    let mut runner = s.build();
+    for id in blue.iter().chain([&burr, &green]) {
+        runner.state_mut().objects.get_mut(id).unwrap().tapped = true;
+    }
+    give_mana(&mut runner, 0, &[ManaType::Blue, ManaType::Blue]);
+    let prompts = activate_paying_chosen_objects(&mut runner, burr, 1).expect("activates");
+    resolve_stack(&mut runner);
+    let state = runner.state();
+    assert_eq!(prompts, [blue.clone(), blue[1..].to_vec()]);
+    assert!(blue
+        .iter()
+        .chain([&burr])
+        .all(|id| !state.objects[id].tapped));
+    assert!(state.objects[&green].tapped);
+    assert_eq!(state.objects[&foe].zone, Zone::Hand);
+}
