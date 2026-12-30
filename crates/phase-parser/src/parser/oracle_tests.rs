@@ -8859,6 +8859,66 @@ fn return_an_exact_number_of_untargeted_cards() {
     );
 }
 
+/// CR 608.2c + CR 205.1b: "It's a black Zombie in addition to its other colors
+/// and types" after a single card was chosen and returned names that card.
+#[test]
+fn its_a_black_zombie_names_the_chosen_returned_card() {
+    let def = parse_effect_chain(
+        "Destroy all creatures, then return a creature card put into a graveyard this way to the battlefield under your control. It's a black Zombie in addition to its other colors and types.",
+        AbilityKind::Spell,
+    );
+    let grant = find_in_chain(&def, &|effect| {
+        matches!(effect, Effect::GenericEffect { .. })
+    })
+    .expect("the type grant");
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &*grant.effect
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        static_abilities[0].affected,
+        Some(TargetFilter::ParentTarget)
+    );
+}
+
+/// CR 608.2c (rules of English): after one card is chosen from a zone, a
+/// singular "it" names that card, but a plural "those cards" never does; it
+/// keeps reading the set the choice published.
+#[test]
+fn a_single_card_choice_binds_it_but_not_those_cards() {
+    let move_target = |text: &str| {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let moved = find_in_chain(&def, &|effect| {
+            matches!(
+                effect,
+                Effect::ChangeZone {
+                    destination: Zone::Battlefield,
+                    ..
+                }
+            )
+        })
+        .expect("the return");
+        let Effect::ChangeZone { target, .. } = &*moved.effect else {
+            unreachable!()
+        };
+        target.clone()
+    };
+    assert_eq!(
+        move_target(
+            "Choose a creature card with mana value 1 in your graveyard. Return it to the battlefield."
+        ),
+        TargetFilter::ParentTarget
+    );
+    assert_ne!(
+        move_target(
+            "Choose a creature card with mana value 1 in your graveyard. Return those cards to the battlefield."
+        ),
+        TargetFilter::ParentTarget
+    );
+}
+
 /// CR 608.2d + CR 701.20a: "You choose from it a nonland card with mana value 3
 /// or less and a card with mana value 4 or greater" after a whole-hand reveal
 /// is one choice among the revealed cards, each chosen card filling a

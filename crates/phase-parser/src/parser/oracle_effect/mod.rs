@@ -41622,6 +41622,17 @@ fn gates_its_own_parent_referent(clause: &ClauseIr, cond: &AbilityCondition) -> 
 }
 
 fn chain_has_prior_typed_referent(clauses: &[ClauseIr], skip_first_conditional: bool) -> bool {
+    chain_has_prior_typed_referent_for(clauses, skip_first_conditional, AnaphorNumber::Singular)
+}
+
+/// [`chain_has_prior_typed_referent`] for an anaphor of the given grammatical
+/// number. CR 608.2c (rules of English): a plural set anaphor ("those cards")
+/// is never the single card one zone choice singled out.
+fn chain_has_prior_typed_referent_for(
+    clauses: &[ClauseIr],
+    skip_first_conditional: bool,
+    number: AnaphorNumber,
+) -> bool {
     // CR 608.2c: An `Otherwise` else-branch anaphor ("... and it's a 3/3 Robot ...")
     // binds to the referent that was in scope BEFORE the paired conditional it is the
     // else of (Brilliance Unleashed: "Choose target artifact card ... Return it ... if
@@ -41673,7 +41684,7 @@ fn chain_has_prior_typed_referent(clauses: &[ClauseIr], skip_first_conditional: 
         // than borrowing the printed source through legacy SelfRef rebinding.
         if has_typed_target_widened(&prev.parsed.effect)
             || matches!(prev.parsed.effect, Effect::SearchLibrary { .. })
-            || is_single_object_choice(&prev.parsed.effect)
+            || is_single_object_choice(&prev.parsed.effect, number)
         {
             return true;
         }
@@ -41705,16 +41716,47 @@ fn chain_has_prior_typed_referent(clauses: &[ClauseIr], skip_first_conditional: 
 /// singles that object out, so it is the antecedent of a later bare "it" ("put a
 /// doom counter on it"). The engine hands the pick to the rest of the chain as
 /// its parent target. A choice of several objects is named by "them" / "those",
-/// never "it".
-fn is_single_object_choice(effect: &Effect) -> bool {
-    matches!(
-        effect,
+/// never "it". A single card chosen from a zone ("return a creature card put
+/// into a graveyard this way to the battlefield … It's a black Zombie" —
+/// Necromantic Selection) is singled out the same way; one card from each
+/// player's zone is several cards ("those cards"), and a plural anaphor never
+/// names the one chosen card.
+fn is_single_object_choice(effect: &Effect, number: AnaphorNumber) -> bool {
+    match effect {
         Effect::ChooseObjectsIntoTrackedSet {
             min: 1,
             max: Some(1),
             ..
-        }
-    )
+        } => true,
+        Effect::ChooseFromZone {
+            count: 1,
+            zone_owner,
+            ..
+        } => number == AnaphorNumber::Singular && !matches!(zone_owner, ZoneOwner::Each(_)),
+        _ => false,
+    }
+}
+
+/// CR 608.2c (rules of English): the grammatical number of the object anaphor
+/// a clause carries — plural for a set anaphor ("those cards", "these
+/// creatures", "them"), singular otherwise.
+fn clause_object_anaphor_number(lower: &str) -> AnaphorNumber {
+    let plural = nom_primitives::scan_at_word_boundaries(lower, |i| {
+        alt((
+            recognize(pair(
+                alt((tag::<_, _, OracleError<'_>>("those "), tag("these "))),
+                alpha1,
+            )),
+            tag("them"),
+        ))
+        .parse(i)
+    })
+    .is_some();
+    if plural {
+        AnaphorNumber::Plural
+    } else {
+        AnaphorNumber::Singular
+    }
 }
 
 /// CR 508.4 + CR 614.1c: a clause absorbed as an entry modifier of the
@@ -73628,7 +73670,11 @@ fn parse_effect_chain_ir_body(
         // chunks. The deeper links are never visited by these rewriters anyway,
         // which is exactly why a head-only rewrite corrupts the chain.
         let is_distributed_chunk = text_is_compound_subject_distribution(&text);
-        let has_prior_typed_target = chain_has_prior_typed_referent(builder.clauses(), false);
+        let has_prior_typed_target = chain_has_prior_typed_referent_for(
+            builder.clauses(),
+            false,
+            clause_object_anaphor_number(&recipient_anaphor_lower),
+        );
         // Kicker clauses referencing "that creature"/"it" inherit the parent's target.
         // CR 608.2c: its `!builder.is_empty()` gate is intentionally broad
         // (many antecedent shapes reach this without a `target_filter()`, e.g. a typed

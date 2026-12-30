@@ -1453,3 +1453,73 @@ fn chaos_mutation_makes_each_controller_dig_their_own_library() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Necromantic Selection
+// ---------------------------------------------------------------------------
+
+const NECROMANTIC_SELECTION: &str = "Destroy all creatures, then return a creature card put into a graveyard this way to the battlefield under your control. It's a black Zombie in addition to its other colors and types. Exile Necromantic Selection.";
+
+/// CR 701.8a + CR 205.1b: every creature is destroyed; the caster picks one of
+/// the creature cards put into a graveyard this way (any player's), and it
+/// returns under the caster's control as a black Zombie in addition to its
+/// other colors and types. The spell is exiled.
+#[test]
+fn necromantic_selection_returns_any_destroyed_creature_as_a_black_zombie() {
+    use engine::types::mana::ManaColor;
+    let mut sc = GameScenario::new_n_player(3, 271);
+    sc.at_phase(Phase::PreCombatMain);
+    let mine = sc.add_creature(P0, "Meu", 2, 2).id();
+    let theirs = sc
+        .add_creature(P2, "Dragao Alheio", 5, 5)
+        .with_color(vec![ManaColor::Red])
+        .with_subtypes(vec!["Dragon"])
+        .id();
+    let old_corpse = sc.add_creature_to_graveyard(P1, "Ja Morto", 9, 9).id();
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Necromantic Selection", false, NECROMANTIC_SELECTION)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    cast_from_anywhere(&mut runner, spell, Vec::new());
+    let mut offered = Vec::new();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::EffectZoneChoice { cards, .. }
+            | WaitingFor::ChooseFromZoneChoice { cards, .. } => {
+                offered = cards.clone();
+                act(
+                    &mut runner,
+                    GameAction::SelectCards {
+                        cards: vec![theirs],
+                    },
+                );
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    let mut offered_sorted = offered.clone();
+    offered_sorted.sort();
+    let mut expected = vec![mine, theirs];
+    expected.sort();
+    assert_eq!(
+        offered_sorted, expected,
+        "only the creatures destroyed this way"
+    );
+    assert!(!offered.contains(&old_corpse));
+    let state = runner.state();
+    let zombie = &state.objects[&theirs];
+    assert_eq!(zombie.zone, Zone::Battlefield);
+    assert_eq!(zombie.controller, P0);
+    assert!(zombie.color.contains(&ManaColor::Black));
+    assert!(
+        zombie.color.contains(&ManaColor::Red),
+        "in addition to its colors"
+    );
+    let subtypes = &zombie.card_types.subtypes;
+    assert!(subtypes.iter().any(|s| s == "Zombie") && subtypes.iter().any(|s| s == "Dragon"));
+    assert_eq!(state.objects[&mine].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&spell].zone, Zone::Exile);
+}
