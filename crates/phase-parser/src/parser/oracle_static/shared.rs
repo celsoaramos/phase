@@ -8134,6 +8134,22 @@ pub(crate) fn parse_rule_static_subject_filter(subject: &str) -> Option<TargetFi
         return Some(TargetFilter::SelfRef);
     }
 
+    // CR 702.103a + CR 509.1c: a bestow permanent's rule static names both bodies it
+    // can occupy as one union subject, "this creature or enchanted creature"
+    // (Noble Quarry's "All creatures able to block this creature or enchanted
+    // creature do so").
+    if let Ok((rest, _)) = terminated(
+        crate::parser::oracle_nom::duration::parse_self_reference_subject,
+        tag::<_, _, OracleError<'_>>(" or "),
+    )
+    .parse(tp.lower)
+    {
+        let other = parse_rule_static_subject_filter(&subject[subject.len() - rest.len()..])?;
+        return Some(TargetFilter::Or {
+            filters: vec![TargetFilter::SelfRef, other],
+        });
+    }
+
     if tp.lower == "you" {
         return Some(TargetFilter::Typed(
             TypedFilter::default().controller(ControllerRef::You),

@@ -38573,10 +38573,27 @@ fn compound_source_prefixed_subject_keeps_they_gate_unbound_and_source_only_bind
     };
 
     // Restriction arms (CantBlock / CantAttack / CantAttackOrBlock).
-    // NOTE: these arms collapse `affected` to SelfRef for ANY printed subject,
-    // compound ones included. That is a pre-existing defect outside this test's
-    // scope; the `affected == SelfRef` assertion on compound rows pins today's
-    // collapse so a later fix updates it deliberately.
+    // NOTE: these arms collapse `affected` to SelfRef for most compound printed
+    // subjects. That is a pre-existing defect outside this test's scope; the
+    // `affected == SelfRef` assertion on compound rows pins today's collapse so a
+    // later fix updates it deliberately. CR 702.103a: the self-or-enchanted union
+    // ("~ or enchanted creature", a bestow card's two bodies) is now read whole on
+    // the "unless" path, which reads its subject through the rule-static subject
+    // parser; the "as long as" / "if" paths still collapse it.
+    let compound_affected = |subject: &str, marker: &str| {
+        if subject == "~ or enchanted creature" && marker == "unless" {
+            TargetFilter::Or {
+                filters: vec![
+                    TargetFilter::SelfRef,
+                    TargetFilter::Typed(
+                        TypedFilter::creature().properties(vec![FilterProp::EnchantedBy]),
+                    ),
+                ],
+            }
+        } else {
+            TargetFilter::SelfRef
+        }
+    };
     for (restriction, mode) in [
         ("can't block", StaticMode::CantBlock),
         ("can't attack", StaticMode::CantAttack),
@@ -38608,7 +38625,11 @@ fn compound_source_prefixed_subject_keeps_they_gate_unbound_and_source_only_bind
                     // Reach-guard: the restriction arm that would bind the gate
                     // recognised the line.
                     assert_eq!(def.mode, mode, "{line}");
-                    assert_eq!(def.affected, Some(TargetFilter::SelfRef), "{line}");
+                    assert_eq!(
+                        def.affected,
+                        Some(compound_affected(subject, marker)),
+                        "{line}"
+                    );
                     assert!(!contains_source_damage_gate(&def.condition), "{line}");
                     if marker == "unless" {
                         assert_eq!(

@@ -5219,6 +5219,44 @@ fn ochran_assassin_forced_block_is_permanent_static() {
     );
 }
 
+/// CR 702.103a + CR 509.1c: Noble Quarry — "All creatures able to block this
+/// creature or enchanted creature do so" is a permanent lure whose subject is the
+/// union of both bodies a bestow card occupies, not a one-shot spell effect.
+#[test]
+fn noble_quarry_lure_covers_itself_or_the_enchanted_creature() {
+    use crate::types::ability::{FilterProp, TargetFilter, TypedFilter};
+    let r = parse(
+        "Bestow {5}{G} (If you cast this card for its bestow cost, it's an Aura spell with enchant creature. It becomes a creature again if it's not attached.)\nAll creatures able to block this creature or enchanted creature do so.\nEnchanted creature gets +1/+1.",
+        "Noble Quarry",
+        &[],
+        &["Enchantment", "Creature"],
+        &["Unicorn"],
+    );
+    let lure = r
+        .statics
+        .iter()
+        .find(|s| matches!(s.mode, StaticMode::MustBeBlockedByAll { blockers: None }))
+        .unwrap_or_else(|| panic!("expected a permanent lure static, got {:?}", r.statics));
+    assert_eq!(
+        lure.affected,
+        Some(TargetFilter::Or {
+            filters: vec![
+                TargetFilter::SelfRef,
+                TargetFilter::Typed(
+                    TypedFilter::creature().properties(vec![FilterProp::EnchantedBy])
+                ),
+            ],
+        })
+    );
+    assert!(
+        !r.abilities
+            .iter()
+            .any(|a| matches!(&*a.effect, Effect::GenericEffect { .. })),
+        "no one-shot GenericEffect lure remains: {:?}",
+        r.abilities
+    );
+}
+
 /// CR 509.1c: Talruum Piper — "All creatures with flying able to block ~ do so"
 /// is a filtered permanent lure: only fliers are compelled to block, so it must
 /// lower to `MustBeBlockedByAll { blockers: Some(<creatures with flying>) }`

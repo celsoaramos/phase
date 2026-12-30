@@ -1424,3 +1424,73 @@ fn waste_management_kicked_exiles_only_the_target_players_graveyard() {
     assert!(board.p1_cards.iter().all(|id| zone(id) == Zone::Graveyard));
     assert_eq!(rogue_tokens(&board.runner), 2);
 }
+
+// ---------------------------------------------------------------------------
+// Noble Quarry
+// ---------------------------------------------------------------------------
+
+const NOBLE_QUARRY: &str = "Bestow {5}{G} (If you cast this card for its bestow cost, it's an Aura spell with enchant creature. It becomes a creature again if it's not attached.)\nAll creatures able to block this creature or enchanted creature do so.\nEnchanted creature gets +1/+1.";
+
+/// Three players. P0 attacks P1 with `attacker_is_quarry` deciding whether
+/// Noble Quarry or a vanilla creature attacks; P1 has two untapped creatures.
+/// Returns the runner at P1's block declaration, the attacker and P1's creatures.
+fn noble_quarry_attack(attacker_is_quarry: bool) -> (GameRunner, ObjectId, Vec<ObjectId>) {
+    let mut scenario = GameScenario::new_n_player(3, 54);
+    scenario.at_phase(Phase::PreCombatMain);
+    let quarry = scenario
+        .add_creature_from_oracle(P0, "Noble Quarry", 1, 1, NOBLE_QUARRY)
+        .id();
+    let vanilla = scenario.add_creature(P0, "Plain Bear", 2, 2).id();
+    let blockers = vec![
+        scenario.add_creature(P1, "Wall One", 0, 4).id(),
+        scenario.add_creature(P1, "Wall Two", 0, 4).id(),
+    ];
+    scenario.add_creature(P2, "Far Bear", 2, 2);
+    let mut runner = scenario.build();
+    for _ in 0..32 {
+        match &runner.state().waiting_for {
+            WaitingFor::DeclareAttackers { .. } => break,
+            _ => runner
+                .act(GameAction::PassPriority)
+                .expect("pass to attacks"),
+        };
+    }
+    let attacker = if attacker_is_quarry { quarry } else { vanilla };
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![(attacker, AttackTarget::Player(P1))],
+            bands: vec![],
+        })
+        .expect("declare attackers");
+    for _ in 0..32 {
+        match &runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => break,
+            _ => runner
+                .act(GameAction::PassPriority)
+                .expect("pass to blocks"),
+        };
+    }
+    (runner, attacker, blockers)
+}
+
+/// CR 509.1c: every creature able to block the attacking Noble Quarry must do
+/// so; a declaration that leaves one out breaks the requirement.
+#[test]
+fn noble_quarry_compels_every_able_blocker() {
+    use engine::game::combat::validate_blockers_for_player;
+    let (runner, quarry, blockers) = noble_quarry_attack(true);
+    let all: Vec<_> = blockers.iter().map(|&b| (b, quarry)).collect();
+    validate_blockers_for_player(runner.state(), P1, &all)
+        .expect("both creatures blocking Noble Quarry obey the requirement");
+    assert!(validate_blockers_for_player(runner.state(), P1, &[]).is_err());
+    assert!(validate_blockers_for_player(runner.state(), P1, &all[..1]).is_err());
+}
+
+/// Control: an ordinary attacker imposes no requirement, so not blocking is legal.
+#[test]
+fn noble_quarry_does_not_lure_for_another_attacker() {
+    use engine::game::combat::validate_blockers_for_player;
+    let (runner, _, _) = noble_quarry_attack(false);
+    validate_blockers_for_player(runner.state(), P1, &[])
+        .expect("no requirement without Noble Quarry attacking");
+}
