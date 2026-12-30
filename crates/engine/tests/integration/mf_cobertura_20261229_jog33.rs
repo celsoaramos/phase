@@ -1027,6 +1027,80 @@ fn vault_101_chapter_two_brings_back_an_equipment_and_attaches_it() {
 }
 
 // ---------------------------------------------------------------------------
+// Rain of Riches
+// ---------------------------------------------------------------------------
+
+const RAIN_OF_RICHES: &str = "When this enchantment enters, create two Treasure tokens.\n\
+The first spell you cast each turn that mana from a Treasure was spent to cast has cascade. (When you cast the spell, exile cards from the top of your library until you exile a nonland card that costs less. You may cast it without paying its mana cost. Put the exiled cards on the bottom in a random order.)";
+
+/// CR 702.85a + CR 601.2h: the Rain's two Treasures pay for two 1-mana spells;
+/// only the first of them cascades (into the 0-mana life spell on top), the
+/// second does not.
+#[test]
+fn rain_of_riches_gives_cascade_only_to_the_first_treasure_spell() {
+    let mut sc = GameScenario::new_n_player(3, 441);
+    sc.at_phase(Phase::PreCombatMain);
+    let rain = sc
+        .add_enchantment_to_hand_from_oracle(P0, "Rain of Riches", RAIN_OF_RICHES)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let spells: Vec<ObjectId> = ["Primeira", "Segunda"]
+        .iter()
+        .map(|name| {
+            sc.add_spell_to_hand_from_oracle(P0, name, false, "You gain 1 life.")
+                .with_mana_cost(ManaCost::generic(1))
+                .id()
+        })
+        .collect();
+    let hits: Vec<ObjectId> = ["Bonus A", "Bonus B"]
+        .iter()
+        .map(|name| {
+            sc.add_spell_to_library_top(P0, name, false)
+                .from_oracle_text("You gain 3 life.")
+                .with_mana_cost(ManaCost::zero())
+                .id()
+        })
+        .collect();
+    let mut runner = sc.build();
+    cast(&mut runner, rain, Vec::new());
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    let treasures = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| runner.state().objects[*id].name == "Treasure")
+        .count();
+    assert_eq!(treasures, 2);
+    let mut cascades = 0;
+    for spell in &spells {
+        cast(&mut runner, *spell, Vec::new());
+        drive(
+            &mut runner,
+            &[],
+            |_, waiting| match waiting {
+                WaitingFor::CastOffer { .. } => {
+                    cascades += 1;
+                    accept_cast_offer(waiting)
+                }
+                _ => None,
+            },
+            stack_empty,
+        );
+    }
+    assert_eq!(cascades, 1, "only the first Treasure spell cascades");
+    assert_eq!(
+        runner.state().players[0].life,
+        25,
+        "1 + 1 + 3 from the cascade"
+    );
+    let cast_hits = hits
+        .iter()
+        .filter(|id| runner.state().objects[*id].zone == Zone::Graveyard)
+        .count();
+    assert_eq!(cast_hits, 1);
+}
+
+// ---------------------------------------------------------------------------
 // Blue Mage's Cane
 // ---------------------------------------------------------------------------
 
