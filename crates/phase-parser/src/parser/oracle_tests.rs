@@ -36790,7 +36790,8 @@ fn demote_net_reaches_every_ability_carrier() {
                 target: TargetFilter::Any,
             },
         );
-        def.duration = Some(Duration::WhileHostOnBattlefield);
+        // "until ~ leaves the battlefield": no presence gate fits it (CR 611.2a).
+        def.duration = Some(Duration::UntilHostLeavesPlay);
         def
     }
 
@@ -36931,15 +36932,16 @@ fn demote_net_reaches_every_ability_carrier() {
 /// `EffectError` if such a shape reaches it anyway — is
 /// `game::effects::tap_untap::tests::host_duration_on_non_untap_replacement_fails_closed`.
 ///
-/// The three wordings are NOT interchangeable. Only "for as long as you control
-/// ~" is enforceable here, by `ReplacementCondition::ControllerControlsSource`,
-/// which ends on a control change. "for as long as ~ remains on the
-/// battlefield" and "until ~ leaves the battlefield" both SURVIVE a control
-/// change while the source stays on the battlefield, so that gate would end
-/// them early — shorter than printed, which CR 611.2a forbids exactly as much
-/// as longer.
+/// The three wordings are NOT interchangeable. "for as long as you control ~"
+/// is enforced by `ReplacementCondition::ControllerControlsSource`, which ends
+/// on a control change, and "for as long as ~ remains on the battlefield" by
+/// `ReplacementCondition::SourceOnBattlefield`, which ends when the source
+/// leaves or phases out (CR 702.26f). "until ~ leaves the battlefield" SURVIVES
+/// a control change and a phase-out, so neither gate fits it: either would end
+/// it early — shorter than printed, which CR 611.2a forbids exactly as much as
+/// longer.
 ///
-/// The two unsupported cases are Spider-Woman's PRINTED text with its duration
+/// The two swapped cases are Spider-Woman's PRINTED text with its duration
 /// clause swapped, and nothing else. That construction is the finding: no
 /// printed card carries those two wordings on this path today, but the grammar
 /// lowers them to it, so the corpus being clean is an accident of printing
@@ -36953,21 +36955,23 @@ fn unenforceable_untap_rider_lifetime_stays_honestly_unimplemented() {
 
     const KEY: &str = "unenforceable_replacement_lifetime";
 
-    // The enforceable wording keeps its typed replacement …
-    let printed = parse_oracle_text(PRINTED, "Spider-Woman, Secret Agent", &[], &[], &[]);
-    assert!(
-        !unimplemented_keys(&printed).iter().any(|k| k == KEY),
-        "the CONTROL wording is enforceable and must survive the net; keys={:?}",
-        unimplemented_keys(&printed),
-    );
-    // … and it is genuinely still the replacement path, not a silently
-    // reshaped one — otherwise the negative above could pass vacuously.
-    assert!(
-        serde_json::to_string(&printed)
-            .unwrap()
-            .contains("AddTargetReplacement"),
-        "the CONTROL wording must still lower to AddTargetReplacement"
-    );
+    // The enforceable wordings keep their typed replacement …
+    for (label, text) in [("control", PRINTED), ("presence", PRESENCE)] {
+        let parsed = parse_oracle_text(text, "Spider-Woman, Secret Agent", &[], &[], &[]);
+        assert!(
+            !unimplemented_keys(&parsed).iter().any(|k| k == KEY),
+            "the {label} wording is enforceable and must survive the net; keys={:?}",
+            unimplemented_keys(&parsed),
+        );
+        // … and it is genuinely still the replacement path, not a silently
+        // reshaped one — otherwise the negative above could pass vacuously.
+        assert!(
+            serde_json::to_string(&parsed)
+                .unwrap()
+                .contains("AddTargetReplacement"),
+            "the {label} wording must still lower to AddTargetReplacement"
+        );
+    }
 
     // Old Fat Spider Can't See Me chapter II pairs an optional declared damage
     // source with the presence lifetime, which the prevention seam enforces
@@ -36989,8 +36993,9 @@ fn unenforceable_untap_rider_lifetime_stays_honestly_unimplemented() {
         unimplemented_keys(&saga),
     );
 
-    // … while the two unenforceable wordings fail the line honestly.
-    for (label, text) in [("presence", PRESENCE), ("event deadline", EVENT_DEADLINE)] {
+    // … while the unenforceable wording fails the line honestly.
+    {
+        let (label, text) = ("event deadline", EVENT_DEADLINE);
         let parsed = parse_oracle_text(text, "Spider-Woman, Secret Agent", &[], &[], &[]);
         assert!(
             unimplemented_keys(&parsed).iter().any(|k| k == KEY),
@@ -39942,7 +39947,8 @@ fn promise_of_loyalty_routes_to_the_effect_chain_not_a_whole_line_static() {
 /// Divine Reckoning's tail is CR 701.8a destroy rather than CR 701.21a
 /// sacrifice, and `Effect::ChooseAndSacrificeRest` is sacrifice-specific down to
 /// its terminal, so the per-player keeper-and-destroy form stays declined. It
-/// parses to the same single `Effect::TargetOnly` head it did at BASE_SHA.
+/// parses to a per-player battlefield choice whose "destroy the rest" spares
+/// the chosen creatures (the complement reader shared with Consuming Tide).
 ///
 /// The Oracle string is the FULL printed text, verbatim from
 /// `jq -r '.["divine reckoning"].oracle_text' client/public/card-data.json` —
@@ -39965,9 +39971,9 @@ Flashback {5}{W}{W} (You may cast this card from your graveyard for its flashbac
     assert!(
         matches!(
             parsed.abilities[0].effect.as_ref(),
-            Effect::TargetOnly { .. }
+            Effect::ChooseFromZone { .. }
         ),
-        "{name} must keep its BASE_SHA head, got {:?}",
+        "{name} must be a per-player choice, got {:?}",
         parsed.abilities[0].effect
     );
 }

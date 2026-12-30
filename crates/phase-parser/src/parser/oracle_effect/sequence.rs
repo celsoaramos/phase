@@ -2771,13 +2771,19 @@ fn parse_put_all_back_in_any_order(lower: &str) -> bool {
 
 /// CR 701.20e + CR 608.2c: "[you may] put[s] [up to] one of them/those cards
 /// [back] on top [of <library>]" after a look `Dig` — keep one looked-at card
-/// on top of the library it came from. Returns how many are kept and the
-/// remainder order. "You may" / "up to" make the keep optional; the bare
+/// on top of the library it came from. Returns how many are kept and, when
+/// the same instruction places the rest on the bottom, the remainder order.
+/// "You may" / "up to" make the keep optional; the bare
 /// verb is mandatory (Ashnod's Cylix: "puts one of them back on top of their
 /// library"). The third-person "puts" is the same instruction carried by a
 /// player subject ("Target player looks at …, puts …").
-fn parse_put_one_dig_card_on_top(lower: &str) -> Option<(PutCount, DigRestOrder)> {
-    let (rest, (may, up_to, _, _, _, _)) = (
+fn parse_put_one_dig_card_on_top(lower: &str) -> Option<(PutCount, Option<DigRestOrder>)> {
+    // CR 608.2c: "If you do, put one of those cards on top …" after
+    // an optional look (Cream of the Crop: "you may look at the top X cards
+    // …") is gated on that look; folded into the optional Dig, the keep
+    // happens exactly when the look did.
+    let (rest, (_, may, up_to, _, _, _, _)) = (
+        opt(tag::<_, _, OracleError<'_>>("if you do, ")),
         alt((
             value(true, tag::<_, _, OracleError<'_>>("you may put ")),
             value(true, tag("may put ")),
@@ -2792,11 +2798,12 @@ fn parse_put_one_dig_card_on_top(lower: &str) -> Option<(PutCount, DigRestOrder)
     )
         .parse(lower.trim())
         .ok()?;
-    let (rest, order) = opt(value(
-        DigRestOrder::Random,
-        tag::<_, _, OracleError<'_>>(
-            " and the rest on the bottom of your library in a random order",
-        ),
+    // CR 401.4: "and the rest on the bottom [of your library] [in a random
+    // order | in any order]" places the remainder in the same instruction
+    // (Thassa's Oracle; Cream of the Crop; Nael, Avizoa Aeronaut).
+    let (rest, order) = opt(preceded(
+        tag::<_, _, OracleError<'_>>(" and "),
+        parse_rest_on_bottom_tail,
     ))
     .parse(rest)
     .ok()?;
@@ -2808,7 +2815,7 @@ fn parse_put_one_dig_card_on_top(lower: &str) -> Option<(PutCount, DigRestOrder)
     } else {
         PutCount::exactly(1)
     };
-    Some((count, order.unwrap_or(DigRestOrder::Preserve)))
+    Some((count, order))
 }
 
 /// "exile[s] the rest" — the third-person verb is the same instruction carried
@@ -14158,16 +14165,15 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         // Dig — keep up to one looked-at card on top, leaving the remainder
         // for a following rest-placement clause.
         Effect::Dig { .. } if parse_put_one_dig_card_on_top(&lower).is_some() => {
-            let (quantity, rest_order) =
+            let (quantity, rest_placement) =
                 parse_put_one_dig_card_on_top(&lower).expect("continuation guard just matched");
             Some(ContinuationAst::DigFromAmong {
                 quantity,
                 filter: TargetFilter::Any,
                 destination: Some(Zone::Library),
-                rest_destination: matches!(rest_order, DigRestOrder::Random)
-                    .then_some(Zone::Library),
+                rest_destination: rest_placement.map(|_| Zone::Library),
                 rest_split_top_count: None,
-                rest_order,
+                rest_order: rest_placement.unwrap_or(DigRestOrder::Preserve),
                 rest_library_position: None,
                 enters_under: None,
                 face_down_profile: None,

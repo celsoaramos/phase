@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "EachDamageRecipient gains EachSelf: each source deals damage to itself (Wave of Reckoning class); old peers cannot deserialize the new variant."
+}

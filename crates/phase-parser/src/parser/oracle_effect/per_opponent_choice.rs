@@ -335,38 +335,79 @@ enum LocalChoicePair {
     Unbound,
 }
 
-/// CR 608.2c: the complement reader of a shared battlefield choice
-/// ("Return all nonland permanents not chosen this way to their owners'
-/// hands." — Consuming Tide). It acts on every matching permanent OUTSIDE the
-/// chosen set, so the reader is the ordinary mass bounce whose population
-/// excludes the chain's tracked set. Only that exact shape is claimed: any
-/// other "return all" instruction is foreign and keeps its own grammar.
-fn complement_return_reader(tail: &str, ctx: &ParseContext) -> Option<Effect> {
-    let (rest, _) = tag::<_, _, E>("return all ").parse(tail).ok()?;
+/// CR 608.2c: what a complement reader does to every permanent OUTSIDE the
+/// shared battlefield choice.
+enum ComplementAction {
+    /// "Return all <X> not chosen this way to their owners' hands." (Consuming Tide)
+    Bounce,
+    /// CR 701.8a: "Destroy the rest." (Divine Reckoning) / "Destroy all other
+    /// <X>." (Urza's Sylex, Fall of the First Civilization).
+    Destroy,
+}
+
+/// CR 608.2c: the complement reader of a shared battlefield choice. It acts on
+/// every matching permanent OUTSIDE the chosen set, so the reader is the
+/// ordinary mass instruction whose population excludes the chain's tracked set.
+/// The population is the one the reader names, or for "the rest" the choice's
+/// own filter (`None`). Only these exact shapes are claimed: any other mass
+/// instruction is foreign and keeps its own grammar.
+fn complement_reader(
+    tail: &str,
+    ctx: &ParseContext,
+) -> Option<(ComplementAction, Option<TypedFilter>)> {
+    if let Ok((rest, _)) = tag::<_, _, E>("return all ").parse(tail) {
+        let (typed, remainder) = complement_population(rest, ctx)?;
+        all_consuming((
+            tag::<_, _, E>(" not chosen this way to their owners' hands"),
+            opt(tag(".")),
+        ))
+        .parse(remainder)
+        .ok()?;
+        return Some((ComplementAction::Bounce, Some(typed)));
+    }
+    if all_consuming((tag::<_, _, E>("destroy the rest"), opt(tag("."))))
+        .parse(tail)
+        .is_ok()
+    {
+        return Some((ComplementAction::Destroy, None));
+    }
+    let (rest, _) = tag::<_, _, E>("destroy all other ").parse(tail).ok()?;
+    let (typed, remainder) = complement_population(rest, ctx)?;
+    all_consuming(opt(tag::<_, _, E>(".")))
+        .parse(remainder)
+        .ok()?;
+    Some((ComplementAction::Destroy, Some(typed)))
+}
+
+/// The typed population a complement reader names ("nonland permanents").
+fn complement_population<'a>(rest: &'a str, ctx: &ParseContext) -> Option<(TypedFilter, &'a str)> {
     let (filter, remainder) =
         crate::parser::oracle_target::parse_type_phrase_folding_with_ctx(rest, &mut ctx.clone());
-    let TargetFilter::Typed(mut typed) = filter else {
-        return None;
-    };
-    if typed.type_filters.is_empty() {
-        return None;
+    match filter {
+        TargetFilter::Typed(typed) if !typed.type_filters.is_empty() => Some((typed, remainder)),
+        _ => None,
     }
-    all_consuming((
-        tag::<_, _, E>(" not chosen this way to their owners' hands"),
-        opt(tag(".")),
-    ))
-    .parse(remainder)
-    .ok()?;
-    typed.properties.push(FilterProp::Not {
+}
+
+/// The complement reader's effect over `population` minus the chosen set.
+fn complement_effect(action: ComplementAction, mut population: TypedFilter) -> Effect {
+    population.properties.push(FilterProp::Not {
         prop: Box::new(FilterProp::InTrackedSet {
             id: TrackedSetId(0),
         }),
     });
-    Some(Effect::BounceAll {
-        target: TargetFilter::Typed(typed),
-        destination: None,
-        count: None,
-    })
+    let target = TargetFilter::Typed(population);
+    match action {
+        ComplementAction::Bounce => Effect::BounceAll {
+            target,
+            destination: None,
+            count: None,
+        },
+        ComplementAction::Destroy => Effect::DestroyAll {
+            target,
+            cant_regenerate: false,
+        },
+    }
 }
 
 /// CR 608.2c: a later instruction can read the chosen set only through an
@@ -489,7 +530,7 @@ fn local_pair(head: &str, tail: &str, ctx: &ParseContext) -> Option<LocalChoiceP
 /// instructions as an honest gap once the complement reader has claimed them.
 fn complement_pair(head: &str, tail: &str, ctx: &ParseContext) -> Option<LocalChoicePair> {
     use super::imperative::{parse_local_choice, LocalChoiceError};
-    let reader = complement_return_reader(tail, ctx)?;
+    let (action, population) = complement_reader(tail, ctx)?;
     let (guard, body) = super::strip_leading_general_conditional(head, &mut ctx.clone());
     let choice = match parse_local_choice(&body, ctx) {
         Err(LocalChoiceError::Foreign) => return None,
@@ -497,15 +538,28 @@ fn complement_pair(head: &str, tail: &str, ctx: &ParseContext) -> Option<LocalCh
         Ok(_) if guard.is_some() => return Some(LocalChoicePair::Unbound),
         Ok(choice) => choice,
     };
-    Some(match &choice {
-        Effect::ChooseFromZone {
-            zone: Zone::Battlefield,
-            zone_owner: ZoneOwner::Each(PerPlayerScope::AllPlayers),
-            filter: Some(_),
-            ..
-        } => LocalChoicePair::Bound(Box::new([choice, reader])),
-        _ => LocalChoicePair::Unbound,
-    })
+    let Effect::ChooseFromZone {
+        zone: Zone::Battlefield,
+        zone_owner: ZoneOwner::Each(PerPlayerScope::AllPlayers),
+        filter: Some(choice_filter),
+        ..
+    } = &choice
+    else {
+        return Some(LocalChoicePair::Unbound);
+    };
+    // "The rest" names the permanents the choice was drawn from, less the chosen.
+    let population = match population {
+        Some(typed) => typed,
+        None => match choice_filter {
+            TargetFilter::Typed(typed) => TypedFilter {
+                controller: None,
+                ..typed.clone()
+            },
+            _ => return Some(LocalChoicePair::Unbound),
+        },
+    };
+    let reader = complement_effect(action, population);
+    Some(LocalChoicePair::Bound(Box::new([choice, reader])))
 }
 
 /// CR 608.2c + CR 608.2d: emit a chooser and its immediate reader together.
@@ -1036,7 +1090,9 @@ pub(super) fn enforce_per_opponent_choice_tail(ir: &mut EffectChainIr) {
             tail[0].parsed.effect = Effect::DestroyAll {
                 target: TargetFilter::And {
                     filters: vec![
-                        TargetFilter::Typed(TypedFilter::default().with_type(population.type_filter())),
+                        TargetFilter::Typed(
+                            TypedFilter::default().with_type(population.type_filter()),
+                        ),
                         TargetFilter::Not {
                             filter: Box::new(TargetFilter::TrackedSet {
                                 id: TrackedSetId(0),
@@ -1291,7 +1347,7 @@ mod tests {
             }
             let expected = [
                 ("Consuming Tide", json!([{"candidate_source":"Direct","chooser":{"Each":"AllPlayers"},"count":1,"filter":{"controller":null,"properties":[],"type":"Typed","type_filters":["Permanent",{"Non":"Land"}]},"type":"ChooseFromZone","up_to":false,"zone":"Battlefield","zone_owner":{"Each":"AllPlayers"}},{"target":{"controller":null,"properties":[{"prop":{"id":0,"type":"InTrackedSet"},"type":"Not"}],"type":"Typed","type_filters":["Permanent",{"Non":"Land"}]},"type":"BounceAll"},{"count":{"qty":{"filter":{"attr":{"player":{"type":"ScopedPlayer"},"type":"HandSize"},"comparator":"GT","relation":{"type":"Opponent"},"type":"PlayerAttribute","value":{"qty":{"player":{"type":"Controller"},"type":"HandSize"},"type":"Ref"}},"type":"PlayerCount"},"type":"Ref"},"target":{"type":"Controller"},"type":"Draw"}])),
-                ("Divine Reckoning", json!([{"target":{"controller":"ScopedPlayer","properties":[],"type":"Typed","type_filters":["Creature"]},"type":"TargetOnly"},{"cant_regenerate":false,"target":{"id":0,"type":"TrackedSet"},"type":"Destroy"}])),
+                ("Divine Reckoning", json!([{"candidate_source":"Direct","chooser":{"Each":"AllPlayers"},"count":1,"filter":{"controller":null,"properties":[],"type":"Typed","type_filters":["Creature"]},"type":"ChooseFromZone","up_to":false,"zone":"Battlefield","zone_owner":{"Each":"AllPlayers"}},{"cant_regenerate":false,"target":{"controller":null,"properties":[{"prop":{"id":0,"type":"InTrackedSet"},"type":"Not"}],"type":"Typed","type_filters":["Creature"]},"type":"DestroyAll"}])),
                 ("Fell Beast's Shriek", json!([{"target":{"controller":"ScopedPlayer","properties":[],"type":"Typed","type_filters":["Creature"]},"type":"TargetOnly"},{"scope":{"type":"Single"},"state":{"type":"Tap"},"target":{"type":"ParentTarget"},"type":"SetTapState"},{"target":{"type":"ParentTarget"},"type":"Goad"}])),
                 ("Riches", json!([{"target":{"controller":"ScopedPlayer","properties":[],"type":"Typed","type_filters":["Creature"]},"type":"TargetOnly"},{"target":{"id":0,"type":"TrackedSet"},"type":"GainControl"}])),
                 ("Summon: Valefor", json!([{"target":{"controller":"ScopedPlayer","properties":[{"comparator":"EQ","type":"Cmc","value":{"qty":{"function":"Max","property":"ManaValue","source":{"filter":{"controller":"ScopedPlayer","properties":[],"type":"Typed","type_filters":["Creature"]},"type":"Objects"},"type":"PropertyAggregate"},"type":"Ref"}}],"type":"Typed","type_filters":["Creature"]},"type":"TargetOnly"},{"destination":null,"target":{"id":0,"type":"TrackedSet"},"type":"Bounce"}])),
@@ -1493,9 +1549,14 @@ mod tests {
             cant_regenerate: false,
         } = &tail.parsed.effect
         else {
-            panic!("destroy all except the chosen set: {:?}", tail.parsed.effect);
+            panic!(
+                "destroy all except the chosen set: {:?}",
+                tail.parsed.effect
+            );
         };
-        assert!(matches!(&filters[0], TargetFilter::Typed(t) if t.type_filters == vec![TypeFilter::Creature]));
+        assert!(
+            matches!(&filters[0], TargetFilter::Typed(t) if t.type_filters == vec![TypeFilter::Creature])
+        );
         assert_eq!(
             filters[1],
             TargetFilter::Not {

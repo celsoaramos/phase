@@ -2375,6 +2375,15 @@ pub(crate) enum ChooseImperativeAst {
         /// whose combined power is at most this cap, instead of one per category.
         total_power_cap: Option<crate::types::ability::QuantityExpr>,
     },
+    /// CR 115.1a + CR 115.1c: "choose a <filter> card [at random] from target
+    /// opponent's <zone>" (Tariel, Reckoner of Souls). The zone's owner is a
+    /// target announced with the spell or ability, so the player slot is its own
+    /// `Effect::TargetOnly` root and the choice from that player's zone
+    /// (`ZoneOwner::TargetedPlayer`) is its chained child.
+    FromTargetedPlayerZone {
+        owner: TargetFilter,
+        choice: Box<ChooseImperativeAst>,
+    },
     /// CR 115.1c + CR 601.2c: "choose target X and target Y" — two independent
     /// target slots declared in a single targeting clause (Goblin Welder shape).
     /// Each `target` becomes its own `Effect::TargetOnly` slot so that the

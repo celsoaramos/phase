@@ -5132,6 +5132,13 @@ pub(crate) fn parse_static_condition(text: &str) -> Option<StaticCondition> {
 }
 
 pub(crate) fn parse_attached_static_condition(text: &str) -> Option<StaticCondition> {
+    // CR 201.5 + CR 611.3a: a gate whose subject names this object ("as long as
+    // this Equipment has four or more counters on it", Gavel of the Righteous)
+    // reads the Equipment or Aura itself. Only a bound "it" names the host.
+    let lower = text.trim().to_lowercase();
+    if nom_condition::parse_explicit_self_source_subject(&lower).is_ok() {
+        return parse_static_condition(text);
+    }
     parse_recipient_pronoun_state(text)
         .or_else(|| parse_static_condition(text).map(rebind_source_object_quantities_to_recipient))
 }
