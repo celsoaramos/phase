@@ -4685,6 +4685,51 @@ fn bile_blight_target_and_same_name_creatures_emit_pump_plus_pumpall() {
     assert_eq!(sub.duration, None);
 }
 
+/// CR 608.2d: "put that card onto the battlefield or into your hand" offers the
+/// two destinations as a choice. Control: one stated destination stays a move.
+#[test]
+fn put_with_two_destinations_becomes_a_zone_choice() {
+    let text = "Exile cards from the top of your library until you exile a nonland permanent card. Put that card onto the battlefield or into your hand.";
+    let def = parse_effect_chain(text, AbilityKind::Spell);
+    let put = def
+        .sub_ability
+        .as_deref()
+        .expect("the put step follows the exile");
+    let Effect::ChooseOneOf { branches, .. } = &*put.effect else {
+        panic!("expected a zone choice, got {:?}", put.effect);
+    };
+    let zones: Vec<_> = branches
+        .iter()
+        .map(|branch| match &*branch.effect {
+            Effect::ChangeZone {
+                destination,
+                target: TargetFilter::ParentTarget,
+                ..
+            } => *destination,
+            other => panic!("expected a move of that card, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(zones, vec![Zone::Battlefield, Zone::Hand]);
+
+    let text = "Exile cards from the top of your library until you exile a nonland permanent card. Put that card onto the battlefield.";
+    let def = parse_effect_chain(text, AbilityKind::Spell);
+    let put = def
+        .sub_ability
+        .as_deref()
+        .expect("the put step follows the exile");
+    assert!(
+        matches!(
+            &*put.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                ..
+            }
+        ),
+        "{:?}",
+        put.effect
+    );
+}
+
 /// CR 401.4 + CR 608.2d: "put <cards> both on top of your library or both on
 /// the bottom of your library" lets the controller pick one end for all the
 /// cards: a two-branch choice over the same placement. Control: a placement on

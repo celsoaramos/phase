@@ -937,7 +937,6 @@ face = [
   { key = "ignorant bliss", class = "dropped_qualifier", clauses = ["Exile all cards from your hand face down."] },
   { key = "ill-gotten inheritance", class = "target_wrong", clauses = ["{5}{B}, Sacrifice this enchantment: It deals 4 damage to target opponent and you gain 4 life."] },
   { key = "illuminator virtuoso", class = "dropped_qualifier", clauses = ["Whenever this creature becomes the target of a spell you control, it connives."] },
-  { key = "illuna, apex of wishes", class = "missing_effect", clauses = ["Put that card onto the battlefield or into your hand."] },
   { key = "illusionary informant", class = "missing_effect", clauses = ["Draft this card face up.", "During the draft, you may turn this card face down. If you do, look at the next card drafted by a player of your choice."] },
   { key = "imagecrafter", class = "dropped_qualifier", clauses = ["{T}: Choose a creature type other than Wall."] },
   { key = "immard, the stormcleaver", class = "missing_effect", clauses = ["Whenever Immard, the Stormcleaver enters or attacks, put a charge counter on it or remove one from it.", "When you remove a counter this way, choose one —"] },

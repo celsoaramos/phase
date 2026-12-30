@@ -31699,6 +31699,79 @@ fn bind_subjectless_zone_owner(effect: &mut Effect, ctx: &ParseContext, original
     }
 }
 
+/// One stated destination of a "put" instruction: "onto the battlefield",
+/// "into your hand", "into your graveyard" (the possessive may be "their" or
+/// "its owner's", and the second of two may drop its "into <possessive>").
+fn parse_put_destination_phrase(i: &str) -> OracleResult<'_, Zone> {
+    alt((
+        value(Zone::Battlefield, tag("onto the battlefield")),
+        preceded(
+            opt((
+                tag("into "),
+                alt((tag("your "), tag("their "), tag("its owner's "))),
+            )),
+            alt((
+                value(Zone::Hand, tag("hand")),
+                value(Zone::Graveyard, tag("graveyard")),
+            )),
+        ),
+    ))
+    .parse(i)
+}
+
+/// CR 608.2d: "put that card onto the battlefield or into your hand" (Illuna,
+/// Apex of Wishes) — the controller chooses the zone as the instruction
+/// resolves. A single-object move whose text states two destinations joined by
+/// "or" becomes a choice between the same move to each of them.
+#[inline(never)]
+fn split_put_destination_choice(clause: &mut ParsedEffectClause, text: &str) {
+    let Effect::ChangeZone {
+        destination,
+        target: TargetFilter::ParentTarget,
+        ..
+    } = &clause.effect
+    else {
+        return;
+    };
+    let printed = *destination;
+    let lower = text.to_lowercase();
+    let Some((first, second)) = nom_primitives::scan_at_word_boundaries(&lower, |i| {
+        let (i, first) = parse_put_destination_phrase(i)?;
+        let (i, _) = tag(" or ").parse(i)?;
+        let (i, second) = parse_put_destination_phrase(i)?;
+        Ok((i, (first, second)))
+    }) else {
+        return;
+    };
+    if first == second || (first != printed && second != printed) {
+        return;
+    }
+    let branches = [first, second]
+        .into_iter()
+        .map(|zone| {
+            let mut effect = clause.effect.clone();
+            if let Effect::ChangeZone { destination, .. } = &mut effect {
+                *destination = zone;
+            }
+            let mut def = AbilityDefinition::new(AbilityKind::Spell, effect);
+            def.description = Some(
+                match zone {
+                    Zone::Battlefield => "Put it onto the battlefield.",
+                    Zone::Hand => "Put it into your hand.",
+                    _ => "Put it into your graveyard.",
+                }
+                .to_string(),
+            );
+            def
+        })
+        .collect();
+    clause.effect = Effect::ChooseOneOf {
+        chooser: PlayerFilter::Controller,
+        branches,
+        kind: ChooseOneOfKind::Ordinary,
+    };
+}
+
 /// CR 401.4 + CR 608.2d: "put <cards> both on top of your library or both on
 /// the bottom of your library" (Dream Cache) — the controller chooses, as the
 /// instruction resolves, one end of the library for all the placed cards. The
@@ -31791,6 +31864,7 @@ fn lower_clause_ast_with_damage_context(
                 clause.multi_target = placement_target_set;
             }
             split_top_or_bottom_placement_choice(&mut clause, &text);
+            split_put_destination_choice(&mut clause, &text);
             // CR 115.1 + CR 115.6 + CR 601.2c + CR 602.2b + CR 603.3d: the
             // clause's own fragment is the authority for a printed
             // "up to N target …" count; the AST keeps that trimmed fragment.

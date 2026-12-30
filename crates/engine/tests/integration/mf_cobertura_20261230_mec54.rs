@@ -4,9 +4,10 @@
 
 use engine::game::combat::AttackTarget;
 use engine::game::game_object::AttachTarget;
+use engine::game::merge::MergeSide;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
-use engine::types::actions::GameAction;
+use engine::types::actions::{AlternativeCastDecision, GameAction};
 use engine::types::card_type::CoreType;
 use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
@@ -817,4 +818,105 @@ fn dream_cache_puts_both_cards_on_the_bottom_when_bottom_is_chosen() {
         "{library:?}"
     );
     assert_eq!(runner.state().players[0].hand.len(), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Illuna, Apex of Wishes
+// ---------------------------------------------------------------------------
+
+const ILLUNA: &str = "Mutate {3}{R/G}{U}{U} (If you cast this spell for its mutate cost, put it over or under target non-Human creature you own. They mutate into the creature on top plus all abilities from under it.)\nFlying, trample\nWhenever this creature mutates, exile cards from the top of your library until you exile a nonland permanent card. Put that card onto the battlefield or into your hand.";
+
+/// Three players. P0 mutates Illuna onto a Beast; its library holds a land on
+/// top of a creature card. The mutate trigger exiles the land, then the
+/// creature, and P0 takes the branch at `branch` (0 = battlefield, 1 = hand).
+/// Returns the runner, the creature card found and the land exiled first.
+fn illuna_mutates(branch: usize) -> (GameRunner, ObjectId, ObjectId) {
+    let mut scenario = GameScenario::new_n_player(3, 54);
+    scenario.at_phase(Phase::PreCombatMain);
+    let found = scenario
+        .add_creature_to_library_top(P0, "Deep Beast", 5, 5)
+        .id();
+    let land = scenario.add_land_to_library_top(P0, "Top Land").id();
+    let host = scenario
+        .add_creature(P0, "Host Beast", 2, 2)
+        .with_subtypes(vec!["Beast"])
+        .id();
+    let illuna = scenario
+        .add_creature_to_hand_from_oracle(P0, "Illuna, Apex of Wishes", 6, 6, ILLUNA)
+        .from_oracle_text_with_keywords(&["Mutate"], ILLUNA)
+        .with_subtypes(vec!["Beast", "Elemental", "Dinosaur"])
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![
+                ManaCostShard::Green,
+                ManaCostShard::Blue,
+                ManaCostShard::Blue,
+            ],
+            generic: 2,
+        })
+        .id();
+    let mut runner = scenario.build();
+    {
+        let pool = &mut runner.state_mut().players[0].mana_pool;
+        for mana in [
+            ManaType::Green,
+            ManaType::Blue,
+            ManaType::Blue,
+            ManaType::Blue,
+            ManaType::Blue,
+            ManaType::Blue,
+        ] {
+            pool.add(ManaUnit::new(mana, ObjectId(0), false, vec![]));
+        }
+    }
+    runner
+        .cast(illuna)
+        .alternative_cast(AlternativeCastDecision::Alternative)
+        .target_object(host)
+        .commit();
+    let mut offered_branches = 0;
+    for _ in 0..32 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::MutateMergeChoice { .. } => {
+                runner
+                    .act(GameAction::ChooseMutateMergeSide {
+                        side: MergeSide::Top,
+                    })
+                    .expect("mutate on top");
+            }
+            WaitingFor::ChooseOneOfBranch { branches, .. } => {
+                offered_branches = branches.len();
+                runner
+                    .act(GameAction::ChooseBranch { index: branch })
+                    .expect("choose the zone");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => break,
+        }
+    }
+    assert_eq!(
+        offered_branches, 2,
+        "the battlefield-or-hand choice is offered"
+    );
+    assert_eq!(
+        runner.state().objects[&land].zone,
+        Zone::Exile,
+        "reach guard: the land was exiled first"
+    );
+    (runner, found, land)
+}
+
+/// CR 608.2d: choosing the battlefield puts the found card onto it.
+#[test]
+fn illuna_puts_the_found_card_onto_the_battlefield_when_chosen() {
+    let (runner, found, _) = illuna_mutates(0);
+    assert_eq!(runner.state().objects[&found].zone, Zone::Battlefield);
+}
+
+/// CR 608.2d: choosing the hand puts the found card into P0's hand instead.
+#[test]
+fn illuna_puts_the_found_card_into_hand_when_chosen() {
+    let (runner, found, _) = illuna_mutates(1);
+    assert_eq!(runner.state().objects[&found].zone, Zone::Hand);
 }
