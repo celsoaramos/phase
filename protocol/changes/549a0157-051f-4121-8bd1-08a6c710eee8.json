@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "PlayerFilter::OpponentDealtDamage window (this turn / this game) and GameState player_damage_this_game (Gollum, Obsessed Stalker)"
+}

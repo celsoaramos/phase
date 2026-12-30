@@ -214,6 +214,7 @@ fn relax_x_mana_value_constraint_player(player: &PlayerFilter) -> PlayerFilter {
             kind,
             min_sources,
             relation,
+            window,
         } => PlayerFilter::OpponentDealtDamage {
             source: source
                 .as_deref()
@@ -221,6 +222,7 @@ fn relax_x_mana_value_constraint_player(player: &PlayerFilter) -> PlayerFilter {
             kind: *kind,
             min_sources: *min_sources,
             relation: *relation,
+            window: *window,
         },
         PlayerFilter::ControlsCount {
             filter,
@@ -3073,6 +3075,7 @@ mod tests {
             source: Some(Box::new(cmc_x())),
             kind: DamageKindFilter::Any,
             min_sources: 1,
+            window: crate::types::ability::HistoryWindow::ThisTurn,
             relation: crate::types::ability::PlayerRelation::Opponent,
         });
         let tracked_set = wrap(PlayerFilter::TrackedSetPossessor {

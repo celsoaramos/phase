@@ -2835,6 +2835,7 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
             source,
             min_sources,
             relation,
+            window,
         } => {
             let kind_text = match kind {
                 DamageKindFilter::CombatOnly => "combat damage",
@@ -2860,7 +2861,12 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
             if *min_sources > 1 {
                 rendered.push_str(&format!(" by {min_sources} distinct sources"));
             }
-            rendered.push_str(" this turn");
+            // The look-back window renders as written, so a whole-game ledger
+            // is not signed as a this-turn one.
+            rendered.push_str(match window {
+                crate::types::ability::HistoryWindow::ThisTurn => " this turn",
+                crate::types::ability::HistoryWindow::ThisGame => " this game",
+            });
             return rendered;
         }
         PlayerFilter::OpponentAttacked { subject, scope } => match (subject, scope) {
@@ -19788,6 +19794,7 @@ mod tests {
                 kind,
                 source: source.map(Box::new),
                 min_sources,
+                window: crate::types::ability::HistoryWindow::ThisTurn,
                 relation: crate::types::ability::PlayerRelation::Opponent,
             }
         }

@@ -127713,6 +127713,7 @@ fn target_player_who_was_dealt_combat_damage_by_self_narrows_the_slot() {
                 source: Some(Box::new(TargetFilter::SelfRef)),
                 min_sources: 1,
                 relation: PlayerRelation::All,
+                window: crate::types::ability::HistoryWindow::ThisTurn,
             }),
         }
     );

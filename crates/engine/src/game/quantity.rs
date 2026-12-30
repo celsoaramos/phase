@@ -12329,9 +12329,16 @@ pub(crate) fn opponent_dealt_damage_matches(
         source,
         min_sources,
         relation,
+        window,
     } = filter
     else {
         return false;
+    };
+    // CR 500.1: the turn's ledger, or for "this game" the game-long record of
+    // damage dealt to players (CR 120.1), which no turn boundary clears.
+    let ledger = match window {
+        crate::types::ability::HistoryWindow::ThisTurn => &state.damage_dealt_this_turn,
+        crate::types::ability::HistoryWindow::ThisGame => &*state.player_damage_this_game,
     };
     let kind = *kind;
     let min_sources = *min_sources;
@@ -12378,17 +12385,13 @@ pub(crate) fn opponent_dealt_damage_matches(
     // == 1` case (every existing card). Only "N or more <source>" clauses
     // (min_sources > 1, Admiral Beckett Brass) need to count DISTINCT sources.
     if min_sources <= 1 {
-        return state.damage_dealt_this_turn.iter().any(record_matches);
+        return ledger.iter().any(record_matches);
     }
     // CR 120.9 + CR 608.2i: count DISTINCT damaging sources by `source_id` (a
     // single Pirate dealing combat damage across two combat steps is ONE source,
     // not two), then require at least `min_sources` of them.
     let mut distinct: std::collections::HashSet<ObjectId> = std::collections::HashSet::new();
-    for r in state
-        .damage_dealt_this_turn
-        .iter()
-        .filter(|r| record_matches(r))
-    {
+    for r in ledger.iter().filter(|r| record_matches(r)) {
         distinct.insert(r.source_id);
         if distinct.len() as u32 >= min_sources {
             return true;
@@ -21191,6 +21194,7 @@ mod tests {
                     source: None,
 
                     min_sources: 1,
+                    window: crate::types::ability::HistoryWindow::ThisTurn,
                     relation: crate::types::ability::PlayerRelation::Opponent,
                 },
             },
@@ -21242,6 +21246,7 @@ mod tests {
                             kind,
                             source: None,
                             min_sources: 1,
+                            window: crate::types::ability::HistoryWindow::ThisTurn,
                             relation: crate::types::ability::PlayerRelation::Opponent,
                         },
                     },
@@ -21283,6 +21288,7 @@ mod tests {
                 kind: DamageKindFilter::CombatOnly,
                 source: None,
                 min_sources: 1,
+                window: crate::types::ability::HistoryWindow::ThisTurn,
                 relation: crate::types::ability::PlayerRelation::Opponent,
             }
         );
@@ -21296,6 +21302,7 @@ mod tests {
                 kind: DamageKindFilter::Any,
                 source: None,
                 min_sources: 1,
+                window: crate::types::ability::HistoryWindow::ThisTurn,
                 relation: crate::types::ability::PlayerRelation::Opponent,
             }
         );
@@ -21322,6 +21329,7 @@ mod tests {
                 kind: DamageKindFilter::CombatOnly,
                 source: None,
                 min_sources: 1,
+                window: crate::types::ability::HistoryWindow::ThisTurn,
                 relation: crate::types::ability::PlayerRelation::All,
             }
         );
@@ -21347,6 +21355,7 @@ mod tests {
                     source: None,
 
                     min_sources: 1,
+                    window: crate::types::ability::HistoryWindow::ThisTurn,
                     relation: crate::types::ability::PlayerRelation::Opponent,
                 },
             },
@@ -21396,6 +21405,7 @@ mod tests {
                     source: Some(Box::new(dragon_filter)),
 
                     min_sources: 1,
+                    window: crate::types::ability::HistoryWindow::ThisTurn,
                     relation: crate::types::ability::PlayerRelation::Opponent,
                 },
             },
@@ -21440,6 +21450,7 @@ mod tests {
                             source: Some(Box::new(source)),
 
                             min_sources: 1,
+                            window: crate::types::ability::HistoryWindow::ThisTurn,
                             relation: crate::types::ability::PlayerRelation::Opponent,
                         },
                     },

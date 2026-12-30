@@ -728,3 +728,110 @@ fn tectonic_giant_ignores_its_controllers_own_spell() {
     );
     assert_eq!(life, [20, 20, 20]);
 }
+
+// ---------------------------------------------------------------------------
+// Gollum, Obsessed Stalker
+// ---------------------------------------------------------------------------
+
+const GOLLUM: &str = "Skulk (This creature can't be blocked by creatures with greater power.)\n\
+At the beginning of your end step, each opponent dealt combat damage this game by a creature named Gollum, Obsessed Stalker loses life equal to the amount of life you gained this turn.";
+
+/// Passes priority (declaring no attackers or blockers for anyone but the
+/// scripted P0 attack) until `done` holds.
+fn drive_turns(
+    runner: &mut GameRunner,
+    p0_attacks: &[(ObjectId, PlayerId)],
+    done: impl Fn(&engine::types::game_state::GameState) -> bool,
+) {
+    use engine::game::combat::AttackTarget;
+    for _ in 0..200 {
+        if done(runner.state()) {
+            return;
+        }
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareAttackers { player, .. } => GameAction::DeclareAttackers {
+                attacks: if player == P0 {
+                    p0_attacks
+                        .iter()
+                        .map(|(id, defender)| (*id, AttackTarget::Player(*defender)))
+                        .collect()
+                } else {
+                    Vec::new()
+                },
+                bands: Vec::new(),
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: Vec::new(),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        act(runner, action);
+    }
+    panic!("the game never reached the expected point");
+}
+
+fn cast_life_gain(runner: &mut GameRunner, spell: ObjectId) {
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    drive_turns(runner, &[], |state| state.stack.is_empty());
+}
+
+/// CR 120.9 + CR 500.1: Gollum's end step drains only the opponents a creature
+/// named Gollum dealt combat damage to — this turn or on an earlier turn of the
+/// game — by the life its controller gained this turn. An opponent damaged by
+/// another creature is not affected.
+#[test]
+fn gollum_drains_the_opponents_it_dealt_combat_damage_this_game() {
+    let mut sc = GameScenario::new_n_player(3, 81);
+    sc.at_phase(Phase::PreCombatMain);
+    for seat in [P0, P1, P2] {
+        sc.with_library_top(seat, &["Forest", "Forest", "Forest", "Forest", "Forest"]);
+    }
+    let gollum = sc
+        .add_creature_from_oracle(P0, "Gollum, Obsessed Stalker", 2, 2, GOLLUM)
+        .id();
+    let wolf = sc.add_creature(P0, "Lobo", 2, 2).id();
+    let first_gain = sc
+        .add_spell_to_hand_from_oracle(P0, "Vida", true, "You gain 3 life.")
+        .id();
+    let second_gain = sc
+        .add_spell_to_hand_from_oracle(P0, "Mais Vida", true, "You gain 3 life.")
+        .id();
+    let mut runner = sc.build();
+    let turn = runner.state().turn_number;
+
+    // Turn 1: Gollum hits P1, the wolf hits P2; then P0 gains 3 life.
+    drive_turns(&mut runner, &[(gollum, P1), (wolf, P2)], |state| {
+        state.phase == Phase::PostCombatMain
+            && matches!(state.waiting_for, WaitingFor::Priority { player } if player == P0)
+    });
+    cast_life_gain(&mut runner, first_gain);
+    drive_turns(&mut runner, &[], |state| state.turn_number > turn);
+    let life = |runner: &GameRunner| [0, 1, 2].map(|seat| runner.state().players[seat].life);
+    assert_eq!(
+        life(&runner),
+        [23, 15, 18],
+        "P1: 2 combat + 3 drained; P2: 2 combat only"
+    );
+
+    // P0's next turn: no attack, P0 gains 3 life again — P1 was dealt combat
+    // damage by Gollum this game, so it loses 3 more.
+    drive_turns(&mut runner, &[], |state| {
+        state.active_player == P0
+            && state.phase == Phase::PreCombatMain
+            && matches!(state.waiting_for, WaitingFor::Priority { .. })
+    });
+    let p0_turn = runner.state().turn_number;
+    cast_life_gain(&mut runner, second_gain);
+    drive_turns(&mut runner, &[], |state| state.turn_number > p0_turn);
+    assert_eq!(life(&runner), [26, 12, 18]);
+}

@@ -3112,6 +3112,11 @@ fn boxed_entry_ledger_is_empty(ledger: &im::Vector<BattlefieldEntryRecord>) -> b
     ledger.is_empty()
 }
 
+/// Serde skip predicate for the boxed `player_damage_this_game` ledger.
+fn boxed_damage_ledger_is_empty(ledger: &im::Vector<DamageRecord>) -> bool {
+    ledger.is_empty()
+}
+
 /// CR 725.1 + CR 726.1: who held each player designation at one moment — a
 /// `Copy` snapshot, so a reader can judge by the holders as they were before a
 /// change (CR 800.4a: the departure that reassigns them, CR 725.4 / CR 726.4).
@@ -36305,6 +36310,13 @@ declare_game_state! {
     /// of deep-copying them on the AI-search hot path.
     #[serde(default)]
     pub damage_dealt_this_turn: im::Vector<DamageRecord>,
+    /// CR 120.9 + CR 500.1: every damage record whose recipient is a player,
+    /// kept for the whole game — "each opponent dealt combat damage this game
+    /// by a creature named Gollum, Obsessed Stalker". Appended beside the turn
+    /// ledger by the one damage writer; no turn boundary clears it. Boxed for
+    /// the `GameState` stack budget.
+    #[serde(default, skip_serializing_if = "boxed_damage_ledger_is_empty")]
+    pub player_damage_this_game: Box<im::Vector<DamageRecord>>,
     /// CR 702.110b + CR 400.7: Exploit records this turn for "if it exploited that creature" queries.
     #[serde(default, skip_serializing_if = "im::Vector::is_empty")]
     pub creatures_exploited_this_turn: im::Vector<ExploitRecord>,
@@ -47700,6 +47712,7 @@ impl GameState {
             battlefield_entries_this_turn: im::Vector::new(),
             battlefield_entries_last_turn: Box::default(),
             damage_dealt_this_turn: im::Vector::new(),
+            player_damage_this_game: Box::default(),
             creatures_exploited_this_turn: im::Vector::new(),
             assassin_or_commander_dealt_combat_damage_this_turn: HashSet::new(),
             creature_types_dealt_combat_damage_this_turn: im::HashSet::new(),
@@ -51856,6 +51869,10 @@ impl GameState {
             // NOT THIS CLASS — no incarnation id, a stable `ObjectId`/`PlayerId` only, or an
             // unbounded ledger that grows every cycle, so ranking it cannot equalize a loop:
             turn_number: _,
+            // CR 120.9: the game-long player-damage history only grows; its rows are
+            // compared raw (a cycle that damages a player changes it, one that does not
+            // leaves the same rows on both sides).
+            player_damage_this_game: _,
             active_player: _,
             phase: _,
             players: _,
@@ -53787,6 +53804,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         battlefield_entries_this_turn: _,
         battlefield_entries_last_turn: _,
         damage_dealt_this_turn: _,
+        player_damage_this_game: _,
         creatures_exploited_this_turn: _,
         assassin_or_commander_dealt_combat_damage_this_turn: _,
         creature_types_dealt_combat_damage_this_turn: _,
@@ -54549,6 +54567,7 @@ impl PartialEq for GameState {
             && self.battlefield_entries_this_turn == other.battlefield_entries_this_turn
             && self.battlefield_entries_last_turn == other.battlefield_entries_last_turn
             && self.damage_dealt_this_turn == other.damage_dealt_this_turn
+            && self.player_damage_this_game == other.player_damage_this_game
             && self.creatures_exploited_this_turn == other.creatures_exploited_this_turn
             && self.assassin_or_commander_dealt_combat_damage_this_turn
                 == other.assassin_or_commander_dealt_combat_damage_this_turn

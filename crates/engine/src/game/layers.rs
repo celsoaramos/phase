@@ -37041,6 +37041,7 @@ mod tests {
                 kind: DamageKindFilter::Any,
                 source: Some(Box::new(life_filter.clone())),
                 min_sources: 1,
+                window: crate::types::ability::HistoryWindow::ThisTurn,
                 relation: crate::types::ability::PlayerRelation::Opponent,
             }
         ));

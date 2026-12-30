@@ -30089,6 +30089,7 @@ fn trigger_tymna_the_weaver_pays_and_draws_bound_x() {
                 min_sources: 1,
                 // Tymna's grammar names opponents explicitly — keep `Opponent`.
                 relation: PlayerRelation::Opponent,
+                window: crate::types::ability::HistoryWindow::ThisTurn,
             },
         },
     };

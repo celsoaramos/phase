@@ -14596,30 +14596,32 @@ impl TurnWindow {
     }
 }
 
-/// CR 603.2: time span of a per-caster spell ordinal ("their first spell each
-/// turn" vs. "their first spell of the game").
+/// CR 500.1: the time span a game-history read looks back over — the turn in
+/// progress, or the whole game. One axis shared by every history family (spell
+/// ordinals, completed cycling, damage dealt to players) rather than a window
+/// enum per family; the family names below are aliases of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-pub enum SpellHistoryWindow {
-    /// The spells the caster has cast this turn.
+pub enum HistoryWindow {
+    /// The events of the turn in progress.
     #[default]
     ThisTurn,
-    /// The spells the caster has cast this game.
+    /// The events of the whole game ("this game", "of the game").
     ThisGame,
 }
 
-impl SpellHistoryWindow {
+impl HistoryWindow {
     /// Serde skip helper: the per-turn window is the default.
     pub fn is_this_turn(&self) -> bool {
-        matches!(self, SpellHistoryWindow::ThisTurn)
+        matches!(self, HistoryWindow::ThisTurn)
     }
 }
 
+/// CR 603.2: time span of a per-caster spell ordinal ("their first spell each
+/// turn" vs. "their first spell of the game").
+pub type SpellHistoryWindow = HistoryWindow;
+
 /// Time span of a completed-cycling history read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum CyclingHistoryWindow {
-    ThisTurn,
-    ThisGame,
-}
+pub type CyclingHistoryWindow = HistoryWindow;
 
 /// CR 102 + CR 119 + CR 402: Player axis for player-scoped quantity references.
 ///
@@ -19132,6 +19134,12 @@ pub enum PlayerFilter {
             skip_serializing_if = "is_player_relation_opponent"
         )]
         relation: PlayerRelation,
+        /// CR 120.9 + CR 500.1: how far back the damage is looked for — this
+        /// turn (the default, and every card before this field), or the whole
+        /// game ("each opponent dealt combat damage this game by a creature
+        /// named Gollum, Obsessed Stalker").
+        #[serde(default, skip_serializing_if = "HistoryWindow::is_this_turn")]
+        window: HistoryWindow,
     },
     /// CR 508.6: Each opponent that `subject` attacked (declared one or more
     /// creatures attacking, per CR 508.1b; CR 508.5 resolves planeswalker/battle

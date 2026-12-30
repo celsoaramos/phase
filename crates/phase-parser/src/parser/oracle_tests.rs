@@ -46579,3 +46579,49 @@ fn each_player_gains_neighbor_permanent_parses_as_choice_then_handoff() {
         );
     }
 }
+/// CR 120.9 + CR 500.1: "each opponent dealt combat damage this game by a
+/// creature named Gollum, Obsessed Stalker loses life …" names the damaged
+/// opponents over the whole game, by a source with that name.
+#[test]
+fn each_opponent_dealt_combat_damage_this_game_by_a_named_creature() {
+    use crate::types::ability::{
+        DamageKindFilter, FilterProp, HistoryWindow, PlayerFilter, PlayerRelation,
+    };
+    let r = parse(
+        "At the beginning of your end step, each opponent dealt combat damage this game by a creature named Gollum, Obsessed Stalker loses life equal to the amount of life you gained this turn.",
+        "Gollum, Obsessed Stalker",
+        &[],
+        &["Creature"],
+        &["Halfling", "Horror"],
+    );
+    let execute = r.triggers[0]
+        .execute
+        .as_ref()
+        .expect("the end step trigger");
+    let Some(PlayerFilter::OpponentDealtDamage {
+        kind: DamageKindFilter::CombatOnly,
+        source: Some(source),
+        relation: PlayerRelation::Opponent,
+        window: HistoryWindow::ThisGame,
+        ..
+    }) = &execute.player_scope
+    else {
+        panic!(
+            "expected the damaged-opponent scope, got {:?}",
+            execute.player_scope
+        );
+    };
+    let TargetFilter::Typed(source) = &**source else {
+        panic!("expected a typed source, got {source:?}");
+    };
+    // The subject is read from the lowercased line; the runtime name
+    // comparison (`card_names_match`) folds case.
+    assert!(
+        source.properties.iter().any(|prop| matches!(
+            prop,
+            FilterProp::Named { name } if name.eq_ignore_ascii_case("Gollum, Obsessed Stalker")
+        )),
+        "{source:?}"
+    );
+    assert!(matches!(&*execute.effect, Effect::LoseLife { .. }));
+}

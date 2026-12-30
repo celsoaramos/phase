@@ -17498,11 +17498,13 @@ fn parse_who_look_back_player_predicate(
             source,
             min_sources,
             relation: _,
+            window,
         } => PlayerFilter::OpponentDealtDamage {
             kind,
             source,
             min_sources,
             relation: head_relation,
+            window,
         },
         other => other,
     };

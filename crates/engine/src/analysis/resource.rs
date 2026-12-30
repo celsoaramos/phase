@@ -9844,6 +9844,12 @@ fn project_out_resources(state: &GameState) -> ResourceProjectedFrame {
     // `state.objects` it is redundant, since the damage writer keeps the set and
     // the latch in lockstep, and it matters only for set entries without an object.
     s.objects_that_dealt_damage.clear();
+    // CR 120.1 + CR 104.4b: the game-long record of damage dealt to players is the
+    // same append-only journal a damage loop pumps every period, like the per-game
+    // cast journals below. Its one reader, `PlayerFilter::OpponentDealtDamage`, is
+    // classified `projected: true` in `ability_scan`, which keeps the fire-time
+    // projected-read gate fail-closed while such a trigger is live.
+    s.player_damage_this_game.clear();
     // CR 601: per-turn / per-game cast journals.
     s.spells_cast_this_turn_by_player.clear();
     s.spells_cast_this_game.clear();
@@ -13881,7 +13887,7 @@ mod tests {
 
     #[test]
     fn phase4_v2_resource_comparison_retains_cycling_ledger_shape() {
-        use crate::types::ability::{CountScope, CyclingHistoryWindow::*};
+        use crate::types::ability::{CountScope, HistoryWindow::*};
         let caster = PlayerId(0);
         let other = PlayerId(1);
         let yidaro = "Yidaro, Wandering Monster";
@@ -26419,7 +26425,7 @@ mod tests {
 
     #[test]
     fn phase4_v3_turn_cycle_preserves_current_turn_membership() {
-        use crate::types::ability::{CountScope, CyclingHistoryWindow::*};
+        use crate::types::ability::{CountScope, HistoryWindow::*};
         use crate::types::format::FormatConfig;
         let caster = PlayerId(0);
         let other = PlayerId(1);
@@ -29211,6 +29217,7 @@ mod tests {
                 kind: crate::types::ability::DamageKindFilter::Any,
                 source: Some(Box::new(TargetFilter::SourceController)),
                 min_sources: 1,
+                window: crate::types::ability::HistoryWindow::ThisTurn,
                 relation: crate::types::ability::PlayerRelation::Opponent,
             },
         };

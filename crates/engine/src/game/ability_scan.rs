@@ -7206,6 +7206,9 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
             // like `kind` — not an event-context, sibling, or projected-growth
             // resource, so it carries no axis.
             relation: _,
+            // The look-back window (this turn / this game) narrows which
+            // recorded damage counts; like `kind` it is no scan axis.
+            window: _,
         } => {
             let mut acc = Axes {
                 event: false,

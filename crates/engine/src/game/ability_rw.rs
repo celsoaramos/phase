@@ -8712,6 +8712,9 @@ fn rw_player_filter(x: &PlayerFilter) -> RwProfile {
             // Static candidate-population selector; no read/write impact (same
             // as `ControlsCount.relation` below).
             relation: _,
+            // This turn or the whole game: either window reads the same life
+            // journal, so the window adds no read of its own.
+            window: _,
         } => {
             let mut p = reads_player_of(StateKind::JournalLife);
             if let Some(source) = source.as_deref() {

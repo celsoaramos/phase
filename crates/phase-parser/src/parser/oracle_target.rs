@@ -1263,6 +1263,7 @@ fn parse_target_player_dealt_damage_by_source(
                 source: Some(Box::new(TargetFilter::SelfRef)),
                 min_sources: 1,
                 relation: head_relation,
+                window: crate::types::ability::HistoryWindow::ThisTurn,
             }),
         },
         rest,
@@ -12600,6 +12601,7 @@ pub(crate) fn parse_controller_predicate_leaves(input: &str) -> OracleResult<'_,
                 source: None,
                 min_sources: 1,
                 relation: PlayerRelation::All,
+                window: crate::types::ability::HistoryWindow::ThisTurn,
             },
             terminated(tag("was dealt combat damage"), peek(tag(" this turn"))),
         ),
@@ -12653,6 +12655,7 @@ fn parse_controller_dealt_combat_damage_by(input: &str) -> OracleResult<'_, Play
             min_sources,
             // CR 608.2c: no opponent word in this grammar (see the leaves doc).
             relation: PlayerRelation::All,
+            window: crate::types::ability::HistoryWindow::ThisTurn,
         },
     ))
 }
@@ -15592,6 +15595,7 @@ fn parse_any_target<'a>(text: &'a str, lower: &str) -> Option<(TargetFilter, &'a
                             source: None,
                             min_sources: 1,
                             relation: PlayerRelation::All,
+                            window: crate::types::ability::HistoryWindow::ThisTurn,
                         }),
                     },
                     TargetFilter::Typed(permanent),
@@ -17315,6 +17319,7 @@ mod tests {
                     source: None,
                     min_sources: 1,
                     relation: PlayerRelation::All,
+                    window: crate::types::ability::HistoryWindow::ThisTurn,
                 }
             )
         ));
@@ -17887,6 +17892,7 @@ mod tests {
                             min_sources: 1,
                             // CR 608.2c: "whose controller …" names no opponent.
                             relation: PlayerRelation::All,
+                            window: crate::types::ability::HistoryWindow::ThisTurn,
                         } if matches!(&**src, TargetFilter::SelfRef)
                     )
             ),

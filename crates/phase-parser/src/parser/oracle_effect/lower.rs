@@ -8986,6 +8986,10 @@ fn strip_each_player_subject_with_discard_antecedent(
                 // fanned out per-player. Must precede the bare "each opponent " arm,
                 // which scopes to the ABILITY CONTROLLER's opponents instead.
                 parse_each_of_triggering_players_opponents,
+                // CR 120.9 + CR 500.1: "each opponent dealt combat damage this
+                // game by <source> …" (Gollum, Obsessed Stalker) — the damaged
+                // opponents only. Must precede the bare "each opponent " arm.
+                super::super::oracle_quantity::parse_each_opponent_dealt_damage_subject,
                 value(PlayerFilter::Opponent, tag("each opponent ")),
                 // CR 608.2c + CR 109.4 + CR 608.2h: "each player other than <ref>" —
                 // all players except the anchor's player (resolved with last-known
@@ -23229,6 +23233,7 @@ mod where_x_tests {
                             min_sources: 3,
                             // CR 608.2c: "a player who …" names no opponent.
                             relation: PlayerRelation::All,
+                            window: crate::types::ability::HistoryWindow::ThisTurn,
                         } if matches!(
                             &**src,
                             TargetFilter::Typed(t)
@@ -23311,6 +23316,7 @@ mod where_x_tests {
                             min_sources: 1,
                             // CR 608.2c: "whose controller …" names no opponent.
                             relation: PlayerRelation::All,
+                            window: crate::types::ability::HistoryWindow::ThisTurn,
                         } if matches!(&**src, TargetFilter::SelfRef)
                     )
             )
