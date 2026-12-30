@@ -1738,6 +1738,75 @@ fn ulasht_enters_with_a_counter_per_other_red_and_per_other_green_creature() {
 }
 
 // ---------------------------------------------------------------------------
+// Ulamog's Nullifier
+// ---------------------------------------------------------------------------
+
+const ULAMOGS_NULLIFIER: &str = "Devoid (This card has no color.)\n\
+Flash\n\
+Flying\n\
+When this creature enters, you may put two cards your opponents own from exile into their owners' graveyards. If you do, counter target spell.";
+
+/// CR 701.6a + CR 608.2c: with one card exiled from each opponent, the
+/// Nullifier puts both into their owners' graveyards and counters P1's spell;
+/// P0's own exiled card is not a choice.
+#[test]
+fn ulamogs_nullifier_processes_two_opponent_cards_to_counter_a_spell() {
+    let mut sc = GameScenario::new_n_player(3, 561);
+    sc.at_phase(Phase::PreCombatMain);
+    let p1_exiled = sc.add_creature_to_exile(P1, "Exilado de P1", 1, 1).id();
+    let p2_exiled = sc.add_creature_to_exile(P2, "Exilado de P2", 1, 1).id();
+    let mine = sc.add_creature_to_exile(P0, "Exilado Meu", 1, 1).id();
+    let bolt = sc
+        .add_spell_to_hand_from_oracle(P1, "Raio", true, "Raio deals 3 damage to target player.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let nullifier = sc
+        .add_creature_to_hand_from_oracle(P0, "Ulamog's Nullifier", 2, 3, ULAMOGS_NULLIFIER)
+        .with_mana_cost(ManaCost::zero())
+        .with_keyword(engine::types::keywords::Keyword::Flash)
+        .id();
+    let mut runner = sc.build();
+    act(&mut runner, GameAction::PassPriority);
+    cast(&mut runner, bolt, vec![TargetRef::Player(P0)]);
+    drive(
+        &mut runner,
+        &[],
+        no_prompts,
+        |state| matches!(state.waiting_for, WaitingFor::Priority { player } if player == P0),
+    );
+    cast(&mut runner, nullifier, Vec::new());
+    let mut offered = Vec::new();
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                Some(GameAction::DecideOptionalEffect { accept: true })
+            }
+            WaitingFor::TriggerTargetSelection { .. } => Some(GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(bolt)),
+            }),
+            WaitingFor::PayCost { choices, .. }
+            | WaitingFor::EffectZoneChoice { cards: choices, .. } => {
+                offered = choices.clone();
+                Some(GameAction::SelectCards {
+                    cards: vec![p1_exiled, p2_exiled],
+                })
+            }
+            _ => None,
+        },
+        stack_empty,
+    );
+    assert!(!offered.contains(&mine), "{offered:?}");
+    let state = runner.state();
+    assert_eq!(state.objects[&p1_exiled].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&p2_exiled].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&mine].zone, Zone::Exile);
+    assert_eq!(state.players[0].life, 20, "the bolt was countered");
+    assert_eq!(state.objects[&bolt].zone, Zone::Graveyard);
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
