@@ -3151,6 +3151,91 @@ fn skyclave_shade_landfall_lets_it_be_cast_from_the_graveyard_on_your_turn() {
 }
 
 // ---------------------------------------------------------------------------
+// Urianger Augurelt
+// ---------------------------------------------------------------------------
+
+const URIANGER: &str = "Whenever you play a land from exile or cast a spell from exile, you gain 2 life.\n\
+Draw Arcanum — {T}: Look at the top card of your library. You may exile it face down.\n\
+Play Arcanum — {T}: Until end of turn, you may play cards exiled with Urianger Augurelt. Spells you cast this way cost {2} less to cast.";
+
+/// CR 406.3a + CR 601.2f: Draw Arcanum exiles the top card face down; on P0's
+/// next turn Play Arcanum lets P0 cast it from exile for {2} less, and casting
+/// it from exile gains 2 life.
+#[test]
+fn urianger_exiles_then_casts_the_card_from_exile_cheaper_and_gains_life() {
+    let mut sc = GameScenario::new_n_player(3, 781);
+    sc.at_phase(Phase::PreCombatMain);
+    let urianger = sc
+        .add_creature_from_oracle(P0, "Urianger Augurelt", 1, 3, URIANGER)
+        .as_legendary()
+        .id();
+    for seat in [P0, P1, P2] {
+        sc.with_library_top(seat, &["Forest"; 4]);
+    }
+    let bear = sc
+        .add_creature_to_library_top(P0, "Urso", 2, 2)
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    let mut runner = sc.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&urianger)
+        .unwrap()
+        .summoning_sick = false;
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: urianger,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                Some(GameAction::DecideOptionalEffect { accept: true })
+            }
+            _ => None,
+        },
+        stack_empty,
+    );
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Exile);
+    assert!(runner.state().objects[&bear].face_down);
+    // P0's next turn: P1 and P2 take theirs first.
+    let first_turn = runner.state().turn_number;
+    drive(&mut runner, &[], no_prompts, |state| {
+        state.active_player == P0
+            && state.turn_number > first_turn
+            && state.phase == Phase::PreCombatMain
+            && stack_empty(state)
+    });
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: urianger,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    runner.state_mut().players[0].mana_pool.clear();
+    add_mana(&mut runner, P0, &[(ManaType::Colorless, 1)]);
+    let life = runner.state().players[0].life;
+    cast(&mut runner, bear, Vec::new());
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    let state = runner.state();
+    assert_eq!(
+        state.objects[&bear].zone,
+        Zone::Battlefield,
+        "cast for {{1}}"
+    );
+    assert_eq!(state.players[0].life, life + 2, "cast from exile gains 2");
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
