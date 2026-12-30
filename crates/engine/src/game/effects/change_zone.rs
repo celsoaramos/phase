@@ -2379,10 +2379,15 @@ pub(super) fn resolve_with_arrivals(
         // the source zone supplies zero eligible cards.
         publish_finalized_owner_library_subjects(state, ability, &[]);
 
-        let from_public_tracked_set = matches!(
+        // CR 400.2 + CR 607.2a: the cards exiled with the source are a known set
+        // in a public zone too, so a mandatory "put a card exiled with it into
+        // its owner's graveyard" takes one whenever one is there; only a search
+        // of a hidden zone may find nothing (CR 701.23b).
+        let from_public_tracked_set = (matches!(
             target_filter,
             TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. }
-        ) && scan_zone.is_public();
+        ) || target_filter.references_exiled_by_source())
+            && scan_zone.is_public();
         let (choice_count, min_count, choice_up_to) = resolution_choice_cardinality(
             state,
             ability,

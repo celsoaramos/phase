@@ -96143,6 +96143,8 @@ fn gate_a_requires_chain_context_head_and_reader() {
             min: 1,
             max: Some(1),
             selection: CardSelectionMode::Chosen,
+            chooser: TargetFilter::Controller,
+            cardinality: None,
         }),
         "Gate A must recognize the Zenos head chunk"
     );
@@ -96192,6 +96194,8 @@ fn gate_a_requires_chain_context_head_and_reader() {
         min: 1,
         max: Some(1),
         selection: CardSelectionMode::Chosen,
+        chooser: TargetFilter::Controller,
+        cardinality: None,
     }) = tmb_head_led
     else {
         panic!("the head-led TMB chunk must fire, got {tmb_head_led:?}");
@@ -96340,6 +96344,8 @@ fn battlefield_object_choice_another_scopes_out_the_source() {
             min: 1,
             max: Some(1),
             selection: CardSelectionMode::Chosen,
+            chooser: TargetFilter::Controller,
+            cardinality: None,
         }),
         "\"choose another …\" must carry FilterProp::Another"
     );
@@ -96353,6 +96359,8 @@ fn battlefield_object_choice_another_scopes_out_the_source() {
             min: 1,
             max: Some(1),
             selection: CardSelectionMode::Chosen,
+            chooser: TargetFilter::Controller,
+            cardinality: None,
         }),
         "\"choose another …\" must reach EVERY typed leg of a composite class"
     );
@@ -96366,6 +96374,8 @@ fn battlefield_object_choice_another_scopes_out_the_source() {
             min: 1,
             max: Some(1),
             selection: CardSelectionMode::Chosen,
+            chooser: TargetFilter::Controller,
+            cardinality: None,
         }),
         "\"choose a …\" must stay a bare count of 1 with no source exclusion"
     );
@@ -96379,6 +96389,8 @@ fn battlefield_object_choice_another_scopes_out_the_source() {
             min: 1,
             max: Some(1),
             selection: CardSelectionMode::Chosen,
+            chooser: TargetFilter::Controller,
+            cardinality: None,
         }),
         "\"choose an …\" must stay a bare count of 1 with no source exclusion"
     );
@@ -130554,4 +130566,78 @@ fn instead_damage_to_that_permanent_or_player_with_unpreventable_rider() {
         assert_eq!(damage.declares_chosen_group, None, "{name}");
         assert!(damage.sub_ability.is_none(), "{name}");
     }
+}
+
+/// CR 101.4 + CR 608.2d + CR 609.3: "each player chooses N <objects> they
+/// control" is each seat's exact counted choice while the ability resolves,
+/// published as the chain's set; the "them" that follows acts on every seat's
+/// pick at once. The singular "a <object>" keeps its own one-object reading.
+#[test]
+fn each_player_counted_choice_is_a_seat_choice_and_them_names_the_whole_set() {
+    let execute = |text: &str| {
+        let face = parse_named_face(text, "Counted Choice", &["Artifact"]);
+        face.triggers[0]
+            .execute
+            .clone()
+            .expect("the trigger has an effect")
+    };
+    for (text, count) in [
+        (
+            "When this artifact enters, each player chooses two nontoken, non-Vehicle creatures they control. Exile them until this artifact leaves the battlefield.",
+            2,
+        ),
+        (
+            "When this artifact enters, each player chooses three creatures they control. Destroy them.",
+            3,
+        ),
+    ] {
+        let def = execute(text);
+        assert_eq!(def.player_scope, Some(PlayerFilter::All), "{text}");
+        let Effect::ChooseObjectsIntoTrackedSet {
+            chooser,
+            filter,
+            cardinality,
+            ..
+        } = &*def.effect
+        else {
+            panic!("{text}: {:?}", def.effect);
+        };
+        assert_eq!(*chooser, TargetFilter::ScopedPlayer, "{text}");
+        assert_eq!(
+            *cardinality,
+            Some(ObjectSelectionCardinality::Exactly { count }),
+            "{text}"
+        );
+        assert!(
+            matches!(filter, TargetFilter::Typed(tf) if tf.controller == Some(ControllerRef::ScopedPlayer)),
+            "{text}: {filter:?}"
+        );
+        let sub = def.sub_ability.as_deref().expect("the follow-up instruction");
+        let chosen = TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0),
+        };
+        match &*sub.effect {
+            Effect::ChangeZoneAll {
+                origin,
+                destination,
+                target,
+                ..
+            } => {
+                assert_eq!(*origin, Some(Zone::Battlefield), "{text}");
+                assert_eq!(*destination, Zone::Exile, "{text}");
+                assert_eq!(*target, chosen, "{text}");
+                assert_eq!(sub.duration, Some(Duration::UntilHostLeavesPlay), "{text}");
+            }
+            Effect::DestroyAll { target, .. } => assert_eq!(*target, chosen, "{text}"),
+            other => panic!("{text}: {other:?}"),
+        }
+    }
+    let single = execute(
+        "When this artifact enters, each player chooses a nontoken creature they control. Exile it until this artifact leaves the battlefield.",
+    );
+    assert!(
+        matches!(&*single.effect, Effect::TargetOnly { .. }),
+        "the singular choice keeps its reading: {:?}",
+        single.effect
+    );
 }

@@ -2429,11 +2429,18 @@ pub(crate) enum ChooseImperativeAst {
     /// `selection` is `Random` when the noun carries "at random" (Metzali,
     /// Tower of Triumph's "a creature at random that attacked this turn"):
     /// CR 608.2d's announced choice is replaced by the game's random pick.
+    ///
+    /// `chooser` is the player who picks: the ability's controller, or, under a
+    /// per-player subject ("each player chooses two creatures they control"),
+    /// the seat the scope binds (CR 101.4). `cardinality` is `Some` only for a
+    /// printed exact count, so CR 609.3's "as many as possible" applies to it.
     BattlefieldObject {
         filter: TargetFilter,
         min: u32,
         max: Option<u32>,
         selection: crate::types::ability::CardSelectionMode,
+        chooser: TargetFilter,
+        cardinality: Option<crate::types::ability::ObjectSelectionCardinality>,
     },
     /// CR 115.10a + CR 608.2d: "choose an object and a player" makes two
     /// untargeted choices during resolution, in the printed order.

@@ -7454,6 +7454,69 @@ fn try_parse_choose_counter_put_this_way(
         min,
         max,
         selection,
+        chooser: TargetFilter::Controller,
+        cardinality: None,
+    })
+}
+
+/// CR 101.4 + CR 608.2d + CR 609.3: "each player chooses two nontoken creatures
+/// they control" — under a per-player subject, each seat in turn picks an exact
+/// number of the objects it controls while the ability resolves. The pick is not
+/// a target, and it is published as the chain's tracked set so a following
+/// "them" names exactly those objects. A seat with fewer eligible objects picks
+/// all it has (CR 609.3). The singular "a <object>" keeps its own reading; this
+/// reader owns the counted plural that reading cannot carry.
+fn try_parse_choose_scoped_counted_objects(
+    rest: &str,
+    rest_lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<ChooseImperativeAst> {
+    ctx.clause_player_scope.as_ref()?;
+    let (after_lower, count) = terminated(
+        nom_primitives::parse_number,
+        tag::<_, _, OracleError<'_>>(" "),
+    )
+    .parse(rest_lower)
+    .ok()?;
+    if count < 2 {
+        return None;
+    }
+    let after = &rest[rest.len() - after_lower.len()..];
+    let mut tentative = ctx.clone();
+    let (filter, remainder) = parse_target_with_ctx(after.trim_end(), &mut tentative);
+    // A random pick is a different selection; this reader owns the chosen one.
+    if tentative.target_selection_mode != ctx.target_selection_mode {
+        return None;
+    }
+    let remainder = opt(tag::<_, _, OracleError<'_>>("."))
+        .parse(remainder.trim())
+        .ok()?
+        .0;
+    if !remainder.trim().is_empty() {
+        return None;
+    }
+    // CR 109.5: "they control" names the seat the per-player subject binds;
+    // apart from that controller the noun must name a battlefield object class.
+    let TargetFilter::Typed(typed) = &filter else {
+        return None;
+    };
+    if typed.controller != Some(ControllerRef::ScopedPlayer) {
+        return None;
+    }
+    let mut class = typed.clone();
+    class.controller = None;
+    if !is_battlefield_object_class_filter(&TargetFilter::Typed(class)) {
+        return None;
+    }
+    let (min, max, selection) = (count, Some(count), CardSelectionMode::Chosen);
+    *ctx = tentative;
+    Some(ChooseImperativeAst::BattlefieldObject {
+        filter,
+        min,
+        max,
+        selection,
+        chooser: TargetFilter::ScopedPlayer,
+        cardinality: Some(ObjectSelectionCardinality::Exactly { count }),
     })
 }
 
@@ -7661,6 +7724,8 @@ fn try_parse_choose_battlefield_object(
         min,
         max,
         selection,
+        chooser: TargetFilter::Controller,
+        cardinality: None,
     })
 }
 
@@ -7909,6 +7974,10 @@ pub(super) fn parse_choose_ast(
         // Galvus). Gate A: chain present (fail-closed) + chain-head + reader +
         // the shared core. Must precede `is_choose_as_targeting`, which would
         // otherwise take the clause as the degraded targeting fallback.
+        if let Some(ast) = try_parse_choose_scoped_counted_objects(rest, rest_lower, ctx) {
+            return Some(ast);
+        }
+
         if let Some(ast) = try_parse_choose_battlefield_object(rest, rest_lower, lower, ctx) {
             return Some(ast);
         }
@@ -8183,6 +8252,8 @@ fn try_parse_choose_unclaimed_battlefield_object(
         min,
         max,
         selection,
+        chooser: TargetFilter::Controller,
+        cardinality: None,
     })
 }
 
@@ -10980,6 +11051,8 @@ pub(super) fn lower_choose_ast(ast: ChooseImperativeAst) -> Effect {
             min,
             max,
             selection,
+            chooser,
+            cardinality,
         } => {
             // CR 608.2d (override): "at random" — the game picks `max` of the
             // eligible objects; nobody is prompted.
@@ -10987,10 +11060,10 @@ pub(super) fn lower_choose_ast(ast: ChooseImperativeAst) -> Effect {
                 (CardSelectionMode::Random, Some(count)) => {
                     Some(crate::types::ability::ObjectSelectionCardinality::AtRandom { count })
                 }
-                _ => None,
+                _ => cardinality,
             };
             Effect::ChooseObjectsIntoTrackedSet {
-                chooser: TargetFilter::Controller,
+                chooser,
                 filter,
                 min,
                 max,

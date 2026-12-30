@@ -7009,6 +7009,13 @@ fn same_revealed_card_type_condition(
 /// afresh, so each player's instruction marks the permanent that player chose.
 /// A choice of several objects is named by "them"/"those", which already read
 /// the set.
+///
+/// CR 101.4 + CR 608.2c: a seat's exact counted choice under a per-player subject
+/// ("each player chooses two creatures they control. Exile them …") is named by
+/// the plural "them" of the next instruction. That pronoun has no announced
+/// target or triggering object to name — the trigger's own source is one object
+/// — so whichever of those the generic pronoun reading gave it, it reads the
+/// set the seat's choice published.
 fn bind_single_object_choice_anaphor(def: &mut AbilityDefinition) {
     let mut node = def;
     loop {
@@ -7020,16 +7027,95 @@ fn bind_single_object_choice_anaphor(def: &mut AbilityDefinition) {
                 ..
             }
         );
+        let seat_counted_choice = matches!(
+            &*node.effect,
+            Effect::ChooseObjectsIntoTrackedSet {
+                chooser: TargetFilter::ScopedPlayer,
+                cardinality: Some(crate::types::ability::ObjectSelectionCardinality::Exactly { count }),
+                ..
+            } if *count >= 2
+        );
         let Some(sub) = node.sub_ability.as_deref_mut() else {
             return;
         };
-        if single_choice
-            && sub.condition.is_none()
-            && matches!(sub.effect.target_filter(), Some(TargetFilter::ParentTarget))
-        {
-            super::rewrite_parent_targets_to_tracked_set(&mut sub.effect, false);
+        if sub.condition.is_none() {
+            if single_choice
+                && matches!(sub.effect.target_filter(), Some(TargetFilter::ParentTarget))
+            {
+                super::rewrite_parent_targets_to_tracked_set(&mut sub.effect, false);
+            } else if seat_counted_choice {
+                bind_seat_choice_plural_anaphor(&mut sub.effect);
+            }
         }
         node = sub;
+    }
+}
+
+/// CR 101.4 + CR 608.2c: "them" after each seat's counted choice names every
+/// object the seats chose, so the instruction acts on the whole set at once: a
+/// move becomes the mass move of that set and a destruction the destruction of
+/// all of it. Only a plain move (no entry modifications or library placement)
+/// and a plain destruction are rebuilt; any other instruction keeps its reading.
+fn bind_seat_choice_plural_anaphor(effect: &mut Effect) {
+    let chosen = || TargetFilter::TrackedSet {
+        id: crate::types::identifiers::TrackedSetId(0),
+    };
+    let names_choice = |target: &TargetFilter| {
+        matches!(
+            target,
+            TargetFilter::ParentTarget | TargetFilter::TriggeringSource
+        )
+    };
+    let rebuilt = match &*effect {
+        Effect::ChangeZone {
+            actor,
+            origin,
+            destination,
+            target,
+            owner_library: false,
+            enter_transformed: false,
+            enters_under,
+            enter_tapped,
+            enters_attacking,
+            up_to: false,
+            enter_with_counters,
+            conditional_enter_with_counters,
+            face_down_profile: None,
+            enters_modified_if: None,
+            ..
+        } if names_choice(target)
+            && enter_with_counters.is_empty()
+            && conditional_enter_with_counters.is_empty()
+            && *destination != Zone::Library =>
+        {
+            Some(Effect::ChangeZoneAll {
+                actor: actor.clone(),
+                origin: origin.or(Some(Zone::Battlefield)),
+                destination: *destination,
+                target: chosen(),
+                enters_under: enters_under.clone(),
+                enter_tapped: *enter_tapped,
+                enters_attacking: *enters_attacking,
+                enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
+                face_down_profile: None,
+                library_position: None,
+                library_shuffle: Default::default(),
+                random_order: false,
+                host_restriction: None,
+            })
+        }
+        Effect::Destroy {
+            target,
+            cant_regenerate,
+        } if names_choice(target) => Some(Effect::DestroyAll {
+            target: chosen(),
+            cant_regenerate: *cant_regenerate,
+        }),
+        _ => None,
+    };
+    if let Some(rebuilt) = rebuilt {
+        *effect = rebuilt;
     }
 }
 
