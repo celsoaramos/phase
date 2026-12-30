@@ -39947,7 +39947,8 @@ fn promise_of_loyalty_routes_to_the_effect_chain_not_a_whole_line_static() {
 /// Divine Reckoning's tail is CR 701.8a destroy rather than CR 701.21a
 /// sacrifice, and `Effect::ChooseAndSacrificeRest` is sacrifice-specific down to
 /// its terminal, so the per-player keeper-and-destroy form stays declined. It
-/// parses to the same single `Effect::TargetOnly` head it did at BASE_SHA.
+/// parses to a per-player battlefield choice whose "destroy the rest" spares
+/// the chosen creatures (the complement reader shared with Consuming Tide).
 ///
 /// The Oracle string is the FULL printed text, verbatim from
 /// `jq -r '.["divine reckoning"].oracle_text' client/public/card-data.json` —
@@ -39970,9 +39971,9 @@ Flashback {5}{W}{W} (You may cast this card from your graveyard for its flashbac
     assert!(
         matches!(
             parsed.abilities[0].effect.as_ref(),
-            Effect::TargetOnly { .. }
+            Effect::ChooseFromZone { .. }
         ),
-        "{name} must keep its BASE_SHA head, got {:?}",
+        "{name} must be a per-player choice, got {:?}",
         parsed.abilities[0].effect
     );
 }

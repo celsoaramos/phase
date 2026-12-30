@@ -34005,16 +34005,21 @@ mod tests {
         let text = "choose a creature card at random from target opponent's graveyard";
         let lower = text.to_lowercase();
         let mut ctx = ParseContext::default();
+        // CR 115.1 + CR 601.2c: the target opponent is declared with the
+        // ability; the random choice reads that player's graveyard.
         match parse_choose_ast(text, &lower, &mut ctx) {
-            Some(ChooseImperativeAst::FromZone {
-                selection,
-                zone_owner,
-                ..
-            }) => {
-                assert_eq!(selection, CardSelectionMode::Random);
-                assert_eq!(zone_owner, ZoneOwner::TargetedPlayer);
-            }
-            other => panic!("expected random FromZone, got {other:?}"),
+            Some(ChooseImperativeAst::FromTargetedPlayerZone { choice, .. }) => match *choice {
+                ChooseImperativeAst::FromZone {
+                    selection,
+                    zone_owner,
+                    ..
+                } => {
+                    assert_eq!(selection, CardSelectionMode::Random);
+                    assert_eq!(zone_owner, ZoneOwner::TargetedPlayer);
+                }
+                other => panic!("expected random FromZone, got {other:?}"),
+            },
+            other => panic!("expected a targeted-player FromZone, got {other:?}"),
         }
         // The clean parse emits no target-fallback at all; pre-fix the leaked
         // "at random" produced a "search-filter-suffix unmatched" TargetFallback.
