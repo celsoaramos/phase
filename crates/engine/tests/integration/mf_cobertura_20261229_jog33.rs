@@ -3326,6 +3326,78 @@ fn neriv_exiles_one_card_per_token_name_and_lets_them_be_played() {
 }
 
 // ---------------------------------------------------------------------------
+// Brenard, Ginger Sculptor
+// ---------------------------------------------------------------------------
+
+const BRENARD: &str = "Each creature you control that's a Food or a Golem gets +2/+2 and has trample.\n\
+Whenever another nontoken creature you control dies, you may exile it. If you do, create a token that's a copy of that creature, except it's a 1/1 Food Golem artifact creature in addition to its other types and it has \"{2}, {T}, Sacrifice this token: You gain 3 life.\"";
+
+/// CR 707.9b + CR 613.4c: when P0's nontoken creature dies, Brenard exiles it
+/// and makes a token copy that is a 1/1 Food Golem artifact creature, which
+/// Brenard's static then makes 3/3 with trample. P2's dying creature is not
+/// P0's, so nothing happens for it.
+#[test]
+fn brenard_turns_a_dead_creature_into_a_food_golem_copy() {
+    use engine::types::keywords::Keyword;
+    let mut sc = GameScenario::new_n_player(3, 801);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_from_oracle(P0, "Brenard, Ginger Sculptor", 3, 3, BRENARD)
+        .as_legendary();
+    let elf = sc
+        .add_creature(P0, "Elfo", 4, 4)
+        .with_subtypes(vec!["Elf"])
+        .id();
+    let foe = sc.add_creature(P2, "Inimigo", 2, 2).id();
+    let kill = sc
+        .add_spell_to_hand_from_oracle(P0, "Matar", true, "Destroy target creature.")
+        .id();
+    let kill_foe = sc
+        .add_spell_to_hand_from_oracle(P0, "Matar Outro", true, "Destroy target creature.")
+        .id();
+    let mut runner = sc.build();
+    let mut accepted = 0;
+    for (spell, victim) in [(kill, elf), (kill_foe, foe)] {
+        add_mana(&mut runner, P0, &[(ManaType::Black, 2)]);
+        cast(&mut runner, spell, vec![TargetRef::Object(victim)]);
+        drive(
+            &mut runner,
+            &[],
+            |_, waiting| match waiting {
+                WaitingFor::OptionalEffectChoice { .. } => {
+                    accepted += 1;
+                    Some(GameAction::DecideOptionalEffect { accept: true })
+                }
+                _ => None,
+            },
+            stack_empty,
+        );
+    }
+    let state = runner.state();
+    assert_eq!(accepted, 1, "only P0's own creature asks");
+    assert_eq!(state.objects[&elf].zone, Zone::Exile);
+    assert_eq!(state.objects[&foe].zone, Zone::Graveyard);
+    let copy = state
+        .battlefield
+        .iter()
+        .map(|id| &state.objects[id])
+        .find(|obj| obj.is_token && obj.name == "Elfo")
+        .expect("the token copy");
+    for subtype in ["Elf", "Food", "Golem"] {
+        assert!(
+            copy.card_types.subtypes.iter().any(|s| s == subtype),
+            "{subtype}: {:?}",
+            copy.card_types
+        );
+    }
+    assert_eq!(
+        (copy.power, copy.toughness),
+        (Some(3), Some(3)),
+        "1/1 base, +2/+2"
+    );
+    assert!(copy.keywords.contains(&Keyword::Trample));
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
