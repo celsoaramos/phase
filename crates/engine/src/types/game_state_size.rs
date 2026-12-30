@@ -306,6 +306,11 @@
 //! Boxing `pending_pregame_color_choices` (24 B → 8 B, filled only before the
 //! game begins) brings it back to 16,928 B.
 //!
+//! The first tracked-set id of the current resolution
+//! (`tracked_sets_this_way_from`, `u64`, 8 B, read by "cards exiled this way")
+//! came with boxing `noted_numbers_this_resolution` (24 B → 8 B, filled only
+//! while a resolution with a note runs), so the type shrinks by 8 B.
+//!
 //! When one of these fires, re-run the measurement above and change the number
 //! deliberately — do not widen a ceiling to make a build pass.
 //!

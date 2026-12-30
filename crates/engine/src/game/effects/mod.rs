@@ -31999,6 +31999,9 @@ fn reset_top_level_resolution_state(state: &mut GameState) {
     // CR 120.1 + CR 608.2c: "dealt damage this way" reads only the damage this
     // resolution deals.
     state.damage_this_way_from = state.damage_dealt_this_turn.len();
+    // CR 608.2c: "cards exiled this way" reads only the sets this resolution
+    // publishes.
+    state.tracked_sets_this_way_from = state.next_tracked_set_id;
 }
 
 /// The per-resolution counters `resolve_ability_chain` keeps for a top-level

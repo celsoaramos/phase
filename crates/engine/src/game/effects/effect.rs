@@ -1596,6 +1596,39 @@ fn bind_transient_effect(
                 );
             }
         }
+        // CR 608.2c + CR 611.2c: "each card exiled this way that doesn't have
+        // suspend gains suspend" — the objects the named action produced this
+        // resolution, wherever they now are (exile, for a suspend grant), read
+        // once as the grant resolves: only the members matching the qualifier
+        // then receive it, and that set stays fixed.
+        Some(TargetFilter::TrackedSetFiltered {
+            filter: qualifier,
+            caused_by: Some(cause),
+            ..
+        }) => {
+            // CR 608.2c: "<verb>ed this way" names every object this resolution's
+            // instructions moved by that action, across all the sets it
+            // published (Sinister Concierge exiles itself, then a target; The
+            // Wedding of River Song's caster and target opponent each exile).
+            let members = state.tracked_members_this_way(cause);
+            let ctx = filter::FilterContext::from_ability(ability);
+            for obj_id in members {
+                if !filter::matches_target_filter(state, obj_id, qualifier, &ctx) {
+                    continue;
+                }
+                install_transient(
+                    state,
+                    end_permission,
+                    ability,
+                    duration.clone(),
+                    TargetFilter::SpecificObject { id: obj_id },
+                    modifications.clone(),
+                    static_def.condition.clone(),
+                    bound_actor,
+                    None,
+                );
+            }
+        }
         // CR 608.2k + CR 400.7: "it doesn't untap ..." after "tap that
         // creature" names the trigger event's recipient — an untargeted referent, not
         // a battlefield population. Bind only the incarnation the event recorded and
