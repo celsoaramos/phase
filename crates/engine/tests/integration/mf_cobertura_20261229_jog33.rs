@@ -2524,6 +2524,70 @@ fn territorial_hellkite_attacks_a_different_opponent_each_turn() {
 }
 
 // ---------------------------------------------------------------------------
+// Raven Familiar
+// ---------------------------------------------------------------------------
+
+const RAVEN_FAMILIAR: &str = "Flying\n\
+Echo {2}{U} (At the beginning of your upkeep, if this came under your control since the beginning of your last upkeep, sacrifice it unless you pay its echo cost.)\n\
+When this creature enters, look at the top three cards of your library. Put one of them into your hand and the rest on the bottom of your library in any order.";
+
+/// CR 608.2c: the enters trigger looks at the top three, puts the
+/// chosen one into the hand and the other two on the bottom; the fourth card
+/// stays on top.
+#[test]
+fn raven_familiar_keeps_one_of_the_top_three_and_bottoms_the_rest() {
+    let mut sc = GameScenario::new_n_player(3, 701);
+    sc.at_phase(Phase::PreCombatMain);
+    let raven = sc
+        .add_creature_to_hand_from_oracle(P0, "Raven Familiar", 1, 2, RAVEN_FAMILIAR)
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    let fourth = sc.add_land_to_library_top(P0, "Quarta").id();
+    let third = sc.add_land_to_library_top(P0, "Terceira").id();
+    let second = sc.add_land_to_library_top(P0, "Segunda").id();
+    let first = sc.add_land_to_library_top(P0, "Primeira").id();
+    let mut runner = sc.build();
+    add_mana(&mut runner, P0, &[(ManaType::Blue, 3)]);
+    cast(&mut runner, raven, Vec::new());
+    let mut offered = Vec::new();
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::DigChoice { cards, .. } => {
+                offered = cards.clone();
+                Some(GameAction::SelectCards {
+                    cards: vec![second],
+                })
+            }
+            WaitingFor::DigBottomOrder { .. } => Some(GameAction::SelectCards {
+                cards: vec![first, third],
+            }),
+            _ => None,
+        },
+        stack_empty,
+    );
+    offered.sort();
+    let mut top_three = vec![first, second, third];
+    top_three.sort();
+    assert_eq!(offered, top_three, "only the top three are looked at");
+    let state = runner.state();
+    assert_eq!(state.objects[&raven].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&second].zone, Zone::Hand);
+    let library: Vec<ObjectId> = state.players[0].library.iter().copied().collect();
+    assert_eq!(
+        library.first(),
+        Some(&fourth),
+        "the fourth card is now on top"
+    );
+    let bottom: Vec<ObjectId> = library.iter().rev().take(2).copied().collect();
+    assert!(
+        bottom.contains(&first) && bottom.contains(&third),
+        "{library:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
