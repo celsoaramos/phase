@@ -3446,11 +3446,28 @@ fn parse_if_you_reveal_distinct_quality_conditional(
 /// Punishment exiles a graveyard card, then this gates the repeat on its type).
 fn parse_if_exiled_card_type_conditional(text: &str) -> Option<(AbilityCondition, String)> {
     let lower = text.to_lowercase();
-    let (type_filters, remainder) = nom_on_lower(text, &lower, |input| {
-        let (rest, _) = tag::<_, _, OracleError<'_>>("if the exiled card is a ").parse(input)?;
+    let ((negated, type_filters), remainder) = nom_on_lower(text, &lower, |input| {
+        let (rest, _) = tag::<_, _, OracleError<'_>>("if the ").parse(input)?;
+        // CR 406.6 + CR 608.2c: "the exiled card" is the card the instruction
+        // just exiled; "the last card exiled" (Rally the Horde) is the card the
+        // last of several one-card exiles moved — the same just-moved card.
+        let (rest, _) = alt((tag("exiled card"), tag("last card exiled"))).parse(rest)?;
+        let (rest, negated) = alt((
+            value(
+                true,
+                alt((
+                    tag(" isn't an "),
+                    tag(" isn't a "),
+                    tag(" is not an "),
+                    tag(" is not a "),
+                )),
+            ),
+            value(false, alt((tag(" is an "), tag(" is a ")))),
+        ))
+        .parse(rest)?;
         let (rest, type_filters) = nom_quantity::parse_type_filter_list(rest)?;
         let (rest, _) = tag::<_, _, OracleError<'_>>(" card").parse(rest)?;
-        Ok((rest, type_filters))
+        Ok((rest, (negated, type_filters)))
     })?;
     let core_types: Vec<CoreType> = type_filters
         .iter()
@@ -3462,9 +3479,45 @@ fn parse_if_exiled_card_type_conditional(text: &str) -> Option<(AbilityCondition
     let mut ctx = ParseContext::default();
     let (remainder, additional_filter) = parse_revealed_card_gate_suffix(remainder, &mut ctx);
     Some((
+        maybe_negate(
+            AbilityCondition::RevealedHasCardType {
+                card_types: core_types,
+                additional_filter,
+                subtype_filter: None,
+            },
+            negated,
+        ),
+        remainder_after_optional_comma(remainder).to_string(),
+    ))
+}
+
+/// CR 202.3 + CR 608.2c: "if the card's mana value is N or greater/less" — a
+/// mana-value gate on the card the process just moved (Demonlord Belzenlok:
+/// "exile cards from the top of your library until you exile a nonland card,
+/// then put that card into your hand. If the card's mana value is 4 or greater,
+/// repeat this process."). Lowers to the just-moved-card condition
+/// (`RevealedHasCardType` with no type and a `Cmc` property), whose subject is
+/// the card the last instruction moved. Only the "repeat this process"
+/// directive reads it: elsewhere "the card" can follow a reveal of several
+/// cards, where the just-moved card is not the one the reveal named.
+pub(super) fn parse_if_moved_card_mana_value_conditional(
+    text: &str,
+) -> Option<(AbilityCondition, String)> {
+    let lower = text.to_lowercase();
+    let ((comparator, value_n), remainder) = nom_on_lower(text, &lower, |input| {
+        let (rest, _) = tag::<_, _, OracleError<'_>>("if ").parse(input)?;
+        let (rest, _) = alt((tag("the card"), tag("that card"))).parse(rest)?;
+        let (rest, _) = nom_condition::parse_apostrophe_s(rest)?;
+        let (rest, _) = tag(" mana value is ").parse(rest)?;
+        parse_or_threshold(rest)
+    })?;
+    Some((
         AbilityCondition::RevealedHasCardType {
-            card_types: core_types,
-            additional_filter,
+            card_types: vec![],
+            additional_filter: Some(FilterProp::Cmc {
+                comparator,
+                value: QuantityExpr::Fixed { value: value_n },
+            }),
             subtype_filter: None,
         },
         remainder_after_optional_comma(remainder).to_string(),

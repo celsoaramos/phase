@@ -118,6 +118,11 @@ pub enum PlayerActionKind {
     FlippedCoin {
         result: super::ability::CoinFlipResult,
     },
+    /// CR 106.12: A player tapped a land for mana — activated a mana ability of
+    /// a land whose activation cost includes {T} ("each player who tapped a
+    /// land for mana this turn", Desolation). Recorded once per such
+    /// activation, from the single `TappedForMana` event it emits.
+    TappedLandForMana,
 }
 
 /// CR 701.30d: Result of a clash — whether the controller won, lost, or tied.

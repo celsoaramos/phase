@@ -939,6 +939,7 @@ fn player_action_label(action: PlayerActionKind) -> &'static str {
         PlayerActionKind::Foretell => "foretells a card",
         PlayerActionKind::RollDie => "rolls a die",
         PlayerActionKind::FlippedCoin { .. } => "flips a coin",
+        PlayerActionKind::TappedLandForMana => "taps a land for mana",
     }
 }
 

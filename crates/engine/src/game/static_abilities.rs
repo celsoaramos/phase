@@ -283,6 +283,15 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
     // CR 704.5j: LegendRuleDoesntApply — affected permanents are excluded from
     // the legend-rule SBA. Runtime enforcement is in sba.rs::legend_rule_exempt().
     registry.insert(StaticMode::LegendRuleDoesntApply, handle_rule_mod);
+    // CR 101.1 + CR 704.5: StateBasedActionDoesntApply — affected permanents are
+    // exempt from that state-based action. Runtime enforcement is in
+    // sba.rs::state_based_action_exempt().
+    for action in [crate::types::statics::StateBasedAction::ZeroLoyalty] {
+        registry.insert(
+            StaticMode::StateBasedActionDoesntApply { action },
+            handle_rule_mod,
+        );
+    }
     // CR 702.179e: Card-specific rule modification allowing speed to exceed 4.
     registry.insert(StaticMode::SpeedCanIncreaseBeyondFour, handle_rule_mod);
     // CR 609.4b: "You may spend mana as though it were mana of any color."

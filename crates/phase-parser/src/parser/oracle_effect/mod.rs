@@ -11029,6 +11029,12 @@ fn try_parse_cant_cast_spells_effect(
     let (scope_tp, expiry, duration) = strip_temporary_restriction_duration_prefix(tp);
 
     let (affected_players, predicate) = nom_on_lower(scope_tp.original, scope_tp.lower, |input| {
+        // CR 120.1 + CR 608.2c + CR 109.5: "players dealt damage this way" —
+        // the chunk's player scope iterates those players, so the prohibition
+        // binds each one in turn.
+        if let Ok((rest, _)) = lower::parse_dealt_damage_this_way_players(input) {
+            return Ok((rest, RestrictionPlayerScope::ScopedPlayer));
+        }
         let scope = alt((
             value(
                 RestrictionPlayerScope::OpponentsOfSourceController,
@@ -23814,14 +23820,16 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
 /// "this way" player filters read transient ledgers that a shared-tail
 /// conjunct itself appends to (a Draw conjunct adds its player to
 /// `PerformedActionThisWay(Draw)`; a Mill's zone changes feed
-/// `ZoneChangedThisWay` / `TrackedSetPossessor`; the vote ledger is chain-local
-/// too), so the count would grow between conjuncts (CR 608.2c + CR 608.2h).
+/// `ZoneChangedThisWay` / `TrackedSetPossessor`; a damage conjunct feeds
+/// `DealtDamageThisWay`; the vote ledger is chain-local too), so the count
+/// would grow between conjuncts (CR 608.2c + CR 608.2h).
 /// Exhaustive on purpose, like the quantity classifier.
 fn player_filter_reads_chain_local_result(filter: &PlayerFilter) -> bool {
     match filter {
         PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::TrackedSetPossessor { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::VotedFor { .. } => true,
         PlayerFilter::AllExcept { exclude, .. } => player_filter_reads_chain_local_result(exclude),
         PlayerFilter::SourceChosenPlayers { except } => except
@@ -62763,6 +62771,10 @@ fn try_parse_repeat_process_directive(
             let (card_type, rest) = strip_card_type_conditional(text);
             if card_type.is_some() {
                 (card_type, rest)
+            } else if let Some((moved, rest)) =
+                conditions::parse_if_moved_card_mana_value_conditional(text)
+            {
+                (Some(moved), rest)
             } else {
                 let (milled, rest) = strip_milled_shared_quality_conditional(text);
                 if milled.is_some() {
@@ -66946,6 +66958,53 @@ fn attach_outcome_repeat_directive(
     true
 }
 
+/// CR 608.2c + CR 701.20e: "Otherwise, put the rest <zone>" after a gated "put
+/// the rest" ("Then if you control nine or more Gates, put the rest into your
+/// hand. Otherwise, put the rest on the bottom of your library in a random
+/// order.") names the same unkept pile, so the alternative is the same pile move
+/// to its own zone. Read through the look's own rest grammar; a standalone parse
+/// would lose the pile and its order.
+#[inline(never)]
+fn gated_rest_otherwise_def(
+    clauses: &[ClauseIr],
+    else_text: &str,
+    kind: AbilityKind,
+    ctx: &mut ParseContext,
+) -> Option<AbilityDefinition> {
+    let gated = clauses
+        .iter()
+        .rev()
+        .find(|clause| clause.condition.is_some())?;
+    if !matches!(
+        gated.disposition.followup(),
+        Some(ContinuationAst::PutRest { .. })
+    ) {
+        return None;
+    }
+    let dig = clauses
+        .iter()
+        .rev()
+        .find(|clause| matches!(clause.parsed.effect, Effect::Dig { .. }))?;
+    // The same rule as the gate itself: a condition the look carries too is the
+    // sentence's, not a gate of the rest.
+    if dig.condition == gated.condition {
+        return None;
+    }
+    let Some(ContinuationAst::PutRest {
+        destination,
+        reorder_all: false,
+        rest_order,
+        complement_of_put: None,
+        rest_library_position,
+    }) = sequence::parse_followup_continuation_ast(else_text, &dig.parsed.effect, ctx)
+    else {
+        return None;
+    };
+    let effect =
+        sequence::dig_rest_pile_move(destination, rest_order, rest_library_position.as_deref())?;
+    Some(AbilityDefinition::new(kind, effect))
+}
+
 /// CR 608.2c: the chain-root loop of a process whose "repeat this process"
 /// directive was reached during the pass.
 fn repeat_directive_reached_loop() -> crate::types::ability::RepeatContinuation {
@@ -69059,16 +69118,17 @@ fn parse_effect_chain_ir_body(
             if else_inherits_parent && ctx.object_pronoun_ref.is_none() {
                 ctx.object_pronoun_ref = Some(TargetFilter::ParentTarget);
             }
-            let mut else_def = {
-                let ir = parse_effect_chain_ir_with_damage_context(
-                    else_text,
-                    kind,
-                    ctx,
-                    0,
-                    Some(damage_context),
-                );
-                lower_effect_chain_ir(&ir)
-            };
+            let mut else_def = gated_rest_otherwise_def(builder.clauses(), else_text, kind, ctx)
+                .unwrap_or_else(|| {
+                    let ir = parse_effect_chain_ir_with_damage_context(
+                        else_text,
+                        kind,
+                        ctx,
+                        0,
+                        Some(damage_context),
+                    );
+                    lower_effect_chain_ir(&ir)
+                });
             ctx.object_pronoun_ref = saved_object_pronoun_ref;
             ctx.parent_target_available = saved_parent_target_available;
             // CR 611.2a + CR 400.7: an else that returns an object then animates it
@@ -69442,6 +69502,29 @@ fn parse_effect_chain_ir_body(
         {
             match outcome {
                 RepeatProcessOutcome::Continuation(continuation) => {
+                    // CR 608.2c: instructions printed after the directive are
+                    // not part of the process: they run once, after its last
+                    // pass. The structural directive node marks where the
+                    // process ends; the root keeps the process's own predicate.
+                    if matches!(
+                        continuation,
+                        crate::types::ability::RepeatContinuation::WhileCondition { .. }
+                    ) && chunk_idx + 1 < chunks.len()
+                    {
+                        builder
+                            .clause(
+                                normalized_text,
+                                parsed_clause(Effect::RuntimeHandled {
+                                    handler: crate::types::ability::RuntimeHandler::RepeatProcess,
+                                }),
+                                chunk.boundary_after,
+                                ClauseDisposition::Emit {
+                                    followup: None,
+                                    intrinsic: None,
+                                },
+                            )
+                            .push();
+                    }
                     pending_repeat_until = Some(continuation);
                 }
                 // CR 608.2c: "repeat this process <q> more times" is a
@@ -71411,6 +71494,8 @@ fn parse_effect_chain_ir_body(
                         .zip(strip_those_players_subject(&text))
                 {
                     (Some(population), stripped, true)
+                } else if let Some(scope) = lower::dealt_damage_this_way_prohibition_scope(&text) {
+                    (Some(scope), text, false)
                 } else {
                     let subject_worded = nom_on_lower(&text, &text.to_lowercase(), |i| {
                         value((), tag("each ")).parse(i)

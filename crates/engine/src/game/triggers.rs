@@ -19063,6 +19063,7 @@ fn latched_property_kind(
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledWithSource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -21741,7 +21742,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         },
         // CR 607.2a: the source's linked-exile population, adjudicated exactly as
         // `TargetFilter::ExiledBySource` is.
-        FilterProp::SameNameAsExiledBySource => match reader {
+        FilterProp::SameNameAsExiledBySource | FilterProp::ExiledWithSource => match reader {
             BindingReader::DelayedTriggerFireTime => true,
             // CR 106.7 + CR 607.2a: the persistent link store is state.
             BindingReader::HypotheticalResolution(_) => false,
@@ -22018,6 +22019,7 @@ pub(crate) fn player_filter_binding_diverges(player: &PlayerFilter, reader: Bind
         // CR 102.1: the active player is global game state.
         | PlayerFilter::ActivePlayer
         | PlayerFilter::DieRollRankThisWay { .. }
+        | PlayerFilter::DealtDamageThisWay { .. }
         | PlayerFilter::OpponentLostLife
         | PlayerFilter::OpponentGainedLife
         | PlayerFilter::OpponentAttackingEnchantedPlayer => false,
@@ -25887,6 +25889,7 @@ fn evaluate_trigger_condition_with_source(
             | PlayerFilter::HighestSpeed
             | PlayerFilter::DesignationHolder { .. }
             | PlayerFilter::DieRollRankThisWay { .. }
+            | PlayerFilter::DealtDamageThisWay { .. }
             | PlayerFilter::ZoneChangedThisWay
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::VotedFor { .. }

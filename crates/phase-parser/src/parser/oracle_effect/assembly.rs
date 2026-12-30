@@ -6833,13 +6833,32 @@ fn refuse_unsupported_target_opponent_choice(def: &mut AbilityDefinition) {
 /// `Effect::unimplemented` gap (fail closed: no loop is stamped, and coverage
 /// stays honest) rather than left to loop until a zone runs dry. Validation lives
 /// at assembly because an outer "if" scope is applied after the nested body parse.
+///
+/// The one other meaningful place is the end of a process whose root loops on
+/// the process's own predicate ("If the card's mana value is 4 or greater,
+/// repeat this process. ~ deals 1 damage to you …"): there the predicate decides
+/// whether the process repeats, and the directive marks where the process ends,
+/// so the instructions after it run once, after the last pass.
 pub(super) fn bind_repeat_directives(root: &mut AbilityDefinition) -> bool {
+    let ends_predicate_process = matches!(
+        &root.repeat_until,
+        Some(RepeatContinuation::WhileCondition { condition, .. })
+            if !matches!(
+                **condition,
+                AbilityCondition::EffectOutcome {
+                    signal: EffectOutcomeSignal::RepeatDirectiveReached,
+                }
+            )
+    );
     let mut survives = false;
     let mut node = root;
     loop {
         let gated = node.condition.is_some();
         let invalid = node.sub_ability.as_ref().is_some_and(|sub| {
-            sub.effect.is_repeat_directive() && (!gated || sub.sub_ability.is_some())
+            let process_end = ends_predicate_process && sub.sub_ability.is_some();
+            sub.effect.is_repeat_directive()
+                && !process_end
+                && (!gated || sub.sub_ability.is_some())
         });
         if invalid {
             // Replace the invalid directive in place with an honest gap, keeping

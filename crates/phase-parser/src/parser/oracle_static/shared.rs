@@ -1464,6 +1464,8 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
     match prop {
         FilterProp::InZone { zone: required } => decided(*required == zone),
         FilterProp::InAnyZone { zones } => decided(zones.contains(&zone)),
+        // CR 607.2a: a card in the source's linked exile pile is in exile.
+        FilterProp::ExiledWithSource => decided(zone == Zone::Exile),
         FilterProp::Not { prop } => prop_zone_truth(prop, zone).negate(),
         FilterProp::AnyOf { props } => props.iter().fold(SourceZoneTruth::False, |acc, p| {
             acc.or(prop_zone_truth(p, zone))

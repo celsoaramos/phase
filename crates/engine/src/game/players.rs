@@ -390,6 +390,21 @@ pub fn performed_action_this_way(
     state.player_actions_this_way.contains(&(player, action))
 }
 
+/// CR 120.1 + CR 608.2c: `player` matches `relation` and was dealt damage
+/// during the current top-level resolution — "players dealt damage this way"
+/// (Aurelia's Fury). Damage that was fully prevented is never recorded, so a
+/// player it would have reached is not dealt damage this way.
+pub fn was_dealt_damage_this_way(
+    state: &GameState,
+    player: PlayerId,
+    controller: PlayerId,
+    relation: PlayerRelation,
+) -> bool {
+    state.damage_records_this_way().any(|record| {
+        record.amount > 0 && record.target == crate::types::ability::TargetRef::Player(player)
+    }) && matches_relation(state, player, controller, relation)
+}
+
 /// CR 706.2 + CR 608.2c: whether `player` matches `relation` and holds a die
 /// result of this resolution tied for the `function` result among every die
 /// it rolled ("if one or more opponents had the highest result"). A player
