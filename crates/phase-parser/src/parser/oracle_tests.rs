@@ -4685,6 +4685,32 @@ fn bile_blight_target_and_same_name_creatures_emit_pump_plus_pumpall() {
     assert_eq!(sub.duration, None);
 }
 
+/// CR 102.3 + CR 508.1b: "Whenever ~ attacks an opponent" scopes the trigger to
+/// a player attack on an opponent, like "attacks one of your opponents".
+#[test]
+fn attacks_an_opponent_scopes_the_trigger_to_an_attacked_opponent() {
+    for text in [
+        "Whenever ~ attacks an opponent, you gain 1 life.",
+        "Whenever ~ attacks one of your opponents, you gain 1 life.",
+    ] {
+        let def = crate::parser::oracle_trigger::parse_trigger_line(text, "Kaalia of the Vast");
+        assert_eq!(def.mode, TriggerMode::Attacks, "{text}");
+        assert_eq!(
+            def.attack_target_filter,
+            Some(AttackTargetFilter::Player),
+            "{text}"
+        );
+        assert!(
+            matches!(
+                &def.valid_target,
+                Some(TargetFilter::Typed(tf)) if tf.controller == Some(ControllerRef::Opponent)
+            ),
+            "{text}: {:?}",
+            def.valid_target
+        );
+    }
+}
+
 /// CR 608.2c + CR 608.2d: a search whose own sentence states no delivery does
 /// not borrow one from a later conditional sentence — "If an opponent controls
 /// more lands than you, you may put that card onto the battlefield tapped"

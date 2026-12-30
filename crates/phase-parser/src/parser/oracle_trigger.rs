@@ -1396,10 +1396,22 @@ fn parse_one_of_your_opponents(input: &str) -> OracleResult<'_, ()> {
     .parse(input)
 }
 
+/// CR 102.3 + CR 508.1b: an attacked opponent named as an attack destination —
+/// "one of your opponents" or "an opponent" (Kaalia of the Vast: "Whenever
+/// Kaalia attacks an opponent"). Both name a player who is an opponent of the
+/// trigger's controller, so a planeswalker attack does not qualify.
+fn parse_attacked_opponent(input: &str) -> OracleResult<'_, ()> {
+    alt((
+        parse_one_of_your_opponents,
+        value((), tag::<_, _, OracleError<'_>>("an opponent")),
+    ))
+    .parse(input)
+}
+
 /// CR 508.1b + CR 508.3a: both legs name attack destinations. The
 /// planeswalker leg carries the same opponent relation as the player leg.
 fn parse_opponent_attack_destination(input: &str) -> OracleResult<'_, AttackTargetFilter> {
-    let (rest, ()) = parse_one_of_your_opponents(input)?;
+    let (rest, ()) = parse_attacked_opponent(input)?;
     alt((
         value(
             AttackTargetFilter::PlayerOrPlaneswalker,
@@ -21911,12 +21923,10 @@ fn try_parse_event(
         )
         .parse(after)
         .is_ok();
-        let attacks_one_of_your_opponents = preceded(
-            tag::<_, _, OracleError<'_>>(" "),
-            parse_one_of_your_opponents,
-        )
-        .parse(after)
-        .is_ok();
+        let attacks_one_of_your_opponents =
+            preceded(tag::<_, _, OracleError<'_>>(" "), parse_attacked_opponent)
+                .parse(after)
+                .is_ok();
         if attacks_one_of_your_opponents && attack_target_parsed.is_none() {
             return Some(unknown_trigger_definition(full_lower));
         }
