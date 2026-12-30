@@ -2212,6 +2212,56 @@ fn herald_of_amity_casts_a_free_aura_from_the_top_eight() {
 }
 
 // ---------------------------------------------------------------------------
+// Showdown of the Skalds
+// ---------------------------------------------------------------------------
+
+const SHOWDOWN_OF_THE_SKALDS: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\n\
+I — Exile the top four cards of your library. Until the end of your next turn, you may play those cards.\n\
+II, III — Whenever you cast a spell this turn, put a +1/+1 counter on target creature you control.";
+
+/// CR 714.2b + CR 611.2a: chapter I exiles the top four cards and P0 may play
+/// them this turn (a land and a spell are played); the next card stays on top.
+#[test]
+fn showdown_of_the_skalds_lets_the_four_exiled_cards_be_played() {
+    let mut sc = GameScenario::new_n_player(3, 651);
+    sc.at_phase(Phase::PreCombatMain);
+    let fifth = sc.add_land_to_library_top(P0, "Quinta").id();
+    let spell = sc
+        .add_spell_to_library_top(P0, "Exilado", true)
+        .from_oracle_text("You gain 2 life.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    sc.add_land_to_library_top(P0, "Plains");
+    sc.add_land_to_library_top(P0, "Plains");
+    let land = sc.add_land_to_library_top(P0, "Mountain").id();
+    let saga = sc
+        .add_enchantment_to_hand_from_oracle(P0, "Showdown of the Skalds", SHOWDOWN_OF_THE_SKALDS)
+        .with_mana_cost(ManaCost::zero())
+        .with_subtypes(vec!["Saga"])
+        // CR 714.2: the chapter abilities are read with the Saga subtype in place.
+        .from_oracle_text(SHOWDOWN_OF_THE_SKALDS)
+        .id();
+    let mut runner = sc.build();
+    cast(&mut runner, saga, Vec::new());
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Exile);
+    assert_eq!(runner.state().players[0].library.front(), Some(&fifth));
+    let card_id = runner.state().objects[&land].card_id;
+    act(
+        &mut runner,
+        GameAction::PlayLand {
+            object_id: land,
+            card_id,
+        },
+    );
+    cast(&mut runner, spell, Vec::new());
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    let state = runner.state();
+    assert_eq!(state.objects[&land].zone, Zone::Battlefield);
+    assert_eq!(state.players[0].life, 22);
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
