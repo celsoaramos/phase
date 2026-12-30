@@ -44548,3 +44548,122 @@ fn desolation_damages_each_player_who_sacrificed_a_plains() {
         )
     );
 }
+
+// ---------------------------------------------------------------------------
+// Sanctum Lurker — "Planeswalkers you control aren't put into their owners'
+// graveyards for having 0 loyalty."
+// ---------------------------------------------------------------------------
+
+const SANCTUM_LURKER: &str = "When this creature enters, empower Jace 1.\nPlaneswalkers you control aren't put into their owners' graveyards for having 0 loyalty.\nPlaneswalkers you control have \"[+2]: This planeswalker deals 1 damage to each opponent and you gain 1 life.\"";
+const LURKER_JACE_BELEREN: &str = "[+2]: Each player draws a card.\n[−1]: Target player draws a card.\n[−10]: Target player mills twenty cards.";
+
+/// Três jogadores. P0 tem Jace Beleren com lealdade 1 e, se `lurker`, a
+/// Sanctum Lurker. Ativa o [−1] de Jace mirando P0 e resolve. Devolve a zona
+/// de Jace e a lealdade dele.
+fn jace_at_zero_loyalty(lurker: bool) -> (Zone, Option<u32>) {
+    let mut s = GameScenario::new_n_player(3, 13);
+    s.at_phase(Phase::PreCombatMain);
+    if lurker {
+        s.add_creature_from_oracle(P0, "Sanctum Lurker", 3, 5, SANCTUM_LURKER);
+    }
+    let jace = s
+        .add_planeswalker_from_oracle(P0, "Jace Beleren", "Jace", 1, LURKER_JACE_BELEREN)
+        .id();
+    s.with_library_top(P0, &["Island"]);
+    let mut runner = s.build();
+    let minus_one = runner.state().objects[&jace]
+        .abilities
+        .iter()
+        .position(|a| {
+            a.description
+                .as_deref()
+                .is_some_and(|d| d.starts_with("[−1]"))
+        })
+        .expect("o [−1] de Jace");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: jace,
+            ability_index: minus_one,
+            payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+        })
+        .expect("ativa o [−1]");
+    while let WaitingFor::TargetSelection { .. } = &runner.state().waiting_for {
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(TargetRef::Player(P0)),
+            })
+            .expect("mira P0");
+    }
+    resolve_stack(&mut runner);
+    let obj = &runner.state().objects[&jace];
+    (obj.zone, obj.loyalty)
+}
+
+/// CR 704.5i: sem a Lurker, o Jace com lealdade 0 vai para o cemitério.
+#[test]
+fn sanctum_lurker_absent_zero_loyalty_planeswalker_dies() {
+    assert_eq!(jace_at_zero_loyalty(false).0, Zone::Graveyard);
+}
+
+/// CR 101.1 + CR 704.5i: com a Lurker, o Jace fica no campo com lealdade 0.
+#[test]
+fn sanctum_lurker_keeps_a_zero_loyalty_planeswalker() {
+    assert_eq!(jace_at_zero_loyalty(true), (Zone::Battlefield, Some(0)));
+}
+
+/// CR 101.1 + CR 704.5i: a isenção vale só para os planeswalkers de quem
+/// controla a Lurker; o de P1 com lealdade 0 vai para o cemitério.
+#[test]
+fn sanctum_lurker_does_not_protect_an_opponents_planeswalker() {
+    let mut s = GameScenario::new_n_player(3, 17);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Sanctum Lurker", 3, 5, SANCTUM_LURKER);
+    let mine = s
+        .add_planeswalker_from_oracle(P0, "Jace Beleren", "Jace", 0, LURKER_JACE_BELEREN)
+        .id();
+    let theirs = s
+        .add_planeswalker_from_oracle(P1, "Jace Beleren", "Jace", 0, LURKER_JACE_BELEREN)
+        .id();
+    let mut runner = s.build();
+    runner.act(GameAction::PassPriority).expect("P0 passa");
+    let st = runner.state();
+    assert_eq!(st.objects[&mine].zone, Zone::Battlefield);
+    assert_eq!(st.objects[&theirs].zone, Zone::Graveyard);
+}
+
+/// CR 606.3 + CR 120.3: o [+2] concedido pela Lurker causa 1 de dano a cada
+/// oponente (P1 e P2) e P0 ganha 1; Jace sobe de 1 para 3.
+#[test]
+fn sanctum_lurker_grants_planeswalkers_a_damage_ability() {
+    let mut s = GameScenario::new_n_player(3, 19);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Sanctum Lurker", 3, 5, SANCTUM_LURKER);
+    let jace = s
+        .add_planeswalker_from_oracle(P0, "Jace Beleren", "Jace", 1, LURKER_JACE_BELEREN)
+        .id();
+    let mut runner = s.build();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let granted = runner.state().objects[&jace]
+        .abilities
+        .iter()
+        .position(|a| {
+            a.description
+                .as_deref()
+                .is_some_and(|d| d.contains("1 damage to each opponent"))
+        })
+        .expect("o [+2] concedido");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: jace,
+            ability_index: granted,
+            payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+        })
+        .expect("ativa o [+2] concedido");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    assert_eq!(
+        [st.players[0].life, st.players[1].life, st.players[2].life],
+        [21, 19, 19]
+    );
+    assert_eq!(st.objects[&jace].loyalty, Some(3));
+}

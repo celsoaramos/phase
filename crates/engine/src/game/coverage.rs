@@ -15959,6 +15959,10 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             StaticMode::LegendRuleDoesntApply => {
                 effective_lower.contains("legend rule") && effective_lower.contains("doesn't apply")
             }
+            // CR 704.5i: Sanctum Lurker — zero-loyalty state-based action exemption.
+            StaticMode::StateBasedActionDoesntApply {
+                action: crate::types::statics::StateBasedAction::ZeroLoyalty,
+            } => effective_lower.contains("for having 0 loyalty"),
             StaticMode::CantCauseSacrificeOrExile { .. } => {
                 effective_lower.contains("triggered abilities")
                     && effective_lower.contains("can't cause you to")

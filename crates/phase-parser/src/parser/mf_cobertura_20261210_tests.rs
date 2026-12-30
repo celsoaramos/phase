@@ -7851,3 +7851,54 @@ fn desolation_scopes_its_players_by_turn_and_resolution_history() {
         other => panic!("expected damage to each player, got {other:?}"),
     }
 }
+
+/// CR 101.1 + CR 704.5i: Sanctum Lurker — "Planeswalkers you control aren't put
+/// into their owners' graveyards for having 0 loyalty" exempts the controller's
+/// planeswalkers from the zero-loyalty state-based action; the singular form
+/// reads the same way.
+#[test]
+fn zero_loyalty_exemption_names_its_affected_permanents() {
+    use crate::types::ability::{ControllerRef, TargetFilter, TypedFilter};
+    use crate::types::statics::{StateBasedAction, StaticMode};
+    let parsed = parse(
+        "When this creature enters, empower Jace 1.\nPlaneswalkers you control aren't put into their owners' graveyards for having 0 loyalty.\nPlaneswalkers you control have \"[+2]: This planeswalker deals 1 damage to each opponent and you gain 1 life.\"",
+        "Sanctum Lurker",
+        &[],
+        &["Creature"],
+        &["Horror"],
+    );
+    let exemption = parsed
+        .statics
+        .iter()
+        .find(|def| {
+            def.mode
+                == StaticMode::StateBasedActionDoesntApply {
+                    action: StateBasedAction::ZeroLoyalty,
+                }
+        })
+        .expect("the zero-loyalty exemption");
+    assert_eq!(
+        exemption.affected,
+        Some(TargetFilter::Typed(
+            TypedFilter::new(crate::types::ability::TypeFilter::Planeswalker)
+                .controller(ControllerRef::You)
+        ))
+    );
+    assert_eq!(parsed.statics.len(), 2, "{:#?}", parsed.statics);
+
+    let single = crate::parser::oracle_static::parse_static_line(
+        "Each planeswalker you control isn't put into its owner's graveyard for having 0 loyalty.",
+    )
+    .expect("singular form");
+    assert_eq!(
+        single.mode,
+        StaticMode::StateBasedActionDoesntApply {
+            action: StateBasedAction::ZeroLoyalty,
+        }
+    );
+    // A different reason clause is not this exemption.
+    assert!(crate::parser::oracle_static::parse_static_line(
+        "Planeswalkers you control aren't put into their owners' graveyards for having 0 toughness.",
+    )
+    .is_none_or(|def| !matches!(def.mode, StaticMode::StateBasedActionDoesntApply { .. })));
+}
