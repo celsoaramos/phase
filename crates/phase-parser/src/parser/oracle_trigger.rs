@@ -21740,12 +21740,30 @@ fn try_parse_event(
         if scan_contains(after, "while ") {
             return None;
         }
+        // CR 506.2 + CR 508.1b: "one or more planeswalkers you control" / "a
+        // planeswalker you control" — the attacked object is a planeswalker
+        // whose controller (the defending player, CR 506.2) is this ability's
+        // controller (Mila, Crafty Companion).
+        fn parse_attack_on_your_planeswalkers(input: &str) -> OracleResult<'_, ()> {
+            value(
+                (),
+                (
+                    alt((tag("one or more planeswalkers"), tag("a planeswalker"))),
+                    tag(" you control"),
+                ),
+            )
+            .parse(input)
+        }
         // CR 508.3a: Detect attack target qualifier ("attacks a planeswalker" etc.)
         fn parse_attack_target(input: &str) -> OracleResult<'_, AttackTargetFilter> {
             alt((
                 value(
                     AttackTargetFilter::PlayerOrPlaneswalker,
                     preceded(tag(" "), parse_attack_on_controller_or_planeswalker),
+                ),
+                value(
+                    AttackTargetFilter::Planeswalker { subtype: None },
+                    preceded(tag(" "), parse_attack_on_your_planeswalkers),
                 ),
                 value(
                     AttackTargetFilter::Planeswalker { subtype: None },
@@ -21807,6 +21825,12 @@ fn try_parse_event(
             return None;
         }
         let attack_target_filter = attack_target_parsed.as_ref().map(|(_, f)| f.clone());
+        let attacks_your_planeswalkers = preceded(
+            tag::<_, _, OracleError<'_>>(" "),
+            parse_attack_on_your_planeswalkers,
+        )
+        .parse(after)
+        .is_ok();
         let attacks_one_of_your_opponents = preceded(
             tag::<_, _, OracleError<'_>>(" "),
             parse_one_of_your_opponents,
@@ -21822,18 +21846,18 @@ fn try_parse_event(
         // Cunning Rhetoric) where the subject is an opponent and the target is "you".
         // The subject must be the opponent PLAYER: "a creature an opponent
         // controls attacks you" is a per-creature Attacks trigger (CR 508.3a).
-        let is_opponent_attacks_you =
-            matches!(
-                subject,
-                TargetFilter::Typed(TypedFilter {
-                    controller: Some(ControllerRef::Opponent),
-                    type_filters,
-                    ..
-                }) if type_filters.is_empty()
-            ) && matches!(
+        let is_opponent_attacks_you = matches!(
+            subject,
+            TargetFilter::Typed(TypedFilter {
+                controller: Some(ControllerRef::Opponent),
+                type_filters,
+                ..
+            }) if type_filters.is_empty()
+        ) && (attacks_your_planeswalkers
+            || matches!(
                 attack_target_filter,
                 Some(AttackTargetFilter::PlayerOrPlaneswalker) | Some(AttackTargetFilter::Player)
-            ) && tag::<_, _, OracleError<'_>>(" you").parse(after).is_ok();
+            ) && tag::<_, _, OracleError<'_>>(" you").parse(after).is_ok());
         def.mode = if attacks_and_unblocked && matches!(subject, TargetFilter::SelfRef) {
             TriggerMode::AttackerUnblocked
         } else if attacks_and_unblocked {
@@ -22006,11 +22030,14 @@ fn try_parse_event(
             // Curse of Inertia). Without this the trigger has no defender scope and
             // fires on every attack, anywhere.
             def.valid_target = Some(TargetFilter::AttachedTo);
-        } else if matches!(
-            def.attack_target_filter,
-            Some(AttackTargetFilter::PlayerOrPlaneswalker) | Some(AttackTargetFilter::Player)
-        ) && tag::<_, _, OracleError<'_>>(" you").parse(after).is_ok()
+        } else if attacks_your_planeswalkers
+            || matches!(
+                def.attack_target_filter,
+                Some(AttackTargetFilter::PlayerOrPlaneswalker) | Some(AttackTargetFilter::Player)
+            ) && tag::<_, _, OracleError<'_>>(" you").parse(after).is_ok()
         {
+            // CR 506.2: an attacked planeswalker's defending player is its
+            // controller, so `Controller` scopes "planeswalkers you control".
             def.valid_target = Some(TargetFilter::Controller);
         }
         let co_attacker_scope = if pre_target_alone {

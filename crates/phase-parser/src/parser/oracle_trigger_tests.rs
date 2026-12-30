@@ -54703,3 +54703,32 @@ fn creature_deals_damage_to_self_scopes_the_recipient() {
         "a possessive is not the self recipient"
     );
 }
+
+/// CR 508.3d + CR 506.2: "an opponent attacks one or more planeswalkers you
+/// control" fires once per declaration, scoped to planeswalker attack targets
+/// whose defending player (their controller) is you (Mila, Crafty Companion).
+/// Control: "an opponent attacks you" keeps the player target.
+#[test]
+fn opponent_attacks_your_planeswalkers_scopes_the_attack_target() {
+    let def = parse_trigger_line(
+        "Whenever an opponent attacks one or more planeswalkers you control, put a loyalty counter on each planeswalker you control.",
+        "Mila, Crafty Companion",
+    );
+    assert_eq!(def.mode, TriggerMode::AttackersDeclared);
+    assert_eq!(
+        def.attack_target_filter,
+        Some(AttackTargetFilter::Planeswalker { subtype: None })
+    );
+    assert_eq!(def.valid_target, Some(TargetFilter::Controller));
+
+    let control = parse_trigger_line(
+        "Whenever an opponent attacks you, draw a card.",
+        "Mila, Crafty Companion",
+    );
+    assert_eq!(control.mode, TriggerMode::AttackersDeclared);
+    assert_eq!(
+        control.attack_target_filter,
+        Some(AttackTargetFilter::Player)
+    );
+    assert_eq!(control.valid_target, Some(TargetFilter::Controller));
+}

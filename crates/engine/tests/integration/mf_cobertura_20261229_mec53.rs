@@ -1316,3 +1316,67 @@ fn vraska_plus_one_then_attacked() -> (bool, bool) {
 fn vraska_destroys_only_the_creature_that_damaged_her() {
     assert_eq!(vraska_plus_one_then_attacked(), (false, true));
 }
+
+const MILA: &str = "Whenever an opponent attacks one or more planeswalkers you control, put a loyalty counter on each planeswalker you control.\nWhenever a permanent you control becomes the target of a spell or ability an opponent controls, you may draw a card.";
+
+/// P0 controls Mila and a planeswalker; P2 controls a planeswalker too. On
+/// P1's turn a 2/2 attacks `target`. Returns the loyalty of P0's and P2's
+/// planeswalkers after the declaration's triggers resolve.
+fn mila_after_attack(attack_p0_walker: bool, attack_p2_walker: bool) -> (u32, u32) {
+    use engine::game::combat::AttackTarget;
+    let mut scenario = GameScenario::new_n_player(3, 20);
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P0, "Mila, Crafty Companion", 2, 3, MILA);
+    let own = scenario
+        .add_planeswalker_from_oracle(P0, "Walker A", "Ajani", 3, "+1: You gain 1 life.")
+        .id();
+    let other = scenario
+        .add_planeswalker_from_oracle(P2, "Walker B", "Chandra", 3, "+1: You gain 1 life.")
+        .id();
+    let raider = scenario.add_creature(P1, "Raider", 2, 2).id();
+    for player in [P0, P1, P2] {
+        scenario.with_library_top(player, &["Card A", "Card B"]);
+    }
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&raider)
+        .unwrap()
+        .summoning_sick = false;
+    give_turn(&mut runner, P1);
+    runner.advance_to_combat();
+    let target = if attack_p0_walker {
+        AttackTarget::Planeswalker(own)
+    } else if attack_p2_walker {
+        AttackTarget::Planeswalker(other)
+    } else {
+        AttackTarget::Player(P0)
+    };
+    runner
+        .declare_attackers(&[(raider, target)])
+        .expect("the attack is accepted");
+    runner.advance_until_stack_empty();
+    let loyalty = |id: ObjectId| {
+        runner.state().objects[&id]
+            .counters
+            .get(&CounterType::Loyalty)
+            .copied()
+            .unwrap_or(0)
+    };
+    (loyalty(own), loyalty(other))
+}
+
+/// CR 508.3d + CR 506.2: an opponent attacking a planeswalker P0 controls
+/// puts a loyalty counter on each planeswalker P0 controls (not on P2's).
+#[test]
+fn mila_adds_loyalty_when_an_opponent_attacks_your_planeswalker() {
+    assert_eq!(mila_after_attack(true, false), (4, 3));
+}
+
+/// Controls: attacking P2's planeswalker or P0 directly does not trigger Mila.
+#[test]
+fn mila_ignores_attacks_on_other_planeswalkers_and_on_you() {
+    assert_eq!(mila_after_attack(false, true), (3, 3));
+    assert_eq!(mila_after_attack(false, false), (3, 3));
+}
