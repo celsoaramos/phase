@@ -3081,6 +3081,76 @@ fn captain_kirk_finds_a_basic_land_or_the_enterprise_in_library_or_graveyard() {
 }
 
 // ---------------------------------------------------------------------------
+// Skyclave Shade
+// ---------------------------------------------------------------------------
+
+const SKYCLAVE_SHADE: &str = "Kicker {2}{B}\n\
+This creature can't block.\n\
+If this creature was kicked, it enters with two +1/+1 counters on it.\n\
+Landfall — Whenever a land you control enters, if this card is in your graveyard and it's your turn, you may cast it from your graveyard this turn.";
+
+/// CR 603.4 + CR 601.2: on P0's turn, a land entering while the Shade is in the
+/// graveyard lets P0 cast it from there; cast unkicked, it enters with no
+/// counters.
+#[test]
+fn skyclave_shade_landfall_lets_it_be_cast_from_the_graveyard_on_your_turn() {
+    let mut sc = GameScenario::new_n_player(3, 771);
+    sc.at_phase(Phase::PreCombatMain);
+    let shade = sc
+        .add_creature_to_graveyard(P0, "Skyclave Shade", 3, 1)
+        .from_oracle_text(SKYCLAVE_SHADE)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let land = sc.add_land(P0, "Pantano").id();
+    let mut runner = sc.build();
+    // Move the land into the hand so it can be played this turn.
+    {
+        let state = runner.state_mut();
+        state.battlefield.retain(|id| *id != land);
+        state.objects.get_mut(&land).unwrap().zone = Zone::Hand;
+        state.players[0].hand.push_back(land);
+    }
+    let card_id = runner.state().objects[&land].card_id;
+    act(
+        &mut runner,
+        GameAction::PlayLand {
+            object_id: land,
+            card_id,
+        },
+    );
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                Some(GameAction::DecideOptionalEffect { accept: true })
+            }
+            _ => None,
+        },
+        stack_empty,
+    );
+    add_mana(&mut runner, P0, &[(ManaType::Black, 2)]);
+    cast(&mut runner, shade, Vec::new());
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::OptionalCostChoice { .. } => {
+                Some(GameAction::DecideOptionalCost { index: 1 })
+            }
+            _ => None,
+        },
+        stack_empty,
+    );
+    let state = runner.state();
+    assert_eq!(state.objects[&shade].zone, Zone::Battlefield);
+    assert!(
+        state.objects[&shade].counters.is_empty(),
+        "not kicked: no counters"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
