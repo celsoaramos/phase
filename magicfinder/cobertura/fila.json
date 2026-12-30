@@ -14874,6 +14874,11 @@
    "estado": "bloqueada",
    "motivo": "a triagem achou jogando; \"up to five nonland cards\" e \"same mana value as another card revealed this way\" somem",
    "branch": "card/mf-cobertura-20261229-jog30"
+  },
+  {
+   "carta": "Zoyowa Lava-Tongue",
+   "estado": "bloqueada",
+   "motivo": "o trecho \"Zoyowa deals 3 damage to each opponent who didn't\" não é reconhecido pelo parser (damage_player_relative_clause); o dano não sai para quem não descartou nem sacrificou."
   }
  ]
 }
