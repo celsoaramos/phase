@@ -2700,6 +2700,116 @@ fn search_for_azcanta_with_seven_cards_offers_the_transform() {
 }
 
 // ---------------------------------------------------------------------------
+// Sunforger
+// ---------------------------------------------------------------------------
+
+const SUNFORGER: &str = "Equipped creature gets +4/+0.\n\
+{R}{W}, Unattach this Equipment: Search your library for a red or white instant card with mana value 4 or less and cast that card without paying its mana cost. Then shuffle.\n\
+Equip {3}";
+
+/// CR 301.5a + CR 701.23a + CR 118.9: the equipped creature gets +4/+0; the
+/// ability unattaches Sunforger, offers only red or white instants of mana value
+/// 4 or less, and casts the chosen one free (it hits P2 for 3).
+#[test]
+fn sunforger_unattaches_and_casts_a_cheap_red_or_white_instant_free() {
+    use engine::game::game_object::AttachTarget;
+    use engine::types::mana::ManaColor;
+    let mut sc = GameScenario::new_n_player(3, 721);
+    sc.at_phase(Phase::PreCombatMain);
+    let bearer = sc.add_creature(P0, "Portador", 2, 2).id();
+    let sunforger = sc
+        .add_artifact_from_oracle(P0, "Sunforger", SUNFORGER)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let bolt = sc
+        .add_spell_to_library_top(P0, "Raio", true)
+        .from_oracle_text("Raio deals 3 damage to any target.")
+        .with_mana_cost(ManaCost::generic(3))
+        .with_color(vec![ManaColor::Red])
+        .id();
+    let big_red = sc
+        .add_spell_to_library_top(P0, "Raio Grande", true)
+        .from_oracle_text("Raio Grande deals 5 damage to any target.")
+        .with_mana_cost(ManaCost::generic(5))
+        .with_color(vec![ManaColor::Red])
+        .id();
+    let blue = sc
+        .add_spell_to_library_top(P0, "Azul", true)
+        .from_oracle_text("Draw a card.")
+        .with_mana_cost(ManaCost::generic(1))
+        .with_color(vec![ManaColor::Blue])
+        .id();
+    let red_sorcery = sc
+        .add_spell_to_library_top(P0, "Feitico", false)
+        .from_oracle_text("Feitico deals 2 damage to any target.")
+        .with_mana_cost(ManaCost::generic(2))
+        .with_color(vec![ManaColor::Red])
+        .id();
+    let mut runner = sc.build();
+    {
+        let state = runner.state_mut();
+        state.objects.get_mut(&sunforger).unwrap().attached_to = Some(AttachTarget::Object(bearer));
+        state
+            .objects
+            .get_mut(&bearer)
+            .unwrap()
+            .attachments
+            .push(sunforger);
+        state.layers_dirty.mark_full();
+        engine::game::layers::evaluate_layers(state);
+    }
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    assert_eq!(
+        runner.state().objects[&bearer].power,
+        Some(6),
+        "+4/+0 while equipped"
+    );
+    add_mana(&mut runner, P0, &[(ManaType::Red, 1), (ManaType::White, 1)]);
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: sunforger,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let mut offered = Vec::new();
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::SearchChoice { cards, .. } => {
+                offered = cards.clone();
+                Some(GameAction::SelectCards { cards: vec![bolt] })
+            }
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                Some(GameAction::SelectTargets {
+                    targets: vec![TargetRef::Player(P2)],
+                })
+            }
+            _ => None,
+        },
+        |state| stack_empty(state) && state.objects[&bolt].zone == Zone::Graveyard,
+    );
+    assert_eq!(
+        offered,
+        vec![bolt],
+        "only the red instant of mana value 4 or less"
+    );
+    let state = runner.state();
+    assert_eq!(state.players[2].life, 17, "the free bolt hits P2");
+    assert_eq!(state.players[1].life, 20);
+    assert!(
+        state.objects[&sunforger].attached_to.is_none(),
+        "unattached as a cost"
+    );
+    assert_eq!(state.objects[&bearer].power, Some(2));
+    for card in [big_red, blue, red_sorcery] {
+        assert_eq!(state.objects[&card].zone, Zone::Library);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
