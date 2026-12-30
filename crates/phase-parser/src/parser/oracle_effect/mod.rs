@@ -31699,6 +31699,64 @@ fn bind_subjectless_zone_owner(effect: &mut Effect, ctx: &ParseContext, original
     }
 }
 
+/// CR 401.4 + CR 608.2d: "put <cards> both on top of your library or both on
+/// the bottom of your library" (Dream Cache) — the controller chooses, as the
+/// instruction resolves, one end of the library for all the placed cards. The
+/// placement refined by [`refine_put_at_library_position`] becomes a choice
+/// between the same placement at the top and at the bottom.
+#[inline(never)]
+fn split_top_or_bottom_placement_choice(clause: &mut ParsedEffectClause, text: &str) {
+    let Effect::PutAtLibraryPosition {
+        position: LibraryPosition::Top,
+        ..
+    } = &clause.effect
+    else {
+        return;
+    };
+    let lower = text.to_lowercase();
+    let library_end = |end: &'static str| {
+        (
+            opt(tag::<_, _, OracleError<'_>>("both ")),
+            tag(end),
+            take_until(" library"),
+            tag(" library"),
+        )
+    };
+    let names_either_end = nom_primitives::scan_at_word_boundaries(&lower, |i| {
+        (
+            library_end("on top of "),
+            tag(" or "),
+            library_end("on the bottom of "),
+        )
+            .parse(i)
+    })
+    .is_some();
+    if !names_either_end {
+        return;
+    }
+    let branch = |position: LibraryPosition, description: &str| {
+        let mut effect = clause.effect.clone();
+        if let Effect::PutAtLibraryPosition { position: slot, .. } = &mut effect {
+            *slot = position;
+        }
+        let mut def = AbilityDefinition::new(AbilityKind::Spell, effect);
+        def.description = Some(description.to_string());
+        def
+    };
+    let branches = vec![
+        branch(LibraryPosition::Top, "Put them on top of your library."),
+        branch(
+            LibraryPosition::Bottom,
+            "Put them on the bottom of your library.",
+        ),
+    ];
+    clause.effect = Effect::ChooseOneOf {
+        chooser: PlayerFilter::Controller,
+        branches,
+        kind: ChooseOneOfKind::Ordinary,
+    };
+}
+
 fn lower_clause_ast(
     ast: ClauseAst,
     ctx: &mut ParseContext,
@@ -31732,6 +31790,7 @@ fn lower_clause_ast_with_damage_context(
             if clause.multi_target.is_none() {
                 clause.multi_target = placement_target_set;
             }
+            split_top_or_bottom_placement_choice(&mut clause, &text);
             // CR 115.1 + CR 115.6 + CR 601.2c + CR 602.2b + CR 603.3d: the
             // clause's own fragment is the authority for a printed
             // "up to N target …" count; the AST keeps that trimmed fragment.

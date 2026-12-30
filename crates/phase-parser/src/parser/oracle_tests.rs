@@ -4685,6 +4685,55 @@ fn bile_blight_target_and_same_name_creatures_emit_pump_plus_pumpall() {
     assert_eq!(sub.duration, None);
 }
 
+/// CR 401.4 + CR 608.2d: "put <cards> both on top of your library or both on
+/// the bottom of your library" lets the controller pick one end for all the
+/// cards: a two-branch choice over the same placement. Control: a placement on
+/// top alone stays a single placement.
+#[test]
+fn top_or_bottom_placement_becomes_a_choice_of_library_end() {
+    use crate::types::ability::LibraryPosition;
+
+    let def = parse_effect_chain(
+        "Put two cards from your hand both on top of your library or both on the bottom of your library.",
+        AbilityKind::Spell,
+    );
+    let Effect::ChooseOneOf { branches, .. } = &*def.effect else {
+        panic!("expected a library-end choice, got {:?}", def.effect);
+    };
+    let positions: Vec<_> = branches
+        .iter()
+        .map(|branch| match &*branch.effect {
+            Effect::PutAtLibraryPosition {
+                position, count, ..
+            } => {
+                assert_eq!(*count, QuantityExpr::Fixed { value: 2 });
+                position.clone()
+            }
+            other => panic!("expected a placement branch, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        positions,
+        vec![LibraryPosition::Top, LibraryPosition::Bottom]
+    );
+
+    let def = parse_effect_chain(
+        "Put two cards from your hand on top of your library in any order.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(
+            &*def.effect,
+            Effect::PutAtLibraryPosition {
+                position: LibraryPosition::Top,
+                ..
+            }
+        ),
+        "{:?}",
+        def.effect
+    );
+}
+
 /// CR 207.2c + CR 611.2c: Radiance fan-out of a continuous predicate. The
 /// target takes the predicate (Surge of Zeal's haste, Incite Hysteria's quoted
 /// ability, Wojek Siren's +1/+1) and a chained sub-ability gives the same

@@ -733,3 +733,88 @@ fn mr_foxglove_keeps_the_creature_in_hand_after_drawing() {
     assert_eq!(runner.state().objects[&beast].zone, Zone::Hand);
     assert_eq!(runner.state().players[0].hand.len(), 4);
 }
+
+// ---------------------------------------------------------------------------
+// Dream Cache
+// ---------------------------------------------------------------------------
+
+const DREAM_CACHE: &str = "Draw three cards, then put two cards from your hand both on top of your library or both on the bottom of your library.";
+
+/// P0 casts Dream Cache over a five-card library, takes the branch at
+/// `branch` (0 = top, 1 = bottom) and puts back the first two drawn cards.
+/// Returns the runner and the two cards put back.
+fn dream_cache(branch: usize) -> (GameRunner, Vec<ObjectId>) {
+    let mut scenario = GameScenario::new_n_player(3, 54);
+    scenario.at_phase(Phase::PreCombatMain);
+    for i in 0..5 {
+        scenario.add_card_to_library_top(P0, &format!("Library Card {i}"));
+    }
+    scenario.with_mana_pool(
+        P0,
+        (0..3)
+            .map(|_| ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Dream Cache", true, DREAM_CACHE)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Blue],
+        })
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(spell).resolve();
+    let mut chosen = Vec::new();
+    let mut offered_branches = 0;
+    for _ in 0..32 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseOneOfBranch { branches, .. } => {
+                offered_branches = branches.len();
+                runner
+                    .act(GameAction::ChooseBranch { index: branch })
+                    .expect("choose the library end");
+            }
+            WaitingFor::EffectZoneChoice { cards, .. } => {
+                chosen = cards.iter().take(2).copied().collect();
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: chosen.clone(),
+                    })
+                    .expect("put two cards back");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => break,
+        }
+    }
+    assert_eq!(offered_branches, 2, "the top-or-bottom choice is offered");
+    assert_eq!(chosen.len(), 2, "two cards are put back");
+    (runner, chosen)
+}
+
+/// CR 401.4 + CR 608.2d: choosing the top puts both cards on top.
+#[test]
+fn dream_cache_puts_both_cards_on_top_when_top_is_chosen() {
+    let (runner, chosen) = dream_cache(0);
+    let library: Vec<ObjectId> = runner.state().players[0].library.iter().copied().collect();
+    assert_eq!(library.len(), 4);
+    assert!(
+        chosen.iter().all(|id| library[..2].contains(id)),
+        "{library:?}"
+    );
+    assert_eq!(runner.state().players[0].hand.len(), 1);
+}
+
+/// CR 401.4 + CR 608.2d: choosing the bottom puts both cards on the bottom.
+#[test]
+fn dream_cache_puts_both_cards_on_the_bottom_when_bottom_is_chosen() {
+    let (runner, chosen) = dream_cache(1);
+    let library: Vec<ObjectId> = runner.state().players[0].library.iter().copied().collect();
+    assert_eq!(library.len(), 4);
+    assert!(
+        chosen.iter().all(|id| library[2..].contains(id)),
+        "{library:?}"
+    );
+    assert_eq!(runner.state().players[0].hand.len(), 1);
+}
