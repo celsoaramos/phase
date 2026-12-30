@@ -1332,6 +1332,78 @@ fn indulge_makes_attacking_citizens_and_excess_counts_the_damage_dealers() {
 }
 
 // ---------------------------------------------------------------------------
+// Bigger on the Inside
+// ---------------------------------------------------------------------------
+
+const BIGGER_ON_THE_INSIDE: &str = "Enchant artifact or land\n\
+Enchanted permanent has \"{T}: Target player adds two mana of any one color. The next spell they cast this turn has cascade.\" (When they cast their next spell, they exile cards from the top of their library until they exile a nonland card that costs less. They may cast it without paying its mana cost. They put the exiled cards on the bottom in a random order.)";
+
+/// CR 605.1a + CR 702.85a: P0 taps the enchanted land targeting P1; P1 gets
+/// two mana and P1's next spell this turn (an instant cast with that mana)
+/// cascades into the free life spell on top of P1's library.
+#[test]
+fn bigger_on_the_inside_gives_the_target_player_mana_and_a_cascade() {
+    let mut sc = GameScenario::new_n_player(3, 491);
+    sc.at_phase(Phase::PreCombatMain);
+    let land = sc.add_basic_land(P0, engine::types::mana::ManaColor::Green);
+    let aura = sc
+        .add_enchantment_to_hand_from_oracle(P0, "Bigger on the Inside", BIGGER_ON_THE_INSIDE)
+        .with_mana_cost(ManaCost::zero())
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let p1_spell = sc
+        .add_spell_to_hand_from_oracle(P1, "Instantaneo", true, "You gain 1 life.")
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let hit = sc
+        .add_spell_to_library_top(P1, "Premio", false)
+        .from_oracle_text("You gain 3 life.")
+        .with_mana_cost(ManaCost::generic(1))
+        .id();
+    let mut runner = sc.build();
+    cast(&mut runner, aura, vec![TargetRef::Object(land)]);
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    let granted = runner.state().objects[&land].abilities.len() - 1;
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: land,
+            ability_index: granted,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::TargetSelection { .. } => Some(GameAction::SelectTargets {
+                targets: vec![TargetRef::Player(P1)],
+            }),
+            WaitingFor::ChooseManaColor { .. } => Some(GameAction::ChooseManaColor {
+                choice: engine::types::game_state::ManaChoice::SingleColor(ManaType::Red),
+                count: 2,
+            }),
+            _ => None,
+        },
+        stack_empty,
+    );
+    assert_eq!(runner.state().players[1].mana_pool.total(), 2);
+    act(&mut runner, GameAction::PassPriority);
+    cast(&mut runner, p1_spell, Vec::new());
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::CastOffer { .. } => accept_cast_offer(waiting),
+            _ => None,
+        },
+        stack_empty,
+    );
+    assert_eq!(runner.state().players[1].life, 24, "1 + 3 from the cascade");
+    assert_eq!(runner.state().objects[&hit].zone, Zone::Graveyard);
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
