@@ -280,3 +280,76 @@ fn champion_of_stray_souls_returns_as_many_cards_as_creatures_sacrificed() {
     assert_eq!(state.objects[&souls[2]].zone, Zone::Graveyard);
     assert_eq!(state.objects[&champion].zone, Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------------------
+// Become the Pilot
+// ---------------------------------------------------------------------------
+
+const BECOME_THE_PILOT: &str = "Enchant noncommander creature\n\
+You control enchanted creature.\n\
+Enchanted creature gets +2/+2 and can't be blocked unless it's attacking its owner or a permanent its owner controls.";
+
+/// Steals P1's creature with the Aura and attacks `defender` with it next
+/// turn; returns whether any creature of the defender may block it.
+fn pilot_attack_is_blockable(defender: PlayerId) -> bool {
+    let mut sc = GameScenario::new_n_player(3, 391);
+    sc.at_phase(Phase::PreCombatMain);
+    let stolen = sc.add_creature(P1, "Roubado", 3, 3).id();
+    sc.add_creature(P1, "Guarda de P1", 1, 1);
+    sc.add_creature(P2, "Guarda de P2", 1, 1);
+    let aura = sc
+        .add_enchantment_to_hand_from_oracle(P0, "Become the Pilot", BECOME_THE_PILOT)
+        .with_mana_cost(ManaCost::generic(0))
+        .with_subtypes(vec!["Aura"])
+        .id();
+    for seat in [P0, P1, P2] {
+        sc.with_library_top(seat, &["Forest"; 6]);
+    }
+    let mut runner = sc.build();
+    cast(&mut runner, aura, vec![TargetRef::Object(stolen)]);
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    {
+        let state = runner.state();
+        assert_eq!(state.objects[&stolen].controller, P0);
+        assert_eq!(
+            (
+                state.objects[&stolen].power,
+                state.objects[&stolen].toughness
+            ),
+            (Some(5), Some(5))
+        );
+    }
+    // Next turn of P0: the stolen creature has been under P0's control since
+    // the turn began, so it may attack (CR 302.6).
+    drive(&mut runner, &[], no_prompts, |state| {
+        state.active_player == P0
+            && state.turn_number > SCENARIO_TURN
+            && state.phase == Phase::PreCombatMain
+    });
+    drive(
+        &mut runner,
+        &[(stolen, AttackTarget::Player(defender))],
+        no_prompts,
+        |state| {
+            matches!(state.waiting_for, WaitingFor::DeclareBlockers { .. })
+                || state.phase == Phase::PostCombatMain
+        },
+    );
+    match &runner.state().waiting_for {
+        WaitingFor::DeclareBlockers {
+            valid_block_targets,
+            ..
+        } => valid_block_targets
+            .values()
+            .any(|attackers| attackers.contains(&stolen)),
+        _ => false,
+    }
+}
+
+/// CR 303.4 + CR 509.1b: P0 steals P1's creature (+2/+2); attacking P2 it
+/// can't be blocked, but attacking its owner P1 it can.
+#[test]
+fn become_the_pilot_steals_and_is_unblockable_except_against_its_owner() {
+    assert!(!pilot_attack_is_blockable(P2), "unblockable against P2");
+    assert!(pilot_attack_is_blockable(P1), "its owner may block it");
+}
