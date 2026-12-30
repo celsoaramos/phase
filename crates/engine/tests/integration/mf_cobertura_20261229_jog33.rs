@@ -2262,6 +2262,68 @@ fn showdown_of_the_skalds_lets_the_four_exiled_cards_be_played() {
 }
 
 // ---------------------------------------------------------------------------
+// Tato Farmer
+// ---------------------------------------------------------------------------
+
+const TATO_FARMER: &str = "Landfall — Whenever a land you control enters, you may get two rad counters.\n\
+{T}: Put target land card in a graveyard that was milled this turn onto the battlefield tapped under your control.";
+
+/// CR 701.17a + CR 115.1: a land card P1 milled this turn is a legal target
+/// and enters tapped under P0's control; a land card that was already in a
+/// graveyard is not a legal target.
+#[test]
+fn tato_farmer_takes_a_land_card_milled_this_turn() {
+    let mut sc = GameScenario::new_n_player(3, 661);
+    sc.at_phase(Phase::PreCombatMain);
+    let farmer = sc
+        .add_creature_from_oracle(P0, "Tato Farmer", 1, 4, TATO_FARMER)
+        .id();
+    let old = sc.add_land_to_graveyard(P2, "Velha").id();
+    let milled = sc.add_land_to_library_top(P1, "Moida").id();
+    let mill = sc
+        .add_spell_to_hand_from_oracle(P0, "Moer", true, "Target player mills a card.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    cast(&mut runner, mill, vec![TargetRef::Player(P1)]);
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    assert_eq!(runner.state().objects[&milled].zone, Zone::Graveyard);
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: farmer,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let mut legal = Vec::new();
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::TargetSelection { target_slots, .. } => {
+                legal = target_slots[0].legal_targets.clone();
+                Some(GameAction::SelectTargets {
+                    targets: vec![TargetRef::Object(milled)],
+                })
+            }
+            // Landfall: the stolen land entering under P0's control offers the
+            // two rad counters.
+            WaitingFor::OptionalEffectChoice { .. } => {
+                Some(GameAction::DecideOptionalEffect { accept: true })
+            }
+            _ => None,
+        },
+        stack_empty,
+    );
+    assert!(!legal.contains(&TargetRef::Object(old)), "{legal:?}");
+    let state = runner.state();
+    assert_eq!(state.objects[&milled].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&milled].controller, P0);
+    assert!(state.objects[&milled].tapped);
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
