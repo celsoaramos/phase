@@ -3976,11 +3976,18 @@ pub(crate) fn blocked_attacker_from_event(
     // firing carries an unambiguous (attacker, blocker) pair. The trigger source
     // is the attacker (the blocked creature), so "that creature"/"the other
     // creature" is the blocker — returned directly, with no orientation inference.
+    // The mirrored wording, "a creature with deathtouch … becomes blocked by this creature"
+    // (Mirror Shield), has the source as the blocker, so "that creature" is the attacker.
     if let crate::types::events::GameEvent::AttackerBecameBlockedByFilteredBlocker {
-        blocker, ..
+        attacker,
+        blocker,
     } = event
     {
-        return Some(*blocker);
+        return Some(if *blocker == source_id {
+            *attacker
+        } else {
+            *blocker
+        });
     }
     // CR 509.3c: an effect-driven "becomes blocked" carries only the attacker
     // (the blocked creature); "that creature" resolves to that attacker.

@@ -15699,6 +15699,21 @@ fn apply_single_replacement(
                             | ProposedEvent::OutsideGameCardEntry { .. }
                     ) && entry_copy.is_some())
                 });
+                // CR 614.6 + CR 608.2h: the continuation resolves with the affected object as
+                // its source; a rider on the replacing permanent itself ("on this creature",
+                // Ravenous Slime) names that permanent as the granting object.
+                let post_effect = post_effect.map(|post| match post {
+                    PostReplacementContinuation::Template(mut def) => {
+                        if let Some(host) = state.objects.get(&rid.source) {
+                            super::layers::stamp_ability_granter(
+                                &mut def,
+                                ObjectIncarnationRef::from_object(host),
+                            );
+                        }
+                        PostReplacementContinuation::Template(def)
+                    }
+                    resolved => resolved,
+                });
                 let mut modifiers = event_modifiers_for_ability(
                     ability,
                     state,

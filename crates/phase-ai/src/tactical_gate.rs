@@ -124,6 +124,7 @@ mod mf_flags_1228c;
 mod mf_flags_1229;
 mod mf_flags_1229b;
 mod mf_flags_1229d;
+mod mf_flags_1230;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -673,6 +674,10 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
         // 41d56898: outlast on the best blocker under lethal power.
         .or_else(|| mf_flags_1229d::assess_sweep_the_drain_makes_lethal(ctx))
         .or_else(|| mf_flags_1229d::assess_self_counter_with_a_needed_blocker(ctx))
+        // 29/12/2026 (flag ce484387): Hex Parasite with X = 0, turn after turn. Flag
+        // 66fdb20f: Goblin Bombardment fed the only creature for 1 damage.
+        .or_else(|| mf_flags_1230::assess_counter_removal_for_nothing(ctx))
+        .or_else(|| mf_flags_1230::assess_last_body_for_a_ping(ctx))
     {
         return decision;
     }

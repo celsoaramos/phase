@@ -3815,8 +3815,33 @@ impl Drop for SimulationProbeGuard {
 
 fn reconcile_terminal_result(state: &mut GameState, result: &mut ActionResult) {
     reconcile_terminal_sba(state, result);
+    reconcile_spent_saga(state, result);
     reconcile_loop_shortcut(state, result);
     settle_finished_game(state, result);
+}
+
+/// CR 704.3 + CR 714.4: a final chapter ability with no legal target is removed as it is put on
+/// the stack (CR 603.3d), after that boundary's state-based actions were checked. The check is
+/// repeated before a player receives priority, so the Saga does not outlive it.
+fn reconcile_spent_saga(state: &mut GameState, result: &mut ActionResult) {
+    if !matches!(state.waiting_for, WaitingFor::Priority { .. })
+        || state.resolving_stack_entry.is_some()
+        || state.pending_replacement.is_some()
+        || state.withholds_priority()
+        || !sba::has_spent_saga(state)
+    {
+        return;
+    }
+    let mut events = Vec::new();
+    let recipient = state.waiting_for.clone();
+    match engine_priority::run_post_action_pipeline(state, &mut events, &recipient, false, false) {
+        Ok(waiting_for) => {
+            sync_waiting_for(state, &waiting_for);
+            result.waiting_for = waiting_for;
+        }
+        Err(error) => tracing::error!(%error, "the repeated check for a spent Saga failed"),
+    }
+    result.events.append(&mut events);
 }
 
 /// CR 104.1 + CR 100.4: a finished game first retires the resolution it was in the middle of,
