@@ -9,6 +9,7 @@ use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::{AlternativeCastDecision, GameAction};
 use engine::types::card_type::CoreType;
+use engine::types::counter::CounterType;
 use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
@@ -919,4 +920,81 @@ fn illuna_puts_the_found_card_onto_the_battlefield_when_chosen() {
 fn illuna_puts_the_found_card_into_hand_when_chosen() {
     let (runner, found, _) = illuna_mutates(1);
     assert_eq!(runner.state().objects[&found].zone, Zone::Hand);
+}
+
+// ---------------------------------------------------------------------------
+// Scholar of New Horizons
+// ---------------------------------------------------------------------------
+
+const SCHOLAR_OF_NEW_HORIZONS: &str = "This creature enters with a +1/+1 counter on it.\n{T}, Remove a counter from a permanent you control: Search your library for a Plains card and reveal it. If an opponent controls more lands than you, you may put that card onto the battlefield tapped. If you don't put the card onto the battlefield, put it into your hand. Then shuffle.";
+
+/// Three players. P0 controls Scholar of New Horizons (with its +1/+1 counter)
+/// and two lands; P1 controls `p1_lands` lands and P2 one. P0 activates the
+/// Scholar, accepting the "you may" when `accept`. Returns the runner and the
+/// Plains card of P0's library.
+fn scholar_search(p1_lands: usize, accept: bool) -> (GameRunner, ObjectId) {
+    let mut scenario = GameScenario::new_n_player(3, 54);
+    scenario.at_phase(Phase::PreCombatMain);
+    let scholar = scenario
+        .add_creature_from_oracle(P0, "Scholar of New Horizons", 1, 1, SCHOLAR_OF_NEW_HORIZONS)
+        .id();
+    scenario.with_counter(scholar, CounterType::Plus1Plus1, 1);
+    for i in 0..2 {
+        scenario.add_land(P0, &format!("Own Land {i}"));
+    }
+    for i in 0..p1_lands {
+        scenario.add_land(P1, &format!("Rival Land {i}"));
+    }
+    scenario.add_land(P2, "Far Land");
+    let plains = scenario
+        .add_land_to_library_top(P0, "Plains")
+        .with_subtypes(vec!["Plains"])
+        .id();
+    scenario.add_card_to_library_top(P0, "Library Card");
+    let mut runner = scenario.build();
+    let activation = runner
+        .activate(scholar, 0)
+        .pay_with(&[scholar])
+        .search_first_legal();
+    let activation = if accept {
+        activation.accept_optional()
+    } else {
+        activation.decline_optional()
+    };
+    activation.resolve();
+    assert!(
+        runner.state().stack.is_empty(),
+        "{:?}",
+        runner.state().waiting_for
+    );
+    assert!(
+        runner.state().objects[&scholar].tapped,
+        "reach guard: the Scholar was activated"
+    );
+    (runner, plains)
+}
+
+/// CR 608.2c + CR 608.2d: an opponent controls more lands (3 > 2), and P0
+/// puts the Plains onto the battlefield tapped.
+#[test]
+fn scholar_puts_the_plains_onto_the_battlefield_when_an_opponent_has_more_lands() {
+    let (runner, plains) = scholar_search(3, true);
+    let card = &runner.state().objects[&plains];
+    assert_eq!(card.zone, Zone::Battlefield);
+    assert!(card.tapped, "the Plains enters tapped");
+}
+
+/// Control: no opponent controls more lands (1 and 1 against 2), so the Plains
+/// goes to P0's hand even though P0 would accept.
+#[test]
+fn scholar_puts_the_plains_into_hand_when_no_opponent_has_more_lands() {
+    let (runner, plains) = scholar_search(1, true);
+    assert_eq!(runner.state().objects[&plains].zone, Zone::Hand);
+}
+
+/// CR 608.2d: declining the "you may" also sends the Plains to P0's hand.
+#[test]
+fn scholar_puts_the_plains_into_hand_when_p0_declines() {
+    let (runner, plains) = scholar_search(3, false);
+    assert_eq!(runner.state().objects[&plains].zone, Zone::Hand);
 }

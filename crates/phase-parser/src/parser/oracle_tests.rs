@@ -4685,6 +4685,61 @@ fn bile_blight_target_and_same_name_creatures_emit_pump_plus_pumpall() {
     assert_eq!(sub.duration, None);
 }
 
+/// CR 608.2c + CR 608.2d: a search whose own sentence states no delivery does
+/// not borrow one from a later conditional sentence — "If an opponent controls
+/// more lands than you, you may put that card onto the battlefield tapped"
+/// moves the found card itself. Control: a later unconditional "Put that card
+/// onto the battlefield" is still the search's delivery.
+#[test]
+fn search_does_not_borrow_a_conditional_later_delivery() {
+    let def = parse_effect_chain(
+        "Search your library for a Plains card and reveal it. If an opponent controls more lands than you, you may put that card onto the battlefield tapped. If you don't put the card onto the battlefield, put it into your hand. Then shuffle.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*def.effect, Effect::SearchLibrary { .. }),
+        "{:?}",
+        def.effect
+    );
+    let next = def
+        .sub_ability
+        .as_deref()
+        .expect("a step follows the search");
+    assert!(
+        matches!(
+            &*next.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ) && next.condition.is_some()
+            && next.optional,
+        "the conditional optional put follows the search directly, got {next:?}"
+    );
+
+    let def = parse_effect_chain(
+        "Search your library for a creature card. Put that card onto the battlefield, then shuffle.",
+        AbilityKind::Spell,
+    );
+    let next = def
+        .sub_ability
+        .as_deref()
+        .expect("a step follows the search");
+    assert!(
+        matches!(
+            &*next.effect,
+            Effect::ChangeZone {
+                origin: Some(Zone::Library),
+                destination: Zone::Battlefield,
+                ..
+            }
+        ),
+        "{:?}",
+        next.effect
+    );
+}
+
 /// CR 608.2d: "put that card onto the battlefield or into your hand" offers the
 /// two destinations as a choice. Control: one stated destination stays a move.
 #[test]

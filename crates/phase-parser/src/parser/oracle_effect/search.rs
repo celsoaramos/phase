@@ -3104,9 +3104,37 @@ pub(super) fn parse_search_destination(lower: &str) -> Zone {
 /// search sentence first keeps a later conditional override ("If this spell was
 /// kicked, put those cards onto the battlefield instead" — The Five Doctors; From
 /// Father to Son) from becoming the default delivery.
+///
+/// CR 608.2c + CR 608.2d: a later sentence that opens with a condition or an
+/// option ("If an opponent controls more lands than you, you may put that card
+/// onto the battlefield tapped. If you don't …, put it into your hand." —
+/// Scholar of New Horizons) moves the found card itself, so it is not the
+/// search's default delivery; the found card waits for those instructions.
 pub(super) fn parse_search_delivery_destination(full_lower: &str) -> Option<Zone> {
-    parse_stated_search_destination(search_sentence(full_lower))
-        .or_else(|| parse_stated_search_destination(full_lower))
+    let sentence = search_sentence(full_lower);
+    parse_stated_search_destination(sentence).or_else(|| {
+        let sentence_end =
+            sentence.as_ptr() as usize - full_lower.as_ptr() as usize + sentence.len();
+        let later = full_lower[sentence_end..].trim_start_matches(['.', ' ']);
+        // "If <condition>, [you may ]put …" / "You may put …": the guarded
+        // sentence's own instruction is the move. A guarded sentence with another
+        // instruction ("If evidence was collected, instead search …" — Analyze
+        // the Pollen) leaves the later delivery to the search.
+        let later_moves_it_itself = (
+            opt((
+                tag::<_, _, OracleError<'_>>("if "),
+                take_until(", "),
+                tag(", "),
+            )),
+            opt(tag("you may ")),
+            tag("put "),
+        )
+            .parse(later)
+            .is_ok_and(|(_, (condition, option, _))| condition.is_some() || option.is_some());
+        (!later_moves_it_itself)
+            .then(|| parse_stated_search_destination(full_lower))
+            .flatten()
+    })
 }
 
 /// CR 608.2d: the second zone of a delivery stated as a choice — "put it into your
