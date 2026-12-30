@@ -231,3 +231,158 @@ fn phyrexian_revoker_ai_names_only_nonland_cards() {
     act(&mut runner, GameAction::ChooseOption { choice });
     assert!(runner.state().battlefield.contains(&revoker));
 }
+
+// ---------------------------------------------------------------------------
+// Bag of Devouring
+// ---------------------------------------------------------------------------
+
+const BAG_OF_DEVOURING: &str = "Whenever you sacrifice another nontoken artifact or creature, exile it.\n\
+{2}, {T}, Sacrifice another artifact or creature: Draw a card.\n\
+{3}, {T}, Sacrifice this artifact: Roll a d10. Return up to X cards from among cards exiled with this artifact to their owners' hands, where X is the result.";
+
+/// Passes priority until the stack is empty, answering the cost and choice
+/// prompts with the first legal action. A card selection is handed to `pick`.
+fn drive_selecting(
+    runner: &mut GameRunner,
+    pick: &mut dyn FnMut(&[ObjectId], usize) -> Vec<ObjectId>,
+) {
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => act(runner, GameAction::PassPriority),
+            WaitingFor::EffectZoneChoice { cards, count, .. } => {
+                let cards = pick(&cards, count);
+                act(runner, GameAction::SelectCards { cards });
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .first()
+                    .cloned()
+                    .expect("a legal action");
+                act(runner, action);
+            }
+        }
+    }
+    panic!("the stack never emptied");
+}
+
+/// CR 607.2a + CR 406.6: Bag of Devouring — each creature its controller
+/// sacrifices is exiled with the Bag, and the last ability returns up to the
+/// die's result of THOSE cards (never another exiled card) to their owners'
+/// hands, after the Bag itself was sacrificed to pay for it.
+#[test]
+fn bag_of_devouring_returns_only_the_cards_it_exiled_to_their_owners() {
+    let mut sc = GameScenario::new_n_player(3, 29);
+    sc.at_phase(Phase::PreCombatMain);
+    let bag = sc
+        .add_artifact_from_oracle(P0, "Bag of Devouring", BAG_OF_DEVOURING)
+        .id();
+    let own = sc.add_creature(P0, "Sapo Proprio", 1, 1).id();
+    let borrowed = sc.add_creature(P1, "Sapo Emprestado", 1, 1).id();
+    let elsewhere = sc
+        .add_spell_to_exile(P2, "Exilada por outro", true)
+        .from_oracle_text("Draw a card.")
+        .id();
+    sc.with_library_top(P0, &["L1", "L2", "L3"]);
+    sc.with_mana_pool(P0, colorless(7));
+    let mut runner = sc.build();
+    // The second creature is P1's, controlled by P0: it goes back to P1's hand.
+    {
+        // CR 110.2a + CR 613.1b: P0 controls it from before any continuous
+        // effect, so the layer pass keeps it with P0.
+        let object = runner.state_mut().objects.get_mut(&borrowed).unwrap();
+        object.controller = P0;
+        object.base_controller = Some(P0);
+    }
+
+    for _ in 0..2 {
+        runner.state_mut().objects.get_mut(&bag).unwrap().tapped = false;
+        act(
+            &mut runner,
+            GameAction::ActivateAbility {
+                source_id: bag,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            },
+        );
+        drive_selecting(&mut runner, &mut |_, _| Vec::new());
+    }
+    assert_eq!(runner.state().objects[&own].zone, Zone::Exile);
+    assert_eq!(runner.state().objects[&borrowed].zone, Zone::Exile);
+
+    runner.state_mut().objects.get_mut(&bag).unwrap().tapped = false;
+    let mut events = act_events(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: bag,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let mut offered = Vec::new();
+    let mut max_count = None;
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                events.extend(act_events(&mut runner, GameAction::PassPriority))
+            }
+            WaitingFor::EffectZoneChoice { cards, count, .. } => {
+                offered = cards.clone();
+                max_count = Some(count);
+                let chosen = cards.iter().copied().take(count).collect();
+                events.extend(act_events(
+                    &mut runner,
+                    GameAction::SelectCards { cards: chosen },
+                ));
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    let rolled = events
+        .iter()
+        .find_map(|event| match event {
+            GameEvent::DieRolled {
+                sides: 10, result, ..
+            } => *result,
+            _ => None,
+        })
+        .expect("the Bag rolls a d10") as usize;
+    assert_eq!(runner.state().objects[&bag].zone, Zone::Graveyard);
+    let mut offered_sorted = offered.clone();
+    offered_sorted.sort();
+    let mut expected = vec![own, borrowed];
+    expected.sort();
+    assert_eq!(
+        offered_sorted, expected,
+        "only the cards exiled with the Bag are offered"
+    );
+    assert_eq!(
+        max_count,
+        Some(rolled.min(2)),
+        "up to X, X the die's result"
+    );
+    let returned: Vec<ObjectId> = [own, borrowed]
+        .into_iter()
+        .filter(|id| runner.state().objects[id].zone == Zone::Hand)
+        .collect();
+    assert_eq!(returned.len(), rolled.min(2));
+    for id in returned {
+        let object = &runner.state().objects[&id];
+        assert!(
+            runner.state().players[object.owner.0 as usize]
+                .hand
+                .contains(&id),
+            "a returned card goes to its owner's hand"
+        );
+    }
+    assert_eq!(runner.state().objects[&elsewhere].zone, Zone::Exile);
+}
+
+fn act_events(runner: &mut GameRunner, action: GameAction) -> Vec<GameEvent> {
+    let waiting = runner.state().waiting_for.clone();
+    runner
+        .act(action.clone())
+        .unwrap_or_else(|err| panic!("{action:?} at {waiting:?} failed: {err:?}"))
+        .events
+}

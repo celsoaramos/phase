@@ -6285,8 +6285,20 @@ fn parse_type_phrase_folding_unbound<'a>(
     //     Without this arm the qualifier is dropped and the target degrades to
     //     a battlefield "creature card", which resolves against on-battlefield
     //     creatures instead of the cards this spell exiled.
+    //   * `from among [the] cards exiled with ~` — the same CR 607.2a pile
+    //     named as the set the chosen cards come from (Bag of Devouring:
+    //     "return up to X cards from among cards exiled with this artifact").
+    //     The set phrase is consumed only when a linkage arm follows it, so
+    //     any other "from among …" tail is left for its own reader.
     let mut exiled_by_source = false;
-    let remaining_exiled = lower[pos..].trim_start();
+    let trimmed_exiled = lower[pos..].trim_start();
+    let remaining_exiled = (
+        tag::<_, _, OracleError<'_>>("from among "),
+        opt(tag("the ")),
+        tag("cards "),
+    )
+        .parse(trimmed_exiled)
+        .map_or(trimmed_exiled, |(rest, _)| rest);
     let exiled_offset = lower[pos..].len() - remaining_exiled.len();
     if let Ok((rest, _)) = (
         tag::<_, _, OracleError<'_>>("exiled with this "),
