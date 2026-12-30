@@ -1638,6 +1638,7 @@ fn parse_as_enters_exile_from_graveyards(
         count,
         zone: Some(Zone::Graveyard),
         filter: Some(filter),
+        constraint: None,
     };
 
     // CR 607.2a: Manually construct the continuation for Mimeoplasm-style effects.
@@ -11707,6 +11708,9 @@ fn parse_graveyard_redirect_replacement(
         // CR 611.2a + CR 601.2i: no replacement expiry ends at a spell-cast
         // event, so the definition is declined rather than left unbounded.
         Some(Duration::UntilEvent { .. }) => return None,
+        // CR 610.3: no replacement expiry is keyed on another object leaving,
+        // so the definition is declined rather than left unbounded.
+        Some(Duration::UntilObjectLeavesPlay { .. }) => return None,
     }
 
     Some(def)
@@ -19333,6 +19337,8 @@ fn stated_clause_expiry(clause_lower: &str, window_anchor: &str) -> StatedClause
         // CR 611.2a + CR 601.2i: no replacement expiry ends at a spell-cast
         // event, so the clause is unsupported rather than durable.
         Some(Duration::UntilEvent { .. }) => StatedClauseExpiry::Unsupported,
+        // CR 610.3: nor at another object's battlefield exit.
+        Some(Duration::UntilObjectLeavesPlay { .. }) => StatedClauseExpiry::Unsupported,
         // CR 604.2: an explicitly permanent window is the printed-static case —
         // no expiry, and the definition must survive every cleanup step.
         Some(Duration::Permanent) => StatedClauseExpiry::Durable,
@@ -23538,7 +23544,7 @@ mod tests {
         match &def.mode {
             ReplacementMode::MayCost { cost, decline } => {
                 assert!(
-                    matches!(cost, AbilityCost::Exile { count, zone, filter } if *count == 2 && *zone == Some(Zone::Graveyard) && filter.is_some()),
+                    matches!(cost, AbilityCost::Exile { count, zone, filter, .. } if *count == 2 && *zone == Some(Zone::Graveyard) && filter.is_some()),
                     "expected Exile count 2 from Graveyard, got {cost:?}"
                 );
                 assert!(decline.is_none(), "The Mimeoplasm has no decline branch");

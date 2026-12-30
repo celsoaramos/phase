@@ -4176,6 +4176,7 @@ fn granted_escape_cost(exile_count: u32) -> Keyword {
                 count: exile_count,
                 zone: Some(Zone::Graveyard),
                 filter: None,
+                constraint: None,
             },
         ],
     }))
@@ -8119,6 +8120,7 @@ fn redemptor_dreadnought_flavor_word_line_is_its_additional_cost() {
                             zone: Zone::Graveyard
                         }]),
                 )),
+                constraint: None,
             },
             printed_additional_cost_ordinal: None,
             repeatability: crate::types::ability::AdditionalCostRepeatability::Once,
@@ -9072,6 +9074,315 @@ fn color_pair_choice_from_revealed_cards_matches_each_pair() {
         ),
         "{:?}",
         rest.effect
+    );
+}
+
+/// CR 608.2c + CR 608.2d: "you may put a creature card and/or a land card from
+/// your hand onto the battlefield" (Yuna's Decision, Michelangelo, Improviser) is
+/// one choice of up to one card per description, then the move of the chosen
+/// cards; "and/or" lets either description go unfilled.
+#[test]
+fn put_a_card_of_each_description_from_hand_onto_the_battlefield() {
+    use crate::types::ability::ChooseFromZoneConstraint;
+    let r = parse(
+        "Whenever this creature deals combat damage to a player, you may put a creature card and/or a land card from your hand onto the battlefield.",
+        "Michelangelo, Improviser",
+        &[],
+        &["Creature"],
+        &["Mutant", "Ninja", "Turtle"],
+    );
+    assert!(r.parse_warnings.is_empty(), "{:?}", r.parse_warnings);
+    let execute = r.triggers[0].execute.as_ref().expect("the trigger");
+    let Effect::ChooseFromZone {
+        count: 2,
+        zone: Zone::Hand,
+        up_to: true,
+        constraint: Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
+        ..
+    } = &*execute.effect
+    else {
+        panic!(
+            "expected the per-description hand choice, got {:?}",
+            execute.effect
+        );
+    };
+    assert_eq!(filters.len(), 2);
+    let moved = execute.sub_ability.as_ref().expect("the move");
+    assert!(matches!(
+        &*moved.effect,
+        Effect::ChangeZone {
+            origin: Some(Zone::Hand),
+            destination: Zone::Battlefield,
+            ..
+        }
+    ));
+}
+
+/// Walks an ability chain to the first definition whose effect matches.
+fn find_in_chain<'a>(
+    def: &'a AbilityDefinition,
+    pred: &dyn Fn(&Effect) -> bool,
+) -> Option<&'a AbilityDefinition> {
+    if pred(&def.effect) {
+        return Some(def);
+    }
+    def.sub_ability
+        .as_deref()
+        .and_then(|sub| find_in_chain(sub, pred))
+}
+
+/// CR 107.1 + CR 608.2d + CR 701.13a: "defending player exiles two permanents
+/// they control" is an untargeted pick of exactly two permanents.
+#[test]
+fn defending_player_exiles_a_counted_number_of_their_permanents() {
+    let r = parse(
+        "Whenever this creature attacks, defending player exiles two permanents they control.",
+        "Bane of Bala Ged",
+        &[],
+        &["Creature"],
+        &["Eldrazi"],
+    );
+    let execute = r.triggers[0]
+        .execute
+        .as_deref()
+        .expect("the attack trigger");
+    assert!(
+        matches!(
+            &*execute.effect,
+            Effect::ChangeZone {
+                destination: Zone::Exile,
+                ..
+            }
+        ),
+        "{:?}",
+        execute.effect
+    );
+    assert_eq!(
+        execute.multi_target,
+        Some(MultiTargetSpec::exact(QuantityExpr::Fixed { value: 2 }))
+    );
+}
+
+/// CR 701.40a + CR 110.2a: "you manifest the top card of that player's library"
+/// manifests from the named player's library under your control.
+#[test]
+fn you_manifest_the_top_card_of_that_players_library() {
+    let r = parse(
+        "At the beginning of each opponent's upkeep, you manifest the top card of that player's library.",
+        "Thieving Amalgam",
+        &[],
+        &["Creature"],
+        &["Ninja"],
+    );
+    let execute = r.triggers[0]
+        .execute
+        .as_deref()
+        .expect("the upkeep trigger");
+    assert!(
+        matches!(&*execute.effect, Effect::Manifest { .. }),
+        "{:?}",
+        execute.effect
+    );
+}
+
+/// CR 107.1 + CR 608.2d: an exact count in front of an untargeted return noun
+/// is how many cards move — at random to the battlefield (Moldgraf Monstrosity)
+/// or chosen to the hand.
+#[test]
+fn return_an_exact_number_of_untargeted_cards() {
+    let r = parse(
+        "When this creature dies, exile it, then return two creature cards at random from your graveyard to the battlefield.",
+        "Moldgraf Monstrosity",
+        &[],
+        &["Creature"],
+        &["Insect"],
+    );
+    let execute = r.triggers[0].execute.as_deref().expect("the dies trigger");
+    let back = find_in_chain(execute, &|effect| {
+        matches!(
+            effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                ..
+            }
+        )
+    })
+    .expect("the return");
+    assert_eq!(
+        back.multi_target,
+        Some(MultiTargetSpec::exact(QuantityExpr::Fixed { value: 2 }))
+    );
+    assert_eq!(
+        back.target_selection_mode,
+        crate::types::ability::TargetSelectionMode::Random
+    );
+
+    let def = parse_effect_chain(
+        "Return two creature cards from your graveyard to your hand.",
+        AbilityKind::Spell,
+    );
+    assert_eq!(
+        def.multi_target,
+        Some(MultiTargetSpec::exact(QuantityExpr::Fixed { value: 2 })),
+        "{def:?}"
+    );
+}
+
+/// CR 608.2c + CR 205.1b: "It's a black Zombie in addition to its other colors
+/// and types" after a single card was chosen and returned names that card.
+#[test]
+fn its_a_black_zombie_names_the_chosen_returned_card() {
+    let def = parse_effect_chain(
+        "Destroy all creatures, then return a creature card put into a graveyard this way to the battlefield under your control. It's a black Zombie in addition to its other colors and types.",
+        AbilityKind::Spell,
+    );
+    let grant = find_in_chain(&def, &|effect| {
+        matches!(effect, Effect::GenericEffect { .. })
+    })
+    .expect("the type grant");
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &*grant.effect
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        static_abilities[0].affected,
+        Some(TargetFilter::ParentTarget)
+    );
+}
+
+/// CR 701.23a + CR 701.23b: "search your library for a X card and/or a Y card"
+/// finds up to one card of each description (Invent, Axgard Armory, Alpine
+/// Houndmaster), not one card matching either; a bare "creature and/or
+/// planeswalker cards" stays one description.
+#[test]
+fn search_for_a_card_of_each_and_or_description() {
+    use crate::types::ability::SearchSelectionConstraint;
+    for (name, text, types) in [
+        (
+            "Invent",
+            "Search your library for an instant card and/or a sorcery card, reveal them, put them into your hand, then shuffle.",
+            "Instant",
+        ),
+        (
+            "Alpine Houndmaster",
+            "When this creature enters, you may search your library for a card named Alpine Watchdog and/or a card named Igneous Cur, reveal them, put them into your hand, then shuffle.",
+            "Creature",
+        ),
+    ] {
+        let r = parse(text, name, &[], &[types], &[]);
+        assert!(r.parse_warnings.is_empty(), "{name}: {:?}", r.parse_warnings);
+        let def = r
+            .abilities
+            .first()
+            .map(|a| &*a.effect)
+            .or_else(|| r.triggers.first().and_then(|t| t.execute.as_deref()).map(|e| &*e.effect))
+            .expect("the search");
+        let Effect::SearchLibrary {
+            count: QuantityExpr::Fixed { value: 2 },
+            selection_constraint: SearchSelectionConstraint::MatchEachFilter { filters },
+            reveal: true,
+            ..
+        } = def
+        else {
+            panic!("{name}: expected one card of each description, got {def:?}");
+        };
+        assert_eq!(filters.len(), 2, "{name}");
+    }
+
+    let r = parse(
+        "−7: Search your library for up to two creature and/or planeswalker cards, put them onto the battlefield, then shuffle.",
+        "Samut, the Tested",
+        &[],
+        &["Planeswalker"],
+        &["Samut"],
+    );
+    let search = r
+        .abilities
+        .iter()
+        .find_map(|a| match &*a.effect {
+            effect @ Effect::SearchLibrary { .. } => Some(effect),
+            _ => None,
+        })
+        .expect("Samut's search");
+    assert!(
+        !matches!(
+            search,
+            Effect::SearchLibrary {
+                selection_constraint: SearchSelectionConstraint::MatchEachFilter { .. },
+                ..
+            }
+        ),
+        "a bare and/or type list is one description: {search:?}"
+    );
+}
+
+/// CR 608.2c + CR 707.12: "Copy it." right after an exile that follows a mill
+/// copies only the exiled card (Wondrous Crucible), while "Copy those cards."
+/// after two exiles copies every card those exiles moved (Spelltwine).
+#[test]
+fn card_copy_after_exile_narrows_only_past_another_producer() {
+    let copy_target = |text: &str| {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let copy = find_in_chain(&def, &|effect| {
+            matches!(effect, Effect::CastCopyOfCard { .. })
+        })
+        .expect("the copy");
+        let Effect::CastCopyOfCard { target, .. } = &*copy.effect else {
+            unreachable!()
+        };
+        target.clone()
+    };
+    assert_eq!(
+        copy_target(
+            "Mill two cards, then exile a nonland card at random from your graveyard. Copy it. You may cast the copy without paying its mana cost."
+        ),
+        crate::parser::oracle_target::exiled_caused_tracked_set()
+    );
+    assert_eq!(
+        copy_target(
+            "Exile target instant or sorcery card from your graveyard and target instant or sorcery card from an opponent's graveyard. Copy those cards. Cast the copies if able without paying their mana costs."
+        ),
+        TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0)
+        }
+    );
+}
+
+/// CR 608.2c (rules of English): after one card is chosen from a zone, a
+/// singular "it" names that card, but a plural "those cards" never does; it
+/// keeps reading the set the choice published.
+#[test]
+fn a_single_card_choice_binds_it_but_not_those_cards() {
+    let move_target = |text: &str| {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let moved = find_in_chain(&def, &|effect| {
+            matches!(
+                effect,
+                Effect::ChangeZone {
+                    destination: Zone::Battlefield,
+                    ..
+                }
+            )
+        })
+        .expect("the return");
+        let Effect::ChangeZone { target, .. } = &*moved.effect else {
+            unreachable!()
+        };
+        target.clone()
+    };
+    assert_eq!(
+        move_target(
+            "Choose a creature card with mana value 1 in your graveyard. Return it to the battlefield."
+        ),
+        TargetFilter::ParentTarget
+    );
+    assert_ne!(
+        move_target(
+            "Choose a creature card with mana value 1 in your graveyard. Return those cards to the battlefield."
+        ),
+        TargetFilter::ParentTarget
     );
 }
 
@@ -21303,6 +21614,7 @@ fn mandatory_self_exile_cost_requires_exactly_one_source() {
                         zone,
                         count,
                         filter: Some(TargetFilter::SelfRef),
+                        constraint: None,
                     },
                 ],
             };
@@ -21567,6 +21879,7 @@ fn self_exile_from_hand_mana_ability_activates_from_hand() {
             filter: Some(TargetFilter::SelfRef),
             zone: Some(Zone::Hand),
             count: 1,
+            ..
         })
     ));
 }
@@ -46945,4 +47258,77 @@ fn each_player_gains_neighbor_permanent_parses_as_choice_then_handoff() {
             }
         );
     }
+}
+
+/// CR 115.1d + CR 601.2d: "deals 8 damage divided as you choose among up to
+/// eight targets" (Blaster Hulk) announces zero to eight targets of any kind.
+#[test]
+fn divided_damage_among_up_to_n_bare_targets_keeps_the_count() {
+    let r = parse(
+        "Whenever this creature attacks, you get {E}{E}, then you may pay eight {E}. When you do, this creature deals 8 damage divided as you choose among up to eight targets.",
+        "Blaster Hulk",
+        &[],
+        &["Artifact", "Creature"],
+        &["Pirate"],
+    );
+    fn find_damage(def: &AbilityDefinition) -> Option<&AbilityDefinition> {
+        if matches!(&*def.effect, Effect::DealDamage { .. }) {
+            return Some(def);
+        }
+        def.sub_ability.as_deref().and_then(find_damage)
+    }
+    let execute = r.triggers[0].execute.as_ref().expect("the attack trigger");
+    let damage = find_damage(execute).expect("the divided damage");
+    assert_eq!(
+        damage.multi_target,
+        Some(MultiTargetSpec::up_to(QuantityExpr::Fixed { value: 8 })),
+        "{damage:?}"
+    );
+}
+
+/// CR 120.9 + CR 500.1: "each opponent dealt combat damage this game by a
+/// creature named Gollum, Obsessed Stalker loses life …" names the damaged
+/// opponents over the whole game, by a source with that name.
+#[test]
+fn each_opponent_dealt_combat_damage_this_game_by_a_named_creature() {
+    use crate::types::ability::{
+        DamageKindFilter, FilterProp, HistoryWindow, PlayerFilter, PlayerRelation,
+    };
+    let r = parse(
+        "At the beginning of your end step, each opponent dealt combat damage this game by a creature named Gollum, Obsessed Stalker loses life equal to the amount of life you gained this turn.",
+        "Gollum, Obsessed Stalker",
+        &[],
+        &["Creature"],
+        &["Halfling", "Horror"],
+    );
+    let execute = r.triggers[0]
+        .execute
+        .as_ref()
+        .expect("the end step trigger");
+    let Some(PlayerFilter::OpponentDealtDamage {
+        kind: DamageKindFilter::CombatOnly,
+        source: Some(source),
+        relation: PlayerRelation::Opponent,
+        window: HistoryWindow::ThisGame,
+        ..
+    }) = &execute.player_scope
+    else {
+        panic!(
+            "expected the damaged-opponent scope, got {:?}",
+            execute.player_scope
+        );
+    };
+    let TargetFilter::Typed(source) = &**source else {
+        panic!("expected a typed source, got {source:?}");
+    };
+    // The subject is read from the lowercased line; the runtime name
+    // comparison (`card_names_match`) folds case.
+    assert!(
+        source.properties.iter().any(|prop| matches!(
+            prop,
+            FilterProp::Named { name } if name.eq_ignore_ascii_case("Gollum, Obsessed Stalker")
+        )),
+        "{source:?}"
+    );
+    assert!(matches!(&*execute.effect, Effect::LoseLife { .. }));
 }

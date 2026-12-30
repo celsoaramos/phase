@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "ChoiceType::CardName carries the printed card-name characteristic (CR 201.4a)"
+}

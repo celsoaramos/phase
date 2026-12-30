@@ -56,6 +56,7 @@ fn nested_library_exile_then_tap() -> AbilityCost {
                     count: 1,
                     zone: Some(Zone::Library),
                     filter: None,
+                    constraint: None,
                 }],
             },
             AbilityCost::Tap,

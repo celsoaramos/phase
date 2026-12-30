@@ -117,6 +117,14 @@ pub(crate) fn resolve_copy_token_specs(
             ),
             _ => return Err(EffectError::MissingParam("CopyTokenOf".to_string())),
         };
+    // CR 607.1d + CR 707.9a: a quoted triggered ability the copy exception gives
+    // the token names, as "the exiled card", what this resolution exiled.
+    let mut additional_modifications = additional_modifications;
+    for modification in &mut additional_modifications {
+        if let ContinuousModification::GrantTrigger { trigger } = modification {
+            crate::game::targeting::bind_created_exile_returns(state, trigger);
+        }
+    }
 
     // CR 609.3: an empty zone choice supplied no donor. It cannot fall
     // through to the source of the ability as an unbound "it" could.

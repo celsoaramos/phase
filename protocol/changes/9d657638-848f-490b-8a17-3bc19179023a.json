@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "FilterProp::PtParity: odd/even power or toughness filter (CR 208.1)"
+}

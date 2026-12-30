@@ -5016,6 +5016,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::ManaValueParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::PtComparison { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }
@@ -5043,6 +5044,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::HasSupertype { .. }
@@ -6242,7 +6244,19 @@ pub(crate) fn try_parse_cast_free_permission(text: &str, lower: &str) -> Option<
         if !nom_primitives::scan_contains(hand_rest, "without paying") {
             return None;
         }
-        (before, CastFreeOrigin::Hand)
+        // CR 601.3 + CR 401.2: "from your hand or the top of your library" (One
+        // with the Multiverse) widens the origin to the library's top card.
+        let origin = match (
+            tag::<_, _, OracleError<'_>>(" or "),
+            opt(tag("from ")),
+            tag("the top of your library"),
+        )
+            .parse(hand_rest)
+        {
+            Ok(_) => CastFreeOrigin::HandOrLibraryTop,
+            Err(_) => CastFreeOrigin::Hand,
+        };
+        (before, origin)
     } else {
         let (_, (before, _)) = nom_primitives::split_once_on(rest, " without paying").ok()?;
         (before, CastFreeOrigin::DefaultCastPermission)
@@ -6286,6 +6300,35 @@ pub(crate) fn try_parse_cast_free_permission(text: &str, lower: &str) -> Option<
     }
 
     Some(def.affected(filter))
+}
+
+#[cfg(test)]
+mod cast_free_origin_tests {
+    use super::*;
+
+    fn origin(text: &str) -> Option<CastFreeOrigin> {
+        match try_parse_cast_free_permission(text, &text.to_lowercase())?.mode {
+            StaticMode::CastFromHandFree { origin, .. } => Some(origin),
+            _ => None,
+        }
+    }
+
+    /// CR 601.3 + CR 401.2: "from your hand or the top of your library" reaches
+    /// both; a hand-only permission keeps the hand origin.
+    #[test]
+    fn hand_or_library_top_origin() {
+        assert_eq!(
+            origin(
+                "Once during each of your turns, you may cast a spell from your hand or the \
+                 top of your library without paying its mana cost."
+            ),
+            Some(CastFreeOrigin::HandOrLibraryTop)
+        );
+        assert_eq!(
+            origin("You may cast spells from your hand without paying their mana costs."),
+            Some(CastFreeOrigin::Hand)
+        );
+    }
 }
 
 #[cfg(test)]

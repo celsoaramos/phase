@@ -3893,6 +3893,7 @@ fn pay_selected_mana_ability_exile_cost(
     count: u32,
     zone: Option<Zone>,
     filter: Option<&TargetFilter>,
+    constraint: Option<&crate::types::ability::ChooseFromZoneConstraint>,
     events: &mut Vec<GameEvent>,
     cost_event_start: usize,
 ) -> Result<ManaAbilityPaymentProgress, EngineError> {
@@ -3925,6 +3926,7 @@ fn pay_selected_mana_ability_exile_cost(
             effective_zone,
             filter,
             count,
+            constraint,
         );
         if effective_zone == Zone::Library {
             if selected != legal {
@@ -3937,6 +3939,15 @@ fn pay_selected_mana_ability_exile_cost(
         }) {
             return Err(EngineError::ActionNotAllowed(
                 "Selected card does not match the exile cost".to_string(),
+            ));
+        }
+        // CR 118.3 + CR 601.2h: the exiled cards must relate to one another
+        // as the cost says ("from a single graveyard").
+        if !super::effects::choose_from_zone::selection_satisfies_constraint(
+            state, selected, constraint,
+        ) {
+            return Err(EngineError::ActionNotAllowed(
+                "Selected cards don't satisfy the exile cost's selection constraint".to_string(),
             ));
         }
         cursor.next_exiled = end;
@@ -4077,6 +4088,7 @@ fn pay_mana_ability_cost_component(
             filter: Some(TargetFilter::SelfRef),
             zone,
             count: 1,
+            ..
         } => {
             let required_zone = zone.unwrap_or(Zone::Battlefield);
             let source = state.objects.get(&pending.source_id).ok_or_else(|| {
@@ -4114,6 +4126,7 @@ fn pay_mana_ability_cost_component(
             count,
             zone,
             filter,
+            constraint,
         } if !matches!(filter, Some(TargetFilter::SelfRef)) => {
             pay_selected_mana_ability_exile_cost(
                 state,
@@ -4122,6 +4135,7 @@ fn pay_mana_ability_cost_component(
                 *count,
                 *zone,
                 filter.as_ref(),
+                constraint.as_deref(),
                 events,
                 cost_event_start,
             )
@@ -6999,16 +7013,25 @@ fn discard_cost_choice(
 
 /// CR 117.1 + CR 118.3: Match non-self `AbilityCost::Exile` shapes. Returns
 /// `(count, effective_zone, filter)` if found, else `None`.
-fn find_exile_cost(cost: &AbilityCost) -> Option<(u32, Zone, Option<&TargetFilter>)> {
+type ExileCostParts<'a> = (
+    u32,
+    Zone,
+    Option<&'a TargetFilter>,
+    Option<&'a crate::types::ability::ChooseFromZoneConstraint>,
+);
+
+fn find_exile_cost(cost: &AbilityCost) -> Option<ExileCostParts<'_>> {
     match cost {
         AbilityCost::Exile {
             count,
             zone,
             filter,
+            constraint,
         } if !matches!(filter, Some(TargetFilter::SelfRef)) => Some((
             *count,
             exile_cost_effective_zone(*zone, filter.as_ref()),
             filter.as_ref(),
+            constraint.as_deref(),
         )),
         AbilityCost::Composite { costs } => costs.iter().find_map(find_exile_cost),
         _ => None,
@@ -7024,15 +7047,17 @@ fn exile_cost_choice(
     source_id: ObjectId,
     ability: &AbilityDefinition,
 ) -> Option<(usize, Zone, Vec<ObjectId>)> {
-    let (count, zone, filter) = find_exile_cost(ability.cost.as_ref()?)?;
+    let (count, zone, filter, constraint) = find_exile_cost(ability.cost.as_ref()?)?;
     let granter = ability.granting_object;
     if zone == Zone::Library {
         return None;
     }
-    let cards = eligible_exile_cost_objects(state, player, source_id, granter, zone, filter, count)
-        .into_iter()
-        .filter(|id| !deferred_spell_sacrifice_reserved(state, *id))
-        .collect();
+    let cards = eligible_exile_cost_objects(
+        state, player, source_id, granter, zone, filter, count, constraint,
+    )
+    .into_iter()
+    .filter(|id| !deferred_spell_sacrifice_reserved(state, *id))
+    .collect();
     Some((count as usize, zone, cards))
 }
 
@@ -7041,7 +7066,7 @@ fn prepare_deterministic_exile_cost_selection(
     pending: &PendingManaAbility,
     cost: &Option<AbilityCost>,
 ) -> Result<Option<PendingManaAbility>, EngineError> {
-    let Some((count, Zone::Library, filter)) = cost.as_ref().and_then(find_exile_cost) else {
+    let Some((count, Zone::Library, filter, _)) = cost.as_ref().and_then(find_exile_cost) else {
         return Ok(None);
     };
     if count == 0 {
@@ -7060,6 +7085,7 @@ fn prepare_deterministic_exile_cost_selection(
         Zone::Library,
         None,
         count,
+        None,
     );
     if chosen.len() < count as usize {
         return Err(EngineError::ActionNotAllowed(
@@ -8285,6 +8311,7 @@ mod tests {
             count: 1,
             zone,
             filter: None,
+            constraint: None,
         }
     }
 
@@ -8648,6 +8675,7 @@ mod tests {
                 count: 1,
                 zone,
                 filter: Some(TargetFilter::SelfRef),
+                constraint: None,
             })
         };
         assert!(
@@ -10768,6 +10796,7 @@ mod tests {
             filter: Some(TargetFilter::SelfRef),
             zone: Some(Zone::Hand),
             count: 1,
+            constraint: None,
         });
         ability.activation_zone = Some(Zone::Hand);
         Arc::make_mut(&mut state.objects.get_mut(&source).unwrap().abilities).push(ability);
@@ -17756,6 +17785,7 @@ mod tests {
             filter: Some(TF::Typed(
                 TypedFilter::creature().controller(crate::types::ability::ControllerRef::You),
             )),
+            constraint: None,
         })
     }
 
@@ -17809,6 +17839,7 @@ mod tests {
                         zone: Zone::Graveyard,
                     }]),
             )),
+            constraint: None,
         })
     }
 

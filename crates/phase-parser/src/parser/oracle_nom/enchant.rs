@@ -110,6 +110,30 @@ mod tests {
     use crate::types::ability::{ControllerRef, TypeFilter};
     use crate::types::keywords::Keyword;
 
+    // SHAPE: CR 903.3 + CR 702.5a: "noncommander" excludes commanders from the
+    // leg's legal set (Become the Pilot), for both the Oracle-line and the
+    // keyword paths.
+    #[test]
+    fn noncommander_creature_excludes_commanders_shape() {
+        let (rest, filter) = parse_enchant_target_full("noncommander creature")
+            .expect("\"noncommander creature\" must parse");
+        assert!(rest.is_empty());
+        let TargetFilter::Typed(typed) = filter else {
+            panic!("expected one typed leg");
+        };
+        assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
+        assert_eq!(
+            typed.properties,
+            vec![FilterProp::Not {
+                prop: Box::new(FilterProp::IsCommander),
+            }]
+        );
+        let keyword: Keyword = "Enchant:noncommander creature"
+            .parse()
+            .expect("the keyword form parses");
+        assert_eq!(keyword, Keyword::Enchant(TargetFilter::Typed(typed)));
+    }
+
     // SHAPE: CR 702.5a + CR 205.3h: the exclusion belongs to the enchantment
     // leg, so an artifact Aura remains eligible through the artifact leg.
     #[test]

@@ -3948,6 +3948,15 @@ pub(super) fn match_sacrificed(
     let GameEvent::PermanentSacrificed { object_id, .. } = event else {
         return false;
     };
+    // CR 603.10a + CR 400.7: when the sacrificed permanent is the trigger's own
+    // source, the filter is answered against that departed incarnation's
+    // battlefield record alone, so "another" never matches the source itself
+    // (Bag of Devouring sacrificed to pay for its own ability).
+    if source_event_subject_id(source_context) == *object_id {
+        return trigger.valid_card.as_ref().is_none_or(|filter| {
+            own_departed_subject_matches(state, *object_id, filter, source_context)
+        });
+    }
     // CR 603.10a: Sacrifice triggers "look back in time." The sacrificed permanent may
     // already be in the graveyard with its granted characteristics pruned (CR 400.7), or
     // — for a token (CR 111.7) — have ceased to exist and been removed from

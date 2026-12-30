@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Duration gains UntilObjectLeavesPlay (exile until a target object leaves the battlefield)"
+}

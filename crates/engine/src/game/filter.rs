@@ -339,6 +339,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::CardTypeCount { .. }
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::Token
         | FilterProp::NonToken
         | FilterProp::RepresentedByCard
@@ -383,6 +384,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::InTrackedSet { .. }
         | FilterProp::HasColor { .. }
@@ -985,7 +987,8 @@ fn filter_prop_characteristic_reads_at(
         // still write, so both scopes read this kind.
         FilterProp::PtComparison { value, .. } => CharacteristicKinds::POWER_TOUGHNESS
             .union(quantity_expr_characteristic_reads_at(value, depth)),
-        FilterProp::PowerGTSource
+        FilterProp::PtParity { .. }
+        | FilterProp::PowerGTSource
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase => CharacteristicKinds::POWER_TOUGHNESS,
@@ -1124,6 +1127,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::Another
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::InTrackedSet { .. }
         | FilterProp::Suspected
@@ -1352,6 +1356,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::CardTypeCount { .. }
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::Token
         | FilterProp::NonToken
         | FilterProp::RepresentedByCard
@@ -1396,6 +1401,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::InTrackedSet { .. }
         | FilterProp::HasColor { .. }
@@ -2550,13 +2556,53 @@ fn attached_to_referent(
                         .trigger_source_context
                         .as_ref()
                         .is_some_and(|context| context.identity.reference == referent.pin)
-                    && record
-                        .attachments
-                        .iter()
-                        .any(|attachment| attachment.identity == Some(candidate_identity))
+                    && record.attachments.iter().any(|attachment| {
+                        attachment.identity == Some(candidate_identity)
+                            || aura_card_found_after_host_left(
+                                state,
+                                attachment,
+                                candidate,
+                                candidate_id,
+                            )
+                    })
             })
         }
     }
+}
+
+/// CR 400.7f: an ability that triggers when an enchanted permanent leaves the
+/// battlefield can find the new object each Aura enchanting it became in its
+/// owner's graveyard, when the Aura was put there at the same time or by the
+/// CR 704.5m state-based action for not being attached to a permanent ("return
+/// any number of Aura cards that were attached to it from your graveyard",
+/// Cass, Hand of Vengeance). The Aura card's own last move must be that one —
+/// battlefield to graveyard, out of the incarnation the host's snapshot holds —
+/// so a card that moved again since is a new object the ability cannot find
+/// (CR 400.7).
+fn aura_card_found_after_host_left(
+    state: &GameState,
+    attachment: &crate::types::game_state::AttachmentSnapshot,
+    candidate: &GameObject,
+    candidate_id: ObjectId,
+) -> bool {
+    attachment.kind == crate::types::ability::AttachmentKind::Aura
+        && attachment.object_id == candidate_id
+        && candidate.zone == Zone::Graveyard
+        && state
+            .zone_changes_this_turn
+            .iter()
+            .rev()
+            .find(|record| record.object_id == candidate_id)
+            .is_some_and(|record| {
+                record.from_zone == Some(Zone::Battlefield)
+                    && record.to_zone == Zone::Graveyard
+                    && record
+                        .trigger_source_context
+                        .as_ref()
+                        .is_some_and(|context| {
+                            attachment.identity == Some(context.identity.reference)
+                        })
+            })
 }
 
 /// CR 301.5 + CR 303.4: live leg of [`attached_to_referent`] for a declared-slot
@@ -3489,6 +3535,7 @@ fn filter_prop_contains_input(
             | FilterProp::WithoutKeyword { .. }
             | FilterProp::WithoutKeywordKind { .. }
             | FilterProp::ManaValueParity { .. }
+            | FilterProp::PtParity { .. }
             | FilterProp::ManaCostIn { .. }
             | FilterProp::InZone { .. }
             | FilterProp::Owned { .. }
@@ -3516,6 +3563,7 @@ fn filter_prop_contains_input(
             | FilterProp::Unpaired
             | FilterProp::OtherThanEarlierTargets
             | FilterProp::OtherThanTriggerObject
+            | FilterProp::PutOntoBattlefieldWithSource
             | FilterProp::TriggerBatchMember
             | FilterProp::HasColor { .. }
             | FilterProp::PowerGTSource
@@ -4395,9 +4443,11 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PtComparison { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }
@@ -5022,9 +5072,11 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PtComparison { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }
@@ -7873,6 +7925,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::CanEnchant { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
@@ -7889,6 +7942,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::Unpaired
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
@@ -11266,6 +11320,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
     fn reads_pt(prop: &FilterProp) -> bool {
         match prop {
             FilterProp::PtComparison { .. }
+            | FilterProp::PtParity { .. }
             | FilterProp::ToughnessGTPower
             | FilterProp::PowerEqualsToughness
             | FilterProp::PowerExceedsBase => true,
@@ -11319,6 +11374,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::Unpaired
             | FilterProp::OtherThanEarlierTargets
             | FilterProp::OtherThanTriggerObject
+            | FilterProp::PutOntoBattlefieldWithSource
             | FilterProp::TriggerBatchMember
             | FilterProp::HasColor { .. }
             | FilterProp::PowerGTSource
@@ -11558,6 +11614,27 @@ fn spell_object_matches_property(
                 .and_then(|source| chosen_parity(&source.chosen_attributes));
             mana_value_matches_parity_source(record.mana_value, parity, choice, source_choice)
         }
+        // CR 208.1 + CR 601.2f: the proposed spell's projected power or
+        // toughness, as `PtComparison` reads it above.
+        FilterProp::PtParity {
+            stat,
+            scope,
+            parity,
+        } => context.is_some_and(|context| {
+            context.projected_spell.is_some_and(|object| {
+                pt_pair_matches_parity_source(
+                    *stat,
+                    object_pt_pair(object, *scope),
+                    parity,
+                    context.state.last_named_choice.as_ref(),
+                    context
+                        .state
+                        .objects
+                        .get(&context.source_id)
+                        .and_then(|source| chosen_parity(&source.chosen_attributes)),
+                )
+            })
+        }),
         FilterProp::IsChosenPlaneswalkerType => context.is_some_and(|context| {
             is_last_chosen_planeswalker_type(&context.state.last_named_choice, &record.subtypes)
         }),
@@ -11998,8 +12075,10 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::PtComparison { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::PowerGTSource
         | FilterProp::IsChosenCreatureType
         | FilterProp::IsChosenPlaneswalkerType
@@ -12312,6 +12391,22 @@ fn is_source_departure_successor(
                 ability.is_own_departure_successor_in(state, object.zone, None)
             })
     })
+}
+
+/// CR 607.2c + CR 400.7: the exact source incarnation "[this object]" names in
+/// "created with" / "put onto the battlefield with [this object]" — the
+/// incarnation a trigger captured when there is one, else the live source.
+fn provenance_source(
+    state: &GameState,
+    source: &SourceContext<'_>,
+) -> Option<ObjectIncarnationRef> {
+    match source.trigger_source {
+        Some(context) => Some(context.identity.reference),
+        None => state
+            .objects
+            .get(&source.id)
+            .map(ObjectIncarnationRef::from_object),
+    }
 }
 
 fn object_matches_trigger_source(
@@ -13584,6 +13679,27 @@ fn mana_value_matches_parity_source(
         .is_some_and(|parity| parity.matches(i64::from(mana_value)))
 }
 
+/// CR 208.1 + CR 208.3: whether the `stat` read off a power/toughness pair has
+/// the quality `source` names. An object with no such value (CR 208.3: a
+/// noncreature permanent, or a card without printed P/T) has neither quality.
+fn pt_pair_matches_parity_source(
+    stat: PtStat,
+    (power, toughness): (Option<i32>, Option<i32>),
+    source: &ParitySource,
+    choice: Option<&ChoiceValue>,
+    source_choice: Option<Parity>,
+) -> bool {
+    let present = match stat {
+        PtStat::Power => power.is_some(),
+        PtStat::Toughness => toughness.is_some(),
+        PtStat::TotalPowerToughness => power.is_some() && toughness.is_some(),
+    };
+    present
+        && parity_from_source(source, choice, source_choice).is_some_and(|parity| {
+            parity.matches(i64::from(pt_value_from_pair(stat, power, toughness)))
+        })
+}
+
 fn attacking_defender_matches(
     state: &GameState,
     source: &SourceContext<'_>,
@@ -14089,6 +14205,19 @@ fn matches_filter_prop(
                 chosen_parity(&source.chosen_attributes),
             )
         }
+        // CR 208.1 + CR 608.2c: "with power of the chosen quality" (Zimone's
+        // Hypothesis) reads the candidate's power as `PtComparison` does.
+        FilterProp::PtParity {
+            stat,
+            scope,
+            parity,
+        } => pt_pair_matches_parity_source(
+            *stat,
+            object_pt_pair(obj, *scope),
+            parity,
+            state.last_named_choice.as_ref(),
+            chosen_parity(&source.chosen_attributes),
+        ),
         // CR 107.4 + CR 202.1: count colored mana symbols in the object's printed
         // mana cost via the single counting authority, then compare with the
         // parameterized comparator (Namor's "with one or more blue mana symbols").
@@ -14535,6 +14664,11 @@ fn matches_filter_prop(
         FilterProp::OtherThanTriggerObject => source
             .triggering_object
             .is_none_or(|trigger_object| !trigger_object.is_object(obj)),
+        // CR 607.2c + CR 701.7a: put onto the battlefield (a token: created) by an
+        // effect of this exact source incarnation.
+        FilterProp::PutOntoBattlefieldWithSource => obj
+            .entered_via_ability_source
+            .is_some_and(|stamp| provenance_source(state, source) == Some(stamp)),
         // CR 603.2c + CR 400.7: "one of them" in a batched trigger's body — the
         // object must be one the resolving trigger's event batch carried, and
         // still that same object.
@@ -15353,6 +15487,21 @@ fn zone_change_record_matches_property(
                 chosen_parity(&source.chosen_attributes),
             )
         }
+        // CR 208.1 + CR 603.10a: the event-time power/toughness snapshot.
+        FilterProp::PtParity {
+            stat,
+            scope,
+            parity,
+        } => pt_pair_matches_parity_source(
+            *stat,
+            match scope {
+                PtValueScope::Current => (record.power, record.toughness),
+                PtValueScope::Base => (record.base_power, record.base_toughness),
+            },
+            parity,
+            state.last_named_choice.as_ref(),
+            chosen_parity(&source.chosen_attributes),
+        ),
         // CR 202.1: Zone-change records currently snapshot mana value, not the
         // full printed mana cost. Exact-cost predicates fail closed here.
         FilterProp::ManaCostIn { .. } => false,
@@ -15432,6 +15581,12 @@ fn zone_change_record_matches_property(
         FilterProp::OtherThanTriggerObject => source
             .triggering_object
             .is_none_or(|trigger_object| !trigger_object.describes_record(record)),
+        // CR 607.2c + CR 400.7: the record's pre-move snapshot keeps the entry
+        // stamp of the object it describes.
+        FilterProp::PutOntoBattlefieldWithSource => record
+            .trigger_source_context()
+            .and_then(|context| context.entered_via_ability_source)
+            .is_some_and(|stamp| provenance_source(state, source) == Some(stamp)),
         // CR 603.2c: batch membership is a relation of a RESOLVING trigger to the
         // live objects its event carried; a zone-change record is history, which
         // no resolving batch can contain.
@@ -16612,9 +16767,19 @@ fn source_context_from_spell_filter(context: SpellFilterContext<'_>) -> SourceCo
 /// `layers.rs` (game must not reach across modules for a private predicate,
 /// and `layers.rs` is out of bounds for this change).
 fn typed_reference_names_zone(tf: &TypedFilter) -> bool {
-    tf.properties
-        .iter()
-        .any(|p| matches!(p, FilterProp::InZone { .. } | FilterProp::InAnyZone { .. }))
+    // CR 608.2c: membership in the chain's tracked set ("another card revealed
+    // this way", Vault 21: House Gambit) names its population directly — the
+    // members are wherever the earlier instruction left them (a hand reveal
+    // leaves them in the hand), so the CR 109.2 battlefield default does not
+    // apply.
+    tf.properties.iter().any(|p| {
+        matches!(
+            p,
+            FilterProp::InZone { .. }
+                | FilterProp::InAnyZone { .. }
+                | FilterProp::InTrackedSet { .. }
+        )
+    })
 }
 
 /// CR 109.2 + CR 109.2a/b: decide whether `reference_obj` is admitted as the
@@ -26599,6 +26764,7 @@ mod tests {
                     kind: DamageKindFilter::Any,
                     source: Some(Box::new(TargetFilter::LastCreated)),
                     min_sources: 1,
+                    window: crate::types::ability::HistoryWindow::ThisTurn,
                     relation: crate::types::ability::PlayerRelation::Opponent,
                 }),
             }],
@@ -27110,6 +27276,7 @@ mod tests {
                                     kind: DamageKindFilter::Any,
                                     source: Some(Box::new(owned())),
                                     min_sources: 1,
+                                    window: crate::types::ability::HistoryWindow::ThisTurn,
                                     relation: crate::types::ability::PlayerRelation::Opponent,
                                 }),
                             },
@@ -27393,6 +27560,7 @@ mod tests {
                         kind: DamageKindFilter::Any,
                         source: Some(Box::new(chosen())),
                         min_sources: 1,
+                        window: crate::types::ability::HistoryWindow::ThisTurn,
                         relation: crate::types::ability::PlayerRelation::Opponent,
                     }),
                 },
@@ -31895,6 +32063,7 @@ mod tests {
                         ),
                     ))),
                     min_sources: 3,
+                    window: crate::types::ability::HistoryWindow::ThisTurn,
                     relation: crate::types::ability::PlayerRelation::Opponent,
                 }),
             },
@@ -32849,9 +33018,11 @@ mod characteristic_read_classification_tests {
             | FilterProp::Unpaired
             | FilterProp::OtherThanEarlierTargets
             | FilterProp::OtherThanTriggerObject
+            | FilterProp::PutOntoBattlefieldWithSource
             | FilterProp::TriggerBatchMember
             | FilterProp::HasColor { .. }
             | FilterProp::PtComparison { .. }
+            | FilterProp::PtParity { .. }
             | FilterProp::PowerGTSource
             | FilterProp::ColorCount { .. }
             | FilterProp::CardTypeCount { .. }

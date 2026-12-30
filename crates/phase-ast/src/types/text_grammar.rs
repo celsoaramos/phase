@@ -1483,6 +1483,18 @@ pub fn parse_enchant_qualified_type_leg(input: &str) -> OracleResult<'_, TypedFi
         space1,
     ))
     .parse(input)?;
+    // CR 903.3: "noncommander creature" (Become the Pilot) — commander is a
+    // designation, not a type, so the exclusion is a property of the leg.
+    let (input, not_commander) = opt(terminated(
+        value(
+            FilterProp::Not {
+                prop: Box::new(FilterProp::IsCommander),
+            },
+            preceded(parse_non_prefix, tag("commander")),
+        ),
+        space1,
+    ))
+    .parse(input)?;
     // CR 205.4a: "nonbasic land".
     let (input, not_supertype) = opt(terminated(
         preceded(parse_non_prefix, parse_supertype_word),
@@ -1507,6 +1519,7 @@ pub fn parse_enchant_qualified_type_leg(input: &str) -> OracleResult<'_, TypedFi
     let properties = adjective
         .into_iter()
         .chain(color)
+        .chain(not_commander)
         .chain(not_supertype.map(|value| FilterProp::NotSupertype { value }))
         .chain(supertype.map(|value| FilterProp::HasSupertype { value }))
         .collect();

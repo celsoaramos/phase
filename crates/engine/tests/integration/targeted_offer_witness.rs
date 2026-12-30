@@ -852,6 +852,7 @@ fn exile_sized_board(
                             zone: Zone::Graveyard,
                         }]),
                 )),
+                constraint: None,
             },
         ],
     };

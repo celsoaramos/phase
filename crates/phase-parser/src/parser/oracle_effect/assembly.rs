@@ -6034,6 +6034,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // that copy during resolution. Fold the two parsed imperative clauses into
     // the dedicated engine primitive before generic chain assembly.
     fold_cast_copy_of_card_defs(&mut defs);
+    narrow_card_copy_to_prior_exile(&mut defs);
 
     // CR 706 + CR 705: Consolidate die result table lines into their parent RollDie,
     // and coin flip conditional branches into their parent FlipCoins.
@@ -7492,6 +7493,49 @@ fn first_of_conditional_run(defs: &[AbilityDefinition], bound_index: usize) -> u
         first -= 1;
     }
     first
+}
+
+/// CR 608.2c + CR 707.12: the "it" of "Copy it." right after an exile names the
+/// card that exile moved, even when an earlier instruction of the same
+/// resolution published other objects into the chain's set ("mill two cards,
+/// then exile a nonland card at random from your graveyard. Copy it." —
+/// Wondrous Crucible). Narrow the copy's bare chain-set reference to the
+/// Exiled-caused members. Earlier instructions that exile too ("Exile target …
+/// and target …. Copy those cards." — Spelltwine) add only exiled cards, so the
+/// set needs no narrowing there.
+fn narrow_card_copy_to_prior_exile(defs: &mut [AbilityDefinition]) {
+    fn chain_effects<'a>(def: &'a AbilityDefinition, effects: &mut Vec<&'a Effect>) {
+        effects.push(&def.effect);
+        if let Some(sub) = def.sub_ability.as_deref() {
+            chain_effects(sub, effects);
+        }
+    }
+    let is_exile = |effect: &Effect| {
+        matches!(
+            effect,
+            Effect::ChangeZone {
+                destination: Zone::Exile,
+                ..
+            }
+        )
+    };
+    for index in 1..defs.len() {
+        let (before, rest) = defs.split_at_mut(index);
+        let mut earlier = Vec::new();
+        for def in before.iter() {
+            chain_effects(def, &mut earlier);
+        }
+        let follows_exile = earlier.pop().is_some_and(is_exile);
+        let earlier_other_producer = earlier.iter().any(|effect| !is_exile(effect));
+        if !(follows_exile && earlier_other_producer) {
+            continue;
+        }
+        if let Effect::CastCopyOfCard { target, .. } = &mut *rest[0].effect {
+            if matches!(target, TargetFilter::TrackedSet { id } if id.0 == 0) {
+                *target = crate::parser::oracle_target::exiled_caused_tracked_set();
+            }
+        }
+    }
 }
 
 #[cfg(test)]

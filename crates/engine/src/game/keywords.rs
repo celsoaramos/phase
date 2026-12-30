@@ -2163,8 +2163,10 @@ fn protection_prop_matches(
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::Unpaired
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::PtComparison { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::IsChosenCreatureType
@@ -3556,6 +3558,7 @@ mod tests {
                 count: n,
                 zone: Some(Zone::Graveyard),
                 filter: None,
+                constraint: None,
             };
             let compound = AbilityCost::Composite {
                 costs: vec![

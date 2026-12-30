@@ -2346,6 +2346,7 @@ fn legacy_duration(x: &Duration) -> bool {
         | Duration::UntilEndOfGrantedTurn { .. }
         | Duration::UntilEndOfAddedPhase { .. }
         | Duration::UntilNextStepOf { .. } => false,
+        Duration::UntilObjectLeavesPlay { object, .. } => legacy_target_filter(object),
     }
 }
 
@@ -2821,6 +2822,7 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Foretold
@@ -2834,6 +2836,7 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
@@ -3197,6 +3200,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Foretold
@@ -3210,6 +3214,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
@@ -4767,6 +4772,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
@@ -4794,6 +4800,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::ColorCount { .. }
@@ -5415,6 +5422,8 @@ fn rw_duration(x: &Duration) -> RwProfile {
         | Duration::UntilEndOfNextTurnOf { player, .. }
         | Duration::UntilNextStepOf { player, .. } => rw_player_scope(player),
         Duration::ForAsLongAs { condition } => rw_static_condition(condition),
+        // CR 610.3: the host is read through its target slot.
+        Duration::UntilObjectLeavesPlay { object, .. } => rw_target_filter(object),
     }
 }
 
@@ -8717,6 +8726,9 @@ fn rw_player_filter(x: &PlayerFilter) -> RwProfile {
             // Static candidate-population selector; no read/write impact (same
             // as `ControlsCount.relation` below).
             relation: _,
+            // This turn or the whole game: either window reads the same life
+            // journal, so the window adds no read of its own.
+            window: _,
         } => {
             let mut p = reads_player_of(StateKind::JournalLife);
             if let Some(source) = source.as_deref() {

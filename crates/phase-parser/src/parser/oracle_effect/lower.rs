@@ -4849,8 +4849,28 @@ pub(super) fn rewire_result_anchored_subchain(def: &mut AbilityDefinition) {
             }
         }
     }
+    // CR 608.2c + CR 608.2d: the move that follows a pick among the targets an
+    // earlier instruction announced hands the instruction after it the targets
+    // NOT picked (Cannibalize's and Sinister Waltz's "the other"), never the
+    // cards it moved, so that move forwards no result of its own.
+    let sub_is_partition_move = matches!(
+        *def.effect,
+        Effect::ChooseFromZone {
+            candidate_source: crate::types::ability::ZoneChoiceCandidateSource::ParentTargets,
+            ..
+        }
+    );
     if let Some(sub) = def.sub_ability.as_mut() {
-        rewire_result_anchored_subchain(sub);
+        if sub_is_partition_move {
+            if let Some(next) = sub.sub_ability.as_mut() {
+                rewire_result_anchored_subchain(next);
+            }
+            if let Some(else_branch) = sub.else_ability.as_mut() {
+                rewire_result_anchored_subchain(else_branch);
+            }
+        } else {
+            rewire_result_anchored_subchain(sub);
+        }
     }
     if let Some(else_branch) = def.else_ability.as_mut() {
         rewire_result_anchored_subchain(else_branch);
@@ -9045,6 +9065,10 @@ fn strip_each_player_subject_with_discard_antecedent(
                 // fanned out per-player. Must precede the bare "each opponent " arm,
                 // which scopes to the ABILITY CONTROLLER's opponents instead.
                 parse_each_of_triggering_players_opponents,
+                // CR 120.9 + CR 500.1: "each opponent dealt combat damage this
+                // game by <source> …" (Gollum, Obsessed Stalker) — the damaged
+                // opponents only. Must precede the bare "each opponent " arm.
+                super::super::oracle_quantity::parse_each_opponent_dealt_damage_subject,
                 value(PlayerFilter::Opponent, tag("each opponent ")),
                 // CR 608.2c + CR 109.4 + CR 608.2h: "each player other than <ref>" —
                 // all players except the anchor's player (resolved with last-known
@@ -13286,6 +13310,22 @@ fn strip_bounded_targets_placeholder(text: &str) -> Option<(&str, MultiTargetSpe
     None
 }
 
+/// CR 115.1d + CR 601.2d: the bare "up to <N> targets" pool of a division
+/// ("deals 8 damage divided as you choose among up to eight targets", Blaster
+/// Hulk) — any target, from zero to N of them, each given at least one.
+fn strip_up_to_targets_placeholder(text: &str) -> Option<(&str, MultiTargetSpec)> {
+    let lower = text.to_ascii_lowercase();
+    let (rest, (_, max, _)) = (
+        tag::<_, _, OracleError<'_>>("up to "),
+        parse_multi_target_count_expr,
+        tag(" targets"),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    let consumed = lower.len() - rest.len();
+    Some((text[consumed..].trim_start(), MultiTargetSpec::up_to(max)))
+}
+
 /// CR 115.1d: "one or two target X" / "one, two, or three target X" before a
 /// targeted phrase (Electrolyze: "among one or two target creatures and/or
 /// players"). The count may also precede "other target" / "another target"
@@ -13335,6 +13375,9 @@ fn strip_distribute_among_target_quantifier<'a>(
         return (&text[skip..], Some(multi_target_for_distribute_among(pool)));
     }
     if let Some((rest, spec)) = strip_bounded_targets_placeholder(text) {
+        return (rest, Some(spec));
+    }
+    if let Some((rest, spec)) = strip_up_to_targets_placeholder(text) {
         return (rest, Some(spec));
     }
     if let Some((rest, spec)) = strip_bounded_target_prefix(text) {
@@ -13478,13 +13521,13 @@ pub(super) fn strip_any_number_quantifier(text: &str) -> (String, Option<MultiTa
         return (text.to_string(), None);
     }
 
-    let quantity_head = if (
+    let is_return = (
         opt(tag::<_, _, OracleError<'_>>("you ")),
         tag::<_, _, OracleError<'_>>("return "),
     )
         .parse(lower.as_str())
-        .is_ok()
-    {
+        .is_ok();
+    let quantity_head = if is_return {
         strip_leading_return_destination_ext(after_verb_tp.original).0
     } else {
         after_verb_tp.original
@@ -13495,6 +13538,19 @@ pub(super) fn strip_any_number_quantifier(text: &str) -> (String, Option<MultiTa
         text.trim_end().len() - quantity_head.len()
     };
     let (rest, spec) = strip_leading_quantifier(quantity_head);
+    // CR 107.1 + CR 608.2d: an exact count in front of an untargeted noun is
+    // how many cards the return moves ("return two creature cards at random
+    // from your graveyard to the battlefield" — Moldgraf Monstrosity).
+    let (rest, spec) = match spec {
+        None if is_return => match super::imperative::parse_untargeted_count_prefix(
+            quantity_head,
+            &quantity_head.to_lowercase(),
+        ) {
+            Some((count, after_count)) => (after_count, Some(MultiTargetSpec::exact(count))),
+            None => (rest, None),
+        },
+        spec => (rest, spec),
+    };
     match spec {
         Some(spec) => (format!("{}{rest}", &text[..prefix_len]), Some(spec)),
         None => (text.to_string(), None),
@@ -23411,6 +23467,7 @@ mod where_x_tests {
                             min_sources: 3,
                             // CR 608.2c: "a player who …" names no opponent.
                             relation: PlayerRelation::All,
+                            window: crate::types::ability::HistoryWindow::ThisTurn,
                         } if matches!(
                             &**src,
                             TargetFilter::Typed(t)
@@ -23493,6 +23550,7 @@ mod where_x_tests {
                             min_sources: 1,
                             // CR 608.2c: "whose controller …" names no opponent.
                             relation: PlayerRelation::All,
+                            window: crate::types::ability::HistoryWindow::ThisTurn,
                         } if matches!(&**src, TargetFilter::SelfRef)
                     )
             )

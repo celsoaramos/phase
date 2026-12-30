@@ -5,6 +5,7 @@
 //! it. CR 608.2c: the discard is limited to cards with that name (CR 201.2a), and
 //! the "if they can't" rider draws only when no such card was discarded.
 
+use crate::support::with_nameable_cards;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::{
     AbilityCondition, AbilityDefinition, ChoiceType, Effect, TargetFilter, TargetRef,
@@ -50,9 +51,10 @@ fn setup(opponent_hand: &[&str]) -> (Setup, ObjectId) {
         ],
     );
     let mut runner = scenario.build();
-    runner.state_mut().all_card_names = ["Opt", "Shock", "Lightning Bolt", "Éowyn, Shieldmaiden"]
-        .map(String::from)
-        .into();
+    with_nameable_cards(
+        runner.state_mut(),
+        &["Opt", "Shock", "Lightning Bolt", "Éowyn, Shieldmaiden"],
+    );
     (Setup { runner, hand }, spell)
 }
 
@@ -309,7 +311,7 @@ fn recast_on_same_object_via_regrowth_binds_new_chosen_name() {
         .id();
 
     let mut runner = scenario.build();
-    runner.state_mut().all_card_names = ["Opt", "Shock", "Lightning Bolt"].map(String::from).into();
+    with_nameable_cards(runner.state_mut(), &["Opt", "Shock", "Lightning Bolt"]);
 
     let brain_pry_card_id = runner.state().objects[&brain_pry].card_id;
 

@@ -12507,7 +12507,8 @@ fn duration_outlives_declined_gate(duration: &Duration) -> bool {
         | Duration::ForAsLongAs { condition: _ }
         | Duration::UntilSourceExilesAnotherCard
         | Duration::UntilOpponentBecomesMonarch
-        | Duration::UntilEvent { .. } => false,
+        | Duration::UntilEvent { .. }
+        | Duration::UntilObjectLeavesPlay { .. } => false,
     }
 }
 
@@ -14274,6 +14275,8 @@ fn duration_reads_filter_population(
             static_condition_reads_filter_population(condition, leaf)
         }
         Duration::UntilEvent { event } => trigger_matchers_read_filter_population(event, leaf),
+        // The host is named by the object filter.
+        Duration::UntilObjectLeavesPlay { object, .. } => leaf(object),
         Duration::UntilEndOfTurn
         | Duration::UntilEndOfCombat
         | Duration::UntilNextTurnOf { .. }
@@ -20027,6 +20030,33 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
         if filter_references_tracked_set(filter) {
             return true;
         }
+    }
+    // CR 607.1d: a triggered ability this effect grants whose "the exiled card"
+    // names what this resolution exiled (Timothar's Bat, Hofri Ghostforge's copy
+    // token) reads the chain's set when it is granted.
+    let grants_created_exile_reader = |modifications: &[ContinuousModification]| {
+        modifications.iter().any(|modification| {
+            matches!(
+                modification,
+                ContinuousModification::GrantTrigger { trigger }
+                    if crate::game::targeting::trigger_reads_created_exile(trigger)
+            )
+        })
+    };
+    match effect {
+        Effect::GenericEffect {
+            static_abilities, ..
+        } if static_abilities
+            .iter()
+            .any(|static_def| grants_created_exile_reader(&static_def.modifications)) =>
+        {
+            return true;
+        }
+        Effect::CopyTokenOf {
+            additional_modifications,
+            ..
+        } if grants_created_exile_reader(additional_modifications) => return true,
+        _ => {}
     }
     if let Effect::ChangeZoneAll { target, .. } = effect {
         // CR 608.2c: a mass zone move can consume the selected set through a
@@ -42321,10 +42351,12 @@ pub(crate) fn expand_per_counter(base: &AbilityCost, n: u32) -> AbilityCost {
             count,
             zone: Some(Zone::Library),
             filter: None,
+            ..
         } => AbilityCost::Exile {
             count: count.saturating_mul(n),
             zone: Some(Zone::Library),
             filter: None,
+            constraint: None,
         },
         // CR 702.24a: Aboroth-class cumulative upkeep repeats the source
         // counter placement once for every age counter. Scaling its quantity
@@ -55388,6 +55420,7 @@ mod tests {
             count: 1,
             zone: Some(Zone::Library),
             filter: None,
+            constraint: None,
         };
 
         let expanded = expand_per_counter(&base, 3);
@@ -55398,6 +55431,7 @@ mod tests {
                 count: 3,
                 zone: Some(Zone::Library),
                 filter: None,
+                constraint: None,
             }
         );
     }

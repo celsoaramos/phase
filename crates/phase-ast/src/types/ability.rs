@@ -349,6 +349,13 @@ pub enum ObjectSelectionCardinality {
     /// CR 107.1c: "any number" — the player may choose any positive number of
     /// the eligible objects, or zero.
     AnyNumber,
+    /// CR 608.2d: "up to <count>" — the player chooses as many of the eligible
+    /// objects as they like, from zero to `count` ("Reveal up to five nonland
+    /// cards from your hand", Vault 21: House Gambit). The bounded form of
+    /// [`Self::AnyNumber`].
+    UpTo {
+        count: u32,
+    },
     /// "<count> of them chosen at random" (Chaos Defiler): the game picks
     /// `count` eligible objects uniformly at random; no player chooses
     /// (analogous to CR 701.9b's random discard).
@@ -383,6 +390,24 @@ impl ObjectSelectionCardinality {
         *self == Self::SINGLE
     }
 
+    /// CR 107.1c + CR 608.2d: whether zero is a legal selection and any smaller
+    /// selection is too — "any number" and "up to N". These are the selections
+    /// the reveal itself is made of (only the chosen cards are revealed).
+    pub fn is_open_ended(&self) -> bool {
+        matches!(self, Self::AnyNumber | Self::UpTo { .. })
+    }
+
+    /// CR 608.2d: the most objects this selection may take, if it is bounded
+    /// by its own count ("up to N"; an exact or random count).
+    pub fn max_count(&self) -> Option<u32> {
+        match self {
+            Self::Exactly { count } | Self::UpTo { count } | Self::AtRandom { count } => {
+                Some(*count)
+            }
+            Self::AnyNumber | Self::OnePerDistinct { .. } => None,
+        }
+    }
+
     /// CR 608.2d: whether a submitted selection of `chosen` objects satisfies
     /// this cardinality.
     pub fn admits(&self, chosen: usize) -> bool {
@@ -391,6 +416,7 @@ impl ObjectSelectionCardinality {
                 usize::try_from(*count).is_ok_and(|count| chosen == count)
             }
             Self::AnyNumber => true,
+            Self::UpTo { count } => usize::try_from(*count).is_ok_and(|count| chosen <= count),
             // The count depends on the objects' qualities, which the
             // resolver publishes as the prompt's exact range.
             Self::OnePerDistinct { .. } => true,
@@ -408,6 +434,7 @@ impl ObjectSelectionCardinality {
                 usize::try_from(*count).is_ok_and(|count| 0 < count && count < eligible)
             }
             Self::AnyNumber => eligible >= 1,
+            Self::UpTo { count } => eligible >= 1 && *count >= 1,
             // The game picks: no player has a selection to make.
             Self::AtRandom { .. } => false,
             // Two objects either share the quality (two answers: either one)
@@ -424,7 +451,10 @@ impl ObjectSelectionCardinality {
             Self::Exactly { count } => {
                 eligible > 0 && usize::try_from(*count).is_ok_and(|count| count == eligible)
             }
-            Self::AnyNumber | Self::AtRandom { .. } | Self::OnePerDistinct { .. } => false,
+            Self::AnyNumber
+            | Self::UpTo { .. }
+            | Self::AtRandom { .. }
+            | Self::OnePerDistinct { .. } => false,
         }
     }
 }
@@ -1310,6 +1340,10 @@ pub enum ChooseFromZoneConstraint {
         qualities: Vec<SharedQuality>,
         relation: SharedQualityRelation,
     },
+    /// CR 108.3 + CR 400.3: the chosen cards all have one owner — cards
+    /// "from a single graveyard" (Night Soil), as each card in a graveyard is
+    /// in its owner's graveyard. The engine validates it on submission.
+    SameOwner,
 }
 
 /// Serialize a `Fixed` quantity as its bare number and any other quantity in
@@ -1559,6 +1593,12 @@ pub enum ChoiceType {
         /// CR 609.3: distinctness requirement, parse-detected from "that hasn't
         /// been chosen". Default `Repeatable` for every pre-existing card.
         distinctness: NameDistinctness,
+        /// CR 201.4a: "choose a <characteristic> card name" — the chosen name must
+        /// be that of a card whose Oracle characteristics match ("a nonland card
+        /// name": Phyrexian Revoker, Meddling Mage). `None` for an open "choose a
+        /// card name". Serialized only when present, so the open form's card-data
+        /// stays byte-stable.
+        characteristic: Option<TypeFilter>,
     },
     /// "Choose a number between X and Y" — generates string options "0", "1", ..., "Y".
     /// CR 107.1a/b + CR 608.2d: choose a number from `min` up to `max`.
@@ -1762,6 +1802,17 @@ impl ChoiceType {
         Self::CardName {
             options: Vec::new(),
             distinctness: NameDistinctness::Repeatable,
+            characteristic: None,
+        }
+    }
+
+    /// CR 201.4a: the open card-name prompt restricted to names of cards with
+    /// `characteristic` ("choose a nonland card name"). `None` is `card_name()`.
+    pub fn card_name_with_characteristic(characteristic: Option<TypeFilter>) -> Self {
+        Self::CardName {
+            options: Vec::new(),
+            distinctness: NameDistinctness::Repeatable,
+            characteristic,
         }
     }
 
@@ -1771,6 +1822,7 @@ impl ChoiceType {
         Self::CardName {
             options,
             distinctness,
+            characteristic: None,
         }
     }
 
@@ -1860,11 +1912,21 @@ impl ChoiceType {
     /// CR 608.2d: a named card is announced while applying the effect, so a
     /// dependent instruction ("discards a card with that name") reads it from
     /// the resolution's owned source context rather than the source's history.
+    /// A color announced by a printed "Choose a color." is read the same way
+    /// ("for each card of the chosen color exiled this way" — Oona, Queen of
+    /// the Fae).
     pub fn needs_choice_source_context(&self) -> bool {
         matches!(
             self,
-            Self::CardPredicateGuess { .. } | Self::CardName { .. }
+            Self::CardPredicateGuess { .. } | Self::CardName { .. } | Self::Color { .. }
         )
+    }
+
+    /// CR 608.2c + CR 608.2d: an answer that every later instruction of the
+    /// same resolution reads, including independent sequential siblings
+    /// ("Choose a color. … of the chosen color …").
+    pub fn reaches_every_later_instruction(&self) -> bool {
+        matches!(self, Self::CardName { .. } | Self::Color { .. })
     }
 
     pub fn card_predicate_labels(options: &[CardPredicateChoice]) -> Vec<String> {
@@ -2028,12 +2090,14 @@ impl Serialize for ChoiceType {
             Self::CardName {
                 options,
                 distinctness,
+                characteristic,
             } => {
                 let non_default_distinctness = *distinctness != NameDistinctness::Repeatable;
-                if options.is_empty() && !non_default_distinctness {
+                if options.is_empty() && !non_default_distinctness && characteristic.is_none() {
                     serializer.serialize_unit_variant("ChoiceType", 5, "CardName")
                 } else {
-                    let field_count = 1 + non_default_distinctness as usize;
+                    let field_count =
+                        1 + non_default_distinctness as usize + characteristic.is_some() as usize;
                     let mut variant = serializer.serialize_struct_variant(
                         "ChoiceType",
                         5,
@@ -2043,6 +2107,9 @@ impl Serialize for ChoiceType {
                     variant.serialize_field("options", options)?;
                     if non_default_distinctness {
                         variant.serialize_field("distinctness", distinctness)?;
+                    }
+                    if let Some(characteristic) = characteristic {
+                        variant.serialize_field("characteristic", characteristic)?;
                     }
                     variant.end()
                 }
@@ -2231,6 +2298,8 @@ impl<'de> Deserialize<'de> for ChoiceType {
                 options: Vec<String>,
                 #[serde(default)]
                 distinctness: NameDistinctness,
+                #[serde(default)]
+                characteristic: Option<TypeFilter>,
             },
             NumberRange {
                 min: u32,
@@ -2321,7 +2390,12 @@ impl<'de> Deserialize<'de> for ChoiceType {
                 ChoiceTypeData::CardName {
                     options,
                     distinctness,
-                } => Ok(Self::card_name_from(options, distinctness)),
+                    characteristic,
+                } => Ok(Self::CardName {
+                    options,
+                    distinctness,
+                    characteristic,
+                }),
                 ChoiceTypeData::Color { excluded } => Ok(Self::Color { excluded }),
                 ChoiceTypeData::CardType { options, excluded } => {
                     if !options.is_empty() && !excluded.is_empty() {
@@ -5276,6 +5350,22 @@ pub enum Duration {
     /// [`Self::WhileHostOnBattlefield`]; that is
     /// [`Self::WhileControllingHost`]'s extra leg.
     UntilHostLeavesPlay,
+    /// CR 610.3 + CR 611.2a: "until <object> leaves the battlefield" where the
+    /// object is not the source — "Exile target creature or enchantment you
+    /// don't control until target enchantment you control leaves the
+    /// battlefield" (Calix, Destiny's Hand). `object` names it (a declared
+    /// target slot of the resolving ability, `ParentTargetSlot`); the resolver
+    /// binds `host` to that object as the instruction is carried out, and the
+    /// moved object returns when the host leaves the battlefield. CR 610.3a:
+    /// when the host is already gone by then, the object doesn't move.
+    ///
+    /// [`Self::UntilHostLeavesPlay`] is the source-hosted form; it stays a unit
+    /// variant because the source needs no binding.
+    UntilObjectLeavesPlay {
+        object: Box<TargetFilter>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<ObjectId>,
+    },
     /// CR 611.2b + CR 702.26f: "for as long as ~ remains on the battlefield"
     /// (Intet, the Dreamer; The Day of the Doctor; Sower of Temptation;
     /// Tishana's Tidebinder's countered-this-way rider) — the PRESENCE-bound
@@ -5374,6 +5464,9 @@ impl Duration {
             | Self::UntilSourceExilesAnotherCard
             | Self::UntilEvent { .. }
             | Self::Permanent => None,
+            // CR 610.3a: the host is a declared target, not the source; the
+            // resolver finds it gone itself (`change_zone`'s host binding).
+            Self::UntilObjectLeavesPlay { .. } => None,
         }
     }
 
@@ -5401,6 +5494,7 @@ impl Duration {
             | Self::UntilSourceExilesAnotherCard
             | Self::UntilOpponentBecomesMonarch
             | Self::UntilEvent { .. }
+            | Self::UntilObjectLeavesPlay { .. }
             | Self::Permanent => {}
         }
     }
@@ -5429,6 +5523,7 @@ impl Duration {
             | Self::UntilEndOfGrantedTurn { .. }
             | Self::UntilEndOfAddedPhase { .. }
             | Self::UntilEvent { .. }
+            | Self::UntilObjectLeavesPlay { .. }
             | Self::Permanent => None,
         }
     }
@@ -5467,6 +5562,10 @@ impl Duration {
             | Self::UntilOpponentBecomesMonarch
             | Self::UntilEvent { .. }
             | Self::Permanent => false,
+            // The host is another object, not the source: the source leaving
+            // ends nothing. Its own host's exit returns the object through the
+            // exile link bound to that host.
+            Self::UntilObjectLeavesPlay { .. } => false,
         }
     }
 
@@ -5493,6 +5592,7 @@ impl Duration {
             | Self::UntilSourceExilesAnotherCard
             | Self::UntilOpponentBecomesMonarch
             | Self::UntilEvent { .. }
+            | Self::UntilObjectLeavesPlay { .. }
             | Self::Permanent => false,
         }
     }
@@ -9145,6 +9245,20 @@ pub enum FilterProp {
         comparator: Comparator,
         value: QuantityExpr,
     },
+    /// CR 208.1 + CR 608.2c: Matches objects whose power (or toughness) has
+    /// the selected odd/even quality — fixed ("with odd power"), or the
+    /// odd/even choice made earlier in the same resolving instruction sequence
+    /// ("Then choose odd or even. Return each creature with power of the chosen
+    /// quality", Zimone's Hypothesis). Zero is even. It reads the same P/T
+    /// value as [`Self::PtComparison`] (`stat` and `scope` alike); only the
+    /// predicate is a parity instead of a comparison. Mana-value parity is the
+    /// separate CR 202.3 reading [`Self::ManaValueParity`].
+    PtParity {
+        stat: PtStat,
+        #[serde(default)]
+        scope: PtValueScope,
+        parity: ParitySource,
+    },
     /// CR 509.1b: Matches objects whose power is strictly greater than the source object's power.
     /// Used for "creatures with greater power" blocking restrictions (relative comparison).
     PowerGTSource,
@@ -9464,6 +9578,13 @@ pub enum FilterProp {
     EnteredUnderControlOf {
         controller: ControllerRef,
     },
+    /// CR 607.2c + CR 701.7a: the object was put onto the battlefield — or, as a
+    /// token, created — by an effect whose source is the filter's source
+    /// ("exile all other tokens created with this creature", Faerie Artisans).
+    /// Read from the object's entry-provenance stamp, which names the source's
+    /// exact incarnation: a source that left and returned is a new object and
+    /// names none of the earlier ones (CR 400.7).
+    PutOntoBattlefieldWithSource,
     /// CR 302.6 + CR 508.1a: the object has been under its controller's control
     /// continuously since that player's most recent turn began (haste-INDEPENDENT
     /// — cares only about the continuity limb, unlike attack-eligibility's
@@ -9833,6 +9954,7 @@ impl FilterProp {
             | FilterProp::WithoutKeyword { .. }
             | FilterProp::WithoutKeywordKind { .. }
             | FilterProp::ManaValueParity { .. }
+            | FilterProp::PtParity { .. }
             | FilterProp::ManaCostIn { .. }
             | FilterProp::InZone { .. }
             | FilterProp::Owned { .. }
@@ -9849,6 +9971,7 @@ impl FilterProp {
             | FilterProp::Unpaired
             | FilterProp::OtherThanEarlierTargets
             | FilterProp::OtherThanTriggerObject
+            | FilterProp::PutOntoBattlefieldWithSource
             | FilterProp::TriggerBatchMember
             | FilterProp::HasColor { .. }
             | FilterProp::PowerGTSource
@@ -11165,6 +11288,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::CanEnchant { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
@@ -11186,6 +11310,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
@@ -11456,6 +11581,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::Counters { .. }
         | FilterProp::Cmc { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
@@ -11483,6 +11609,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PtComparison { .. }
@@ -11800,6 +11927,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::WithoutKeyword { .. }
             | FilterProp::WithoutKeywordKind { .. }
             | FilterProp::ManaValueParity { .. }
+            | FilterProp::PtParity { .. }
             | FilterProp::ManaCostIn { .. }
             | FilterProp::InZone { .. }
             | FilterProp::Owned { .. }
@@ -11827,6 +11955,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::Unpaired
             | FilterProp::OtherThanEarlierTargets
             | FilterProp::OtherThanTriggerObject
+            | FilterProp::PutOntoBattlefieldWithSource
             | FilterProp::TriggerBatchMember
             | FilterProp::HasColor { .. }
             | FilterProp::PowerGTSource
@@ -12223,7 +12352,7 @@ pub fn retarget_chosen_card_type_to_creature_type(filter: &mut TargetFilter) -> 
     complete
 }
 
-/// CR 607.2d: Rebinds every `ManaValueParity { LastNamedChoice }` leaf beneath
+/// CR 607.2d: Rebinds every `ManaValueParity` / `PtParity { LastNamedChoice }` leaf beneath
 /// `filter` to the source's persisted choice. Returns whether any leaf was
 /// rebound; an incomplete bounded walk leaves `filter` untouched and reports
 /// `false`, as [`retarget_chosen_card_type_to_creature_type`] does.
@@ -12237,6 +12366,10 @@ pub fn rebind_chosen_parity_to_source(filter: &mut TargetFilter) -> bool {
         &mut |prop| {
             if let FilterProp::ManaValueParity {
                 parity: parity @ ParitySource::LastNamedChoice,
+            }
+            | FilterProp::PtParity {
+                parity: parity @ ParitySource::LastNamedChoice,
+                ..
             } = prop
             {
                 *parity = ParitySource::SourceChosen;
@@ -12552,6 +12685,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
@@ -12579,6 +12713,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
@@ -14221,6 +14356,17 @@ pub fn effect_parent_ref_slots(effect: &Effect) -> Vec<&TargetFilter> {
             slots.push(target);
         }
     }
+    // CR 701.20a + CR 608.2c: likewise the player who reveals ("for each
+    // creature exiled this way, its controller reveals cards from the top of
+    // their library until …" — Chaos Mutation).
+    if let Effect::RevealUntil { player, .. } = effect {
+        if matches!(
+            player,
+            TargetFilter::ParentTargetController | TargetFilter::ParentTargetOwner
+        ) {
+            slots.push(player);
+        }
+    }
     slots
 }
 
@@ -14543,30 +14689,32 @@ impl TurnWindow {
     }
 }
 
-/// CR 603.2: time span of a per-caster spell ordinal ("their first spell each
-/// turn" vs. "their first spell of the game").
+/// CR 500.1: the time span a game-history read looks back over — the turn in
+/// progress, or the whole game. One axis shared by every history family (spell
+/// ordinals, completed cycling, damage dealt to players) rather than a window
+/// enum per family; the family names below are aliases of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-pub enum SpellHistoryWindow {
-    /// The spells the caster has cast this turn.
+pub enum HistoryWindow {
+    /// The events of the turn in progress.
     #[default]
     ThisTurn,
-    /// The spells the caster has cast this game.
+    /// The events of the whole game ("this game", "of the game").
     ThisGame,
 }
 
-impl SpellHistoryWindow {
+impl HistoryWindow {
     /// Serde skip helper: the per-turn window is the default.
     pub fn is_this_turn(&self) -> bool {
-        matches!(self, SpellHistoryWindow::ThisTurn)
+        matches!(self, HistoryWindow::ThisTurn)
     }
 }
 
+/// CR 603.2: time span of a per-caster spell ordinal ("their first spell each
+/// turn" vs. "their first spell of the game").
+pub type SpellHistoryWindow = HistoryWindow;
+
 /// Time span of a completed-cycling history read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum CyclingHistoryWindow {
-    ThisTurn,
-    ThisGame,
-}
+pub type CyclingHistoryWindow = HistoryWindow;
 
 /// CR 102 + CR 119 + CR 402: Player axis for player-scoped quantity references.
 ///
@@ -15432,6 +15580,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Foretold
@@ -15443,6 +15592,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
@@ -19081,6 +19231,12 @@ pub enum PlayerFilter {
             skip_serializing_if = "is_player_relation_opponent"
         )]
         relation: PlayerRelation,
+        /// CR 120.9 + CR 500.1: how far back the damage is looked for — this
+        /// turn (the default, and every card before this field), or the whole
+        /// game ("each opponent dealt combat damage this game by a creature
+        /// named Gollum, Obsessed Stalker").
+        #[serde(default, skip_serializing_if = "HistoryWindow::is_this_turn")]
+        window: HistoryWindow,
     },
     /// CR 508.6: Each opponent that `subject` attacked (declared one or more
     /// creatures attacking, per CR 508.1b; CR 508.5 resolves planeswalker/battle
@@ -23770,6 +23926,14 @@ pub enum AbilityCost {
         zone: Option<Zone>,
         #[serde(default)]
         filter: Option<TargetFilter>,
+        /// CR 118.3 + CR 601.2h: a relation the exiled cards must have to one
+        /// another, checked against the whole chosen set — "two creature cards
+        /// from a single graveyard" (Night Soil) is
+        /// `ChooseFromZoneConstraint::SameOwner`. `None` when `filter` alone
+        /// constrains each card. Boxed: rarely present, and `AbilityCost` is
+        /// held inline in every cost.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        constraint: Option<Box<ChooseFromZoneConstraint>>,
     },
     /// CR 702.167a/b: Craft's "Exile [materials] from among permanents you
     /// control and/or cards in your graveyard" component. Distinct from
@@ -24031,6 +24195,7 @@ pub fn is_direct_resolution_optional_payment_branch(cost: &AbilityCost) -> bool 
             count,
             zone: Some(_),
             filter,
+            ..
         } => *count > 0 && matches!(filter, None | Some(TargetFilter::Typed(_))),
         AbilityCost::Discard { .. }
         | AbilityCost::Exile { .. }
@@ -32539,7 +32704,7 @@ pub fn effect_parks_reveal_card_choice(effect: &Effect) -> bool {
     matches!(
         effect,
         Effect::RevealHand { card_filter, choice_optional, cardinality, .. }
-            if *cardinality == ObjectSelectionCardinality::AnyNumber
+            if cardinality.is_open_ended()
                 || reveal_hand_parks_card_choice(card_filter, *choice_optional)
     )
 }
@@ -34803,6 +34968,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::ManaValueParity { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
@@ -34826,6 +34992,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
@@ -35134,8 +35301,10 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::Unpaired
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::PutOntoBattlefieldWithSource
         | FilterProp::TriggerBatchMember
         | FilterProp::PtComparison { .. }
+        | FilterProp::PtParity { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::IsChosenCreatureType
@@ -52896,6 +53065,7 @@ pub fn expiry_from_duration(duration: Option<&Duration>) -> ReplacementDurationE
         Some(Duration::ForAsLongAs { .. })
         | Some(Duration::UntilSourceExilesAnotherCard)
         | Some(Duration::UntilOpponentBecomesMonarch)
+        | Some(Duration::UntilObjectLeavesPlay { .. })
         | Some(Duration::Permanent) => ReplacementDurationExpiry::Unsupported,
         // CR 611.2a: the event deadline is ended by the spell-cast expiry in
         // `casting_costs`, which ends transient continuous effects only; no
@@ -53743,6 +53913,7 @@ mod tests {
             count: EXILE_COST_ANY_NUMBER,
             zone: Some(Zone::Hand),
             filter: None,
+            constraint: None,
         };
         assert_eq!(
             serde_json::to_value(&any_number).unwrap()["count"],
@@ -53752,6 +53923,7 @@ mod tests {
             count: EXILE_COST_X,
             zone: Some(Zone::Graveyard),
             filter: None,
+            constraint: None,
         };
         assert_eq!(
             serde_json::to_value(&x).unwrap()["count"],
@@ -53761,6 +53933,7 @@ mod tests {
             count: 2,
             zone: Some(Zone::Hand),
             filter: None,
+            constraint: None,
         };
         assert_eq!(
             serde_json::to_value(&fixed).unwrap()["count"],
@@ -57594,12 +57767,14 @@ mod tests {
             count: 1,
             zone: Some(Zone::Library),
             filter: None,
+            constraint: None,
         }
         .supports_cumulative_upkeep_payment());
         assert!(!AbilityCost::Exile {
             count: 1,
             zone: Some(Zone::Graveyard),
             filter: None,
+            constraint: None,
         }
         .supports_cumulative_upkeep_payment());
 
@@ -59133,6 +59308,7 @@ mod tests {
                 count: 1,
                 zone: None,
                 filter: Some(TypedFilter::creature().into()),
+                constraint: None,
             },
             AbilityCost::TapCreatures {
                 requirement: TapCreaturesRequirement::count(2),
@@ -59736,6 +59912,14 @@ mod tests {
                 player: PlayerScope::Controller,
             },
             Duration::UntilHostLeavesPlay,
+            Duration::UntilObjectLeavesPlay {
+                object: Box::new(TargetFilter::ParentTargetSlot { index: 1 }),
+                host: None,
+            },
+            Duration::UntilObjectLeavesPlay {
+                object: Box::new(TargetFilter::ParentTargetSlot { index: 1 }),
+                host: Some(ObjectId(7)),
+            },
             Duration::UntilSourceExilesAnotherCard,
             Duration::UntilOpponentBecomesMonarch,
             Duration::Permanent,
@@ -60796,6 +60980,7 @@ mod tests {
                         count: 1,
                         zone: None,
                         filter: None,
+                        constraint: None,
                     },
                     vec![CostCategory::ExilesCards],
                 ),

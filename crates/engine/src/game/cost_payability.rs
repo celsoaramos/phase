@@ -21,11 +21,11 @@
 //! the enumerations.
 
 use crate::types::ability::{
-    is_variable_remove_counter_cost_count, AbilityCost, CardSelectionMode, Comparator,
-    CostObjectCount, CounterCostSelection, DiscardSelfScope, FilterProp, NinjutsuVariant,
-    PlayerFilter, PlayerRecipientCost, QuantityExpr, QuantityRef, SacrificeCost,
-    SacrificeRequirement, SharedQuality, TapCreaturesAggregateStat, TapCreaturesRequirement,
-    TargetFilter, TypedFilter, EXILE_COST_ANY_NUMBER, EXILE_COST_X,
+    is_variable_remove_counter_cost_count, AbilityCost, CardSelectionMode,
+    ChooseFromZoneConstraint, Comparator, CostObjectCount, CounterCostSelection, DiscardSelfScope,
+    FilterProp, NinjutsuVariant, PlayerFilter, PlayerRecipientCost, QuantityExpr, QuantityRef,
+    SacrificeCost, SacrificeRequirement, SharedQuality, TapCreaturesAggregateStat,
+    TapCreaturesRequirement, TargetFilter, TypedFilter, EXILE_COST_ANY_NUMBER, EXILE_COST_X,
 };
 use crate::types::game_state::{CostResume, PayCostKind, WaitingFor};
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
@@ -216,6 +216,7 @@ fn relax_x_mana_value_constraint_player(player: &PlayerFilter) -> PlayerFilter {
             kind,
             min_sources,
             relation,
+            window,
         } => PlayerFilter::OpponentDealtDamage {
             source: source
                 .as_deref()
@@ -223,6 +224,7 @@ fn relax_x_mana_value_constraint_player(player: &PlayerFilter) -> PlayerFilter {
             kind: *kind,
             min_sources: *min_sources,
             relation: *relation,
+            window: *window,
         },
         PlayerFilter::ControlsCount {
             filter,
@@ -594,6 +596,7 @@ enum ObjectLegKind<'a> {
         count: u32,
         zone: Option<Zone>,
         filter: Option<&'a TargetFilter>,
+        constraint: Option<&'a ChooseFromZoneConstraint>,
     },
     ReturnToHand {
         count: u32,
@@ -649,10 +652,12 @@ fn object_cost_node(cost: &AbilityCost) -> ObjectCostNode<'_> {
             count,
             zone,
             filter,
+            constraint,
         } => ObjectCostNode::ObjectLeg(ObjectLegKind::Exile {
             count: *count,
             zone: *zone,
             filter: filter.as_ref(),
+            constraint: constraint.as_deref(),
         }),
         AbilityCost::ReturnToHand { count, filter, .. } => {
             ObjectCostNode::ObjectLeg(ObjectLegKind::ReturnToHand {
@@ -796,6 +801,7 @@ fn object_leg_demand_and_candidates(
             count,
             zone,
             filter,
+            constraint,
         } => {
             if matches!(filter, Some(TargetFilter::SelfRef)) {
                 // Mirrors the per-leg gate: an explicit zone is authoritative,
@@ -818,13 +824,18 @@ fn object_leg_demand_and_candidates(
             // per-leg replacement gate. Activation/casting keep the payer's
             // population.
             let candidates = match population {
-                ExileCostPopulation::ResolutionZones => super::costs::find_eligible_exile_targets(
+                ExileCostPopulation::ResolutionZones => exile_cost_candidates_within_constraint(
                     state,
-                    player,
-                    source,
-                    granting_object,
-                    effective_zone,
-                    effective_filter.as_ref(),
+                    super::costs::find_eligible_exile_targets(
+                        state,
+                        player,
+                        source,
+                        granting_object,
+                        effective_zone,
+                        effective_filter.as_ref(),
+                    ),
+                    *constraint,
+                    *count,
                 ),
                 ExileCostPopulation::PayerZones => eligible_exile_cost_objects(
                     state,
@@ -834,6 +845,7 @@ fn object_leg_demand_and_candidates(
                     effective_zone,
                     effective_filter.as_ref(),
                     *count,
+                    *constraint,
                 ),
             };
             let demand = if *count == EXILE_COST_X || *count == EXILE_COST_ANY_NUMBER {
@@ -1585,6 +1597,7 @@ impl AbilityCostPayability for AbilityCost {
                 count,
                 zone,
                 filter,
+                ..
             } if !matches!(filter, Some(TargetFilter::SelfRef)) => {
                 super::costs::find_eligible_exile_targets(
                     state,
@@ -1855,6 +1868,7 @@ impl AbilityCostLegPayability for AbilityCost {
                 count,
                 zone,
                 filter,
+                constraint,
             } => {
                 // CR 107.3a + CR 601.2b: X in this cost is chosen during
                 // announcement. X=0 is legal, so the pre-announcement
@@ -1879,17 +1893,24 @@ impl AbilityCostLegPayability for AbilityCost {
                 }
                 let zone = exile_cost_effective_zone(*zone, filter.as_ref());
                 let effective_filter = cost_filter_before_x_announcement(filter.as_ref());
-                eligible_exile_cost_objects(
+                // CR 118.3 + CR 601.2h: with a whole-set relation ("from a
+                // single graveyard"), `count` of the cards must satisfy it
+                // together.
+                super::effects::choose_from_zone::constraint_admits_selection_of(
                     state,
-                    player,
-                    source,
-                    granting_object,
-                    zone,
-                    effective_filter.as_ref(),
-                    *count,
+                    &eligible_exile_cost_objects(
+                        state,
+                        player,
+                        source,
+                        granting_object,
+                        zone,
+                        effective_filter.as_ref(),
+                        *count,
+                        constraint.as_deref(),
+                    ),
+                    *count as usize,
+                    constraint.as_deref(),
                 )
-                .len()
-                    >= *count as usize
             }
             // CR 702.167a/b: Craft's materials cost — payable iff enough
             // eligible objects exist across the battlefield/graveyard union
@@ -2624,6 +2645,7 @@ pub(super) fn exile_cost_effective_zone(zone: Option<Zone>, filter: Option<&Targ
 /// `Zone::Library` is deterministic top-of-library payment, not a choice. Only
 /// the top `count` cards are eligible, and filtered library exile costs are not
 /// surfaced because the existing AST shape represents "exile the top N cards".
+#[allow(clippy::too_many_arguments)]
 pub(super) fn eligible_exile_cost_objects(
     state: &GameState,
     player: PlayerId,
@@ -2632,13 +2654,14 @@ pub(super) fn eligible_exile_cost_objects(
     zone: Zone,
     filter: Option<&TargetFilter>,
     count: u32,
+    constraint: Option<&ChooseFromZoneConstraint>,
 ) -> Vec<ObjectId> {
     let Some(p) = state.players.get(player.0 as usize) else {
         return Vec::new();
     };
     let ids: Box<dyn Iterator<Item = ObjectId> + '_> = match zone {
         Zone::Hand => Box::new(p.hand.iter().copied()),
-        Zone::Graveyard => Box::new(state.graveyard_of(p.id).iter().copied()),
+        Zone::Graveyard => Box::new(exile_cost_graveyard_cards(state, p.id, filter).into_iter()),
         Zone::Library => {
             if filter.is_some() {
                 return Vec::new();
@@ -2677,13 +2700,79 @@ pub(super) fn eligible_exile_cost_objects(
     // activated ability).
     let ctx = FilterContext::from_source_with_controller(source, player)
         .with_granting_object(granting_object);
-    ids.filter(|&id| {
-        id != source
-            && !super::casting::is_spell_being_cast(state, id)
-            && !super::casting::is_held_by_payment_probe(state, id)
-            && filter_ref.is_none_or(|f| matches_target_filter_in_owner_zone(state, id, f, &ctx))
-    })
-    .collect()
+    let eligible = ids
+        .filter(|&id| {
+            id != source
+                && !super::casting::is_spell_being_cast(state, id)
+                && !super::casting::is_held_by_payment_probe(state, id)
+                && filter_ref
+                    .is_none_or(|f| matches_target_filter_in_owner_zone(state, id, f, &ctx))
+        })
+        .collect();
+    exile_cost_candidates_within_constraint(state, eligible, constraint, count)
+}
+
+/// CR 404.1 + CR 109.5: the graveyard cards an exile cost may choose among,
+/// the payer's first. A bare "card(s) from your graveyard" carries no filter
+/// and reaches only the payer's graveyard. A filtered cost names its
+/// graveyard in the filter — "from your graveyard" is `controller: You`,
+/// "from a graveyard" / "from a single graveyard" (Thelon of Havenwood, Night
+/// Soil) names none — so every graveyard is read and the filter keeps the
+/// cards it allows. Each graveyard's cards stay together.
+pub(crate) fn exile_cost_graveyard_cards(
+    state: &GameState,
+    payer: PlayerId,
+    filter: Option<&TargetFilter>,
+) -> Vec<ObjectId> {
+    if filter.is_none() {
+        return state.graveyard_of(payer).iter().copied().collect();
+    }
+    let mut seats: Vec<PlayerId> = std::iter::once(payer)
+        .chain(state.players.iter().map(|p| p.id).filter(|id| *id != payer))
+        .collect();
+    // Seats that keep one shared graveyard list it once.
+    let mut storage = std::collections::HashSet::new();
+    seats.retain(|seat| storage.insert(state.zone_storage_seat(Zone::Graveyard, *seat)));
+    seats
+        .into_iter()
+        .flat_map(|seat| state.graveyard_of(seat).iter().copied())
+        .collect()
+}
+
+/// CR 118.3 + CR 400.3: a cost whose exiled cards must share an owner ("two
+/// creature cards from a single graveyard" — Night Soil) can be paid only from
+/// one owner's cards when that owner has enough eligible cards by itself, so
+/// the owners with too few are dropped, keeping `ids` in order. Every other
+/// relation is checked against the chosen set when the cost is paid.
+pub(crate) fn exile_cost_candidates_within_constraint(
+    state: &GameState,
+    ids: Vec<ObjectId>,
+    constraint: Option<&ChooseFromZoneConstraint>,
+    count: u32,
+) -> Vec<ObjectId> {
+    let Some(constraint) = constraint else {
+        return ids;
+    };
+    match constraint {
+        ChooseFromZoneConstraint::SameOwner => {
+            if count == EXILE_COST_X || count == EXILE_COST_ANY_NUMBER {
+                return ids;
+            }
+            let owner = |id: &ObjectId| state.objects.get(id).map(|object| object.owner);
+            let mut per_owner: std::collections::HashMap<PlayerId, usize> =
+                std::collections::HashMap::new();
+            for owner in ids.iter().filter_map(owner) {
+                *per_owner.entry(owner).or_default() += 1;
+            }
+            ids.into_iter()
+                .filter(|id| owner(id).is_some_and(|owner| per_owner[&owner] >= count as usize))
+                .collect()
+        }
+        ChooseFromZoneConstraint::DistinctCardTypes { .. }
+        | ChooseFromZoneConstraint::MatchEachFilter { .. }
+        | ChooseFromZoneConstraint::TotalManaValue { .. }
+        | ChooseFromZoneConstraint::SharesQualities { .. } => ids,
+    }
 }
 
 /// CR 117.1 + CR 601.2b: Objects eligible to be exiled for an
@@ -3075,6 +3164,7 @@ mod tests {
             source: Some(Box::new(cmc_x())),
             kind: DamageKindFilter::Any,
             min_sources: 1,
+            window: crate::types::ability::HistoryWindow::ThisTurn,
             relation: crate::types::ability::PlayerRelation::Opponent,
         });
         let tracked_set = wrap(PlayerFilter::TrackedSetPossessor {
@@ -3225,6 +3315,7 @@ mod tests {
             count: 1,
             zone: None,
             filter: Some(TargetFilter::SelfRef),
+            constraint: None,
         };
         assert!(
             self_exile.is_payable_for_spell(&scenario.state, P0, src),
@@ -3242,6 +3333,7 @@ mod tests {
             count: 1,
             zone: Some(Zone::Graveyard),
             filter: Some(TargetFilter::SelfRef),
+            constraint: None,
         }
         .is_payable_for_spell(&scenario.state, P0, src));
     }
@@ -3813,6 +3905,7 @@ mod tests {
             count: EXILE_COST_X,
             zone: Some(Zone::Graveyard),
             filter: Some(TargetFilter::Typed(TypedFilter::new(TypeFilter::Instant))),
+            constraint: None,
         };
 
         assert!(
@@ -3883,12 +3976,24 @@ mod tests {
             count,
             zone: Some(zone),
             filter: Some(filter),
+            constraint: None,
         };
         let creatures = TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature));
         let unrestricted_creatures = creatures.clone();
         let unrestricted = exile(2, Zone::Graveyard, creatures.clone());
         assert!(unrestricted.is_payable_for_replacement(state, P0, source));
-        assert!(!unrestricted.is_payable_for_activation(state, P0, source, Some(0)));
+        // CR 118.3 + CR 404.1: an unrestricted graveyard leg ("from a
+        // graveyard") reads every graveyard in the activation pipeline too;
+        // only "your graveyard" (a controller-scoped filter) is payer-only.
+        assert!(unrestricted.is_payable_for_activation(state, P0, source, Some(0)));
+        let own_graveyard_pair = exile(
+            2,
+            Zone::Graveyard,
+            TargetFilter::Typed(
+                TypedFilter::new(TypeFilter::Creature).controller(ControllerRef::You),
+            ),
+        );
+        assert!(!own_graveyard_pair.is_payable_for_activation(state, P0, source, Some(0)));
         assert!(!exile(3, Zone::Graveyard, creatures.clone())
             .is_payable_for_replacement(state, P0, source));
         assert!(!exile(1, Zone::Hand, creatures).is_payable_for_replacement(state, P0, source));
@@ -3921,8 +4026,8 @@ mod tests {
         }
         // CR 118.3 + CR 614.12a: the joint distinct-object gate must use the same
         // resolution population as the per-leg gate. Two creatures exist across
-        // all graveyards but only one in the payer's own, so the composite is
-        // payable for a replacement and not for an activation.
+        // all graveyards but only one in the payer's own; the unrestricted leg
+        // reads every graveyard, so the composite is payable in both pipelines.
         let split_composite = AbilityCost::Composite {
             costs: vec![
                 exile(2, Zone::Graveyard, unrestricted_creatures.clone()),
@@ -3932,11 +4037,11 @@ mod tests {
             ],
         };
         assert!(split_composite.is_payable_for_replacement(state, P0, source));
-        assert!(!split_composite.is_payable_for_activation(state, P0, source, Some(0)));
+        assert!(split_composite.is_payable_for_activation(state, P0, source, Some(0)));
 
-        // Two object legs force the joint distinct-object gate. Only the
-        // resolution population can fill the unrestricted leg from the other
-        // graveyard while the own-graveyard leg keeps the payer's card.
+        // Two object legs force the joint distinct-object gate. The unrestricted
+        // leg fills from the other graveyard while the own-board leg keeps the
+        // payer's creature, in both pipelines.
         let mut scenario = GameScenario::new();
         let source = scenario.add_creature(P0, "Joint Source", 2, 2).id();
         scenario.add_creature_to_graveyard(P0, "Payer Graveyard Creature", 2, 2);
@@ -3950,6 +4055,7 @@ mod tests {
                     count: 2,
                     zone: Some(Zone::Graveyard),
                     filter: Some(TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature))),
+                    constraint: None,
                 },
                 AbilityCost::ReturnToHand {
                     count: 1,
@@ -3963,8 +4069,8 @@ mod tests {
             "the joint gate must see every eligible graveyard during resolution"
         );
         assert!(
-            !joint.is_payable_for_activation(state, P0, source, Some(0)),
-            "activation keeps the payer-only population for the unrestricted leg"
+            joint.is_payable_for_activation(state, P0, source, Some(0)),
+            "activation sees every graveyard for the unrestricted leg"
         );
     }
 
@@ -4240,6 +4346,7 @@ mod tests {
             Zone::Hand,
             filter.as_ref(),
             1,
+            None,
         );
         assert!(
             eligible.contains(&green_two_drop),
@@ -4276,6 +4383,7 @@ mod tests {
                         },
                     ]),
             )),
+            constraint: None,
         };
 
         for idx in 0..4 {
@@ -4309,6 +4417,7 @@ mod tests {
                     ]),
             )),
             5,
+            None,
         );
         assert!(
             !eligible.contains(&uro),
@@ -4428,11 +4537,11 @@ mod dandan_read_sweep_tests {
         let creature = TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature));
 
         assert_eq!(
-            eligible_exile_cost_objects(&state, P1, source, None, Zone::Graveyard, None, 1),
+            eligible_exile_cost_objects(&state, P1, source, None, Zone::Graveyard, None, 1, None),
             vec![dead]
         );
         assert_eq!(
-            eligible_exile_cost_objects(&state, P1, source, None, Zone::Library, None, 1),
+            eligible_exile_cost_objects(&state, P1, source, None, Zone::Library, None, 1, None),
             vec![top]
         );
         assert_eq!(

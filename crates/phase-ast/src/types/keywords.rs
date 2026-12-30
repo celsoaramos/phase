@@ -5420,6 +5420,7 @@ pub mod test_helpers {
                 count: 4,
                 zone: Some(crate::types::zones::Zone::Graveyard),
                 filter: None,
+                constraint: None,
             }),
             Keyword::Typecycling {
                 cost: mc("{2}"),
@@ -7283,6 +7284,7 @@ mod tests {
                                 },
                             ]),
                     )),
+                    constraint: None,
                 },
             ],
         }));

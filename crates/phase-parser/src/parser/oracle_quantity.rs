@@ -48,10 +48,10 @@ use crate::types::ability::TurnWindow;
 use crate::types::ability::{
     AggregateFunction, AttackSubject, CardTypeSetSource, CombatHistoryScope, Comparator,
     ControllerRef, CountScope, CrewRelation, DamageChannel, DamageKindFilter, DevotionColors,
-    DieResultCount, DieRollSet, FilterProp, ObjectProperty, ObjectScope, PlayerFilter,
-    PlayerRelation, PlayerScope, PossessionAxis, PropertyAggregate, QuantityExpr, QuantityRef,
-    RoundingMode, TargetFilter, ThisWayCause, TrackedAnaphorSource, TypeFilter, TypedFilter,
-    VoteAgreement, ZoneRef,
+    DieResultCount, DieRollSet, FilterProp, HistoryWindow, ObjectProperty, ObjectScope,
+    PlayerFilter, PlayerRelation, PlayerScope, PossessionAxis, PropertyAggregate, QuantityExpr,
+    QuantityRef, RoundingMode, TargetFilter, ThisWayCause, TrackedAnaphorSource, TypeFilter,
+    TypedFilter, VoteAgreement, ZoneRef,
 };
 use crate::types::counter::CounterType;
 use crate::types::event_kinds::PlayerActionKind;
@@ -751,6 +751,7 @@ fn parse_quantity_ref_with_context_arms(text: &str, ctx: &mut ParseContext) -> O
                     min_sources: 1,
                     // This grammar names an opponent explicitly — keep `Opponent`.
                     relation: PlayerRelation::Opponent,
+                    window: crate::types::ability::HistoryWindow::ThisTurn,
                 },
             });
         }
@@ -1917,6 +1918,75 @@ fn parse_opponent_dealt_damage_clause(
     let (input, _) = opt(tag("your ")).parse(input)?;
     let (input, _) = alt((tag("opponents"), tag("opponent"))).parse(input)?;
     parse_dealt_damage_clause_tail(input)
+}
+
+/// CR 120.9 + CR 500.1: the subject form "each opponent [who was / that was]
+/// dealt <kind> damage this turn|this game [by <source>] <verb> …" — Gollum,
+/// Obsessed Stalker: "each opponent dealt combat damage this game by a creature
+/// named ~ loses life …". The window may also follow the source ("dealt combat
+/// damage by ~ this turn"). Leaves the remainder at the predicate verb.
+pub(crate) fn parse_each_opponent_dealt_damage_subject(
+    input: &str,
+) -> OracleResult<'_, PlayerFilter> {
+    let (input, _) = tag("each opponent ").parse(input)?;
+    let (input, _) = opt((alt((tag("who "), tag("that "))), tag("was "))).parse(input)?;
+    let (input, _) = tag("dealt ").parse(input)?;
+    let (input, kind) = alt((
+        value(DamageKindFilter::CombatOnly, tag("combat damage")),
+        value(DamageKindFilter::NoncombatOnly, tag("noncombat damage")),
+        value(DamageKindFilter::Any, tag("damage")),
+    ))
+    .parse(input)?;
+    let (input, leading_window) = opt(parse_history_window_suffix).parse(input)?;
+    let (input, source) = opt(parse_damage_source_before_predicate).parse(input)?;
+    let (input, trailing_window) = match leading_window {
+        Some(_) => (input, None),
+        None => opt(parse_history_window_suffix).parse(input)?,
+    };
+    let Some(window) = leading_window.or(trailing_window) else {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Tag,
+        )));
+    };
+    let (input, _) = tag(" ").parse(input)?;
+    Ok((
+        input,
+        PlayerFilter::OpponentDealtDamage {
+            kind,
+            source: source.map(Box::new),
+            min_sources: 1,
+            // The subject names an opponent explicitly.
+            relation: PlayerRelation::Opponent,
+            window,
+        },
+    ))
+}
+
+/// CR 500.1: " this turn" / " this game" — the history window of a look-back.
+fn parse_history_window_suffix(input: &str) -> OracleResult<'_, HistoryWindow> {
+    preceded(
+        tag(" "),
+        alt((
+            value(HistoryWindow::ThisTurn, tag("this turn")),
+            value(HistoryWindow::ThisGame, tag("this game")),
+        )),
+    )
+    .parse(input)
+}
+
+/// CR 120.9: " by <source>" ending where the subject's predicate begins; the
+/// source phrase goes through the shared `parse_target` building block.
+fn parse_damage_source_before_predicate(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (input, _) = tag(" by ").parse(input)?;
+    let (source, rest) = parse_target(input);
+    if matches!(source, TargetFilter::None) || rest.len() == input.len() {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Tag,
+        )));
+    }
+    Ok((rest, source))
 }
 
 /// Fork (MagicFinder) — CR 120.1 + CR 510.1: "player(s) who/that was/were
@@ -3528,6 +3598,59 @@ fn parse_those_cards_still_exiled(input: &str) -> OracleResult<'_, QuantityRef> 
     ))
 }
 
+/// CR 608.2c + CR 202.3: "of those cards that has/have the same <quality> as
+/// another card <verb> this way" (Vault 21: House Gambit — "For each of those
+/// cards that has the same mana value as another card revealed this way") —
+/// the members of the published set that share the quality with a DIFFERENT
+/// member. The reference is the same set; "another" excludes the compared card
+/// itself, so a lone card of its mana value does not count.
+fn parse_those_cards_sharing_quality_with_another(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = preceded(
+        tag::<_, _, OracleError<'_>>("of "),
+        nom_quantity::parse_bare_card_set_anaphor,
+    )
+    .parse(input)?;
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>(" that "),
+        alt((tag("has "), tag("have "))),
+        tag("the same "),
+    )
+        .parse(rest)?;
+    let (rest, quality) = crate::parser::oracle_target::parse_shared_quality(rest)?;
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>(" as another card "),
+        alt((
+            tag("revealed"),
+            tag("exiled"),
+            tag("milled"),
+            tag("discarded"),
+            tag("chosen"),
+        )),
+        tag(" this way"),
+    )
+        .parse(rest)?;
+    let reference = TargetFilter::Typed(TypedFilter::card().properties(vec![
+        FilterProp::InTrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0),
+        },
+        FilterProp::Another,
+    ]));
+    Ok((
+        rest,
+        QuantityRef::FilteredTrackedSetSize {
+            filter: Box::new(TargetFilter::Typed(TypedFilter::card().properties(vec![
+                FilterProp::SharesQuality {
+                    quality,
+                    reference: Some(Box::new(reference)),
+                    relation: crate::types::ability::SharedQualityRelation::Shares,
+                },
+            ]))),
+            caused_by: None,
+            destination: None,
+        },
+    ))
+}
+
 fn parse_filtered_destroyed_this_way(lower: &str) -> Option<QuantityRef> {
     match parse_destroyed_or_sacrificed_this_way_filter(lower)? {
         (Some(filter), cause) if filter_is_nontrivial_for_tracked_set(&filter) => {
@@ -4858,6 +4981,12 @@ fn parse_for_each_clause_with_they_controller(
         return Some(qty);
     }
 
+    if let Ok((_, qty)) =
+        all_consuming(parse_those_cards_sharing_quality_with_another).parse(lower.as_str())
+    {
+        return Some(qty);
+    }
+
     if let Ok((_, count)) = all_consuming(parse_die_result_count).parse(lower.as_str()) {
         return Some(QuantityRef::DieRollResults {
             count,
@@ -5149,6 +5278,7 @@ fn parse_for_each_clause_with_they_controller(
                 min_sources: 1,
                 // This grammar names an opponent explicitly — keep `Opponent`.
                 relation: PlayerRelation::Opponent,
+                window: crate::types::ability::HistoryWindow::ThisTurn,
             },
         });
     }
@@ -5160,6 +5290,7 @@ fn parse_for_each_clause_with_they_controller(
                 min_sources: 1,
                 // No opponent word: every player counts (CR 102.2).
                 relation: PlayerRelation::All,
+                window: crate::types::ability::HistoryWindow::ThisTurn,
             },
         });
     }
@@ -7004,6 +7135,7 @@ mod tests {
                         min_sources: 1,
                         // Opponent grammar — keep `Opponent`.
                         relation: PlayerRelation::Opponent,
+                        window: crate::types::ability::HistoryWindow::ThisTurn,
                     },
                 }),
                 "phrase {phrase:?} must consume as OpponentDealtDamage{{CombatOnly}}"
@@ -7031,6 +7163,7 @@ mod tests {
                         min_sources: 1,
                         // Opponent grammar — keep `Opponent`.
                         relation: PlayerRelation::Opponent,
+                        window: crate::types::ability::HistoryWindow::ThisTurn,
                     },
                 }),
                 "phrase {phrase:?} must consume as OpponentDealtDamage{{Any}}"
@@ -7054,6 +7187,7 @@ mod tests {
                         min_sources: 1,
                         // Opponent grammar — keep `Opponent`.
                         relation: PlayerRelation::Opponent,
+                        window: crate::types::ability::HistoryWindow::ThisTurn,
                     },
                 }),
                 "phrase {phrase:?} must consume as OpponentDealtDamage{{NoncombatOnly}}"
@@ -8224,6 +8358,7 @@ mod tests {
                         min_sources: 1,
                         // Opponent grammar — keep `Opponent`.
                         relation: PlayerRelation::Opponent,
+                        window: crate::types::ability::HistoryWindow::ThisTurn,
                     },
                 }
             }
@@ -8247,6 +8382,7 @@ mod tests {
                         min_sources: 1,
                         // Opponent grammar — keep `Opponent`.
                         relation: PlayerRelation::Opponent,
+                        window: crate::types::ability::HistoryWindow::ThisTurn,
                     },
                 }
             }
@@ -8282,6 +8418,7 @@ mod tests {
                             min_sources: 1,
                             // Opponent grammar — keep `Opponent`.
                             relation: PlayerRelation::Opponent,
+                            window: crate::types::ability::HistoryWindow::ThisTurn,
                         },
                     }
                 },
@@ -8320,6 +8457,7 @@ mod tests {
                     min_sources: 1,
                     // Opponent grammar — keep `Opponent`.
                     relation: PlayerRelation::Opponent,
+                    window: crate::types::ability::HistoryWindow::ThisTurn,
                 },
             }
         );
@@ -8343,6 +8481,7 @@ mod tests {
                     min_sources: 1,
                     // Opponent grammar — keep `Opponent`.
                     relation: PlayerRelation::Opponent,
+                    window: crate::types::ability::HistoryWindow::ThisTurn,
                 },
             }
         );
@@ -8367,6 +8506,7 @@ mod tests {
                         min_sources: 1,
                         // Opponent grammar — keep `Opponent`.
                         relation: PlayerRelation::Opponent,
+                        window: crate::types::ability::HistoryWindow::ThisTurn,
                     },
                 }),
                 "phrase {phrase:?} must parse to unfiltered OpponentDealtDamage"
@@ -10625,6 +10765,45 @@ mod tests {
                     metric: crate::types::ability::CastManaSpentMetric::Total
                 }
             })
+        );
+    }
+
+    /// CR 608.2c + CR 202.3: "for each of those cards that has the same mana
+    /// value as another card revealed this way" (Vault 21: House Gambit) counts
+    /// the published set's members sharing the quality with another member.
+    #[test]
+    fn for_each_of_those_cards_sharing_quality_with_another() {
+        let shared = |quality| {
+            Some(QuantityRef::FilteredTrackedSetSize {
+                filter: Box::new(TargetFilter::Typed(TypedFilter::card().properties(vec![
+                    FilterProp::SharesQuality {
+                        quality,
+                        reference: Some(Box::new(TargetFilter::Typed(
+                            TypedFilter::card().properties(vec![
+                                FilterProp::InTrackedSet {
+                                    id: crate::types::identifiers::TrackedSetId(0),
+                                },
+                                FilterProp::Another,
+                            ]),
+                        ))),
+                        relation: crate::types::ability::SharedQualityRelation::Shares,
+                    },
+                ]))),
+                caused_by: None,
+                destination: None,
+            })
+        };
+        assert_eq!(
+            parse_for_each_clause(
+                "of those cards that has the same mana value as another card revealed this way"
+            ),
+            shared(crate::types::ability::SharedQuality::ManaValue)
+        );
+        assert_eq!(
+            parse_for_each_clause(
+                "of those cards that have the same name as another card exiled this way"
+            ),
+            shared(crate::types::ability::SharedQuality::Name)
         );
     }
 

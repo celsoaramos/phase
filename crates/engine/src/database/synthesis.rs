@@ -823,6 +823,7 @@ pub fn synthesize_craft(face: &mut CardFace) {
                         count: 1,
                         zone: Some(Zone::Battlefield),
                         filter: Some(TargetFilter::SelfRef),
+                        constraint: None,
                     },
                     // CR 702.167a/b: "Exile [materials] from among permanents you
                     // control and/or cards in your graveyard."
@@ -2858,6 +2859,7 @@ pub(crate) fn scavenge_ability_for_keyword(keyword: &Keyword) -> Option<AbilityD
                 count: 1,
                 zone: Some(Zone::Graveyard),
                 filter: Some(TargetFilter::SelfRef),
+                constraint: None,
             },
         ],
     };
@@ -9978,6 +9980,7 @@ pub fn synthesize_suspend(face: &mut CardFace) {
                     count: 1,
                     zone: Some(Zone::Hand),
                     filter: Some(TargetFilter::SelfRef),
+                    constraint: None,
                 },
             ],
         };
@@ -10145,6 +10148,7 @@ pub(crate) fn build_plot_activation(
                 count: 1,
                 zone: Some(exile_zone),
                 filter: Some(TargetFilter::SelfRef),
+                constraint: None,
             },
         ],
     };
@@ -19350,6 +19354,7 @@ mod cumulative_upkeep_synthesis_tests {
             count: 1,
             zone: None,
             filter: None,
+            constraint: None,
         });
         assert_eq!(
             KeywordTriggerInstaller::triggers_for(&exile_kw).len(),
@@ -19368,6 +19373,7 @@ mod cumulative_upkeep_synthesis_tests {
                     count: 1,
                     zone: None,
                     filter: None,
+                    constraint: None,
                 },
             ],
         });
@@ -19385,6 +19391,7 @@ mod cumulative_upkeep_synthesis_tests {
                 count: 1,
                 zone: None,
                 filter: None,
+                constraint: None,
             }));
         synthesize_cumulative_upkeep(&mut face);
         assert!(
@@ -19704,6 +19711,7 @@ mod scavenge_synthesis_tests {
                         count: 1,
                         zone: Some(Zone::Graveyard),
                         filter: Some(TargetFilter::SelfRef),
+                        ..
                     }
                 ));
             }
@@ -20880,6 +20888,7 @@ mod plot_synthesis_tests {
                         count: 1,
                         zone: Some(Zone::Hand),
                         filter: Some(TargetFilter::SelfRef),
+                        ..
                     }
                 ));
             }
