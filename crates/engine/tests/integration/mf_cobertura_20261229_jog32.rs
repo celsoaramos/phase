@@ -1523,3 +1523,165 @@ fn necromantic_selection_returns_any_destroyed_creature_as_a_black_zombie() {
     assert_eq!(state.objects[&mine].zone, Zone::Graveyard);
     assert_eq!(state.objects[&spell].zone, Zone::Exile);
 }
+
+// ---------------------------------------------------------------------------
+// Invent (Invert // Invent) and Axgard Armory: "a X card and/or a Y card"
+// ---------------------------------------------------------------------------
+
+const INVENT: &str = "Search your library for an instant card and/or a sorcery card, reveal them, put them into your hand, then shuffle.";
+
+const AXGARD_ARMORY: &str = "This land enters tapped.\n\
+{T}: Add {W}.\n\
+{1}{R}{R}{W}, {T}, Sacrifice this land: Search your library for an Aura card and/or an Equipment card, reveal them, put them into your hand, then shuffle.";
+
+/// Answers the search prompt with `pick` (recording what it offered) and
+/// passes priority until the stack is empty.
+fn resolve_search_picking(runner: &mut GameRunner, pick: &[ObjectId]) -> Vec<ObjectId> {
+    let mut offered = Vec::new();
+    for _ in 0..40 {
+        if runner.state().stack.is_empty()
+            && matches!(runner.state().waiting_for, WaitingFor::Priority { .. })
+        {
+            break;
+        }
+        let action = match &runner.state().waiting_for {
+            WaitingFor::SearchChoice { cards, .. } => {
+                offered = cards.clone();
+                GameAction::SelectCards {
+                    cards: pick.to_vec(),
+                }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        act(runner, action);
+    }
+    offered
+}
+
+/// CR 701.23a + CR 701.23b: Invent finds an instant card and a sorcery card
+/// (one of each), offering neither a creature card nor a second card of a
+/// description already filled.
+#[test]
+fn invent_finds_an_instant_and_a_sorcery() {
+    let mut sc = GameScenario::new_n_player(3, 291);
+    sc.at_phase(Phase::PreCombatMain);
+    let invent = sc
+        .add_spell_to_hand_from_oracle(P0, "Invent", true, INVENT)
+        .id();
+    let instant = sc.add_spell_to_library_top(P0, "Instantaneo", true).id();
+    let sorcery = sc.add_spell_to_library_top(P0, "Feitico", false).id();
+    let creature = sc.add_creature_to_library_top(P0, "Criatura", 2, 2).id();
+    let mut runner = sc.build();
+    runner.state_mut().players[0].mana_pool.clear();
+    for unit in colorless(6) {
+        runner.state_mut().players[0].mana_pool.add(unit);
+    }
+    let card_id = runner.state().objects[&invent].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: invent,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let offered = resolve_search_picking(&mut runner, &[instant, sorcery]);
+    assert!(
+        offered.contains(&instant) && offered.contains(&sorcery),
+        "{offered:?}"
+    );
+    assert!(!offered.contains(&creature), "{offered:?}");
+    let state = runner.state();
+    assert_eq!(state.objects[&instant].zone, Zone::Hand);
+    assert_eq!(state.objects[&sorcery].zone, Zone::Hand);
+    assert_eq!(state.objects[&creature].zone, Zone::Library);
+}
+
+/// CR 701.23b: Axgard Armory may find only an Aura when P0 picks no
+/// Equipment; two Auras, two cards of one description, are refused.
+#[test]
+fn axgard_armory_finds_an_aura_and_or_an_equipment() {
+    let mut sc = GameScenario::new_n_player(3, 292);
+    sc.at_phase(Phase::PreCombatMain);
+    let armory = sc
+        .add_land(P0, "Axgard Armory")
+        .from_oracle_text(AXGARD_ARMORY)
+        .id();
+    let aura_a = sc
+        .add_enchantment_to_hand_from_oracle(P0, "Aura A", "Enchant creature")
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let aura_b = sc
+        .add_enchantment_to_hand_from_oracle(P0, "Aura B", "Enchant creature")
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let equipment = sc
+        .add_creature_to_library_top(P0, "Equipamento", 0, 0)
+        .as_artifact()
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let mut runner = sc.build();
+    // The two Auras start in the library, below the Equipment.
+    for aura in [aura_a, aura_b] {
+        let state = runner.state_mut();
+        state.players[0].hand.retain(|id| *id != aura);
+        state.objects.get_mut(&aura).unwrap().zone = Zone::Library;
+        state.players[0].library.push_back(aura);
+    }
+    runner.state_mut().objects.get_mut(&armory).unwrap().tapped = false;
+    for kind in [
+        ManaType::Red,
+        ManaType::Red,
+        ManaType::White,
+        ManaType::Colorless,
+    ] {
+        runner.state_mut().players[0].mana_pool.add(ManaUnit::new(
+            kind,
+            ObjectId(0),
+            false,
+            vec![],
+        ));
+    }
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: armory,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..20 {
+        if matches!(runner.state().waiting_for, WaitingFor::SearchChoice { .. }) {
+            break;
+        }
+        act(&mut runner, GameAction::PassPriority);
+    }
+    assert!(
+        runner
+            .act(GameAction::SelectCards {
+                cards: vec![aura_a, aura_b],
+            })
+            .is_err(),
+        "two Auras fill one description twice"
+    );
+    let offered = resolve_search_picking(&mut runner, &[aura_a]);
+    assert!(
+        offered.contains(&aura_a) && offered.contains(&aura_b),
+        "{offered:?}"
+    );
+    let state = runner.state();
+    assert_eq!(
+        state.objects[&aura_a].zone,
+        Zone::Hand,
+        "only the Aura is taken"
+    );
+    assert_eq!(state.objects[&aura_b].zone, Zone::Library);
+    assert_eq!(state.objects[&equipment].zone, Zone::Library, "none picked");
+    assert_eq!(
+        state.objects[&armory].zone,
+        Zone::Graveyard,
+        "sacrificed as a cost"
+    );
+}

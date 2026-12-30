@@ -8883,6 +8883,72 @@ fn its_a_black_zombie_names_the_chosen_returned_card() {
     );
 }
 
+/// CR 701.23a + CR 701.23b: "search your library for a X card and/or a Y card"
+/// finds up to one card of each description (Invent, Axgard Armory, Alpine
+/// Houndmaster), not one card matching either; a bare "creature and/or
+/// planeswalker cards" stays one description.
+#[test]
+fn search_for_a_card_of_each_and_or_description() {
+    use crate::types::ability::SearchSelectionConstraint;
+    for (name, text, types) in [
+        (
+            "Invent",
+            "Search your library for an instant card and/or a sorcery card, reveal them, put them into your hand, then shuffle.",
+            "Instant",
+        ),
+        (
+            "Alpine Houndmaster",
+            "When this creature enters, you may search your library for a card named Alpine Watchdog and/or a card named Igneous Cur, reveal them, put them into your hand, then shuffle.",
+            "Creature",
+        ),
+    ] {
+        let r = parse(text, name, &[], &[types], &[]);
+        assert!(r.parse_warnings.is_empty(), "{name}: {:?}", r.parse_warnings);
+        let def = r
+            .abilities
+            .first()
+            .map(|a| &*a.effect)
+            .or_else(|| r.triggers.first().and_then(|t| t.execute.as_deref()).map(|e| &*e.effect))
+            .expect("the search");
+        let Effect::SearchLibrary {
+            count: QuantityExpr::Fixed { value: 2 },
+            selection_constraint: SearchSelectionConstraint::MatchEachFilter { filters },
+            reveal: true,
+            ..
+        } = def
+        else {
+            panic!("{name}: expected one card of each description, got {def:?}");
+        };
+        assert_eq!(filters.len(), 2, "{name}");
+    }
+
+    let r = parse(
+        "−7: Search your library for up to two creature and/or planeswalker cards, put them onto the battlefield, then shuffle.",
+        "Samut, the Tested",
+        &[],
+        &["Planeswalker"],
+        &["Samut"],
+    );
+    let search = r
+        .abilities
+        .iter()
+        .find_map(|a| match &*a.effect {
+            effect @ Effect::SearchLibrary { .. } => Some(effect),
+            _ => None,
+        })
+        .expect("Samut's search");
+    assert!(
+        !matches!(
+            search,
+            Effect::SearchLibrary {
+                selection_constraint: SearchSelectionConstraint::MatchEachFilter { .. },
+                ..
+            }
+        ),
+        "a bare and/or type list is one description: {search:?}"
+    );
+}
+
 /// CR 608.2c (rules of English): after one card is chosen from a zone, a
 /// singular "it" names that card, but a plural "those cards" never does; it
 /// keeps reading the set the choice published.

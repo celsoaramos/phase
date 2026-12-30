@@ -611,6 +611,19 @@ fn parse_search_filter_with_extras(
         return filters;
     }
 
+    // CR 701.23a + CR 701.23b: "a X card and/or a Y card" names two cards, up
+    // to one matching each member, not one card matching either. Checked ahead
+    // of the disjunction split, which reads " and/or " as a one-card "or".
+    if let Some((left, right)) = split_article_led_and_or_pair(filter_region) {
+        let primary = parse_search_filter(left, ctx);
+        let extra = parse_search_filter(right, ctx);
+        if search_filter_has_meaningful_content(&primary)
+            && search_filter_has_meaningful_content(&extra)
+        {
+            return (primary, vec![extra]);
+        }
+    }
+
     // CR 701.23a: A disjunctive series ("a X card, a Y card, or a Z card")
     // describes ONE card matching any listed property — try the disjunction
     // split before the conjunction split so it isn't mis-classified as N separate
@@ -714,6 +727,29 @@ enum Conjunction {
     CommaAndAn,
     CommaBasic,
     CommaAndBasic,
+}
+
+/// Splits `"[a] X card and/or a Y card"` into its two members, each without its
+/// article (the caller has usually consumed the first one with "for a"). The
+/// second member must be article-led: a bare `"artifact and/or creature card"`
+/// describes one card and stays on the type-phrase path. A comma or a second
+/// `" and/or "` is an enumeration that the disjunction split owns, so it
+/// declines.
+fn split_article_led_and_or_pair(filter_region: &str) -> Option<(&str, &str)> {
+    fn article(input: &str) -> OracleResult<'_, &str> {
+        alt((tag("an "), tag("a "))).parse(input)
+    }
+    let region = filter_region.trim();
+    let (region, _) = opt(article).parse(region).ok()?;
+    let (after_left, left) = take_until::<_, _, OracleError<'_>>(" and/or ")
+        .parse(region)
+        .ok()?;
+    let (right, _) = (tag::<_, _, OracleError<'_>>(" and/or "), article)
+        .parse(after_left)
+        .ok()?;
+    // structural: not dispatch — an enumeration marker in either member.
+    let enumerates = |member: &str| member.contains(',') || member.contains(" and/or ");
+    (!enumerates(left) && !enumerates(right)).then_some((left, right))
 }
 
 /// Split a filter-region string (no action chain) on article/basic
