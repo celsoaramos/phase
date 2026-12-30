@@ -1494,3 +1494,83 @@ fn noble_quarry_does_not_lure_for_another_attacker() {
     validate_blockers_for_player(runner.state(), P1, &[])
         .expect("no requirement without Noble Quarry attacking");
 }
+
+// ---------------------------------------------------------------------------
+// Holy Avenger
+// ---------------------------------------------------------------------------
+
+const HOLY_AVENGER: &str = "Equipped creature has double strike.\nWhenever equipped creature deals combat damage, you may put an Aura card from your hand onto the battlefield attached to it.\nEquip {2}{W}";
+
+/// Three players. P0's equipped creature attacks P1 unblocked; the combat
+/// damage trigger puts the Aura from P0's hand onto the battlefield. Returns
+/// the Aura's zone and the object it is attached to, plus the equipped creature.
+fn holy_avenger_aura_host() -> (Zone, Option<AttachTarget>, ObjectId) {
+    let mut scenario = GameScenario::new_n_player(3, 54);
+    scenario.at_phase(Phase::PreCombatMain);
+    let avenger = scenario
+        .add_artifact_from_oracle(P0, "Holy Avenger", HOLY_AVENGER)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let equipped = scenario.add_creature(P0, "Avenger Bearer", 2, 2).id();
+    scenario.add_creature(P0, "Idle Bear", 2, 2);
+    scenario.add_creature(P2, "Far Bear", 2, 2);
+    let aura = scenario
+        .add_enchantment_to_hand_from_oracle(
+            P0,
+            "Plain Blessing",
+            "Enchant creature\nEnchanted creature gets +1/+1.",
+        )
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let mut runner = scenario.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), avenger, equipped);
+    engine::game::layers::flush_layers(runner.state_mut());
+    for _ in 0..32 {
+        match &runner.state().waiting_for {
+            WaitingFor::DeclareAttackers { .. } => break,
+            _ => runner
+                .act(GameAction::PassPriority)
+                .expect("pass to attacks"),
+        };
+    }
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![(equipped, AttackTarget::Player(P1))],
+            bands: vec![],
+        })
+        .expect("declare attackers");
+    for _ in 0..64 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::EffectZoneChoice { cards, .. } if cards.contains(&aura) => {
+                GameAction::SelectCards { cards: vec![aura] }
+            }
+            WaitingFor::Priority { .. }
+                if runner.state().objects[&aura].zone == Zone::Hand
+                    || !runner.state().stack.is_empty() =>
+            {
+                GameAction::PassPriority
+            }
+            _ => break,
+        };
+        if runner.act(action).is_err() {
+            break;
+        }
+    }
+    let aura_obj = &runner.state().objects[&aura];
+    (aura_obj.zone, aura_obj.attached_to, equipped)
+}
+
+/// CR 303.4f + CR 608.2k: the Aura enters attached to the equipped creature that
+/// dealt the combat damage ("attached to it"), not unattached.
+#[test]
+fn holy_avenger_puts_the_aura_onto_the_equipped_creature() {
+    let (zone, host, equipped) = holy_avenger_aura_host();
+    assert_eq!(zone, Zone::Battlefield);
+    assert_eq!(host, Some(AttachTarget::Object(equipped)));
+}

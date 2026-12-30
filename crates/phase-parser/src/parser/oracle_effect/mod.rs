@@ -77556,10 +77556,25 @@ fn try_parse_put_zone_change_parts(
                 .flatten()
                 .and_then(|host| match host {
                     PutAttachHostWord::SelfReference => Some(TargetFilter::SelfRef),
-                    PutAttachHostWord::Pronoun => ctx.iterated_member_ref.clone().or_else(|| {
-                        (ctx.object_pronoun_ref == Some(TargetFilter::SelfRef))
-                            .then_some(TargetFilter::SelfRef)
-                    }),
+                    PutAttachHostWord::Pronoun => {
+                        ctx.iterated_member_ref
+                            .clone()
+                            .or_else(|| match &ctx.object_pronoun_ref {
+                                Some(TargetFilter::SelfRef) => Some(TargetFilter::SelfRef),
+                                // CR 603.2 + CR 608.2k: in a trigger of an equipped/enchanted
+                                // creature whose condition names no other object, "it" is
+                                // that creature, the object whose event triggered the ability
+                                // (Holy Avenger: "Whenever equipped creature deals combat
+                                // damage, you may put an Aura card from your hand onto the
+                                // battlefield attached to it").
+                                None if ctx.in_trigger
+                                    && ctx.subject == Some(TargetFilter::AttachedTo) =>
+                                {
+                                    Some(TargetFilter::TriggeringSource)
+                                }
+                                _ => None,
+                            })
+                    }
                 });
             // CR 303.4: "that could enchant it" names the put's host; with no
             // host to read it against, the restriction cannot be kept, so the

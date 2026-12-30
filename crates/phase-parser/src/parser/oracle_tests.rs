@@ -5257,6 +5257,45 @@ fn noble_quarry_lure_covers_itself_or_the_enchanted_creature() {
     );
 }
 
+/// CR 603.2 + CR 608.2k: Holy Avenger — "attached to it" in an equipped
+/// creature's combat damage trigger names that creature (the triggering
+/// source); control: Academy Researchers' "attached to this creature" stays the
+/// source itself.
+#[test]
+fn put_aura_attached_to_it_in_equipped_creature_trigger_binds_the_trigger_source() {
+    use crate::types::ability::TargetFilter;
+    let attach_host = |oracle: &str, name: &str, types: &[&str], subtypes: &[&str]| {
+        let r = parse(oracle, name, &[], types, subtypes);
+        let execute = r
+            .triggers
+            .iter()
+            .find_map(|t| t.execute.as_ref())
+            .expect("trigger body");
+        match execute.sub_ability.as_deref().map(|s| &*s.effect) {
+            Some(Effect::Attach { target, .. }) => Some(target.clone()),
+            _ => None,
+        }
+    };
+    assert_eq!(
+        attach_host(
+            "Equipped creature has double strike.\nWhenever equipped creature deals combat damage, you may put an Aura card from your hand onto the battlefield attached to it.\nEquip {2}{W}",
+            "Holy Avenger",
+            &["Artifact"],
+            &["Equipment"],
+        ),
+        Some(TargetFilter::TriggeringSource)
+    );
+    assert_eq!(
+        attach_host(
+            "When this creature enters, you may put an Aura card from your hand onto the battlefield attached to this creature.",
+            "Academy Researchers",
+            &["Creature"],
+            &["Human", "Wizard"],
+        ),
+        Some(TargetFilter::SelfRef)
+    );
+}
+
 /// CR 509.1c: Talruum Piper — "All creatures with flying able to block ~ do so"
 /// is a filtered permanent lure: only fliers are compelled to block, so it must
 /// lower to `MustBeBlockedByAll { blockers: Some(<creatures with flying>) }`
