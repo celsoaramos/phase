@@ -4905,6 +4905,15 @@ pub(crate) fn castable_from_current_zone(
             variant_override,
         )
         .is_some()
+        // CR 601.3 + CR 118.9: a free-cast permission that names the top of the
+        // library ("cast a spell from your hand or the top of your library without
+        // paying its mana cost") itself allows casting that card from there.
+        || (obj.zone == Zone::Library
+            && matches!(
+                variant_override,
+                Some(CastingVariant::HandPermission { source, .. })
+                    if cast_free_permission_from_source(state, player, obj, source).is_some()
+            ))
         )
 }
 
@@ -9566,6 +9575,12 @@ fn cast_free_origin_admits_object(
     }
     match origin {
         CastFreeOrigin::Hand => obj.zone == Zone::Hand,
+        // CR 401.2 + CR 601.3: the hand, or the card currently on top of the
+        // caster's own library.
+        CastFreeOrigin::HandOrLibraryTop => {
+            obj.zone == Zone::Hand
+                || (obj.zone == Zone::Library && state.library_of(player).front() == Some(&obj.id))
+        }
         CastFreeOrigin::DefaultCastPermission => match obj.zone {
             Zone::Hand => true,
             Zone::Command => {
@@ -22543,10 +22558,11 @@ pub fn handle_cast_spell_for_free_with_payment_mode(
             "Object {object_id:?} does not match card_id {card_id:?}"
         )));
     }
-    // CR 601.2b: Spell must be in the caster's hand.
-    if obj.zone != Zone::Hand || obj.owner != player {
+    // CR 601.2b + CR 601.3: the spell is the caster's own card; which zone it
+    // may come from is the named permission's origin, checked below.
+    if obj.owner != player {
         return Err(EngineError::ActionNotAllowed(
-            "CastSpellForFree requires a hand card owned by the caster".to_string(),
+            "CastSpellForFree requires a card owned by the caster".to_string(),
         ));
     }
     // CR 601.2b + CR 400.7: The named granting source's permission must be
@@ -26920,7 +26936,10 @@ pub fn hand_cast_free_candidates_with_probe(
     let Some(player_data) = state.players.iter().find(|p| p.id == player) else {
         return out;
     };
-    for &hand_id in &player_data.hand {
+    // CR 401.2 + CR 601.3: an origin that names the top of the library reaches
+    // that card too; `cast_free_origin_admits_object` decides per permission.
+    let library_top = state.library_of(player).front().copied();
+    for hand_id in player_data.hand.iter().copied().chain(library_top) {
         for (src_id, filter, frequency, origin) in &sources {
             let Some(obj) = state.objects.get(&hand_id) else {
                 continue;

@@ -157,3 +157,102 @@ fn faerie_artisans_keeps_only_its_newest_copy() {
     assert_eq!(state.objects[&second].zone, Zone::Battlefield);
 }
 
+// ---------------------------------------------------------------------------
+// One with the Multiverse
+// ---------------------------------------------------------------------------
+
+const ONE_WITH_THE_MULTIVERSE: &str = "You may look at the top card of your library any time.\nYou may play lands and cast spells from the top of your library.\nOnce during each of your turns, you may cast a spell from your hand or the top of your library without paying its mana cost.";
+
+fn free_casts(state: &GameState) -> Vec<(ObjectId, ObjectId)> {
+    engine::ai_support::legal_actions(state)
+        .into_iter()
+        .filter_map(|action| match action {
+            GameAction::CastSpellForFree {
+                object_id,
+                source_id,
+                ..
+            } => Some((object_id, source_id)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// CR 601.3 + CR 401.2 + CR 118.9: once during each of its controller's turns,
+/// the spell on top of their library (as well as one in hand) may be cast
+/// without paying its mana cost; the second free cast of the turn is refused,
+/// and a card beneath the top is never reached.
+#[test]
+fn one_with_the_multiverse_casts_the_library_top_free_once_per_turn() {
+    let mut sc = GameScenario::new_n_player(3, 4102);
+    sc.at_phase(Phase::PreCombatMain);
+    let multiverse = sc
+        .add_enchantment_from_oracle(P0, "One with the Multiverse", ONE_WITH_THE_MULTIVERSE)
+        .id();
+    let below = sc
+        .add_spell_to_library_top(P0, "Feitico de Baixo", false)
+        .with_mana_cost(ManaCost::generic(9))
+        .from_oracle_text("You gain 5 life.")
+        .id();
+    let top = sc
+        .add_spell_to_library_top(P0, "Feitico do Topo", false)
+        .with_mana_cost(ManaCost::generic(9))
+        .from_oracle_text("You gain 3 life.")
+        .id();
+    let held = sc
+        .add_spell_to_hand(P0, "Feitico da Mao", false)
+        .with_mana_cost(ManaCost::generic(9))
+        .from_oracle_text("You gain 7 life.")
+        .id();
+    let mut runner = sc.build();
+    let life = runner.state().players[0].life;
+
+    let offers = free_casts(runner.state());
+    assert!(
+        offers.contains(&(top, multiverse)),
+        "the library top is offered: {offers:?}"
+    );
+    assert!(
+        offers.contains(&(held, multiverse)),
+        "the hand card is offered: {offers:?}"
+    );
+    assert!(
+        !offers.iter().any(|(id, _)| *id == below),
+        "a card beneath the top is not offered"
+    );
+
+    let card_id = runner.state().objects[&top].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpellForFree {
+            object_id: top,
+            card_id,
+            source_id: multiverse,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    resolve_stack(&mut runner);
+    let state = runner.state();
+    assert_eq!(
+        state.players[0].life,
+        life + 3,
+        "the free library spell resolves"
+    );
+    assert_eq!(state.objects[&top].zone, Zone::Graveyard);
+
+    // Control: the once-per-turn slot is spent, so neither the hand card nor the
+    // new library top is free any more.
+    assert!(free_casts(state).is_empty(), "{:?}", free_casts(state));
+    let card_id = state.objects[&held].card_id;
+    assert!(runner
+        .act(GameAction::CastSpellForFree {
+            object_id: held,
+            card_id,
+            source_id: multiverse,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .is_err());
+    assert_eq!(
+        runner.state().players[1].life,
+        runner.state().players[2].life
+    );
+}
