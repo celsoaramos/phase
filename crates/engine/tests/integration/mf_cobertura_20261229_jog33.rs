@@ -719,6 +719,62 @@ fn become_the_pilot_steals_and_is_unblockable_except_against_its_owner() {
 }
 
 // ---------------------------------------------------------------------------
+// The War Doctor
+// ---------------------------------------------------------------------------
+
+const THE_WAR_DOCTOR: &str = "Whenever one or more other permanents phase out and whenever one or more other cards are put into exile from anywhere, put a time counter on The War Doctor.\n\
+Whenever The War Doctor attacks, it deals damage equal to the number of time counters on it to any target. If a creature dealt damage this way would die this turn, exile it instead.";
+
+/// CR 122.1 + CR 614.6: a card exiled from a graveyard adds a time counter
+/// (2 → 3); on attack the Doctor deals 3 damage to P2's 3/3, which is exiled
+/// instead of dying — and that exile adds one more counter.
+#[test]
+fn the_war_doctor_counts_exiles_and_exiles_what_its_attack_kills() {
+    use engine::types::counter::CounterType;
+    let mut sc = GameScenario::new_n_player(3, 401);
+    sc.at_phase(Phase::PreCombatMain);
+    let doctor = sc
+        .add_creature_from_oracle(P0, "The War Doctor", 3, 5, THE_WAR_DOCTOR)
+        .id();
+    sc.with_counter(doctor, CounterType::Time, 2);
+    let victim = sc.add_creature(P2, "Vitima", 3, 3).id();
+    let corpse = sc.add_creature_to_graveyard(P1, "Cadaver", 1, 1).id();
+    let exile = sc
+        .add_spell_to_hand_from_oracle(P0, "Banir", true, "Exile target card from a graveyard.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    cast(&mut runner, exile, vec![TargetRef::Object(corpse)]);
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    let time = |runner: &GameRunner| {
+        runner.state().objects[&doctor]
+            .counters
+            .get(&CounterType::Time)
+            .copied()
+            .unwrap_or_default()
+    };
+    assert_eq!(time(&runner), 3, "the exiled card adds a counter");
+    drive(
+        &mut runner,
+        &[(doctor, AttackTarget::Player(P1))],
+        |_, waiting| match waiting {
+            WaitingFor::TriggerTargetSelection { .. } => Some(GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(victim)),
+            }),
+            _ => None,
+        },
+        |state| state.phase == Phase::PostCombatMain,
+    );
+    assert_eq!(
+        runner.state().objects[&victim].zone,
+        Zone::Exile,
+        "exiled instead"
+    );
+    assert_eq!(time(&runner), 4, "its exile adds one more");
+    assert_eq!(runner.state().players[1].life, 17);
+}
+
+// ---------------------------------------------------------------------------
 // Blue Mage's Cane
 // ---------------------------------------------------------------------------
 
