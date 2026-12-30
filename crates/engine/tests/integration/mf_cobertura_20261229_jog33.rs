@@ -1696,6 +1696,48 @@ fn prophetic_bolt_deals_four_and_keeps_one_of_four() {
 }
 
 // ---------------------------------------------------------------------------
+// Ulasht, the Hate Seed
+// ---------------------------------------------------------------------------
+
+const ULASHT: &str = "Ulasht enters with a +1/+1 counter on it for each other red creature you control and a +1/+1 counter on it for each other green creature you control.\n\
+{1}, Remove a +1/+1 counter from Ulasht: Choose one —\n\
+• Ulasht deals 1 damage to target creature.\n\
+• Create a 1/1 green Saproling creature token.";
+
+/// CR 614.1c + CR 122.6: a red-and-green creature counts twice, a red one
+/// once, an opponent's red creature not at all: three counters.
+#[test]
+fn ulasht_enters_with_a_counter_per_other_red_and_per_other_green_creature() {
+    use engine::types::counter::CounterType;
+    use engine::types::mana::ManaColor;
+    let mut sc = GameScenario::new_n_player(3, 551);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature(P0, "Gruul", 2, 2)
+        .with_color(vec![ManaColor::Red, ManaColor::Green]);
+    sc.add_creature(P0, "Rubro", 2, 2)
+        .with_color(vec![ManaColor::Red]);
+    sc.add_creature(P1, "Rubro de P1", 2, 2)
+        .with_color(vec![ManaColor::Red]);
+    let ulasht = sc
+        .add_creature_to_hand_from_oracle(P0, "Ulasht, the Hate Seed", 0, 0, ULASHT)
+        .with_mana_cost(ManaCost::zero())
+        .with_color(vec![ManaColor::Red, ManaColor::Green])
+        .id();
+    let mut runner = sc.build();
+    cast(&mut runner, ulasht, Vec::new());
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    let state = runner.state();
+    assert_eq!(state.objects[&ulasht].zone, Zone::Battlefield);
+    assert_eq!(
+        state.objects[&ulasht]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied(),
+        Some(3)
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
