@@ -449,3 +449,78 @@ fn blue_mages_cane_casts_a_copy_of_the_defenders_instant_for_three() {
         "the copy was cast for {{3}}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Wondrous Crucible
+// ---------------------------------------------------------------------------
+
+const WONDROUS_CRUCIBLE: &str = "Permanents you control have ward {2}.\n\
+At the beginning of your end step, mill two cards, then exile a nonland card at random from your graveyard. Copy it. You may cast the copy without paying its mana cost. (A copy of a permanent spell becomes a token.)";
+
+/// CR 701.17a + CR 707.12 + CR 702.21a: at P0's end step the Crucible mills two (a land
+/// and a sorcery), exiles the only nonland card, and P0 casts a copy of it
+/// free; P0's permanents have ward {2}.
+#[test]
+fn wondrous_crucible_mills_exiles_a_nonland_card_and_casts_a_copy_free() {
+    use engine::types::keywords::Keyword;
+    let mut sc = GameScenario::new_n_player(3, 841);
+    sc.at_phase(Phase::PreCombatMain);
+    let crucible = sc
+        .add_artifact_from_oracle(P0, "Wondrous Crucible", WONDROUS_CRUCIBLE)
+        .id();
+    let bear = sc.add_creature(P0, "Urso", 2, 2).id();
+    let sorcery = sc
+        .add_spell_to_library_top(P0, "Vida", false)
+        .from_oracle_text("You gain 5 life.")
+        .with_mana_cost(ManaCost::generic(4))
+        .id();
+    let land = sc.add_land_to_library_top(P0, "Terra").id();
+    let mut runner = sc.build();
+    // CR 613.1f: the ward grant is a layer 6 effect; read the board after the
+    // layers are applied.
+    {
+        let state = runner.state_mut();
+        state.layers_dirty.mark_full();
+        engine::game::layers::evaluate_layers(state);
+    }
+    {
+        let state = runner.state();
+        for id in [crucible, bear] {
+            assert!(
+                state.objects[&id]
+                    .keywords
+                    .iter()
+                    .any(|k| matches!(k, Keyword::Ward(_))),
+                "{:?}",
+                state.objects[&id].keywords
+            );
+        }
+    }
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                Some(GameAction::DecideOptionalEffect { accept: true })
+            }
+            WaitingFor::CastOffer { .. } => accept_cast_offer(waiting),
+            // CR 707.12a: the copy of the exiled card is the one copy offered.
+            WaitingFor::ChooseFromZoneChoice { cards, .. } => {
+                assert_eq!(cards, &vec![sorcery], "only the exiled card is copied");
+                Some(GameAction::SelectCards {
+                    cards: cards.clone(),
+                })
+            }
+            _ => None,
+        },
+        |state| state.active_player != P0 || state.phase == Phase::Cleanup,
+    );
+    let state = runner.state();
+    assert_eq!(state.objects[&land].zone, Zone::Graveyard, "milled");
+    assert_eq!(
+        state.objects[&sorcery].zone,
+        Zone::Exile,
+        "the only nonland card"
+    );
+    assert_eq!(state.players[0].life, 25, "the free copy resolved");
+}

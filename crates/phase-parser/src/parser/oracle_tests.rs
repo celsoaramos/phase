@@ -8949,6 +8949,38 @@ fn search_for_a_card_of_each_and_or_description() {
     );
 }
 
+/// CR 608.2c + CR 707.12: "Copy it." right after an exile that follows a mill
+/// copies only the exiled card (Wondrous Crucible), while "Copy those cards."
+/// after two exiles copies every card those exiles moved (Spelltwine).
+#[test]
+fn card_copy_after_exile_narrows_only_past_another_producer() {
+    let copy_target = |text: &str| {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let copy = find_in_chain(&def, &|effect| {
+            matches!(effect, Effect::CastCopyOfCard { .. })
+        })
+        .expect("the copy");
+        let Effect::CastCopyOfCard { target, .. } = &*copy.effect else {
+            unreachable!()
+        };
+        target.clone()
+    };
+    assert_eq!(
+        copy_target(
+            "Mill two cards, then exile a nonland card at random from your graveyard. Copy it. You may cast the copy without paying its mana cost."
+        ),
+        crate::parser::oracle_target::exiled_caused_tracked_set()
+    );
+    assert_eq!(
+        copy_target(
+            "Exile target instant or sorcery card from your graveyard and target instant or sorcery card from an opponent's graveyard. Copy those cards. Cast the copies if able without paying their mana costs."
+        ),
+        TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0)
+        }
+    );
+}
+
 /// CR 608.2c (rules of English): after one card is chosen from a zone, a
 /// singular "it" names that card, but a plural "those cards" never does; it
 /// keeps reading the set the choice published.
