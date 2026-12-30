@@ -6901,6 +6901,10 @@ fn mana_payment_actions(
             ConvokeMode::Waterbend => crate::game::casting::waterbend_taps_remaining(state, player),
             ConvokeMode::Convoke | ConvokeMode::Improvise | ConvokeMode::Delve => 0,
         };
+        // CR 702.51a + CR 702.126a: no tap past the mana the cost asks for.
+        let pays =
+            |mana_type| crate::game::casting::convoke_tap_has_mana_to_pay(state, player, mana_type);
+        let generic_left = pays(crate::types::mana::ManaType::Colorless);
         for &obj_id in &state.battlefield {
             let Some(obj) = state.objects.get(&obj_id) else {
                 continue;
@@ -6937,7 +6941,7 @@ fn mana_payment_actions(
                         obj,
                         player,
                         ConvokeMode::Improvise,
-                    ) =>
+                    ) && generic_left =>
                 {
                     // CR 702.126a: Improvise pays generic mana — always colorless.
                     actions.push(candidate(
@@ -6958,20 +6962,25 @@ fn mana_payment_actions(
                     ) =>
                 {
                     // CR 702.51a: Colorless (for generic) always available
-                    actions.push(candidate(
-                        GameAction::TapForConvoke {
-                            object_id: obj_id,
-                            mana_type: crate::types::mana::ManaType::Colorless,
-                        },
-                        TacticalClass::Mana,
-                        Some(player),
-                    ));
+                    if generic_left {
+                        actions.push(candidate(
+                            GameAction::TapForConvoke {
+                                object_id: obj_id,
+                                mana_type: crate::types::mana::ManaType::Colorless,
+                            },
+                            TacticalClass::Mana,
+                            Some(player),
+                        ));
+                    }
                     // CR 702.51a: one colored tap per color the creature has — but only
                     // colors the cost can actually use. A colored convoke marker pays only a
                     // matching colored pip, so a color absent from the cost is a wasted tap.
                     // `contributes_to` covers hybrid/Phyrexian/two-brid pips. When the cost is
                     // unavailable, offer every color rather than risk pruning a useful option.
                     for color in &obj.color {
+                        if !pays(mana_sources::mana_color_to_type(color)) {
+                            continue;
+                        }
                         if let Some(shards) = convoke_cost_shards {
                             if !shards.iter().any(|shard| shard.contributes_to(*color)) {
                                 continue;

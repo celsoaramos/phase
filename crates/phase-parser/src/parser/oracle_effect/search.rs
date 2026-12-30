@@ -3145,6 +3145,24 @@ pub(super) fn parse_search_delivery_destination(full_lower: &str) -> Option<Zone
         .or_else(|| parse_stated_search_destination(full_lower))
 }
 
+/// CR 608.2d: the second zone of a delivery stated as a choice — "put it into your
+/// hand or graveyard" (Dark Tutor, Dina's Guidance).
+pub(super) fn parse_search_or_destination(full_lower: &str) -> Option<Zone> {
+    nom_primitives::scan_at_word_boundaries(search_sentence(full_lower), |i| {
+        let (i, _) = (
+            tag("into "),
+            alt((tag("your "), tag("their "), tag("its owner's "))),
+            tag("hand or "),
+            opt((
+                tag("into "),
+                alt((tag("your "), tag("their "), tag("its owner's "))),
+            )),
+        )
+            .parse(i)?;
+        value(Zone::Graveyard, tag::<_, _, OracleError<'_>>("graveyard")).parse(i)
+    })
+}
+
 /// The sentence of `full_lower` that holds its first "search" instruction.
 fn search_sentence(full_lower: &str) -> &str {
     let Some((offset, _, _)) =

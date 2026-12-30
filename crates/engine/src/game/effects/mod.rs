@@ -13579,6 +13579,7 @@ fn effect_fields_read_filter_population(
                     EachDamageRecipient::OtherBatchSource { source_filters } => {
                         source_filters.iter().any(|filter| has_filter(filter))
                     }
+                    EachDamageRecipient::Players(players) => has_player(players),
                     EachDamageRecipient::EachController => false,
                 }
         }
@@ -35190,6 +35191,9 @@ fn resolve_chain_body(
             // CR 608.2c + CR 109.5: "for each opponent, <instruction about that
             // opponent>" binds each repetition's player as the scoped player.
             let iterated_players = iterated_player_members(state, ability, effective);
+            // Set by the filtered "exiled this way" arm when each repetition
+            // names its own member ("on that card").
+            let mut member_replaces_inherited_objects = false;
             let iter_tracked_members: Vec<ObjectId> = match &ability.repeat_for {
                 _ if target_occurrence_members.is_some() => Vec::new(),
                 // CR 707.10 + CR 608.2b + CR 608.2c: iterate the parent slot's legal
@@ -35290,6 +35294,18 @@ fn resolve_chain_body(
                 }) if effect_refs_parent_target(&effective.effect)
                     || token_owner_reads_parent_object(&effective.effect) =>
                 {
+                    // CR 608.2c: "For each nonland card exiled this way, put … on
+                    // that card. If it doesn't have suspend, it gains suspend."
+                    // (The Parting of the Ways) — "that card" is the i-th member
+                    // alone, not every card the exile forwarded, and a following
+                    // sentence that reads "it" is part of the same repetition.
+                    if effect_refs_parent_target(&effective.effect) {
+                        member_replaces_inherited_objects = true;
+                        member_driven = effective
+                            .sub_ability
+                            .as_deref()
+                            .is_some_and(|sub| effect_refs_parent_target(&sub.effect));
+                    }
                     crate::game::quantity::filtered_tracked_set_member_ids(
                         state,
                         filter,
@@ -35359,6 +35375,28 @@ fn resolve_chain_body(
                 _ => Vec::new(),
             };
 
+            // CR 608.2c: the forwarded population is the loop's member list, so
+            // each repetition's parent target is its member only.
+            let stamped_members;
+            let effective = if member_replaces_inherited_objects
+                && effective.context.parent_target_iteration_members.is_none()
+            {
+                let mut stamped = effective.clone();
+                stamped.context.parent_target_iteration_members = Some(
+                    effective
+                        .targets
+                        .iter()
+                        .filter_map(|target| match target {
+                            TargetRef::Object(id) => Some(*id),
+                            TargetRef::Player(_) => None,
+                        })
+                        .collect(),
+                );
+                stamped_members = stamped;
+                &stamped_members
+            } else {
+                effective
+            };
             // CR 608.2c: a per-member unless loop's independent tail reads the
             // loop's own set, whichever later publication shadows "the latest".
             let pinned_tail;

@@ -752,6 +752,7 @@ fn resolution_choice_cardinality(
     ability: &ResolvedAbility,
     eligible_count: usize,
     up_to: bool,
+    from_public_tracked_set: bool,
 ) -> (usize, usize, bool) {
     // CR 609.3: a mandatory, rider-free hand pick resolves its count against
     // the hand's own population, so a short hand takes what exists instead of
@@ -777,7 +778,13 @@ fn resolution_choice_cardinality(
     let Some(spec) = ability.multi_target.as_ref() else {
         // CR 608.2d: the singular return from a settled instruction result
         // requires choosing one card when a legal card is available.
-        let min_count = usize::from(ability.reads_return_result.is_some() && !up_to);
+        // CR 400.2 + CR 608.2c: so does a singular pick from the cards an
+        // earlier instruction put into a public zone ("put a land card from
+        // among the milled cards into your hand" — Patient Naturalist, Free
+        // the Fae): every player sees that set, so a qualifying card is taken
+        // whenever one is there.
+        let settled = ability.reads_return_result.is_some() || from_public_tracked_set;
+        let min_count = usize::from(settled && !up_to);
         return (1, min_count, up_to);
     };
 
@@ -2372,8 +2379,17 @@ pub(super) fn resolve_with_arrivals(
         // the source zone supplies zero eligible cards.
         publish_finalized_owner_library_subjects(state, ability, &[]);
 
-        let (choice_count, min_count, choice_up_to) =
-            resolution_choice_cardinality(state, ability, eligible.len(), up_to);
+        let from_public_tracked_set = matches!(
+            target_filter,
+            TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. }
+        ) && scan_zone.is_public();
+        let (choice_count, min_count, choice_up_to) = resolution_choice_cardinality(
+            state,
+            ability,
+            eligible.len(),
+            up_to,
+            from_public_tracked_set,
+        );
 
         // CR 115.6 + CR 107.3: an exact-X zone choice with X = 0 affects no
         // cards and must complete without surfacing a one-card choice (Shigeki,

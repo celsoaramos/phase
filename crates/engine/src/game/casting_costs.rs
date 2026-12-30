@@ -22094,6 +22094,35 @@ fn auto_tap_mana_sources_inner(
     if requirements.needs.is_empty() && requirements.generic_units == 0 {
         return;
     }
+    // Heuristic (no CR): the permanent whose ability is being paid for, and what the spell
+    // targets, pay only when nothing else can. The sort key says so for colored needs, but the
+    // generic walk ranks rows by its own class: Mutavault's "{1}: becomes a 2/2 creature" was
+    // paid with Mutavault's own colorless row, tapped, with a Plains free. Plan without them
+    // first, and keep that plan when it covers the cost.
+    let is_held = |option: &ManaSourceOption| {
+        deprioritize_source == Some(option.object_id) || payment_targets.contains(&option.object_id)
+    };
+    let sparing_plan = available
+        .iter()
+        .any(is_held)
+        .then(|| {
+            let spared: Vec<ManaSourceOption> = available
+                .iter()
+                .filter(|option| !is_held(option))
+                .cloned()
+                .collect();
+            choose_auto_tap_plan(
+                state,
+                &snapshot.mana_trigger_sources,
+                &spared,
+                &requirements,
+                effective_ctx,
+                row_policy,
+                floating_mana,
+                output_projection,
+            )
+        })
+        .filter(|(plan, _)| plan.covers_cost);
     // The row policy is decided once for the whole payment and inherited by every
     // nested mana sub-cost payment, so sibling sub-costs are funded under the plan
     // that was verified for them together.
@@ -22105,11 +22134,12 @@ fn auto_tap_mana_sources_inner(
             ..
         },
         nested_row_policy,
-    ) = residual_plans
-        .into_inner()
-        .into_iter()
-        .find(|(chosen, _)| *chosen == residual)
-        .map(|(_, plan)| {
+    ) = sparing_plan
+        .or_else(|| {
+            let (_, plan) = residual_plans
+                .into_inner()
+                .into_iter()
+                .find(|(chosen, _)| *chosen == residual)?;
             #[cfg(test)]
             PHASE_ONE_RESIDUAL_PLAN_WORK.with_borrow_mut(|counts| {
                 if let (Some(counts), Some(invocation)) = (counts, invocation) {
@@ -22121,7 +22151,7 @@ fn auto_tap_mana_sources_inner(
                     ));
                 }
             });
-            plan
+            Some(plan)
         })
         .unwrap_or_else(|| {
             let plan = choose_auto_tap_plan(

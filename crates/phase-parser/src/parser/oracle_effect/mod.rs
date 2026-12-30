@@ -13017,31 +13017,44 @@ fn try_parse_tap_or_untap_choice(
         value((), alt((tag("tap or untap "), tag("untap or tap ")))).parse(i)
     })?;
     let (target_text, multi_target) = strip_optional_target_prefix(rest.trim_start());
-    let (target, _rem) = parse_target_with_ctx(target_text, ctx);
+    let (target, _rem, syntax) =
+        crate::parser::oracle_target::parse_target_with_syntax(target_text, ctx);
     if matches!(target, TargetFilter::Any) {
         return None;
     }
     #[cfg(debug_assertions)]
     assert_no_compound_remainder(_rem, tp.original);
 
-    let mut tap_branch = AbilityDefinition::new(
-        AbilityKind::Spell,
-        Effect::SetTapState {
-            target: TargetFilter::ParentTarget,
-            scope: EffectScope::Single,
-            state: TapStateChange::Tap,
-        },
+    // CR 115.1 + CR 115.10a: only the word "target" makes the object a target.
+    // A descriptor ("tap or untap equipped creature" — Sword of the Paruns)
+    // names its object as the chosen instruction resolves: no target is
+    // declared, so shroud, hexproof and protection don't stop it.
+    let descriptor = matches!(
+        syntax,
+        crate::parser::oracle_target::TargetSyntax::Descriptor
     );
-    tap_branch.description = Some("tap".to_string());
-    let mut untap_branch = AbilityDefinition::new(
-        AbilityKind::Spell,
-        Effect::SetTapState {
-            target: TargetFilter::ParentTarget,
-            scope: EffectScope::Single,
-            state: TapStateChange::Untap,
-        },
-    );
-    untap_branch.description = Some("untap".to_string());
+    let branch_target = if descriptor {
+        target.clone()
+    } else {
+        TargetFilter::ParentTarget
+    };
+    let branch = |state: TapStateChange, description: &str| {
+        let mut branch = AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::SetTapState {
+                target: branch_target.clone(),
+                scope: EffectScope::Single,
+                state,
+            },
+        );
+        branch.description = Some(description.to_string());
+        if descriptor {
+            branch.target_choice_timing = TargetChoiceTiming::Resolution;
+        }
+        branch
+    };
+    let tap_branch = branch(TapStateChange::Tap, "tap");
+    let untap_branch = branch(TapStateChange::Untap, "untap");
 
     let mut choice = AbilityDefinition::new(
         AbilityKind::Spell,
@@ -13053,6 +13066,23 @@ fn try_parse_tap_or_untap_choice(
     );
     choice.description = Some("tap or untap".to_string());
 
+    if descriptor {
+        let Effect::ChooseOneOf {
+            chooser,
+            branches,
+            kind,
+        } = *choice.effect
+        else {
+            unreachable!("built as ChooseOneOf above");
+        };
+        let mut clause = parsed_clause(Effect::ChooseOneOf {
+            chooser,
+            branches,
+            kind,
+        });
+        clause.multi_target = multi_target;
+        return Some(clause);
+    }
     let mut clause = parsed_clause(Effect::TargetOnly { target });
     clause.multi_target = multi_target;
     clause.sub_ability = Some(Box::new(choice));
@@ -13900,6 +13930,43 @@ fn retarget_put_counter_to_parent(effect: &mut Effect) {
     }
 }
 
+/// CR 115.1 + CR 608.2c: whether `before` (the left half of an inline " or "
+/// split of `lower`) ends in "that <noun>" and the right half opens with
+/// "<noun>" — "that permanent or player", "that creature or planeswalker" is
+/// one anaphoric recipient, so the " or " inside it is not a choice between
+/// two instructions.
+fn anaphoric_noun_disjunction_spans_split(lower: &str, before: &str) -> bool {
+    fn referent_noun(i: &str) -> OracleResult<'_, ()> {
+        value(
+            (),
+            alt((
+                tag("permanent"),
+                tag("creature"),
+                tag("planeswalker"),
+                tag("battle"),
+                tag("player"),
+            )),
+        )
+        .parse(i)
+    }
+    let Some((offset, (), _)) =
+        nom_primitives::scan_last_at_word_boundaries_with_offset(before, |i| {
+            value((), tag::<_, _, OracleError<'_>>("that ")).parse(i)
+        })
+    else {
+        return false;
+    };
+    (
+        tag::<_, _, OracleError<'_>>("that "),
+        referent_noun,
+        tag(" or "),
+        referent_noun,
+        nom::combinator::peek(alt((nom::combinator::eof, tag(" "), tag("."), tag(",")))),
+    )
+        .parse(&lower[offset..])
+        .is_ok_and(|(rest, _)| lower.len() - rest.len() > before.len())
+}
+
 /// CR 608.2d: the boundary between the two instructions of an inline "A or B"
 /// choice. A comma-qualified ", or " is the clearer boundary, unless the text
 /// before it still holds an " or " — then that comma closes an "or" list
@@ -14084,6 +14151,13 @@ fn try_parse_choose_one_of_inline(
         {
             return None;
         }
+    }
+
+    // CR 115.1 + CR 608.2c: an anaphoric noun phrase that names its referent
+    // as a disjunction ("that permanent or player", "that creature or
+    // planeswalker" — Urza's Rage) is one recipient, not a clause boundary.
+    if anaphoric_noun_disjunction_spans_split(tp.lower, before_lower) {
+        return None;
     }
 
     // CR 119.7 + CR 119.8 + CR 104.2 + CR 104.3: When the left half contains a
@@ -29972,6 +30046,16 @@ fn try_parse_for_each_effect(text: &str, ctx: &mut ParseContext) -> Option<Parse
         });
     }
 
+    // CR 613.1f + CR 613.4c: "gain vigilance and get +1/+1 for each …" (Haldir,
+    // Lórien Lieutenant) is one continuous effect with a keyword grant beside
+    // the scaled P/T change. The numeric pump AST keeps only the P/T half, so
+    // decline: the subject continuous-clause builder lowers both halves.
+    if matches!(numeric_ast, Some(NumericImperativeAst::Pump { .. }))
+        && for_each_base_grants_beyond_pt(numeric_base)
+    {
+        return None;
+    }
+
     // Delegate to parse_numeric_imperative_ast — it already handles draw, gain/lose life,
     // pump, scry, surveil, mill. Replace fixed counts with the for-each quantity, then
     // thread subject through for effects that carry a target.
@@ -30997,6 +31081,23 @@ fn census_recipient_is_controller(effect: &Effect) -> bool {
         }
         _ => false,
     }
+}
+
+/// CR 613.1f: whether a subject-stripped "for each" base ("gain vigilance and
+/// get +1/+1") changes more than power and toughness — read through the shared
+/// continuous-modification authority, so every grant shape it knows counts.
+fn for_each_base_grants_beyond_pt(base: &str) -> bool {
+    crate::parser::oracle_static::parse_continuous_modifications(base)
+        .iter()
+        .any(|modification| {
+            !matches!(
+                modification,
+                ContinuousModification::AddPower { .. }
+                    | ContinuousModification::AddToughness { .. }
+                    | ContinuousModification::AddDynamicPower { .. }
+                    | ContinuousModification::AddDynamicToughness { .. }
+            )
+        })
 }
 
 fn thread_for_each_subject(effect: Effect, original: &str, ctx: &mut ParseContext) -> Effect {
@@ -66592,6 +66693,7 @@ fn plural_hand_search_owner(
         ClauseDisposition::Emit {
             intrinsic: Some(ContinuationAst::SearchDestination {
                 destination: Zone::Hand,
+                or_destination: None,
                 enter_tapped: false,
                 enters_under: EntersUnderSpec::Default,
                 reveal: true,
@@ -66762,6 +66864,7 @@ fn commit_inherited_search_delivery(
             intrinsic:
                 Some(ContinuationAst::SearchDestination {
                     destination: Zone::Battlefield,
+                    or_destination: None,
                     enters_under: EntersUnderSpec::Default,
                     enter_tapped: true,
                     reveal: false,

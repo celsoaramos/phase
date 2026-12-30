@@ -1078,6 +1078,10 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                     AttackDefenderMatch::DirectPlayer => format!("{attacker} directly"),
                     // CR 506.3: the attack target is a battle.
                     AttackDefenderMatch::Battle => format!("{attacker} a battle"),
+                    // CR 506.3: a player or a planeswalker, not a battle.
+                    AttackDefenderMatch::PlayerOrPlaneswalker => {
+                        format!("{attacker} or a planeswalker")
+                    }
                 });
             }
             FilterProp::Blocking => parts.push("blocking".into()),
@@ -3628,6 +3632,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 match recipient {
                     EachDamageRecipient::Shared(filter) => fmt_target(filter),
                     EachDamageRecipient::EachController => "its controller".into(),
+                    EachDamageRecipient::Players(players) => fmt_player_filter(players),
                     EachDamageRecipient::OtherBatchSource { source_filters } => format!(
                         "the other batch source of ({}, {})",
                         fmt_target(&source_filters[0]),

@@ -9704,6 +9704,17 @@ fn stamp_grant(modification: &mut ContinuousModification, granter: ObjectIncarna
     granter_symbols_mut::each_node_in(modification, &mut stamp_granter(granter));
 }
 
+/// CR 614.6 + CR 201.5a: a replacement's continuation resolves with the affected object as its
+/// source, so a body naming the replacing permanent (Ravenous Slime) is stamped with it.
+pub(crate) fn stamp_ability_granter(def: &mut AbilityDefinition, granter: ObjectIncarnationRef) {
+    if references_granting_object(DefinitionNode::Ability(def)) {
+        granter_symbols_mut::each_node(
+            DefinitionNodeMut::Ability(def),
+            &mut stamp_granter(granter),
+        );
+    }
+}
+
 /// CR 201.5a: latches a resolving ability's grants to its source as it was then, and
 /// "the player who cast <granter>" to its caster (CR 601.2a), or to nobody.
 pub(crate) fn latch_grants(
