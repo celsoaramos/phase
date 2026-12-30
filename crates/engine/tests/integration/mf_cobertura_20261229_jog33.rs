@@ -1264,6 +1264,74 @@ fn blue_mages_cane_casts_a_copy_of_the_defenders_instant_for_three() {
 }
 
 // ---------------------------------------------------------------------------
+// Indulge // Excess
+// ---------------------------------------------------------------------------
+
+const INDULGE: &str = "Whenever a creature you control attacks this turn, create a 1/1 green and white Citizen creature token that's tapped and attacking.";
+const EXCESS: &str = "Aftermath (Cast this spell only from your graveyard. Then exile it.)\n\
+Create a Treasure token for each creature you controlled that dealt combat damage to a player this turn.";
+
+/// CR 603.7a + CR 506.3: after Indulge, each of P0's two attackers brings a
+/// tapped and attacking Citizen; all four deal combat damage to players, so
+/// Excess (each half played as its own card here) makes four Treasures. A
+/// creature that stayed home adds nothing.
+#[test]
+fn indulge_makes_attacking_citizens_and_excess_counts_the_damage_dealers() {
+    let mut sc = GameScenario::new_n_player(3, 481);
+    sc.at_phase(Phase::PreCombatMain);
+    let attackers: Vec<ObjectId> = ["Atacante A", "Atacante B"]
+        .iter()
+        .map(|name| sc.add_creature(P0, name, 2, 2).id())
+        .collect();
+    sc.add_creature(P0, "Em Casa", 2, 2);
+    let indulge = sc
+        .add_spell_to_hand_from_oracle(P0, "Indulge", false, INDULGE)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let excess = sc
+        .add_spell_to_graveyard(P0, "Excess", false)
+        .from_oracle_text_with_keywords(&["Aftermath"], EXCESS)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    cast(&mut runner, indulge, Vec::new());
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    drive(
+        &mut runner,
+        &[
+            (attackers[0], AttackTarget::Player(P1)),
+            (attackers[1], AttackTarget::Player(P2)),
+        ],
+        // CR 508.4: each Citizen enters attacking a player its controller picks.
+        |_, waiting| match waiting {
+            WaitingFor::EntryAttackTargetChoice { valid_targets, .. } => {
+                Some(GameAction::ChooseEntryAttackTarget {
+                    target: valid_targets[0].clone(),
+                })
+            }
+            _ => None,
+        },
+        |state| state.phase == Phase::PostCombatMain && stack_empty(state),
+    );
+    let life: Vec<i32> = runner.state().players.iter().map(|p| p.life).collect();
+    assert_eq!(life.iter().sum::<i32>(), 60 - 2 - 2 - 1 - 1, "{life:?}");
+    cast(&mut runner, excess, Vec::new());
+    drive(&mut runner, &[], no_prompts, stack_empty);
+    let state = runner.state();
+    let treasures = state
+        .battlefield
+        .iter()
+        .filter(|id| state.objects[*id].name == "Treasure" && state.objects[*id].controller == P0)
+        .count();
+    assert_eq!(treasures, 4);
+    assert_eq!(
+        state.objects[&excess].zone,
+        Zone::Exile,
+        "aftermath exiles it"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
