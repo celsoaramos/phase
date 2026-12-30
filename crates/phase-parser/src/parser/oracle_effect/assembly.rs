@@ -5041,6 +5041,16 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         for current in &mut current_defs {
             apply_where_x_ability_expression(current, clause_ir.where_x_binding());
         }
+        // CR 601.2b + CR 107.3i: an announce-locked "for each … as you cast this
+        // spell" count is this clause's announce-time X (its amount reads X).
+        if let (Some(count), Some(def)) = (
+            clause_ir.announce_locked_count.as_ref(),
+            current_defs.first_mut(),
+        ) {
+            if def.announced_x.is_none() {
+                def.announced_x = Some(count.clone());
+            }
+        }
         // Bind the declared producer before delayed wrapping and spine linking move it.
         // A compound follower may have become a separate current_defs entry.
         for pending in &clause_ir.parsed.history {

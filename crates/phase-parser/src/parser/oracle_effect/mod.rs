@@ -72962,6 +72962,12 @@ fn parse_effect_chain_ir_body(
                 .get(chunk_idx)
                 .and_then(|expr| expr.clone())
         });
+        // CR 601.2b + CR 107.3i: a clause whose "for each …" population is
+        // locked "as you cast this spell" measures it at announcement into X.
+        let announce_locked_count = where_x_expression
+            .is_none()
+            .then(|| lower::announce_locked_for_each_count(&text, ctx))
+            .flatten();
         ctx.where_x_player_population = where_x_expression
             .as_ref()
             .filter(|expression| {
@@ -73144,6 +73150,7 @@ fn parse_effect_chain_ir_body(
                 .starting_with(starting_with.clone())
                 .prefix_delayed_condition(Some(prefix_condition))
                 .where_x_expression(where_x_expression.clone())
+                .announce_locked_count(announce_locked_count.clone())
                 .where_x_player_antecedents(chunk_ctx.player_antecedents())
                 .target_selection_mode(chunk_ctx.target_selection_mode)
                 .target_chooser(chunk_ctx.target_chooser.clone())
@@ -73181,6 +73188,7 @@ fn parse_effect_chain_ir_body(
                 .player_scope(player_scope)
                 .starting_with(starting_with.clone())
                 .where_x_expression(where_x_expression.clone())
+                .announce_locked_count(announce_locked_count.clone())
                 .where_x_player_antecedents(chunk_ctx.player_antecedents())
                 .push();
             continue;
@@ -74590,6 +74598,7 @@ fn parse_effect_chain_ir_body(
                 .starting_with(starting_with.clone())
                 .multi_target(multi_target)
                 .where_x_expression(where_x_expression)
+                .announce_locked_count(announce_locked_count.clone())
                 .where_x_player_antecedents(chunk_ctx.player_antecedents())
                 // CR 105.4: `clause` came from the REAL chunk parse, so this
                 // early-return arm must carry the same declared provenance the
@@ -74664,6 +74673,7 @@ fn parse_effect_chain_ir_body(
                     .starting_with(starting_with.clone())
                     .multi_target(multi_target)
                     .where_x_expression(where_x_expression)
+                    .announce_locked_count(announce_locked_count.clone())
                     .where_x_player_antecedents(chunk_ctx.player_antecedents())
                     // CR 105.4: same as the `KeywordOverride` arm above — this
                     // clause is a real chunk parse, so its declared provenance
@@ -75790,6 +75800,7 @@ fn parse_effect_chain_ir_body(
                         .starting_with(starting_with.clone())
                         .multi_target(multi_target)
                         .where_x_expression(where_x_expression)
+                        .announce_locked_count(announce_locked_count.clone())
                         .where_x_player_antecedents(chunk_ctx.player_antecedents())
                         .target_selection_mode(chunk_ctx.target_selection_mode)
                         .target_chooser(chunk_ctx.target_chooser.clone())
@@ -76018,6 +76029,7 @@ fn parse_effect_chain_ir_body(
                 .delayed_condition(delayed_condition)
                 .multi_target(multi_target)
                 .where_x_expression(where_x_expression)
+                .announce_locked_count(announce_locked_count.clone())
                 .where_x_player_antecedents(where_x_antecedents)
                 .unless_pay(unless_pay)
                 .target_selection_mode(chunk_ctx.target_selection_mode)

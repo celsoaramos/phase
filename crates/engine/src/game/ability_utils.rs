@@ -219,7 +219,13 @@ pub(crate) fn publish_announced_x(
     if resolved.chosen_x.is_some() {
         return;
     }
-    let Some(expr) = resolved.announced_x.clone() else {
+    // CR 107.3 + CR 601.2b: an object's X has one value. A later instruction may
+    // be the one that defines it ("It gets an additional -1/-1 … for each
+    // modified creature you controlled as you cast this spell" — Lethal
+    // Exploit), so the first definition along the chain is measured here.
+    let Some(expr) = std::iter::successors(Some(&*resolved), |node| node.sub_ability.as_deref())
+        .find_map(|node| node.announced_x.clone())
+    else {
         return;
     };
     let value = super::quantity::resolve_quantity(state, &expr, controller, source_id);

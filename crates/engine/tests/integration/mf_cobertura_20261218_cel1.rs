@@ -44938,3 +44938,59 @@ fn profaner_bounces_opposing_creatures_smaller_than_the_exploited_creature() {
     assert_eq!(outcome.zone_of(p1_equal), Zone::Battlefield);
     assert_eq!(outcome.zone_of(own_small), Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------------------
+// Lethal Exploit: the modified creatures are counted as the spell is cast.
+// ---------------------------------------------------------------------------
+
+const LETHAL_EXPLOIT: &str = "Target creature gets -2/-2 until end of turn. It gets an additional -1/-1 until end of turn for each modified creature you controlled as you cast this spell. (Equipment, Auras you control, and counters are modifications.)";
+
+/// Casts Lethal Exploit at a 6/6 while P0 controls two creatures with a +1/+1
+/// counter and one without; `before_resolution` runs with the spell on the
+/// stack. Returns the target's toughness after resolution.
+fn lethal_exploit_toughness(before_resolution: impl FnOnce(&mut GameRunner, ObjectId)) -> i32 {
+    use engine::types::counter::CounterType;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario
+        .add_spell_to_hand(P0, "Lethal Exploit", true)
+        .with_mana_cost(free())
+        .from_oracle_text(LETHAL_EXPLOIT)
+        .id();
+    let first = scenario.add_creature(P0, "Modified One", 1, 1).id();
+    let second = scenario.add_creature(P0, "Modified Two", 1, 1).id();
+    scenario.add_creature(P0, "Plain Bear", 2, 2);
+    scenario.with_counter(first, CounterType::Plus1Plus1, 1);
+    scenario.with_counter(second, CounterType::Plus1Plus1, 1);
+    let target = scenario.add_creature(P1, "Big Target", 6, 6).id();
+    let mut runner = scenario.build();
+    cast_with_target(&mut runner, spell, TargetRef::Object(target)).expect("cast");
+    before_resolution(&mut runner, second);
+    resolve_stack(&mut runner);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    runner.state().objects[&target]
+        .toughness
+        .unwrap_or_default()
+}
+
+#[test]
+fn lethal_exploit_counts_modified_creatures_you_control() {
+    // -2/-2, then -1/-1 for each of the two modified creatures.
+    assert_eq!(lethal_exploit_toughness(|_, _| {}), 2);
+}
+
+/// CR 601.2b: the count is fixed as the spell is cast; a modified creature
+/// that leaves afterwards still counts.
+#[test]
+fn lethal_exploit_keeps_the_count_from_casting() {
+    let toughness = lethal_exploit_toughness(|runner, departed| {
+        let mut events = Vec::new();
+        engine::game::zones::move_to_zone(
+            runner.state_mut(),
+            departed,
+            Zone::Graveyard,
+            &mut events,
+        );
+    });
+    assert_eq!(toughness, 2);
+}

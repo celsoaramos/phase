@@ -8054,3 +8054,53 @@ fn exploited_creature_references_bind_to_the_sacrificed_creature() {
         "{filter:?}"
     );
 }
+
+/// CR 601.2b + CR 107.3i: a "for each … as you cast this spell" population is
+/// counted as the spell is cast into its X; the extra -1/-1 reads X (Lethal
+/// Exploit).
+#[test]
+fn announce_locked_for_each_pump_counts_at_cast_into_x() {
+    use crate::types::ability::{FilterProp, PtValue, QuantityExpr, QuantityRef};
+    let parsed = parse(
+        "Target creature gets -2/-2 until end of turn. It gets an additional -1/-1 until end of turn for each modified creature you controlled as you cast this spell. (Equipment, Auras you control, and counters are modifications.)",
+        "Lethal Exploit",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let root = &parsed.abilities[0];
+    let extra = root.sub_ability.as_ref().expect("the additional -1/-1");
+    let x = QuantityExpr::Ref {
+        qty: QuantityRef::Variable {
+            name: "X".to_string(),
+        },
+    };
+    let minus_x = PtValue::Quantity(QuantityExpr::Multiply {
+        factor: -1,
+        inner: Box::new(x),
+    });
+    let Effect::Pump {
+        power, toughness, ..
+    } = &*extra.effect
+    else {
+        panic!("additional pump: {:?}", extra.effect);
+    };
+    assert_eq!(*power, minus_x);
+    assert_eq!(*toughness, minus_x);
+    let Some(QuantityExpr::Ref {
+        qty: QuantityRef::ObjectCount {
+            filter: TargetFilter::Typed(filter),
+        },
+    }) = &extra.announced_x
+    else {
+        panic!("announce-time count: {:?}", extra.announced_x);
+    };
+    assert!(
+        filter.properties.contains(&FilterProp::Modified),
+        "{filter:?}"
+    );
+    assert_eq!(
+        filter.controller,
+        Some(crate::types::ability::ControllerRef::You)
+    );
+}
