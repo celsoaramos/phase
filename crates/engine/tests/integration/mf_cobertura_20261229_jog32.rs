@@ -657,3 +657,74 @@ fn vault_21_makes_nothing_when_no_revealed_mana_values_match() {
     let (_, _, treasures) = play_vault_21_chapter_three(&["Dois A", "Tres A", "Cinco"]);
     assert_eq!(treasures, 0);
 }
+
+// ---------------------------------------------------------------------------
+// Tectonic Giant
+// ---------------------------------------------------------------------------
+
+const TECTONIC_GIANT: &str = "Whenever Tectonic Giant attacks or becomes the target of a spell an opponent controls, choose one —\n\
+• Tectonic Giant deals 3 damage to each opponent.\n\
+• Exile the top two cards of your library. Choose one of them. Until the end of your next turn, you may play that card.";
+
+/// Casts a two-damage spell from `caster` at Tectonic Giant, choosing the
+/// damage mode if the Giant triggers. Returns whether it triggered and each
+/// player's life afterwards.
+fn target_tectonic_giant_with_a_spell_of(caster: PlayerId) -> (bool, [i32; 3]) {
+    let mut sc = GameScenario::new_n_player(3, 71);
+    sc.at_phase(Phase::PreCombatMain);
+    let giant = sc
+        .add_creature_from_oracle(P0, "Tectonic Giant", 3, 4, TECTONIC_GIANT)
+        .id();
+    let shock = sc
+        .add_spell_to_hand_from_oracle(
+            caster,
+            "Choque",
+            true,
+            "Choque deals 2 damage to target creature.",
+        )
+        .id();
+    let mut runner = sc.build();
+    {
+        let state = runner.state_mut();
+        state.priority_player = caster;
+        state.waiting_for = WaitingFor::Priority { player: caster };
+    }
+    cast_targeting(&mut runner, shock, vec![TargetRef::Object(giant)]);
+    let mut triggered = false;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::AbilityModeChoice { player, .. } => {
+                assert_eq!(player, P0, "the Giant's controller chooses the mode");
+                triggered = true;
+                act(&mut runner, GameAction::SelectModes { indices: vec![0] });
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    let state = runner.state();
+    assert_eq!(state.objects[&giant].zone, Zone::Battlefield);
+    let life = [0, 1, 2].map(|seat| state.players[seat].life);
+    (triggered, life)
+}
+
+/// CR 115.1 + CR 405.4: an opponent's spell targeting Tectonic Giant triggers
+/// it; the damage mode hits each opponent of its controller.
+#[test]
+fn tectonic_giant_triggers_on_an_opponents_spell() {
+    let (triggered, life) = target_tectonic_giant_with_a_spell_of(P1);
+    assert!(triggered);
+    assert_eq!(life, [20, 17, 17]);
+}
+
+/// Control: its controller's own spell targeting it does not trigger it.
+#[test]
+fn tectonic_giant_ignores_its_controllers_own_spell() {
+    let (triggered, life) = target_tectonic_giant_with_a_spell_of(P0);
+    assert!(
+        !triggered,
+        "a spell its controller controls is not an opponent's"
+    );
+    assert_eq!(life, [20, 20, 20]);
+}
