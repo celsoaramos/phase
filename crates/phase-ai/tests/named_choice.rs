@@ -145,6 +145,28 @@ fn giver_of_runes_picks_colorless_against_a_colorless_spell() {
 const CABAL_THERAPY: &str = "Choose a nonland card name. Target player reveals their hand and \
      discards all cards with that name.\nFlashback—Sacrifice a creature.";
 
+/// CR 201.4 + CR 201.4a: makes `names` the open card-name domain and installs
+/// each name's Oracle face from the integration fixture. "Choose a nonland card
+/// name" accepts only the name of a card whose Oracle face is nonland, so the
+/// domain needs the faces as well as the names.
+fn with_nameable_cards(state: &mut engine::types::game_state::GameState, names: &[&str]) {
+    let db = engine::database::CardDatabase::from_integration_fixture_cached()
+        .expect("integration card fixture");
+    let mut faces = (*state.card_face_registry).clone();
+    for name in names {
+        let face = db
+            .get_face_by_name(name)
+            .unwrap_or_else(|| panic!("the integration card fixture has {name}"));
+        faces.insert(name.to_lowercase(), face.clone());
+    }
+    state.card_face_registry = std::sync::Arc::new(faces);
+    state.all_card_names = names
+        .iter()
+        .map(|name| name.to_string())
+        .collect::<Vec<_>>()
+        .into();
+}
+
 /// Cabal Therapy against a red opponent who has SHOWN two Bolts, a Goblin
 /// Guide and a Mountain and holds a Counterspell; `reveal_counterspell` marks
 /// that Counterspell as revealed (e.g. by an earlier Thoughtseize). Returns the
@@ -170,7 +192,7 @@ fn cabal_therapy_first_name(
     );
     // The AI's own cards: naming any of these strips nothing from the
     // opponent.
-    scenario.add_spell_to_library_top(P0, "Thoughtseize", false);
+    scenario.add_spell_to_library_top(P0, "Duress", false);
     scenario.add_land_to_library_top(P0, "Swamp");
     scenario.add_basic_land(P0, ManaColor::Black);
     // What the opponent has SHOWN: two Bolts in the graveyard, a Goblin
@@ -184,20 +206,19 @@ fn cabal_therapy_first_name(
     // Hidden unless revealed: the AI must never read the opponent's hand.
     let counterspell = scenario.add_card_to_hand(P1, "Counterspell");
     let mut runner = scenario.build();
-    runner.state_mut().all_card_names = [
-        "Cabal Therapy",
-        "Thoughtseize",
-        "Swamp",
-        "Mountain",
-        "Lightning Bolt",
-        "Goblin Guide",
-        "Counterspell",
-        "Grizzly Bears",
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect::<Vec<_>>()
-    .into();
+    with_nameable_cards(
+        runner.state_mut(),
+        &[
+            "Cabal Therapy",
+            "Duress",
+            "Swamp",
+            "Mountain",
+            "Lightning Bolt",
+            "Goblin Guide",
+            "Counterspell",
+            "Grizzly Bears",
+        ],
+    );
     if reveal_counterspell {
         runner
             .state_mut()
