@@ -9078,8 +9078,8 @@ fn try_parse_choose_from_zone(lower: &str, ctx: &mut ParseContext) -> Option<Cho
     let choice_text_owned = choice_text.replace(" at random", "");
     let choice_text = choice_text_owned.as_str();
 
-    let (filter_prefix, (zone_owner, zones), zone_suffix) =
-        nom_primitives::scan_preceded(choice_text, parse_choose_zone_connector)?;
+    let (filter_prefix, (zone_owner, zones, owner_target), zone_suffix) =
+        nom_primitives::scan_preceded(choice_text, parse_choose_zone_connector_with_owner_target)?;
     if filter_prefix.trim().is_empty() {
         return None;
     }
@@ -9114,7 +9114,7 @@ fn try_parse_choose_from_zone(lower: &str, ctx: &mut ParseContext) -> Option<Cho
     };
 
     let filter = super::search::parse_search_filter(&filter_text, ctx);
-    Some(ChooseImperativeAst::FromZone {
+    let choice = ChooseImperativeAst::FromZone {
         count: 1,
         zones,
         zone_owner,
@@ -9123,6 +9123,13 @@ fn try_parse_choose_from_zone(lower: &str, ctx: &mut ParseContext) -> Option<Cho
         up_to: false,
         selection,
         candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Direct,
+    };
+    Some(match owner_target {
+        Some(owner) => ChooseImperativeAst::FromTargetedPlayerZone {
+            owner,
+            choice: Box::new(choice),
+        },
+        None => choice,
     })
 }
 
@@ -10266,35 +10273,52 @@ fn strip_choose_article(input: &str) -> Option<&str> {
 fn parse_choose_zone_connector(
     input: &str,
 ) -> nom::IResult<&str, (ZoneOwner, Vec<Zone>), OracleError<'_>> {
+    map(
+        parse_choose_zone_connector_with_owner_target,
+        |(owner, zones, _)| (owner, zones),
+    )
+    .parse(input)
+}
+
+/// The zone connector of a "choose … in/from <player's> <zone>" clause, plus the
+/// player target the clause itself declares. CR 115.1a + CR 115.1c: "target
+/// opponent's <zone>" announces that opponent as a target; "that player's
+/// <zone>" names a player an earlier instruction already declared.
+fn parse_choose_zone_connector_with_owner_target(
+    input: &str,
+) -> nom::IResult<&str, (ZoneOwner, Vec<Zone>, Option<TargetFilter>), OracleError<'_>> {
     type E<'a> = OracleError<'a>;
 
     preceded(
         alt((tag::<_, _, E>("in "), tag("from "))),
         alt((
+            map(
+                preceded(tag("target opponent's "), parse_choose_zone_list),
+                |zones| {
+                    let (owner, _) = crate::parser::oracle_target::parse_target("target opponent");
+                    (ZoneOwner::TargetedPlayer, zones, Some(owner))
+                },
+            ),
             map(preceded(tag("your "), parse_choose_zone_list), |zones| {
-                (ZoneOwner::Controller, zones)
+                (ZoneOwner::Controller, zones, None)
             }),
             map(
                 preceded(tag("that player's "), parse_choose_zone_list),
-                |zones| (ZoneOwner::TargetedPlayer, zones),
-            ),
-            map(
-                preceded(tag("target opponent's "), parse_choose_zone_list),
-                |zones| (ZoneOwner::TargetedPlayer, zones),
+                |zones| (ZoneOwner::TargetedPlayer, zones, None),
             ),
             map(
                 preceded(tag("an opponent's "), parse_choose_zone_list),
-                |zones| (ZoneOwner::Opponent, zones),
+                |zones| (ZoneOwner::Opponent, zones, None),
             ),
             // CR 101.4 + CR 608.2c: "in each [opponent's] graveyard" — one
             // selection from every graveyard of the population, made by the
             // controller in turn (The Three Seasons).
             map(
                 preceded(tag("each opponent's "), parse_choose_zone_list),
-                |zones| (ZoneOwner::Each(PerPlayerScope::Opponents), zones),
+                |zones| (ZoneOwner::Each(PerPlayerScope::Opponents), zones, None),
             ),
             map(preceded(tag("each "), parse_choose_zone_list), |zones| {
-                (ZoneOwner::Each(PerPlayerScope::AllPlayers), zones)
+                (ZoneOwner::Each(PerPlayerScope::AllPlayers), zones, None)
             }),
         )),
     )
@@ -10958,6 +10982,12 @@ pub(super) fn lower_choose_ast(ast: ChooseImperativeAst) -> Effect {
         // `lower_choose_ast` are restricted to single-effect contexts and do
         // not exercise this variant.
         ChooseImperativeAst::TwoTargets { target_a, .. } => Effect::TargetOnly { target: target_a },
+        // CR 115.1c: as with `TwoTargets`, the bare-Effect lowering surfaces only
+        // the declared player slot; `lower_imperative_family_ast` chains the
+        // zone choice beneath it.
+        ChooseImperativeAst::FromTargetedPlayerZone { owner, .. } => {
+            Effect::TargetOnly { target: owner }
+        }
         // A bare `Effect` cannot hold both the declared target and the
         // counter-kind choice over it, so this entry point fails closed; the
         // chain lowering emits both.
@@ -23773,6 +23803,19 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             );
             target_b_clause.multi_target = target_b_multi_target;
             clause.sub_ability = Some(Box::new(target_b_clause));
+            clause
+        }
+        // CR 115.1a + CR 115.1c: "choose a <filter> card from target opponent's
+        // <zone>" — the opponent is announced as the root's target, and the
+        // choice from that player's zone reads it at resolution.
+        ImperativeFamilyAst::Structured(ImperativeAst::Choose(
+            ChooseImperativeAst::FromTargetedPlayerZone { owner, choice },
+        )) => {
+            let mut clause = parsed_clause(Effect::TargetOnly { target: owner });
+            clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+                AbilityKind::Spell,
+                lower_choose_ast(*choice),
+            )));
             clause
         }
         // CR 115.1 + CR 608.2d + CR 122.1: "choose a counter on target X" —

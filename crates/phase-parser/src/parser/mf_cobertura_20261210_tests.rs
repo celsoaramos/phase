@@ -8401,3 +8401,50 @@ fn attached_gate_naming_this_equipment_reads_its_own_counters() {
         "{host:?}"
     );
 }
+
+/// CR 115.1c: "choose a creature card at random from target opponent's
+/// graveyard" announces the opponent as the ability's target; the random choice
+/// reads that player's graveyard and the next instruction moves the card.
+#[test]
+fn choose_from_target_opponents_zone_declares_the_opponent() {
+    use crate::types::ability::{ControllerRef, TypedFilter, ZoneOwner};
+    let parsed = parse(
+        "Flying, vigilance\n{T}: Choose a creature card at random from target opponent's graveyard. Put that card onto the battlefield under your control.",
+        "Tariel, Reckoner of Souls",
+        &[
+            crate::types::keywords::Keyword::Flying,
+            crate::types::keywords::Keyword::Vigilance,
+        ],
+        &["Creature"],
+        &["Angel"],
+    );
+    let ability = &parsed.abilities[0];
+    let Effect::TargetOnly { target } = &*ability.effect else {
+        panic!("{:?}", ability.effect);
+    };
+    assert_eq!(
+        *target,
+        TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent))
+    );
+    let choose = ability.sub_ability.as_ref().expect("zone choice");
+    assert!(
+        matches!(
+            &*choose.effect,
+            Effect::ChooseFromZone {
+                zone_owner: ZoneOwner::TargetedPlayer,
+                ..
+            }
+        ),
+        "{:?}",
+        choose.effect
+    );
+    let put = choose
+        .sub_ability
+        .as_ref()
+        .expect("put onto the battlefield");
+    assert!(
+        matches!(&*put.effect, Effect::ChangeZone { .. }),
+        "{:?}",
+        put.effect
+    );
+}

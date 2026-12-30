@@ -46462,3 +46462,32 @@ fn gavel_of_the_righteous_counts_its_own_counters() {
     assert_eq!(gavel_bearer(4), (true, 6));
     assert_eq!(gavel_bearer(3), (false, 5));
 }
+
+const TARIEL_RECKONER_OF_SOULS: &str = "Flying, vigilance\n{T}: Choose a creature card at random from target opponent's graveyard. Put that card onto the battlefield under your control.";
+
+/// CR 115.1 + CR 701.9b: the creature card comes from the targeted opponent's
+/// graveyard only, onto the battlefield under the activator's control.
+#[test]
+fn tariel_reanimates_from_the_target_opponents_graveyard() {
+    let mut s = GameScenario::new_n_player(3, 26);
+    s.at_phase(Phase::PreCombatMain);
+    let tariel = s
+        .add_creature(P0, "Tariel, Reckoner of Souls", 4, 7)
+        .from_oracle_text_with_keywords(&["Flying", "Vigilance"], TARIEL_RECKONER_OF_SOULS)
+        .id();
+    let dead = s.add_creature_to_graveyard(P1, "Dead Giant", 5, 5).id();
+    let other = s.add_creature_to_graveyard(P2, "Other Giant", 6, 6).id();
+    let mut runner = s.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&tariel)
+        .unwrap()
+        .summoning_sick = false;
+    let _ = runner.activate(tariel, 0).target_player(P1).resolve();
+    resolve_stack(&mut runner);
+    let obj = &runner.state().objects[&dead];
+    assert_eq!(obj.zone, Zone::Battlefield);
+    assert_eq!(obj.controller, P0);
+    assert_eq!(runner.state().objects[&other].zone, Zone::Graveyard);
+}
