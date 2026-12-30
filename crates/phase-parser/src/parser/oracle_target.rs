@@ -10258,8 +10258,70 @@ fn parse_power_suffix(
     // consumes the leading "with " itself (optional prefix), so pass `trimmed`.
     // Recompute the consumed-byte offset against the original `text` from the
     // combinator's remainder (`text.len() - rest.len()`).
-    let (rest, prop) = nom_filter::parse_pt_comparison(trimmed).ok()?;
+    let (rest, mut prop) = nom_filter::parse_pt_comparison(trimmed).ok()?;
+    // CR 608.2c + CR 115.1: outside a trigger, "with power less than that
+    // creature's power" after an earlier instruction declared exactly one
+    // creature target ("Choose target creature you control. Destroy all
+    // creatures with power less than that creature's power." — Mandate of
+    // Abaddon) compares against that target, the only object the chain has
+    // named. The shared quantity grammar reads the bare demonstrative as the
+    // cost-paid object, which a spell without such a cost never has.
+    let consumed = trimmed[..trimmed.len() - rest.len()].to_lowercase();
+    if !ctx.in_trigger
+        && nom_primitives::scan_contains(&consumed, "that creature's power")
+        && sole_declared_creature_target(ctx)
+    {
+        if let FilterProp::PtComparison {
+            stat: PtStat::Power,
+            value,
+            ..
+        } = &mut prop
+        {
+            rebind_cost_paid_power_to_announced_target(value);
+        }
+    }
     Some((prop, text.len() - rest.len()))
+}
+
+/// CR 608.2c + CR 115.1: whether the chain so far declared exactly one object
+/// target, and that target is a creature — the only antecedent a later "that
+/// creature" can name.
+fn sole_declared_creature_target(ctx: &ParseContext) -> bool {
+    if ctx.chain_declared_object_target.is_none() {
+        return false;
+    }
+    let DeclaredSlotRegistry::Known(entries) = &ctx.chain_declared_slots else {
+        return false;
+    };
+    let [only] = entries.as_slice() else {
+        return false;
+    };
+    only.index.is_some()
+        && matches!(
+            &only.filter,
+            TargetFilter::Typed(declared) if declared.type_filters.contains(&TypeFilter::Creature)
+        )
+}
+
+/// CR 608.2c: rebind a cost-paid power reference, bare or offset ("less than"
+/// lowers to `LE` with offset -1), to the announced target slot.
+fn rebind_cost_paid_power_to_announced_target(value: &mut QuantityExpr) {
+    match value {
+        QuantityExpr::Ref {
+            qty:
+                qty @ QuantityRef::Power {
+                    scope: ObjectScope::CostPaidObject,
+                    ..
+                },
+        } => {
+            *qty = QuantityRef::Power {
+                scope: ObjectScope::Target,
+                target_slot: crate::types::ability::PowerTargetSlot::ReadsAnnounced,
+            };
+        }
+        QuantityExpr::Offset { inner, .. } => rebind_cost_paid_power_to_announced_target(inner),
+        _ => {}
+    }
 }
 
 /// CR 608.2c + CR 115.1: whether `prop` compares a candidate against the
@@ -10297,18 +10359,7 @@ fn prior_declared_target_relative_pt(
     stat: PtStat,
     comparator: Comparator,
 ) -> Option<FilterProp> {
-    ctx.chain_declared_object_target.as_ref()?;
-    let DeclaredSlotRegistry::Known(entries) = &ctx.chain_declared_slots else {
-        return None;
-    };
-    let [only] = entries.as_slice() else {
-        return None;
-    };
-    only.index?;
-    let TargetFilter::Typed(declared) = &only.filter else {
-        return None;
-    };
-    if !declared.type_filters.contains(&TypeFilter::Creature) {
+    if !sole_declared_creature_target(ctx) {
         return None;
     }
     let qty = match stat {

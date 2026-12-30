@@ -8176,3 +8176,24 @@ fn counter_mass_recipient_after_a_single_counter_placement() {
     assert!(!rendered.contains("Another"), "{rendered}");
     assert!(!rendered.contains("ParentTarget"), "{rendered}");
 }
+
+/// CR 608.2c + CR 115.1: "that creature's power" in a mass filter after
+/// "Choose target creature you control" reads the announced target.
+#[test]
+fn that_creatures_power_in_a_filter_reads_the_sole_declared_target() {
+    let parsed = parse(
+        "Choose target creature you control. Destroy all creatures with power less than that creature's power.",
+        "Mandate of Abaddon",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let sub = parsed.abilities[0]
+        .sub_ability
+        .as_ref()
+        .expect("destroy all");
+    let rendered = format!("{:?}", sub.effect);
+    assert!(rendered.contains("DestroyAll"), "{rendered}");
+    assert!(rendered.contains("ReadsAnnounced"), "{rendered}");
+    assert!(!rendered.contains("CostPaidObject"), "{rendered}");
+}

@@ -46236,3 +46236,32 @@ fn triagem_nissa_sage_animist_minus_seven_animates_lands() {
         assert_eq!((obj.power, obj.toughness), (Some(6), Some(6)));
     }
 }
+
+const T_MANDATE: &str = "Choose target creature you control. Destroy all creatures with power less than that creature's power.";
+
+/// CR 608.2c + CR 115.1: the threshold is the chosen creature's power; the
+/// one with less power dies, the equal and the bigger ones stay.
+#[test]
+fn mandate_of_abaddon_destroys_creatures_weaker_than_the_target() {
+    let mut s = GameScenario::new_n_player(3, 46);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Mandate of Abaddon", false)
+        .with_mana_cost(free())
+        .from_oracle_text(T_MANDATE)
+        .id();
+    let mine = s.add_vanilla(P0, 3, 3);
+    let small = s.add_vanilla(P1, 2, 5);
+    let equal = s.add_vanilla(P2, 3, 1);
+    let big = s.add_vanilla(P1, 4, 1);
+    let mut runner = s.build();
+    {
+        let _ = runner.cast(spell).target_object(mine).commit();
+    }
+    resolve_triagem(&mut runner);
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    assert_eq!(zone(small), Zone::Graveyard);
+    for id in [mine, equal, big] {
+        assert_eq!(zone(id), Zone::Battlefield);
+    }
+}
