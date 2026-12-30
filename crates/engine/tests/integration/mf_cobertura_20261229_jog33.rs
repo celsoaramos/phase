@@ -1650,6 +1650,52 @@ fn massacre_girl_chains_deaths_across_the_table() {
 }
 
 // ---------------------------------------------------------------------------
+// Prophetic Bolt
+// ---------------------------------------------------------------------------
+
+const PROPHETIC_BOLT: &str = "Prophetic Bolt deals 4 damage to any target. Look at the top four cards of your library. Put one of those cards into your hand and the rest on the bottom of your library in any order.";
+
+/// CR 120.3 + CR 701.20a: 4 damage to P2, then one of the top four cards goes
+/// to the hand and the other three to the bottom; the fifth card is now on top.
+#[test]
+fn prophetic_bolt_deals_four_and_keeps_one_of_four() {
+    let mut sc = GameScenario::new_n_player(3, 541);
+    sc.at_phase(Phase::PreCombatMain);
+    let fifth = sc.add_land_to_library_top(P0, "Quinta").id();
+    let top: Vec<ObjectId> = ["A", "B", "C", "D"]
+        .iter()
+        .map(|name| sc.add_land_to_library_top(P0, name).id())
+        .collect();
+    let bolt = sc
+        .add_spell_to_hand_from_oracle(P0, "Prophetic Bolt", true, PROPHETIC_BOLT)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    cast(&mut runner, bolt, vec![TargetRef::Player(P2)]);
+    let keep = top[1];
+    drive(
+        &mut runner,
+        &[],
+        |_, waiting| match waiting {
+            WaitingFor::DigChoice { cards, .. } => {
+                assert_eq!(cards.len(), 4);
+                Some(GameAction::SelectCards { cards: vec![keep] })
+            }
+            WaitingFor::DigBottomOrder { cards, .. } => Some(GameAction::SelectCards {
+                cards: cards.clone(),
+            }),
+            _ => None,
+        },
+        stack_empty,
+    );
+    let state = runner.state();
+    assert_eq!(state.players[2].life, 16);
+    assert_eq!(state.objects[&keep].zone, Zone::Hand);
+    assert_eq!(state.players[0].library.front(), Some(&fifth));
+    assert_eq!(state.players[0].library.len(), 4);
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
