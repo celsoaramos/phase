@@ -8334,3 +8334,36 @@ fn that_players_graveyard_after_a_graveyard_card_is_its_owners() {
         TargetFilter::ParentTarget
     );
 }
+
+/// CR 122.1 + CR 608.2k: "then put a number of +1/+1 counters equal to that
+/// creature's power on this creature" puts the counters on the source and
+/// reads the returned creature's power.
+#[test]
+fn counters_equal_to_the_returned_creatures_power_go_on_this_creature() {
+    use crate::types::ability::{ObjectScope, QuantityExpr, QuantityRef};
+    let parsed = parse(
+        "Vigilance\nAt the beginning of your end step, you may return another creature you control to its owner's hand, then put a number of +1/+1 counters equal to that creature's power on this creature.",
+        "First Responder",
+        &[crate::types::keywords::Keyword::Vigilance],
+        &["Creature"],
+        &["Ogre", "Citizen"],
+    );
+    let execute = parsed.triggers[0].execute.as_ref().expect("execute");
+    let put = execute.sub_ability.as_ref().expect("counter placement");
+    let Effect::PutCounter { target, count, .. } = &*put.effect else {
+        panic!("{:?}", put.effect);
+    };
+    assert_eq!(*target, TargetFilter::SelfRef);
+    assert!(
+        matches!(
+            count,
+            QuantityExpr::Ref {
+                qty: QuantityRef::Power {
+                    scope: ObjectScope::CostPaidObject | ObjectScope::Target,
+                    ..
+                }
+            }
+        ),
+        "{count:?}"
+    );
+}

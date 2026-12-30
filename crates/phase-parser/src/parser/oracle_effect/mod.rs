@@ -39546,6 +39546,30 @@ fn starts_counted_counter_placement(sub_lower: &str) -> bool {
 /// the `parse_word_bounded` combinator scanned at every word boundary — no `find()`
 /// heuristic. The bare-object-pronoun set is sourced from `is_bare_object_pronoun`
 /// so it has a single authority; the demonstratives are matched as two-word phrases.
+/// CR 122.1 + CR 608.2c: in "put a number of <kind> counters equal to
+/// <quantity> on <recipient>", the "equal to" phrase defines the count, as a
+/// trailing "where X is …" does. Its "that creature's power" never names the
+/// recipient (First Responder: "… counters equal to that creature's power on
+/// this creature"), so recipient-anaphor detection reads the clause without it.
+fn strip_counter_count_definition(lower: &str) -> String {
+    let Some((before, (), rest)) = nom_primitives::scan_preceded(lower, |input| {
+        value(
+            (),
+            (
+                alt((
+                    tag::<_, _, OracleError<'_>>("counters equal to "),
+                    tag("counter equal to "),
+                )),
+                take_until(" on "),
+            ),
+        )
+        .parse(input)
+    }) else {
+        return lower.to_string();
+    };
+    format!("{before}counters{rest}")
+}
+
 fn has_anaphoric_reference(lower: &str) -> bool {
     // Single-word object pronouns (it/itself/him/himself/her/herself/them/themselves).
     const PRONOUNS: [&str; 8] = [
@@ -74127,7 +74151,8 @@ fn parse_effect_chain_ir_body(
         // CR 608.2c: a block-history clause's partner belongs to a population. It never
         // names this clause's recipient, or Ride Down's grant would bind to the creature it
         // just destroyed instead of the attackers.
-        let recipient_anaphor_lower = strip_block_history_clauses(&where_x_lower);
+        let recipient_anaphor_lower =
+            strip_counter_count_definition(&strip_block_history_clauses(&where_x_lower));
         let normalized_lower = normalized_text.to_lowercase();
         let reflexive_when_head = tag::<_, _, OracleError<'_>>("when ")
             .parse(normalized_lower.as_str())

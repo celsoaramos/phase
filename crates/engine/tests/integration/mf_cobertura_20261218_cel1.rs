@@ -46434,3 +46434,24 @@ fn nurgles_conscription_exiles_the_card_owners_graveyard() {
     assert_eq!(runner.state().objects[&other].zone, Zone::Exile);
     assert_eq!(runner.state().objects[&elsewhere].zone, Zone::Graveyard);
 }
+
+const T_RESPONDER: &str = "Vigilance\nAt the beginning of your end step, you may return another creature you control to its owner's hand, then put a number of +1/+1 counters equal to that creature's power on this creature.";
+
+/// CR 603.10a: the counters equal the returned creature's last power, on
+/// First Responder itself.
+#[test]
+fn first_responder_grows_by_the_returned_creatures_power() {
+    let mut s = GameScenario::new_n_player(2, 42);
+    s.at_phase(Phase::PreCombatMain);
+    let responder = s
+        .add_creature(P0, "First Responder", 3, 3)
+        .with_subtypes(vec!["Ogre", "Citizen"])
+        .from_oracle_text_with_keywords(&["Vigilance"], T_RESPONDER)
+        .id();
+    let friend = s.add_vanilla(P0, 2, 2);
+    let mut runner = s.build();
+    triagem_to_phase(&mut runner, Phase::End);
+    resolve_triagem(&mut runner);
+    assert_eq!(runner.state().objects[&friend].zone, Zone::Hand);
+    assert_eq!(p1p1(&runner, responder), 2);
+}
