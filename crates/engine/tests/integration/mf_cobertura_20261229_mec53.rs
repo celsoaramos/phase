@@ -312,7 +312,8 @@ fn eleventh_hour_copy_loses_non_alien_subtypes_but_keeps_card_types() {
     assert!(original
         .card_types
         .subtypes
-        .contains(&"Vehicle".to_string()));
+        .iter()
+        .any(|subtype| subtype == "Vehicle"));
 }
 
 // ---------------------------------------------------------------------------
@@ -1899,4 +1900,243 @@ fn paruns_activation(start_tapped: bool, branch: usize) -> (bool, bool, (i32, i3
 fn sword_of_the_paruns_taps_or_untaps_a_shrouded_equipped_creature() {
     assert_eq!(paruns_activation(false, 0), (true, false, (4, 2)), "tap");
     assert_eq!(paruns_activation(true, 1), (false, false, (2, 4)), "untap");
+}
+
+// Free the Fae (Picklock Prankster's Adventure, instant {1}{U}): "Mill four
+// cards. Then put an instant, sorcery, or Faerie card from among the milled
+// cards into your hand."
+const FREE_THE_FAE: &str = "Mill four cards. Then put an instant, sorcery, or Faerie card from among the milled cards into your hand.";
+
+/// P0 casts Free the Fae over a library whose top four cards are staged from
+/// `top_four` (`true` = an instant, `false` = a land; "Fae" names a Faerie
+/// creature), above one card that stays. Returns the runner just after the
+/// mill, with the spell still resolving if it stopped at a prompt, and the
+/// staged ids (top first).
+fn free_the_fae(top_four: &[&str]) -> (GameRunner, Vec<ObjectId>) {
+    cast_mill_then_pick("Free the Fae", FREE_THE_FAE, top_four)
+}
+
+/// P0 casts the instant `name` (`oracle`) over a library staged top-first from
+/// `top` ("Fae" a Faerie creature, "Instant", "Bear" a 2/2, anything else a
+/// land) above one card that stays.
+fn cast_mill_then_pick(name: &str, oracle: &str, top: &[&str]) -> (GameRunner, Vec<ObjectId>) {
+    let mut scenario = GameScenario::new_n_player(3, 20);
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_card_to_library_top(P0, "Stays In Library");
+    let mut ids: Vec<ObjectId> = top
+        .iter()
+        .rev()
+        .map(|card| match *card {
+            "Fae" => scenario
+                .add_creature_to_library_top(P0, "Fae", 1, 1)
+                .with_subtypes(vec!["Faerie"])
+                .id(),
+            "Instant" => scenario.add_spell_to_library_top(P0, "Instant", true).id(),
+            "Bear" => scenario.add_creature_to_library_top(P0, "Bear", 2, 2).id(),
+            _ => scenario.add_land_to_library_top(P0, card).id(),
+        })
+        .collect();
+    ids.reverse();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, name, true, oracle)
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(spell).resolve();
+    (runner, ids)
+}
+
+fn zones(runner: &GameRunner, ids: &[ObjectId]) -> Vec<Zone> {
+    ids.iter()
+        .map(|id| runner.state().objects[id].zone)
+        .collect()
+}
+
+/// CR 400.2 + CR 608.2c: the milled cards are in a public graveyard, so "put an
+/// instant, sorcery, or Faerie card from among the milled cards into your hand"
+/// takes one whenever one is there: the choice among two can't be declined.
+#[test]
+fn free_the_fae_must_put_a_qualifying_milled_card_into_hand() {
+    let (mut runner, ids) = free_the_fae(&["Land A", "Instant", "Fae", "Land B"]);
+    let (instant, fae) = (ids[1], ids[2]);
+    let WaitingFor::EffectZoneChoice {
+        cards, min_count, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!("expected the pick, got {:?}", runner.state().waiting_for);
+    };
+    let mut cards = cards;
+    cards.sort();
+    let mut want = vec![instant, fae];
+    want.sort();
+    assert_eq!(cards, want, "only the instant and the Faerie qualify");
+    assert_eq!(min_count, 1, "the pick is mandatory");
+    assert!(
+        runner
+            .act(GameAction::SelectCards { cards: vec![] })
+            .is_err(),
+        "choosing nothing is not allowed"
+    );
+    runner
+        .act(GameAction::SelectCards { cards: vec![fae] })
+        .expect("the Faerie is a legal pick");
+    assert_eq!(
+        zones(&runner, &ids),
+        vec![
+            Zone::Graveyard,
+            Zone::Graveyard,
+            Zone::Hand,
+            Zone::Graveyard
+        ]
+    );
+}
+
+/// A lone qualifying card goes to hand.
+#[test]
+fn free_the_fae_puts_the_only_qualifying_card_into_hand() {
+    let (mut runner, ids) = free_the_fae(&["Land A", "Land B", "Instant", "Land C"]);
+    if let WaitingFor::EffectZoneChoice {
+        cards, min_count, ..
+    } = runner.state().waiting_for.clone()
+    {
+        assert_eq!((cards, min_count), (vec![ids[2]], 1));
+        runner
+            .act(GameAction::SelectCards {
+                cards: vec![ids[2]],
+            })
+            .expect("the instant is a legal pick");
+    }
+    assert_eq!(
+        zones(&runner, &ids),
+        vec![
+            Zone::Graveyard,
+            Zone::Graveyard,
+            Zone::Hand,
+            Zone::Graveyard
+        ]
+    );
+}
+
+/// Control: with no instant, sorcery, or Faerie among them (a non-Faerie
+/// creature and lands), all four stay in the graveyard.
+#[test]
+fn free_the_fae_puts_nothing_into_hand_without_a_qualifying_card() {
+    let (runner, ids) = free_the_fae(&["Land A", "Bear", "Land B", "Land C"]);
+    assert!(
+        !matches!(
+            runner.state().waiting_for,
+            WaitingFor::EffectZoneChoice { .. }
+        ),
+        "{:?}",
+        runner.state().waiting_for
+    );
+    assert_eq!(zones(&runner, &ids), vec![Zone::Graveyard; 4]);
+}
+
+const PATIENT_NATURALIST: &str = "When this creature enters, mill three cards. Put a land card from among the milled cards into your hand. If you can't, create a Treasure token. (To mill three cards, put the top three cards of your library into your graveyard.)";
+
+/// P0 casts Patient Naturalist over a library whose top three cards are
+/// `top_three` (a name starting with "Land" stages a land, anything else a
+/// 2/2). Answers the land pick with the first offered card. Returns the zones
+/// of the staged cards (top first) and P0's Treasure count.
+fn patient_naturalist(top_three: &[&str]) -> (Vec<Zone>, usize) {
+    let mut scenario = GameScenario::new_n_player(3, 20);
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_card_to_library_top(P0, "Stays In Library");
+    let mut ids: Vec<ObjectId> = top_three
+        .iter()
+        .rev()
+        .map(|name| {
+            if name.starts_with("Land") {
+                scenario.add_land_to_library_top(P0, name).id()
+            } else {
+                scenario.add_creature_to_library_top(P0, name, 2, 2).id()
+            }
+        })
+        .collect();
+    ids.reverse();
+    let naturalist = scenario
+        .add_creature_to_hand_from_oracle(P0, "Patient Naturalist", 2, 3, PATIENT_NATURALIST)
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(naturalist).resolve();
+    for _ in 0..8 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::EffectZoneChoice {
+                cards, min_count, ..
+            } => {
+                assert_eq!(min_count, 1, "the land pick is mandatory");
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![cards[0]],
+                    })
+                    .expect("a milled land is a legal pick");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.pass_both_players();
+            }
+            _ => break,
+        }
+    }
+    let treasures = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let object = &runner.state().objects[*id];
+            object.controller == P0
+                && object
+                    .card_types
+                    .subtypes
+                    .iter()
+                    .any(|subtype| subtype == "Treasure")
+        })
+        .count();
+    (zones(&runner, &ids), treasures)
+}
+
+/// CR 400.2 + CR 608.2c: a milled land must go to hand, so "If you can't,
+/// create a Treasure token" makes nothing.
+#[test]
+fn patient_naturalist_takes_a_milled_land_and_makes_no_treasure() {
+    assert_eq!(
+        patient_naturalist(&["Bear", "Land A", "Wolf"]),
+        (vec![Zone::Graveyard, Zone::Hand, Zone::Graveyard], 0)
+    );
+}
+
+/// Control (CR 608.2c "if you can't"): with no land among them, a Treasure.
+#[test]
+fn patient_naturalist_makes_a_treasure_without_a_milled_land() {
+    assert_eq!(
+        patient_naturalist(&["Bear", "Wolf", "Elk"]),
+        (vec![Zone::Graveyard; 3], 1)
+    );
+}
+
+// Bind to Life (Vastlands Scavenger's Adventure): "Mill three cards. Then put
+// a creature card from among them onto the battlefield."
+const BIND_TO_LIFE: &str =
+    "Mill three cards. Then put a creature card from among them onto the battlefield.";
+
+/// CR 400.2 + CR 608.2c: the milled creature must enter; the lands stay in
+/// the graveyard.
+#[test]
+fn bind_to_life_puts_the_milled_creature_onto_the_battlefield() {
+    let (mut runner, ids) =
+        cast_mill_then_pick("Bind to Life", BIND_TO_LIFE, &["Land A", "Bear", "Land B"]);
+    if let WaitingFor::EffectZoneChoice {
+        cards, min_count, ..
+    } = runner.state().waiting_for.clone()
+    {
+        assert_eq!((cards, min_count), (vec![ids[1]], 1));
+        runner
+            .act(GameAction::SelectCards {
+                cards: vec![ids[1]],
+            })
+            .expect("the Bear is a legal pick");
+    }
+    assert_eq!(
+        zones(&runner, &ids),
+        vec![Zone::Graveyard, Zone::Battlefield, Zone::Graveyard]
+    );
 }

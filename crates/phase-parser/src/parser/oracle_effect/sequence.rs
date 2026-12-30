@@ -9189,7 +9189,7 @@ pub(super) fn apply_clause_continuation(
                     // singular library-top form is a `PutAtLibraryPosition` over
                     // the milled set; its resolver reads the tracked set's
                     // members in the zone the mill moved them to.
-                    PutCount::Up(_) | PutCount::Exactly(_)
+                    PutCount::Up(_) | PutCount::Exactly(_) | PutCount::OneWithQuality
                         if kept_dest == Some(Zone::Library)
                             && face_down_profile.is_none()
                             && enters_under.is_none() =>
@@ -9207,16 +9207,22 @@ pub(super) fn apply_clause_continuation(
                                 count: match &quantity {
                                     PutCount::Up(max) => QuantityExpr::up_to(max.clone()),
                                     PutCount::Exactly(n) => n.clone(),
-                                    PutCount::All | PutCount::AnyNumber => {
-                                        QuantityExpr::Fixed { value: 1 }
-                                    }
+                                    PutCount::OneWithQuality
+                                    | PutCount::All
+                                    | PutCount::AnyNumber => QuantityExpr::Fixed { value: 1 },
                                 },
                                 position: crate::types::ability::LibraryPosition::Top,
                                 arranger: None,
                             },
                         )));
                     }
-                    PutCount::AnyNumber | PutCount::Up(_) | PutCount::Exactly(_) => {
+                    // CR 400.2 + CR 608.2c: the milled cards sit in a public
+                    // zone, so "put a <quality> card from among the milled
+                    // cards" (`OneWithQuality`) takes one whenever one is there.
+                    PutCount::AnyNumber
+                    | PutCount::Up(_)
+                    | PutCount::Exactly(_)
+                    | PutCount::OneWithQuality => {
                         let is_any_number = matches!(quantity, PutCount::AnyNumber);
                         let is_up_to = matches!(quantity, PutCount::AnyNumber | PutCount::Up(_));
                         let mut def = AbilityDefinition::new(
@@ -11439,12 +11445,14 @@ pub(super) fn parse_dig_from_among(
         // (a public action) vs "put"/"return" (a private look) so the patch arm can
         // promote the Dig to `reveal: true` even when the kept card routes to a
         // fixed destination (Fertile Thicket).
-        let (after_put, verb) = alt((
+        let (after_put, you_may, verb) = alt((
             parse_dig_keep_lead,
             value((None, DigKeepVerb::Put), tag("puts ")),
         ))
         .parse(before_from)
-        .map_or((before_from, None), |(rest, (_, verb))| (rest, Some(verb)));
+        .map_or((before_from, None, None), |(rest, (may, verb))| {
+            (rest, may, Some(verb))
+        });
         let reveal_verb = verb == Some(DigKeepVerb::Reveal);
         // CR 701.13a + CR 608.2c: "exile <n> from among them" is the Dig's kept
         // selection; the kept cards go to exile.
@@ -11477,8 +11485,17 @@ pub(super) fn parse_dig_from_among(
         {
             (PutCount::AnyNumber, rest)
         } else if let Ok((rest, _)) = nom_primitives::parse_article.parse(after_put) {
-            // "a creature card" / "an artifact card" — up_to 1 (player may choose none)
-            (PutCount::up(1), rest)
+            // "you may put a creature card" — up to one (the player may choose
+            // none, CR 608.2d); without "you may", one card with the quality
+            // (`OneWithQuality`), mandatory from a public set (CR 608.2c).
+            (
+                if you_may.is_some() {
+                    PutCount::up(1)
+                } else {
+                    PutCount::OneWithQuality
+                },
+                rest,
+            )
         } else if let Some((expr, remainder)) = parse_count_expr(after_put).ok()? {
             // CR 701.20e: explicit count — literal ("two creature cards" → exactly
             // 2, `Fixed`, identical lowering) or dynamic ("X cards from among them"
@@ -19637,6 +19654,37 @@ mod tests {
         assert!(matches!(filter, TargetFilter::Or { .. }), "got {filter:?}");
     }
 
+    /// CR 400.2 + CR 608.2c: without "you may", "put a <quality> card from
+    /// among the milled cards" (Free the Fae, Patient Naturalist, Speak
+    /// Secrets' "from among them") is one card with the quality, a mandatory
+    /// pick from the public milled set; after a library look the same words
+    /// keep the Dig's up-to-one keep.
+    #[test]
+    fn mandatory_article_pick_from_milled_cards_is_one_with_quality() {
+        let mill = Effect::Mill {
+            count: QuantityExpr::Fixed { value: 4 },
+            target: TargetFilter::Controller,
+            destination: Zone::Graveyard,
+            position: LibraryPosition::Top,
+        };
+        for text in [
+            "Put an instant, sorcery, or Faerie card from among the milled cards into your hand.",
+            "Put a land card from among the milled cards into your hand.",
+            "Put an instant or sorcery card from among them into your hand.",
+        ] {
+            let result = parse_followup_continuation_ast(text, &mill, &mut ParseContext::default());
+            let Some(ContinuationAst::DigFromAmong { quantity, .. }) = result else {
+                panic!("{text}: expected DigFromAmong, got {result:?}");
+            };
+            assert_eq!(quantity, PutCount::OneWithQuality, "{text}");
+        }
+        assert_eq!(
+            PutCount::OneWithQuality.to_dig_keep(),
+            PutCount::up(1).to_dig_keep(),
+            "a library look keeps its up-to-one keep"
+        );
+    }
+
     /// CR 701.17c + CR 608.2c: Midnight Tilling uses the equivalent
     /// "return ... from among them to your hand" wording instead of
     /// "put ... from among the milled cards into your hand". It must still
@@ -20275,17 +20323,20 @@ mod tests {
     /// fails honestly.
     #[test]
     fn dig_from_among_keep_lead_vocabulary() {
-        for (lead, reveal_verb, destination) in [
-            ("you may reveal ", true, Zone::Hand),
-            ("you may put ", false, Zone::Hand),
-            ("you may return ", false, Zone::Hand),
-            ("you may exile ", false, Zone::Exile),
-            ("reveal ", true, Zone::Hand),
-            ("put ", false, Zone::Hand),
-            ("puts ", false, Zone::Hand),
-            ("return ", false, Zone::Hand),
-            ("exile ", false, Zone::Exile),
-            ("", false, Zone::Hand),
+        // "you may" leaves the pick up to one (CR 608.2d); without it the
+        // article reads one card with the quality (`OneWithQuality`).
+        let one = PutCount::OneWithQuality;
+        for (lead, reveal_verb, destination, count) in [
+            ("you may reveal ", true, Zone::Hand, PutCount::up(1)),
+            ("you may put ", false, Zone::Hand, PutCount::up(1)),
+            ("you may return ", false, Zone::Hand, PutCount::up(1)),
+            ("you may exile ", false, Zone::Exile, PutCount::up(1)),
+            ("reveal ", true, Zone::Hand, one.clone()),
+            ("put ", false, Zone::Hand, one.clone()),
+            ("puts ", false, Zone::Hand, one.clone()),
+            ("return ", false, Zone::Hand, one.clone()),
+            ("exile ", false, Zone::Exile, one.clone()),
+            ("", false, Zone::Hand, one.clone()),
         ] {
             let fragment = format!("{lead}a creature card from among them into your hand");
             let mut ctx = ParseContext::default();
@@ -20298,7 +20349,7 @@ mod tests {
                 }) => {
                     assert_eq!(parsed_reveal, reveal_verb, "{fragment:?}");
                     assert_eq!(parsed_destination, Some(destination), "{fragment:?}");
-                    assert_eq!(quantity, PutCount::up(1), "{fragment:?}");
+                    assert_eq!(quantity, count, "{fragment:?}");
                 }
                 other => panic!("{fragment:?} must parse as a keep, got {other:?}"),
             }

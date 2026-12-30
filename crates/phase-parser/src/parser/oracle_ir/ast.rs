@@ -1062,6 +1062,12 @@ pub(crate) enum PutCount {
     Up(QuantityExpr),
     /// "exactly N" — dynamic form ("put X cards from among them", Stargaze).
     Exactly(QuantityExpr),
+    /// "put a/an <quality> card from among …" with no "you may": one card with
+    /// the stated quality. CR 400.2 + CR 608.2c: from a public set (the cards a
+    /// mill put into a graveyard — Free the Fae, Patient Naturalist) the
+    /// instruction is mandatory, so one is taken whenever one is there; from a
+    /// library look it keeps the Dig's up-to-one keep, as before.
+    OneWithQuality,
 }
 
 impl PutCount {
@@ -1089,6 +1095,7 @@ impl PutCount {
             PutCount::Up(e) => (None, Some(e.clone()), true),
             PutCount::Exactly(QuantityExpr::Fixed { value }) => (Some(*value as u32), None, false),
             PutCount::Exactly(e) => (None, Some(e.clone()), false),
+            PutCount::OneWithQuality => (Some(1), None, true),
         }
     }
 }
