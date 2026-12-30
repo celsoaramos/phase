@@ -487,7 +487,6 @@ face = [
   { key = "dollhouse of horrors", class = "missing_effect", clauses = ["It gains haste until end of turn."] },
   { key = "dominating licid", class = "missing_effect", clauses = ["{1}{U}{U}, {T}: This creature loses this ability and becomes an Aura enchantment with enchant creature."] },
   { key = "done for the day", class = "condition_wrong", clauses = ["If you control all three, you may put a sticker on a nonland permanent you own."] },
-  { key = "doomsday confluence", class = "wrong_count", clauses = ["Choose X. You may choose the same mode more than once."] },
   { key = "doors of durin", class = "missing_effect", clauses = ["Until your next turn, it gains trample if you control a Dwarf and hexproof if you control an Elf."] },
   { key = "double header", class = "dropped_qualifier", clauses = ["When this creature enters, you may return target permanent with a two-word name to its owner's hand."] },
   { key = "double negative", class = "wrong_count", clauses = ["Counter up to two target spells."] },

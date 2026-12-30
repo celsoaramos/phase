@@ -1275,3 +1275,191 @@ fn hans_eriksson_puts_a_noncreature_card_into_the_hand() {
     assert_eq!(runner.state().objects[&hans].damage_marked, 0);
     assert!(runner.state().players[0].hand.contains(&top));
 }
+
+// ---------------------------------------------------------------------------
+// Doomsday Confluence {X}{X}{B} Sorcery; verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const DOOMSDAY: &str = "Choose X. You may choose the same mode more than once.\n\
+• Each player sacrifices a nonartifact creature of their choice.\n\
+• Create a 3/3 black Dalek artifact creature token with menace.\n\
+• Each opponent discards a card.";
+
+struct DoomsdayTable {
+    runner: GameRunner,
+    spell: ObjectId,
+    swamps: Vec<ObjectId>,
+}
+
+/// Three players. P0 holds Doomsday Confluence and controls `swamps` Swamps;
+/// `setup` adds the rest of the table.
+fn doomsday_table(swamps: usize, setup: impl FnOnce(&mut GameScenario)) -> DoomsdayTable {
+    use engine::types::mana::ManaColor;
+    let mut sc = GameScenario::new_n_player(3, 4207);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Doomsday Confluence", false, DOOMSDAY)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::X, ManaCostShard::Black],
+            generic: 0,
+        })
+        .id();
+    let swamps = (0..swamps)
+        .map(|_| sc.add_basic_land(P0, ManaColor::Black))
+        .collect();
+    setup(&mut sc);
+    DoomsdayTable {
+        runner: sc.build(),
+        spell,
+        swamps,
+    }
+}
+
+/// Casts the Confluence and stops at its mode announcement, returning the
+/// most modes P0 may choose.
+fn doomsday_cast_to_modes(table: &mut DoomsdayTable) -> usize {
+    cast(&mut table.runner, table.spell, vec![]);
+    match &table.runner.state().waiting_for {
+        WaitingFor::ModeChoice { modal, player, .. } => {
+            assert_eq!(*player, P0);
+            assert!(modal.allow_repeat_modes, "the same mode may repeat");
+            modal.max_choices
+        }
+        other => panic!("expected the mode announcement, got {other:?}"),
+    }
+}
+
+fn tapped_swamps(table: &DoomsdayTable) -> usize {
+    table
+        .swamps
+        .iter()
+        .filter(|id| table.runner.state().objects[*id].tapped)
+        .count()
+}
+
+fn daleks(runner: &GameRunner) -> Vec<ObjectId> {
+    runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| runner.state().objects[id].name == "Dalek")
+        .collect()
+}
+
+#[test]
+fn doomsday_confluence_x_is_the_number_of_modes_chosen() {
+    // CR 601.2b + CR 107.3a: "Choose X" — choosing N modes announces X = N,
+    // so three Dalek modes cost {3}{3}{B} and no X is asked for separately.
+    // CR 700.2d: the same mode may be chosen more than once.
+    let mut table = doomsday_table(8, |_| {});
+    assert_eq!(
+        doomsday_cast_to_modes(&mut table),
+        3,
+        "eight Swamps pay for at most X = 3 ({{3}}{{3}}{{B}})"
+    );
+    act(
+        &mut table.runner,
+        GameAction::SelectModes {
+            indices: vec![1, 1, 1],
+        },
+    );
+    settle(&mut table.runner);
+    assert_eq!(tapped_swamps(&table), 7, "X = 3 paid {{6}}{{B}}");
+    let daleks = daleks(&table.runner);
+    assert_eq!(daleks.len(), 3, "the Dalek mode ran three times");
+    for dalek in daleks {
+        let obj = &table.runner.state().objects[&dalek];
+        assert_eq!(obj.controller, P0);
+        assert_eq!((obj.power, obj.toughness), (Some(3), Some(3)));
+        assert!(obj.has_keyword(&Keyword::Menace));
+    }
+}
+
+#[test]
+fn doomsday_confluence_each_player_sacrifices_and_each_opponent_discards() {
+    // Verbatim Oracle, three players: X = 2 with the sacrifice and discard
+    // modes. Each player sacrifices a nonartifact creature (an artifact
+    // creature survives); each opponent, not the caster, discards a card.
+    let mut ids = Vec::new();
+    let mut table = doomsday_table(5, |sc| {
+        ids.push(sc.add_creature(P0, "Own Bear", 2, 2).id());
+        ids.push(sc.add_creature(P1, "Their Bear", 2, 2).id());
+        ids.push(
+            sc.add_creature(P1, "Their Golem", 2, 2)
+                .as_artifact_creature()
+                .id(),
+        );
+        ids.push(sc.add_creature(P2, "Other Bear", 2, 2).id());
+        ids.push(sc.add_card_to_hand(P1, "Their Card"));
+        ids.push(sc.add_card_to_hand(P2, "Other Card"));
+        ids.push(sc.add_card_to_hand(P0, "Own Card"));
+    });
+    let [mine, p1_bear, p1_golem, p2_bear, p1_card, p2_card, my_card] = ids[..] else {
+        unreachable!("seven objects were added");
+    };
+    assert_eq!(doomsday_cast_to_modes(&mut table), 2);
+    act(
+        &mut table.runner,
+        GameAction::SelectModes {
+            indices: vec![0, 2],
+        },
+    );
+    settle(&mut table.runner);
+    assert_eq!(tapped_swamps(&table), 5, "X = 2 paid {{4}}{{B}}");
+    for (id, owner) in [(mine, "P0"), (p1_bear, "P1"), (p2_bear, "P2")] {
+        assert_eq!(
+            zone(&table.runner, id),
+            Zone::Graveyard,
+            "{owner} sacrificed its nonartifact creature"
+        );
+    }
+    assert_eq!(zone(&table.runner, p1_golem), Zone::Battlefield);
+    assert_eq!(zone(&table.runner, p1_card), Zone::Graveyard);
+    assert_eq!(zone(&table.runner, p2_card), Zone::Graveyard);
+    assert_eq!(
+        zone(&table.runner, my_card),
+        Zone::Hand,
+        "the caster discards nothing"
+    );
+    assert!(daleks(&table.runner).is_empty());
+}
+
+#[test]
+fn doomsday_confluence_modes_are_capped_by_the_x_the_caster_can_pay() {
+    // CR 601.2b + CR 107.3a: three Swamps pay for X = 1 at most, so two
+    // modes (X = 2, {2}{2}{B}) can't be announced.
+    let mut table = doomsday_table(3, |_| {});
+    assert_eq!(doomsday_cast_to_modes(&mut table), 1);
+    assert!(
+        table
+            .runner
+            .act(GameAction::SelectModes {
+                indices: vec![1, 1]
+            })
+            .is_err(),
+        "two modes would be X = 2"
+    );
+    act(
+        &mut table.runner,
+        GameAction::SelectModes { indices: vec![1] },
+    );
+    settle(&mut table.runner);
+    assert_eq!(tapped_swamps(&table), 3, "X = 1 paid {{2}}{{B}}");
+    assert_eq!(daleks(&table.runner).len(), 1);
+}
+
+#[test]
+fn doomsday_confluence_with_no_modes_is_x_zero() {
+    // Control: choosing no modes is X = 0, a {B} spell that does nothing.
+    let mut table = doomsday_table(2, |_| {});
+    doomsday_cast_to_modes(&mut table);
+    act(
+        &mut table.runner,
+        GameAction::SelectModes { indices: vec![] },
+    );
+    settle(&mut table.runner);
+    assert_eq!(tapped_swamps(&table), 1, "X = 0 paid {{B}}");
+    assert_eq!(zone(&table.runner, table.spell), Zone::Graveyard);
+    assert!(daleks(&table.runner).is_empty());
+}

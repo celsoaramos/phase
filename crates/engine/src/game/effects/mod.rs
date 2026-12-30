@@ -28539,7 +28539,8 @@ fn target_choice_positions_read_created_referent(
                     }
                     | ModalSelectionConstraint::DifferentTargetPlayers
                     | ModalSelectionConstraint::NoRepeatThisTurn
-                    | ModalSelectionConstraint::NoRepeatThisGame => false,
+                    | ModalSelectionConstraint::NoRepeatThisGame
+                    | ModalSelectionConstraint::ChosenCountIsX => false,
                 })
         },
     );

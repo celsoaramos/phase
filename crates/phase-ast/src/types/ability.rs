@@ -43747,6 +43747,11 @@ pub enum ModalSelectionConstraint {
     /// CR 700.2: Each mode may only be chosen once total for this source.
     /// Oracle text: "choose one that hasn't been chosen"
     NoRepeatThisGame,
+    /// CR 601.2b + CR 107.3a: "Choose X." — the number of modes the caster
+    /// chooses is the value of the spell's X. The mode choice and the X
+    /// announcement are both made in CR 601.2b, so choosing N modes announces
+    /// X = N (Doomsday Confluence).
+    ChosenCountIsX,
 }
 
 /// Casting-time condition used by modal choice headers.

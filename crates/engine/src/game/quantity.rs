@@ -1845,9 +1845,10 @@ fn modal_constraint_is_cast_stable_for_pre_cast(constraint: &ModalSelectionConst
         ModalSelectionConstraint::ConditionalSelection { condition, .. } => {
             static_condition_is_cast_stable_for_pre_cast(condition)
         }
-        ModalSelectionConstraint::NoRepeatThisTurn | ModalSelectionConstraint::NoRepeatThisGame => {
-            false
-        }
+        // The cap on the number of modes is the X the caster can pay for.
+        ModalSelectionConstraint::NoRepeatThisTurn
+        | ModalSelectionConstraint::NoRepeatThisGame
+        | ModalSelectionConstraint::ChosenCountIsX => false,
     }
 }
 
