@@ -25073,8 +25073,17 @@ fn optional_instruction_is_infeasible(
                             state, ability, id,
                         );
                     }
+                    // CR 608.2h: a dynamic bound ("with lesser mana value" than
+                    // the triggering spell — Rashmi, Eternities Crafter) is read
+                    // once as the effect applies, so the offer judges the card
+                    // against the same frozen value the cast will.
+                    let frozen = cast_from_zone::freeze_cast_permission_constraint(
+                        state,
+                        ability,
+                        constraint.clone(),
+                    );
                     if !crate::game::casting::cast_permission_constraint_allows_cast(
-                        state, object, constraint, None,
+                        state, object, &frozen, None,
                     ) {
                         return false;
                     }
@@ -26669,9 +26678,10 @@ fn bind_reveal_until_hit_anaphor<'a>(
 ) -> Cow<'a, ResolvedAbility> {
     let revealed = &state.last_revealed_ids;
     if !effect_refs_parent_target(&sub.effect)
-        || ability.targets.iter().any(
-            |target| matches!(target, TargetRef::Object(id) if !revealed.contains(id)),
-        )
+        || ability
+            .targets
+            .iter()
+            .any(|target| matches!(target, TargetRef::Object(id) if !revealed.contains(id)))
     {
         return Cow::Borrowed(ability);
     }

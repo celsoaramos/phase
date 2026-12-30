@@ -1613,7 +1613,6 @@ face = [
   { key = "rankle and torbran", class = "dropped_qualifier", clauses = ["Whenever Rankle and Torbran deals combat damage to a player or battle, choose any number —", "If a source would deal damage to a player or battle this turn, it deals that much damage plus 2 instead."] },
   { key = "rare-b-gone", class = "dropped_qualifier", clauses = ["Each player sacrifices all permanents that are rare or mythic rare", "and discards all cards that are rare or mythic rare."] },
   { key = "rasaad, radiant monk", class = "wrong_duration", clauses = ["When this creature specializes, target creature card exiled with this creature perpetually loses all abilities and has base power and toughness 1/1."] },
-  { key = "rashmi, eternities crafter", class = "condition_wrong", clauses = ["You may cast it without paying its mana cost if it's a spell with lesser mana value."] },
   { key = "rat in the hat", class = "dropped_qualifier", clauses = ["{T}, Sacrifice this creature: Until end of turn, you may cast target creature card that has a hat from your graveyard."] },
   { key = "ravager wurm", class = "dropped_qualifier", clauses = ["This creature fights target creature you don't control.", "Destroy target land with an activated ability that isn't a mana ability."] },
   { key = "raven clan war-axe", class = "extra_effect", clauses = ["When this Equipment enters, you may search your library and/or graveyard for a card named Eivor, Battle-Ready, reveal it, and put it into your hand.", "If you search your library this way, shuffle."] },

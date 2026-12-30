@@ -2068,6 +2068,39 @@ fn with_mana_value_constraint_fixed_and_comparators() {
     );
 }
 
+/// CR 202.3 + CR 603.2: an elliptic "with lesser mana value" (Rashmi,
+/// Eternities Crafter) compares against the trigger event's object; "with
+/// greater mana value" mirrors it. Control: a stated comparand ("than it") is
+/// not the elliptic form.
+#[test]
+fn elliptic_relative_mana_value_constraint_reads_the_trigger_object() {
+    let event_mv = QuantityExpr::Ref {
+        qty: QuantityRef::ObjectManaValue {
+            scope: ObjectScope::EventSource,
+        },
+    };
+    assert_eq!(
+        parse_cast_permission_constraint(
+            "you may cast it without paying its mana cost if it's a spell with lesser mana value"
+        ),
+        Some(CastPermissionConstraint::ManaValue {
+            comparator: Comparator::LT,
+            value: event_mv.clone(),
+        }),
+    );
+    assert_eq!(
+        parse_cast_permission_constraint("if it's a spell with greater mana value"),
+        Some(CastPermissionConstraint::ManaValue {
+            comparator: Comparator::GT,
+            value: event_mv,
+        }),
+    );
+    assert_eq!(
+        parse_cast_permission_constraint("each other card with lesser mana value than it"),
+        None,
+    );
+}
+
 /// A1 regression guard: the Beseech post-value suffix form is untouched by
 /// the refactor (still dispatched by `parse_beseech_mv_constraint`).
 #[test]

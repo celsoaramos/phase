@@ -54231,6 +54231,41 @@ fn parse_cast_permission_constraint(lower: &str) -> Option<CastPermissionConstra
     parse_beseech_mv_constraint(lower)
         .or_else(|| parse_with_mana_value_constraint(lower))
         .or_else(|| parse_dig_peek_suffix_mv_constraint(lower))
+        .or_else(|| parse_elliptic_relative_mv_constraint(lower))
+}
+
+/// CR 202.3 + CR 603.2 + CR 601.2e: "if it's a spell with lesser mana value"
+/// (Rashmi, Eternities Crafter) — a mana-value comparison with no stated
+/// "than …" compares against the object the trigger event names: the spell
+/// whose casting triggered the ability. "with greater mana value" is the
+/// mirror comparison.
+fn parse_elliptic_relative_mv_constraint(lower: &str) -> Option<CastPermissionConstraint> {
+    type E<'a> = OracleError<'a>;
+    let (after, (_, comparator)) = many_till(
+        anychar,
+        preceded(
+            (tag::<_, _, E>("with "), opt(tag("a "))),
+            alt((
+                value(Comparator::LT, tag("lesser mana value")),
+                value(Comparator::GT, tag("greater mana value")),
+            )),
+        ),
+    )
+    .parse(lower)
+    .ok()?;
+    // A stated comparand ("… than it", "… than the exiled card") is not this
+    // elliptic form.
+    if tag::<_, _, E>(" than").parse(after).is_ok() {
+        return None;
+    }
+    Some(CastPermissionConstraint::ManaValue {
+        comparator,
+        value: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectManaValue {
+                scope: ObjectScope::EventSource,
+            },
+        },
+    })
 }
 
 /// Dig-peek-family constraint: `... from among them ... with mana value N or less`.

@@ -998,3 +998,89 @@ fn scholar_puts_the_plains_into_hand_when_p0_declines() {
     let (runner, plains) = scholar_search(3, false);
     assert_eq!(runner.state().objects[&plains].zone, Zone::Hand);
 }
+
+// ---------------------------------------------------------------------------
+// Rashmi, Eternities Crafter
+// ---------------------------------------------------------------------------
+
+const RASHMI: &str = "Whenever you cast your first spell each turn, reveal the top card of your library. You may cast it without paying its mana cost if it's a spell with lesser mana value. If you don't cast it, put it into your hand.";
+
+fn green(count: usize) -> Vec<ManaUnit> {
+    (0..count)
+        .map(|_| ManaUnit::new(ManaType::Green, ObjectId(0), false, vec![]))
+        .collect()
+}
+
+/// Three players. P0 controls Rashmi and casts a three-mana creature spell, its
+/// first spell this turn; the top card of P0's library is a creature card of
+/// mana value `top_mana_value`. Every "you may" is accepted. Returns the runner
+/// and the top card.
+fn rashmi_reveal(top_mana_value: u32) -> (GameRunner, ObjectId) {
+    let mut scenario = GameScenario::new_n_player(3, 54);
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P0, "Rashmi, Eternities Crafter", 2, 3, RASHMI);
+    let top = scenario
+        .add_creature_to_library_top(P0, "Top Beast", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            generic: top_mana_value - 1,
+            shards: vec![ManaCostShard::Green],
+        })
+        .id();
+    let first = scenario
+        .add_creature_to_hand(P0, "First Spell Beast", 3, 3)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Green],
+        })
+        .id();
+    scenario.with_mana_pool(P0, green(3));
+    let mut runner = scenario.build();
+    runner.cast(first).commit();
+    for _ in 0..32 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("accept");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => break,
+        }
+    }
+    assert!(
+        runner.state().stack.is_empty(),
+        "{:?}",
+        runner.state().waiting_for
+    );
+    assert_eq!(
+        runner.state().objects[&first].zone,
+        Zone::Battlefield,
+        "reach guard: the first spell resolved"
+    );
+    (runner, top)
+}
+
+/// CR 601.2e + CR 202.3: a two-mana card under a three-mana first spell is
+/// cast for free and resolves.
+#[test]
+fn rashmi_casts_a_revealed_spell_with_lesser_mana_value() {
+    let (runner, top) = rashmi_reveal(2);
+    assert_eq!(runner.state().objects[&top].zone, Zone::Battlefield);
+}
+
+/// Control: a four-mana card is not lesser, so it cannot be cast this way and
+/// goes to P0's hand.
+#[test]
+fn rashmi_puts_a_revealed_card_with_greater_mana_value_into_hand() {
+    let (runner, top) = rashmi_reveal(4);
+    assert_eq!(runner.state().objects[&top].zone, Zone::Hand);
+}
+
+/// Control: equal mana value (three) is not lesser either.
+#[test]
+fn rashmi_puts_a_revealed_card_with_equal_mana_value_into_hand() {
+    let (runner, top) = rashmi_reveal(3);
+    assert_eq!(runner.state().objects[&top].zone, Zone::Hand);
+}
