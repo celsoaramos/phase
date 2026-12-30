@@ -1404,6 +1404,68 @@ fn bigger_on_the_inside_gives_the_target_player_mana_and_a_cascade() {
 }
 
 // ---------------------------------------------------------------------------
+// Murkfiend Liege
+// ---------------------------------------------------------------------------
+
+const MURKFIEND_LIEGE: &str = "Other green creatures you control get +1/+1.\n\
+Other blue creatures you control get +1/+1.\n\
+Untap all green and/or blue creatures you control during each other player's untap step.";
+
+/// CR 502.3 + CR 613.4c: a green-and-blue creature gets +2/+2, a red one
+/// nothing; P0's tapped green and blue creatures untap in P1's untap step,
+/// while the red one stays tapped.
+#[test]
+fn murkfiend_liege_pumps_by_color_and_untaps_on_other_players_turns() {
+    use engine::types::mana::ManaColor;
+    let mut sc = GameScenario::new_n_player(3, 501);
+    sc.at_phase(Phase::End);
+    sc.add_creature_from_oracle(P0, "Murkfiend Liege", 4, 4, MURKFIEND_LIEGE)
+        .with_color(vec![ManaColor::Green, ManaColor::Blue]);
+    let hybrid = sc
+        .add_creature(P0, "Simic", 2, 2)
+        .with_color(vec![ManaColor::Green, ManaColor::Blue])
+        .id();
+    let red = sc
+        .add_creature(P0, "Vermelho", 2, 2)
+        .with_color(vec![ManaColor::Red])
+        .id();
+    let foreign = sc
+        .add_creature(P2, "Verde de P2", 2, 2)
+        .with_color(vec![ManaColor::Green])
+        .id();
+    for seat in [P0, P1, P2] {
+        sc.with_library_top(seat, &["Forest"; 3]);
+    }
+    let mut runner = sc.build();
+    for id in [hybrid, red, foreign] {
+        runner.state_mut().objects.get_mut(&id).unwrap().tapped = true;
+    }
+    drive(&mut runner, &[], no_prompts, |state| {
+        state.active_player == P1 && state.phase == Phase::Upkeep
+    });
+    let state = runner.state();
+    assert_eq!(
+        (
+            state.objects[&hybrid].power,
+            state.objects[&hybrid].toughness
+        ),
+        (Some(4), Some(4))
+    );
+    assert_eq!(state.objects[&red].power, Some(2));
+    assert_eq!(
+        state.objects[&foreign].power,
+        Some(2),
+        "only creatures you control"
+    );
+    assert!(
+        !state.objects[&hybrid].tapped,
+        "untapped in P1's untap step"
+    );
+    assert!(state.objects[&red].tapped);
+    assert!(state.objects[&foreign].tapped);
+}
+
+// ---------------------------------------------------------------------------
 // Wondrous Crucible
 // ---------------------------------------------------------------------------
 
