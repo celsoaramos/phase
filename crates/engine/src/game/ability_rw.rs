@@ -3704,6 +3704,9 @@ fn legacy_effect(x: &Effect) -> bool {
                         legacy_target_filter(f)
                     }
                     crate::types::ability::EachDamageRecipient::EachController => false,
+                    crate::types::ability::EachDamageRecipient::Players(players) => {
+                        legacy_player_filter(players)
+                    }
                     crate::types::ability::EachDamageRecipient::OtherBatchSource {
                         source_filters,
                     } => source_filters.iter().any(|filter| legacy_target_filter(filter)),
@@ -5606,7 +5609,8 @@ fn rw_effect(
             let mut p = board_membership_read(sources);
             p.merge(match recipient {
                 crate::types::ability::EachDamageRecipient::Shared(filter) => damage_writes(filter),
-                crate::types::ability::EachDamageRecipient::EachController => life_writes(),
+                crate::types::ability::EachDamageRecipient::EachController
+                | crate::types::ability::EachDamageRecipient::Players(_) => life_writes(),
                 crate::types::ability::EachDamageRecipient::OtherBatchSource {
                     source_filters,
                 } => {

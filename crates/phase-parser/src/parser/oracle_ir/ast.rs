@@ -490,6 +490,10 @@ pub(crate) struct ChosenPrimary {
 pub(crate) enum ContinuationAst {
     SearchDestination {
         destination: Zone,
+        /// CR 608.2d: the second zone of a printed choice of delivery ("put it
+        /// into your hand or graveyard"), decided as the found card is put.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        or_destination: Option<Zone>,
         /// CR 701.23a: When true, the searched card enters the battlefield tapped.
         enter_tapped: bool,
         /// CR 110.2a: the battlefield-entry controller for the searched

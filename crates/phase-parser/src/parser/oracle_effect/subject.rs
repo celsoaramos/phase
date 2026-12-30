@@ -8007,15 +8007,27 @@ pub(super) fn try_parse_exiled_this_way_keyword_grant(
     let lower = text.to_lowercase();
     // Strip the set-referencing subject head ("cards exiled this way") — a
     // back-reference (CR 608.2c) to the chain's exiled-card tracked set.
-    let (_, after_head) = nom_on_lower(text, &lower, |i| {
-        value(
-            (),
-            alt((
-                tag("the cards exiled this way"),
-                tag("a card exiled this way"),
-                tag("cards exiled this way"),
-            )),
-        )
+    let (member_type, after_head) = nom_on_lower(text, &lower, |i| {
+        alt((
+            value(
+                None,
+                alt((
+                    tag("the cards exiled this way"),
+                    tag("a card exiled this way"),
+                    tag("cards exiled this way"),
+                )),
+            ),
+            // CR 109.2a + CR 608.2c: "creature cards exiled this way" — only the
+            // members of that card type receive the grant (Lukka, Coppercoat
+            // Outcast).
+            map(
+                terminated(
+                    nom_primitives::parse_core_type,
+                    tag(" cards exiled this way"),
+                ),
+                Some,
+            ),
+        ))
         .parse(i)
     })?;
 
@@ -8058,6 +8070,22 @@ pub(super) fn try_parse_exiled_this_way_keyword_grant(
             )
         }
         None => (after_head, TargetFilter::ParentTarget),
+    };
+    // The type qualifier joins the conjunction the set is read through, beside
+    // any "that don't have <kw>" one.
+    let affected = match member_type {
+        None => affected,
+        Some(core_type) => {
+            let member = TargetFilter::Typed(TypedFilter::new(
+                super::conditions::core_type_to_type_filter(core_type),
+            ));
+            let mut filters = match affected {
+                TargetFilter::And { filters } => filters,
+                set => vec![set],
+            };
+            filters.push(member);
+            TargetFilter::And { filters }
+        }
     };
 
     // The predicate must be a "gain <kw>" continuous keyword grant; reuse the
@@ -11253,14 +11281,25 @@ pub(super) fn try_parse_each_source_deals_damage(
     // Delegate the predicate to the shared damage parser so the amount and the
     // recipient anaphora (`ParentTarget`, `TriggeringSource`, `Any`) resolve
     // identically to the `DealDamage` the misparse produced — no re-implementation.
-    let (mut amount, target, damage_source) =
+    let (mut amount, shared_recipient, damage_source) =
         match super::lower::try_parse_damage(&predicate_lower, predicate, ctx)? {
             Effect::DealDamage {
                 amount,
                 target,
                 damage_source,
                 ..
-            } => (amount, target, damage_source),
+            } => (amount, EachDamageRecipient::Shared(target), damage_source),
+            // CR 120.1 + CR 120.3a: "… to each opponent" — every source deals its
+            // own damage to every named player (Lukka, Coppercoat Outcast).
+            Effect::DamageEachPlayer {
+                amount,
+                player_filter,
+                damage_source,
+            } => (
+                amount,
+                EachDamageRecipient::Players(player_filter),
+                damage_source,
+            ),
             _ => return None,
         };
     // The source set comes from the filter, never a `Target` damage source.
@@ -11290,7 +11329,7 @@ pub(super) fn try_parse_each_source_deals_damage(
     } else if recipient_phrase.is_some_and(is_its_controller_recipient) {
         EachDamageRecipient::EachController
     } else {
-        EachDamageRecipient::Shared(target)
+        shared_recipient
     };
 
     Some(super::parsed_clause(Effect::EachSourceDealsDamage {

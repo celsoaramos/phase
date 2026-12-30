@@ -26136,6 +26136,11 @@ pub enum EachDamageRecipient {
         /// selected object list alone cannot prove type/controller legality.
         source_filters: [Box<TargetFilter>; 2],
     },
+    /// CR 120.1 + CR 120.3a: each source deals to every player the filter names
+    /// ("each creature you control deals damage equal to its power to each
+    /// opponent" — Lukka, Coppercoat Outcast). The players are read as the batch
+    /// is dealt; none of them is a target, so no slot is surfaced.
+    Players(PlayerFilter),
     // NOT YET SUPPORTED: AttachedPermanent — each Aura source deals
     // to the permanent it's attached to (CR 303.4). Needs a new attachment
     // `FilterProp` (`AttachedToObjectOfType`) for the source filter; until then
@@ -39191,7 +39196,8 @@ impl Effect {
             | Effect::EachSourceDealsDamage {
                 recipient:
                     EachDamageRecipient::EachController
-                        | EachDamageRecipient::OtherBatchSource { .. },
+                        | EachDamageRecipient::OtherBatchSource { .. }
+                        | EachDamageRecipient::Players(_),
                 ..
             }
             // CR 701.12a: player targets (player_a/player_b) are surfaced as
@@ -39763,7 +39769,9 @@ impl Effect {
             | Effect::EachDealsDamageEqualToPower { .. }
             | Effect::EachSourceDealsDamage {
                 recipient:
-                    EachDamageRecipient::EachController | EachDamageRecipient::OtherBatchSource { .. },
+                    EachDamageRecipient::EachController
+                    | EachDamageRecipient::OtherBatchSource { .. }
+                    | EachDamageRecipient::Players(_),
                 ..
             }
             | Effect::ExchangeLifeTotals { .. }

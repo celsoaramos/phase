@@ -66416,6 +66416,7 @@ fn plural_hand_search_owner(
         ClauseDisposition::Emit {
             intrinsic: Some(ContinuationAst::SearchDestination {
                 destination: Zone::Hand,
+                or_destination: None,
                 enter_tapped: false,
                 enters_under: EntersUnderSpec::Default,
                 reveal: true,
@@ -66586,6 +66587,7 @@ fn commit_inherited_search_delivery(
             intrinsic:
                 Some(ContinuationAst::SearchDestination {
                     destination: Zone::Battlefield,
+                    or_destination: None,
                     enters_under: EntersUnderSpec::Default,
                     enter_tapped: true,
                     reveal: false,

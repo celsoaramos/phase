@@ -124371,6 +124371,7 @@ fn destinationless_search_library_pending_tracked_set_provenance_positive_and_ne
         ClauseDisposition::Emit {
             intrinsic: Some(ContinuationAst::SearchDestination {
                 destination: Zone::Hand,
+                or_destination: None,
                 enter_tapped: false,
                 enters_under: Default::default(),
                 reveal: false,

@@ -450,8 +450,16 @@ fn grants_off_battlefield_zone_ability(modification: &ContinuousModification) ->
             _ => false,
         }
     }
-    let ContinuousModification::GrantAbility { definition } = modification else {
-        return false;
+    let definition = match modification {
+        ContinuousModification::GrantAbility { definition } => definition,
+        // CR 113.6 + CR 113.6b: a granted static that states the zones it works
+        // from, none of them the battlefield ("You may cast this card from exile
+        // …" — Lukka, Coppercoat Outcast).
+        ContinuousModification::GrantStaticAbility { definition } => {
+            return !definition.active_zones.is_empty()
+                && !definition.active_zones.contains(&Zone::Battlefield)
+        }
+        _ => return false,
     };
     definition
         .activation_restrictions
@@ -497,9 +505,13 @@ fn off_battlefield_grant_recipient(
     };
     if !matches!(duration, Duration::Permanent)
         || modifications.is_empty()
-        || !modifications
-            .iter()
-            .all(|m| matches!(m, ContinuousModification::GrantAbility { .. }))
+        || !modifications.iter().all(|m| {
+            matches!(
+                m,
+                ContinuousModification::GrantAbility { .. }
+                    | ContinuousModification::GrantStaticAbility { .. }
+            )
+        })
     {
         return None;
     }
