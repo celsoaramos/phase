@@ -54664,3 +54664,42 @@ fn extract_if_condition_devotion_is_intervening() {
         Some(TriggerCondition::QuantityComparison { .. })
     ));
 }
+
+/// CR 120.1 + CR 603.2: "a creature deals [combat] damage to ~ / to this
+/// creature" names this object as the damage recipient (Vraska the Unseen),
+/// so only damage dealt to it fires the trigger. "to you" (control) stays the
+/// player recipient, and "to ~'s controller" is not a self recipient.
+#[test]
+fn creature_deals_damage_to_self_scopes_the_recipient() {
+    for text in [
+        "Whenever a creature deals combat damage to Vraska, destroy that creature.",
+        "Whenever a creature deals damage to this creature, destroy that creature.",
+    ] {
+        let def = parse_trigger_line(text, "Vraska");
+        assert_eq!(def.mode, TriggerMode::DamageDone, "{text}");
+        assert_eq!(def.valid_target, Some(TargetFilter::SelfRef), "{text}");
+        // CR 608.2k: "that creature" is the dealer, not the damaged object.
+        let execute = def.execute.as_deref().expect("execute");
+        assert!(
+            matches!(
+                &*execute.effect,
+                Effect::Destroy {
+                    target: TargetFilter::TriggeringSource,
+                    ..
+                }
+            ),
+            "{text}: {:?}",
+            execute.effect
+        );
+    }
+    let control = parse_trigger_line(
+        "Whenever a creature deals combat damage to you, destroy that creature.",
+        "Vraska",
+    );
+    assert_eq!(control.valid_target, Some(TargetFilter::Controller));
+    assert_eq!(
+        parse_self_damage_recipient("to ~'s controller").ok(),
+        None,
+        "a possessive is not the self recipient"
+    );
+}

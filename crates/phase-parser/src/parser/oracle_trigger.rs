@@ -19185,6 +19185,33 @@ fn trigger_demonstrative_object_ref_for_condition(
 
     trigger_damage_recipient_ref_for_condition(after_keyword, trigger_subject)
         .map(|(filter, _)| filter)
+        .or_else(|| trigger_damage_dealer_ref_for_condition(after_keyword, trigger_subject))
+}
+
+/// CR 608.2k + CR 120.1 + CR 603.2: an ACTIVE-voice damage condition whose
+/// recipient is this object ("whenever a creature deals combat damage to ~",
+/// Vraska the Unseen) leaves the dealer as the only other object it names, so
+/// the body's demonstrative "that creature" is the damage source
+/// (`TriggeringSource`, read from `GameEvent::DamageDealt.source_id`). Gated on
+/// a non-self subject: "~ deals damage to ~" names no second object.
+fn trigger_damage_dealer_ref_for_condition(
+    after_keyword: &str,
+    trigger_subject: &TargetFilter,
+) -> Option<TargetFilter> {
+    use crate::parser::oracle_nom::primitives::scan_at_word_boundaries;
+
+    if matches!(
+        trigger_subject,
+        TargetFilter::SelfRef | TargetFilter::Any | TargetFilter::CostPaidObject
+    ) {
+        return None;
+    }
+    scan_at_word_boundaries(after_keyword, |input| {
+        let (input, _) = parse_damage_verb(input)?;
+        let (input, _) = parse_damage_predicate_tail(input)?;
+        parse_self_damage_recipient(input)
+    })
+    .map(|_| TargetFilter::TriggeringSource)
 }
 
 /// CR 603.4 + CR 406.6 + CR 607.2a: an intervening-if introduces the
@@ -20341,6 +20368,34 @@ fn has_unmodelled_damage_recipient_predicate(after_damage: &str) -> bool {
     peek(preceded(space1, tag::<_, _, OracleError<'_>>("who ")))
         .parse(remainder)
         .is_ok()
+}
+
+/// CR 120.1 + CR 603.2: the self recipient of a subject-led damage trigger —
+/// "to ~" / "to this creature|permanent|planeswalker|…" (Vraska the Unseen's
+/// "whenever a creature deals combat damage to Vraska"). The damaged object
+/// must be this object, so the trigger's `valid_target` is `SelfRef`. The
+/// terminator guard declines possessive and longer phrases ("to ~'s
+/// controller").
+fn parse_self_damage_recipient(after_damage: &str) -> OracleResult<'_, TargetFilter> {
+    let (rest, _) = tag("to ").parse(after_damage.trim_start())?;
+    let (rest, _) = alt((
+        tag("~"),
+        preceded(
+            tag("this "),
+            alt((
+                tag("creature"),
+                tag("permanent"),
+                tag("planeswalker"),
+                tag("artifact"),
+                tag("enchantment"),
+                tag("land"),
+                tag("battle"),
+            )),
+        ),
+    ))
+    .parse(rest)?;
+    let (rest, _) = peek(alt((eof, tag(","), tag(".")))).parse(rest)?;
+    Ok((rest, TargetFilter::SelfRef))
 }
 
 /// CR 120.1 + CR 208.1 + CR 603.4: Parse the full Taii Wakeen recipient shape —
@@ -21577,6 +21632,13 @@ fn try_parse_event(
             });
             def.valid_source = Some(subject.clone());
             if let Ok((_, filter)) = parse_damage_player_relative_recipient(after_damage, ctx) {
+                def.valid_target = Some(filter);
+                attach_event_window(&mut def, window);
+                return Some((TriggerMode::DamageDone, def));
+            }
+            // CR 120.1 + CR 603.2: "to ~" / "to this creature" — only damage
+            // dealt to this object satisfies the event (Vraska the Unseen).
+            if let Ok((_, filter)) = parse_self_damage_recipient(after_damage) {
                 def.valid_target = Some(filter);
                 attach_event_window(&mut def, window);
                 return Some((TriggerMode::DamageDone, def));

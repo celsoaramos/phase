@@ -1251,3 +1251,68 @@ fn march_of_the_canonized_creates_the_demon_at_seven_devotion() {
 fn march_of_the_canonized_does_not_trigger_below_seven_devotion() {
     assert_eq!(march_upkeep(3, 1), (false, 0));
 }
+
+// ------------------------------------------------------------ Vraska the Unseen
+
+const VRASKA_THE_UNSEEN: &str = "+1: Until your next turn, whenever a creature deals combat damage to Vraska the Unseen, destroy that creature.\n\u{2212}3: Destroy target nonland permanent.\n\u{2212}7: Create three 1/1 black Assassin creature tokens with \"Whenever this token deals combat damage to a player, that player loses the game.\"";
+
+/// P0 activates Vraska's +1; on P1's turn one 2/2 attacks Vraska and another
+/// attacks P0. Returns whether each attacker is still on the battlefield after
+/// combat (Vraska-attacker, player-attacker).
+fn vraska_plus_one_then_attacked() -> (bool, bool) {
+    use engine::game::combat::AttackTarget;
+    let mut scenario = GameScenario::new_n_player(3, 20);
+    scenario.at_phase(Phase::PreCombatMain);
+    let vraska = scenario
+        .add_planeswalker_from_oracle(P0, "Vraska the Unseen", "Vraska", 5, VRASKA_THE_UNSEEN)
+        .id();
+    let at_vraska = scenario.add_creature(P1, "Raider A", 2, 2).id();
+    let at_player = scenario.add_creature(P1, "Raider B", 2, 2).id();
+    for player in [P0, P1, P2] {
+        scenario.with_library_top(player, &["Card A", "Card B"]);
+    }
+    let mut runner = scenario.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: vraska,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the +1 is activatable");
+    runner.advance_until_stack_empty();
+    {
+        let state = runner.state_mut();
+        state.phase = Phase::PreCombatMain;
+        state.turn_number += 1;
+        for id in [at_vraska, at_player] {
+            state.objects.get_mut(&id).unwrap().summoning_sick = false;
+        }
+    }
+    give_turn(&mut runner, P1);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (at_vraska, AttackTarget::Planeswalker(vraska)),
+            (at_player, AttackTarget::Player(P0)),
+        ])
+        .expect("the attack is accepted");
+    for _ in 0..8 {
+        match runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("no blocks");
+            }
+            _ => break,
+        }
+    }
+    runner.combat_damage();
+    runner.advance_until_stack_empty();
+    let on_battlefield = |id| runner.state().battlefield.contains(&id);
+    (on_battlefield(at_vraska), on_battlefield(at_player))
+}
+
+/// CR 120.1 + CR 603.2: only the creature that dealt combat damage to Vraska
+/// is destroyed; the one that hit P0 (control) survives.
+#[test]
+fn vraska_destroys_only_the_creature_that_damaged_her() {
+    assert_eq!(vraska_plus_one_then_attacked(), (false, true));
+}
