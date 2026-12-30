@@ -8367,3 +8367,37 @@ fn counters_equal_to_the_returned_creatures_power_go_on_this_creature() {
         "{count:?}"
     );
 }
+
+/// CR 201.5 + CR 611.3a: an attached static's gate that names the Equipment
+/// itself reads the Equipment's counters; a bound "it" still reads the host.
+#[test]
+fn attached_gate_naming_this_equipment_reads_its_own_counters() {
+    use crate::types::ability::StaticCondition;
+    let parsed = parse(
+        "At the beginning of combat on your turn, put a charge counter on this Equipment.\nEquipped creature gets +1/+1 for each counter on this Equipment.\nAs long as this Equipment has four or more counters on it, equipped creature has double strike.\nEquip—Pay {3} or remove a counter from this Equipment.",
+        "Gavel of the Righteous",
+        &[],
+        &["Artifact"],
+        &["Equipment"],
+    );
+    let gate = parsed
+        .statics
+        .iter()
+        .find_map(|def| def.condition.clone())
+        .expect("double strike gate");
+    assert!(
+        matches!(gate, StaticCondition::HasCounters { minimum: 4, .. }),
+        "{gate:?}"
+    );
+    let host = crate::parser::oracle_static::parse_static_line(
+        "Enchanted creature doesn't untap during its controller's untap step as long as it has a +1/+1 counter on it.",
+    )
+    .expect("host gate");
+    assert!(
+        matches!(
+            host.condition,
+            Some(StaticCondition::RecipientHasCounters { .. })
+        ),
+        "{host:?}"
+    );
+}

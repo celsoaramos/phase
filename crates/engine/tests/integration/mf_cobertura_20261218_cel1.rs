@@ -46455,3 +46455,10 @@ fn first_responder_grows_by_the_returned_creatures_power() {
     assert_eq!(runner.state().objects[&friend].zone, Zone::Hand);
     assert_eq!(p1p1(&runner, responder), 2);
 }
+
+/// CR 702.4a + CR 613.1f: the Equipment's own counters gate double strike.
+#[test]
+fn gavel_of_the_righteous_counts_its_own_counters() {
+    assert_eq!(gavel_bearer(4), (true, 6));
+    assert_eq!(gavel_bearer(3), (false, 5));
+}
