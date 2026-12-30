@@ -5,6 +5,8 @@
 use engine::game::combat::AttackTarget;
 use engine::game::game_object::AttachTarget;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::actions::GameAction;
+use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
@@ -95,4 +97,71 @@ fn assault_suit_leaves_an_unequipped_creature_free_to_attack() {
         .runner
         .declare_attackers(&[(board.plain, AttackTarget::Player(P1))])
         .expect("the restriction is on the equipped creature only");
+}
+
+// ---------------------------------------------------------------------------
+// Archivist of Gondor
+// ---------------------------------------------------------------------------
+
+const ARCHIVIST_OF_GONDOR: &str = "When your commander deals combat damage to a player, if there is no monarch, you become the monarch.\nAt the beginning of the monarch's end step, that player draws a card.";
+
+/// Three players, P0's postcombat main with Archivist of Gondor; `monarch`
+/// holds the designation. Plays P0's turn up to cleanup and returns the cards
+/// each player drew.
+fn archivist_end_step(monarch: Option<PlayerId>) -> [usize; 3] {
+    let mut scenario = GameScenario::new_n_player(3, 54);
+    scenario.at_phase(Phase::PostCombatMain);
+    scenario.add_creature_from_oracle(P0, "Archivist of Gondor", 2, 3, ARCHIVIST_OF_GONDOR);
+    for player in [P0, P1, P2] {
+        for n in 0..4 {
+            scenario.add_card_to_library_top(player, &format!("Card {n}"));
+        }
+    }
+    let mut runner = scenario.build();
+    runner.state_mut().monarch = monarch;
+    let hands = |runner: &GameRunner| {
+        runner
+            .state()
+            .players
+            .iter()
+            .map(|p| p.hand.len())
+            .collect::<Vec<_>>()
+    };
+    let before = hands(&runner);
+    for _ in 0..40 {
+        let state = runner.state();
+        if state.active_player != P0 || state.phase == Phase::Cleanup {
+            break;
+        }
+        match &state.waiting_for {
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            // The monarch rule and Archivist trigger together; either order.
+            WaitingFor::OrderTriggers { triggers, .. } => {
+                let order = (0..triggers.len()).collect();
+                runner
+                    .act(GameAction::OrderTriggers { order })
+                    .expect("order");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    let after = hands(&runner);
+    [0, 1, 2].map(|i| after[i] - before[i])
+}
+
+/// CR 603.2b + CR 725.2: in the monarch's end step the monarch draws twice,
+/// once from the monarch rule and once from Archivist of Gondor.
+#[test]
+fn archivist_of_gondor_gives_the_monarch_an_extra_card_in_their_end_step() {
+    assert_eq!(archivist_end_step(Some(P0)), [2, 0, 0]);
+}
+
+/// Control: P0's end step is not the monarch's when another player holds the
+/// designation, nor when nobody does, so nothing is drawn.
+#[test]
+fn archivist_of_gondor_ignores_an_end_step_that_is_not_the_monarchs() {
+    assert_eq!(archivist_end_step(Some(P1)), [0, 0, 0]);
+    assert_eq!(archivist_end_step(None), [0, 0, 0]);
 }

@@ -27594,6 +27594,12 @@ fn try_parse_phase_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefinitio
         def.valid_target =
             nom_primitives::scan_at_word_boundaries(phase_text, parse_each_players_possessive);
     }
+    if def.valid_target.is_none() {
+        def.valid_target = nom_primitives::scan_at_word_boundaries(
+            phase_text,
+            parse_designation_holder_possessive,
+        );
+    }
     if scan_contains(phase_text, "chosen player's")
         || scan_contains(phase_text, "chosen player\u{2019}s ")
         || scan_contains(phase_text, "chosen players ")
@@ -32794,6 +32800,23 @@ fn parse_each_players_possessive(input: &str) -> OracleResult<'_, TargetFilter> 
             value(TargetFilter::Opponent, tag("opponent")),
         )),
         alt((tag("'s "), tag("\u{2019}s "), tag("s "))),
+    )
+    .parse(input)
+}
+
+/// CR 725.1 + CR 603.2b: "the monarch's <step>" is a step of the turn of the
+/// player who holds the designation (Archivist of Gondor: "At the beginning of
+/// the monarch's end step, that player draws a card"). While no player holds
+/// the designation no turn matches, so nothing triggers.
+fn parse_designation_holder_possessive(input: &str) -> OracleResult<'_, TargetFilter> {
+    map(
+        terminated(
+            super::oracle_nom::target::parse_designation_holder,
+            alt((tag("'s "), tag("\u{2019}s "))),
+        ),
+        |designation| TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::DesignationHolder { designation }),
+        },
     )
     .parse(input)
 }

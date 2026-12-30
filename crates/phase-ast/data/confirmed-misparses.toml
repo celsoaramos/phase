@@ -83,7 +83,6 @@ face = [
   { key = "archdemon of paliano", class = "missing_effect", clauses = ["Draft this card face up.", "As long as this card is face up during the draft, you can't look at booster packs and must draft cards at random.", "After you draft three cards this way, turn this card face down."] },
   { key = "archghoul of thraben", class = "condition_wrong", clauses = ["If you don't put the card into your hand, you may put it into your graveyard."] },
   { key = "architects of will", class = "missing_effect", clauses = ["When this creature enters, look at the top three cards of target player's library, then put them back in any order."] },
-  { key = "archivist of gondor", class = "trigger_wrong", clauses = ["At the beginning of the monarch's end step, that player draws a card."] },
   { key = "archon of coronation", class = "missing_effect", clauses = ["As long as you're the monarch, damage doesn't cause you to lose life."] },
   { key = "arena", class = "wrong_object", clauses = ["{3}, {T}: Tap target creature you control and target creature of an opponent's choice they control.", "Those creatures fight each other."] },
   { key = "argivian avenger", class = "missing_effect", clauses = ["{1}: Until end of turn, this creature gets -1/-1 and gains your choice of flying, vigilance, deathtouch, or haste."] },
