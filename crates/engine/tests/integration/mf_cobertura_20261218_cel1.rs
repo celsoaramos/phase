@@ -44667,3 +44667,166 @@ fn sanctum_lurker_grants_planeswalkers_a_damage_ability() {
     );
     assert_eq!(st.objects[&jace].loyalty, Some(3));
 }
+
+const SUNCLEANSER: &str = "When this creature enters, choose one —\n• Remove all counters from target creature. It can't have counters put on it for as long as this creature remains on the battlefield.\n• Target opponent loses all counters. That player can't get counters for as long as this creature remains on the battlefield.";
+const SUNCLEANSER_PUMP_ALL: &str = "Put a +1/+1 counter on each creature.";
+const SUNCLEANSER_POISON_ALL: &str = "Each player gets two poison counters.";
+const SUNCLEANSER_EXILE: &str = "Exile target creature.";
+const SUNCLEANSER_PHASE_OUT: &str = "Another target nonland permanent phases out.";
+
+/// Conjura `spell` e resolve a pilha, escolhendo o modo `mode` e o alvo
+/// `target` quando o motor os pede.
+fn suncleanser_drive(
+    runner: &mut GameRunner,
+    spell: ObjectId,
+    mode: Option<usize>,
+    target: Option<TargetRef>,
+) {
+    assert!(try_cast(runner, spell), "conjura");
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::ModeChoice { .. } | WaitingFor::AbilityModeChoice { .. } => {
+                GameAction::SelectModes {
+                    indices: vec![mode.expect("o motor pede o modo")],
+                }
+            }
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: Some(target.clone().expect("o motor pede o alvo")),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("espera inesperada: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    panic!("a pilha não esvaziou");
+}
+
+/// Três jogadores. P1 controla o Urso (com um marcador +1/+1) e o Lobo. P0
+/// conjura a Suncleanser e escolhe o primeiro modo mirando o Urso; depois, se
+/// `leaves` vier, conjura essa mágica mirando a Suncleanser; por fim conjura
+/// "Put a +1/+1 counter on each creature.". Devolve os marcadores +1/+1 do
+/// Urso logo após o gatilho e, ao final, do Urso, do Lobo e da Suncleanser.
+fn suncleanser_on_a_creature(leaves: Option<&str>) -> (u32, [u32; 3]) {
+    let mut s = GameScenario::new_n_player(3, 19);
+    s.at_phase(Phase::PreCombatMain);
+    let urso = s.add_creature(P1, "Urso", 2, 2).id();
+    s.with_counter(urso, engine::types::counter::CounterType::Plus1Plus1, 1);
+    let lobo = s.add_creature(P1, "Lobo", 2, 2).id();
+    let sun = s
+        .add_creature_to_hand_from_oracle(P0, "Suncleanser", 1, 4, SUNCLEANSER)
+        .with_mana_cost(free())
+        .id();
+    let pump = s
+        .add_spell_to_hand(P0, "Reforço", false)
+        .with_mana_cost(free())
+        .from_oracle_text(SUNCLEANSER_PUMP_ALL)
+        .id();
+    let leave = leaves.map(|text| {
+        s.add_spell_to_hand(P0, "Saída", false)
+            .with_mana_cost(free())
+            .from_oracle_text(text)
+            .id()
+    });
+    let mut runner = s.build();
+    suncleanser_drive(&mut runner, sun, Some(0), Some(TargetRef::Object(urso)));
+    let cleaned = plus_counters(&runner, urso);
+    if let Some(leave) = leave {
+        suncleanser_drive(&mut runner, leave, None, Some(TargetRef::Object(sun)));
+    }
+    suncleanser_drive(&mut runner, pump, None, None);
+    (
+        cleaned,
+        [
+            plus_counters(&runner, urso),
+            plus_counters(&runner, lobo),
+            plus_counters(&runner, sun),
+        ],
+    )
+}
+
+/// CR 122.1 + CR 614.6: o primeiro modo tira os marcadores do Urso, e o Urso
+/// não recebe marcadores enquanto a Suncleanser estiver em campo; o Lobo e a
+/// própria Suncleanser recebem.
+#[test]
+fn suncleanser_keeps_counters_off_the_chosen_creature() {
+    assert_eq!(suncleanser_on_a_creature(None), (0, [0, 1, 1]));
+}
+
+/// CR 611.2b + CR 400.7: com a Suncleanser exilada, a duração acabou e o Urso
+/// volta a receber marcadores.
+#[test]
+fn suncleanser_prohibition_ends_when_it_leaves_the_battlefield() {
+    assert_eq!(
+        suncleanser_on_a_creature(Some(SUNCLEANSER_EXILE)),
+        (0, [1, 1, 0])
+    );
+}
+
+/// CR 702.26f: a Suncleanser some por fase; o efeito "for as long as" não a vê
+/// mais e termina, então o Urso volta a receber marcadores.
+#[test]
+fn suncleanser_prohibition_ends_when_it_phases_out() {
+    assert_eq!(
+        suncleanser_on_a_creature(Some(SUNCLEANSER_PHASE_OUT)),
+        (0, [1, 1, 0])
+    );
+}
+
+/// Três jogadores. P1 tem 3 marcadores de veneno e P2 tem 1. P0 conjura a
+/// Suncleanser e escolhe o segundo modo mirando P1; depois, se `exile`,
+/// exila a Suncleanser; por fim conjura "Each player gets two poison
+/// counters.". Devolve o veneno de P1 logo após o gatilho e, ao final, o
+/// veneno de P0, P1 e P2.
+fn suncleanser_on_an_opponent(exile: bool) -> (u32, [u32; 3]) {
+    let mut s = GameScenario::new_n_player(3, 23);
+    s.at_phase(Phase::PreCombatMain);
+    let sun = s
+        .add_creature_to_hand_from_oracle(P0, "Suncleanser", 1, 4, SUNCLEANSER)
+        .with_mana_cost(free())
+        .id();
+    let poison = s
+        .add_spell_to_hand(P0, "Veneno", false)
+        .with_mana_cost(free())
+        .from_oracle_text(SUNCLEANSER_POISON_ALL)
+        .id();
+    let leave = exile.then(|| {
+        s.add_spell_to_hand(P0, "Saída", false)
+            .with_mana_cost(free())
+            .from_oracle_text(SUNCLEANSER_EXILE)
+            .id()
+    });
+    let mut runner = s.build();
+    runner.state_mut().players[1].poison_counters = 3;
+    runner.state_mut().players[2].poison_counters = 1;
+    suncleanser_drive(&mut runner, sun, Some(1), Some(TargetRef::Player(P1)));
+    let cleaned = runner.state().players[1].poison_counters;
+    if let Some(leave) = leave {
+        suncleanser_drive(&mut runner, leave, None, Some(TargetRef::Object(sun)));
+    }
+    suncleanser_drive(&mut runner, poison, None, None);
+    let st = runner.state();
+    (
+        cleaned,
+        [
+            st.players[0].poison_counters,
+            st.players[1].poison_counters,
+            st.players[2].poison_counters,
+        ],
+    )
+}
+
+/// CR 122.1 + CR 614.6: P1 perde todos os marcadores e não recebe veneno
+/// enquanto a Suncleanser estiver em campo; P0 e P2 recebem.
+#[test]
+fn suncleanser_keeps_counters_off_the_chosen_opponent() {
+    assert_eq!(suncleanser_on_an_opponent(false), (0, [2, 0, 3]));
+}
+
+/// CR 611.2b: com a Suncleanser exilada, P1 volta a receber marcadores.
+#[test]
+fn suncleanser_player_prohibition_ends_when_it_leaves_the_battlefield() {
+    assert_eq!(suncleanser_on_an_opponent(true), (0, [2, 2, 3]));
+}

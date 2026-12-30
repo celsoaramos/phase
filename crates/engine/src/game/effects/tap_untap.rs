@@ -2862,10 +2862,12 @@ mod tests {
     fn host_duration_on_non_untap_replacement_fails_closed() {
         use crate::types::ability::{Duration, Effect, ReplacementCondition, ResolvedAbility};
 
+        // CR 611.2b + CR 702.26f: `WhileHostOnBattlefield` is not here — a
+        // condition-free replacement takes the `SourceOnBattlefield` presence
+        // gate under it, pinned by the presence control at the end.
         let host_durations = [
             Duration::WhileControllingHost,
             Duration::UntilHostLeavesPlay,
-            Duration::WhileHostOnBattlefield,
         ];
 
         for duration in &host_durations {
@@ -2971,13 +2973,10 @@ mod tests {
         }
 
         // CR 611.2a, the duration axis on its own: the bare untap rider — the
-        // ONE form the control gate can carry — is still refused under the two
-        // NON-control host wordings, because the gate would end them at a
-        // control change they are printed to survive.
-        for duration in [
-            Duration::UntilHostLeavesPlay,
-            Duration::WhileHostOnBattlefield,
-        ] {
+        // ONE form the control gate can carry — is still refused under the
+        // event deadline, because the control gate would end it at a control
+        // change it is printed to survive.
+        for duration in [Duration::UntilHostLeavesPlay] {
             let mut state = GameState::new_two_player(42);
             let bear = create_object(
                 &mut state,
@@ -3057,6 +3056,86 @@ mod tests {
             ),
             "…and it must carry the control gate, proving the refusal above is \
              the gate check, not a blanket drop"
+        );
+
+        // CR 611.2b + CR 702.26f: presence control. Under "for as long as ~
+        // remains on the battlefield" the bare untap rider installs on the
+        // target, base and live, gated on its source's presence — not on control.
+        let mut state = GameState::new_two_player(42);
+        let source = create_object(
+            &mut state,
+            CardId(2),
+            PlayerId(0),
+            "Test Source".to_string(),
+            Zone::Battlefield,
+        );
+        let bear = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(1),
+            "Test Bear".to_string(),
+            Zone::Battlefield,
+        );
+        let presence = |source: ObjectId, bear: ObjectId| {
+            let mut install = ResolvedAbility::new(
+                Effect::AddTargetReplacement {
+                    replacement: Box::new(crate::types::ability::ReplacementDefinition::new(
+                        crate::types::replacements::ReplacementEvent::Untap,
+                    )),
+                    target: TargetFilter::Any,
+                },
+                vec![TargetRef::Object(bear)],
+                source,
+                PlayerId(0),
+            );
+            install.duration = Some(Duration::WhileHostOnBattlefield);
+            install
+        };
+        crate::game::effects::add_target_replacement::resolve(
+            &mut state,
+            &presence(source, bear),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let gated = |defs: Vec<&crate::types::ability::ReplacementDefinition>| {
+            defs.len() == 1
+                && defs[0].condition == Some(ReplacementCondition::SourceOnBattlefield { source })
+        };
+        assert!(gated(
+            state.objects[&bear]
+                .replacement_definitions
+                .iter_all()
+                .collect()
+        ));
+        assert!(gated(
+            state.objects[&bear]
+                .base_replacement_definitions
+                .iter()
+                .collect()
+        ));
+
+        // CR 611.2b: if the duration never starts — the source is gone — the
+        // effect does nothing, and that is not an error.
+        let mut state = GameState::new_two_player(42);
+        let bear = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(1),
+            "Test Bear".to_string(),
+            Zone::Battlefield,
+        );
+        crate::game::effects::add_target_replacement::resolve(
+            &mut state,
+            &presence(ObjectId(0), bear),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            state.objects[&bear]
+                .replacement_definitions
+                .iter_all()
+                .count(),
+            0
         );
     }
 }

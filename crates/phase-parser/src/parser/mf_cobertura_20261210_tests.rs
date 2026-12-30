@@ -7902,3 +7902,86 @@ fn zero_loyalty_exemption_names_its_affected_permanents() {
     )
     .is_none_or(|def| !matches!(def.mode, StaticMode::StateBasedActionDoesntApply { .. })));
 }
+
+/// CR 122.1 + CR 614.6 + CR 611.2b: Suncleanser's two riders install a counter
+/// prohibition on the creature or player the mode chose, for as long as the
+/// source remains on the battlefield; a named kind narrows the prohibition.
+#[test]
+fn counter_prohibition_riders_bind_to_the_chosen_target() {
+    use crate::types::ability::{
+        CounterReplacementSubject, Duration, QuantityModification, ReplacementPlayerScope,
+    };
+    use crate::types::counter::CounterMatch;
+    use crate::types::replacements::ReplacementEvent;
+    let parsed = parse(
+        "When this creature enters, choose one —\n• Remove all counters from target creature. It can't have counters put on it for as long as this creature remains on the battlefield.\n• Target opponent loses all counters. That player can't get counters for as long as this creature remains on the battlefield.",
+        "Suncleanser",
+        &[],
+        &["Creature"],
+        &["Human", "Cleric"],
+    );
+    let modal = parsed.triggers[0].execute.as_ref().expect("the ETB effect");
+    let riders: Vec<_> = modal
+        .mode_abilities
+        .iter()
+        .map(|mode| mode.sub_ability.as_ref().expect("the rider"))
+        .collect();
+    assert_eq!(riders.len(), 2);
+    for rider in &riders {
+        assert_eq!(rider.duration, Some(Duration::WhileHostOnBattlefield));
+    }
+    let Effect::AddTargetReplacement {
+        replacement,
+        target,
+    } = &*riders[0].effect
+    else {
+        panic!("object rider: {:?}", riders[0].effect);
+    };
+    assert_eq!(replacement.event, ReplacementEvent::AddCounter);
+    assert_eq!(replacement.valid_card, Some(TargetFilter::SelfRef));
+    assert_eq!(
+        replacement.quantity_modification,
+        Some(QuantityModification::Prevent)
+    );
+    assert_eq!(replacement.counter_match, None);
+    assert_eq!(*target, TargetFilter::Any);
+    let Effect::AddTargetReplacement {
+        replacement,
+        target,
+    } = &*riders[1].effect
+    else {
+        panic!("player rider: {:?}", riders[1].effect);
+    };
+    assert_eq!(replacement.event, ReplacementEvent::AddCounter);
+    assert_eq!(replacement.valid_card, None);
+    assert_eq!(
+        replacement.valid_player,
+        Some(ReplacementPlayerScope::InstallTarget)
+    );
+    assert_eq!(
+        replacement.counter_replacement_subject,
+        CounterReplacementSubject::PlayerRecipient
+    );
+    assert_eq!(*target, TargetFilter::Any);
+
+    // A named kind narrows the prohibition to that kind.
+    let parsed = parse(
+        "When this creature enters, tap target creature. That creature can't have +1/+1 counters put on it.",
+        "Probe",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let rider = parsed.triggers[0]
+        .execute
+        .as_ref()
+        .and_then(|tap| tap.sub_ability.as_ref())
+        .expect("the rider");
+    let Effect::AddTargetReplacement { replacement, .. } = &*rider.effect else {
+        panic!("typed rider: {:?}", rider.effect);
+    };
+    assert!(matches!(
+        replacement.counter_match,
+        Some(CounterMatch::OfType(_))
+    ));
+}

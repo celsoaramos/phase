@@ -14042,14 +14042,13 @@ pub fn parse_oracle_text_traced(
 /// the line into `Effect::Unimplemented`.
 ///
 /// The shape is reachable from ordinary Oracle text, not merely in principle:
-/// "That creature can't become untapped for as long as ~ remains on the
-/// battlefield" and its "until ~ leaves the battlefield" sibling both lower to
-/// this replacement path under `Duration::WhileHostOnBattlefield` /
-/// `Duration::UntilHostLeavesPlay`, neither of which has an enforceable lifetime
-/// at that seam (only the CONTROL wording does, via
-/// `ReplacementCondition::ControllerControlsSource`). The current corpus happens
-/// to print only the control wording; that is an accident of printing, not a
-/// guard.
+/// "That creature can't become untapped until ~ leaves the battlefield" lowers
+/// to this replacement path under `Duration::UntilHostLeavesPlay`, which has no
+/// enforceable lifetime at that seam. The CONTROL wording is enforced via
+/// `ReplacementCondition::ControllerControlsSource`, and the presence wording
+/// ("for as long as ~ remains on the battlefield", `Duration::WhileHostOnBattlefield`)
+/// via `ReplacementCondition::SourceOnBattlefield`, for a replacement carrying no
+/// condition or expiry of its own.
 ///
 /// Like `demote_unbound_delayed_sweeps` this runs as a post-lowering invariant
 /// rather than inside one grammar arm, and for the same reason: the ability

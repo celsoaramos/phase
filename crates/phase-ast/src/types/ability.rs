@@ -52844,6 +52844,11 @@ pub fn expiry_from_duration(duration: Option<&Duration>) -> ReplacementDurationE
         // `WhileHostOnBattlefield` additionally ends on a phase-out
         // (CR 702.26f), which no `RestrictionExpiry` stamp expresses at all.
         //
+        // The install seams answer the presence reading before consulting this
+        // classification, with a `ReplacementCondition::SourceOnBattlefield`
+        // gate: `prevention_shield_tracks_source_presence` and
+        // `target_replacement_tracks_source_presence`.
+        //
         // Failing closed here is not a silent drop: the parse-time honesty net
         // demotes the whole line to `Effect::Unimplemented` before it can be
         // reported as supported, and the install seam returns a hard error if
@@ -52890,6 +52895,9 @@ pub fn replacement_install_is_refused(
     if replacement.expiry.is_some() {
         return false;
     }
+    if target_replacement_tracks_source_presence(replacement, duration) {
+        return false;
+    }
     match expiry_from_duration(duration) {
         ReplacementDurationExpiry::Unsupported => true,
         ReplacementDurationExpiry::GateControlled => !host_gate_enforceable(replacement),
@@ -52897,6 +52905,29 @@ pub fn replacement_install_is_refused(
         | ReplacementDurationExpiry::Explicit(_)
         | ReplacementDurationExpiry::ExplicitControllerNextTurn => false,
     }
+}
+
+/// CR 611.2b + CR 702.26f: does a replacement installed by a resolving ability
+/// last "for as long as [its source] remains on the battlefield"
+/// (Suncleanser: "It can't have counters put on it for as long as this creature
+/// remains on the battlefield")?
+///
+/// The install seam enforces that one presence duration with the
+/// `ReplacementCondition::SourceOnBattlefield` gate captured at install, which
+/// stops the replacement applying once the source leaves or phases out, plus
+/// the lapse prunes that keep it from beginning again (the same gate and prunes
+/// the prevention seam uses: [`prevention_shield_tracks_source_presence`]).
+/// The gate is the replacement's only condition, so a replacement that already
+/// carries one, or a stamped expiry of its own, is not this shape. Shared by
+/// [`replacement_install_is_refused`] and the install seam, so the parser's
+/// honesty net and the resolver agree on which shapes are supported.
+pub fn target_replacement_tracks_source_presence(
+    replacement: &ReplacementDefinition,
+    duration: Option<&Duration>,
+) -> bool {
+    replacement.expiry.is_none()
+        && replacement.condition.is_none()
+        && matches!(duration, Some(Duration::WhileHostOnBattlefield))
 }
 
 /// Whether `stamp_for_as_long_as_controlled_gate` can enforce a host-bound

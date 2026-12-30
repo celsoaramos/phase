@@ -7567,10 +7567,12 @@ pub(crate) fn parse_optional_period_and_end(input: &str) -> Option<()> {
 /// the real originating source/controller. A bare "can't become untapped" with
 /// no duration installs the permanent prohibition (no gate).
 ///
-/// The two NON-control host wordings peel here just as readily
-/// (`WhileHostOnBattlefield`, `UntilHostLeavesPlay`), and that chokepoint
-/// REFUSES both: they survive a control change the gate would end them on, so
-/// the line is demoted to `Effect::Unimplemented` at
+/// The two NON-control host wordings peel here just as readily. The presence
+/// reading (`WhileHostOnBattlefield`) takes its own `SourceOnBattlefield` gate
+/// at that chokepoint (`target_replacement_tracks_source_presence`). The event
+/// deadline (`UntilHostLeavesPlay`) is REFUSED: it survives a control change the
+/// control gate would end it on, so the line is demoted to
+/// `Effect::Unimplemented` at
 /// `parser::oracle::demote_unenforceable_replacement_lifetimes`.
 fn try_parse_cant_become_untapped_target_rider(lower: &str) -> Option<Effect> {
     let (rest, _) = alt((
@@ -7605,6 +7607,87 @@ fn try_parse_cant_become_untapped_target_rider(lower: &str) -> Option<Effect> {
         .valid_card(TargetFilter::SelfRef)
         .description("can't become untapped".to_string());
 
+    Some(Effect::AddTargetReplacement {
+        replacement: Box::new(replacement),
+        target: TargetFilter::Any,
+    })
+}
+
+/// CR 122.1 + CR 614.6 + CR 611.2b: an effect-created counter prohibition on an
+/// object or player an earlier clause chose (Suncleanser: "Remove all counters
+/// from target creature. It can't have counters put on it for as long as this
+/// creature remains on the battlefield." / "Target opponent loses all counters.
+/// That player can't get counters for as long as …"). Returns an
+/// `AddTargetReplacement` carrying the same AddCounter prevention the static
+/// prohibitions lower to (Melira's Keepers, Solemnity), installed on the
+/// inherited target (`TargetFilter::Any`): `valid_card: SelfRef` binds to the
+/// object host; a player prohibition latches the named player through
+/// `ReplacementPlayerScope::InstallTarget` and scopes it to that player as the
+/// RECIPIENT of player counters.
+///
+/// The duration is not encoded here: the clause shell peels a trailing "for as
+/// long as ~ remains on the battlefield" onto the sub-ability frame, and the
+/// install seam turns it into a `SourceOnBattlefield` gate
+/// (`target_replacement_tracks_source_presence`).
+fn try_parse_cant_get_counters_target_rider(lower: &str) -> Option<Effect> {
+    let cant = || {
+        (
+            tag::<_, _, OracleError<'_>>(" can"),
+            alt((tag("'t"), tag("\u{2019}t"))),
+        )
+    };
+    // CR 122.1: an optional counter kind ("can't have +1/+1 counters put on it").
+    // Typed arm first, then the bare noun, so a kind parser that consumed
+    // "counters" cannot strand the bare form.
+    let counters_noun = || {
+        alt((
+            map(
+                terminated(
+                    terminated(nom_primitives::parse_counter_type_typed, tag(" ")),
+                    tag("counters"),
+                ),
+                Some,
+            ),
+            value(None, tag::<_, _, OracleError<'_>>("counters")),
+        ))
+    };
+    let object_form = map(
+        (
+            alt((
+                tag::<_, _, OracleError<'_>>("that creature"),
+                tag("that permanent"),
+                tag("it"),
+            )),
+            cant(),
+            tag(" have "),
+            counters_noun(),
+            tag(" put on it"),
+        ),
+        |(_, _, _, kind, _)| (false, kind),
+    );
+    let player_form = map(
+        (tag("that player"), cant(), tag(" get "), counters_noun()),
+        |(_, _, _, kind)| (true, kind),
+    );
+    let (rest, (player, kind)) = alt((object_form, player_form)).parse(lower).ok()?;
+    parse_optional_period_and_end(rest)?;
+
+    let mut replacement = ReplacementDefinition::new(ReplacementEvent::AddCounter)
+        .quantity_modification(crate::types::ability::QuantityModification::Prevent);
+    if let Some(kind) = kind {
+        replacement = replacement.counter_match(crate::types::counter::CounterMatch::OfType(kind));
+    }
+    if player {
+        replacement = replacement.description("can't get counters".to_string());
+        replacement.valid_player =
+            Some(crate::types::ability::ReplacementPlayerScope::InstallTarget);
+        replacement.counter_replacement_subject =
+            crate::types::ability::CounterReplacementSubject::PlayerRecipient;
+    } else {
+        replacement = replacement
+            .valid_card(TargetFilter::SelfRef)
+            .description("can't have counters put on it".to_string());
+    }
     Some(Effect::AddTargetReplacement {
         replacement: Box::new(replacement),
         target: TargetFilter::Any,
@@ -19062,6 +19145,12 @@ fn parse_effect_clause_inner_with_damage_context(
     // [for as long as you control ~]" rider following a tap-target clause
     // (Spider-Woman). Installs the broad untap prohibition on the chosen target.
     if let Some(effect) = try_parse_cant_become_untapped_target_rider(&lower) {
+        return parsed_clause(effect);
+    }
+    // CR 122.1 + CR 614.6: "It can't have counters put on it" / "That player
+    // can't get counters" rider after a clause that chose the object or player
+    // (Suncleanser). Installs the counter prohibition on that target.
+    if let Some(effect) = try_parse_cant_get_counters_target_rider(&lower) {
         return parsed_clause(effect);
     }
     // CR 702.170c: "it becomes plotted" / "that card becomes plotted" as a
