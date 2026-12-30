@@ -2015,6 +2015,89 @@ fn necromantic_selection_returns_any_destroyed_creature_as_a_black_zombie() {
 }
 
 // ---------------------------------------------------------------------------
+// Kheru Spellsnatcher
+// ---------------------------------------------------------------------------
+
+const KHERU_SPELLSNATCHER: &str = "Morph {4}{U}{U} (You may cast this card face down as a 2/2 creature for {3}. Turn it face up any time for its morph cost.)\n\
+When this creature is turned face up, counter target spell. If that spell is countered this way, exile it instead of putting it into its owner's graveyard. You may cast that card without paying its mana cost for as long as it remains exiled.";
+
+/// CR 702.37e + CR 701.6a: turning Kheru face up counters P1's spell; the
+/// countered card is exiled instead of going to the graveyard, and P0 may
+/// then cast it from exile without paying its mana cost.
+#[test]
+fn kheru_spellsnatcher_steals_the_spell_it_counters() {
+    let mut sc = GameScenario::new_n_player(3, 281);
+    sc.at_phase(Phase::PreCombatMain);
+    let kheru = sc
+        .add_creature_to_hand_from_oracle(P0, "Kheru Spellsnatcher", 3, 3, KHERU_SPELLSNATCHER)
+        .id();
+    let bolt = sc
+        .add_spell_to_hand_from_oracle(P1, "Raio", true, "Raio deals 3 damage to target player.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    for _ in 0..9 {
+        let unit = ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![]);
+        runner.state_mut().players[0].mana_pool.add(unit);
+    }
+    let card_id = runner.state().objects[&kheru].card_id;
+    act(
+        &mut runner,
+        GameAction::PlayFaceDown {
+            object_id: kheru,
+            card_id,
+        },
+    );
+    drive_turns(&mut runner, &[], |state| state.stack.is_empty());
+    assert!(runner.state().objects[&kheru].face_down);
+
+    act(&mut runner, GameAction::PassPriority);
+    assert!(matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P1));
+    cast_from_anywhere(&mut runner, bolt, vec![TargetRef::Player(P0)]);
+    drive_turns(
+        &mut runner,
+        &[],
+        |state| matches!(state.waiting_for, WaitingFor::Priority { player } if player == P0),
+    );
+    act(
+        &mut runner,
+        GameAction::TurnFaceUp {
+            object_id: kheru,
+            x: 0,
+        },
+    );
+    for _ in 0..30 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::TriggerTargetSelection { target_slots, .. } => {
+                let want = TargetRef::Object(bolt);
+                assert!(target_slots[0].legal_targets.contains(&want));
+                act(&mut runner, GameAction::ChooseTarget { target: Some(want) });
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    assert_eq!(
+        runner.state().objects[&bolt].zone,
+        Zone::Exile,
+        "exiled instead"
+    );
+    assert_eq!(runner.state().players[0].life, 20, "countered");
+
+    drive_turns(
+        &mut runner,
+        &[],
+        |state| matches!(state.waiting_for, WaitingFor::Priority { player } if player == P0),
+    );
+    cast_from_anywhere(&mut runner, bolt, vec![TargetRef::Player(P1)]);
+    drive_turns(&mut runner, &[], |state| state.stack.is_empty());
+    assert_eq!(runner.state().players[1].life, 17, "P0 cast it for free");
+    assert_eq!(runner.state().objects[&bolt].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&bolt].owner, P1);
+}
+
+// ---------------------------------------------------------------------------
 // Invent (Invert // Invent) and Axgard Armory: "a X card and/or a Y card"
 // ---------------------------------------------------------------------------
 
